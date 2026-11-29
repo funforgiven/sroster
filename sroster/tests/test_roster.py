@@ -86,3 +86,23 @@ class RosterTests(TestCase):
                                      headers={"Authorization": "Bearer " + self.token})
         self.assertEqual(oversized.status_code, 413)
         self.assertFalse(Character.objects.exists())
+
+    def test_owner_roster_views_update_and_protect_details(self):
+        self.assertContains(self.browser.get("/"), "Waiting for character reports")
+        self.post(hp=0, weapon="<training blade>", buffs=["Shield"])
+        self.post(name="Cleric")
+        detail = f"/characters/{Character.objects.get(name='Blade').pk}"
+        with patch("sroster.roster.current_time", return_value=self.now):
+            self.assertContains(self.browser.get("/"), "2 of 2 online")
+            self.assertContains(self.browser.get("/roster/table"), "0 / —")
+            self.assertContains(self.browser.get(detail), "&lt;training blade&gt;")
+            self.assertContains(self.browser.get(detail), "Shield")
+            self.post(60, xp=90)
+            self.assertNotContains(self.browser.get("/roster/table"), "Average")
+            self.post(60, name="Cleric", xp=100)
+            self.assertContains(self.browser.get("/roster/table"), "Average 15 XP/min")
+        with patch("sroster.roster.current_time", return_value=self.now + timedelta(seconds=151)):
+            self.assertContains(self.browser.get("/roster/table"), "Stale", count=2)
+        self.assertEqual(self.friend_browser.get(detail).status_code, 404)
+        self.assertEqual(self.plugin.get(detail).status_code, 401)
+        self.assertEqual(self.plugin.get("/roster/table").status_code, 401)

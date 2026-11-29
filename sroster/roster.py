@@ -28,6 +28,7 @@ def current_roster(player, now):
     return [
         {
             **member.latest,
+            "id": member.pk,
             "name": member.name,
             "server": member.server,
             "received_at": int(member.received_at.timestamp()),
@@ -35,6 +36,84 @@ def current_roster(player, now):
         }
         for member in members
     ]
+
+
+def table_context(player):
+    now = current_time()
+    members = current_roster(player, now)
+    for member in members:
+        member.setdefault("hp", None)
+        member.setdefault("hp_max", None)
+        member["age"] = max(0, int(now.timestamp()) - member["received_at"])
+    online_count = sum(member["online"] for member in members)
+    rates = [member["xp_rate"] for member in members if member["online"] and "xp_rate" in member]
+    return {
+        "members": members, "online": online_count,
+        "mean_rate": sum(rates) / online_count if rates and len(rates) == online_count else None,
+    }
+
+
+@never_cache
+@require_GET
+def home(request):
+    player = current_player(request)
+    context = table_context(player) if player else {}
+    return render(request, "sroster/home.html", {"player": player, "active": "roster", **context})
+
+
+@never_cache
+@require_GET
+def roster_table(request):
+    player = current_player(request)
+    if player is None:
+        return HttpResponse(status=401)
+    return render(request, "sroster/roster_table.html", table_context(player))
+
+
+def display_measurement(value):
+    if isinstance(value, dict):
+        return ", ".join(f"{label} {amount}" for label, amount in value.items()) or "—"
+    if isinstance(value, list):
+        return ", ".join(value) or "—"
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, (int, float)):
+        return f"{value:,.1f}".removesuffix(".0")
+    return value
+
+
+@never_cache
+@require_GET
+def character(request, pk):
+    player = current_player(request)
+    if player is None:
+        return HttpResponse(status=401)
+    member = get_object_or_404(Character, pk=pk, owner=player)
+    sections = {
+        "Character": {"level": "Level", "hp": "HP", "hp_max": "Max HP", "mp": "MP", "mp_max": "Max MP",
+                      "dead": "Dead", "xp": "XP", "max_xp": "Next level", "xp_rate": "XP/min", "sp": "SP"},
+        "Equipment and skills": {"weapon": "Weapon", "shield": "Shield", "durability": "Lowest durability",
+                                 "masteries": "Masteries", "buffs": "Active buffs"},
+        "Training": {"profile": "Profile", "zone": "Zone", "x": "X", "y": "Y", "camp": "Camp",
+                     "radius": "Radius", "party_size": "Party size", "mobs": "Nearby monsters"},
+        "Supplies": {"gold": "Gold", "bank_gold": "Storage gold", "free_slots": "Free slots",
+                     "potions": "Potions", "scrolls": "Scrolls"},
+    }
+    groups = [(heading, [(label, display_measurement(member.latest.get(field))) for field, label in fields.items()])
+              for heading, fields in sections.items()]
+    online = (current_time() - member.received_at).total_seconds() <= STALE_SECONDS
+    return render(request, "sroster/character.html", {
+        "player": player, "active": "roster", "member": member, "online": online, "groups": groups,
+    })
+
+
+@never_cache
+@require_GET
+def installations(request):
+    player = current_player(request)
+    if player is None:
+        return redirect("login")
+    return render(request, "sroster/installations.html", {"player": player, "active": "installations"})
 
 
 @never_cache
@@ -58,7 +137,7 @@ def create_installation(request):
         return HttpResponse("Enter an installation name (1 to 100 characters).", status=400)
     token = "sroster_" + secrets.token_urlsafe(32)
     installation = Installation.objects.create(owner=player, name=name, credential_digest=digest(token))
-    return render(request, "sroster/credential.html", {"installation": installation, "token": token}, status=201)
+    return render(request, "sroster/credential.html", {"player": player, "active": "installations", "installation": installation, "token": token}, status=201)
 
 
 @require_POST
@@ -71,7 +150,7 @@ def revoke_installation(request, pk):
         if installation.revoked_at is None:
             installation.revoked_at = current_time()
             installation.save(update_fields=["revoked_at"])
-    return redirect("home")
+    return redirect("installations")
 
 
 @csrf_exempt

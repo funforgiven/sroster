@@ -2,7 +2,7 @@ from authlib.integrations.base_client import OAuthError
 from authlib.integrations.django_client import OAuth
 from django.conf import settings
 from django.http import HttpResponse, HttpResponseForbidden
-from django.shortcuts import redirect, render
+from django.shortcuts import redirect
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
@@ -30,12 +30,6 @@ def oidc_client():
 
 def current_player(request):
     return Player.objects.filter(pk=request.session.get("player_id")).first()
-
-
-@never_cache
-@require_GET
-def home(request):
-    return render(request, "sroster/home.html", {"player": current_player(request)})
 
 
 @never_cache

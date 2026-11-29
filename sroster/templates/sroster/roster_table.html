@@ -1,0 +1,14 @@
+{% if members %}
+  <p class="summary">{{ online }} of {{ members|length }} online{% if mean_rate != None %} · Average {{ mean_rate|floatformat:"0g" }} XP/min{% endif %}</p>
+  <div class="table-scroll"><table>
+    <thead><tr><th>Character</th><th>Server</th><th>Status</th><th>Level</th><th>HP</th><th>XP/min</th><th>Camp</th><th>Last report</th></tr></thead>
+    <tbody>{% for member in members %}<tr>
+      <td><a href="{% url 'character' member.id %}">{{ member.name }}</a></td><td>{{ member.server }}</td>
+      <td>{% if member.online %}<span class="online">Online</span>{% else %}<span class="stale">Stale</span>{% endif %}</td>
+      <td>{{ member.level }}</td><td>{{ member.hp|default_if_none:"—" }} / {{ member.hp_max|default_if_none:"—" }}</td>
+      <td>{{ member.xp_rate|floatformat:"0g"|default:"—" }}</td><td>{{ member.camp|default:"—" }}</td><td>{{ member.age }}s ago</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+{% else %}
+  <div class="panel empty"><h2>Waiting for character reports</h2><p>Characters appear here when a connected phBot installation reports. The roster shows the last 24 hours.</p><a href="{% url 'installations' %}">Manage installations</a></div>
+{% endif %}

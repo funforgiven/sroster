@@ -1,32 +1,33 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sroster</title>
-</head>
-<body>
-  <main>
-    <h1>Sroster</h1>
-    {% if player %}
-      <p>Signed in as {{ player.display_name }}</p>
-      <h2>Installations</h2>
-      {% for installation in player.installations.all %}
-        <p>{{ installation.name }}{% if installation.revoked_at %} · Revoked{% endif %}</p>
-        {% if not installation.revoked_at %}
-          <form method="post" action="{% url 'revoke-installation' installation.pk %}">{% csrf_token %}<button>Revoke {{ installation.name }}</button></form>
-        {% endif %}
-      {% endfor %}
-      <form method="post" action="{% url 'create-installation' %}">
-        {% csrf_token %}<label>PC name <input name="name" maxlength="100" required></label>
-        <button>Create plugin credential</button>
-      </form>
-      <p><a href="{% url 'roster' %}">Live roster data</a></p>
-      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button>Sign out</button></form>
-    {% else %}
-      <p>Sign in to manage your Silkroad characters.</p>
-      <a href="{% url 'login' %}">Sign in with ZITADEL</a>
-    {% endif %}
-  </main>
-</body>
-</html>
+{% extends "sroster/base.html" %}
+{% block title %}{% if player %}Party roster{% else %}Sign in{% endif %} · Sroster{% endblock %}
+{% block content %}
+{% if player %}
+  <h1>Party roster</h1>
+  <div id="roster">{% include "sroster/roster_table.html" %}</div>
+  <p id="refresh-status" role="status" hidden>Connection interrupted. Retrying…</p>
+  <script>
+    const roster = document.getElementById('roster');
+    const statusMessage = document.getElementById('refresh-status');
+    async function refresh() {
+      if (!document.hidden) {
+        try {
+          const response = await fetch("{% url 'roster-table' %}", {cache: 'no-store'});
+          if (response.status === 401) { location.replace("{% url 'home' %}"); return; }
+          if (!response.ok) throw new Error();
+          roster.innerHTML = await response.text();
+          statusMessage.hidden = true;
+        } catch { statusMessage.hidden = false; }
+      }
+      setTimeout(refresh, 10000);
+    }
+    setTimeout(refresh, 10000);
+  </script>
+{% else %}
+  <section class="intro">
+    <p class="eyebrow">Silkroad Online</p>
+    <h1>Party roster</h1>
+    <p>Sign in to see your characters, follow their progress, and connect your phBot installations.</p>
+    <a class="primary" href="{% url 'login' %}">Sign in with ZITADEL</a>
+  </section>
+{% endif %}
+{% endblock %}
