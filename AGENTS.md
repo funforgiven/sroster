@@ -11,6 +11,13 @@ Include 3D in feature parity. Audit its behavior with the other features, and st
 - Every user-facing read, command, settings change, share and live update must be available through the documented API with the same permissions and results. The frontend consumes those endpoints. Keep business rules and data access in the backend; avoid coupling UI features to backend templates or HTML fragments.
 - Deliver each feature with its API contract, server-side permission checks and direct API tests. Exercise the same behavior through the frontend before marking parity complete. Keep the browser session server-managed and protect state changes against CSRF across the deployment boundary.
 
+## Repository structure and engineering principles
+
+- Keep `frontend/` for the Vite client, `backend/` for the Axum service, and `plugin/` for the Python phBot adapter. Keep each component’s tests, dependency manifest, lockfile and build command with that component where applicable. Document shared HTTP and WebSocket contracts in `docs/`. Deployment definitions belong in the sibling infra repository.
+- Apply SOLID where it helps the reader identify who owns a behavior. Keep transport, authorization rules, persistence and presentation responsibilities distinct. Introduce a trait or replaceable adapter when a second implementation or a concrete test boundary needs it.
+- Apply KISS and YAGNI. Prefer the simplest implementation that passes the current feature’s acceptance tests. Reuse an established component before adding a dependency, framework, abstraction, service or directory. Keep features small enough to review from input to output.
+- Record newly agreed product, architecture and operational decisions in the appropriate repository document as work proceeds. Use this file for standing rules, `README.md` for layout and running the project, and `PLAN.md` for dated evidence, gaps and acceptance checks. Keep secret values and personal authentication inputs out of all three.
+
 ## Development and operations
 
 - Commit and push progress in small, coherent increments so work is visible on GitHub. Use Conventional Commit messages, run the checks relevant to each change, and verify the push to the working branch.
