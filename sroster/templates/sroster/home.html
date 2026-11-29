@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sroster</title>
+</head>
+<body>
+  <main>
+    <h1>Sroster</h1>
+    {% if player %}
+      <p>Signed in as {{ player.display_name }}</p>
+      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button>Sign out</button></form>
+    {% else %}
+      <p>Sign in to manage your Silkroad characters.</p>
+      <a href="{% url 'login' %}">Sign in with ZITADEL</a>
+    {% endif %}
+  </main>
+</body>
+</html>
