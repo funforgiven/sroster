@@ -75,3 +75,12 @@ class IdentityTests(TestCase):
     def test_unknown_state_and_csrf(self):
         self.assertEqual(self.client.get("/auth/callback", {"code": "x", "state": "unknown"}).status_code, 403)
         self.assertEqual(Client(enforce_csrf_checks=True).post("/auth/logout").status_code, 403)
+
+    def test_callback_query_is_absent_from_server_access_log(self):
+        import logging
+        from sroster.access_log import OmitQueryStrings
+
+        record = logging.LogRecord("django.server", logging.INFO, "", 0, '"%s" %s %s',
+                                   ("GET /auth/callback?code=private&state=private HTTP/1.1", "302", "0"), None)
+        OmitQueryStrings().filter(record)
+        self.assertEqual(record.getMessage(), '"GET /auth/callback HTTP/1.1" 302 0')

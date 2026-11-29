@@ -47,3 +47,12 @@ OIDC_ISSUER = "https://auth.cloud.fahrican.com"
 OIDC_CLIENT_ID = os.environ.get("SROSTER_OIDC_CLIENT_ID")
 OIDC_CLIENT_SECRET = os.environ.get("SROSTER_OIDC_CLIENT_SECRET")
 OIDC_ORGANIZATION = os.environ.get("SROSTER_OIDC_ORG_ID")
+
+# OIDC callback URLs contain a single-use authorization code and session state.
+LOGGING = {
+    "version": 1, "disable_existing_loggers": False,
+    "filters": {"omit_query": {"()": "sroster.access_log.OmitQueryStrings"}},
+    "loggers": {"django.server": {"handlers": ["console"], "filters": ["omit_query"],
+                                   "level": "INFO", "propagate": False}},
+    "handlers": {"console": {"class": "logging.StreamHandler"}},
+}
