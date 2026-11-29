@@ -1,0 +1,269 @@
+use axum::{
+    Json,
+    extract::{Query, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Redirect, Response},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use openidconnect::{
+    AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet, EndpointNotSet,
+    EndpointSet, IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope,
+    core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata},
+    reqwest,
+};
+use rand::RngCore;
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+use crate::db::{ApiError, App, Result};
+
+const ISSUER: &str = "https://auth.cloud.fahrican.com";
+type Client = CoreClient<
+    EndpointSet,
+    EndpointNotSet,
+    EndpointNotSet,
+    EndpointNotSet,
+    EndpointMaybeSet,
+    EndpointMaybeSet,
+>;
+
+pub fn random() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+pub fn digest(s: &str) -> String {
+    format!("{:x}", Sha256::digest(s.as_bytes()))
+}
+
+fn unavailable() -> ApiError {
+    ApiError(StatusCode::SERVICE_UNAVAILABLE, "Sign-in is unavailable.")
+}
+fn denied() -> ApiError {
+    ApiError(StatusCode::FORBIDDEN, "Sign-in could not be verified.")
+}
+pub fn unauthenticated() -> ApiError {
+    ApiError(StatusCode::UNAUTHORIZED, "Sign in to continue.")
+}
+
+async fn client(app: &App) -> Result<(Client, reqwest::Client)> {
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|_| unavailable())?;
+    let issuer = IssuerUrl::new(ISSUER.to_owned()).map_err(|_| unavailable())?;
+    let metadata = CoreProviderMetadata::discover_async(issuer, &http)
+        .await
+        .map_err(|_| unavailable())?;
+    let c = CoreClient::from_provider_metadata(
+        metadata,
+        ClientId::new(std::env::var("SROSTER_OIDC_CLIENT_ID").map_err(|_| unavailable())?),
+        Some(ClientSecret::new(
+            std::env::var("SROSTER_OIDC_CLIENT_SECRET").map_err(|_| unavailable())?,
+        )),
+    )
+    .set_redirect_uri(
+        RedirectUrl::new(format!("{}/auth/callback", app.origin)).map_err(|_| unavailable())?,
+    );
+    Ok((c, http))
+}
+
+fn cookie(app: &App, name: &str, token: &str, ttl: u32, path: &str) -> HeaderValue {
+    let secure = if app.origin.starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    };
+    format!("{name}={token}; Path={path}; Max-Age={ttl}; HttpOnly; SameSite=Lax{secure}")
+        .parse()
+        .unwrap()
+}
+
+fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|h| h.to_str().ok())
+        .flat_map(|h| h.split(';'))
+        .filter_map(|c| c.trim().split_once('='))
+        .find(|(k, v)| *k == name && v.len() == 43)
+        .map(|(_, v)| v.to_owned())
+}
+
+pub async fn login(State(app): State<App>) -> Result<Response> {
+    let (client, _) = client(&app).await?;
+    let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
+    let (url, state, nonce) = client
+        .authorize_url(
+            CoreAuthenticationFlow::AuthorizationCode,
+            CsrfToken::new_random,
+            Nonce::new_random,
+        )
+        .add_scope(Scope::new("profile".into()))
+        .add_scope(Scope::new("urn:zitadel:iam:user:resourceowner".into()))
+        .set_pkce_challenge(challenge)
+        .url();
+    let binding = random();
+    let hash = digest(&binding);
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        tx.execute("DELETE FROM oidc_attempts WHERE expires <= unixepoch()", [])?;
+        tx.execute(
+            "INSERT INTO oidc_attempts VALUES (?1,?2,?3,?4,unixepoch()+600)",
+            params![hash, state.secret(), nonce.secret(), verifier.secret()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
+    .await?;
+    let mut response = Redirect::to(url.as_str()).into_response();
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        cookie(&app, "sroster_login", &binding, 600, "/auth"),
+    );
+    Ok(response)
+}
+
+#[derive(Deserialize)]
+pub struct Callback {
+    state: String,
+    code: String,
+}
+
+pub async fn callback(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<Callback>,
+) -> Result<Response> {
+    let binding = read_cookie(&headers, "sroster_login").ok_or_else(denied)?;
+    let (nonce,verifier): (String,String) = app.db(move |db| {
+        db.query_row("DELETE FROM oidc_attempts WHERE digest=?1 AND state=?2 AND expires>unixepoch() RETURNING nonce,verifier",
+            params![digest(&binding),query.state], |r| Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(denied)
+    }).await?;
+    let (c, http) = client(&app).await?;
+    let tokens = c
+        .exchange_code(AuthorizationCode::new(query.code))
+        .map_err(|_| unavailable())?
+        .set_pkce_verifier(PkceCodeVerifier::new(verifier))
+        .request_async(&http)
+        .await
+        .map_err(|_| denied())?;
+    let id_token = tokens.extra_fields().id_token().ok_or_else(denied)?;
+    let claims = id_token
+        .claims(&c.id_token_verifier(), &Nonce::new(nonce))
+        .map_err(|_| denied())?;
+    // The core claims verifier checks issuer, audience, signature, expiry and nonce.
+    // Read the issuer-specific organization claim from this same verified ID token.
+    let compact = id_token.to_string();
+    let payload = compact
+        .split('.')
+        .nth(1)
+        .and_then(|s| URL_SAFE_NO_PAD.decode(s).ok())
+        .ok_or_else(denied)?;
+    let org = std::env::var("SROSTER_OIDC_ORG_ID").map_err(|_| unavailable())?;
+    let values: Value = serde_json::from_slice(&payload).map_err(|_| denied())?;
+    if org.is_empty() || values["urn:zitadel:iam:user:resourceowner:id"].as_str() != Some(&org) {
+        return Err(denied());
+    }
+    let sub = claims.subject().to_string();
+    if sub.is_empty() || sub.len() > 255 {
+        return Err(denied());
+    }
+    let name: String = values["name"]
+        .as_str()
+        .or_else(|| values["preferred_username"].as_str())
+        .unwrap_or("Player")
+        .chars()
+        .take(255)
+        .collect();
+    let session = random();
+    let session_hash = digest(&session);
+    let old = read_cookie(&headers, "sroster_session").map(|s| digest(&s));
+    app.db(move |db| {
+        let tx=db.transaction()?;
+        let id:i64=tx.query_row("INSERT INTO sroster_player (issuer,subject,display_name,friend_code) VALUES (?1,?2,?3,?4)
+            ON CONFLICT(issuer,subject) DO UPDATE SET display_name=excluded.display_name RETURNING id",
+            params![ISSUER,sub,name,uuid::Uuid::new_v4().simple().to_string()], |r|r.get(0))?;
+        tx.execute("DELETE FROM web_sessions WHERE digest=?1 OR expires <= unixepoch()",[old])?;
+        tx.execute("INSERT INTO web_sessions VALUES (?1,?2,?3,unixepoch()+28800)",params![session_hash,id,random()])?;
+        tx.commit()?; Ok(())
+    }).await?;
+    let mut response = Redirect::to("/").into_response();
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        cookie(&app, "sroster_login", "", 0, "/auth"),
+    );
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        cookie(&app, "sroster_session", &session, 28800, "/"),
+    );
+    Ok(response)
+}
+
+#[derive(Clone, Serialize)]
+pub struct User {
+    #[serde(skip)]
+    pub id: i64,
+    pub name: String,
+    pub friend_code: String,
+    #[serde(skip)]
+    pub csrf: String,
+}
+
+pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
+    let hash = digest(&read_cookie(headers, "sroster_session").ok_or_else(unauthenticated)?);
+    app.db(move |db| {
+        db.query_row("SELECT p.id,p.display_name,p.friend_code,s.csrf FROM web_sessions s JOIN sroster_player p ON p.id=s.player
+            WHERE s.digest=?1 AND s.expires>unixepoch()",[hash],|r| Ok(User{id:r.get(0)?,name:r.get(1)?,friend_code:r.get(2)?,csrf:r.get(3)?}))
+            .optional()?.ok_or_else(unauthenticated)
+    }).await
+}
+
+pub async fn writer(app: &App, headers: &HeaderMap) -> Result<User> {
+    let u = user(app, headers).await?;
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        if origin.as_bytes() != app.origin.as_bytes() {
+            return Err(ApiError(StatusCode::FORBIDDEN, "Origin rejected."));
+        }
+    }
+    let token = headers
+        .get("x-csrf-token")
+        .map(HeaderValue::as_bytes)
+        .unwrap_or_default();
+    if !bool::from(u.csrf.as_bytes().ct_eq(token)) {
+        return Err(ApiError(StatusCode::FORBIDDEN, "CSRF token rejected."));
+    }
+    Ok(u)
+}
+
+pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    match user(&app, &headers).await {
+        Ok(u) => Ok(Json(json!({"user":u,"csrf_token":u.csrf}))),
+        Err(ApiError(StatusCode::UNAUTHORIZED, _)) => {
+            Ok(Json(json!({"user":null,"csrf_token":null})))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response> {
+    writer(&app, &headers).await?;
+    let hash = digest(&read_cookie(&headers, "sroster_session").ok_or_else(unauthenticated)?);
+    app.db(move |db| {
+        db.execute("DELETE FROM web_sessions WHERE digest=?1", [hash])?;
+        Ok(())
+    })
+    .await?;
+    app.notify();
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        cookie(&app, "sroster_session", "", 0, "/"),
+    );
+    Ok(response)
+}

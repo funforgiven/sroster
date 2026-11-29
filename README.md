@@ -15,6 +15,10 @@ Sroster is a local-first development project for a free Silkroad Online dashboar
 
 Keep each feature’s business rules in the backend and expose its full behavior through a documented API. Tests at the API boundary and in the browser establish parity. Apply SOLID, KISS and YAGNI when choosing module boundaries and adding dependencies. Keep local development and live plugin testing separate from the production rollout.
 
+## Run the Axum API
+
+From the repository root, run `cargo run --manifest-path backend/Cargo.toml`. It listens on `127.0.0.1:8001` and opens the existing local SQLite database. Override `SROSTER_BIND`, `SROSTER_DB` or `SROSTER_ORIGIN` for other development setups. The OIDC variables below apply to both backends during migration. Run `cargo test --manifest-path backend/Cargo.toml` to check HTTP and WebSocket access. See the [HTTP and WebSocket contract](docs/api.md).
+
 ## Run the Django reference locally
 
 Use Python 3.12 or newer and `uv`. The default development origin is `http://localhost:8000`. The Django session key belongs in the process environment. Keep the same private value between runs for persistent sessions.

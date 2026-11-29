@@ -1,0 +1,78 @@
+use crate::{
+    auth,
+    db::{App, Result},
+};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::HeaderMap,
+};
+use chrono::Utc;
+use rusqlite::{Connection, Row, params};
+use serde_json::{Value, json};
+
+// Account grants automatically include later characters. All reads, including
+// live snapshots, use the same owner/character/account predicate.
+pub const VISIBLE: &str =
+    "(c.owner_id=?1 OR EXISTS(SELECT 1 FROM sroster_friendgrant g WHERE g.grantee_id=?1
+    AND (g.character_id=c.id OR g.account_id=c.account_id)))";
+const COLUMNS: &str = "c.id,c.name,c.server,c.latest,unixepoch(c.received_at)";
+
+fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
+    let raw: String = row.get(3)?;
+    let mut record: Value = serde_json::from_str(&raw).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    let seen: i64 = row.get(4)?;
+    record["id"] = json!(row.get::<_, i64>(0)?);
+    record["name"] = json!(row.get::<_, String>(1)?);
+    record["server"] = json!(row.get::<_, String>(2)?);
+    record["received_at"] = json!(seen);
+    record["online"] = json!(now - seen <= 90);
+    Ok(record)
+}
+
+pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
+    );
+    let mut statement = db.prepare(&sql)?;
+    let members = statement
+        .query_map(params![owner, now - 86400], |r| member(r, now))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let online: Vec<_> = members.iter().filter(|m| m["online"] == true).collect();
+    let rates: Option<Vec<_>> = online.iter().map(|m| m["xp_rate"].as_f64()).collect();
+    let mean = rates
+        .filter(|v| !v.is_empty())
+        .map(|v| v.iter().sum::<f64>() / v.len() as f64);
+    Ok(json!({"now":now,"members":members,"online":online.len(),"mean_rate":mean}))
+}
+
+pub async fn party(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let player = auth::user(&app, &headers).await?;
+    Ok(Json(
+        app.db(move |db| snapshot(db, player.id, Utc::now().timestamp()))
+            .await?,
+    ))
+}
+
+pub async fn detail(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let player = auth::user(&app, &headers).await?;
+    let sql=format!("SELECT {COLUMNS}, CASE WHEN c.owner_id=?1 THEN 'owner' WHEN EXISTS(SELECT 1 FROM sroster_friendgrant g
+        WHERE g.grantee_id=?1 AND g.access='play' AND (g.character_id=c.id OR g.account_id=c.account_id)) THEN 'play' ELSE 'read' END
+        FROM sroster_character c WHERE {VISIBLE} AND c.id=?2");
+    Ok(Json(
+        app.db(move |db| {
+            Ok(db.query_row(&sql, params![player.id, id], |r| {
+                Ok(json!({
+                    "character":member(r,Utc::now().timestamp())?,"access":r.get::<_,String>(5)?
+                }))
+            })?)
+        })
+        .await?,
+    ))
+}

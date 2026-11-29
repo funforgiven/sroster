@@ -1,0 +1,95 @@
+-- Tables created by the initial Sroster development receiver are adopted in place.
+
+CREATE TABLE IF NOT EXISTS "sroster_installation" (
+    "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+    "name" varchar(100) NOT NULL,
+    "credential_digest" varchar(64) NOT NULL UNIQUE,
+    "created_at" datetime NOT NULL,
+    "revoked_at" datetime NULL,
+    "owner_id" bigint NOT NULL REFERENCES "sroster_player" ("id") DEFERRABLE INITIALLY DEFERRED
+);
+
+CREATE TABLE IF NOT EXISTS "sroster_character" (
+    "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+    "server" varchar(120) NOT NULL,
+    "name" varchar(120) NOT NULL,
+    "reported_at" bigint NOT NULL,
+    "received_at" datetime NOT NULL,
+    "latest" text NOT NULL CHECK ((JSON_VALID("latest") OR "latest" IS NULL)),
+    "xp_samples" text NOT NULL CHECK ((JSON_VALID("xp_samples") OR "xp_samples" IS NULL)),
+    "owner_id" bigint NOT NULL REFERENCES "sroster_player" ("id") DEFERRABLE INITIALLY DEFERRED,
+    "installation_id" bigint NOT NULL REFERENCES "sroster_installation" ("id") DEFERRABLE INITIALLY DEFERRED,
+    "account_id" bigint NULL REFERENCES "sroster_gameaccount" ("id") DEFERRABLE INITIALLY DEFERRED,
+    CONSTRAINT "unique_owned_character" UNIQUE ("owner_id", "server", "name")
+);
+
+CREATE TABLE IF NOT EXISTS "sroster_publiclink" (
+    "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+    "digest" varchar(64) NOT NULL UNIQUE,
+    "label" varchar(80) NOT NULL,
+    "sections" text NOT NULL CHECK ((JSON_VALID("sections") OR "sections" IS NULL)),
+    "created_at" datetime NOT NULL,
+    "revoked_at" datetime NULL,
+    "character_id" bigint NOT NULL REFERENCES "sroster_character" ("id") DEFERRABLE INITIALLY DEFERRED
+);
+
+CREATE TABLE IF NOT EXISTS "sroster_player" (
+    "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+    "issuer" varchar(200) NOT NULL,
+    "subject" varchar(255) NOT NULL,
+    "display_name" varchar(255) NOT NULL,
+    "friend_code" char(32) NOT NULL UNIQUE,
+    CONSTRAINT "unique_oidc_identity" UNIQUE ("issuer", "subject")
+);
+
+CREATE TABLE IF NOT EXISTS "sroster_gameaccount" (
+    "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+    "server" varchar(120) NOT NULL,
+    "number" bigint unsigned NOT NULL CHECK ("number" >= 0),
+    "owner_id" bigint NOT NULL REFERENCES "sroster_player" ("id") DEFERRABLE INITIALLY DEFERRED,
+    CONSTRAINT "unique_game_account" UNIQUE ("owner_id", "server", "number")
+);
+
+CREATE TABLE IF NOT EXISTS "sroster_friendgrant" (
+    "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+    "access" varchar(4) NOT NULL,
+    "character_id" bigint NULL REFERENCES "sroster_character" ("id") DEFERRABLE INITIALLY DEFERRED,
+    "grantee_id" bigint NOT NULL REFERENCES "sroster_player" ("id") DEFERRABLE INITIALLY DEFERRED,
+    "account_id" bigint NULL REFERENCES "sroster_gameaccount" ("id") DEFERRABLE INITIALLY DEFERRED,
+    CONSTRAINT "one_grant_target" CHECK ((("account_id" IS NULL AND "character_id" IS NOT NULL) OR ("account_id" IS NOT NULL AND "character_id" IS NULL))),
+    CONSTRAINT "unique_character_grant" UNIQUE ("grantee_id", "character_id"),
+    CONSTRAINT "unique_account_grant" UNIQUE ("grantee_id", "account_id")
+);
+
+CREATE INDEX IF NOT EXISTS "sroster_installation_owner_id_c3b887d4" ON "sroster_installation" ("owner_id");
+
+CREATE INDEX IF NOT EXISTS "sroster_character_owner_id_da3aecfc" ON "sroster_character" ("owner_id");
+
+CREATE INDEX IF NOT EXISTS "sroster_character_installation_id_40dfbf0e" ON "sroster_character" ("installation_id");
+
+CREATE INDEX IF NOT EXISTS "sroster_publiclink_character_id_334e131a" ON "sroster_publiclink" ("character_id");
+
+CREATE INDEX IF NOT EXISTS "sroster_character_account_id_364e848c" ON "sroster_character" ("account_id");
+
+CREATE INDEX IF NOT EXISTS "sroster_gameaccount_owner_id_e8d8de14" ON "sroster_gameaccount" ("owner_id");
+
+CREATE INDEX IF NOT EXISTS "sroster_friendgrant_character_id_a22a1150" ON "sroster_friendgrant" ("character_id");
+
+CREATE INDEX IF NOT EXISTS "sroster_friendgrant_grantee_id_473b15c8" ON "sroster_friendgrant" ("grantee_id");
+
+CREATE INDEX IF NOT EXISTS "sroster_friendgrant_account_id_66742765" ON "sroster_friendgrant" ("account_id");
+
+CREATE TABLE IF NOT EXISTS web_sessions (
+    digest TEXT PRIMARY KEY,
+    player INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    csrf TEXT NOT NULL,
+    expires INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS oidc_attempts (
+    digest TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    nonce TEXT NOT NULL,
+    verifier TEXT NOT NULL,
+    expires INTEGER NOT NULL
+);
