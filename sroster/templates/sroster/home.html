@@ -10,6 +10,18 @@
     <h1>Sroster</h1>
     {% if player %}
       <p>Signed in as {{ player.display_name }}</p>
+      <h2>Installations</h2>
+      {% for installation in player.installations.all %}
+        <p>{{ installation.name }}{% if installation.revoked_at %} · Revoked{% endif %}</p>
+        {% if not installation.revoked_at %}
+          <form method="post" action="{% url 'revoke-installation' installation.pk %}">{% csrf_token %}<button>Revoke {{ installation.name }}</button></form>
+        {% endif %}
+      {% endfor %}
+      <form method="post" action="{% url 'create-installation' %}">
+        {% csrf_token %}<label>PC name <input name="name" maxlength="100" required></label>
+        <button>Create plugin credential</button>
+      </form>
+      <p><a href="{% url 'roster' %}">Live roster data</a></p>
       <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button>Sign out</button></form>
     {% else %}
       <p>Sign in to manage your Silkroad characters.</p>

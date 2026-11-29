@@ -1,0 +1,122 @@
+import hashlib
+import json
+import secrets
+from datetime import timedelta
+
+from django.core.exceptions import RequestDataTooBig
+from django.db import transaction
+from django.http import HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.timezone import now as current_time
+from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_GET, require_POST
+
+from .identity import current_player
+from .models import Character, Installation
+from .telemetry import ROSTER_SECONDS, STALE_SECONDS, clean_report, record_experience
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def current_roster(player, now):
+    members = player.characters.filter(
+        received_at__gte=now - timedelta(seconds=ROSTER_SECONDS)
+    ).order_by("server", "name")
+    return [
+        {
+            **member.latest,
+            "name": member.name,
+            "server": member.server,
+            "received_at": int(member.received_at.timestamp()),
+            "online": (now - member.received_at).total_seconds() <= STALE_SECONDS,
+        }
+        for member in members
+    ]
+
+
+@never_cache
+@require_GET
+def roster(request):
+    player = current_player(request)
+    if player is None:
+        return HttpResponse(status=401)
+    now = current_time()
+    return JsonResponse({"now": int(now.timestamp()), "members": current_roster(player, now)})
+
+
+@never_cache
+@require_POST
+def create_installation(request):
+    player = current_player(request)
+    if player is None:
+        return HttpResponse(status=401)
+    name = request.POST.get("name", "").strip()
+    if not 1 <= len(name) <= 100:
+        return HttpResponse("Enter an installation name (1 to 100 characters).", status=400)
+    token = "sroster_" + secrets.token_urlsafe(32)
+    installation = Installation.objects.create(owner=player, name=name, credential_digest=digest(token))
+    return render(request, "sroster/credential.html", {"installation": installation, "token": token}, status=201)
+
+
+@require_POST
+def revoke_installation(request, pk):
+    player = current_player(request)
+    if player is None:
+        return HttpResponse(status=401)
+    with transaction.atomic():
+        installation = get_object_or_404(Installation.objects.select_for_update(), owner=player, pk=pk)
+        if installation.revoked_at is None:
+            installation.revoked_at = current_time()
+            installation.save(update_fields=["revoked_at"])
+    return redirect("home")
+
+
+@csrf_exempt
+@require_POST
+def ingest(request):
+    # This endpoint accepts only installation credentials; browser cookies
+    # carry no authority to publish a report.
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not token.startswith("sroster_") or len(token) > 128:
+        return HttpResponse(status=401)
+    if request.content_type != "application/json":
+        return HttpResponse(status=415)
+    try:
+        if int(request.META.get("CONTENT_LENGTH") or 0) > 65536:
+            return HttpResponse(status=413)
+        body = request.body
+        if len(body) > 65536:
+            return HttpResponse(status=413)
+        now = current_time()
+        data = json.loads(body)
+        report = clean_report(data, now.timestamp())
+    except RequestDataTooBig:
+        return HttpResponse(status=413)
+    except (ValueError, RecursionError):
+        return HttpResponse(status=400)
+    with transaction.atomic():
+        installation = Installation.objects.select_for_update().filter(
+            credential_digest=digest(token), revoked_at__isnull=True
+        ).first()
+        if installation is None:
+            return HttpResponse(status=401)
+        timestamp = data["at"]
+        character, created = Character.objects.select_for_update().get_or_create(
+            owner_id=installation.owner_id, server=data["server"], name=data["name"],
+            defaults={"installation": installation, "reported_at": timestamp, "received_at": now},
+        )
+        if not created and timestamp <= character.reported_at:
+            return HttpResponse(status=204 if timestamp == character.reported_at else 409)
+        samples = character.xp_samples
+        if (now - character.received_at).total_seconds() > STALE_SECONDS:
+            samples = []
+        character.xp_samples = record_experience(samples, timestamp, report)
+        character.installation = installation
+        character.reported_at = timestamp
+        character.received_at = now
+        character.latest = report
+        character.save()
+    return HttpResponse(status=204)

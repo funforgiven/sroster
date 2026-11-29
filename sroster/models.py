@@ -10,3 +10,27 @@ class Player(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["issuer", "subject"], name="unique_oidc_identity"),
         ]
+
+
+class Installation(models.Model):
+    owner = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="installations")
+    name = models.CharField(max_length=100)
+    credential_digest = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    revoked_at = models.DateTimeField(null=True)
+
+
+class Character(models.Model):
+    owner = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="characters")
+    server = models.CharField(max_length=120)
+    name = models.CharField(max_length=120)
+    installation = models.ForeignKey(Installation, on_delete=models.PROTECT)
+    reported_at = models.BigIntegerField()
+    received_at = models.DateTimeField()
+    latest = models.JSONField(default=dict)
+    xp_samples = models.JSONField(default=list)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "server", "name"], name="unique_owned_character"),
+        ]
