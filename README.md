@@ -22,3 +22,18 @@ For tests, run `uv run python manage.py test` with `SROSTER_SECRET_KEY` set. The
 An owner creates a per-PC credential after signing in. The plugin posts JSON version 1 to `/v1/report` using `Authorization: Bearer <installation credential>`. Each report includes the Unix timestamp in `at`, server name, character name and level. Optional measurements use the [existing monitor's field names](../infra/deployments/homelab/cluster/apps/legion-party/README.md). Send every 20 seconds. A successful or duplicate report returns HTTP 204. An older report returns 409.
 
 The owner's authenticated `GET /api/party` returns the recent roster and server time. Reports become stale after 90 seconds. The current roster includes characters seen during the last 24 hours. Revoking a credential stops further reports from that installation.
+
+### Install on phBot
+
+Copy [Sroster.py](plugin/Sroster.py) to the phBot `Plugins` directory. Create a plugin credential for that PC in the dashboard and save the value in an owner-readable file on the PC. Set `token_file` in `Config/Sroster.json` to its path. Relative paths resolve from `Config`. Supply the local development receiver's CA certificate when using private TLS.
+
+```json
+{
+  "endpoint": "https://your-dev-host.example/v1/report",
+  "token_file": "C:/path/to/private/sroster.token",
+  "ca_file": "C:/path/to/dev-ca.pem",
+  "characters": [{"server": "Legion", "name": "Rooftrollen"}]
+}
+```
+
+Reload the plugin list in the Blade's phBot and enable Sroster. Check for its first report in the signed-in roster. Add the remaining five server/name pairs after verifying the Blade. An empty list pauses reporting. Omitting `characters` enrolls all characters on that installation. The plugin rereads this file every 20 seconds.
