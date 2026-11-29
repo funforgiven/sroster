@@ -1,0 +1,20 @@
+# Working on Sroster
+
+Sroster is a free Silkroad Online dashboard and phBot integration. The public deployment will serve provisioned players and people viewing shared characters. Every gameplay feature is available to every player. Omit billing, subscriptions, and commercial feature gates.
+
+Include 3D in feature parity. Audit its behavior with the other features, and start its implementation only when every other feature is ready.
+
+## Development and operations
+
+- Commit and push progress in small, coherent increments so work is visible on GitHub. Use Conventional Commit messages, run the checks relevant to each change, and verify the push to the working branch.
+- Run the application locally during development. Give the plugin on Gorgonzola a LAN-reachable development endpoint and a separate, revocable installation credential. Keep production publishing and the current monitor working during development.
+- Use the sibling [infra repository](../infra/) for Gorgonzola access, identity configuration, networking, secrets, and deployment. Use the [Legion operating notes](../lsro-legion/AGENTS.md) for phBot instances, character identity, and party operations. Follow the [PiKVM runbook](../infra/deployments/homelab/pikvm/README.md) when using the console.
+- Test plugin installs and updates on Gorgonzola. Start with Rooftrollen (the Blade), verify fresh data, then roll out to the other five owned instances. Limit reversible live-command tests to the Blade and restore its previous state. Keep credentials, agent tokens, chat keys, and login codes out of Git, diagnostics, and captures.
+- Keep the dated feature evidence, implementation status, and release criteria in [PLAN.md](PLAN.md). Deploy to `sroster.fahrican.com` through infra after demonstrating parity with SROverseer's noncommercial features and the [existing party monitor](../infra/deployments/homelab/cluster/apps/legion-party/README.md). Retire the old monitor after side-by-side production verification.
+
+## Identity and sharing
+
+- Use the existing ZITADEL issuer. The operator provisions users. Create the Sroster profile on the first authorized login. Use a dedicated OIDC client, authorization code with PKCE, exact local and production callback registrations, server-side session handling, and revocable plugin credentials.
+- Characters start private. Owners can grant a provisioned friend read access or full gameplay access to a whole Silkroad account (including future characters) or selected characters. Gameplay writes include commands and settings. Owners alone control grants, ownership, and installation credentials.
+- Enforce grants on the server for reads, live subscriptions, and commands. Check ownership at the time of dispatch. Revocations must take effect on existing live connections.
+- Anonymous links are revocable and read-only. Start with a basic character profile. Owners explicitly select additional sections such as equipment, location, inventory, and activity. Always exclude private chat, account identifiers, credentials, and controls from public responses.
