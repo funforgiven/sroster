@@ -133,7 +133,7 @@ The reference regression suite is [test_reports.py](../infra/deployments/homelab
 
 ## Frontend and backend separation
 
-Run a standalone frontend and a separate backend locally, with independent build and deployment entry points. A same-origin route can serve both through infra’s gateway while sending API, authentication and plugin requests to the backend. Keep the dedicated OIDC callback exact and sessions server-managed.
+Use a Vite/React/TypeScript frontend with shadcn/ui (Base UI), TanStack Router for navigation and TanStack Query for server state. Use a Rust/Axum backend with HTTP operations and WebSocket updates. Reuse the existing SQLite development data, phBot report contract and provisioned ZITADEL client during the migration. Run the standalone frontend and backend locally, with independent build and deployment entry points. A same-origin route can serve both through infra’s gateway while sending API, authentication and plugin requests to the backend. Keep the dedicated OIDC callback exact and sessions server-managed.
 
 | Deliverable | Completion test |
 | --- | --- |
