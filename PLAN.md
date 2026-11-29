@@ -131,6 +131,17 @@ Prerequisite for this table: Connected Blade; other characters available for com
 
 The reference regression suite is [test_reports.py](../infra/deployments/homelab/cluster/apps/legion-party/tests/test_reports.py). Run `python3 -B -m unittest discover -s tests -v` from the legacy app directory.
 
+## Frontend and backend separation
+
+Run a standalone frontend and a separate backend locally, with independent build and deployment entry points. A same-origin route can serve both through infra’s gateway while sending API, authentication and plugin requests to the backend. Keep the dedicated OIDC callback exact and sessions server-managed.
+
+| Deliverable | Completion test |
+| --- | --- |
+| Migrate the initial Django-rendered roster, character details and installation/sharing forms | Start each process separately. The frontend requests structured data and renders all screens itself. The backend returns JSON or protocol responses and serves no application templates. |
+| Document and test the API for every gameplay and sharing feature | Each parity row identifies its API operation or event and a direct acceptance check. A client can perform the same operation without loading the frontend. |
+| Verify the web client against that contract | Repeat the same use case in the browser with matching results, including errors, stale data, revocation and live updates. |
+| Preserve access boundaries across independently deployed components | Verify session, CSRF, role and scope behavior at the API. Repeat owner, friend, unrelated-user and anonymous cases through the frontend. |
+
 ## Delivery order
 
 **Local implementation status, 2026-11-30.** The Django application uses database-backed sessions and identifies players by ZITADEL issuer and subject. The authorization-code callback verifies signed ID tokens and the operator's organization claim. Three tests exercised the PKCE redirect, callback, rejected identities, session lifecycle, and CSRF protection using a local signing key. Signing in against the actual dedicated client is still pending.
@@ -142,7 +153,7 @@ Anonymous character links now support separate grants for equipment, location, b
 Friend grants support provisioned recipients, whole game accounts and individually selected characters. Three integration tests cover role changes, future characters, different owners and servers, revocation during repeated reads, and owner-only sharing. The plugin uses the [documented native account ID](https://plugins.phbot.org/phbot-api/character) only on its authenticated report. New reports without an account ID lose account-level grants. Command dispatch and live gameplay permission tests remain pending.
 
 1. **Establish the reference.** Complete the Blade connection, roll out to the five remaining instances, and inventory the live product. Compare against the legacy monitor independently. Use the completed evidence rows to order implementation milestones and link each to its acceptance tests.
-2. **Build and run locally.** Run the web app and backend on the development machine. Implement Sroster plugin enrollment, identity, telemetry, roster and freshness, then the audited gameplay features. Exercise plugin updates on real phBot instances in the staged order above. Keep Sroster and PartyStats credentials independent.
+2. **Build and run locally.** Run the standalone frontend and API backend on the development machine. Implement Sroster plugin enrollment, identity, telemetry, roster and freshness, then the audited gameplay features. Exercise plugin updates on real phBot instances in the staged order above. Keep Sroster and PartyStats credentials independent.
 3. **Identity and collaboration.** Register a dedicated client with the provisioned ZITADEL issuer and separate exact development and production callbacks. Validate issuer, audience, state, nonce and PKCE using a maintained OIDC implementation. Use secure server-managed sessions and server-side grants for whole accounts or selected characters. Test owner, reader, gameplay writer, unrelated user, and anonymous viewer. Test new characters under existing grants, wrong-target commands, revocation during an open stream, and owner-selected public sections. [Infra identity configuration](../infra/components/homelab/providers/identity/main.tf) · [OAuth security best practice](https://www.rfc-editor.org/rfc/rfc9700.html) · [Session handling](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 4. **Verify all non-3D behavior.** Require a passing Sroster check for each applicable non-3D reference behavior and each legacy monitor regression. Verify reconnects, service restarts, credential rotation, database backup and restore, and rollback. Verify six current reporters on both dashboards and document discrepancies.
 5. **Implement 3D last.** Include the reference 3D entry points, inputs, controls and visible outcomes in the live audit. Begin 3D implementation only after the previous milestone passes. Verify every observed 3D behavior against the same game context and recheck non-3D regressions before release.
