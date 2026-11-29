@@ -14,7 +14,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from .identity import current_player
 from .models import Character, Installation
-from .telemetry import ROSTER_SECONDS, STALE_SECONDS, clean_report, record_experience
+from .telemetry import PUBLIC_SECTIONS, ROSTER_SECONDS, STALE_SECONDS, clean_report, record_experience
 
 
 def digest(value):
@@ -103,6 +103,7 @@ def character(request, pk):
               for heading, fields in sections.items()]
     online = (current_time() - member.received_at).total_seconds() <= STALE_SECONDS
     return render(request, "sroster/character.html", {
+        "inventory_reported": "inventory" in member.latest, "is_owner": True, "public_sections": PUBLIC_SECTIONS,
         "player": player, "active": "roster", "member": member, "online": online, "groups": groups,
     })
 

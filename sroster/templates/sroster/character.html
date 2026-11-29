@@ -10,12 +10,19 @@
       <section class="panel"><h2>{{ heading }}</h2><dl>{% for label, value in rows %}<div><dt>{{ label }}</dt><dd>{{ value|default_if_none:"—" }}</dd></div>{% endfor %}</dl></section>
     {% endfor %}
   </div>
-  <section class="panel"><h2>Inventory</h2>
-    {% if member.latest.inventory %}
-      <div class="table-scroll"><table><thead><tr><th>Slot</th><th>Item</th><th>Quantity</th><th>Plus</th><th>Durability</th></tr></thead>
-      <tbody>{% for item in member.latest.inventory %}<tr><td>{{ item.slot }}</td><td>{{ item.name }}</td>
-        <td>{{ item.quantity|default_if_none:"—" }}</td><td>{{ item.plus|default_if_none:"—" }}</td><td>{{ item.durability|default_if_none:"—" }}</td>
-      </tr>{% endfor %}</tbody></table></div>
-    {% elif "inventory" in member.latest %}<p>Bag is empty.</p>{% else %}<p>Waiting for an inventory report.</p>{% endif %}
+  {% include "sroster/inventory.html" with inventory=member.latest.inventory %}
+  {% if is_owner %}
+  <section class="panel"><h2>Public links</h2>
+    {% for link in member.public_links.all %}<div class="row"><p><strong>{{ link.label }}</strong> · Basic profile{% for section in link.sections %}, {{ section }}{% endfor %}{% if link.revoked_at %} · Revoked{% endif %}</p>
+      {% if not link.revoked_at %}<form method="post" action="{% url 'revoke-public' link.pk %}">{% csrf_token %}<button class="quiet">Revoke link</button></form>{% endif %}
+    </div>{% endfor %}
+    <form class="stack" method="post" action="{% url 'issue-public' member.pk %}">{% csrf_token %}
+      <label>Link name <input type="text" name="label" required maxlength="80"></label>
+      <fieldset><legend>Include with basic profile</legend>
+        {% for section in public_sections %}<label><input type="checkbox" name="sections" value="{{ section }}"> {{ section|capfirst }}</label>{% endfor %}
+      </fieldset>
+      <button>Create read-only link</button>
+    </form>
   </section>
+  {% endif %}
 {% endblock %}

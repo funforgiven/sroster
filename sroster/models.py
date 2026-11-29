@@ -34,3 +34,12 @@ class Character(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["owner", "server", "name"], name="unique_owned_character"),
         ]
+
+
+class PublicLink(models.Model):
+    character = models.ForeignKey(Character, on_delete=models.CASCADE, related_name="public_links")
+    digest = models.CharField(max_length=64, unique=True)
+    label = models.CharField(max_length=80)
+    sections = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+    revoked_at = models.DateTimeField(null=True)

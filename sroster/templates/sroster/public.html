@@ -1,0 +1,33 @@
+{% extends "sroster/base.html" %}
+{% block title %}Shared character · Sroster{% endblock %}
+{% block content %}
+<div id="profile" aria-live="polite"><p>Opening shared character…</p></div>
+<noscript><p>Enable JavaScript to open this private sharing link.</p></noscript>
+<script>
+  const profile = document.getElementById('profile');
+  async function refreshSharedCharacter() {
+    const token = location.hash.slice(1);
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+      profile.textContent = 'This sharing link is unavailable.';
+      return;
+    }
+    try {
+      const response = await fetch("{% url 'public-profile' %}", {
+        headers: {Authorization: 'Bearer ' + token}, credentials: 'omit',
+        cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer'
+      });
+      if (location.hash.slice(1) !== token) { location.reload(); return; }
+      if (response.status === 404) {
+        profile.textContent = 'This sharing link is unavailable.';
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const html = await response.text();
+      if (profile.innerHTML !== html) profile.innerHTML = html;
+    } catch { profile.textContent = 'The shared character is unavailable. Retrying…'; }
+    setTimeout(refreshSharedCharacter, 10000);
+  }
+  window.addEventListener('hashchange', () => location.reload());
+  refreshSharedCharacter();
+</script>
+{% endblock %}

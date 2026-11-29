@@ -1,7 +1,7 @@
 from django.http import JsonResponse
 from django.urls import path
 
-from . import identity, roster
+from . import identity, roster, sharing
 
 
 def health(request):
@@ -10,6 +10,10 @@ def health(request):
 
 urlpatterns = [
     path("", roster.home, name="home"),
+    path("shared/", sharing.public_page, name="public-character"),
+    path("shared/profile", sharing.public_profile, name="public-profile"),
+    path("characters/<int:pk>/links", sharing.issue, name="issue-public"),
+    path("links/<int:pk>/revoke", sharing.revoke, name="revoke-public"),
     path("healthz", health),
     path("auth/login", identity.login, name="login"),
     path("auth/callback", identity.callback, name="callback"),

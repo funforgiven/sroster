@@ -9,6 +9,15 @@ NUMBERS = set("level hp mp hp_max mp_max xp max_xp sp scrolls durability x y gol
 TEXT = {"profile", "weapon", "shield", "zone", "camp", "role"}
 
 
+# Only these explicitly selected values may cross the anonymous boundary.
+PUBLIC_SECTIONS = {
+    "equipment": {"weapon": "Weapon", "shield": "Shield", "durability": "Lowest durability"},
+    "location": {"zone": "Zone", "x": "X", "y": "Y"},
+    "inventory": {},
+    "activity": {"xp_rate": "XP/min", "mobs": "Nearby monsters"},
+}
+
+
 def valid_number(value):
     return type(value) in (int, float) and abs(value) <= 10**16 and math.isfinite(value)
 

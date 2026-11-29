@@ -37,3 +37,7 @@ Copy [Sroster.py](plugin/Sroster.py) to the phBot `Plugins` directory. Create a 
 ```
 
 Reload the plugin list in the Blade's phBot and enable Sroster. Check for its first report in the signed-in roster. Add the remaining five server/name pairs after verifying the Blade. An empty list pauses reporting. Omitting `characters` enrolls all characters on that installation. The plugin rereads this file every 20 seconds.
+
+## Character sharing
+
+Open an owned character from the roster to issue a read-only link. Give the link a name and select the sections to include. Each link starts with character name, game server, level and role. Equipment, location, bag inventory and activity are individually opt-in. Copy the link when it is created. Revocation stops the next read, and an already-open public page rechecks access every ten seconds.
