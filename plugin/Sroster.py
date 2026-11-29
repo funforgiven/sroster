@@ -138,9 +138,13 @@ def collect(me):
     data["mobs"] = sorted(mobs, key=mobs.get, reverse=True)[:4]
     if slots:
         capacity = bag.get("size") or len(slots)
-        occupied = sum(
-            1 for item in slots[13:capacity] if item and item.get("servername")
-        )
+        data["inventory"] = [
+            {"slot": slot, "name": item["name"], "quantity": item.get("quantity"),
+             "plus": item.get("plus"), "durability": item.get("durability")}
+            for slot, item in enumerate(slots[13:capacity], start=13)
+            if item and item.get("name")
+        ]
+        occupied = sum(1 for item in slots[13:capacity] if item and item.get("servername"))
         data["free_slots"] = max(0, capacity - 13 - occupied)
         data["durability"] = min(
             (

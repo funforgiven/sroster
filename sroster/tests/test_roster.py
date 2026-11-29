@@ -79,7 +79,7 @@ class RosterTests(TestCase):
         self.assertEqual(self.browser.post(revoke).status_code, 302)
 
     def test_invalid_input_leaves_character_state_untouched(self):
-        for fields in ({"level": True}, {"version": True}, {"at": 2}, {"name": ""}):
+        for fields in ({"level": True}, {"version": True}, {"at": 2}, {"name": ""}, {"name": "\ud800"}):
             with self.subTest(fields=fields):
                 self.assertEqual(self.post(**fields).status_code, 400)
         oversized = self.plugin.post("/v1/report", b" " * 65537, content_type="application/json",
@@ -106,3 +106,20 @@ class RosterTests(TestCase):
         self.assertEqual(self.friend_browser.get(detail).status_code, 404)
         self.assertEqual(self.plugin.get(detail).status_code, 401)
         self.assertEqual(self.plugin.get("/roster/table").status_code, 401)
+
+    def test_inventory_is_filtered_and_empty_bags_differ_from_missing_reports(self):
+        self.post()
+        detail = f"/characters/{Character.objects.get().pk}"
+        self.assertContains(self.browser.get(detail), "Waiting for an inventory report")
+        self.post(20, inventory=[])
+        self.assertContains(self.browser.get(detail), "Bag is empty")
+        self.post(40, inventory=[
+            {"slot": 22, "name": "Scroll", "quantity": 8, "owner": "private-fixture"},
+            {"slot": 13, "name": "Potion", "quantity": -5}, {"slot": 1, "name": "Worn"},
+            {"slot": 18, "name": "\ud800"},
+        ])
+        self.assertEqual(self.members(40)[0]["inventory"], [
+            {"slot": 13, "name": "Potion"}, {"slot": 22, "name": "Scroll", "quantity": 8},
+        ])
+        self.assertContains(self.browser.get(detail), "Potion")
+        self.assertNotContains(self.browser.get(detail), "private-fixture")

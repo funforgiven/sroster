@@ -14,7 +14,7 @@ def valid_number(value):
 
 
 def valid_label(value):
-    return isinstance(value, str) and len(value) <= 120
+    return isinstance(value, str) and len(value) <= 120 and value.isprintable()
 
 
 def clean_report(data, now):
@@ -41,6 +41,21 @@ def clean_report(data, now):
             clean[field] = {
                 k: v for k, v in list(data[field].items())[:32] if valid_label(k) and valid_number(v)
             }
+    if isinstance(data.get("inventory"), list):
+        inventory = {}
+        for item in data["inventory"][:256]:
+            if not isinstance(item, dict) or not valid_label(item.get("name")) or not item["name"].strip():
+                continue
+            slot = item.get("slot")
+            if type(slot) is not int or not 13 <= slot < 256:
+                continue
+            entry = {"slot": slot, "name": item["name"]}
+            for field in ("quantity", "plus", "durability"):
+                value = item.get(field)
+                if type(value) is int and 0 <= value <= 10**12:
+                    entry[field] = value
+            inventory[slot] = entry
+        clean["inventory"] = [inventory[slot] for slot in sorted(inventory)]
     return clean
 
 
