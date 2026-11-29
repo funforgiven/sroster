@@ -4,12 +4,12 @@
 
 | Check | Finding | Next verification |
 | --- | --- | --- |
-| SROverseer | Authenticated subscribed dashboard, build `v2026.11.29-2151`. After enrollment, Characters changed from onboarding to two of two online and botting. | Verify all six names and fresh updates. |
-| Gorgonzola | Running phBot Testing product and file version `35.1.3.0`. Confirmed Rooftrollen's Connected window through PiKVM and inspected Embedded before and after plugin reload. | Check the other owned instances. |
+| SROverseer | Authenticated subscribed dashboard, build `v2026.11.29-2151`. Onboarding gave way to a live roster showing six of six online and six botting. | Use the populated dashboard for the reference audit. |
+| Gorgonzola | Running phBot Testing product and file version `35.1.3.0`. Confirmed the Blade window and enabled the embedded plugin. The Bard and Warrior began reporting with the shared configuration. Reloaded and verified the SROverseer checkbox on the Cleric, Warlock and Wizard via PiKVM. | Recheck plugin version when repeating the audit. |
 | Burrata | Pinned SSH and the authenticated switch API confirmed active port 1.1. Verified the Windows desktop and exact Blade title before input. | Recheck the target before future console actions. |
 | Marketplace | Signed in. Added SROverseer 1.1.9 by verified author Drugo. My Plugins showed Listed in my bot on. Reloaded the Blade's plugins, enabled the entry, and observed its plugin tab. | Use the same marketplace entry for subsequent updates. |
-| Enrollment | Created one Gorgonzola token, saved it through the Blade's plugin UI and saw its Live indicator. The website reported Rooftrollen and RooftrollenB. | Verify the remaining four, then compare both dashboards. |
-| Legacy monitor | Its live API returned all six owned characters online, with reports aged 1–14 seconds. All four existing regression tests passed. | Repeat comparison after full reference enrollment and again before cutover. |
+| Enrollment | Created one Gorgonzola token, saved it through the Blade's plugin UI and saw its Live indicator. Verified Rooftrollen, RooftrollenB, RooftrollenC, RooftrollenL, RooftrollenM and RooftrollenW on the website. | Last-verified roster is the six-character baseline for Sroster. |
+| Legacy monitor | All four existing regression tests passed. Live APIs and the SROverseer browser roster agreed on all six names after enrollment. PartyStats showed every character online with reports aged 1–13 seconds. | Repeat comparison against Sroster through development and cutover. |
 
 Sources include the [install guide](https://sroverseer.com/install), [Connect phBot](https://sroverseer.com/connect), [PiKVM runbook](../infra/deployments/homelab/pikvm/README.md), [Legion notes](../lsro-legion/AGENTS.md), and [monitor contract](../infra/deployments/homelab/cluster/apps/legion-party/README.md).
 
@@ -24,7 +24,7 @@ Record the entry point, prerequisite, observed result, reproducible Sroster chec
 | Plugin → Save agent token | An enabled plugin and one PC token | Blade showed Live; Blade and Bard appeared on the dashboard | Save once and verify a second character reports under the same installation | Exercised |
 | Connect phBot → installation tokens | Authenticated owner | Token creation per PC and revocation described | Enroll two installations, revoke one, and verify the other can still report | Observed only |
 | Connect phBot → chat key | Connected plugin and browser | UI describes an end-to-end chat key shared between plugin and browsers | Verify encryption, key setup and behavior of a browser without the key using test content | Observed only |
-| Characters → live party and detail views | Six live reporters | Awaiting enrollment | Match identity and fresh values for every owned character and exercise reversible controls only on the Blade | Blocked |
+| Characters → live roster | Six live reporters | Six distinct names in SROverseer and PartyStats after enrollment; SROverseer reported 6/6 online and botting | Match identity and up-to-date state for every owned character on both dashboards | Exercised |
 
 After enrollment, walk each sidebar route, nested tab, dialog, filter, bulk action, and plugin control. Include World map, History, Schedules, Notes, Items, Market, Stream overlay, Alerts, notifications, chat, sharing, account, and preferences. Cross-check changelog entries, paid-tier descriptions, reconnect behavior, pet and inventory views, and installation/update guides. Record one row per distinct behavior. Give commercial-only entries an explicit disposition. Keep untested actions or unavailable game states visible in the matrix.
 
