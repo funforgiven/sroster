@@ -41,3 +41,5 @@ Reload the plugin list in the Blade's phBot and enable Sroster. Check for its fi
 ## Character sharing
 
 Open an owned character from the roster to issue a read-only link. Give the link a name and select the sections to include. Each link starts with character name, game server, level and role. Equipment, location, bag inventory and activity are individually opt-in. Copy the link when it is created. Revocation stops the next read, and an already-open public page rechecks access every ten seconds.
+
+Provisioned players find their friend code under **Sharing**. An owner can use that code to grant read-only or full gameplay access to individual characters or whole game accounts. Whole-account access follows new characters on the same server and account. The server checks the grant again on each roster and character refresh. Owners manage public links, plugin credentials and grants.

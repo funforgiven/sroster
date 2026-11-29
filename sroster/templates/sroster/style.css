@@ -333,3 +333,22 @@ dd {
     font-size: 1rem;
   }
 }
+
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: .75rem;
+}
+
+fieldset label {
+  display: block;
+  margin: .3rem 0;
+}
+
+select {
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: .45rem;
+  font: inherit;
+}

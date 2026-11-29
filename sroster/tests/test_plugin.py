@@ -21,7 +21,7 @@ class PublisherTests(TestCase):
         self.root = Path(directory.name)
         phbot = ModuleType("phBot")
         me = dict(server="Legion", name="Blade", level=51, region=12, hp=100,
-                  current_exp=20, max_exp=100, account="private-fixture")
+                  current_exp=20, max_exp=100, account_id=17, account="private-fixture")
         slots = [None] * 16
         slots[6] = dict(name="Dao", plus=7, servername="ITEM_CH_BLADE_10_A", durability=98)
         slots[13] = dict(name="HP potion", servername="ITEM_ETC_HP_POTION_01", quantity=19)
@@ -70,7 +70,10 @@ class PublisherTests(TestCase):
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
         self.assertTrue(https._context.check_hostname)
-        stored = Character.objects.get().latest
+        character = Character.objects.get()
+        self.assertEqual(character.account.number, 17)
+        self.assertNotIn("game_account_id", character.latest)
+        stored = character.latest
         expected = {"role": "Blade", "weapon": "Dao +7", "xp": 20, "max_xp": 100,
                     "party_size": 2, "masteries": {"Fire": 51}, "buffs": ["Shield"],
                     "potions": {"hp": 19, "mp": 0}, "free_slots": 2, "durability": 98,

@@ -1,0 +1,27 @@
+{% extends "sroster/base.html" %}
+{% block title %}Friend access · Sroster{% endblock %}
+{% block content %}
+<h1>Friend access</h1>
+<section class="panel"><h2>Your friend code</h2><p>Give this code to a player who wants to share their characters with you.</p><code class="secret">{{ player.friend_code }}</code></section>
+{% if grants %}<section class="panel"><h2>Granted access</h2>
+{% for grant in grants %}<div class="row"><p><strong>{{ grant.grantee.display_name }}</strong> · {{ grant.get_access_display }}<br>
+{% if grant.character %}{{ grant.character.server }} · {{ grant.character.name }}{% else %}{{ grant.account.server }} account · {% for c in grant.account.characters.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}</p>
+<form action="{% url 'revoke-friend' grant.pk %}" method="post">{% csrf_token %}<button class="quiet">Revoke access</button></form></div>{% endfor %}</section>{% endif %}
+<div class="columns">
+{% if characters %}<section class="panel"><h2>Share selected characters</h2>
+  <form action="{% url 'grant-friend' %}" method="post" class="stack">{% csrf_token %}
+    <input type="hidden" name="scope" value="character">
+    <fieldset><legend>Characters</legend>{% for c in characters %}<label><input type="checkbox" name="targets" value="{{ c.pk }}"> {{ c.server }} · {{ c.name }}</label>{% endfor %}</fieldset>
+    {% include "sroster/friend_fields.html" %}
+  </form>
+</section>{% endif %}
+{% if accounts %}<section class="panel"><h2>Share whole accounts</h2>
+  <p>Access includes future characters reported under the same Silkroad account.</p>
+  <form action="{% url 'grant-friend' %}" method="post" class="stack">{% csrf_token %}
+    <input type="hidden" name="scope" value="account">
+    <fieldset><legend>Accounts</legend>{% for account in accounts %}<label><input type="checkbox" name="targets" value="{{ account.pk }}"> {{ account.server }} · {% for c in account.characters.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% empty %}No current characters{% endfor %}</label>{% endfor %}</fieldset>
+    {% include "sroster/friend_fields.html" %}
+  </form>
+</section>{% endif %}
+</div>
+{% endblock %}

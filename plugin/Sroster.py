@@ -108,6 +108,10 @@ def collect(me):
             "gold",
         )
     }
+    # Keep the native account ID in the authenticated envelope. It is never
+    # part of a character view; the receiver uses it for account-scoped grants.
+    if type(me.get("account_id")) is int and 0 < me["account_id"] < 2**63:
+        data["game_account_id"] = me["account_id"]
     data.update(
         version=1,
         at=int(time.time()),

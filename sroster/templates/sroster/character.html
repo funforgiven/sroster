@@ -2,15 +2,27 @@
 {% block title %}{{ member.name }} · Sroster{% endblock %}
 {% block content %}
   <a class="back" href="{% url 'home' %}">← Party roster</a>
-  <p class="eyebrow">{{ member.server }}{% if member.latest.role %} · {{ member.latest.role }}{% endif %}</p>
-  <h1>{{ member.name }}</h1>
-  <p><span class="{% if online %}online{% else %}stale{% endif %}">{% if online %}Online{% else %}Stale{% endif %}</span> · Last report {{ member.received_at|date:"Y-m-d H:i:s e" }}</p>
-  <div class="columns">
-    {% for heading, rows in groups %}
-      <section class="panel"><h2>{{ heading }}</h2><dl>{% for label, value in rows %}<div><dt>{{ label }}</dt><dd>{{ value|default_if_none:"—" }}</dd></div>{% endfor %}</dl></section>
-    {% endfor %}
-  </div>
-  {% include "sroster/inventory.html" with inventory=member.latest.inventory %}
+  <div id="character-readings">{% include "sroster/character_readings.html" %}</div>
+  <p hidden id="character-status" role="status">Connection interrupted. Retrying…</p>
+  <script>
+    const readings = document.getElementById('character-readings');
+    const message = document.getElementById('character-status');
+    async function refreshCharacter() {
+      try {
+        const response = await fetch("{% url 'character-readings' member.pk %}", {cache: 'no-store'});
+        if (response.status === 401 || response.status === 404) {
+          readings.replaceChildren();
+          location.replace("{% url 'home' %}");
+          return;
+        }
+        if (!response.ok) throw new Error();
+        readings.innerHTML = await response.text();
+        message.hidden = true;
+      } catch { message.hidden = false; }
+      setTimeout(refreshCharacter, 10000);
+    }
+    setTimeout(refreshCharacter, 10000);
+  </script>
   {% if is_owner %}
   <section class="panel"><h2>Public links</h2>
     {% for link in member.public_links.all %}<div class="row"><p><strong>{{ link.label }}</strong> · Basic profile{% for section in link.sections %}, {{ section }}{% endfor %}{% if link.revoked_at %} · Revoked{% endif %}</p>

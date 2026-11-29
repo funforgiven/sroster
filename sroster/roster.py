@@ -13,7 +13,8 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from .identity import current_player
-from .models import Character, Installation
+from .friends import accessible_characters
+from .models import Character, GameAccount, Installation
 from .telemetry import PUBLIC_SECTIONS, ROSTER_SECONDS, STALE_SECONDS, clean_report, record_experience
 
 
@@ -22,7 +23,7 @@ def digest(value):
 
 
 def current_roster(player, now):
-    members = player.characters.filter(
+    members = accessible_characters(player).filter(
         received_at__gte=now - timedelta(seconds=ROSTER_SECONDS)
     ).order_by("server", "name")
     return [
@@ -84,11 +85,11 @@ def display_measurement(value):
 
 @never_cache
 @require_GET
-def character(request, pk):
+def character(request, pk, readings_only=False):
     player = current_player(request)
     if player is None:
         return HttpResponse(status=401)
-    member = get_object_or_404(Character, pk=pk, owner=player)
+    member = get_object_or_404(accessible_characters(player), pk=pk)
     sections = {
         "Character": {"level": "Level", "hp": "HP", "hp_max": "Max HP", "mp": "MP", "mp_max": "Max MP",
                       "dead": "Dead", "xp": "XP", "max_xp": "Next level", "xp_rate": "XP/min", "sp": "SP"},
@@ -102,8 +103,9 @@ def character(request, pk):
     groups = [(heading, [(label, display_measurement(member.latest.get(field))) for field, label in fields.items()])
               for heading, fields in sections.items()]
     online = (current_time() - member.received_at).total_seconds() <= STALE_SECONDS
-    return render(request, "sroster/character.html", {
-        "inventory_reported": "inventory" in member.latest, "is_owner": True, "public_sections": PUBLIC_SECTIONS,
+    template = "sroster/character_readings.html" if readings_only else "sroster/character.html"
+    return render(request, template, {
+        "inventory_reported": "inventory" in member.latest, "is_owner": member.owner_id == player.pk, "public_sections": PUBLIC_SECTIONS,
         "player": player, "active": "roster", "member": member, "online": online, "groups": groups,
     })
 
@@ -173,6 +175,9 @@ def ingest(request):
         now = current_time()
         data = json.loads(body)
         report = clean_report(data, now.timestamp())
+        account_number = data.get("game_account_id")
+        if account_number is not None and (type(account_number) is not int or not 0 < account_number < 2**63):
+            raise ValueError("Invalid game account")
     except RequestDataTooBig:
         return HttpResponse(status=413)
     except (ValueError, RecursionError):
@@ -190,6 +195,12 @@ def ingest(request):
         )
         if not created and timestamp <= character.reported_at:
             return HttpResponse(status=204 if timestamp == character.reported_at else 409)
+        if account_number is None:
+            character.account = None
+        else:
+            character.account, _ = GameAccount.objects.get_or_create(
+                owner_id=installation.owner_id, server=character.server, number=account_number
+            )
         samples = character.xp_samples
         if (now - character.received_at).total_seconds() > STALE_SECONDS:
             samples = []

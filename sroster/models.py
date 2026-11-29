@@ -1,7 +1,10 @@
+import uuid
+
 from django.db import models
 
 
 class Player(models.Model):
+    friend_code = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     issuer = models.URLField()
     subject = models.CharField(max_length=255)
     display_name = models.CharField(max_length=255)
@@ -20,7 +23,19 @@ class Installation(models.Model):
     revoked_at = models.DateTimeField(null=True)
 
 
+class GameAccount(models.Model):
+    owner = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="game_accounts")
+    server = models.CharField(max_length=120)
+    number = models.PositiveBigIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "server", "number"], name="unique_game_account"),
+        ]
+
+
 class Character(models.Model):
+    account = models.ForeignKey(GameAccount, null=True, on_delete=models.SET_NULL, related_name="characters")
     owner = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="characters")
     server = models.CharField(max_length=120)
     name = models.CharField(max_length=120)
@@ -43,3 +58,24 @@ class PublicLink(models.Model):
     sections = models.JSONField(default=list)
     created_at = models.DateTimeField(auto_now_add=True)
     revoked_at = models.DateTimeField(null=True)
+
+class FriendGrant(models.Model):
+    class Access(models.TextChoices):
+        READ = "read", "Read only"
+        PLAY = "play", "Full gameplay"
+
+    grantee = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="received_grants")
+    character = models.ForeignKey(Character, null=True, on_delete=models.CASCADE, related_name="grants")
+    account = models.ForeignKey(GameAccount, null=True, on_delete=models.CASCADE, related_name="grants")
+    access = models.CharField(max_length=4, choices=Access.choices)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(character__isnull=False, account__isnull=True)
+                           | models.Q(character__isnull=True, account__isnull=False)),
+                name="one_grant_target",
+            ),
+            models.UniqueConstraint(fields=["grantee", "character"], name="unique_character_grant"),
+            models.UniqueConstraint(fields=["grantee", "account"], name="unique_account_grant"),
+        ]

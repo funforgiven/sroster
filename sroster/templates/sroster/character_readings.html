@@ -1,0 +1,9 @@
+<p class="eyebrow">{{ member.server }}{% if member.latest.role %} · {{ member.latest.role }}{% endif %}</p>
+  <h1>{{ member.name }}</h1>
+  <p><span class="{% if online %}online{% else %}stale{% endif %}">{% if online %}Online{% else %}Stale{% endif %}</span> · Last report {{ member.received_at|date:"Y-m-d H:i:s e" }}</p>
+  <div class="columns">
+    {% for heading, rows in groups %}
+      <section class="panel"><h2>{{ heading }}</h2><dl>{% for label, value in rows %}<div><dt>{{ label }}</dt><dd>{{ value|default_if_none:"—" }}</dd></div>{% endfor %}</dl></section>
+    {% endfor %}
+  </div>
+  {% include "sroster/inventory.html" with inventory=member.latest.inventory %}

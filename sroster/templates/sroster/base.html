@@ -11,7 +11,7 @@
   <header><div class="bar">
     <a class="brand" href="{% url 'home' %}"><span class="mark" aria-hidden="true">S</span>Sroster</a>
     {% if player %}
-      <nav aria-label="Main"><a href="{% url 'home' %}" {% if active == "roster" %}aria-current="page"{% endif %}>Roster</a><a href="{% url 'installations' %}" {% if active == "installations" %}aria-current="page"{% endif %}>Installations</a></nav>
+      <nav aria-label="Main"><a href="{% url 'home' %}" {% if active == "roster" %}aria-current="page"{% endif %}>Roster</a><a href="{% url 'installations' %}" {% if active == "installations" %}aria-current="page"{% endif %}>Installations</a><a href="{% url 'friends' %}" {% if active == "sharing" %}aria-current="page"{% endif %}>Sharing</a></nav>
       <form class="user" method="post" action="{% url 'logout' %}">{% csrf_token %}<span>{{ player.display_name }}</span><button class="quiet">Sign out</button></form>
     {% endif %}
   </div></header>
