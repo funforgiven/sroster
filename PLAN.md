@@ -28,6 +28,92 @@ Record the entry point, prerequisite, observed result, reproducible Sroster chec
 
 After enrollment, walk each sidebar route, nested tab, dialog, filter, bulk action, and plugin control. Include World map, History, Schedules, Notes, Items, Market, Stream overlay, Alerts, notifications, chat, sharing, account, and preferences. Cross-check changelog entries, paid-tier descriptions, reconnect behavior, pet and inventory views, and installation/update guides. Record one row per distinct behavior. Give commercial-only entries an explicit disposition. Keep untested actions or unavailable game states visible in the matrix.
 
+### Roster and account workflows
+
+Prerequisite for this table: Signed-in owner with live reporters.
+
+| Entry point | Reference finding | Sroster acceptance check | Evidence |
+| --- | --- | --- | --- |
+| Characters / roster | Counts live and botting characters; select one or all rows, reorder characters, create groups, choose columns, lock the layout or show a live panel. | Show all six, move one row and verify layout after reload. | Observed only |
+| Character / Overview | Shows the live map, recent drops and deaths, profile, trace and reverse controls. | Compare the Blade's selected profile, position and latest events with its bot. | Observed only |
+| Blade / Stop bot | The server marked the command done and the character became Stopped. | Send a character-scoped stop and observe the game-side acknowledgement. | Exercised |
+| Blade / Start bot | Start completed, the game log confirmed botting, and the Stop control returned. | Resume the same character and verify the previous running state. | Exercised |
+| Character / Share | Dialog offers view, operator, settings, full and custom permissions. Invitations take an e-mail or share code and may expire. | Test each supported grant and expiry with two provisioned users. Add account-wide and selected-character grants from the project rules. | Observed only |
+| Global / console | Log and chat tabs, per-character filters and show, clear and collapse controls. | Filter events to one character and restore the fleet view. | Observed only |
+| Account / character admission | Account settings expose automatic admission and approval of new characters. | Verify a newly seen character follows the owner's configured admission policy. | Observed only |
+| Account / data and identity | Nickname, data and deletion sections coexist with native e-mail/password settings. | Use ZITADEL for sign-in and credential lifecycle; verify local profile, export and deletion boundaries. | Observed only |
+| Plan / capacity and billing | Reference displays character capacity, subscription management and code redemption. | Carry over gameplay functionality for all provisioned users. Exclude purchase, renewal and redemption. | Observed only |
+| Preferences / appearance | Icon styles, full/simple views, computer and phone layouts, custom overview and resettable tours. | Save a local layout and verify it at both breakpoints. | Observed only |
+| Preferences / features | Opened the Features tab; individual feature switches still need a persistence check. | Toggle an optional display feature and restore the original preference. | Observed only |
+| World map / layers | Fleet overlays expose training areas, per-character updates, grouped requests and event positions. | Place six reporters on the map and verify layer toggles against reported positions. | Observed only |
+| History / events and ranges | Events, drops, levels, guild storage, gold and summary tabs; 24-hour, weekly, monthly and all-time filters. | Use known timestamped test events to check period boundaries and character filters. | Observed only |
+| Schedules / recurrence | The editor offered character selection, town/stop/start/disconnect actions, time, presets and individual days. | Use a test installation and simulated clock to verify one dispatch on each selected day. | Observed only |
+| Notes / lifecycle | Created a temporary note, saved body text, added a to-do, linked the Blade, marked it done, reopened it and deleted it. Confirmed absence after refresh. | Repeat with two owners and verify isolation, persistence and cleanup. | Exercised |
+| Notes / reminders | The editor offers reminders for time, level and gold; it explains local time and once-only firing. | Drive each trigger through its boundary and confirm a single notification. | Observed only |
+| Items / cross-character search | Search and tabs for carried items, storage, guild and stalls. | Search a known item across two characters and check each location filter. | Observed only |
+| Market / browsing | Search and weapon, armor, shield, accessory and other filters; cheapest sort. | Seed listings at different prices and verify filtering, order and opt-in visibility. | Observed only |
+| Overlay / OBS sources | One or two sources, corner placement, name hiding, individual level, HP/MP and job fields, session totals, and a preview. | Open an anonymous overlay and verify only the selected sections are delivered. | Observed only |
+| Overlay / drops and links | Test-drop and sample-character controls, drop rarity, duration, panel theme/scale, new session and link rotation. | Use synthetic drops; verify stacking, expiry, reset and revocation of the previous URL. | Observed only |
+| Alerts / delivery | In-app, per-device push and Discord webhook channels, each with delivery controls. | Verify a local test recipient for each transport and disable/revoke it. | Observed only |
+| Alerts / rules | Events include bot state, disconnection, death, nearby players and GMs, job enemies, level-ups, uniques, alchemy, stall sales and item watch words. | Replay labeled events and check routing, filtering and duplicate suppression. | Observed only |
+| Alerts / quiet hours | Quiet hours, per-event exceptions, shared-character alerts and recent alerts are exposed. | Test local time rollover, an allowed exception and a revoked share. | Observed only |
+| Changelog / historical behavior | Releases describe delta uploads with periodic full snapshots, background-tab throttling, guild storage provenance, item-card links, and mobile layouts. | Verify these behaviors independently with a reconnect, hidden tab, mobile viewport and synthetic public link. | Observed only |
+| Map & 3D / beta | Opened the beta tab. A separate Open the 3D view control gates entry. Releases mention worn gear, enhancement effects, terrain, particles and crowd rendering. | After every non-3D milestone passes, compare the renderer against the live reference for the same scene. Renderer output is still unverified. | Observed only |
+
+### Character subpanels
+
+Prerequisite for this table: Connected Blade; other characters available for comparison.
+
+| Entry point | Reference finding | Sroster acceptance check | Evidence |
+| --- | --- | --- | --- |
+| Statistics / Live, History, Events, Drops | Current details, graph ranges, marks, event search and item-type filters. | Reconcile values and filtered history with known telemetry. | Observed only |
+| Character map / 2D | Recenter, plan route, zoom and toggle players, party, monsters, NPCs and drops. | Zoom and filter the same reported position, then restore the starting view. | Observed only |
+| Inventory / container tabs | Opened carried, avatar, job, job pouch, pet, transport, storage and guild bags; slot, item, quantity and refresh controls. | Compare the same known item and slot in each available container; test empty containers. | Observed only |
+| Inventory / Exchange | Shows exchange-specific controls including rejecting incoming requests. | Exercise with test inventories and verify the displayed exchange state. | Observed only |
+| Chat / channels | Opened all 15 tabs, including private, party, guild, union, academy, GM, stall, unique-spawn, notes and block. Sending and decryption are unverified. | Test encryption using synthetic chat, then confirm readers and public links cannot retrieve private conversations. | Observed only |
+| Training area / Training | Area creation, current position, radius and pick radius controls. | Round-trip a temporary area on an isolated profile. | Observed only |
+| Training area / Conditions | Add-condition control for an area. | Check a matching and nonmatching area condition. | Observed only |
+| Training area / Collision | Collision detection, obstacle and drop navigation, and location exclusions. | Compare configuration round-trip with the native profile. | Observed only |
+| Training area / Options | Movement, event objects, equipment and repair options. | Read and round-trip one reversible option per group. | Observed only |
+| Training area / Script | Town script continuation, failure behavior, avoidance and walk delay. | Verify a harmless script setting using an isolated profile. | Observed only |
+| Training area / Flowers | Summon setting and editor. | Save, read and restore a sample configuration. | Observed only |
+| Attack / Attack | Ordered attack list, filters, skill priority and target preferences. | Reorder fixture skills and verify the persisted order. | Observed only |
+| Attack / Buffs | Ordered buffs, attack-time buffing and spirit choices. | Verify a test buff configuration and its ordering. | Observed only |
+| Attack / Party and Party Options | Targeted party buffs and nearby-player rules. | Compare per-player rules and fallback behavior. | Observed only |
+| Attack / Resurrect | Ordered skills, party selection, retry limits and name-pattern list. | Verify a saved test rule and retry bound. | Observed only |
+| Attack / Healing | Party, group and self HP/MP thresholds with ordered healing skills. | Validate threshold boundaries and skill ordering against fixture data. | Observed only |
+| Attack / Lure | Walk/cast steps and stop conditions. | Read and save a harmless test sequence. | Observed only |
+| Protection / Potions and Sockets | HP/MP items, grains, pills, pet healing and socket stone options. | Round-trip distinct HP and MP thresholds and slot choices. | Observed only |
+| Protection / Return and Pet Return | Character and pet supply, status and threshold return conditions. | Test boundary values with simulated events. | Observed only |
+| Protection / Berserk and Devil’s Spirit | Trigger conditions include readiness, monster counts and types. | Check independent trigger configuration without consuming live items. | Observed only |
+| Protection / Monster Preferences | Ordered monster ID, name and preference records. | Change a test ordering and inspect the resulting list. | Observed only |
+| Protection / Scrolls, Stat Points and Misc. | Consumable mappings, point allocation, death and transport settings. | Verify distinct saved values and never consume live resources in a settings test. | Observed only |
+| Town / Buy | Item search, quantity, item level, activation level, once and buy flags. | Create and reload a test shopping rule. | Observed only |
+| Town / Options | Guild storage, full bags, script and excess-supply behavior. | Verify saved options against a test profile. | Observed only |
+| Pick filter / main and EZ | Name or ID search, categories, multi-select, context actions and pick/pet/sell/store flags. | Apply an action to two fixture item IDs and verify untouched rows. | Observed only |
+| Pick filter / Options, Store Gold, Dismantle | Pet pickup, ownership filters, gold balances and item classes. | Test independent configuration storage and threshold boundaries. | Observed only |
+| Conditions / list, builder and options | All-of predicates, ordered actions and execution during scripts. | Construct a fixture condition and evaluate both outcomes. | Observed only |
+| Auto configure | Profile selection, restore, per-town-loop configuration and shared locale filter. | Restore a disposable profile and verify other profiles are unaffected. | Observed only |
+| Bot notifications | Per-event notifications, log categories and chat/log preferences. | Replay each fixture type and confirm its selected output. | Observed only |
+| Social / Party | Roster with player, guild, level, HP/MP, location and per-member actions. | Compare all six members and their state against the game party. | Observed only |
+| Social / Party options and Matching | Invite/accept lists, matching title and name filters, and block-list controls. | Use fixture invite/matching events to verify list rules. | Observed only |
+| Social / Taxi, Taxi Options and Forgotten World | Taxi panel, expiry behavior, messages and summon acceptance. | Exercise the taxi lifecycle and summon preference with a test party. | Observed only |
+| Social / Union party | Union invites, roster rules and party mode. | Round-trip the invite list and distribution setting. | Observed only |
+| Social / Players | Nearby player gear, trace target, combat, buff and pickup behavior. | Verify visibility and selection of a fixture player. | Observed only |
+| Social / Guild | Member level, type, online status and location, donation and invitation controls. | Validate the roster and simulator-only write permissions. | Observed only |
+| Social / Academy | Academy, invite rules and matching settings for apprentices and assistants. | Test the unjoined state and inspect an enrolled fixture. | Observed only |
+| Economy / Stall | Listings with slot, quantity, price and opt-in market publication. | Publish and retract a fixture stall; verify public fields. | Observed only |
+| Stall / Inventory, Filter and Consignment | Stock selection, item search, consignment price and state. | Reconcile fixture inventory and listing state. | Observed only |
+| Stall / Sales and Options | Sales view and automation for opening, restocking and greeting. | Exercise a test sale and match its history. | Observed only |
+| Trade / Loop, Items and Options | Routes, transport, script, purchase quantities and loop behavior. | Verify route order and item quantities on an isolated fixture. | Observed only |
+| Alchemy / Gear and Plus | Item selection, stop level, delay, powders and fail/stop behavior. No eligible unequipped gear was shown on the Blade. | Use eligible fixture gear and verify queue and stop boundaries. | Observed only |
+| Alchemy / Attribute, Alchemic, Dismantle, Disjoint, Upgrade and Job Blues | Opened six distinct modes. Execution needs mode-specific items. | Reproduce each mode with suitable fixture items; verify failure and history paths. | Observed only |
+| Alchemy / History | The history view is accessible separately from gear operations. | Compare outcomes of successful and failed fixture attempts. | Observed only |
+| Masteries | Mastery gap and management of mastery and skill selections. | Test order, add/remove and gap with a disposable profile. | Observed only |
+| Quest / Active, All and Options | Quest states, NPC/monster/level catalog and retrieval/completion policy. | Match quest IDs between the catalog and active list and test completion policy. | Observed only |
+| Pet / Attack Pet | Summon, revival, HP and fallback behavior. | Use a pet fixture to verify settings and state transitions. | Observed only |
+| Pet / Transport, Pick and Fellow | Transport status, pick-pet inventory and fellow skills/growth settings. | Verify the Blade's pick-pet inventory and cover absent transport/fellow states. | Observed only |
+
 ### Existing monitor baseline
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |
