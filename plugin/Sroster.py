@@ -840,11 +840,15 @@ def radius_enabled(config, me):
     )
 
 
-TRAVEL_CALLS = {"return_to_town": "use_return_scroll", "disconnect": "disconnect"}
+OPTIONAL_ACTIONS = {
+    "return_to_town": "use_return_scroll",
+    "disconnect": "disconnect",
+    "sort_inventory": "sort_inventory",
+}
 
 
-def travel_enabled(config, me, action):
-    return callable(getattr(phBot, TRAVEL_CALLS[action], None)) and any(
+def action_enabled(config, me, action):
+    return callable(getattr(phBot, OPTIONAL_ACTIONS[action], None)) and any(
         matches([entry], me) and isinstance(entry.get("actions"), list) and action in entry["actions"]
         for entry in (config.get("command_characters") or [])
     )
@@ -891,13 +895,16 @@ def handle_command():
             if cmd.get("action") == "set_training_radius":
                 success = change_radius(cfg, me, cmd.get("parameters"))
             elif cmd.get("parameters", {}) == {}:
-                travel = cmd.get("action")
+                name = cmd.get("action")
                 if action:
                     success = bool(action())
-                elif travel in TRAVEL_CALLS and travel_enabled(cfg, me, travel):
+                elif name in OPTIONAL_ACTIONS and action_enabled(cfg, me, name):
                     scope = event_scope(cfg, me["server"], me["name"], me.get("account_id"))
                     if active_game_frame and active_game_frame[0] == scope and cmd.get("_local_session") == (scope, game_epoch):
-                        if travel == "return_to_town":
+                        if name == "sort_inventory":
+                            # phBot acknowledges the request before its sorting worker finishes.
+                            success = phBot.sort_inventory() is True
+                        elif name == "return_to_town":
                             success = phBot.use_return_scroll() is True
                         elif disconnect_request is None:
                             # The native call returns None. Only the scoped disconnect callback confirms it.
@@ -938,8 +945,9 @@ def event_loop():
                     observe_game_frame(active_config, payload)
                     payload["bot_controls"] = matches(active_config.get("command_characters"), me)
                     payload["radius_controls"] = radius_enabled(active_config, me)
-                    payload["return_controls"] = travel_enabled(active_config, me, "return_to_town")
-                    payload["disconnect_controls"] = travel_enabled(active_config, me, "disconnect")
+                    payload["return_controls"] = action_enabled(active_config, me, "return_to_town")
+                    payload["disconnect_controls"] = action_enabled(active_config, me, "disconnect")
+                    payload["sort_controls"] = action_enabled(active_config, me, "sort_inventory")
                     protection = None
                     if isinstance(payload.get("profile"), str):
                         profile = payload["profile"]

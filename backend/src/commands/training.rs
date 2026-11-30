@@ -58,7 +58,7 @@ impl RadiusChange {
 pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
     match action {
         "set_training_radius" => Ok(serde_json::json!(RadiusChange::parse(value)?)),
-        "start_bot" | "stop_bot" | "return_to_town" | "disconnect"
+        "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "sort_inventory"
             if value.as_object().is_some_and(|o| o.is_empty()) =>
         {
             Ok(value)
@@ -78,6 +78,7 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
         "start_bot" | "stop_bot" => true,
         "return_to_town" => report["return_controls"] == true,
         "disconnect" => report["disconnect_controls"] == true,
+        "sort_inventory" => report["sort_controls"] == true,
         "set_training_radius" => {
             report["radius_controls"] == true
                 && RadiusChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report))
@@ -95,6 +96,84 @@ mod tests {
     };
     use serde_json::{Value, json};
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn inventory_sort_rechecks_character_access_and_native_opt_in_at_dispatch() {
+        let (_tmp, app, friend) = fixture().await;
+        let service = router(app.clone());
+        let credential = format!("sroster_{}", auth::random());
+        let hash = auth::digest(&credential);
+        app.db(move |db| {
+            db.execute(
+                "UPDATE sroster_installation SET credential_digest=?1",
+                [hash],
+            )?;
+            db.execute(
+                "UPDATE sroster_character SET latest='{\"bot_controls\":true}'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let queue = async |parameters: Value| {
+            let request = Request::post("/api/characters/1/commands")
+                .header("cookie",format!("sroster_session={friend}"))
+                .header("x-csrf-token","fixture-csrf")
+                .header("content-type","application/json")
+                .body(Body::from(json!({"action":"sort_inventory","request_id":uuid::Uuid::new_v4(),"parameters":parameters}).to_string())).unwrap();
+            service.clone().oneshot(request).await.unwrap().status()
+        };
+        let claim = async || {
+            let request = Request::post("/v1/commands/next")
+                .header("authorization", format!("Bearer {credential}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"name":"Blade","server":"Legion"}"#))
+                .unwrap();
+            let response = service.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), 200);
+            let body: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap())
+                    .unwrap();
+            body["command"].clone()
+        };
+        assert_eq!(queue(json!({})).await, 404);
+        app.db(|db| {
+            db.execute("UPDATE sroster_friendgrant SET access='play'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(queue(json!({})).await, 409);
+        let opt_in = async |enabled: bool| {
+            app.db(move |db| {
+                db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.sort_controls',json(?1))",[enabled.to_string()])?;
+                Ok(())
+            }).await.unwrap();
+        };
+        opt_in(true).await;
+        assert_eq!(queue(json!({"container":"storage"})).await, 400);
+        assert_eq!(queue(json!({})).await, 202);
+        opt_in(false).await;
+        assert!(claim().await.is_null());
+        opt_in(true).await;
+        assert_eq!(queue(json!({})).await, 202);
+        app.db(|db| {
+            db.execute("UPDATE sroster_friendgrant SET access='read'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(claim().await.is_null());
+        app.db(|db| {
+            db.execute("UPDATE sroster_friendgrant SET access='play'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(queue(json!({})).await, 202);
+        assert_eq!(claim().await["action"], "sort_inventory");
+    }
 
     #[tokio::test]
     async fn radius_write_requires_gameplay_scope_opt_in_and_matching_live_camp() {

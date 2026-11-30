@@ -17,6 +17,7 @@ type Entry =
     };
 const actionNames: Record<string, string> = {
   ...botActions,
+  sort_inventory: "Sort carried inventory",
   set_training_radius: "Set training radius",
 };
 function message(e: Entry) {

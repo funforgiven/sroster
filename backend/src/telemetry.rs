@@ -129,6 +129,7 @@ fn clean(report: &Report) -> Map<String, Value> {
         "radius_controls",
         "return_controls",
         "disconnect_controls",
+        "sort_controls",
         "botting",
     ] {
         if let Some(v) = input.get(key).and_then(Value::as_bool) {

@@ -47,7 +47,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=OFF;")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if version > 2 {
+    if version > 3 {
         return Err(ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Database requires a newer Sroster version.",
@@ -76,14 +76,14 @@ fn initialize(db: &mut Connection) -> Result<()> {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
     }
     commands::restore(&tx, staged)?;
-    if version < 2 {
+    if version < 3 {
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
             return Err(ApiError(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Schema migration failed its reference check.",
             ));
         }
-        tx.pragma_update(None, "user_version", 2)?;
+        tx.pragma_update(None, "user_version", 3)?;
     }
     tx.commit()?;
     db.pragma_update(None, "foreign_keys", true)?;

@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Item } from "./lib/api";
 import type { CardTarget } from "./item-card";
+import { InventorySort } from "./inventory-sort";
 const InventoryTable = lazy(() => import("./item-table"));
 
 const GuildStorage = lazy(() => import("./guild-storage"));
@@ -63,7 +64,15 @@ interface Snapshot {
   contents: { size: number; items: Item[] } | null;
 }
 
-export function CharacterInventory({ id, bag }: { id: string; bag?: Item[] }) {
+export function CharacterInventory({
+  id,
+  bag,
+  canSort,
+}: {
+  id: string;
+  bag?: Item[];
+  canSort: boolean;
+}) {
   const [kind, setKind] = useState<Kind>("carried");
   const query = useQuery({
     meta: { characterAccess: true },
@@ -120,6 +129,11 @@ export function CharacterInventory({ id, bag }: { id: string; bag?: Item[] }) {
           ))}
         </select>
       </label>
+      {canSort && (
+        <div hidden={!carried}>
+          <InventorySort character={id} />
+        </div>
+      )}
       {!carried && sample && !query.isError && (
         <p>
           {sample.changed_at !== undefined && (

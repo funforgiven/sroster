@@ -16,7 +16,10 @@ interface Command {
   created: number;
   parameters?: { radius?: number };
 }
-const labels: Record<string, string> = botActions;
+const labels: Record<string, string> = {
+  ...botActions,
+  sort_inventory: "Sort carried inventory",
+};
 function trainingArea(m: Character) {
   if (
     typeof m.profile !== "string" ||

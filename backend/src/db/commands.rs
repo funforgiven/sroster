@@ -4,15 +4,16 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 2 {
+    if version >= 3 {
         return Ok((false, false));
     }
     let commands = tx
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gameplay_commands'")?
         .exists([])?;
-    let schedules = tx
-        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schedules'")?
-        .exists([])?;
+    let schedules = version < 2
+        && tx
+            .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schedules'")?
+            .exists([])?;
     if commands {
         tx.execute_batch(
             "CREATE TEMP TABLE prior_commands AS SELECT rowid AS position,* FROM gameplay_commands;
@@ -94,8 +95,15 @@ mod tests {
 
     #[test]
     fn upgrading_keeps_queue_order_schedule_links_and_original_accounts() {
+        for version in [1, 2] {
+            check_command_upgrade(version);
+        }
+    }
+
+    fn check_command_upgrade(version: i64) {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!("../schema.sql")).unwrap();
+        db.execute_batch(&include_str!("../schema.sql").replace(",'sort_inventory'", ""))
+            .unwrap();
         db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
             INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1),(2,'Legion',14,1);
@@ -107,7 +115,8 @@ mod tests {
             DELETE FROM command_accounts WHERE command='historical';
             UPDATE sroster_character SET account_id=2;
             INSERT INTO schedules VALUES('daily',1,1,'start_bot',600,127,'UTC',1,4,36000,10,1);
-            INSERT INTO schedule_commands VALUES('daily','scoped');PRAGMA user_version=1;").unwrap();
+            INSERT INTO schedule_commands VALUES('daily','scoped');").unwrap();
+        db.pragma_update(None, "user_version", version).unwrap();
         initialize(&mut db).unwrap();
         assert_eq!(
             db.query_row(
@@ -139,7 +148,7 @@ mod tests {
         );
         assert_eq!(db.query_row("SELECT s.revision FROM schedules s JOIN schedule_commands x ON x.schedule=s.id WHERE x.command='scoped'",[],|r|r.get::<_,i64>(0)).unwrap(),4);
         db.execute_batch("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
-            VALUES('next','req-3',1,1,1,'return_to_town','queued',0,60);
+            VALUES('next','req-3',1,1,1,'sort_inventory','queued',0,60);
             UPDATE schedules SET action='disconnect';").unwrap();
         assert_eq!(
             db.query_row(
@@ -160,7 +169,7 @@ mod tests {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
                 .unwrap(),
-            2
+            3
         );
     }
 }

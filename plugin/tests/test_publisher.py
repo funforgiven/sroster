@@ -354,6 +354,48 @@ class PublisherTests(unittest.TestCase):
             self.plugin.disconnected()
             worker.assert_not_called()
 
+    def test_sort_requires_current_character_opt_in_and_reports_slots_after_ack(self):
+        from uuid import uuid4
+
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "command_characters": [{**target, "actions": ["sort_inventory"]}]}
+        scope = self.plugin.event_scope(config, "Legion", "Blade", 17)
+        self.plugin.active_game_frame = (scope, int(time.time()))
+
+        def run(epoch):
+            cmd = {**target, "id": str(uuid4()), "action": "sort_inventory",
+                   "expires": int(time.time()) + 50, "_local_session": (scope, epoch)}
+            self.plugin.CONFIG.write_text(json.dumps(config))
+            self.plugin.pending.put((config, target, cmd))
+            with patch.object(self.plugin.threading, "Thread") as acknowledgement:
+                self.plugin.handle_command()
+                return acknowledgement.call_args.kwargs["args"][-1]
+
+        epoch = self.plugin.game_epoch
+        self.assertFalse(self.plugin.action_enabled(config, target, "sort_inventory"))
+        self.assertFalse(run(epoch))
+        with patch.object(self.plugin.phBot, "sort_inventory", create=True, return_value=False) as sort:
+            config["command_characters"][0]["actions"] = []
+            self.assertFalse(run(epoch))
+            config["command_characters"][0]["actions"] = ["sort_inventory"]
+            self.assertFalse(run(epoch + 1))
+            sort.assert_not_called()
+            self.assertFalse(run(epoch))
+            sort.assert_called_once_with()
+
+            slots = self.plugin.get_inventory()["items"]
+            slots[15] = {"name": "Elixir", "quantity": 3}
+            before = self.plugin.collect(self.plugin.get_character_data())
+            sort.return_value = True
+            self.assertTrue(run(epoch))
+            accepted = self.plugin.collect(self.plugin.get_character_data())
+            self.assertEqual(accepted["inventory"], before["inventory"])
+            slots[13], slots[15] = slots[15], slots[13]
+            after = self.plugin.collect(self.plugin.get_character_data())
+            self.assertEqual([(i["slot"], i["name"], i["quantity"]) for i in after["inventory"]],
+                             [(13, "Elixir", 3), (15, "HP potion", 19)])
+            self.assertEqual(after["weapon"], before["weapon"])
+
     def test_container_snapshots_distinguish_empty_unavailable_and_changed(self):
         with patch.object(self.plugin.phBot, "get_pets", create=True, return_value={
             5: {"type":"pick", "items":[None, {"name":"Elixir","quantity":3,"secret":"private"}]}

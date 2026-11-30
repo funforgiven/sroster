@@ -201,7 +201,17 @@ export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
       <Suspense fallback={null}>
         <CharacterStall key={id} id={m.id} csrf={csrf} />
       </Suspense>
-      <CharacterInventory id={id} bag={m.inventory} />
+      <CharacterInventory
+        key={id}
+        id={id}
+        bag={m.inventory}
+        canSort={
+          result.data.access !== "read" &&
+          m.online &&
+          m.bot_controls === true &&
+          m.sort_controls === true
+        }
+      />
       {result.data.access === "owner" && <CharacterLinks id={id} csrf={csrf} />}
     </>
   );
