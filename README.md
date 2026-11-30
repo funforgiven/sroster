@@ -83,6 +83,8 @@ Open your display name in the header to set an **Account** nickname. People shar
 
 Under **Sharing → Shared with you**, recipients can see who shared each game account or character, their access level and any expiry. Open a character directly from its grant. Whole-account grants list later characters as they join.
 
+Choose **Copy code** to give someone your invitation code. **Generate new code** retires it for future invitations and preserves already-granted access.
+
 Open an owned character from the roster to issue a read-only link. Give the link a name and select the sections to include. Each link starts with character name, game server, level and role. Equipment, location, bag inventory and activity are individually opt-in. Copy the link when it is created. Revocation stops the next read, and an already-open public page rechecks access every ten seconds.
 
 Provisioned players find their friend code under **Sharing**. An owner can use that code to grant read-only or full gameplay access to individual characters or whole game accounts. Whole-account access follows new characters on the same server and account. The server checks the grant again on each roster and character refresh. Owners manage public links, plugin credentials and grants.

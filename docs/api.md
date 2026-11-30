@@ -52,6 +52,8 @@ A valid installation reporting an unapproved or ignored new character receives 4
 
 ## Sharing
 
+`POST /api/account/friend-code` takes `expected`, the current signed-in player's invitation code. An unlocked, CSRF-protected request replaces it and returns 204. Read the new value from `/api/session`. A stale code returns 409 so a retry cannot rotate a second time. The retired code no longer resolves a recipient on new grants. Existing grants identify the provisioned recipient independently.
+
 `GET /api/grants/received` lists the signed-in recipient’s active grants. Each entry includes its ID, the sharer's display name, access level, scope, server, optional expiry and currently covered characters (`id` and `name`). A whole-account grant includes later characters and can have an empty character list. Overlapping account and character grants appear separately at their respective access levels. Expired and revoked grants disappear. Owners manage outgoing grants through `/api/grants`.
 
 | Method | Route | Contract |

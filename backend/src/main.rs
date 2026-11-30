@@ -226,6 +226,10 @@ fn router(state: db::App) -> Router {
         .route("/api/grants/received", get(sharing::received::list))
         .route("/api/account/sessions", get(auth::sessions::list))
         .route(
+            "/api/account/friend-code",
+            post(account::replace_friend_code),
+        )
+        .route(
             "/api/account/sessions/others",
             axum::routing::delete(auth::sessions::end_others),
         )

@@ -41,6 +41,37 @@ pub struct Rename {
     expected: String,
 }
 
+#[derive(Deserialize)]
+pub struct ReplaceCode {
+    expected: String,
+}
+
+pub async fn replace_friend_code(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(edit): Json<ReplaceCode>,
+) -> Result<StatusCode> {
+    let player = auth::writer(&app, &headers).await?.id;
+    app.db(move |db| {
+        let changed = db.execute(
+            "UPDATE sroster_player SET friend_code=?1 WHERE id=?2 AND friend_code=?3",
+            params![
+                uuid::Uuid::new_v4().simple().to_string(),
+                player,
+                edit.expected
+            ],
+        )?;
+        if changed == 0 {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "Your friend code already changed. Use the current code.",
+            ));
+        }
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
 pub async fn rename(
     State(app): State<App>,
     headers: HeaderMap,

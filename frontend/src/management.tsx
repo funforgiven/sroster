@@ -489,6 +489,15 @@ export function Friends({
   csrf: string;
   friendCode: string;
 }) {
+  const client = useQueryClient();
+  const session = useSession();
+  const [copyStatus, setCopyStatus] = useState("");
+  const replaceCode = useMutation({
+    mutationFn: (expected: string) =>
+      post<void>("/api/account/friend-code", csrf, { expected }),
+    onMutate: () => setCopyStatus(""),
+    onSettled: () => client.invalidateQueries({ queryKey: ["session"] }),
+  });
   const query = useQuery({
     queryKey: ["grants"],
     queryFn: () => api<GrantSettings>("/api/grants"),
@@ -517,6 +526,37 @@ export function Friends({
           Give this code to a player who wants to share characters with you.
         </p>
         <code className="secret">{friendCode}</code>
+        <div className="actions">
+          <Button
+            variant="outline"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(friendCode);
+                setCopyStatus("Friend code copied.");
+              } catch {
+                setCopyStatus("Select the code above to copy it.");
+              }
+            }}
+          >
+            Copy code
+          </Button>
+          <Button
+            variant="outline"
+            disabled={
+              !csrf || !!session.data?.user?.locked || replaceCode.isPending
+            }
+            onClick={() => replaceCode.mutate(friendCode)}
+          >
+            Generate new code
+          </Button>
+        </div>
+        <p>
+          A new code replaces the one used for invitations. Your existing grants
+          stay active.
+        </p>
+        {copyStatus && <p role="status">{copyStatus}</p>}
+        {replaceCode.isSuccess && <p role="status">New friend code ready.</p>}
+        {replaceCode.error && <p role="alert">{replaceCode.error.message}</p>}
       </section>
       {query.error && <p role="alert">{query.error.message}</p>}
       {!!settings?.grants.length && (
