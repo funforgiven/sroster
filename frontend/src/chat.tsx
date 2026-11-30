@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
+import { ChatComposer } from "./chat-compose";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
 import {
@@ -258,8 +259,11 @@ function OwnerChat({ scope, character, csrf }: { scope: string; character: strin
       {feedback && <p role="status">{feedback}</p>}
       {failure && <p role="alert">{failure}</p>}
       {binding && key && (
-        <ChatMessages key={binding} binding={binding} secret={key} inbox={ready} path={path}
-          refresh={() => { void inbox.refetch(); }} />
+        <div key={binding}>
+          <ChatMessages binding={binding} secret={key} inbox={ready} path={path}
+            refresh={() => { void inbox.refetch(); }} />
+          <ChatComposer binding={binding} secret={key} scope={scope} csrf={csrf} path={path} />
+        </div>
       )}
     </>
   );

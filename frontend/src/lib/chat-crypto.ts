@@ -16,6 +16,62 @@ export type ReceivedChat = {
 };
 
 export type ChatKey = { key: CryptoKey; keyId: string };
+export const chatSendLabels = {
+  all: "General", private: "Private", party: "Party", guild: "Guild",
+  union: "Union", stall: "Stall", note: "Note", global: "Global",
+} as const;
+export type ChatSendChannel = keyof typeof chatSendLabels;
+export type SealedChatSend = {
+  id: string; binding: string; session: string; nonce: string; ciphertext: string;
+};
+
+export function isChatSendChannel(value: string): value is ChatSendChannel {
+  return Object.hasOwn(chatSendLabels, value);
+}
+
+export function needsChatTarget(channel: ChatSendChannel) {
+  return channel === "private" || channel === "note";
+}
+
+function safeChatText(value: string) {
+  return !/[\u0000-\u001f\u007f-\u009f]/u.test(value) &&
+    !Array.from(value).some((char) => {
+      const code = char.charCodeAt(0);
+      return char.length === 1 && code >= 0xd800 && code <= 0xdfff;
+    });
+}
+
+export async function sealChatSend(
+  key: CryptoKey,
+  binding: string,
+  session: string,
+  channel: ChatSendChannel,
+  target: string | null,
+  text: string,
+): Promise<SealedChatSend> {
+  if (!isChatSendChannel(channel)) throw new Error("Choose an enabled chat channel.");
+  if (needsChatTarget(channel)) {
+    if (!target || target.trim() !== target || Array.from(target).length > 64 || !safeChatText(target)) {
+      throw new Error("Enter a recipient name of up to 64 characters.");
+    }
+  } else if (target !== null) {
+    throw new Error("This channel sends to its group without a recipient name.");
+  }
+  if (!text.trim() || !safeChatText(text) || encoder.encode(text).length > 512) {
+    throw new Error("Enter one line of chat text, up to 512 UTF-8 bytes.");
+  }
+  const payload = encoder.encode(JSON.stringify({ channel, target, text }));
+  if (payload.length + 16 > 1024) throw new Error("This message is too large to send.");
+  const id = crypto.randomUUID();
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const additionalData = encoder.encode(`sroster-chat-v1\nsend\n${binding}\n${id}\n${session}`);
+  try {
+    const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData, tagLength: 128 }, key, payload);
+    return { id, binding, session, nonce: encode(nonce), ciphertext: encode(new Uint8Array(ciphertext)) };
+  } finally {
+    payload.fill(0);
+  }
+}
 
 function encode(bytes: Uint8Array) {
   return btoa(String.fromCharCode(...bytes))

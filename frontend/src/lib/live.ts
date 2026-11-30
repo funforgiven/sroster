@@ -21,6 +21,7 @@ export function useLiveRoster(enabled: boolean) {
           setConnected(true);
           void client.invalidateQueries({ queryKey: ["session"] });
           void client.invalidateQueries({ queryKey: ["chat-inbox"] });
+          void client.invalidateQueries({ queryKey: ["chat-outgoing"] });
         }
       };
       socket.onmessage = ({ data }) => {
@@ -39,6 +40,7 @@ export function useLiveRoster(enabled: boolean) {
         }
         if (event.type === "chat_changed") {
           void client.invalidateQueries({ queryKey: ["chat-inbox"] });
+          void client.invalidateQueries({ queryKey: ["chat-outgoing"] });
         }
       };
       socket.onclose = () => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { createCipheriv, createHash } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
 import { test } from "node:test";
-import { generateChatKey, importChatKey, openReceivedChat } from "../src/lib/chat-crypto.ts";
+import { generateChatKey, importChatKey, openReceivedChat, sealChatSend } from "../src/lib/chat-crypto.ts";
 
 const raw = Buffer.from(Array.from({ length: 32 }, (_, i) => i));
 const token = `sroster-chat-v1.${raw.toString("base64url")}`;
@@ -36,4 +36,23 @@ test("authenticates the publisher's binding, packet ID, time and ciphertext", as
   await assert.rejects(openReceivedChat(key, binding, { ...packet, id: binding }));
   sealed[0] ^= 1;
   await assert.rejects(openReceivedChat(key, binding, { ...packet, ciphertext: sealed.toString("base64url") }));
+});
+
+test("seals outgoing content for one game login without exposing destination or text", async () => {
+  const { key } = await importChatKey(token);
+  const session = "d".repeat(32);
+  const body = { channel: "private", target: "FixtureRecipient", text: "Synthetic outgoing chat" };
+  const packet = await sealChatSend(key, binding, session, "private", body.target, body.text);
+  assert.deepEqual(Object.keys(packet).sort(), ["binding", "ciphertext", "id", "nonce", "session"]);
+  assert.ok(!JSON.stringify(packet).includes(body.target));
+  assert.ok(!JSON.stringify(packet).includes(body.text));
+  const sealed = Buffer.from(packet.ciphertext, "base64url");
+  const decipher = createDecipheriv("aes-256-gcm", raw, Buffer.from(packet.nonce, "base64url"));
+  decipher.setAAD(Buffer.from(`sroster-chat-v1\nsend\n${binding}\n${packet.id}\n${session}`));
+  decipher.setAuthTag(sealed.subarray(-16));
+  assert.deepEqual(JSON.parse(Buffer.concat([decipher.update(sealed.subarray(0, -16)), decipher.final()]).toString("utf-8")), body);
+  await assert.rejects(sealChatSend(key, binding, session, "private", null, body.text));
+  await assert.rejects(sealChatSend(key, binding, session, "party", body.target, body.text));
+  await assert.rejects(sealChatSend(key, binding, session, "party", null, "a\nb"));
+  await assert.rejects(sealChatSend(key, binding, session, "party", null, "😀".repeat(129)));
 });

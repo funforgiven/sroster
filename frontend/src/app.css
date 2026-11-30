@@ -452,6 +452,8 @@ body:has(.stream-page) {
 .game-chat .chat-transfer input[readonly] { width: 100%; font-family: ui-monospace, monospace; }
 .chat-messages { margin-bottom: .75rem; }
 .chat-text { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.chat-compose { margin-top: .85rem; padding-top: .7rem; border-top: 1px solid var(--line); }
+.chat-compose input:not([type=checkbox]) { width: 100%; }
 .roster-live-panel { margin-block: 1rem; }
 
 .layout-toolbar, .layout-editor { margin: 1rem 0; }
