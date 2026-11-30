@@ -153,6 +153,18 @@
   min-height: 2.75rem;
 }
 
+.inventory-tabs {
+  flex-wrap: wrap;
+  margin-block-end: .75rem;
+}
+.inventory-tabs button {
+  min-height: 2.75rem;
+}
+.inventory-tabs [data-active] {
+  border-color: var(--mint);
+  background: var(--table-surface);
+}
+
 .layout-gallery-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));

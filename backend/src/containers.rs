@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) const KINDS: &[&str] = &[
+const PUBLISHED_KINDS: &[&str] = &[
     "equipment",
     "job_pouch",
     "pickup_pet",
@@ -22,6 +22,12 @@ pub(crate) const KINDS: &[&str] = &[
     "storage",
     "guild",
 ];
+const JOB_EQUIPMENT: &str = "job_equipment";
+const JOB_SLOT: u16 = 8;
+
+pub(crate) fn is_kind(kind: &str) -> bool {
+    kind == JOB_EQUIPMENT || PUBLISHED_KINDS.contains(&kind)
+}
 
 #[derive(Serialize, Deserialize)]
 struct Slot {
@@ -45,6 +51,8 @@ struct Container {
     gold: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     observed: bool,
+    #[serde(default, skip_serializing)]
+    job_slot_observed: bool,
     size: u16,
     items: Vec<Slot>,
 }
@@ -53,12 +61,29 @@ impl Container {
     fn valid(&self, kind: &str) -> bool {
         let mut slots = BTreeSet::new();
         (kind == "guild" || (self.gold.is_none() && !self.observed))
+            && (!self.job_slot_observed || (kind == "equipment" && self.size == 13
+                && self.items.iter().all(|item| item.slot != JOB_SLOT || item.model.is_some())))
             && self.gold.is_none_or(|g| g <= 9_007_199_254_740_991)
             && self.size <= 2048
             && self.items.len() <= usize::from(self.size)
             && self.items.iter().all(|item| {
                 item.slot < self.size && slots.insert(item.slot) && label(&item.name, 120)
             })
+    }
+
+    fn take_job_equipment(&mut self) -> Option<Self> {
+        if !self.job_slot_observed {
+            return None;
+        }
+        let items = self.items.iter().position(|item| item.slot == JOB_SLOT)
+            .map(|index| self.items.remove(index)).into_iter().collect();
+        Some(Self {
+            gold: None,
+            observed: false,
+            job_slot_observed: false,
+            size: JOB_SLOT + 1,
+            items,
+        })
     }
 }
 
@@ -77,7 +102,7 @@ pub async fn ingest(
     let hash = installation_hash(&headers)?;
     if report.containers.is_empty()
         || !report.containers.iter().all(|(kind, value)| {
-            KINDS.contains(&kind.as_str()) && value.as_ref().is_none_or(|c| c.valid(kind))
+            PUBLISHED_KINDS.contains(&kind.as_str()) && value.as_ref().is_none_or(|c| c.valid(kind))
         })
     {
         return Err(ApiError(
@@ -88,7 +113,14 @@ pub async fn ingest(
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = report.target.resolve(&tx, &hash)?;
-        for (kind, container) in report.containers {
+        let mut containers = report.containers;
+        if let Some(equipment) = containers.get_mut("equipment") {
+            // Both views advance together, including when an older publisher
+            // takes over and can only send the original equipment snapshot.
+            let job = equipment.as_mut().and_then(Container::take_job_equipment);
+            containers.insert(JOB_EQUIPMENT.to_owned(), job);
+        }
+        for (kind, container) in containers {
             let observed_guild = kind == "guild" && container.as_ref().is_some_and(|c| c.observed || !c.items.is_empty() || c.gold.is_some_and(|g| g>0));
             let contents = container.map(|mut value| {
                 for item in value.items.iter_mut().filter(|item| item.model.is_none()) {
@@ -150,3 +182,6 @@ pub async fn list(
     }).await?;
     Ok(Json(json!({"containers":containers})))
 }
+
+#[cfg(test)]
+mod tests;

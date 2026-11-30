@@ -82,7 +82,7 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
              WHERE s.character=?1 AND i.slot=?2 AND s.installation=?3 AND s.account IS ?4 AND s.open=1",
             params![id,index,installation,account],|r|r.get(0),
         )?,
-        kind if containers::KINDS.contains(&kind) => db.query_row(
+        kind if containers::is_kind(kind) => db.query_row(
             "SELECT item.value FROM inventory_containers c,json_each(c.contents,'$.items') item
              WHERE c.character=?1 AND item.value->>'slot'=?2 AND c.installation=?3 AND c.account IS ?4 AND c.kind=?5",
             params![id,index,installation,account,kind],|r|r.get(0),

@@ -103,6 +103,10 @@ Account now shows every owned character, including older records, with individua
 
 The official phBot guide confirms that a stall sale appears in the bot log. The guide text and plugin event list do not establish a complete sale record format. Capture a disposable sale with item, buyer, quantity and exact gold amount to qualify the parser before using it for Sales, Alerts and Gold attribution. [phBot stall guide](https://guide.phbot.org/phbot/stall) · [phBot event API](https://plugins.phbot.org/phbot-api/events)
 
+#### Job equipment — 2026-12-01
+
+Inventory now presents separate tabs, including Job and Job Pouch. A vSRO publisher tags the existing equipment frame when it recognizes the worn job suit or observes an empty job slot. The API projects slot 8 into Job, with the same report, account and installation binding. An older publisher can still report general Equipment, and loss of the job observation makes the Job view unavailable. Verify the Blade with a known suit, an empty slot, a carried spare and separate pouch cargo. Check Refresh, keyboard and phone tab navigation, the first report from an older publisher, a stale replay, account or installation changes, friend revocation, the private card and exactly one item-search result per slot. Qualify additional locales and Avatar equipment separately. [Container API](docs/api.md#private-inventory-containers)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

@@ -461,7 +461,8 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(json.loads(latest)["camp_region"],65519)
         self.assertNotIn("game_account_id",json.loads(latest))
         self.assertEqual(json.loads(latest)["inventory"], [{"slot":13,"name":"HP potion","quantity":19,"model":8}])
-        self.assertEqual(db.execute("SELECT count(*) FROM inventory_containers").fetchone()[0], 6)
+        self.assertEqual(db.execute("SELECT count(*) FROM inventory_containers").fetchone()[0], 7)
+        self.assertEqual(db.execute("SELECT contents FROM inventory_containers WHERE kind='job_equipment'").fetchone(), (None,))
 
         with db:
             db.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES(1,1,1,0,?)",
@@ -1886,6 +1887,37 @@ class PublisherTests(unittest.TestCase):
             self.plugin.publish(self.config, report, changed)
             uploads = [call.args[1]["containers"] for call in post.call_args_list if len(call.args)==3]
             self.assertEqual(uploads, [captured, {"pickup_pet":None}, changed])
+
+    def test_job_equipment_marks_only_a_confirmed_vsro_slot(self):
+        slots = self.plugin.get_inventory.return_value["items"]
+        me = self.plugin.get_character_data()
+        with patch.object(self.plugin.phBot, "get_locale", create=True, return_value=self.plugin.VSRO) as locale, \
+             patch.object(self.plugin.phBot, "get_item", create=True,
+                          return_value={"tid1": 1, "tid2": 7, "level": 20}) as item:
+            snapshots = {}
+            self.plugin.collect(me, snapshots)
+            self.assertIs(snapshots["equipment"]["job_slot_observed"], True)
+
+            slots[8] = {"name": "Hunter suit", "servername": "ITEM_HUNTER_SUIT", "model": 31, "quantity": 1}
+            slots[14] = {**slots[8], "name": "Spare suit"}
+            report = self.plugin.collect(me, snapshots)
+            self.assertIs(snapshots["equipment"]["job_slot_observed"], True)
+            self.assertIn({"slot": 8, "name": "Hunter suit", "model": 31, "quantity": 1, "facts": {"level": 20}},
+                          snapshots["equipment"]["items"])
+            self.assertIsNone(snapshots["job_pouch"])
+            self.assertEqual([row["slot"] for row in report["inventory"]], [13, 14])
+            self.assertNotIn("job_slot_observed", report)
+
+            item.return_value = {"tid1": 1, "tid2": 6}
+            self.plugin.collect(me, snapshots)
+            self.assertNotIn("job_slot_observed", snapshots["equipment"])
+            self.assertNotIn("job_slot_observed", self.plugin.equipment_snapshot(slots[:9]))
+
+            item.return_value = {"tid1": 1, "tid2": 7}
+            locale.return_value = 23
+            self.plugin.collect(me, snapshots)
+            self.assertNotIn("job_slot_observed", snapshots["equipment"])
+            self.assertIsNone(self.plugin.equipment_snapshot([]))
 
     def test_job_goods_keep_native_pouch_and_trade_transport_units_separate(self):
         silk = {"name": "Silk", "servername": "ITEM_ETC_TRADE_CH_01", "quantity": 24}

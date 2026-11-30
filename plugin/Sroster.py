@@ -1062,11 +1062,22 @@ def transport_goods_units(pets):
     return total
 
 
+def equipment_snapshot(slots):
+    equipment = container(slots[:BAG_START], min(len(slots), BAG_START))
+    if equipment is None or len(slots) < BAG_START or optional_read("get_locale") != VSRO:
+        return equipment
+    worn = slots[JOB_SLOT]
+    if worn is None or (job_suit_item(worn) is not None
+                        and any(row["slot"] == JOB_SLOT for row in equipment["items"])):
+        equipment["job_slot_observed"] = True
+    return equipment
+
+
 def collect_containers(me, slots, storage, pets, job_pouch):
     by_type = {p.get("type"): p for p in pets.values() if isinstance(p, dict)
                and p.get("type") in ("pick", "transport")} if isinstance(pets, dict) else {}
     return {
-        "equipment": container(slots[:13], min(len(slots), 13)),
+        "equipment": equipment_snapshot(slots),
         "job_pouch": native_container(job_pouch, allow_empty=True),
         "storage": native_container(storage),
         "guild": guild_container(me, optional_read("get_guild_storage")),
