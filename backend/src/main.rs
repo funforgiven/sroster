@@ -1,4 +1,5 @@
 mod account;
+mod appearance;
 mod admissions;
 mod alerts;
 mod auth;
@@ -294,6 +295,10 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/history/gold", get(gold::history))
         .route("/api/history/gold/today", get(gold::today))
+        .route(
+            "/api/preferences/appearance",
+            get(appearance::get).put(appearance::save),
+        )
         .route(
             "/api/preferences/gold",
             get(gold::preferences::get).put(gold::preferences::save),
