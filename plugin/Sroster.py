@@ -507,13 +507,32 @@ PICK_FILTER_FIELDS = {
     "degree": {str(degree): ("toggle", None) for degree in range(1, 21)},
 }
 
-TRAINING_SECTIONS = {"loop": "Loop"}
+TRAINING_SECTIONS = {"loop": "Loop", "town": "Town", "potions": "AutoPotions"}
 TRAINING_FIELDS = {
-    "loop": {key: ("toggle", None) for key in (
-        "Collision Detection", "Navigate Obstacles", "Nav Disable Guide", "DontWalkAround",
-        "StayInTrainingArea", "Use Reverse Return Dead", "Use Reverse Return Loop", "Skip Town Script",
-        "ConditionExecuteDuringScript",
-    )},
+    "loop": {
+        **{key: ("toggle", None) for key in (
+            "Collision Detection", "Navigate Obstacles", "Navigate Drops", "Nav Disable Samarkand",
+            "Nav Disable Alexandria", "Nav Disable Guide", "Nav Disable Takla", "Nav Ignore Level",
+            "DontWalkAround", "Use Treasure Boxes", "Use Easter Egg NPC", "Equip Better Items",
+            "Use Repair Hammer", "Use Berserker Regen", "Use Energy of Life", "Use Energy of Life Berserk Regeneration",
+            "Use Reverse Return Dead", "Use Reverse Return Loop", "Monster Summon Scroll", "Monster Summon Scroll Wait",
+            "StayInTrainingArea", "AttackStatueOfJustice", "DontSpawnHorse", "RetreatLowMP", "Monster Summon Maintain",
+            "Skip Town Script", "RideFellowPet", "RemountFellowCaves", "TownLastRecall", "TownLastDeath",
+            "ConditionExecuteDuringScript",
+        )},
+        "RetreatLowMPPercent": ("percent", 100),
+        "Monster Summon Maintain Count": ("count", 100),
+    },
+    "town": {
+        **{key: ("toggle", None) for key in (
+            "ContinueTownScripts", "ReturnWhenCantContinueScript", "AStarAvoidStatueOfJustice",
+            "UseScriptWalkDelay", "ScriptBackCoordinate", "ReturnIfStuck",
+        )},
+        "ScriptWalkDelay": ("ms", 600000),
+        "ScriptBackCoordinateDelay": ("seconds", 3600),
+        "ReturnIfStuckAfter": ("seconds", 3600),
+    },
+    "potions": {"UseSpeedDrug": ("toggle", None), "OnlyUseSpeedInScript": ("toggle", None)},
 }
 
 TRACE_SECTIONS = {"trace": "Trace"}
@@ -579,7 +598,7 @@ def valid_profile_value(value, unit, maximum):
         return isinstance(value, list) and len(value) <= 48 and all(valid_label(name) for name in value)
     if unit == "player_name":
         return value == "" or valid_label(value)
-    if unit == "distance":
+    if unit in ("distance", "percent"):
         return type(value) in (int, float) and 0 <= value <= maximum
     return type(value) is int and 0 <= value <= maximum
 

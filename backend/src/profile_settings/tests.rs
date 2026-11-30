@@ -202,13 +202,22 @@ async fn training_areas_and_edits_are_scoped_to_the_active_saved_profile() {
     };
     let revision = "a".repeat(64);
     let town = "b".repeat(64);
+    let values = json!({
+        "loop.Collision Detection":true,"loop.Navigate Drops":false,
+        "loop.Skip Town Script":false,"loop.ConditionExecuteDuringScript":false,
+        "loop.RetreatLowMPPercent":12.5,"loop.Monster Summon Maintain Count":3,
+        "potions.UseSpeedDrug":false,"potions.OnlyUseSpeedInScript":true,
+        "town.UseScriptWalkDelay":false,"town.ScriptWalkDelay":1000,
+        "town.ScriptBackCoordinateDelay":15,"town.ReturnIfStuckAfter":150,
+    });
+    let keys: Vec<_> = values.as_object().unwrap().keys().collect();
     let report = |at, profile: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
         "profile":profile,"bot_controls":true,"training_edit_revision":revision,
-        "training_edit_keys":["loop.Collision Detection","loop.Skip Town Script","loop.ConditionExecuteDuringScript"],
+        "training_edit_keys":keys,
         "town_edit_revision":town,"town_edit_keys":["loop.Skip Town Script"],
     });
     let frame = |areas| json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt","revision":revision,
-        "values":{"loop.Collision Detection":true,"loop.Skip Town Script":false,"loop.ConditionExecuteDuringScript":false},"areas":areas,
+        "values":values,"areas":areas,
     });
     let queue = async |expected: &str, changes: Value| {
         api.clone().oneshot(Request::post("/api/characters/1/commands")
@@ -230,8 +239,14 @@ async fn training_areas_and_edits_are_scoped_to_the_active_saved_profile() {
     let areas = json!([{"name":"Hunt","enabled":false,"region":65535,"x":15.5,"y":-72.0,
         "z":null,"radius":0.0,"pick_radius":12.0,"has_script":true}]);
     assert_eq!(send("/v1/training", frame(areas.clone())).await.status(), 204);
-    assert_eq!(read().await["areas"], areas);
-    let changes = json!({"loop.Collision Detection":false,"loop.Skip Town Script":true,"loop.ConditionExecuteDuringScript":true});
+    let saved = read().await;
+    assert_eq!(saved["areas"], areas);
+    assert_eq!(saved["values"], values);
+    assert_eq!(saved["fields"].as_array().unwrap().len(), 44);
+    let changes = json!({"loop.Collision Detection":false,"loop.Skip Town Script":true,"loop.ConditionExecuteDuringScript":true,
+        "loop.Navigate Drops":true,"loop.RetreatLowMPPercent":75.25,"loop.Monster Summon Maintain Count":100,
+        "potions.UseSpeedDrug":true,"town.ScriptWalkDelay":600000,
+        "town.ScriptBackCoordinateDelay":0,"town.ReturnIfStuckAfter":3600});
     assert_eq!(queue(&revision, changes.clone()).await, 404);
     app.db(|db| {
         db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
@@ -239,6 +254,13 @@ async fn training_areas_and_edits_are_scoped_to_the_active_saved_profile() {
     }).await.unwrap();
     assert_eq!(queue(&town, changes.clone()).await, 409);
     assert_eq!(queue(&revision, json!({"loop.Script":{}})).await, 400);
+    for invalid in [
+        json!({"town.ScriptWalkDelay":600001}), json!({"town.ScriptBackCoordinateDelay":3601}),
+        json!({"town.ReturnIfStuckAfter":1.5}), json!({"loop.RetreatLowMPPercent":100.1}),
+        json!({"loop.Monster Summon Maintain Count":101}), json!({"potions.UseSpeedDrug":1}),
+    ] {
+        assert_eq!(queue(&revision, invalid).await, 400);
+    }
     assert_eq!(queue(&revision, json!({"loop.StayInTrainingArea":true})).await, 409);
     assert_eq!(queue(&revision, changes.clone()).await, 202);
     let response = send("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;

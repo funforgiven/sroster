@@ -576,9 +576,9 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | CONFIG-TRAINING-AREA-TRAINING | Training area / Training | Area creation, current position, radius and pick radius controls. | Compare saved and active areas independently. Create the first and a later circular area. Exercise last reported position, manual cave coordinates, independent radii, duplicate names, partial geometry, an assigned script and a concurrent native edit. Verify save and reload on an isolated profile with read-only and gameplay users. | Partial · saved list, circular area creation and geometry edits, live selection, live radius and active-camp script assignment written. Polygon geometry, rename and delete, inactive assignment, clearing an assigned script and native round-trip remain. [Training API](docs/api.md#saved-training-areas-and-settings) |
 | CONFIG-TRAINING-AREA-RADIUS | Training area / Radius | The Blade’s active Overnight camp showed a 35-unit radius and a separate 30-unit pickup radius. | Require explicit radius permission for this character. Change 35 to 36, observe a fresh native report, then restore 35. Keep the pickup radius and party controls intact. | Verified · historical Sroster coverage for the stated slice. Use the dated audit result for environment and scope. |
 | CONFIG-TRAINING-AREA-CONDITIONS | Training area / Conditions | Add condition opens Level, Time, Not Attacked and Script Finished with a saved area selector. The condition-specific inputs and empty-list states are recorded at `UI-TRAINING-AREA-CONDITIONS`. | Round-trip level rules in native order and verify what changes when a condition is met. Record the other three native encodings separately. | Partial · scoped level rules and reviewed add, replace, remove and clear written. Other types and native effects remain. [Dated evidence](PLAN.md#saved-training-conditions-and-execution-switch--2026-12-01) |
-| CONFIG-TRAINING-AREA-COLLISION | Training area / Collision | Collision detection, obstacle and drop navigation, and location exclusions. | Compare configuration round-trip with the native profile and test behavior with and without navmesh data. | Partial · collision detection, obstacle navigation and Guide/Advice NPC settings written. Other navigation and exclusions remain. |
-| CONFIG-TRAINING-AREA-OPTIONS | Training area / Options | Movement, event objects, equipment and repair options. | Read and round-trip one reversible option per group. | Partial · movement and two automatic Reverse Return settings written. The remaining options and native effects need verification. |
-| CONFIG-TRAINING-AREA-SCRIPT | Training area / Script | Town script continuation, failure behavior, avoidance and walk delay. | Verify a harmless script setting using an isolated profile, then make competing edits to Skip town script from both Training and Town. | Partial · Skip town script shares its native setting with Town Options. Continue, failure, delay, remount and other script settings remain. |
+| CONFIG-TRAINING-AREA-COLLISION | Training area / Collision | Collision detection, obstacle and drop navigation, and location exclusions. | Compare configuration round-trip with the native profile and test behavior with and without navmesh data. | Written · all eight Collision switches. Native path outcomes remain. |
+| CONFIG-TRAINING-AREA-OPTIONS | Training area / Options | Movement, event objects, equipment and repair options. | Read and round-trip one reversible option per group. | Written · 21 Options fields, including fractional MP and the Pandora count. Native effects remain. |
+| CONFIG-TRAINING-AREA-SCRIPT | Training area / Script | Town script continuation, failure behavior, avoidance and walk delay. | Verify a harmless script setting using an isolated profile, then make competing edits to Skip town script from both Training and Town. | Written · 14 Script fields, with the shared Town switch and separate millisecond and second delays. Native effects remain. |
 | CONFIG-TRAINING-AREA-ASSIGN-SCRIPT | Training area / Script or native training list | phBot assigns a file to the active training area. The native UI also describes changing the walk script from the area menu. | Assign compatible world and cave routes from the current player’s server library. Compare profile, active area, coordinates and radii during readback. Verify that changing the area, deleting the library entry before claim or losing gameplay access blocks late assignment. Inspect the Windows file and restart phBot on a disposable profile. | Partial · active-camp assignment, normalized movement commands, scoped file and readback written. Inactive assignment, clearing and persisted native behavior remain. [phBot Training Area API](https://plugins.phbot.org/phbot-api/training-area) · [Sroster assignment API](docs/api.md#assign-a-saved-walk-script) |
 | CONFIG-TRAINING-AREA-FLOWERS | Training area / Flowers | Summon setting and editor. | Save, read and restore a sample configuration. | Open · reference control observed. Sroster implementation or verification remains. |
 | CONFIG-ATTACK-ATTACK | Attack / Attack | Ordered attack list, filters, skill priority and target preferences. | Reorder fixture skills and verify the persisted order. | Partial · mapped targeting options and ordered monster-group lists. Membership, imbue and unmapped filters remain. |
@@ -886,48 +886,48 @@ Sroster’s Town panel reads the saved Buy catalog by exact item ID, with a sepa
 
 Compare training, collision, semantic waypoints, scripts, path options and flowers on a disposable camp profile. Keep timing and active/stored profile distinct.
 
-The saved editor projects nine mapped `Loop` switches. Training displays saved camp state and geometry beside the active area and existing live actions. A separately opted-in editor adds a disabled circular camp or updates an existing circular camp’s coordinates or radii. Use the last reported position or enter an explicit region and coordinates. Existing activation and assigned scripts are preserved, and script paths and bodies stay on the PC. Collision, Options and Script share a separate profile revision and review. [Training field catalog](backend/src/training-fields.json) · [Training API](docs/api.md#saved-training-areas-and-settings) · [Legion profile mapping](../lsro-legion/overnight_profile.py)
+The saved editor projects 44 fields from `Loop`, `Town` and `AutoPotions`. Training displays saved camp state and geometry beside the active area and existing live actions. A separately opted-in editor adds a disabled circular camp or updates an existing circular camp’s coordinates or radii. Use the last reported position or enter an explicit region and coordinates. Existing activation and assigned scripts are preserved, and script paths and bodies stay on the PC. Collision, Options and Script share a separate profile revision and review. [Training field catalog](backend/src/training-fields.json) · [Training API](docs/api.md#saved-training-areas-and-settings) · [Legion profile mapping](../lsro-legion/overnight_profile.py)
 
 | ID | Tab/group | Observed control | Acceptance fixture | Read availability |
 | --- | --- | --- | --- | --- |
 | CFG-BOT-COLLISION-ENABLE-COLLISION-DETECTION-IN-THE-TRAINING-AREA | Collision | Enable collision detection in the training area | FIXTURE-PATH-CHOICE | Mapped · final native check pending |
 | CFG-BOT-COLLISION-NAVIGATE-AROUND-OBSTACLES | Collision | Navigate around obstacles | FIXTURE-PATH-CHOICE | Mapped · final native check pending |
-| CFG-BOT-COLLISION-NAVIGATE-TO-ITEM-DROPS | Collision | Navigate to item drops | FIXTURE-PATH-CHOICE | Open mapping |
-| CFG-BOT-COLLISION-DISABLE-SAMARKAND | Collision | Disable Samarkand | FIXTURE-PATH-CHOICE | Open mapping |
-| CFG-BOT-COLLISION-DISABLE-ALEXANDRIA | Collision | Disable Alexandria | FIXTURE-PATH-CHOICE | Open mapping |
+| CFG-BOT-COLLISION-NAVIGATE-TO-ITEM-DROPS | Collision | Navigate to item drops | FIXTURE-PATH-CHOICE | Written · `loop.Navigate Drops`. |
+| CFG-BOT-COLLISION-DISABLE-SAMARKAND | Collision | Disable Samarkand | FIXTURE-PATH-CHOICE | Written · `loop.Nav Disable Samarkand`. |
+| CFG-BOT-COLLISION-DISABLE-ALEXANDRIA | Collision | Disable Alexandria | FIXTURE-PATH-CHOICE | Written · `loop.Nav Disable Alexandria`. |
 | CFG-BOT-COLLISION-DISABLE-GUIDE-ADVICE-NPCS | Collision | Disable Guide/Advice NPCs | FIXTURE-PATH-CHOICE | Mapped · final native check pending |
-| CFG-BOT-COLLISION-DISABLE-TAKLAMAKAN | Collision | Disable Taklamakan | FIXTURE-PATH-CHOICE | Open mapping |
-| CFG-BOT-COLLISION-IGNORE-TELEPORT-LEVEL | Collision | Ignore teleport level | FIXTURE-PATH-CHOICE | Open mapping |
+| CFG-BOT-COLLISION-DISABLE-TAKLAMAKAN | Collision | Disable Taklamakan | FIXTURE-PATH-CHOICE | Written · `loop.Nav Disable Takla`. |
+| CFG-BOT-COLLISION-IGNORE-TELEPORT-LEVEL | Collision | Ignore teleport level | FIXTURE-PATH-CHOICE | Written · `loop.Nav Ignore Level`. |
 | CFG-BOT-OPTIONS-DON-T-WALK-AROUND | Options | Don't walk around | FIXTURE-TRAINING-DECISION | Mapped · final native check pending |
-| CFG-BOT-OPTIONS-USE-TREASURE-BOXES | Options | Use Treasure Boxes | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-USE-EASTER-EGG-EVENT-NPCS | Options | Use Easter Egg event NPCs | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-EQUIP-BETTER-ITEMS | Options | Equip better items | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-USE-A-REPAIR-HAMMER | Options | Use a repair hammer | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-USE-BERSERKER-REGENERATION-POTIONS | Options | Use berserker regeneration potions | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-USE-ENERGY-OF-LIFE-POTIONS | Options | Use Energy of Life potions | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-USE-ENERGY-OF-LIFE-BERSERK-REGENERATION | Options | Use Energy of Life berserk regeneration | FIXTURE-TRAINING-DECISION | Open mapping |
+| CFG-BOT-OPTIONS-USE-TREASURE-BOXES | Options | Use Treasure Boxes | FIXTURE-TRAINING-DECISION | Written · `loop.Use Treasure Boxes`. |
+| CFG-BOT-OPTIONS-USE-EASTER-EGG-EVENT-NPCS | Options | Use Easter Egg event NPCs | FIXTURE-TRAINING-DECISION | Written · `loop.Use Easter Egg NPC`. |
+| CFG-BOT-OPTIONS-EQUIP-BETTER-ITEMS | Options | Equip better items | FIXTURE-TRAINING-DECISION | Written · `loop.Equip Better Items`. |
+| CFG-BOT-OPTIONS-USE-A-REPAIR-HAMMER | Options | Use a repair hammer | FIXTURE-TRAINING-DECISION | Written · `loop.Use Repair Hammer`. |
+| CFG-BOT-OPTIONS-USE-BERSERKER-REGENERATION-POTIONS | Options | Use berserker regeneration potions | FIXTURE-TRAINING-DECISION | Written · `loop.Use Berserker Regen`. |
+| CFG-BOT-OPTIONS-USE-ENERGY-OF-LIFE-POTIONS | Options | Use Energy of Life potions | FIXTURE-TRAINING-DECISION | Written · `loop.Use Energy of Life`. |
+| CFG-BOT-OPTIONS-USE-ENERGY-OF-LIFE-BERSERK-REGENERATION | Options | Use Energy of Life berserk regeneration | FIXTURE-TRAINING-DECISION | Written · `loop.Use Energy of Life Berserk Regeneration`. |
 | CFG-BOT-OPTIONS-USE-A-REVERSE-RETURN-SCROLL-WHEN-YOU-DIE | Options | Use a reverse return scroll when you die | FIXTURE-TRAINING-DECISION | Mapped · final native check pending |
 | CFG-BOT-OPTIONS-USE-A-REVERSE-RETURN-SCROLL-AFTER-RETURNING-TO-TOWN | Options | Use a reverse return scroll after returning to town | FIXTURE-TRAINING-DECISION | Mapped · final native check pending |
-| CFG-BOT-OPTIONS-USE-MONSTER-SUMMON-SCROLLS-PANDORA-S-BOX-IN-THE-TRAINING-AREA | Options | Use monster summon scrolls & Pandora's Box in the training area | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-WAIT-FOR-ALL-STRONG-MONSTERS-TO-BE-KILLED-BEFORE-SUMMONING | Options | Wait for all strong monsters to be killed before summoning | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-USE-SPEED-DRUGS | Options | Use speed drugs | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-ONLY-USE-SPEED-DRUGS-IN-THE-SCRIPT | Options | Only use speed drugs in the script | FIXTURE-TRAINING-DECISION | Open mapping |
+| CFG-BOT-OPTIONS-USE-MONSTER-SUMMON-SCROLLS-PANDORA-S-BOX-IN-THE-TRAINING-AREA | Options | Use monster summon scrolls & Pandora's Box in the training area | FIXTURE-TRAINING-DECISION | Written · `loop.Monster Summon Scroll`. |
+| CFG-BOT-OPTIONS-WAIT-FOR-ALL-STRONG-MONSTERS-TO-BE-KILLED-BEFORE-SUMMONING | Options | Wait for all strong monsters to be killed before summoning | FIXTURE-TRAINING-DECISION | Written · `loop.Monster Summon Scroll Wait`. |
+| CFG-BOT-OPTIONS-USE-SPEED-DRUGS | Options | Use speed drugs | FIXTURE-TRAINING-DECISION | Written · `potions.UseSpeedDrug`. |
+| CFG-BOT-OPTIONS-ONLY-USE-SPEED-DRUGS-IN-THE-SCRIPT | Options | Only use speed drugs in the script | FIXTURE-TRAINING-DECISION | Written · `potions.OnlyUseSpeedInScript`. |
 | CFG-BOT-OPTIONS-STAY-IN-TRAINING-AREA | Options | Stay in training area | FIXTURE-TRAINING-DECISION | Mapped · final native check pending |
-| CFG-BOT-OPTIONS-ATTACK-STATUE-OF-JUSTICE | Options | Attack Statue of Justice | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-DON-T-SPAWN-A-HORSE | Options | Don't spawn a horse | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-RETREAT-AT-LOW-MP | Options | Retreat at low MP | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-MAINTAIN-PANDORA-COUNT | Options | Maintain Pandora count | FIXTURE-TRAINING-DECISION | Open mapping |
+| CFG-BOT-OPTIONS-ATTACK-STATUE-OF-JUSTICE | Options | Attack Statue of Justice | FIXTURE-TRAINING-DECISION | Written · `loop.AttackStatueOfJustice`. |
+| CFG-BOT-OPTIONS-DON-T-SPAWN-A-HORSE | Options | Don't spawn a horse | FIXTURE-TRAINING-DECISION | Written · `loop.DontSpawnHorse`. |
+| CFG-BOT-OPTIONS-RETREAT-AT-LOW-MP | Options | Retreat at low MP | FIXTURE-TRAINING-DECISION | Written · `loop.RetreatLowMP` and fractional `loop.RetreatLowMPPercent` (0–100). |
+| CFG-BOT-OPTIONS-MAINTAIN-PANDORA-COUNT | Options | Maintain Pandora count | FIXTURE-TRAINING-DECISION | Written · `loop.Monster Summon Maintain` and `loop.Monster Summon Maintain Count` (0–100). |
 | CFG-BOT-SCRIPT-SKIP-TOWN-SCRIPT-ENTIRELY | Script | Skip town script entirely | FIXTURE-SCRIPT-PROGRESSION | Mapped · shares Town Options key |
-| CFG-BOT-SCRIPT-CONTINUE-TOWN-SCRIPTS | Script | Continue town scripts | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
-| CFG-BOT-SCRIPT-RETURN-WHEN-CAN-T-CONTINUE-SCRIPT | Script | Return when can't continue script | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
-| CFG-BOT-SCRIPT-AVOID-STATUE-OF-JUSTICE-IN-SCRIPT | Script | Avoid Statue of Justice in script | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
-| CFG-BOT-SCRIPT-SCRIPT-WALK-DELAY | Script | Script walk delay | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
-| CFG-BOT-SCRIPT-GO-BACK-A-COORDINATE-IF-STUCK-AFTER | Script | Go back a coordinate if stuck after | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
-| CFG-BOT-SCRIPT-RETURN-IF-STUCK-IN-SCRIPT-AFTER | Script | Return if stuck in script after | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
-| CFG-BOT-SCRIPT-RIDE-FELLOW-PET-TO-TRAINING-AREA | Script | Ride fellow pet to training area | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
-| CFG-BOT-SCRIPT-REMOUNT-IN-CAVES | Script | Remount in caves | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
-| CFG-BOT-SCRIPT-USE-TOWN-NPC-TELEPORTER-FOR-LAST-RECALL | Script | Use town NPC teleporter for last recall | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
-| CFG-BOT-SCRIPT-USE-TOWN-NPC-TELEPORTER-FOR-LAST-DEATH | Script | Use town NPC teleporter for last death | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
+| CFG-BOT-SCRIPT-CONTINUE-TOWN-SCRIPTS | Script | Continue town scripts | FIXTURE-SCRIPT-PROGRESSION | Written · `town.ContinueTownScripts`. |
+| CFG-BOT-SCRIPT-RETURN-WHEN-CAN-T-CONTINUE-SCRIPT | Script | Return when can't continue script | FIXTURE-SCRIPT-PROGRESSION | Written · `town.ReturnWhenCantContinueScript`. |
+| CFG-BOT-SCRIPT-AVOID-STATUE-OF-JUSTICE-IN-SCRIPT | Script | Avoid Statue of Justice in script | FIXTURE-SCRIPT-PROGRESSION | Written · `town.AStarAvoidStatueOfJustice`. |
+| CFG-BOT-SCRIPT-SCRIPT-WALK-DELAY | Script | Script walk delay | FIXTURE-SCRIPT-PROGRESSION | Written · `town.UseScriptWalkDelay` and `town.ScriptWalkDelay` (0–600,000 milliseconds). |
+| CFG-BOT-SCRIPT-GO-BACK-A-COORDINATE-IF-STUCK-AFTER | Script | Go back a coordinate if stuck after | FIXTURE-SCRIPT-PROGRESSION | Written · `town.ScriptBackCoordinate` and `town.ScriptBackCoordinateDelay` (0–3,600 seconds). |
+| CFG-BOT-SCRIPT-RETURN-IF-STUCK-IN-SCRIPT-AFTER | Script | Return if stuck in script after | FIXTURE-SCRIPT-PROGRESSION | Written · `town.ReturnIfStuck` and `town.ReturnIfStuckAfter` (0–3,600 seconds). |
+| CFG-BOT-SCRIPT-RIDE-FELLOW-PET-TO-TRAINING-AREA | Script | Ride fellow pet to training area | FIXTURE-SCRIPT-PROGRESSION | Written · `loop.RideFellowPet`. |
+| CFG-BOT-SCRIPT-REMOUNT-IN-CAVES | Script | Remount in caves | FIXTURE-SCRIPT-PROGRESSION | Written · `loop.RemountFellowCaves`. |
+| CFG-BOT-SCRIPT-USE-TOWN-NPC-TELEPORTER-FOR-LAST-RECALL | Script | Use town NPC teleporter for last recall | FIXTURE-SCRIPT-PROGRESSION | Written · `loop.TownLastRecall`. |
+| CFG-BOT-SCRIPT-USE-TOWN-NPC-TELEPORTER-FOR-LAST-DEATH | Script | Use town NPC teleporter for last death | FIXTURE-SCRIPT-PROGRESSION | Written · `loop.TownLastDeath`. |
 | CFG-BOT-FLOWERS-SUMMON-FLOWERS-IN-THE-TRAINING-AREA | Flowers | Summon flowers in the training area | FIXTURE-FLOWER-SUMMON | Open mapping |
 
 

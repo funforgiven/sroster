@@ -1441,11 +1441,13 @@ class PublisherTests(unittest.TestCase):
         catalog = json.loads(fields_path.read_text())
         self.assertEqual(
             {field["key"]: (field["unit"], field.get("max")) for field in catalog},
-            {f"loop.{key}": rule for key, rule in self.plugin.TRAINING_FIELDS["loop"].items()},
+            {f"{prefix}.{key}": rule for prefix, fields in self.plugin.TRAINING_FIELDS.items()
+             for key, rule in fields.items()},
         )
         loop = {
             "Collision Detection": True, "DontWalkAround": False, "Skip Town Script": False,
-            "ConditionExecuteDuringScript": False,
+            "ConditionExecuteDuringScript": False, "Navigate Drops": False, "Nav Disable Takla": True,
+            "RetreatLowMP": False, "RetreatLowMPPercent": 12.5, "Monster Summon Maintain Count": 0,
             "Only Repair Equipped": True, "Conditions": [{"private": True}],
             "Script": {
                 "West": {"Enabled": False, "Region": -1, "X": 15, "Y": -72, "Z": 0,
@@ -1453,7 +1455,13 @@ class PublisherTests(unittest.TestCase):
                 "East": {"Enabled": True, "X": 0, "Path": "", "Radius": True},
             },
         }
-        native = {"Loop": loop, "Other": {"unmapped": 7}}
+        native = {
+            "Loop": loop, "Other": {"unmapped": 7},
+            "Town": {"UseScriptWalkDelay": False, "ScriptWalkDelay": 1000, "ScriptBackCoordinate": True,
+                     "ScriptBackCoordinateDelay": 15, "ReturnIfStuck": True, "ReturnIfStuckAfter": 150,
+                     "Flower Slots": [{"unmapped": True}]},
+            "AutoPotions": {"UseSpeedDrug": False, "OnlyUseSpeedInScript": True, "HPUsePercent": 80.5},
+        }
         self.assertEqual(self.plugin.saved_training_areas(native), [
             {"name": "East", "enabled": True, "x": 0.0, "has_script": False},
             {"name": "West", "enabled": False, "region": 65535, "x": 15.0, "y": -72.0, "z": 0.0,
@@ -1463,7 +1471,10 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(self.plugin.saved_training_areas({"Loop": {"Script": []}}))
         current = self.plugin.training_fields(native)
         changes = {"loop.Collision Detection": False, "loop.DontWalkAround": True, "loop.Skip Town Script": True,
-                   "loop.ConditionExecuteDuringScript": True}
+                   "loop.ConditionExecuteDuringScript": True, "loop.Navigate Drops": True,
+                   "loop.RetreatLowMPPercent": 39.5, "loop.Monster Summon Maintain Count": 100,
+                   "town.ScriptWalkDelay": 600000, "town.ScriptBackCoordinateDelay": 0, "town.ReturnIfStuckAfter": 3600,
+                   "potions.UseSpeedDrug": True}
         session = self.plugin.game_session_id(self.plugin.game_epoch)
         revision = self.plugin.training_revision(session, "Hunt", current)
         command = {"action": "set_training", "parameters": {
@@ -1473,10 +1484,21 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(desired, {**current, **changes})
         self.assertEqual(updated["Loop"]["Script"], loop["Script"])
         self.assertEqual(updated["Loop"]["Conditions"], loop["Conditions"])
+        self.assertFalse(updated["Loop"]["RetreatLowMP"])
         self.assertTrue(updated["Loop"]["Only Repair Equipped"])
+        self.assertEqual(updated["Town"], {
+            **native["Town"], "ScriptWalkDelay": 600000, "ScriptBackCoordinateDelay": 0, "ReturnIfStuckAfter": 3600,
+        })
+        self.assertEqual(updated["AutoPotions"], {**native["AutoPotions"], "UseSpeedDrug": True})
         self.assertEqual(updated["Other"], native["Other"])
         self.assertIsNone(self.plugin.edit_training(native, current, {"loop.Collision Detection": 0}))
         self.assertIsNone(self.plugin.edit_training(native, current, {"loop.Use Reverse Return Dead": True}))
+        for invalid in (
+            {"town.ScriptWalkDelay": 600001}, {"town.ScriptBackCoordinateDelay": 3601},
+            {"town.ReturnIfStuckAfter": False}, {"loop.RetreatLowMPPercent": 100.01},
+            {"loop.Monster Summon Maintain Count": 1.5}, {"potions.UseSpeedDrug": 1},
+        ):
+            self.assertIsNone(self.plugin.edit_training(native, current, invalid))
         self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
 
     def test_training_condition_edits_preserve_native_order_and_unsupported_rows(self):
