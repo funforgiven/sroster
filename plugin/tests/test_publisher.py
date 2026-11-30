@@ -770,7 +770,11 @@ class PublisherTests(unittest.TestCase):
     def test_saved_profile_exports_only_cataloged_gameplay_scalars_from_the_active_file(self):
         fields = json.loads((Path(__file__).resolve().parents[2]/"backend/src/protection-fields.json").read_text())
         existing = {key for names in self.plugin.PROTECTION_FIELDS.values() for key in names}
-        extra = {prefix+key:limit for prefix, rules in (("stat.",self.plugin.STAT_FIELDS),("return.",self.plugin.RETURN_FIELDS)) for key,limit in rules.items()}
+        extra = {
+            prefix + key: limit
+            for prefix, rules in self.plugin.PROTECTION_SCALAR_FIELDS.items()
+            for key, limit in rules.items()
+        }
         self.assertEqual(existing | extra.keys(), {f["key"] for f in fields})
         self.assertEqual(extra, {f["key"]:f.get("max") for f in fields if f["key"] not in existing})
         filename="Legion_Blade.Hunt.json"
@@ -1653,6 +1657,10 @@ class PublisherTests(unittest.TestCase):
         initial = {
             "AutoPotions": {"UseHP": True, "HPUsePercent": 80.5, "HPUseDelay": 500, "Unmapped": 14},
             "Town": {"Return": {"Inventory": True, "Pick Pet Full": False}, "Repair": {"Other": 5}},
+            "Berserk": {"Attacking": True, "Attacking Amount": 0, "Full": True,
+                        "Full Not Attacking": False, "Script": False, "Other": 9},
+            "Devil's Spirit": {"Attacking": False, "Attacking Amount": 2_147_483_647,
+                               "Ready": False, "Giant": True, "Pillars": "invalid"},
             "Stat Points": {"Add": False, "Str": 2},
             "Other Settings": {"threshold": 42},
         }
@@ -1691,15 +1699,30 @@ class PublisherTests(unittest.TestCase):
             before = self.plugin.protection_fields(initial)
             self.assertEqual(frame["values"], before)
             self.assertEqual(data["protection_edit_keys"], sorted(before))
+            activation = {
+                key: value for key, value in before.items() if key.startswith(("berserk.", "spirit."))
+            }
+            self.assertEqual(activation, {
+                "berserk.Attacking": True, "berserk.Attacking Amount": 0, "berserk.Full": True,
+                "berserk.Full Not Attacking": False, "berserk.Script": False, "spirit.Attacking": False,
+                "spirit.Attacking Amount": 2_147_483_647, "spirit.Ready": False, "spirit.Giant": True,
+            })
 
-            for bad in ({"MPUseDelay": 200}, {"UseHP": 1}, {"stat.Str": 1001}, {"return.Inventory": "off"}):
+            for bad in (
+                {"MPUseDelay": 200}, {"UseHP": 1}, {"stat.Str": 1001}, {"return.Inventory": "off"},
+                {"berserk.Attacking Amount": True}, {"spirit.Attacking Amount": -1},
+                {"spirit.Attacking Amount": 0.5}, {"berserk.Attacking Amount": 2_147_483_648},
+                {"berserk.Attacking": 0}, {"spirit.Pillars": True},
+            ):
                 failed = dispatch(revision, bad)
                 self.assertEqual(worker.call_args.kwargs["args"], (config, target, failed, False))
             toggle.assert_not_called()
             worker.reset_mock()
 
             changes = {"UseHP": False, "HPUsePercent": 50.25, "HPUseDelay": 0, "return.Inventory": False,
-                       "return.Pick Pet Full": True, "stat.Add": True, "stat.Str": 3}
+                       "return.Pick Pet Full": True, "berserk.Full Not Attacking": True,
+                       "berserk.Attacking Amount": 4, "spirit.Attacking": True, "spirit.Attacking Amount": 0,
+                       "spirit.Ready": True, "stat.Add": True, "stat.Str": 3}
             saved = dispatch(revision, changes)
             toggle.assert_called_once_with(self.plugin.PROFILE_HOLD)
             worker.assert_not_called()
@@ -1712,6 +1735,12 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(self.plugin.protection_fields(after), {**before, **changes})
             self.assertEqual(after["AutoPotions"]["Unmapped"], 14)
             self.assertEqual(after["Town"]["Repair"], initial["Town"]["Repair"])
+            self.assertEqual(after["Berserk"], {
+                **initial["Berserk"], "Full Not Attacking": True, "Attacking Amount": 4,
+            })
+            self.assertEqual(after["Devil's Spirit"], {
+                **initial["Devil's Spirit"], "Attacking": True, "Attacking Amount": 0, "Ready": True,
+            })
             self.assertEqual(after["Other Settings"]["threshold"], 50)
             backup = json.loads(base.with_suffix(".json.sroster.bak").read_text())
             self.assertEqual(self.plugin.protection_fields(backup), before)
@@ -1722,7 +1751,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(frame["values"], {**before, **changes})
             self.plugin.profile_writer.next_restore = 0
             stale = dispatch(data["protection_edit_revision"], {"UseHP": True})
-            after["AutoPotions"]["HPUseDelay"] = 600
+            after["Devil's Spirit"]["Attacking Amount"] = 6
             base.write_text(json.dumps(after))
             self.assertTrue(self.plugin.profile_writer.tick())
             self.assertFalse(self.plugin.profile_writer.tick())

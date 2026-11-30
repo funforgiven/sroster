@@ -205,6 +205,26 @@ STAT_FIELDS = {
     "Str": 1000,
     "Int": 1000,
 }
+ACTIVATION_MONSTER_FIELDS = {
+    "Attacking": None,
+    "Attacking Amount": 2_147_483_647,
+    "Giant": None,
+    "Party General": None,
+    "Party Champion": None,
+    "Party Giant": None,
+    "Titan": None,
+    "Elite": None,
+    "Strong": None,
+    "Event": None,
+    "Unique": None,
+    "Pillars": None,
+}
+PROTECTION_SCALAR_FIELDS = {
+    "return.": RETURN_FIELDS,
+    "berserk.": {**ACTIVATION_MONSTER_FIELDS, "Full": None, "Full Not Attacking": None, "Script": None},
+    "spirit.": {**ACTIVATION_MONSTER_FIELDS, "Ready": None, "Ready Not Attacking": None},
+    "stat.": STAT_FIELDS,
+}
 last_profile_settings = {}
 TRAINING_REVISION_KEY = os.urandom(32)
 
@@ -233,6 +253,8 @@ def protection_sections(profile):
     return {
         "": profile.get("AutoPotions"),
         "return.": town.get("Return") if isinstance(town, dict) else None,
+        "berserk.": profile.get("Berserk"),
+        "spirit.": profile.get("Devil's Spirit"),
         "stat.": profile.get("Stat Points"),
     }
 
@@ -251,7 +273,7 @@ def protection_fields(profile):
                         or (unit == "percent" and type(v) in (int, float) and 0 <= v <= 100)
                         or (unit == "ms" and type(v) is int and 0 <= v <= 600000)):
                     values[key] = v
-    for prefix, rules in (("return.", RETURN_FIELDS), ("stat.", STAT_FIELDS)):
+    for prefix, rules in PROTECTION_SCALAR_FIELDS.items():
         section = sections[prefix]
         if isinstance(section, dict):
             for key, maximum in rules.items():
@@ -275,7 +297,7 @@ def edit_protection(saved, current, changes):
     for key, value in changes.items():
         prefix, separator, name = key.partition(".")
         namespace = prefix + separator
-        if namespace in ("return.", "stat."):
+        if namespace in PROTECTION_SCALAR_FIELDS:
             sections[namespace][name] = value
         else:
             sections[""][key] = value

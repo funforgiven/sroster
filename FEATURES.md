@@ -589,7 +589,7 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | CONFIG-ATTACK-LURE | Attack / Lure | Walk/cast steps and stop conditions. | Read and save a harmless test sequence. | Partial · walk, cast switch and mapped stop limits. Skill choice and script workflow remain. |
 | CONFIG-PROTECTION-POTIONS-AND-SOCKETS | Protection / Potions and Sockets | HP/MP items, grains, pills, pet healing and socket stone options. | Round-trip distinct HP and MP thresholds and slot choices. Test the reviewed partial patch on the disposable Blade profile and compare the saved controls in phBot. | Written · current observed scalar fields are editable after publisher opt-in. Dependent control states and native effects remain to verify. |
 | CONFIG-PROTECTION-RETURN-AND-PET-RETURN | Protection / Return and Pet Return | Character and pet supply, status and threshold return conditions. | Test boundary values with simulated events. Check preview and native save across Return and Pet Return, including a missing field and a concurrent local edit. | Partial · observed toggles and numeric fields are editable. Clock strings, day masks, additional return conditions and live behavior remain. |
-| CONFIG-PROTECTION-BERSERK-AND-DEVIL-S-SPIRIT | Protection / Berserk and Devil’s Spirit | Trigger conditions include readiness, monster counts and types. | Check independent trigger configuration without consuming live items. | Open · reference control observed. Sroster implementation or verification remains. |
+| CONFIG-PROTECTION-BERSERK-AND-DEVIL-S-SPIRIT | Protection / Berserk and Devil’s Spirit | Both panels show separate attacking threshold switches and counts, charge readiness and monster triggers. Berserk also offers Script. | Verify a reviewed save of independent values in both native sections, then compare trigger outcomes in controlled encounters. | Written · 29 mapped fields, private reads and opt-in edits. Native count clamping, saves and trigger outcomes remain. [Saved conditions](PLAN.md#saved-berserk-and-devils-spirit-conditions--2026-12-01) |
 | CONFIG-PROTECTION-MONSTER-PREFERENCES | Protection / Monster Preferences | Ordered monster ID, name and preference records. | Change a test ordering and inspect the resulting list. | Open · reference control observed. Sroster implementation or verification remains. |
 | CONFIG-PROTECTION-SCROLLS-STAT-POINTS-AND-MISC | Protection / Scrolls, Stat Points and Misc. | Consumable mappings, point allocation, death and transport settings. | Verify distinct saved values on a disposable profile. Test independent Add, Strength and Intelligence settings before trying separately scoped gameplay. | Partial · the three observed stat allocation fields are editable. Scrolls and additional Misc. mappings remain open. |
 | CONFIG-TOWN-BUY | Town / Buy | Item search, quantity, item level, activation level, once and buy flags. | Compare exact native item IDs and duplicate names, then create and reload a test shopping rule. | Partial · private nearby NPC catalog and search written. Full town catalog, buy-rule storage and edits remain. |
@@ -746,35 +746,35 @@ Use the existing saved-field allowlist as the first editable family. Several con
 | CFG-PROTECTION-PET-RETURN-POTIONS-INVENTORY-ABNORMAL-STATE | Pet Return / Potions / Inventory | Abnormal state | FIXTURE-PET-RETURN-CONDITION | Read verified READ-RETURN-PET-ABNORMAL-STATE |
 | CFG-PROTECTION-PET-RETURN-POTIONS-INVENTORY-TRANSPORT-RECOVERY-KITS | Pet Return / Potions / Inventory | Transport recovery kits | FIXTURE-PET-RETURN-CONDITION | Read verified READ-RETURN-TRANSPORT-RECOVERY |
 | CFG-PROTECTION-PET-RETURN-POTIONS-INVENTORY-PICK-PET-FULL | Pet Return / Potions / Inventory | Pick pet full | FIXTURE-PET-RETURN-CONDITION | Read verified READ-RETURN-PICK-PET-FULL |
-| CFG-PROTECTION-BERSERK-MONSTERS-ATTACKING-GT | Berserk | Monsters attacking > | FIXTURE-BERSERK-ACTIVATION | Open mapping |
-| CFG-PROTECTION-BERSERK-EVEN-IF-NO-MONSTERS-ARE-ATTACKING | Berserk | even if no monsters are attacking | FIXTURE-BERSERK-ACTIVATION | Open mapping |
-| CFG-PROTECTION-BERSERK-FULL | Berserk | Full | FIXTURE-BERSERK-ACTIVATION | Open mapping |
-| CFG-PROTECTION-BERSERK-GIANT | Berserk | Giant | FIXTURE-BERSERK-ACTIVATION | Open mapping |
-| CFG-PROTECTION-BERSERK-PARTY-GENERAL | Berserk | Party General | FIXTURE-BERSERK-ACTIVATION | Open mapping |
-| CFG-PROTECTION-BERSERK-PARTY-CHAMPION | Berserk | Party Champion | FIXTURE-BERSERK-ACTIVATION | Open mapping |
-| CFG-PROTECTION-BERSERK-PARTY-GIANT | Berserk | Party Giant | FIXTURE-BERSERK-ACTIVATION | Open mapping |
-| CFG-PROTECTION-BERSERK-TITAN | Berserk | Titan | FIXTURE-BERSERK-ACTIVATION | Open mapping |
-| CFG-PROTECTION-BERSERK-ELITE | Berserk | Elite | FIXTURE-BERSERK-ACTIVATION | Open mapping |
-| CFG-PROTECTION-BERSERK-STRONG | Berserk | Strong | FIXTURE-BERSERK-ACTIVATION | Open mapping |
-| CFG-PROTECTION-BERSERK-EVENT | Berserk | Event | FIXTURE-BERSERK-ACTIVATION | Open mapping |
-| CFG-PROTECTION-BERSERK-UNIQUE | Berserk | Unique | FIXTURE-BERSERK-ACTIVATION | Open mapping |
-| CFG-PROTECTION-BERSERK-SCRIPT | Berserk | Script | FIXTURE-BERSERK-ACTIVATION | Open mapping |
-| CFG-PROTECTION-BERSERK-PILLARS | Berserk | Pillars | FIXTURE-BERSERK-ACTIVATION | Open mapping |
+| CFG-PROTECTION-BERSERK-MONSTERS-ATTACKING-GT | Berserk | Monsters attacking > | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Attacking` and `berserk.Attacking Amount` |
+| CFG-PROTECTION-BERSERK-EVEN-IF-NO-MONSTERS-ARE-ATTACKING | Berserk | even if no monsters are attacking | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Full Not Attacking` |
+| CFG-PROTECTION-BERSERK-FULL | Berserk | Full | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Full` |
+| CFG-PROTECTION-BERSERK-GIANT | Berserk | Giant | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Giant` |
+| CFG-PROTECTION-BERSERK-PARTY-GENERAL | Berserk | Party General | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Party General` |
+| CFG-PROTECTION-BERSERK-PARTY-CHAMPION | Berserk | Party Champion | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Party Champion` |
+| CFG-PROTECTION-BERSERK-PARTY-GIANT | Berserk | Party Giant | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Party Giant` |
+| CFG-PROTECTION-BERSERK-TITAN | Berserk | Titan | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Titan` |
+| CFG-PROTECTION-BERSERK-ELITE | Berserk | Elite | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Elite` |
+| CFG-PROTECTION-BERSERK-STRONG | Berserk | Strong | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Strong` |
+| CFG-PROTECTION-BERSERK-EVENT | Berserk | Event | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Event` |
+| CFG-PROTECTION-BERSERK-UNIQUE | Berserk | Unique | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Unique` |
+| CFG-PROTECTION-BERSERK-SCRIPT | Berserk | Script | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Script` |
+| CFG-PROTECTION-BERSERK-PILLARS | Berserk | Pillars | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Pillars` |
 | CFG-PROTECTION-MONSTER-PREFERENCES-SWITCH-MONSTER-BASED-ON-POSITION-IN-THE-LIST | Monster Preferences | Switch monster based on position in the list | FIXTURE-TARGET-SELECTION | Open mapping |
 | CFG-PROTECTION-MONSTER-PREFERENCES-ALLOW-ATTACKING-QUEST-MONSTERS | Monster Preferences | Allow attacking quest monsters | FIXTURE-TARGET-SELECTION | Open mapping |
-| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-MONSTERS-ATTACKING-GT | Devil's Spirit / Monsters | Monsters attacking > | FIXTURE-SPIRIT-ACTIVATION | Open mapping |
-| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-EVEN-IF-NO-MONSTERS-ARE-ATTACKING | Devil's Spirit / Monsters | even if no monsters are attacking | FIXTURE-SPIRIT-ACTIVATION | Open mapping |
-| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-READY | Devil's Spirit / Monsters | Ready | FIXTURE-SPIRIT-ACTIVATION | Open mapping |
-| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-GIANT | Devil's Spirit / Monsters | Giant | FIXTURE-SPIRIT-ACTIVATION | Open mapping |
-| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-PARTY-GENERAL | Devil's Spirit / Monsters | Party General | FIXTURE-SPIRIT-ACTIVATION | Open mapping |
-| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-PARTY-CHAMPION | Devil's Spirit / Monsters | Party Champion | FIXTURE-SPIRIT-ACTIVATION | Open mapping |
-| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-PARTY-GIANT | Devil's Spirit / Monsters | Party Giant | FIXTURE-SPIRIT-ACTIVATION | Open mapping |
-| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-TITAN | Devil's Spirit / Monsters | Titan | FIXTURE-SPIRIT-ACTIVATION | Open mapping |
-| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-ELITE | Devil's Spirit / Monsters | Elite | FIXTURE-SPIRIT-ACTIVATION | Open mapping |
-| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-STRONG | Devil's Spirit / Monsters | Strong | FIXTURE-SPIRIT-ACTIVATION | Open mapping |
-| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-EVENT | Devil's Spirit / Monsters | Event | FIXTURE-SPIRIT-ACTIVATION | Open mapping |
-| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-UNIQUE | Devil's Spirit / Monsters | Unique | FIXTURE-SPIRIT-ACTIVATION | Open mapping |
-| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-PILLARS | Devil's Spirit / Monsters | Pillars | FIXTURE-SPIRIT-ACTIVATION | Open mapping |
+| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-MONSTERS-ATTACKING-GT | Devil's Spirit / Monsters | Monsters attacking > | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Attacking` and `spirit.Attacking Amount` |
+| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-EVEN-IF-NO-MONSTERS-ARE-ATTACKING | Devil's Spirit / Monsters | even if no monsters are attacking | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Ready Not Attacking` |
+| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-READY | Devil's Spirit / Monsters | Ready | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Ready` |
+| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-GIANT | Devil's Spirit / Monsters | Giant | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Giant` |
+| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-PARTY-GENERAL | Devil's Spirit / Monsters | Party General | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Party General` |
+| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-PARTY-CHAMPION | Devil's Spirit / Monsters | Party Champion | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Party Champion` |
+| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-PARTY-GIANT | Devil's Spirit / Monsters | Party Giant | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Party Giant` |
+| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-TITAN | Devil's Spirit / Monsters | Titan | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Titan` |
+| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-ELITE | Devil's Spirit / Monsters | Elite | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Elite` |
+| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-STRONG | Devil's Spirit / Monsters | Strong | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Strong` |
+| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-EVENT | Devil's Spirit / Monsters | Event | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Event` |
+| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-UNIQUE | Devil's Spirit / Monsters | Unique | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Unique` |
+| CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-PILLARS | Devil's Spirit / Monsters | Pillars | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Pillars` |
 | CFG-PROTECTION-SCROLLS-ACCURACY | Scrolls | Accuracy | FIXTURE-SCROLL-USE | Open mapping |
 | CFG-PROTECTION-SCROLLS-STRENGTH | Scrolls | Strength | FIXTURE-SCROLL-USE | Open mapping |
 | CFG-PROTECTION-SCROLLS-INTELLIGENCE | Scrolls | Intelligence | FIXTURE-SCROLL-USE | Open mapping |
@@ -1240,7 +1240,7 @@ Stall automation is a native setting family. Public listing consent, native stoc
 
 ### Verified saved protection read catalog
 
-The previously exercised Blade comparison covers 92 explicitly projected fields. The active saved profile is the source, with exact owner, installation, game account and profile scope. The UI distinguishes unavailable snapshot, omitted field and configured false or zero. The same catalog allows a gameplay user to edit observed values after the publisher opts in. One reviewed change can span multiple sections. The command requires the current revision and preserves unrelated saved fields through the shared profile handoff. Source and regressions are written. The final pass still needs per-field round trips, behavior of dependent controls and native trigger outcomes. [Field schema](backend/src/protection-fields.json) · [Dated read comparisons](PLAN.md#saved-protection-comparisons-on-2026-11-30) · [Private endpoint](docs/api.md#saved-protection-settings)
+The previously exercised Blade comparison covers 92 explicitly projected fields. The current catalog adds 29 Berserk and Devil’s Spirit fields from the saved native profile. The active saved profile is the source, with exact owner, installation, game account and profile scope. The UI distinguishes unavailable snapshot, omitted field and configured false or zero. The same catalog allows a gameplay user to edit observed values after the publisher opts in. One reviewed change can span multiple sections. The command requires the current revision and preserves unrelated saved fields through the shared profile handoff. Source and regressions are written. The final pass still needs per-field round trips, behavior of dependent controls and native trigger outcomes. [Field schema](backend/src/protection-fields.json) · [Dated read comparisons](PLAN.md#saved-protection-comparisons-on-2026-11-30) · [Private endpoint](docs/api.md#saved-protection-settings)
 
 | Read ID | Native section | Observed field | API key | Validated value |
 | --- | --- | --- | --- | --- |
