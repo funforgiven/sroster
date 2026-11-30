@@ -439,3 +439,15 @@ body:has(.stream-page) {
 .console-entries li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .8rem; border-top: 1px solid var(--line); padding: .45rem 0; }
 .console-entries time { color: var(--soft); font-variant-numeric: tabular-nums; }
 .roster-live-panel { margin-block: 1rem; }
+
+.layout-toolbar, .layout-editor { margin: 1rem 0; }
+.layout-editor form, .layout-editor .actions { margin-block: .55rem; }
+.layout-blocks { margin: .8rem 0; padding: 0; list-style: none; }
+.layout-blocks li { display: flex; justify-content: space-between; gap: .75rem; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); }
+.layout-blocks li[draggable="true"] { cursor: grab; }
+.dashboard-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem; align-items: start; }
+.dashboard-block { min-width: 0; overflow-wrap: anywhere; container-type: inline-size; }
+.dashboard-block.width-2 { grid-column: span 2; }
+.dashboard-block .panel, .dashboard-block .roster-live-panel { margin-block: 0; }
+.dashboard-grid.phone-preview { max-width: 420px; }
+@container (max-width: 620px) { .dashboard-block .map-grid {grid-template-columns: minmax(0,1fr);} }

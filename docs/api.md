@@ -157,6 +157,12 @@ The OBS session projection also returns `xp_change` and `kills` from observed in
 
 The private roster, character detail and WebSocket include `xp_percent`, `xp_per_hour` and an online `level_eta_seconds` when the underlying EXP and positive rate support them. `gold_per_hour`, `sp_per_hour` and `kills_per_hour` project observed deltas over the most recent 330 seconds. Each rate needs at least 60 measured seconds in the current continuous reporting run. Gold measures carried balance, SP measures net skill points, and a kill-counter reset contributes no kills. `botting_seconds` is the observed uninterrupted duration as of the current report. A stop, account change or reporting gap starts a new baseline.
 
+### Dashboard layouts
+
+`GET /api/roster/layouts` returns the signed-in player's `settings` and the built-in `preset`. Initial settings are `{"revision":0,"selected":null,"layouts":[]}`. A null selection displays **As it comes**. Each named layout has a UUID `id`, a trimmed `name` (1–80 characters), and `devices.computer` and `devices.phone`. Each device lists `today`, `characters`, `live` and `console` exactly once in display order. Each block has a `kind`, a `width` of one or two columns, and a Boolean `visible`.
+
+`PUT /api/roster/layouts` requires the player's session and CSRF token. Submit the complete settings document at its current revision. The response includes the canonical preset and updated settings with the next revision. To duplicate, assign a fresh UUID and copy the source device settings. To delete the selected layout, also select another valid ID or null. Invalid widths, duplicate IDs or blocks, missing blocks and dangling selections return 400. Concurrent writes with an old revision return 409. The player's layouts remain private to that player.
+
 ## In-app gameplay alerts
 
 `GET /api/alerts/settings` returns the account’s `settings` and supported event codes in `available`. `PUT /api/alerts/settings` requires CSRF and the current `revision`. Submit `in_app`, `shared` and the complete set of enabled `kinds`. Settings apply to future events. New users also have `offline`, `game_disconnect` and `observed_bot_stop` enabled. Back-in-game, hunter and thief alerts are opt-in. Saved selections stay under the player's control when new rule types arrive. By default an owner receives level-up, death, repeated death, transport death, attack, GM, unique and rare equipment drop alerts. Alchemy, ordinary equipment drops and alerts for shared characters start disabled.

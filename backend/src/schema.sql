@@ -324,3 +324,9 @@ CREATE TRIGGER IF NOT EXISTS capture_command_account AFTER INSERT ON gameplay_co
 BEGIN
     INSERT INTO command_accounts(command,account) SELECT NEW.id,account_id FROM sroster_character WHERE id=NEW.target;
 END;
+
+CREATE TABLE IF NOT EXISTS dashboard_layouts (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    settings TEXT NOT NULL CHECK(json_valid(settings))
+);

@@ -194,6 +194,10 @@ fn router(state: db::App) -> Router {
             "/api/schedules/{id}",
             axum::routing::put(schedules::save).delete(schedules::remove),
         )
+        .route(
+            "/api/roster/layouts",
+            get(organization::layouts::get).put(organization::layouts::save),
+        )
         .route("/api/history/gold", get(gold::history))
         .route("/api/history/summary", get(progress::daily))
         .route("/api/console", get(console::list))
