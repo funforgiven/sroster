@@ -80,9 +80,18 @@ pub struct Settings {
     selected: Option<Uuid>,
     #[serde(default)]
     defaults: Option<Defaults>,
+    #[serde(default)]
+    live_hidden: Option<LiveHidden>,
     layouts: Vec<Layout>,
     #[serde(default, skip_serializing)]
     placement: Option<Placement>,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiveHidden {
+    computer: bool,
+    phone: bool,
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -131,6 +140,7 @@ impl Settings {
         }
         self.selected = defaults.computer;
         self.defaults = Some(defaults);
+        self.live_hidden = Some(self.live_hidden.or(old.live_hidden).unwrap_or_default());
         for layout in &mut self.layouts {
             layout.name = layout.name.trim().to_string();
             if !label(&layout.name, 80) {
@@ -171,7 +181,11 @@ fn read(db: &rusqlite::Connection, player: i64) -> Result<Settings> {
         )
         .optional()?;
     let Some(stored) = stored else {
-        return Ok(Settings { defaults: Some(Defaults::default()), ..Settings::default() });
+        return Ok(Settings {
+            defaults: Some(Defaults::default()),
+            live_hidden: Some(LiveHidden::default()),
+            ..Settings::default()
+        });
     };
     let mut settings: Settings = serde_json::from_str(&stored).map_err(|_| {
         ApiError(
@@ -182,6 +196,7 @@ fn read(db: &rusqlite::Connection, player: i64) -> Result<Settings> {
     let defaults = settings.device_defaults();
     settings.selected = defaults.computer;
     settings.defaults = Some(defaults);
+    settings.live_hidden.get_or_insert_with(LiveHidden::default);
     for layout in &mut settings.layouts {
         layout.grid.get_or_insert_with(Grids::default);
     }

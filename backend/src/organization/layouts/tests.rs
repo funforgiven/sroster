@@ -163,6 +163,7 @@ async fn earlier_selections_upgrade_to_two_defaults_without_overwriting_device_c
     let call = async |edit| request(&api, &session, "fixture-csrf", edit).await;
     let (_, before) = call(None).await;
     assert_eq!(before["settings"]["defaults"], json!({"computer":computer,"phone":computer}));
+    assert_eq!(before["settings"]["live_hidden"], json!({"computer":false,"phone":false}));
     assert_eq!(before["settings"]["revision"], 7);
     let mut edit = before["settings"].clone();
     let mut second = before["preset"].clone();
@@ -190,4 +191,53 @@ async fn earlier_selections_upgrade_to_two_defaults_without_overwriting_device_c
     assert_eq!(status, StatusCode::OK);
     assert_eq!(removed["settings"]["defaults"],json!({"computer":computer,"phone":null}));
     assert_eq!(call(None).await.1, removed);
+}
+
+#[tokio::test]
+async fn live_panel_visibility_is_private_and_independent_of_layout_geometry() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let hash = auth::digest(&owner);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [hash])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let call = async |edit| request(&api, &friend, "fixture-csrf", edit).await;
+    let (_, initial) = call(None).await;
+    assert_eq!(initial["settings"]["live_hidden"],json!({"computer":false,"phone":false}));
+    let id = Uuid::new_v4();
+    let mut layout = initial["preset"].clone();
+    layout["name"] = json!("Hunt");
+    layout["id"] = json!(id);
+    layout["grid"]["phone"]["mode"] = json!("advanced");
+    let (_, saved) = call(Some(json!({
+        "revision":0,"defaults":{"computer":null,"phone":id},"layouts":[layout],
+    }))).await;
+    let mut mobile = saved["settings"].clone();
+    mobile["live_hidden"]["phone"] = json!(true);
+    let (status, hidden) = call(Some(mobile.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(hidden["settings"]["layouts"], saved["settings"]["layouts"]);
+    assert_eq!(hidden["settings"]["defaults"], saved["settings"]["defaults"]);
+    assert_eq!(hidden["settings"]["live_hidden"],json!({"computer":false,"phone":true}));
+    assert_eq!(call(Some(mobile)).await.0, StatusCode::CONFLICT);
+    let mut legacy = hidden["settings"].clone();
+    legacy.as_object_mut().unwrap().remove("live_hidden");
+    let (_, preserved) = call(Some(legacy)).await;
+    assert_eq!(preserved["settings"]["live_hidden"],hidden["settings"]["live_hidden"]);
+    assert_eq!(request(&api,&owner,"",None).await.1["settings"]["live_hidden"],initial["settings"]["live_hidden"]);
+    let mut show = preserved["settings"].clone();
+    show["live_hidden"]["phone"] = json!(false);
+    let (status, restored) = call(Some(show)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(restored["settings"]["live_hidden"],initial["settings"]["live_hidden"]);
+    let mut locked_edit = restored["settings"].clone();
+    locked_edit["live_hidden"]["computer"] = json!(true);
+    app.db(|db| {
+        db.execute("INSERT INTO dashboard_pins(player,encoded) VALUES(2,'fixture')",[])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(call(Some(locked_edit)).await.0, StatusCode::LOCKED);
+    assert_eq!(call(None).await.1["settings"],restored["settings"]);
 }
