@@ -15,7 +15,7 @@ pub(crate) const EDIT_ACTION: &str = "edit_training_area";
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SavedArea {
-    name: String,
+    pub(super) name: String,
     enabled: bool,
     region: Option<u16>,
     x: Option<f64>,

@@ -44,8 +44,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         JOIN sroster_installation i ON i.id=p.installation AND i.revoked_at IS NULL ORDER BY p.character", &["rules"]),
     ("party_settings", "SELECT p.character,p.profile,p.at,p.settings FROM party_settings_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
-    ("training_settings", "SELECT p.character,p.profile,p.at,p.settings,p.areas FROM training_frames p
-        JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings", "areas"]),
+    ("training_settings", "SELECT p.character,p.profile,p.at,p.settings,p.areas,p.conditions FROM training_frames p
+        JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings", "areas", "conditions"]),
     ("trace_settings", "SELECT p.character,p.profile,p.at,p.settings FROM trace_settings_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("auto_configure", "SELECT p.character,p.profile,p.at,p.settings FROM auto_configure_frames p

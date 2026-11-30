@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 56 {
+    if version >= 58 {
         return Ok((false, false));
     }
     let commands = tx
@@ -95,14 +95,15 @@ mod tests {
 
     #[test]
     fn upgrading_keeps_queue_order_schedule_links_and_original_accounts() {
-        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35, 36, 37, 44, 46, 54, 55] {
+        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35, 36, 37, 44, 46, 54, 55, 57] {
             check_command_upgrade(version);
         }
     }
 
     fn check_command_upgrade(version: i64) {
         let mut db = Connection::open_in_memory().unwrap();
-        let schema = include_str!("../schema.sql").replace(",'set_pick_filter'", "");
+        let schema = include_str!("../schema.sql").replace(",'edit_training_condition'", "");
+        let schema = if version < 56 { schema.replace(",'set_pick_filter'", "") } else { schema };
         let schema = if version < 55 { schema.replace(",'set_bot_notifications'", "") } else { schema };
         let schema = if version < 47 { schema.replace(",'set_auto_configure'", "") } else { schema };
         let schema = if version < 45 { schema.replace(",'set_trace'", "") } else { schema };
@@ -126,7 +127,11 @@ mod tests {
         if version < 55 {
             db.execute_batch("DROP TABLE bot_notification_frames;").unwrap();
         }
-        db.execute_batch("DROP TABLE pick_filter_frames;
+        if version < 56 {
+            db.execute_batch("DROP TABLE pick_filter_frames;").unwrap();
+        }
+        db.execute_batch("ALTER TABLE training_frames DROP COLUMN conditions;
+            ALTER TABLE training_frames DROP COLUMN condition_revision;
             INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
             INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1),(2,'Legion',14,1);
@@ -220,6 +225,12 @@ mod tests {
                 INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
                 VALUES(162,'previous-notifications','req-37',1,1,1,'set_bot_notifications','dispatched',0,60);").unwrap();
         }
+        if version == 57 {
+            db.execute_batch("INSERT INTO training_frames VALUES(1,1,2,'Hunt',1,'{}',NULL,'[]','area-revision');
+                INSERT INTO pick_rule_frames VALUES(1,1,2,1,'pick-revision','[]');
+                INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(163,'previous-pick-filter','req-39',1,1,1,'set_pick_filter','dispatched',0,60);").unwrap();
+        }
         initialize(&mut db).unwrap();
         if version == 32 {
             let (status, account): (String, i64) = db.query_row(
@@ -297,6 +308,16 @@ mod tests {
             assert_eq!(previous, (162, "dispatched".into(), 2, r#"{"notification.Drop":false}"#.into()));
             assert!(!db.prepare("SELECT 1 FROM pick_filter_frames").unwrap().exists([]).unwrap());
         }
+        if version == 57 {
+            let frame = db.query_row("SELECT area_revision,conditions,condition_revision FROM training_frames WHERE character=1",
+                [], |row| Ok((row.get::<_, String>(0)?,row.get::<_, Option<String>>(1)?,row.get::<_, Option<String>>(2)?))).unwrap();
+            assert_eq!(frame, ("area-revision".into(), None, None));
+            let prior = db.query_row("SELECT g.rowid,g.status,a.account FROM gameplay_commands g
+                JOIN command_accounts a ON a.command=g.id WHERE g.id='previous-pick-filter'",
+                [], |row| Ok((row.get::<_, i64>(0)?,row.get::<_, String>(1)?,row.get::<_, i64>(2)?))).unwrap();
+            assert_eq!(prior, (163, "dispatched".into(), 2));
+            assert_eq!(db.query_row("SELECT revision FROM pick_rule_frames WHERE character=1", [], |row| row.get::<_, String>(0)).unwrap(), "pick-revision");
+        }
         assert_eq!(
             db.query_row(
                 "SELECT rowid FROM gameplay_commands WHERE id='scoped'",
@@ -363,6 +384,8 @@ mod tests {
             VALUES('notifications','req-36',1,1,1,'set_bot_notifications','queued',0,60);
             INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
             VALUES('pick-filter','req-38',1,1,1,'set_pick_filter','queued',0,60);
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('training-condition','req-40',1,1,1,'edit_training_condition','queued',0,60);
             UPDATE schedules SET action='disconnect';").unwrap();
         if version >= 19 {
             assert_eq!(db.query_row("SELECT action FROM gameplay_commands WHERE id='previous-trace'", [], |r| r.get::<_, String>(0)).unwrap(), "stop_trace");

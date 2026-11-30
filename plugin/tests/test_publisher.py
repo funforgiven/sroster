@@ -1443,6 +1443,7 @@ class PublisherTests(unittest.TestCase):
         )
         loop = {
             "Collision Detection": True, "DontWalkAround": False, "Skip Town Script": False,
+            "ConditionExecuteDuringScript": False,
             "Only Repair Equipped": True, "Conditions": [{"private": True}],
             "Script": {
                 "West": {"Enabled": False, "Region": -1, "X": 15, "Y": -72, "Z": 0,
@@ -1459,7 +1460,8 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.plugin.saved_training_areas({"Loop": {"Script": {}}}), [])
         self.assertIsNone(self.plugin.saved_training_areas({"Loop": {"Script": []}}))
         current = self.plugin.training_fields(native)
-        changes = {"loop.Collision Detection": False, "loop.DontWalkAround": True, "loop.Skip Town Script": True}
+        changes = {"loop.Collision Detection": False, "loop.DontWalkAround": True, "loop.Skip Town Script": True,
+                   "loop.ConditionExecuteDuringScript": True}
         session = self.plugin.game_session_id(self.plugin.game_epoch)
         revision = self.plugin.training_revision(session, "Hunt", current)
         command = {"action": "set_training", "parameters": {
@@ -1474,6 +1476,67 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(self.plugin.edit_training(native, current, {"loop.Collision Detection": 0}))
         self.assertIsNone(self.plugin.edit_training(native, current, {"loop.Use Reverse Return Dead": True}))
         self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
+
+    def test_training_condition_edits_preserve_native_order_and_unsupported_rows(self):
+        unknown = {"Name": "West", "Type": 2, "Value": "private-fixture"}
+        native = {"Conditions": [{"private": "standalone-fixture"}], "Loop": {
+            "Script": {"West": {"Enabled": True}, "East": {"Enabled": False}},
+            "Conditions": [{"Name": "West", "Type": 0, "Value": "7", "Other": "retain"}, unknown],
+        }}
+        state = self.plugin.training_condition_state(native)
+        self.assertEqual(self.plugin.project_training_conditions(state), [
+            {"kind": "level", "area": "West", "level": 7}, {"kind": "unsupported"},
+        ])
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        revision = self.plugin.training_condition_revision(session, "Hunt", state)
+
+        def edit(changes, profile=native, expected=revision):
+            command = {"action": "edit_training_condition", "parameters": {
+                "profile": "Hunt", "expected_revision": expected, "changes": changes,
+            }}
+            return self.plugin.prepare_profile_edit(self.config, {}, command, profile)
+
+        add = {"operation": "add", "area": "East", "level": 20}
+        desired, saved = edit(add)
+        self.assertEqual(desired[1], [*native["Loop"]["Conditions"], {"Name": "East", "Type": 0, "Value": "20"}])
+        self.assertEqual(self.plugin.training_condition_state(saved), desired)
+        self.assertEqual(saved["Conditions"], native["Conditions"])
+        self.assertIsNone(edit(add, saved))
+        self.assertIsNone(edit(add, {**native, "Loop": {**native["Loop"], "Conditions": [
+            native["Loop"]["Conditions"][0], {**unknown, "Value": "changed-locally"},
+        ]}}))
+
+        _, replaced = edit({"operation": "replace", "index": 0, "area": "East", "level": 255})
+        self.assertEqual(replaced["Loop"]["Conditions"], [
+            {"Name": "East", "Type": 0, "Value": "255", "Other": "retain"}, unknown,
+        ])
+        _, removed = edit({"operation": "remove", "index": 0})
+        self.assertEqual(removed["Loop"]["Conditions"], [unknown])
+        for invalid in ({"operation": "clear"}, {"operation": "remove", "index": 1},
+                        {"operation": "remove", "index": True}, {"operation": "add", "area": "Missing", "level": 20},
+                        {"operation": "add", "area": "West", "level": 7}):
+            self.assertIsNone(edit(invalid))
+
+        clean = {**native, "Loop": {**native["Loop"], "Conditions": desired[1][-1:]}}
+        clean_revision = self.plugin.training_condition_revision(session, "Hunt", self.plugin.training_condition_state(clean))
+        _, cleared = edit({"operation": "clear"}, clean, clean_revision)
+        self.assertEqual(cleared["Loop"]["Conditions"], [])
+
+        self.plugin.get_profile.return_value = "Hunt"
+        path = self.root / "Legion_Blade.Hunt.json"
+        path.write_text(json.dumps(native))
+        config = {**self.config, "command_characters": [
+            {"server": "Legion", "name": "Blade", "settings": ["training_conditions"]},
+        ]}
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report = self.plugin.collect(self.plugin.get_character_data())
+            report["bot_controls"] = True
+            self.plugin.publish(config, report, {}, protection=(str(path), path.name))
+            frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "training")
+            self.assertEqual(frame["conditions"], self.plugin.project_training_conditions(state))
+            self.assertEqual(frame["condition_revision"], report["training_conditions_edit_revision"])
+            self.assertNotIn("private-fixture", json.dumps(frame))
+            self.assertNotIn("standalone-fixture", json.dumps(frame))
 
     def test_party_settings_preserve_native_lists_flags_and_unrelated_values(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "party-fields.json"

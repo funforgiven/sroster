@@ -467,6 +467,7 @@ TRAINING_FIELDS = {
     "loop": {key: ("toggle", None) for key in (
         "Collision Detection", "Navigate Obstacles", "Nav Disable Guide", "DontWalkAround",
         "StayInTrainingArea", "Use Reverse Return Dead", "Use Reverse Return Loop", "Skip Town Script",
+        "ConditionExecuteDuringScript",
     )},
 }
 
@@ -788,6 +789,75 @@ def editable_training_areas(profile):
 
 def training_area_edit_revision(session, profile, definitions):
     return mastery_revision(session, "training-area-edit:" + profile, definitions)
+
+
+def training_condition_state(profile):
+    loop = profile.get("Loop") if isinstance(profile, dict) else None
+    rules = loop.get("Conditions") if isinstance(loop, dict) else None
+    areas = saved_training_areas(profile)
+    if isinstance(rules, list) and len(rules) <= 128 and areas is not None:
+        return [area["name"] for area in areas], rules
+    return None
+
+
+def project_training_conditions(state):
+    if state is None:
+        return None
+    names, rules = state
+    projected = []
+    for row in rules:
+        if isinstance(row, dict) and type(row.get("Type")) is int and row["Type"] == 0:
+            area, value = row.get("Name"), row.get("Value")
+            if area in names and isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}", value):
+                level = int(value)
+                if 1 <= level <= 255:
+                    projected.append({"kind": "level", "area": area, "level": level})
+                    continue
+        projected.append({"kind": "unsupported"})
+    return projected
+
+
+def training_condition_revision(session, profile, state):
+    return mastery_revision(session, "training-condition-edit:" + profile, state)
+
+
+def edit_training_condition(saved, current, changes):
+    if not isinstance(changes, dict):
+        return None
+    operation = changes.get("operation")
+    names, rules = current
+    projection = project_training_conditions(current)
+    updated = deepcopy(saved)
+    entries = updated["Loop"]["Conditions"]
+    if operation == "clear":
+        if changes.keys() != {"operation"} or not entries or any(row["kind"] != "level" for row in projection):
+            return None
+        entries.clear()
+    elif operation == "remove":
+        index = changes.get("index")
+        if (changes.keys() != {"operation", "index"} or type(index) is not int
+                or not 0 <= index < len(rules) or projection[index]["kind"] != "level"):
+            return None
+        del entries[index]
+    elif operation in ("add", "replace"):
+        area, level, index = changes.get("area"), changes.get("level"), changes.get("index")
+        if not isinstance(area, str) or area not in names or type(level) is not int or not 1 <= level <= 255:
+            return None
+        rule = {"kind": "level", "area": area, "level": level}
+        if rule in projection:
+            return None
+        if operation == "add":
+            if changes.keys() != {"operation", "area", "level"} or len(entries) >= 128:
+                return None
+            entries.append({"Name": area, "Type": 0, "Value": str(level)})
+        else:
+            if (changes.keys() != {"operation", "index", "area", "level"} or type(index) is not int
+                    or not 0 <= index < len(rules) or projection[index]["kind"] != "level"):
+                return None
+            entries[index].update(Name=area, Value=str(level))
+    else:
+        return None
+    return training_condition_state(updated), updated
 
 
 def edit_training_area(saved, current, changes):
@@ -2778,6 +2848,13 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         if script_revision:
             data["training_script_revision"] = script_revision
     areas = saved_training_areas(profile)
+    condition_state = training_condition_state(profile) if areas is not None else None
+    conditions = project_training_conditions(condition_state)
+    condition_revision = None
+    if (condition_state is not None and writable_profile and data.get("bot_controls") is True
+            and setting_enabled(config, data, "training_conditions", "set_profile")):
+        condition_revision = training_condition_revision(data["game_session"], active_profile, condition_state)
+        data["training_conditions_edit_revision"] = condition_revision
     area_revision = None
     if (areas is not None and writable_profile and data.get("bot_controls") is True
             and setting_enabled(config, data, "training_area_edit", "set_profile")):
@@ -2852,7 +2929,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         prior = last_containers[2]
     if protection is not None:
         for panel, (values, revision) in frames.items():
-            extra = {"areas": areas, "area_revision": area_revision} if panel == "training" else {}
+            extra = {"areas": areas, "area_revision": area_revision,
+                     "conditions": conditions, "condition_revision": condition_revision} if panel == "training" else {}
             sample = (identity, data.get("game_session"), active_profile, values, revision, extra, scope[-1])
             prior_frame = last_profile_settings.get(panel)
             if panel != "protection" and values is None and extra.get("areas") is None and prior_frame is None:
@@ -3635,6 +3713,7 @@ PROFILE_WRITES = {
     "set_auto_configure": ("auto_configure", "changes"),
     "set_bot_notifications": ("bot_notifications", "changes"),
     "edit_training_area": ("training_area_edit", "changes"),
+    "edit_training_condition": ("training_conditions", "changes"),
 }
 PROFILE_FIELD_WRITES = {
     "set_protection": (protection_fields, protection_revision, edit_protection),
@@ -3647,6 +3726,7 @@ PROFILE_FIELD_WRITES = {
     "set_auto_configure": (auto_configure_fields, auto_configure_revision, edit_auto_configure),
     "set_bot_notifications": (bot_notification_fields, bot_notification_revision, edit_bot_notifications),
     "edit_training_area": (editable_training_areas, training_area_edit_revision, edit_training_area),
+    "edit_training_condition": (training_condition_state, training_condition_revision, edit_training_condition),
 }
 
 

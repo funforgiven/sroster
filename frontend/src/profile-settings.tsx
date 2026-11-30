@@ -37,6 +37,8 @@ export type SavedTrainingArea = {
   has_script: boolean | null;
   radius_based?: boolean;
 };
+export type SavedTrainingCondition =
+  { kind: "level"; area: string; level: number } | { kind: "unsupported" };
 type Profile = {
   profile: string | null;
   at: number | null;
@@ -45,6 +47,8 @@ type Profile = {
   fields: Field[];
   areas?: SavedTrainingArea[] | null;
   area_revision?: string | null;
+  conditions?: SavedTrainingCondition[] | null;
+  condition_revision?: string | null;
 };
 export type ProfileUpdate = {
   action: `set_${Panel}`;
@@ -243,16 +247,17 @@ export function useSavedProfileSettings(id: string, character: Character, panel:
   return useQuery({
     meta: { characterAccess: true },
     queryKey: [panel, id, character.profile, reportedSettingsRevision(panel, character),
-      panel === "training" ? character.training_area_edit_revision : null],
+      panel === "training" ? character.training_area_edit_revision : null,
+      panel === "training" ? character.training_conditions_edit_revision : null],
     queryFn: () => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`),
     enabled: observe,
     refetchInterval: observe ? 15000 : false,
   });
 }
 
-export function useProfileSave(id: string, csrf: string, canWrite: boolean) {
+export function useProfileSave<Request = ProfileUpdate>(id: string, csrf: string, canWrite: boolean) {
   const [last, setLast] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState<ProfileUpdate | null>(null);
+  const [attempt, setAttempt] = useState<Request | null>(null);
   const client = useQueryClient();
   const target = `/api/characters/${encodeURIComponent(id)}/commands`;
   const receipts = useQuery({
@@ -264,7 +269,7 @@ export function useProfileSave(id: string, csrf: string, canWrite: boolean) {
     },
   });
   const write = useMutation({
-    mutationFn: (request: ProfileUpdate) => post<{ id: string }>(target, csrf, request),
+    mutationFn: (request: Request) => post<{ id: string }>(target, csrf, request),
     onSuccess: ({ id: command }) => {
       setLast(command);
       setAttempt(null);
@@ -277,7 +282,7 @@ export function useProfileSave(id: string, csrf: string, canWrite: boolean) {
   const status = receipts.data?.commands.find((command) => command.id === last)?.status;
   const pending = write.isPending || (last !== null && (status === undefined || status === "queued" || status === "dispatched"));
   const blocked = !canWrite || !csrf || pending || attempt !== null;
-  function submit(request: ProfileUpdate) {
+  function submit(request: Request) {
     if (blocked) return;
     setAttempt(request);
     write.mutate(request);
@@ -290,7 +295,9 @@ export function useProfileSave(id: string, csrf: string, canWrite: boolean) {
   };
 }
 
-export function ProfileSaveFeedback({ save, label }: { save: ReturnType<typeof useProfileSave>; label: string }) {
+type SaveFeedback = Pick<ReturnType<typeof useProfileSave>, "status" | "receiptError" | "error" | "retry" | "pending">;
+
+export function ProfileSaveFeedback({ save, label }: { save: SaveFeedback; label: string }) {
   return <>
     {save.status && <p role="status">{label} · {save.status}</p>}
     {save.receiptError && <p role="alert">Unable to load the save receipt.</p>}

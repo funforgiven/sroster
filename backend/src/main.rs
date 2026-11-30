@@ -471,7 +471,7 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/pick_filter", post(profile_settings::ingest_pick_filter))
         .route("/v1/pick-rules", post(pick_rules::ingest).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/v1/party", post(profile_settings::ingest_party))
-        .route("/v1/training", post(profile_settings::ingest_training))
+        .route("/v1/training", post(profile_settings::ingest_training).layer(axum::extract::DefaultBodyLimit::max(256 * 1024)))
         .route("/v1/trace", post(profile_settings::ingest_trace))
         .route("/v1/auto_configure", post(profile_settings::ingest_auto_configure))
         .route("/v1/bot_notifications", post(profile_settings::ingest_bot_notifications))

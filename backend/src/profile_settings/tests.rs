@@ -7,6 +7,85 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn training_conditions_bind_edits_to_observed_rows_and_areas() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, value: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(value.to_string())).unwrap()).await.unwrap();
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/training")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let queue = async |revision: &str, changes: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}"))
+        .header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"edit_training_condition","request_id":uuid::Uuid::new_v4(),
+            "parameters":{"profile":"Hunt","expected_revision":revision,"changes":changes}
+        }).to_string())).unwrap()).await.unwrap().status();
+    let revision = "a".repeat(64);
+    let newer = "b".repeat(64);
+    let report = |at, rev: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":"Hunt","bot_controls":true,"training_conditions_edit_revision":rev});
+    let frame = |at, rev: &str, rules: Value| json!({"server":"Legion","name":"Blade","at":at,
+        "profile":"Hunt","areas":[{"name":"Hills","enabled":true},{"name":"Gorge","enabled":false}],
+        "conditions":rules,"condition_revision":rev});
+    let level = json!({"kind":"level","area":"Hills","level":10});
+    let rules = json!([level, {"kind":"unsupported"}]);
+    assert_eq!(send("/v1/report", report(at, &revision)).await.status(), 204);
+    assert!(read().await["conditions"].is_null());
+    assert_eq!(send("/v1/training", frame(at, &newer, rules.clone())).await.status(), 409);
+    let missing = json!([{"kind":"level","area":"Unknown","level":10}]);
+    assert_eq!(send("/v1/training", frame(at, &revision, missing)).await.status(), 400);
+    let unsupported = json!([{"kind":"unsupported","path":"fixture route"}]);
+    assert_eq!(send("/v1/training", frame(at, &revision, unsupported)).await.status(), 422);
+    assert_eq!(send("/v1/training", frame(at, &revision, rules.clone())).await.status(), 204);
+    assert_eq!(read().await["conditions"], rules);
+    assert_eq!(read().await["condition_revision"], revision.as_str());
+
+    let add = json!({"operation":"add","area":"Gorge","level":20});
+    assert_eq!(queue(&revision, add.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(&revision, json!({"operation":"add","area":"Hills","level":0})).await, 400);
+    for denied in [json!({"operation":"remove","index":1}), json!({"operation":"clear"}),
+        json!({"operation":"add","area":"Hills","level":10}), json!({"operation":"add","area":"Unknown","level":9})] {
+        assert_eq!(queue(&revision, denied).await, 409);
+    }
+    assert_eq!(queue(&revision, add.clone()).await, 202);
+    let target = json!({"server":"Legion","name":"Blade"});
+    let claim = send("/v1/commands/next", target.clone()).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(claim["command"]["action"], "edit_training_condition");
+    assert_eq!(claim["command"]["parameters"]["changes"], add);
+
+    let replace = json!({"operation":"replace","index":0,"area":"Gorge","level":30});
+    assert_eq!(queue(&revision, replace).await, 202);
+    assert_eq!(send("/v1/report", report(at + 1, &newer)).await.status(), 204);
+    let claim = send("/v1/commands/next", target).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(claim["command"].is_null());
+    assert!(read().await["condition_revision"].is_null());
+    assert_eq!(send("/v1/training", frame(at + 1, &newer, json!([level]))).await.status(), 204);
+    assert_eq!(queue(&newer, json!({"operation":"clear"})).await, 202);
+}
+
+#[tokio::test]
 async fn training_area_edits_require_matching_frames_and_current_gameplay_grants() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());
@@ -125,11 +204,11 @@ async fn training_areas_and_edits_are_scoped_to_the_active_saved_profile() {
     let town = "b".repeat(64);
     let report = |at, profile: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
         "profile":profile,"bot_controls":true,"training_edit_revision":revision,
-        "training_edit_keys":["loop.Collision Detection","loop.Skip Town Script"],
+        "training_edit_keys":["loop.Collision Detection","loop.Skip Town Script","loop.ConditionExecuteDuringScript"],
         "town_edit_revision":town,"town_edit_keys":["loop.Skip Town Script"],
     });
     let frame = |areas| json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt","revision":revision,
-        "values":{"loop.Collision Detection":true,"loop.Skip Town Script":false},"areas":areas,
+        "values":{"loop.Collision Detection":true,"loop.Skip Town Script":false,"loop.ConditionExecuteDuringScript":false},"areas":areas,
     });
     let queue = async |expected: &str, changes: Value| {
         api.clone().oneshot(Request::post("/api/characters/1/commands")
@@ -152,7 +231,7 @@ async fn training_areas_and_edits_are_scoped_to_the_active_saved_profile() {
         "z":null,"radius":0.0,"pick_radius":12.0,"has_script":true}]);
     assert_eq!(send("/v1/training", frame(areas.clone())).await.status(), 204);
     assert_eq!(read().await["areas"], areas);
-    let changes = json!({"loop.Collision Detection":false,"loop.Skip Town Script":true});
+    let changes = json!({"loop.Collision Detection":false,"loop.Skip Town Script":true,"loop.ConditionExecuteDuringScript":true});
     assert_eq!(queue(&revision, changes.clone()).await, 404);
     app.db(|db| {
         db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;

@@ -137,7 +137,7 @@ CREATE TABLE IF NOT EXISTS gameplay_commands (
     actor INTEGER NOT NULL REFERENCES sroster_player(id),
     target INTEGER NOT NULL REFERENCES sroster_character(id),
     installation INTEGER NOT NULL REFERENCES sroster_installation(id),
-    action TEXT NOT NULL CHECK (action IN ('start_bot','stop_bot','set_training_radius','return_to_town','disconnect','sort_inventory','set_profile','set_training_area','start_trace','stop_trace','reverse_return','leave_party','job_suit_on','job_suit_off','start_trade','stop_trade','add_alchemy_plus','start_alchemy','stop_alchemy','clear_alchemy_queue','set_auto_mastery','set_protection','set_attack','set_town','set_party','set_training','edit_training_area','assign_training_script','set_trace','set_auto_configure','set_bot_notifications','set_pick_filter')),
+    action TEXT NOT NULL CHECK (action IN ('start_bot','stop_bot','set_training_radius','return_to_town','disconnect','sort_inventory','set_profile','set_training_area','start_trace','stop_trace','reverse_return','leave_party','job_suit_on','job_suit_off','start_trade','stop_trade','add_alchemy_plus','start_alchemy','stop_alchemy','clear_alchemy_queue','set_auto_mastery','set_protection','set_attack','set_town','set_party','set_training','edit_training_area','assign_training_script','set_trace','set_auto_configure','set_bot_notifications','set_pick_filter','edit_training_condition')),
     parameters TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(parameters) AND json_type(parameters)='object'),
     status TEXT NOT NULL CHECK (status IN ('queued','dispatched','done','failed','cancelled')),
     created INTEGER NOT NULL,
@@ -728,7 +728,9 @@ CREATE TABLE IF NOT EXISTS training_frames (
     settings TEXT CHECK(settings IS NULL OR json_valid(settings)),
     revision TEXT,
     areas TEXT CHECK(areas IS NULL OR json_valid(areas)),
-    area_revision TEXT
+    area_revision TEXT,
+    conditions TEXT CHECK(conditions IS NULL OR json_type(conditions)='array'),
+    condition_revision TEXT
 );
 
 CREATE TABLE IF NOT EXISTS trace_settings_frames (

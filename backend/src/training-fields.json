@@ -6,5 +6,6 @@
   {"section":"Options","key":"loop.StayInTrainingArea","label":"Stay in the training area","unit":"toggle"},
   {"section":"Options","key":"loop.Use Reverse Return Dead","label":"Use a reverse return scroll after dying","unit":"toggle"},
   {"section":"Options","key":"loop.Use Reverse Return Loop","label":"Use a reverse return scroll after returning to town","unit":"toggle"},
-  {"section":"Script","key":"loop.Skip Town Script","label":"Skip the town script entirely","unit":"toggle"}
+  {"section":"Script","key":"loop.Skip Town Script","label":"Skip the town script entirely","unit":"toggle"},
+  {"section":"Conditions","key":"loop.ConditionExecuteDuringScript","label":"Execute conditions during scripts","unit":"toggle"}
 ]

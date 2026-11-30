@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   Backpack, Bell, BookOpen, Bot, Building2, ChartNoAxesCombined, Coins, Crosshair, Filter,
-  FlaskConical, GraduationCap, LayoutDashboard, Map, MessageCircle, Monitor,
+  FlaskConical, GraduationCap, LayoutDashboard, ListChecks, Map, MessageCircle, Monitor,
   Package, PawPrint, ScrollText, Settings, Share2, Shield, Store, Swords, UserRound, Users, Wallet,
 } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
@@ -71,6 +71,7 @@ const panelIcons = {
   protection: { icon: Shield },
   town: { icon: Store },
   "pick-filter": { icon: Filter },
+  conditions: { icon: ListChecks },
   "auto-configure": { icon: Settings },
   notifications: { icon: Bell },
   party: { icon: Users, tone: "lilac" },
@@ -270,6 +271,10 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         {...gameplay} panel={active} expanded />;
       case "town": return <CharacterTown key={`${id}:${canWrite}`} {...gameplay} />;
       case "pick-filter": return <CharacterPickFilter key={`${id}:${canWrite}`} {...gameplay} />;
+      case "conditions": return <div className="stack">
+        <h2>Conditions options</h2>
+        <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay} panel="training" section="Conditions" />
+      </div>;
       case "auto-configure": return <div className="stack">
         <Gameplay key={`${id}:${canWrite}`} {...gameplay} variant="profile" />
         <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay} panel="auto_configure" section="Options" />

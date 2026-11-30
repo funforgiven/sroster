@@ -16,6 +16,7 @@ use crate::{
     telemetry::{ReportTarget, hex_revision, installation_hash, profile_name},
 };
 
+pub(crate) mod conditions;
 pub(crate) mod training;
 
 #[derive(Serialize, Deserialize)]
@@ -175,6 +176,8 @@ pub struct Frame {
     revision: Option<String>,
     areas: Option<Vec<training::SavedArea>>,
     area_revision: Option<String>,
+    conditions: Option<Vec<conditions::Rule>>,
+    condition_revision: Option<String>,
 }
 
 pub(crate) fn valid(panel: Panel, key: &str, value: &Value) -> bool {
@@ -293,6 +296,9 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
     if action == training::EDIT_ACTION {
         return training::matches_saved_edit(db, character, parameters);
     }
+    if action == conditions::EDIT_ACTION {
+        return conditions::matches_saved_edit(db, character, parameters);
+    }
     let Some(panel) = Panel::for_action(action).filter(|panel| !matches!(*panel, Panel::Protection)) else {
         return Ok(true);
     };
@@ -344,6 +350,12 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
         || frame.area_revision.as_deref().is_some_and(|revision| {
             !matches!(panel, Panel::Training) || !hex_revision(revision) || frame.areas.is_none()
         })
+        || frame.conditions.as_deref().is_some_and(|rules| {
+            !matches!(panel, Panel::Training) || !frame.areas.as_deref().is_some_and(|areas| conditions::valid(rules, areas))
+        })
+        || frame.condition_revision.as_deref().is_some_and(|revision| {
+            !matches!(panel, Panel::Training) || !hex_revision(revision) || frame.conditions.is_none()
+        })
     {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -370,18 +382,24 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
                 profile=excluded.profile,at=excluded.at,settings=excluded.settings,revision=excluded.revision"),
             params![character,installation,account,frame.profile,frame.target.at,frame.values.map(|o|Value::Object(o).to_string()),frame.revision])?;
         if matches!(panel, Panel::Training) {
-            if let Some(ref expected) = frame.area_revision {
-                let advertised: Option<String> = tx.query_row(
-                    "SELECT json_extract(latest,'$.training_area_edit_revision') FROM sroster_character WHERE id=?1",
-                    [character], |r| r.get(0),
-                )?;
-                if advertised.as_ref() != Some(expected) {
-                    return Err(ApiError(StatusCode::CONFLICT,"Saved areas do not match the latest publisher revision."));
+            for (path, revision) in [
+                ("$.training_area_edit_revision", frame.area_revision.as_ref()),
+                ("$.training_conditions_edit_revision", frame.condition_revision.as_ref()),
+            ] {
+                if let Some(expected) = revision {
+                    let advertised: Option<String> = tx.query_row(
+                        "SELECT json_extract(latest,?2) FROM sroster_character WHERE id=?1",
+                        params![character,path], |r| r.get(0),
+                    )?;
+                    if advertised.as_ref() != Some(expected) {
+                        return Err(ApiError(StatusCode::CONFLICT,"Saved training data does not match the latest publisher revision."));
+                    }
                 }
             }
             let areas = frame.areas.map(|areas| json!(areas).to_string());
-            tx.execute("UPDATE training_frames SET areas=?1,area_revision=?2 WHERE character=?3",
-                params![areas, frame.area_revision, character])?;
+            let conditions = frame.conditions.map(|rules| json!(rules).to_string());
+            tx.execute("UPDATE training_frames SET areas=?1,area_revision=?2,conditions=?3,condition_revision=?4 WHERE character=?5",
+                params![areas, frame.area_revision, conditions, frame.condition_revision, character])?;
         }
         tx.commit()?;Ok(())
     }).await?;
@@ -397,15 +415,18 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
         let area_revision_column = if training {
             "CASE WHEN p.area_revision=json_extract(c.latest,'$.training_area_edit_revision') THEN p.area_revision END"
         } else { "NULL" };
+        let condition_columns = if training {
+            "p.conditions, CASE WHEN p.condition_revision=json_extract(c.latest,'$.training_conditions_edit_revision') THEN p.condition_revision END"
+        } else { "NULL, NULL" };
         let sql=format!("SELECT json_extract(c.latest,'$.profile'),p.at,p.settings,
             CASE WHEN p.revision=json_extract(c.latest,'$.{revision_key}') THEN p.revision END,
-            {areas_column},{area_revision_column},coalesce(json_extract(c.latest,'$.attack_player_list_edit'),0)
+            {areas_column},{area_revision_column},{condition_columns},coalesce(json_extract(c.latest,'$.attack_player_list_edit'),0)
             FROM sroster_character c LEFT JOIN {table} p
             ON p.character=c.id AND p.installation=c.installation_id AND p.account IS c.account_id AND p.profile=json_extract(c.latest,'$.profile')
             WHERE {VISIBLE} AND c.id=?2");
-        let (profile,at,settings,revision,areas,area_revision,attack_membership):
-            (Option<String>,Option<i64>,Option<String>,Option<String>,Option<String>,Option<String>,bool)=
-            db.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)))?;
+        let (profile,at,settings,revision,areas,area_revision,conditions,condition_revision,attack_membership):
+            (Option<String>,Option<i64>,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>,bool)=
+            db.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?)))?;
         let values:Option<Value>=settings.map(|raw|serde_json::from_str(&raw)).transpose().map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Profile settings unavailable."))?;
         let fields = panel.fields().iter().map(|field| {
             let mut value = json!(field);
@@ -418,6 +439,10 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
                 .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved training areas unavailable."))?;
             result["areas"]=json!(areas);
             result["area_revision"]=json!(area_revision);
+            let conditions=conditions.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()
+                .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved training conditions unavailable."))?;
+            result["conditions"]=json!(conditions);
+            result["condition_revision"]=json!(condition_revision);
         }
         Ok(result)
     }).await?;
