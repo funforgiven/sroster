@@ -58,7 +58,70 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | Alerts / rules | Events include bot state, disconnection, death, nearby players and GMs, job enemies, level-ups, uniques, alchemy, stall sales and item watch words. | Replay labeled events and check routing, filtering and duplicate suppression. | Observed only |
 | Alerts / quiet hours | Quiet hours, per-event exceptions, shared-character alerts and recent alerts are exposed. | Test local time rollover, an allowed exception and a revoked share. | Observed only |
 | Changelog / historical behavior | Releases describe delta uploads with periodic full snapshots, background-tab throttling, guild storage provenance, item-card links, and mobile layouts. | Verify these behaviors independently with a reconnect, hidden tab, mobile viewport and synthetic public link. | Observed only |
-| Map & 3D / beta | Opened the beta tab. A separate Open the 3D view control gates entry. Releases mention worn gear, enhancement effects, terrain, particles and crowd rendering. | After every non-3D milestone passes, compare the renderer against the live reference for the same scene. Renderer output is still unverified. | Observed only |
+| Map & 3D / first open | The beta tab explains that opening a previously unseen location can upload local game files from phBot to the reference service. It offers Open and a remember-choice checkbox. | Verify first-use disclosure, dismissal and remembered choice before testing the viewer. | Observed only |
+| Map & 3D / inactivity | After 15 minutes idle, the reference paused the live map and 3D view. Continue restored access to the map tabs. | Leave the viewer idle, verify updates stop and resume it against the same character. | Exercised |
+| Map & 3D / live scene | With permission for the Blade’s current Mirror Dimension scene, the viewer loaded world assets and rendered terrain, trees, animated party members, guild and character labels, buffs and the local status HUD. | Reproduce this scene after the non-3D milestones. Compare geometry, placement, labels, character appearance and effects separately. | Exercised |
+
+### 3D reference checks — 2026-11-30
+
+The following rows use the Blade’s authorized Mirror Dimension scene. The plugin was live and the account had access to that character. The browser showed asset categories, a ready-file count and loading percentage before rendering the forest and party. The local reference capture contains only the scene. The final renderer milestone depends on all non-3D milestones and on scoped access to scene data through the backend.
+
+| Viewer entry or behavior | Reference outcome | Sroster acceptance after the non-3D milestones | Evidence |
+| --- | --- | --- | --- |
+| Asset loading | The images stage showed 134 ready files and 53% progress, then the terrain appeared. | Load a new test area, verify progress, reopen a cached area and compare the two paths. | Exercised |
+| Local character HUD | Name, level, HP, MP and active buff icons appeared over the canvas. | Reconcile the four measurements and buff list with the same live character report. | Exercised |
+| Party rendering | Party members had distinct labels and moving models over the terrain. Guild names and animated rings were visible. | Compare same-tick positions, nameplates and effects for two party members. | Exercised |
+| Owned and shared appearance | The viewer describes real equipment for owned and shared characters. | Compare worn items for an owned character and an explicitly shared character. | Observed only |
+| Unshared players | The viewer describes approximate appearance inferred from race and last skill. | Render an unrelated fixture with the approximation and verify private equipment data stays inaccessible. | Observed only |
+| Rotate | Drag rotates the view according to the in-scene help. | Drag over the canvas and compare the camera angle without changing the character position. | Observed only |
+| Zoom | The viewer advertises scroll-to-zoom. | Scroll in and out over the canvas and confirm bounds and restoration. | Observed only |
+| Ground walking | Help limits click-to-walk to a stopped bot. | Verify rejection while running and an acknowledged route on a stopped test character. | Observed only |
+| Teleport interaction | The help distinguishes usable teleports from scenery. | Use a disposable scene with a known portal and verify the destination. | Observed only |
+| NPCs and stalls | The viewer identifies NPC and stall interaction as unsupported. | Select a fixture NPC or stall without sending a town or trade command. | Observed only |
+| Scene audio | The viewer describes silent rendering. | Verify the default sound behavior against the reference scene. | Observed only |
+| Page expansion | Expand covered the page, then Back into the page restored the embedded view. | Round-trip the two layouts while preserving the selected character. | Exercised |
+| Browser fullscreen | A separate Full screen button is available. | Enter and exit browser fullscreen without losing camera or scene. | Observed only |
+| Detached window | A separate window action is available. | Open the viewer in its own window and enforce permissions on revocation. | Observed only |
+| Character inventory overlay | Opening and closing the inventory toggled the toolbar’s pressed state. The button advertises the I shortcut. | Verify pointer and keyboard activation and reconcile displayed slots with the inventory API. | Exercised for pointer, shortcut observed only |
+| Pet inventory overlay | Pet inventory independently toggled its pressed state. | Open and close a summoned pet’s bag and compare it with the pet data. | Exercised for pointer |
+| Settings defaults | A Default control is present on all three settings tabs. | Change one value and restore defaults without disturbing the character’s phBot settings. | Observed only |
+| Video / Graphic Quality | The settings dialog offers a selector for this setting. | Switch between low, middle, high, large-scale battle and custom presets and inspect the resulting values. | Observed only |
+| Video / Shadow Detail | The settings dialog offers a selector for this setting. | Compare disabled, circle and detailed shadows around the same character. | Observed only |
+| Video / Background Sight Range | The settings dialog offers a selector for this setting. | Compare near and far terrain visibility at the minimum and maximum values. | Observed only |
+| Video / Character Sight Range | The settings dialog offers a selector for this setting. | At a fixed camera position, verify the distance at which a fixture character appears. | Observed only |
+| Video / Water Reflection | The settings dialog offers a selector for this setting. | Toggle reflections on a water scene and compare its surface. | Observed only |
+| Video / Water Detail | The settings dialog offers a selector for this setting. | Compare low and high water detail in the same scene. | Observed only |
+| Video / Metallic Sheen | The settings dialog offers a selector for this setting. | Compare the same metallic equipment while changing sheen. | Observed only |
+| Video / Light Effect | The settings dialog offers a selector for this setting. | Toggle scene lighting effects and verify the selected setting persists. | Observed only |
+| Video / Texture Filtering | The settings dialog offers a selector for this setting. | Compare an angled texture with filtering on and off. | Observed only |
+| Video / Texture Detail | The settings dialog offers a selector for this setting. | Compare low and high resolution on the same surface. | Observed only |
+| Video / Lens Flare | The settings dialog offers a selector for this setting. | Toggle lens flare while looking toward the scene light. | Observed only |
+| Video / Bloom Effect | The settings dialog offers a selector for this setting. | Toggle bloom around a known bright effect. | Observed only |
+| Video / Dynamic Animation | The settings dialog offers a selector for this setting. | Compare repeated animation with the setting enabled and disabled. | Observed only |
+| Video / Effect Quality | The settings dialog offers a selector for this setting. | Compare the same skill at two effect quality levels. | Observed only |
+| Video / Display Friendly/Enemy | The settings dialog offers a selector for this setting. | Check the display of friendly and enemy fixture entities separately. | Observed only |
+| Names / Own Name | The settings dialog offers a switch for this setting. | Toggle only the selected character’s nameplate. | Observed only |
+| Names / Other Name | The settings dialog offers a switch for this setting. | Toggle a second player’s name independently of the owner’s. | Observed only |
+| Names / Monster Name | The settings dialog offers a switch for this setting. | Check a monster label before and after toggling it. | Observed only |
+| Names / NPC Name | The settings dialog offers a switch for this setting. | Check a town NPC label before and after toggling it. | Observed only |
+| Names / Guild Name | The settings dialog offers a switch for this setting. | Toggle the guild line while preserving the character name. | Observed only |
+| Viewer / Character (HP / MP) | The settings dialog offers a switch for this setting. | Toggle only the character HUD and compare its values when restored. | Observed only |
+| Viewer / Experience (EXP) | The settings dialog offers a switch for this setting. | Toggle the experience display and match the restored value to telemetry. | Observed only |
+| Viewer / Buffs | The settings dialog offers a switch for this setting. | Toggle buff icons independently of particles on the character. | Observed only |
+| Viewer / Selected target | The settings dialog offers a switch for this setting. | Select a fixture target and toggle its HUD. | Observed only |
+| Viewer / Show FPS | The settings dialog offers a switch for this setting. | Toggle the switch and confirm the overlay reports a frame rate, then restore the original setting. | Exercised switch and restored it; FPS value unverified |
+| Viewer / Pause when unused for | The settings dialog offers a selector for this setting. | Set a short idle period and confirm pause and resume at the configured interval. | Observed only |
+| Viewer / Hide buff effects | The settings dialog offers a switch for this setting. | Suppress visual auras while retaining active buff icons. | Observed only |
+| Viewer / Hide skill effects | The settings dialog offers a switch for this setting. | Suppress projectiles and hit effects while retaining the casting animation. | Observed only |
+| Viewer / Hide weapon effects | The settings dialog offers a switch for this setting. | Suppress enhancement glows and rare-item particles on eligible equipment. | Observed only |
+| Viewer / Quality | The settings dialog offers a selector for this setting. | Compare two picture presets without changing source game data. | Observed only |
+| Viewer / Smooth edges and sharpen | The settings dialog offers a switch for this setting. | Compare a high-contrast edge at the same zoom. | Observed only |
+| Viewer / Sharper ground textures | The settings dialog offers a switch for this setting. | Compare a distant road or floor at a fixed camera angle. | Observed only |
+| Viewer / Softer glow | The settings dialog offers a switch for this setting. | Verify the relationship with the Video bloom setting. | Observed only |
+| Viewer / Mist in the valleys | The settings dialog offers a switch for this setting. | Compare terrain fog at two elevations. | Observed only |
+| Viewer / Light that follows the clock | The settings dialog offers a switch for this setting. | Compare a fixed location at two in-game times. | Observed only |
+| Viewer / Steadier camera | The settings dialog offers a switch for this setting. | Follow the character on a step or past a wall and compare camera movement. | Observed only |
+| Viewer / Finer character lighting | The settings dialog offers a switch for this setting. | Compare a lit model with the option on and off. | Observed only |
 
 ### Character subpanels
 
@@ -68,8 +131,17 @@ Prerequisite for this table: Connected Blade; other characters available for com
 | --- | --- | --- | --- |
 | Statistics / Live, History, Events, Drops | Current details, graph ranges, marks, event search and item-type filters. | Reconcile values and filtered history with known telemetry. | Observed only |
 | Character map / 2D | Recenter, plan route, zoom and toggle players, party, monsters, NPCs and drops. | Zoom and filter the same reported position, then restore the starting view. | Observed only |
-| Inventory / container tabs | Opened carried, avatar, job, job pouch, pet, transport, storage and guild bags; slot, item, quantity and refresh controls. | Compare the same known item and slot in each available container; test empty containers. | Observed only |
-| Inventory / Exchange | Shows exchange-specific controls including rejecting incoming requests. | Exercise with test inventories and verify the displayed exchange state. | Observed only |
+| Inventory / carried bag | Rows show slot, item and quantity. | Compare the Blade’s carried slots with the native inventory and with the private character API. | Observed only (Sroster live read passed) |
+| Inventory / Sort | The carried bag has a Sort action. | Sort a disposable inventory, wait for the native change and verify quantities are preserved. | Observed only |
+| Inventory / Refresh | Refresh is available on each container view. | Change a fixture item and refresh the selected container without switching it. | Observed only |
+| Inventory / Avatar | Dedicated grid has slot, item and quantity columns. | Verify an equipped avatar item against its native slot and show an empty grid for an empty container. | Observed only |
+| Inventory / Job | Dedicated grid has the same three columns. | Verify job equipment is distinct from the job pouch and carried inventory. | Observed only |
+| Inventory / Job Pouch | Has its own slot grid and refresh control. | Insert one fixture pouch item, check its slot and quantity, then remove it and refresh. | Observed only |
+| Inventory / Pet | Pickup pet items appear in their own tab. | Compare the summoned pickup pet’s bag with the plugin and exercise the unsummoned state. | Observed only |
+| Inventory / Transport | Has a separate refreshable container. | Check transport cargo independently of pickup-pet items using a transport fixture. | Observed only |
+| Inventory / Storage | Personal storage has its own slot grid. | Check never-opened storage, an empty opened store and one populated slot. | Observed only |
+| Inventory / Guild | Guild storage is separate from personal storage. | Compare the reporting character and last-known guild contents, checking the time and identity of the observation. | Observed only |
+| Inventory / Exchange | Shows a toggle to reject all incoming requests. | Send a synthetic incoming request on both sides of the toggle and check the saved policy. | Observed only |
 | Chat / channels | Opened all 15 tabs, including private, party, guild, union, academy, GM, stall, unique-spawn, notes and block. Sending and decryption are unverified. | Test encryption using synthetic chat, then confirm readers and public links cannot retrieve private conversations. | Observed only |
 | Training area / Training | Area creation, current position, radius and pick radius controls. | Round-trip a temporary area on an isolated profile. | Observed only |
 | Training area / Conditions | Add-condition control for an area. | Check a matching and nonmatching area condition. | Observed only |
