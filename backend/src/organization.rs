@@ -34,7 +34,7 @@ pub struct Organization {
     groups: Vec<Group>,
 }
 
-fn accessible(db: &Connection, user: i64) -> Result<HashSet<i64>> {
+pub(crate) fn accessible(db: &Connection, user: i64) -> Result<HashSet<i64>> {
     let mut query = db.prepare(&format!(
         "SELECT c.id FROM sroster_character c WHERE {VISIBLE}"
     ))?;

@@ -184,13 +184,19 @@ pub async fn daily(
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     let tz: Tz = day.timezone.parse().map_err(|_| day_error())?;
-    let (start, end) = limits(day.date, tz, Utc::now())?;
-    let characters = app
-        .db(move |db| characters_for_day(db, viewer, start, end))
+    let now = Utc::now();
+    let (start, end) = limits(day.date, tz, now)?;
+    let (characters, gold) = app
+        .db(move |db| {
+            let tx = db.transaction()?;
+            let characters = characters_for_day(&tx, viewer, start, end)?;
+            let gold = crate::gold::for_day(&tx, viewer, day.date, tz, (start, end), now.timestamp())?;
+            Ok((characters, gold))
+        })
         .await?;
     Ok(Json(
         json!({"date":day.date,"timezone":tz.name(),"start":start,"end":end,
-        "totals":totals(&characters),"characters":characters}),
+        "totals":totals(&characters),"characters":characters,"gold":gold}),
     ))
 }
 

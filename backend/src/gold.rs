@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use axum::{
     Json,
     extract::{Query, State},
@@ -17,6 +19,9 @@ use crate::{
     roster::VISIBLE,
     telemetry::Previous,
 };
+
+pub mod preferences;
+use preferences::Aggregation;
 
 const RETENTION: i64 = 30 * 86400;
 
@@ -118,8 +123,15 @@ pub struct Filter {
     days: Option<usize>,
     start: Option<String>,
     group: Option<Uuid>,
+    character: Option<i64>,
     #[serde(default)]
     basis: Basis,
+}
+
+#[derive(Default)]
+struct Scope {
+    group: Option<Uuid>,
+    character: Option<i64>,
 }
 
 fn bad_filter() -> ApiError {
@@ -236,6 +248,13 @@ struct Character {
     deposits: i128,
 }
 
+struct Series {
+    id: i64,
+    name: String,
+    server: String,
+    days: Vec<DayResult>,
+}
+
 #[derive(Default, Clone)]
 struct FleetDay {
     gold: i128,
@@ -249,17 +268,26 @@ impl FleetDay {
         }
         i64::try_from(self.gold).ok()
     }
+
+    fn add(&mut self, day: &DayResult) {
+        if let Some(change) = day.change {
+            self.gold += i128::from(change);
+            self.measured += 1;
+            self.partial += usize::from(day.partial_baseline);
+        }
+    }
 }
 
-fn summarize(
+fn series(
     db: &Connection,
     viewer: i64,
-    group: Option<Uuid>,
+    scope: Scope,
     calendar: &Calendar,
     now: i64,
     basis: Basis,
-) -> Result<Value> {
-    let members = match group {
+    excluded: &[i64],
+) -> Result<Vec<Series>> {
+    let members = match scope.group {
         None => None,
         Some(group) => Some(db.query_row(
             "SELECT json_extract(g.value,'$.members') FROM roster_organization o,json_each(o.organization,'$.groups') g
@@ -270,6 +298,8 @@ fn summarize(
         "WITH visible AS (
             SELECT c.id,c.name,c.server,c.account_id FROM sroster_character c WHERE {VISIBLE}
             AND (?4 IS NULL OR c.id IN (SELECT value FROM json_each(?4)))
+            AND (?5 IS NULL OR c.id=?5)
+            AND c.id NOT IN (SELECT value FROM json_each(?6))
          ), observed AS (
             SELECT s.character,s.at,s.balance,NULL AS deposit FROM visible c JOIN gold_samples s ON s.character=c.id
             AND s.account IS c.account_id AND s.at>=?2 AND s.at<?3
@@ -282,8 +312,10 @@ fn summarize(
     let mut rows = stmt.query(params![
         viewer,
         calendar.bounds[0].max(now - RETENTION),
-        now + 1,
-        members
+        calendar.bounds[calendar.bounds.len() - 1],
+        members,
+        scope.character,
+        json!(excluded).to_string(),
     ])?;
     let mut characters: Vec<Character> = Vec::new();
     while let Some(row) = rows.next()? {
@@ -314,16 +346,40 @@ fn summarize(
             day.samples += 1;
         }
     }
+    if scope.character.is_some() && characters.is_empty() {
+        return Err(ApiError(StatusCode::NOT_FOUND, "Character unavailable."));
+    }
+    Ok(characters
+        .into_iter()
+        .map(|c| Series {
+            id: c.id,
+            name: c.name,
+            server: c.server,
+            days: differences(&c.days, basis),
+        })
+        .collect())
+}
+
+fn summarize(
+    db: &Connection,
+    viewer: i64,
+    scope: Scope,
+    calendar: &Calendar,
+    now: i64,
+    basis: Basis,
+) -> Result<Value> {
+    let exclusions = if scope.character.is_some() {
+        Vec::new()
+    } else {
+        preferences::load(db, viewer)?.excluded
+    };
+    let characters = series(db, viewer, scope, calendar, now, basis, &exclusions)?;
     let mut rows = Vec::new();
     let mut daily = vec![FleetDay::default(); calendar.dates.len() - 1];
     for character in characters {
-        let days = differences(&character.days, basis);
+        let days = character.days;
         for (total, day) in daily.iter_mut().zip(&days) {
-            if let Some(n) = day.change {
-                total.gold += i128::from(n);
-                total.measured += 1;
-                total.partial += usize::from(day.partial_baseline);
-            }
+            total.add(day);
         }
         let changes = days.iter().map(|d| d.change).collect::<Vec<_>>();
         rows.push(json!({"id":character.id,"name":character.name,"server":character.server,"days":days,"summary":overview(&changes)}));
@@ -335,12 +391,91 @@ fn summarize(
     Ok(json!({"basis":basis,"days":days,"summary":overview(&changes),"characters":rows}))
 }
 
+fn groups_for_day(db: &Connection, viewer: i64, rows: &[Series]) -> Result<Vec<Value>> {
+    let mut query = db.prepare(
+        "SELECT json_extract(g.value,'$.id'),json_extract(g.value,'$.name'),m.value
+         FROM roster_organization o,json_each(o.organization,'$.groups') g,json_each(g.value,'$.members') m
+         WHERE o.player=?1 ORDER BY g.key,m.key",
+    )?;
+    let mut group_indices = HashMap::<String, usize>::new();
+    let mut groups = Vec::<(String, String, Option<FleetDay>)>::new();
+    let mut membership = HashMap::<i64, usize>::new();
+    let mut members = query.query([viewer])?;
+    while let Some(member) = members.next()? {
+        let id: String = member.get(0)?;
+        let name = member.get(1)?;
+        let index = *group_indices.entry(id.clone()).or_insert_with(|| {
+            groups.push((id, name, None));
+            groups.len() - 1
+        });
+        membership.insert(member.get(2)?, index);
+    }
+    let mut ungrouped = Vec::new();
+    for c in rows {
+        let day = &c.days[0];
+        if let Some(&index) = membership.get(&c.id) {
+            groups[index].2.get_or_insert_with(FleetDay::default).add(day);
+        } else {
+            ungrouped.push(json!({"id":c.id,"name":c.name,"server":c.server,"change":day.change}));
+        }
+    }
+    Ok(groups
+        .into_iter()
+        .filter_map(|(id, name, day)| {
+            day.map(|day| json!({"id":id,"name":name,"server":null,"change":day.change()}))
+        })
+        .chain(ungrouped)
+        .collect())
+}
+
+pub(super) fn for_day(
+    db: &Connection,
+    viewer: i64,
+    date: NaiveDate,
+    zone: Tz,
+    bounds: (i64, i64),
+    now: i64,
+) -> Result<Value> {
+    let prior = date.pred_opt().ok_or_else(bad_filter)?;
+    let calendar = Calendar {
+        dates: vec![prior, date],
+        bounds: vec![day_start(prior, NaiveTime::MIN, zone)?, bounds.0, bounds.1.min(now + 1)],
+    };
+    let prefs = preferences::load(db, viewer)?;
+    let rows = series(
+        db, viewer, Scope::default(), &calendar, now, Basis::Adjusted, &prefs.excluded,
+    )?;
+    let mut fleet = FleetDay::default();
+    for row in &rows {
+        fleet.add(&row.days[0]);
+    }
+    let groups = if prefs.aggregation == Aggregation::ByGroup {
+        groups_for_day(db, viewer, &rows)?
+    } else {
+        Vec::new()
+    };
+    let characters: Vec<_> = rows.iter()
+        .map(|row| json!({"id":row.id,"change":row.days[0].change}))
+        .collect();
+    Ok(json!({
+        "change": fleet.change(),
+        "measured_characters": fleet.measured,
+        "partial_baselines": fleet.partial,
+        "aggregation": prefs.aggregation,
+        "groups": groups,
+        "characters": characters,
+    }))
+}
+
 pub async fn history(
     State(app): State<App>,
     headers: HeaderMap,
     Query(f): Query<Filter>,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
+    if f.character.is_some() && f.group.is_some() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Choose a character or a group."));
+    }
     let zone: Tz = f.timezone.parse().map_err(|_| bad_filter())?;
     let start = f.start.as_deref().unwrap_or("00:00");
     let time = NaiveTime::parse_from_str(start, "%H:%M").map_err(|_| bad_filter())?;
@@ -352,7 +487,8 @@ pub async fn history(
     let data = app
         .db(move |db| {
             let tx = db.transaction()?;
-            summarize(&tx, viewer, f.group, &calendar, now.timestamp(), f.basis)
+            let scope = Scope { group: f.group, character: f.character };
+            summarize(&tx, viewer, scope, &calendar, now.timestamp(), f.basis)
         })
         .await?;
     Ok(Json(data))

@@ -388,6 +388,13 @@ CREATE TABLE IF NOT EXISTS roster_columns (
     visible TEXT NOT NULL CHECK(json_valid(visible))
 );
 
+CREATE TABLE IF NOT EXISTS gold_preferences (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    aggregation TEXT NOT NULL CHECK(aggregation IN ('summed','by_group')),
+    excluded TEXT NOT NULL CHECK(json_valid(excluded))
+);
+
 CREATE TABLE IF NOT EXISTS alert_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,

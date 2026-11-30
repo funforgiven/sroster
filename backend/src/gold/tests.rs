@@ -40,7 +40,7 @@ async fn bucketed_balances_have_scoped_day_totals_and_distinguish_missing_days()
         ] {
             sample(db, 1, None, at + offset, balance)?;
         }
-        let day = summarize(db, 2, None, &cal, now.timestamp(), Basis::Carried)?;
+        let day = summarize(db, 2, Scope::default(), &cal, now.timestamp(), Basis::Carried)?;
         let row = &day["characters"][0];
         assert_eq!(row["days"][3]["change"], -10); // opening observed inside day
         assert_eq!(row["days"][3]["samples"], 2);
@@ -63,22 +63,22 @@ async fn bucketed_balances_have_scoped_day_totals_and_distinguish_missing_days()
             [org.to_string()],
         )?;
         assert_eq!(
-            summarize(db, 2, Some(group), &cal, now.timestamp(), Basis::Carried)?["characters"]
+            summarize(db, 2, Scope { group: Some(group), character: None }, &cal, now.timestamp(), Basis::Carried)?["characters"]
                 .as_array()
                 .unwrap()
                 .len(),
             1
         );
-        assert!(summarize(db, 1, Some(group), &cal, now.timestamp(), Basis::Carried).is_err());
+        assert!(summarize(db, 1, Scope { group: Some(group), character: None }, &cal, now.timestamp(), Basis::Carried).is_err());
         db.execute_batch(
             "INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(3,'Legion',7,1);
                           UPDATE sroster_character SET account_id=3 WHERE id=1;",
         )?;
-        let reassigned = summarize(db, 2, None, &cal, now.timestamp(), Basis::Carried)?;
+        let reassigned = summarize(db, 2, Scope::default(), &cal, now.timestamp(), Basis::Carried)?;
         assert_eq!(reassigned["characters"][0]["summary"]["today"], Value::Null);
         db.execute("DELETE FROM sroster_friendgrant", [])?;
         assert!(
-            summarize(db, 2, Some(group), &cal, now.timestamp(), Basis::Carried)?["characters"]
+            summarize(db, 2, Scope { group: Some(group), character: None }, &cal, now.timestamp(), Basis::Carried)?["characters"]
                 .as_array()
                 .unwrap()
                 .is_empty()
@@ -170,10 +170,115 @@ async fn confirmed_deposits_correct_only_wallet_changes_between_the_actual_sampl
         // A later deposit falls beyond the last sampled closing balance.
         db.execute("INSERT INTO character_events(character,account,at,kind,amount,event_key) VALUES(1,3,?1,'storage_deposit',250,'later')",[midnight+20])?;
         for (basis, expected) in [(Basis::Carried,-120),(Basis::Adjusted,-20)] {
-            let result=summarize(db,2,None,&calendar,now.timestamp(),basis)?;
+            let result=summarize(db,2,Scope::default(),&calendar,now.timestamp(),basis)?;
             assert_eq!(result["summary"]["today"],expected);
             assert_eq!(result["characters"][0]["days"][6]["confirmed_deposits"],100);
         }
         Ok(())
     }).await.unwrap();
+}
+
+#[tokio::test]
+async fn personal_gold_preferences_align_the_dashboard_and_history_and_respect_revocation() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let owner_hash = auth::digest(&owner);
+    let date = Utc::now().date_naive();
+    let midnight = date.and_time(NaiveTime::MIN).and_utc().timestamp();
+    let first_group = Uuid::new_v4();
+    let second_group = Uuid::new_v4();
+    app.db(move |db| {
+        db.execute_batch("INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
+            VALUES(2,'Friend PC','fixture-gold',CURRENT_TIMESTAMP,2);
+            INSERT INTO sroster_character (id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES (2,'Bard','Legion',2,2,CURRENT_TIMESTAMP,unixepoch(),'{}','[]'),
+                   (3,'Mage','Legion',2,2,CURRENT_TIMESTAMP,unixepoch(),'{}','[]'),
+                   (4,'Tank','Legion',2,2,CURRENT_TIMESTAMP,unixepoch(),'{}','[]'),
+                   (5,'Warrior','Legion',2,2,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');")?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)",[owner_hash])?;
+        db.execute("INSERT INTO roster_organization VALUES(2,1,?1)", [json!({
+            "revision":1,"order":[],"groups":[
+                {"id":first_group,"name":"West","members":[1,2],"collapsed":false},
+                {"id":second_group,"name":"East","members":[3],"collapsed":true}]
+        }).to_string()])?;
+        for (id, change) in [(1, 100), (2, 20), (3, -30), (4, 40), (5, 0)] {
+            sample(db,id,None,midnight-1,1000)?;
+            sample(db,id,None,midnight,1000+change)?;
+        }
+        db.execute("INSERT INTO character_events(character,at,kind,event_key) VALUES(1,?1,'rare_drop','test-gold')",[midnight])?;
+        Ok(())
+    }).await.unwrap();
+
+    let api = router(app.clone());
+    let prefs = "/api/preferences/gold";
+    let history = "/api/history/gold?timezone=UTC&basis=adjusted";
+    let summary = format!("/api/history/summary?date={date}&timezone=UTC");
+    let request = |method, url: &str, token: &str, csrf: &str, body: Value| {
+        Request::builder().method(method).uri(url)
+            .header("cookie", format!("sroster_session={token}"))
+            .header("origin", "http://localhost:8000")
+            .header("x-csrf-token", csrf)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()
+    };
+    let send = |request| {
+        let api = api.clone();
+        async move {
+            let reply = api.oneshot(request).await.unwrap();
+            let status = reply.status();
+            let body = to_bytes(reply.into_body(), 100_000).await.unwrap();
+            (status, serde_json::from_slice::<Value>(&body).unwrap())
+        }
+    };
+    let read = |url: &str| request("GET", url, &friend, "", Value::Null);
+    let initial = send(read(prefs)).await.1;
+    assert_eq!(initial["aggregation"], "summed");
+    assert_eq!(initial["characters"].as_array().unwrap().len(), 5);
+    let initial_day = send(read(&summary)).await.1;
+    assert_eq!(initial_day["gold"]["groups"], json!([]));
+    assert_eq!(initial_day["gold"]["change"], 130);
+    assert_eq!(send(read(history)).await.1["summary"]["today"], 130);
+
+    for (csrf, ids, status) in [
+        ("wrong", json!([1]), StatusCode::FORBIDDEN),
+        ("fixture-csrf", json!([99]), StatusCode::NOT_FOUND),
+        ("fixture-csrf", json!([1,1]), StatusCode::BAD_REQUEST),
+        ("fixture-csrf", json!([1]), StatusCode::OK),
+        ("fixture-csrf", json!([2]), StatusCode::CONFLICT),
+    ] {
+        let body = json!({"revision":0,"aggregation":"by_group","excluded":ids});
+        assert_eq!(send(request("PUT", prefs, &friend, csrf, body)).await.0, status);
+    }
+    assert_eq!(send(request("GET", prefs, &owner, "", Value::Null)).await.1["revision"], 0);
+    assert_eq!(send(read(prefs)).await.1["excluded"], json!([1]));
+    let daily = send(read(&summary)).await.1;
+    let groups = daily["gold"]["groups"].as_array().unwrap();
+    assert_eq!(
+        groups.iter().map(|group| group["change"].as_i64()).collect::<Vec<_>>(),
+        vec![Some(20), Some(-30), Some(40), Some(0)],
+    );
+    assert_eq!(groups[2]["id"], 4);
+    assert_eq!(daily["totals"]["rare_drops"], 1);
+    assert_eq!(daily["characters"][0]["id"], 1);
+    assert_eq!(daily["gold"]["change"], 30);
+    let roster = send(read(history)).await.1;
+    assert_eq!(roster["summary"]["today"], daily["gold"]["change"]);
+    assert_eq!(roster["characters"].as_array().unwrap().len(), 4);
+    let individual = format!("{history}&character=1");
+    assert_eq!(send(read(&individual)).await.1["summary"]["today"], 100);
+    let group = format!("{history}&group={first_group}");
+    assert_eq!(send(read(&group)).await.1["summary"]["today"], 20);
+    assert_eq!(send(read(&format!("{group}&character=1"))).await.0, StatusCode::BAD_REQUEST);
+
+    app.db(|db| {
+        db.execute_batch("DELETE FROM sroster_friendgrant; DELETE FROM roster_organization WHERE player=2;")?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(send(read(&individual)).await.0, StatusCode::NOT_FOUND);
+    let revoked = send(read(prefs)).await.1;
+    assert_eq!(revoked["excluded"], json!([]));
+    assert_eq!(revoked["characters"].as_array().unwrap().len(), 4);
+    let regrouped = send(read(&summary)).await.1;
+    assert_eq!(regrouped["gold"]["groups"][0]["id"], 2);
+    assert_eq!(regrouped["gold"]["change"], 30);
 }
