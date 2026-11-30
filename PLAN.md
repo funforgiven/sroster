@@ -87,6 +87,12 @@ Sroster now serves 19 curated development entries from Git history through a pub
 
 Sroster’s footer opens the six-category form with the current pathname and blank optional contact. Schema v49 adds the private inbox, durable receipts and a UUID-only login continuation for reviewer links. The submission text and contact stay in the inbox. A configured Discord webhook receives a reviewer-only link. The optional destination remains unset for this implementation pass. Verify form validation and focus, query and fragment exclusion, cancellation, a lost-response retry, reviewer access from a new sign-in, account export and deletion, and disposable Discord delivery including rate limits and snapshot restore. [Feedback API](docs/api.md#feedback)
 
+#### Signed-in settings and layout recheck — 2026-12-01
+
+The main agent reopened the signed-in website and the background catalog agent incorporated those observations. The direct pass rechecked the desktop Account and both Preferences tabs, the lock setup dialog, Alerts, Stream overlay, Connect phBot, World map, Schedules, Layouts, Notes, Items, Market, History and Characters. The roster’s bulk toolbar showed which controls remain available with every reporter offline. All eight Bot settings pages on the Blade displayed the plugin and in-game prerequisite. The catalog retains the earlier eligible-state observations for native controls and the prior compact-width measurements. [Navigation and evidence index](FEATURES.md#navigation-and-evidence-index)
+
+Use the catalog to implement each screen with Sroster’s own components and visual style. Save outcomes, live capability states and features that need populated data stay attached to their fixtures. This pass left account, bot, sharing and delivery settings untouched. [Remaining browser fixtures](FEATURES.md#remaining-browser-fixtures)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |
