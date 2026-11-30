@@ -127,6 +127,12 @@ The signed-in desktop shell uses a separately scrollable rail from 1024 CSS px. 
 
 Check 360, 390, 760, 761, 1023, 1024 and 1305 px in both palettes and with long translated labels. Verify dock overlap and horizontal scroll, the board’s separate device breakpoint, browser-local rail persistence, focus after route navigation or Escape, skip-to-content, character Back navigation, opening Account and notifications, and resizing with More open. Keep a friend view open while a grant is revoked, and switch between two signed-in sessions to confirm that shortcuts and counts reflect current access. Verify public and OBS views alongside the authenticated shell. Touch and installed-app behavior retain their own fixtures. [Navigation catalog](FEATURES.md#shell-roster-and-personalization)
 
+#### Installable dashboard — 2026-12-01
+
+The web manifest opens `/` in standalone mode and supplies 192 and 512 px launcher artwork and a 180 px Safari touch icon. The localized header action accepts browser-provided installation offers in secure top-level pages. iPhone and iPad users can open the Safari Home Screen instructions. The standalone launcher uses Sroster’s ZITADEL sign-in and current access checks. Push enrollment is a device action under Alerts. [Chrome install guide](https://developer.chrome.com/docs/modern-web-guidance/guides/pwa/install-web-app) · [Safari Home Screen guide](https://support.apple.com/en-ie/guide/iphone/iphea86e5236/27/ios/27)
+
+In the final pass, run `npm --prefix frontend run test:install` and verify prompt eligibility, native cancellation and retry, the one-use event fallback and installation from the browser menu. On Android and iOS, verify safe-area placement, launcher icon masking, sign-in through the installed root, navigation from a notification and push state before and after enrollment. Check an unsupported browser, an insecure LAN origin, an iframe, a shared character link and an OBS source for the expected header controls. [Browser fixtures](FEATURES.md#remaining-browser-fixtures)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

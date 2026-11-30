@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { AlertBell } from "./alerts";
+import { InstallApp } from "./app-install";
 import { Button } from "./components/ui/button";
 import { NavigationIcon, type NavigationTone } from "./components/navigation-icon";
 import { DashboardLock } from "./dashboard-lock";
@@ -304,6 +305,7 @@ export function DashboardShell({ children, footer, user, csrf, online, iconStyle
               <span className="dashboard-status-dot" data-online={online || undefined} aria-hidden="true" />
               <span>{status}</span>
             </span>
+            <InstallApp pathname={pathname} />
             <AlertBell csrf={csrf} locked={user.locked} />
             <DashboardLock user={user} csrf={csrf} compact />
             <AccountMenu user={user} desktop={desktop} signOut={signOut} />

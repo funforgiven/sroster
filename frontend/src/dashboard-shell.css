@@ -1,4 +1,6 @@
 .public-header { padding-block-start: env(safe-area-inset-top); }
+.public-header .app-install { margin-inline-start: auto; }
+.app-install:not(:has(button)) { display: contents; }
 
 .dashboard-shell {
   --rail-width: 15rem;

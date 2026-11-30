@@ -9,6 +9,7 @@
     "test:chat": "node --test tests/chat-crypto.test.mts",
     "test:character-navigation": "node --test tests/character-navigation.test.mts tests/overview-layouts.test.mts tests/dashboard-visibility.test.mts",
     "test:dashboard-navigation": "node --test tests/dashboard-navigation.test.mts",
+    "test:install": "node --test tests/app-install.test.mts",
     "test:roster-columns": "node --test tests/roster-column-widths.test.mts",
     "preview": "vite preview"
   },

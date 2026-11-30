@@ -16,6 +16,7 @@ import {
 } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Suspense, useState } from "react";
+import { InstallApp } from "./app-install";
 import { buttonVariants } from "./components/ui/button";
 import { Brand, DashboardShell } from "./dashboard-shell";
 import { post } from "./lib/api";
@@ -120,7 +121,7 @@ function DashboardLayout() {
           {content}
         </DashboardShell>
       ) : <>
-        <header className="public-header"><div className="bar"><Brand /></div></header>
+        <header className="public-header"><div className="bar"><Brand /><InstallApp pathname={pathname} /></div></header>
         <main tabIndex={-1} lang={contentLanguage}>{content}</main>
         {footer}
       </>}
