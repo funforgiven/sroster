@@ -167,3 +167,129 @@
 .schedule-enabled {
   margin: 1rem 0;
 }
+.overlay-columns {
+  display: grid;
+  grid-template-columns: minmax(17rem, 1fr) minmax(17rem, 1.2fr);
+  gap: 1rem;
+}
+.overlay-form fieldset {
+  margin: 0.4rem 0 1.2rem;
+  border: 0;
+  padding: 0;
+}
+.overlay-form legend {
+  font-size: 1.1rem;
+  font-weight: 650;
+  margin-bottom: 0.5rem;
+}
+.overlay-form label {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0.4rem 0;
+}
+.overlay-form small {
+  color: var(--soft);
+}
+.overlay-address {
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0.8rem 0;
+}
+.preview-surface {
+  min-height: 22rem;
+  position: relative;
+  background: repeating-conic-gradient(#20292b 0% 25%, #263033 0% 50%) 50% /
+    20px 20px;
+  border-radius: 0.55rem;
+  overflow: auto;
+  display: grid;
+}
+.preview-surface > p {
+  color: var(--soft);
+  padding: 0.8rem;
+}
+html:has(.stream-page),
+body:has(.stream-page) {
+  background: transparent;
+}
+.stream-page {
+  min-height: 100vh;
+  display: grid;
+}
+.stream-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.7rem;
+  align-items: flex-start;
+  justify-content: flex-start;
+  pointer-events: none;
+}
+.stream-stage.top_right,
+.stream-stage.bottom_right {
+  align-items: flex-end;
+}
+.stream-stage.bottom_left,
+.stream-stage.bottom_right {
+  justify-content: flex-end;
+}
+.stream-card {
+  background: #101b20ee;
+  color: #f2f7f5;
+  width: min(26rem, 100%);
+  border: 1px solid #415458;
+  border-left: 3px solid var(--mint);
+  border-radius: 0.4rem;
+  padding: 0.7rem 0.85rem;
+}
+.stream-title,
+.stream-drop {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  justify-content: space-between;
+}
+.stream-title > span {
+  color: var(--mint);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.stream-meter {
+  display: grid;
+  grid-template-columns: 2rem minmax(1rem, 1fr) max-content;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.76rem;
+  margin-top: 0.35rem;
+  font-variant-numeric: tabular-nums;
+}
+.stream-meter progress {
+  width: 100%;
+  height: 0.42rem;
+  accent-color: var(--mint);
+}
+.stream-meter.hp progress {
+  accent-color: #ee9683;
+}
+.stream-meter.mp progress {
+  accent-color: #85a8df;
+}
+.stream-totals {
+  display: flex;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+  color: #cdd9d8;
+  margin-top: 0.5rem;
+  font-size: 0.8rem;
+}
+.stream-drop.rare {
+  border-left-color: var(--gold);
+}
+@media (max-width: 720px) {
+  .overlay-columns {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,5 +1,6 @@
 import { Notifications, NotificationLink } from "./reminders";
 import { WorldMap } from "./map";
+import { Overlay, StreamSource } from "./overlay";
 import { Schedules } from "./schedules";
 import { History } from "./history";
 import { Notes } from "./notes";
@@ -36,6 +37,12 @@ function useSession() {
   });
 }
 function Layout() {
+  const stream = useRouterState({
+    select: (s) => s.location.pathname.replace(/\/$/, "") === "/stream",
+  });
+  return stream ? <Outlet /> : <DashboardLayout />;
+}
+function DashboardLayout() {
   const session = useSession();
   const user = session.data?.user;
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -73,6 +80,7 @@ function Layout() {
                 <NotificationLink />
                 <Link to="/installations">Installations</Link>
                 <Link to="/sharing">Sharing</Link>
+                <Link to="/overlay">Stream overlay</Link>
               </nav>
               <div className="user">
                 <span className={online ? "online" : "muted"}>
@@ -186,6 +194,16 @@ const items = createRoute({
   path: "/items",
   component: ItemSearch,
 });
+const overlay = createRoute({
+  getParentRoute: () => root,
+  path: "/overlay",
+  component: () => <Overlay csrf={useSession().data?.csrf_token ?? ""} />,
+});
+const stream = createRoute({
+  getParentRoute: () => root,
+  path: "/stream",
+  component: StreamSource,
+});
 const shared = createRoute({
   getParentRoute: () => root,
   path: "/shared",
@@ -203,6 +221,8 @@ const router = createRouter({
     notifications,
     installs,
     friends,
+    overlay,
+    stream,
     shared,
   ]),
 });

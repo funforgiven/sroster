@@ -1,0 +1,386 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "./components/ui/button";
+import { api, post } from "./lib/api";
+import { publicRead, usePublicToken } from "./lib/public";
+
+interface Settings {
+  characters: number[];
+  corner: string;
+  hide_names: boolean;
+  split: boolean;
+  panels: boolean;
+  level_xp: boolean;
+  hp_mp: boolean;
+  drops: boolean;
+  session_totals: boolean;
+}
+interface OverlayState {
+  revision: number;
+  active: boolean;
+  session_at: number | null;
+  settings: Settings;
+  characters: { id: number; name: string; server: string }[];
+}
+interface SourceLinks {
+  panel: string;
+  drops: string | null;
+}
+interface Panel {
+  name: string;
+  level?: number;
+  xp?: number;
+  max_xp?: number;
+  hp?: number;
+  hp_max?: number;
+  mp?: number;
+  mp_max?: number;
+  session?: {
+    deaths: number;
+    drops: number;
+    carried_gold_change: number | null;
+  };
+}
+interface Frame {
+  corner: string;
+  panels: Panel[];
+  drops: { name: string; item: string | null; at: number; rare: boolean }[];
+}
+const corners: Record<string, string> = {
+  top_left: "Top left",
+  top_right: "Top right",
+  bottom_left: "Bottom left",
+  bottom_right: "Bottom right",
+};
+const fields = {
+  hide_names: "Hide character names",
+  panels: "Character panels",
+  level_xp: "Level and EXP",
+  hp_mp: "HP and MP",
+  session_totals: "Session totals",
+  drops: "Drop cards",
+  split: "Separate drop-card source",
+};
+
+function Meter({
+  label,
+  value,
+  max,
+}: {
+  label: string;
+  value?: number;
+  max?: number;
+}) {
+  if (value == null) return null;
+  return (
+    <div className={"stream-meter " + label.toLowerCase()}>
+      <span>{label}</span>
+      {max != null && max > 0 && (
+        <progress aria-label={label} value={value} max={max} />
+      )}
+      <span>
+        {value.toLocaleString()}
+        {max != null && " / " + max.toLocaleString()}
+      </span>
+    </div>
+  );
+}
+function Output({ frame }: { frame: Frame }) {
+  return (
+    <div className={"stream-stage " + frame.corner} aria-label="Stream content">
+      {frame.panels.map((c, i) => (
+        <article className="stream-card" key={i}>
+          <div className="stream-title">
+            <strong>{c.name}</strong>
+            {c.level !== undefined && <span>Lv. {c.level}</span>}
+          </div>
+          <Meter label="HP" value={c.hp} max={c.hp_max} />
+          <Meter label="MP" value={c.mp} max={c.mp_max} />
+          <Meter label="EXP" value={c.xp} max={c.max_xp} />
+          {c.session && (
+            <div className="stream-totals">
+              <span>{c.session.drops} drops</span>
+              <span>{c.session.deaths} deaths</span>
+              {c.session.carried_gold_change !== null && (
+                <span>
+                  Carried gold{" "}
+                  {c.session.carried_gold_change.toLocaleString(undefined, {
+                    signDisplay: "exceptZero",
+                  })}
+                </span>
+              )}
+            </div>
+          )}
+        </article>
+      ))}
+      {frame.drops.map((d, i) => (
+        <article
+          className={"stream-card stream-drop" + (d.rare ? " rare" : "")}
+          key={i}
+        >
+          <strong>{d.item ?? (d.rare ? "Rare drop" : "Item drop")}</strong>
+          <span>{d.name}</span>
+        </article>
+      ))}
+    </div>
+  );
+}
+export function StreamSource() {
+  const token = usePublicToken();
+  const result = useQuery({
+    queryKey: ["public-stream", token],
+    enabled: !!token,
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 3000,
+    refetchIntervalInBackground: true,
+    queryFn: () => publicRead<Frame>("/api/public/stream", token),
+  });
+  return (
+    <div className="stream-page">
+      {!token || result.isError ? (
+        <p className="sr-only" role="status">
+          This overlay is unavailable.
+        </p>
+      ) : result.data ? (
+        <Output frame={result.data} />
+      ) : (
+        <p className="sr-only" role="status">
+          Loading overlay…
+        </p>
+      )}
+    </div>
+  );
+}
+function SettingsForm({
+  state,
+  save,
+  pending,
+}: {
+  state: OverlayState;
+  save: (d: Settings) => void;
+  pending: boolean;
+}) {
+  const [d, set] = useState(state.settings);
+  return (
+    <form
+      className="panel overlay-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save(d);
+      }}
+    >
+      <fieldset>
+        <legend>Characters</legend>
+        {state.characters.length ? (
+          state.characters.map((c) => (
+            <label key={c.id}>
+              <input
+                type="checkbox"
+                checked={d.characters.includes(c.id)}
+                onChange={(e) =>
+                  set({
+                    ...d,
+                    characters: e.target.checked
+                      ? [...d.characters, c.id]
+                      : d.characters.filter((id) => id !== c.id),
+                  })
+                }
+              />
+              {c.name} <small>{c.server}</small>
+            </label>
+          ))
+        ) : (
+          <p>No owned characters yet.</p>
+        )}
+      </fieldset>
+      <fieldset>
+        <legend>Display</legend>
+        {Object.entries(fields).map(([key, label]) => (
+          <label key={key}>
+            <input
+              type="checkbox"
+              checked={d[key as keyof typeof fields]}
+              onChange={(e) => set({ ...d, [key]: e.target.checked })}
+            />
+            {label}
+          </label>
+        ))}
+        <label>
+          Corner{" "}
+          <select
+            value={d.corner}
+            onChange={(e) => set({ ...d, corner: e.target.value })}
+          >
+            {Object.entries(corners).map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </fieldset>
+      <Button type="submit" disabled={pending}>
+        Save overlay
+      </Button>
+    </form>
+  );
+}
+function Address({ name, address }: { name: string; address: string }) {
+  const [copied, setCopied] = useState(false);
+  const [fallback, setFallback] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopied(true);
+    } catch {
+      setFallback(true);
+    }
+  }
+  return (
+    <div className="overlay-address">
+      <a href={address} target="_blank" rel="noreferrer">
+        Open {name.toLowerCase()} source
+      </a>
+      <Button variant="outline" onClick={copy}>
+        Copy {name.toLowerCase()} address
+      </Button>
+      {copied && <span role="status">Copied</span>}
+      {fallback && (
+        <input
+          aria-label={name + " source address"}
+          value={address}
+          readOnly
+          onFocus={(e) => e.currentTarget.select()}
+        />
+      )}
+    </div>
+  );
+}
+export function Overlay({ csrf }: { csrf: string }) {
+  const [links, showLinks] = useState<SourceLinks | null>(null);
+  const [notice, setNotice] = useState("");
+  const client = useQueryClient();
+  const state = useQuery({
+    queryKey: ["overlay"],
+    queryFn: () => api<OverlayState>("/api/overlay"),
+  });
+  const preview = useQuery({
+    queryKey: ["overlay-preview"],
+    queryFn: () => api<Frame>("/api/overlay/preview"),
+    refetchInterval: 5000,
+  });
+  type Change =
+    | { kind: "save"; settings: Settings }
+    | { kind: "links" | "revoke" | "session" };
+  const change = useMutation({
+    mutationFn: async (action: Change) => {
+      const revision = state.data!.revision;
+      if (action.kind === "save") {
+        await api("/api/overlay", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+          body: JSON.stringify({ revision, settings: action.settings }),
+        });
+        if (
+          action.settings.split !== state.data!.settings.split ||
+          !action.settings.characters.length
+        )
+          showLinks(null);
+      } else if (action.kind === "links") {
+        showLinks(
+          await post<SourceLinks>("/api/overlay/links", csrf, { revision }),
+        );
+      } else {
+        await post("/api/overlay/" + action.kind, csrf, { revision });
+        if (action.kind === "revoke") showLinks(null);
+      }
+      return {
+        save: "Overlay saved.",
+        links: "New source addresses issued.",
+        revoke: "Source addresses revoked.",
+        session: "Session counters reset.",
+      }[action.kind];
+    },
+    onSuccess: async (msg) => {
+      setNotice(msg);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["overlay"] }),
+        client.invalidateQueries({ queryKey: ["overlay-preview"] }),
+      ]);
+    },
+    onError: () => client.invalidateQueries({ queryKey: ["overlay"] }),
+  });
+  if (state.isError) return <p role="alert">{state.error.message}</p>;
+  if (!state.data) return <p role="status">Loading overlay settings…</p>;
+  const s = state.data;
+  return (
+    <>
+      <h1>Stream overlay</h1>
+      <div className="overlay-columns">
+        <SettingsForm
+          key={s.revision}
+          state={s}
+          pending={change.isPending}
+          save={(settings) => change.mutate({ kind: "save", settings })}
+        />
+        <section className="panel overlay-preview">
+          <h2>Preview</h2>
+          {preview.isError ? (
+            <p role="alert">{preview.error.message}</p>
+          ) : preview.data ? (
+            <div className="preview-surface">
+              {!preview.data.panels.length && !preview.data.drops.length && (
+                <p>Waiting for selected characters or drops.</p>
+              )}
+              <Output frame={preview.data} />
+            </div>
+          ) : (
+            <p>Loading preview…</p>
+          )}
+        </section>
+      </div>
+      <section className="panel">
+        <h2>OBS sources</h2>
+        <p>
+          Add the address to an OBS Browser Source. Use a width of 460 pixels
+          and a height of 900 pixels, or more for multiple characters.
+        </p>
+        <div className="actions">
+          <Button
+            disabled={!s.settings.characters.length || change.isPending}
+            onClick={() => change.mutate({ kind: "links" })}
+          >
+            {s.active ? "Rotate addresses" : "Issue addresses"}
+          </Button>
+          {s.active && (
+            <Button
+              variant="outline"
+              disabled={change.isPending}
+              onClick={() => change.mutate({ kind: "revoke" })}
+            >
+              Revoke addresses
+            </Button>
+          )}
+          {s.revision > 0 && (
+            <Button
+              variant="outline"
+              disabled={change.isPending}
+              onClick={() => change.mutate({ kind: "session" })}
+            >
+              Reset session totals
+            </Button>
+          )}
+        </div>
+        {s.active && links && (
+          <div key={links.panel}>
+            <Address name="Panel" address={links.panel} />
+            {links.drops && <Address name="Drops" address={links.drops} />}
+          </div>
+        )}
+        {notice && <p role="status">{notice}</p>}
+        {change.error && <p role="alert">{change.error.message}</p>}
+      </section>
+    </>
+  );
+}

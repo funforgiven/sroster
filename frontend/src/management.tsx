@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { publicRead, usePublicToken } from "./lib/public";
+import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post, type Item } from "./lib/api";
@@ -373,23 +374,15 @@ interface PublicProfile {
   };
 }
 export function SharedCharacter() {
-  const [token, setToken] = useState(() => location.hash.slice(1));
-  // React is mounted directly at the sharing URL, including for signed-out visitors.
-  useHashChange(setToken);
-  const valid = /^[A-Za-z0-9_-]{43}$/.test(token);
+  const token = usePublicToken();
+  const valid = !!token;
   const q = useQuery({
     queryKey: ["public-profile", token],
     enabled: valid,
     gcTime: 0,
     retry: false,
     refetchInterval: 10000,
-    queryFn: () =>
-      api<PublicProfile>("/api/public/profile", {
-        credentials: "omit",
-        redirect: "error",
-        referrerPolicy: "no-referrer",
-        headers: { Authorization: "Bearer " + token },
-      }),
+    queryFn: () => publicRead<PublicProfile>("/api/public/profile", token),
   });
   if (!valid || q.isError)
     return <p role="status">This sharing link is unavailable.</p>;
@@ -428,11 +421,4 @@ export function SharedCharacter() {
       {"inventory" in sections && <Inventory items={sections.inventory} />}
     </>
   );
-}
-function useHashChange(set: (value: string) => void) {
-  useEffect(() => {
-    const update = () => set(location.hash.slice(1));
-    window.addEventListener("hashchange", update);
-    return () => window.removeEventListener("hashchange", update);
-  }, [set]);
 }
