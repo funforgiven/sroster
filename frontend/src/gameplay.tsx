@@ -94,20 +94,24 @@ export function Gameplay({
   csrf,
   canWrite,
   character,
+  compact = false,
 }: {
   id: string;
   csrf: string;
   canWrite: boolean;
   character: Character;
+  compact?: boolean;
 }) {
   const queries = useQueryClient();
   const area = trainingArea(character);
   const [confirm, setConfirm] = useState<BotAction | null>(null);
+  const [lastSent, setLastSent] = useState<string | null>(null);
   const path = `/api/characters/${encodeURIComponent(id)}/commands`;
   const key = ["commands", id];
   const history = useQuery({
     meta: { characterAccess: true },
     queryKey: key,
+    enabled: !compact || lastSent !== null,
     queryFn: () => api<{ commands: Command[] }>(path),
     refetchInterval: (query) =>
       query.state.data?.commands.some((c) =>
@@ -126,29 +130,44 @@ export function Gameplay({
       request_id: string;
       parameters?: { expected: NonNullable<typeof area>; radius: number };
     }) => post<{ id: string }>(path, csrf, { action, request_id, parameters }),
-    onSuccess: () => queries.invalidateQueries({ queryKey: key }),
+    onSuccess: (result) => {
+      setLastSent(result.id);
+      return queries.invalidateQueries({ queryKey: key });
+    },
   });
+  const actions = (Object.keys(botActions) as BotAction[]).filter((action) => {
+    if (!available(action, character)) return false;
+    if (!compact || action === "return_to_town") return true;
+    return (
+      (action === "start_bot" && character.botting === false) ||
+      (action === "stop_bot" && character.botting === true)
+    );
+  });
+  const receipts = history.data?.commands.filter(
+    (cmd) => !compact || cmd.id === lastSent,
+  );
   return (
-    <section className="panel">
-      <h2>Bot controls</h2>
+    <section
+      className={compact ? "map-bot-controls" : "panel"}
+      aria-label="Bot controls"
+    >
+      {!compact && <h2>Bot controls</h2>}
       {canWrite && (
         <div className="actions">
-          {(Object.keys(botActions) as BotAction[])
-            .filter((action) => available(action, character))
-            .map((action) => (
-              <Button
-                key={action}
-                variant={action === "start_bot" ? "default" : "outline"}
-                disabled={!character.online || submit.isPending}
-                onClick={() =>
-                  travelDescription(action, 1)
-                    ? setConfirm(action)
-                    : submit.mutate({ action, request_id: crypto.randomUUID() })
-                }
-              >
-                {botActions[action]}
-              </Button>
-            ))}
+          {actions.map((action) => (
+            <Button
+              key={action}
+              variant={action === "start_bot" ? "default" : "outline"}
+              disabled={!character.online || submit.isPending}
+              onClick={() =>
+                travelDescription(action, 1)
+                  ? setConfirm(action)
+                  : submit.mutate({ action, request_id: crypto.randomUUID() })
+              }
+            >
+              {botActions[action]}
+            </Button>
+          ))}
         </div>
       )}
       {canWrite && confirm && available(confirm, character) && (
@@ -171,7 +190,7 @@ export function Gameplay({
           </Button>
         </div>
       )}
-      {canWrite && character.radius_controls === true && area && (
+      {!compact && canWrite && character.radius_controls === true && area && (
         <RadiusEditor
           key={JSON.stringify(area)}
           area={area}
@@ -187,9 +206,9 @@ export function Gameplay({
       )}
       {submit.error && <p role="alert">{submit.error.message}</p>}
       {history.error && <p role="alert">{history.error.message}</p>}
-      {history.data?.commands.length ? (
+      {receipts?.length ? (
         <ul aria-label="Recent commands">
-          {history.data.commands.map((cmd) => (
+          {receipts.map((cmd) => (
             <li key={cmd.id}>
               {cmd.action === "set_training_radius"
                 ? `Set training radius to ${cmd.parameters?.radius ?? "—"}`
@@ -200,7 +219,7 @@ export function Gameplay({
           ))}
         </ul>
       ) : (
-        history.isSuccess && <p>No recent commands.</p>
+        !compact && history.isSuccess && <p>No recent commands.</p>
       )}
     </section>
   );

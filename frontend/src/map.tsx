@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { api, type Character, type Party } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { RouteScript, type RoutePreview } from "./route-preview";
+import { Gameplay } from "./gameplay";
 
 type Point = { x: number; y: number };
 type Marker = Point & { name: string; region: number };
@@ -474,6 +475,7 @@ export function WorldMap({
   character?: number;
   embedded?: boolean;
 }) {
+  const session = useSession();
   const [selected, setSelected] = useState(character);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const roster = useQuery({
@@ -504,6 +506,26 @@ export function WorldMap({
             ))}
           </select>
         </label>
+        {embedded && focus && (
+          <>
+            <Link to="/characters/$id" params={{ id: String(focus.id) }}>
+              Open {focus.name}
+            </Link>
+            {(focus.access === "owner" || focus.access === "play") &&
+              focus.bot_controls === true &&
+              session.data?.csrf_token &&
+              !session.data.user?.locked && (
+                <Gameplay
+                  key={focus.id}
+                  id={String(focus.id)}
+                  character={focus}
+                  csrf={session.data.csrf_token}
+                  canWrite
+                  compact
+                />
+              )}
+          </>
+        )}
         {focus ? (
           <Scene
             key={`${focus.id}/${focus.server}/${focus.region}`}
