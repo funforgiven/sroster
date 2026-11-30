@@ -404,6 +404,7 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
     let keys = ["party.accept_mode","party.leave_mode","party.Accept Delay","party.AutoAcceptParty",
         "party.InviteList","party.Party Leader Names","party.Matching Player Name","party.MatchingTitle",
         "party.Matching Join Title","party.matchingStartLvl","party.matchingEndLvl","party.DoNotRemoveMatching",
+        "party.PartySelectOnSpawn","party.Block Players","party.Accept FGW","party.Require Password","party.password_status",
         "taxi.Cost","taxi.Kick","taxi.Auto Add","taxi.Auto Blacklist","taxi.Blacklist After","taxi.Blacklist",
         "party.Taxi Exchange Message","party.Taxi Kick Message","party.Taxi Kick Delay",
         "union.AcceptUnionPartyInvites","union.AutoUnionPartyInvite",
@@ -416,12 +417,14 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
     });
     let revision = "a".repeat(64);
     let newer = "b".repeat(64);
-    let values = json!({
+    let mut values = json!({
         "party.accept_mode":"conflict","party.leave_mode":"unlisted_leader","party.Accept Delay":0,
         "party.AutoAcceptParty":false,
         "party.InviteList":["^(Cleric|Bard)$","^Leader$"],"party.Party Leader Names":["Leader"],
         "party.Matching Player Name":"","party.MatchingTitle":"Listing","party.Matching Join Title":"Other group",
         "party.matchingStartLvl":1,"party.matchingEndLvl":140,"party.DoNotRemoveMatching":false,
+        "party.PartySelectOnSpawn":false,"party.Block Players":false,"party.Accept FGW":false,
+        "party.Require Password":false,"party.password_status":"missing",
         "taxi.Cost":1_000_000,"taxi.Kick":false,"taxi.Auto Add":false,"taxi.Auto Blacklist":false,
         "taxi.Blacklist After":1,"taxi.Blacklist":["Passenger"],"party.Taxi Exchange Message":"Pay %0 gold",
         "party.Taxi Kick Message":"%0 minutes left","party.Taxi Kick Delay":5,
@@ -447,11 +450,12 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         .find(|field| field["key"] == "party.Taxi Exchange Message").unwrap();
     assert_eq!(exchange["section"], "Taxi Options");
     assert_eq!(exchange["group"], "Messages");
-    let changes = json!({"party.accept_mode":"listed","party.InviteList":["^Bard$","^(Cleric|Bard)$"],
+    let mut changes = json!({"party.accept_mode":"listed","party.InviteList":["^Bard$","^(Cleric|Bard)$"],
         "party.Party Leader Names":["Bard"],"party.Matching Player Name":"Bard",
         "party.leave_mode":"training_area","party.Accept Delay":3600,"party.MatchingTitle":"⚔ Night party",
         "party.Matching Join Title":"","party.matchingStartLvl":255,"party.matchingEndLvl":255,
         "party.DoNotRemoveMatching":true,
+        "party.PartySelectOnSpawn":true,"party.Block Players":true,"party.Accept FGW":true,
         "taxi.Cost":100_000_000_000_u64,"taxi.Kick":true,"taxi.Auto Add":true,"taxi.Auto Blacklist":true,
         "taxi.Blacklist After":1000,"taxi.Blacklist":["AnotherPassenger"],
         "party.Taxi Exchange Message":"Exchange %0", "party.Taxi Kick Message":"Time remaining: %0 minutes",
@@ -469,6 +473,7 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         json!({"party.MatchingTitle":"A\nB"}), json!({"party.Matching Join Title":"🚀".repeat(33)}),
         json!({"taxi.Cost":100_000_000_001_u64}), json!({"taxi.Blacklist After":1001}),
         json!({"party.Taxi Kick Delay":1441}), json!({"party.Taxi Kick Message":"🚀".repeat(101)}),
+        json!({"party.Password":"fixture"}), json!({"party.password_status":"configured"}),
         json!({"party.leave_mode":"conflict"})] {
         assert_eq!(queue(&revision, change).await, 400);
     }
@@ -480,6 +485,7 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         json!({"party.AutoAcceptParty":false}),
         json!({"party.matchingStartLvl":141}),
         json!({"party.matchingStartLvl":100,"party.matchingEndLvl":99}),
+        json!({"party.Require Password":true}),
         json!({"taxi.Blacklist":["^Passenger$"]}),
         json!({"taxi.Blacklist":["Passenger","Passenger"]}),
         json!({"union.UnionPartyInvite":["^(Cleric|Bard)$"]}),
@@ -493,6 +499,8 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
     let claim = send("/v1/commands/next", target.clone()).await;
     let receipt: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
     assert!(receipt["command"].is_null());
+    values["party.password_status"] = json!("configured");
+    changes["party.Require Password"] = json!(true);
     assert_eq!(send("/v1/party", frame(at + 1, &newer, values)).await.status(), 204);
     assert_eq!(queue(&newer, changes.clone()).await, 202);
     let claim = send("/v1/commands/next", target).await;

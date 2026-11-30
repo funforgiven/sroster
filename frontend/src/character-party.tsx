@@ -6,14 +6,14 @@ import { SavedProfileSettings } from "./profile-settings";
 import { PartyRosterLists } from "./party-member-lists";
 import { TaxiRoster } from "./social";
 
-const views = ["Party", "Options", "Matching", "Taxi", "Taxi Options"] as const;
+const views = ["Party", "Options", "Matching", "Taxi", "Taxi Options", "Forgotten World"] as const;
 
 export default function CharacterParty({ reportedCount, ...gameplay }: {
   id: string; character: Character; csrf: string; canWrite: boolean; reportedCount?: number;
 }) {
   const [view, setView] = useState<(typeof views)[number]>("Party");
   const roster = view === "Party";
-  const settings = view === "Options" || view === "Matching" || view === "Taxi Options";
+  const settings = view !== "Party" && view !== "Taxi";
   return <>
     <div className="actions" role="group" aria-label="Party views">
       {views.map((name) => (

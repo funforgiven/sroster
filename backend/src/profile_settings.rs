@@ -338,6 +338,12 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
     let settings: Map<String, Value> = serde_json::from_str(&settings).map_err(|_| {
         ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved profile settings unavailable.")
     })?;
+    if matches!(panel, Panel::Party)
+        && changes.get("party.Require Password").and_then(Value::as_bool) == Some(true)
+        && settings.get("party.password_status").and_then(Value::as_str) != Some("configured")
+    {
+        return Ok(false);
+    }
     let matching_levels = ["party.matchingStartLvl", "party.matchingEndLvl"];
     if matches!(panel, Panel::Party) && matching_levels.iter().any(|key| changes.contains_key(*key)) {
         let [lower, upper] = matching_levels.map(|key| {

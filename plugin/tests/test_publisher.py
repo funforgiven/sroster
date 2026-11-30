@@ -1960,6 +1960,32 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(fields, {"party.Taxi Kick Delay": 0})
         self.assertIsNone(self.plugin.edit_party(legacy, fields, {"taxi.Kick": True}))
 
+    def test_party_summon_and_matching_switches_preserve_local_password(self):
+        native = {"Party": {"PartySelectOnSpawn": False, "Block Players": False, "Accept FGW": False,
+                            "Require Password": False, "Password": "native-only-fixture"},
+                  "Union Party": {"AutoUnionPartyInvite": True}}
+        fields = self.plugin.party_fields(native)
+        self.assertEqual(fields["party.password_status"], "configured")
+        self.assertNotIn("native-only-fixture", json.dumps(fields))
+        changes = {"party.PartySelectOnSpawn": True, "party.Block Players": True,
+                   "party.Accept FGW": True, "party.Require Password": True}
+        desired, updated = self.plugin.edit_party(native, fields, changes)
+        self.assertEqual(desired, {**fields, **changes})
+        self.assertEqual(updated, {**native, "Party": {**native["Party"], "PartySelectOnSpawn": True,
+                         "Block Players": True, "Accept FGW": True, "Require Password": True}})
+        self.assertIsNone(self.plugin.edit_party(native, fields, {"party.Password": "replacement"}))
+        self.assertIsNone(self.plugin.edit_party(native, fields, {"party.password_status": "missing"}))
+
+        empty = {"Party": {"Require Password": False, "Password": ""}}
+        empty_fields = self.plugin.party_fields(empty)
+        self.assertEqual(empty_fields["party.password_status"], "missing")
+        self.assertIsNone(self.plugin.edit_party(empty, empty_fields, {"party.Require Password": True}))
+        legacy = {"Party": {"Require Password": True}}
+        legacy_fields = self.plugin.party_fields(legacy)
+        self.assertEqual(legacy_fields, {"party.Require Password": True})
+        self.assertEqual(self.plugin.edit_party(legacy, legacy_fields, {"party.Require Password": False}),
+                         ({"party.Require Password": False}, {"Party": {"Require Password": False}}))
+
     def test_trace_settings_keep_target_local_and_preserve_legacy_distances(self):
         fields_file = Path(__file__).resolve().parents[2] / "backend" / "src" / "trace-fields.json"
         catalog = json.loads(fields_file.read_text())

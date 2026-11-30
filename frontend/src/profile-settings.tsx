@@ -239,13 +239,15 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
       const raw = draft[field.key];
       const unit = unitLabel[field.unit];
       const readOnly = field.unit === "choice" && !field.choices?.some((choice) => !choice.read_only);
+      const needsPassword = field.key === "party.Require Password" && previous === false
+        && data.values?.["party.password_status"] !== "configured";
       return previous === undefined || readOnly ? displayValue(field, previous) : Array.isArray(previous) ? (
         <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending}
           onChange={(names) => change(field.key, names)} />
       ) : typeof previous === "boolean" ? (
         <label className="protection-value">
           <input type="checkbox" aria-label={field.label} checked={(raw ?? previous) === true}
-            disabled={pending} onChange={(event) => change(field.key, event.target.checked)} />
+            disabled={pending || needsPassword} onChange={(event) => change(field.key, event.target.checked)} />
           {(raw ?? previous) === true ? "On" : "Off"}
         </label>
       ) : field.unit === "choice" ? (

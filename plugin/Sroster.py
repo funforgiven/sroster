@@ -577,6 +577,7 @@ PARTY_FIELDS = {
         "AutoInviteParty": ("toggle", None),
         "Accept Delay": ("seconds", 3600),
         "PartyAcceptNearTrainingArea": ("toggle", None),
+        "PartySelectOnSpawn": ("toggle", None),
         "PartyAllowInvite": ("toggle", None),
         "PartyRefuseInvites": ("toggle", None),
         "InviteList": ("invite_rules", None),
@@ -590,6 +591,9 @@ PARTY_FIELDS = {
         "Join By Title": ("toggle", None),
         "Matching Player Name": ("player_name", None),
         "Matching Join Title": ("text", 64),
+        "Block Players": ("toggle", None),
+        "Require Password": ("toggle", None),
+        "Accept FGW": ("toggle", None),
         "Taxi Exchange Message": ("text", 200),
         "Taxi Kick Message": ("text", 200),
         "Taxi Kick Delay": ("minutes", 1440),
@@ -705,6 +709,9 @@ def party_fields(profile):
                     (True, False): first_value, (False, True): second_value,
                     (False, False): "unset", (True, True): "conflict",
                 }[flags]
+        password = native.get("Password")
+        if "party.Require Password" in values and isinstance(password, str):
+            values["party.password_status"] = "configured" if password else "missing"
     union = profile_section(profile, PARTY_SECTIONS["union"])
     if isinstance(union, dict):
         distribution = union.get("UnionPartyType")
@@ -818,7 +825,9 @@ def edit_bot_notifications(saved, current, changes):
 
 def edit_party(saved, current, changes):
     if (not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys()
-            or "union.distribution" in changes):
+            or {"union.distribution", "party.password_status"}.intersection(changes)):
+        return None
+    if changes.get("party.Require Password") is True and current.get("party.password_status") != "configured":
         return None
     if any(key in changes for key in PARTY_MATCHING_LEVELS):
         lower, upper = (changes.get(key, current.get(key)) for key in PARTY_MATCHING_LEVELS)
