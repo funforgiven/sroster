@@ -9,6 +9,8 @@ const ConsoleChat = lazy(() => import("./console-chat"));
 
 type Entry =
   | (HistoryEvent & { source: "event" })
+  | { id: number; at: number; character: string; source: "log"; kind: string;
+      category: string; amount: number | null; x: number | null; y: number | null }
   | {
       id: number;
       at: number;
@@ -17,6 +19,14 @@ type Entry =
       kind: string;
       status: string;
     };
+
+const logCategories = {
+  experience: "Experience", gold: "Gold", walking: "Walking", skills: "Skill and mastery level ups",
+  town: "Return to town", notifications: "Notifications", plugins: "Plugins", other: "Everything else",
+};
+type LogCategory = keyof typeof logCategories;
+const sources = { events: "Sroster events", commands: "Commands", log: "phBot log" };
+
 const actionNames: Record<string, string> = {
   ...botActions,
   ...tradeActions,
@@ -39,6 +49,12 @@ const actionNames: Record<string, string> = {
   assign_training_script: "Assign training script",
 };
 function message(e: Entry) {
+  if (e.source === "log") {
+    if (e.kind === "walk") return `Walking to ${e.x}, ${e.y}`;
+    if (e.kind === "gold_pickup") return `Picked up ${e.amount?.toLocaleString()} gold`;
+    if (e.kind === "gold_deposit") return `Stored ${e.amount?.toLocaleString()} gold`;
+    return logCategories[e.category as LogCategory] ?? "phBot log";
+  }
   if (e.source === "command")
     return (actionNames[e.kind] ?? e.kind) + " · " +
       (e.kind === "reverse_return" && e.status === "done" ? "Requested in phBot" : e.status);
@@ -54,7 +70,8 @@ export default function DashboardConsole({
   character?: number;
 }) {
   const [selected, setSelected] = useState("");
-  const [kind, setKind] = useState("all");
+  const [shown, setShown] = useState({ events: true, commands: true, log: false });
+  const [categories, setCategories] = useState(() => new Set(Object.keys(logCategories) as LogCategory[]));
   const [after, setAfter] = useState("");
   const [open, setOpen] = useState(true);
   const [tab, setTab] = useState<"log" | "chat">("log");
@@ -62,11 +79,13 @@ export default function DashboardConsole({
   const target = character == null
     ? (members.some((c) => String(c.id) === selected) ? selected : "")
     : String(character);
-  const params = new URLSearchParams({ source: kind });
+  const source = shown.events ? (shown.commands ? "all" : "events") : shown.commands ? "commands" : "log";
+  const params = new URLSearchParams({ source });
+  if (shown.log || source === "log") params.set("log_categories", shown.log ? [...categories].sort().join(",") : "");
   if (target) params.set("character", target);
   if (after) params.set("after", after);
   const events = useQuery({
-    queryKey: ["dashboard-console", target, kind, after],
+    queryKey: ["dashboard-console", params.toString()],
     meta: { characterAccess: true },
     queryFn: () => api<{ events: Entry[] }>("/api/console?" + params),
     enabled: open && tab === "log",
@@ -114,14 +133,33 @@ export default function DashboardConsole({
                 ))}
               </select>
             </label>}
-            <label>
-              Show{" "}
-              <select value={kind} onChange={(e) => setKind(e.target.value)}>
-                <option value="all">Events and command activity</option>
-                <option value="events">Game events</option>
-                <option value="commands">Command activity</option>
-              </select>
-            </label>
+            <details className="console-filter">
+              <summary>Show</summary>
+              <fieldset>
+                <legend>Console sources</legend>
+                {(Object.keys(sources) as (keyof typeof sources)[]).map((key) => <label key={key}>
+                  <input type="checkbox" checked={shown[key]}
+                    onChange={(event) => { const checked = event.target.checked; setShown((state) => ({ ...state, [key]: checked })); }} />
+                  {sources[key]}
+                </label>)}
+              </fieldset>
+              <fieldset disabled={!shown.log}>
+                <legend>phBot log lines</legend>
+                {(Object.keys(logCategories) as LogCategory[]).map((key) => <label key={key}>
+                  <input type="checkbox" checked={categories.has(key)} onChange={(event) => {
+                    const checked = event.target.checked;
+                    setCategories((previous) => {
+                      const next = new Set(previous);
+                      if (checked) next.add(key);
+                      else next.delete(key);
+                      return next;
+                    });
+                  }} />
+                  {logCategories[key]}
+                </label>)}
+              </fieldset>
+              {shown.log && <p className="muted">Opted-in publishers report Gold and Walking lines.</p>}
+            </details>
             <Button
               variant="outline"
               disabled={!rows.length}
@@ -143,9 +181,10 @@ export default function DashboardConsole({
             <ol className="console-entries" aria-label="Recent activity">
               {rows.map((e) => (
                 <li key={e.id}>
-                  <time dateTime={new Date(e.at * 1000).toISOString()}>
+                  <time dateTime={new Date(e.at * 1000).toISOString()} title={e.source === "log" ? "Observed by the publisher" : undefined}>
                     {new Date(e.at * 1000).toLocaleTimeString()}
                   </time>
+                  {e.source === "log" && <span className="muted">phBot log</span>}
                   <strong>{e.character}</strong> <span>{message(e)}</span>
                 </li>
               ))}

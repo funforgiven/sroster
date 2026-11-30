@@ -1416,6 +1416,8 @@ def post(config, data, route="report", expected_credential=None):
             body = payload_bytes({**data, "activity": {**activity, "quests": None}})
         if len(body) > 65536:
             body = payload_bytes({key: value for key, value in data.items() if key != "activity"})
+    if route == "report" and len(body) > 65536 and "native_log" in data:
+        body = payload_bytes({key: value for key, value in data.items() if key not in ("activity", "native_log")})
     req = request.Request(endpoint, body,
         headers={"Content-Type":"application/json", "Authorization":"Bearer " + token}, method="POST")
     with client.open(req, timeout=3 if route == "social" else 8) as response:
@@ -2041,11 +2043,14 @@ def publish_events(config, report=None, target=None):
 
 
 class GoldLog:
-    """Read bounded amounts from complete new lines in the character's bot log."""
+    """Tail the active character's log for typed gold evidence and optional Console entries."""
     timestamp = rb"\[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] "
     deposit = re.compile(timestamp + rb"Storage: Storing \[([1-9]\d{0,15})\] gold")
     pickup = re.compile(timestamp + rb"Picked ([1-9]\d{0,15}) gold")
+    walk = re.compile(timestamp + rb"Script: Walking to (-?\d{1,7}), (-?\d{1,7})")
     limit = 128 * 1024
+    max_console_batch = 64
+    max_console_amount = (1 << 53) - 1
 
     def __init__(self):
         self.source = None
@@ -2053,14 +2058,17 @@ class GoldLog:
         self.marker = b""
         self.skip_fragment = False
         self.at = 0
+        self.console = False
 
     def checkpoint(self, stream, offset):
         stream.seek(max(0, offset - 64))
         return hashlib.sha256(stream.read(min(64, offset))).digest()
 
-    def read(self, directory, scope, epoch, report):
+    def read(self, directory, scope, epoch, report, console=False):
         server, name = report["server"], report["name"]
         at = report["at"]
+        capture = console and self.console
+        self.console = console
         if not directory or any(not isinstance(s, str) or not s or len(s) > 120 or
                                 not s.isprintable() or any(c in '<>:"/\\|?*' for c in s) for s in (server, name)):
             self.source = None
@@ -2102,20 +2110,35 @@ class GoldLog:
                     self.skip_fragment = False
                 deposit = 0
                 pickup = 0
+                entries = deque(maxlen=self.max_console_batch) if capture else None
                 for line in lines:
                     line = line.rstrip(b"\r")
                     match = self.deposit.fullmatch(line)
                     if match:
-                        deposit += int(match.group(1))
+                        amount = int(match.group(1))
+                        deposit += amount
+                        if entries is not None and amount <= self.max_console_amount:
+                            entries.append({"kind": "gold_deposit", "amount": amount})
                         continue
                     match = self.pickup.fullmatch(line)
                     if match:
-                        pickup += int(match.group(1))
+                        amount = int(match.group(1))
+                        pickup += amount
+                        if entries is not None and amount <= self.max_console_amount:
+                            entries.append({"kind": "gold_pickup", "amount": amount})
+                    elif entries is not None:
+                        match = self.walk.fullmatch(line)
+                        if match:
+                            x, y = map(int, match.groups())
+                            if abs(x) <= 1_000_000 and abs(y) <= 1_000_000:
+                                entries.append({"kind": "walk", "x": x, "y": y})
                 result = {}
                 if 0 < deposit <= 10**16:
                     result["storage_deposit"] = {"from_at": previous_at, "amount": deposit}
                 if 0 < pickup <= 10**16:
                     result["gold_pickup"] = {"from_at": previous_at, "amount": pickup}
+                if entries:
+                    result["native_log"] = list(entries)
                 return result or None
         except (OSError, ValueError, TypeError, RuntimeError):
             self.source = None
@@ -2134,7 +2157,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         outcome = type(exc).__name__
         return
     if log_source is not None:
-        evidence = gold_log.read(log_source[0], scope, log_source[1], data)
+        console_log = matches(config.get("native_log_characters"), data)
+        evidence = gold_log.read(log_source[0], scope, log_source[1], data, console=console_log)
         if evidence is not None:
             data.update(evidence)
     training_read = training is not None and protection is not None

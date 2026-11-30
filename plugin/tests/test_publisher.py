@@ -513,6 +513,50 @@ class PublisherTests(unittest.TestCase):
             worker.return_value.start.assert_called_once()
             self.assertIsNone(self.plugin.gold_log.source)
 
+    def test_console_log_capture_only_sends_typed_new_lines_after_opt_in(self):
+        logs = self.root / "Log"
+        logs.mkdir()
+        path = logs / "Legion_Blade_Log.txt"
+        path.write_bytes(b"")
+        reader = self.plugin.GoldLog()
+
+        def read(at, enabled):
+            report = {"at": at, "server": "Legion", "name": "Blade"}
+            return reader.read(str(logs), "fixture", 1, report, console=enabled)
+
+        def append(data):
+            with path.open("ab") as stream:
+                stream.write(data)
+
+        with patch.object(self.plugin, "CONFIG", self.root / "Config" / "Sroster.json"):
+            self.assertIsNone(read(100, False))
+            append(b"[09:25:07] Picked 125 gold\n[09:25:08] Script: Walking to -123, 45\n")
+            self.assertEqual(read(120, True), {"gold_pickup": {"from_at": 100, "amount": 125}})
+            append(b"[09:25:09] Chat: synthetic private message\n"
+                   b"[09:25:10] Script: Walking to -123, 45 (extra text)\n"
+                   b"[09:25:11] Script: Walking to -1000001, 45\n"
+                   b"[09:25:12] Storage: Storing [25] gold\r\n"
+                   b"[09:25:13] Picked 50 gold\n"
+                   b"[09:25:14] Script: Walking to -123, 45\r\n"
+                   b"[09:25:15] Script: Walking to -")
+            self.assertEqual(read(140, True), {
+                "gold_pickup": {"from_at": 120, "amount": 50},
+                "storage_deposit": {"from_at": 120, "amount": 25},
+                "native_log": [
+                    {"kind": "gold_deposit", "amount": 25},
+                    {"kind": "gold_pickup", "amount": 50},
+                    {"kind": "walk", "x": -123, "y": 45},
+                ],
+            })
+            append(b"2, 8\n")
+            self.assertEqual(read(160, True), {"native_log": [{"kind": "walk", "x": -2, "y": 8}]})
+            append(b"".join(b"[09:25:17] Script: Walking to 1, %d\n" % y for y in range(70)))
+            batch = read(180, True)["native_log"]
+            self.assertEqual(len(batch), 64)
+            self.assertEqual((batch[0]["y"], batch[-1]["y"]), (6, 69))
+            append(b"[09:25:18] Script: Walking to 11, 12\n")
+            self.assertIsNone(read(200, False))
+
     def test_saved_profile_exports_only_cataloged_gameplay_scalars_from_the_active_file(self):
         fields = json.loads((Path(__file__).resolve().parents[2]/"backend/src/protection-fields.json").read_text())
         existing = {key for names in self.plugin.PROTECTION_FIELDS.values() for key in names}

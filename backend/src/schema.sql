@@ -213,6 +213,22 @@ CREATE TABLE IF NOT EXISTS map_event_positions (
 );
 CREATE INDEX IF NOT EXISTS map_event_positions_by_region ON map_event_positions(region,event);
 
+CREATE TABLE IF NOT EXISTS native_console_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    owner INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    category TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    amount INTEGER,
+    x INTEGER,
+    y INTEGER
+);
+CREATE INDEX IF NOT EXISTS console_log_by_character ON native_console_log(character, id DESC);
+CREATE INDEX IF NOT EXISTS console_log_by_time ON native_console_log(at);
+
 CREATE TABLE IF NOT EXISTS chat_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,

@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 43;
+const SCHEMA_VERSION: i64 = 44;
 
 #[derive(Clone)]
 pub struct App {
@@ -194,6 +194,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_43_adds_an_empty_console_log_and_preserves_chat_preferences() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE native_console_log;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO chat_preferences(player,revision,categories) VALUES(1,2,'[\"guild\"]');
+            PRAGMA user_version=43;").unwrap();
+        initialize(&mut db).unwrap();
+        let selected: (i64, String) = db.query_row(
+            "SELECT revision,categories FROM chat_preferences WHERE player=1", [],
+            |row| Ok((row.get(0)?,row.get(1)?)),
+        ).unwrap();
+        assert_eq!(selected, (2, "[\"guild\"]".into()));
+        assert!(!db.prepare("SELECT 1 FROM native_console_log").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_41_leaves_existing_game_events_in_their_original_visibility_scope() {

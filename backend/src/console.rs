@@ -14,11 +14,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+pub(crate) mod native_log;
+
 #[derive(Deserialize)]
 pub struct Filter {
     source: Option<String>,
     character: Option<i64>,
     after: Option<String>,
+    log_categories: Option<String>,
 }
 
 fn invalid() -> ApiError {
@@ -93,11 +96,12 @@ pub async fn list(
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     let source = filter.source.as_deref().unwrap_or("all");
-    if !matches!(source, "all" | "events" | "commands") {
+    if !matches!(source, "all" | "events" | "commands" | "log") {
         return Err(invalid());
     }
-    let events = source != "commands";
-    let commands = source != "events";
+    let events = matches!(source, "all" | "events");
+    let commands = matches!(source, "all" | "commands");
+    let log_categories = native_log::category_filter(filter.log_categories.as_deref(), source == "log")?;
     let (at, sequence) = match filter.after {
         Some(cursor) => {
             let (at, sequence) = cursor.split_once('.').ok_or_else(invalid)?;
@@ -108,31 +112,47 @@ pub async fn list(
         }
         None => (0, 0),
     };
+    // Keep existing event and command cursor IDs. Native log IDs occupy the negative range.
     let sql=format!("WITH visible AS (
-        SELECT c.id,c.name,c.server,c.account_id,c.owner_id=?1 AS owned FROM sroster_character c
+        SELECT c.id,c.name,c.server,c.account_id,c.installation_id,c.owner_id,c.owner_id=?1 AS owned FROM sroster_character c
         WHERE {VISIBLE} AND (?2 IS NULL OR c.id=?2)
     ), activity AS (
-        SELECT e.id*2 AS sequence,e.at,c.id,c.name,c.server,'event' AS source,e.kind,e.label,e.amount,e.previous,NULL AS status,t.elapsed
+        SELECT e.id*2 AS sequence,e.at,c.id,c.name,c.server,'event' AS source,e.kind,e.label,e.amount,e.previous,NULL AS status,t.elapsed,
+               NULL AS category,NULL AS x,NULL AS y
         FROM visible c JOIN character_events e ON e.character=c.id
         LEFT JOIN character_level_times t ON t.event=e.id
         WHERE ?3 AND (c.owned OR e.account IS c.account_id) AND e.at>=unixepoch()-86400
           AND e.private_owner IS NULL AND e.kind NOT IN ('bot_start','bot_stop','no_progress')
         UNION ALL
         SELECT g.rowid*2+1,coalesce(g.completed,g.created),c.id,c.name,c.server,'command',g.action,NULL,NULL,NULL,
-        {RECEIPT_STATUS},NULL
+        {RECEIPT_STATUS},NULL,NULL,NULL,NULL
         FROM visible c JOIN gameplay_commands g ON g.target=c.id LEFT JOIN command_accounts a ON a.command=g.id
         WHERE ?4 AND (c.owned OR (a.command IS NOT NULL AND a.account IS c.account_id))
           AND coalesce(g.completed,g.created)>=unixepoch()-86400
+        UNION ALL
+        SELECT n.id-4503599627370496,n.at,c.id,c.name,c.server,'log',n.kind,NULL,n.amount,NULL,NULL,NULL,n.category,n.x,n.y
+        FROM visible c JOIN native_console_log n ON n.character=c.id AND n.owner=c.owner_id
+            AND n.installation=c.installation_id AND n.account IS c.account_id
+        JOIN sroster_installation i ON i.id=n.installation AND i.revoked_at IS NULL
+        WHERE n.at>=unixepoch()-86400 AND n.category IN (SELECT value FROM json_each(?7))
     )
     SELECT * FROM activity WHERE (at,sequence)>(?5,?6) ORDER BY at DESC,sequence DESC LIMIT 50");
     let rows=app.db(move|db|{
         let mut statement=db.prepare(&sql)?;
-        let rows=statement.query_map(params![viewer,filter.character,events,commands,at,sequence], |r|Ok(json!({
-            "id":r.get::<_,i64>(0)?,"at":r.get::<_,i64>(1)?,"character_id":r.get::<_,i64>(2)?,
-            "character":r.get::<_,String>(3)?,"server":r.get::<_,String>(4)?,"source":r.get::<_,String>(5)?,
-            "kind":r.get::<_,String>(6)?,"label":r.get::<_,Option<String>>(7)?,"amount":r.get::<_,Option<i64>>(8)?,
-            "previous":r.get::<_,Option<i64>>(9)?,"status":r.get::<_,Option<String>>(10)?,"elapsed_seconds":r.get::<_,Option<i64>>(11)?
-        })))?;
+        let rows=statement.query_map(params![viewer,filter.character,events,commands,at,sequence,log_categories], |r| {
+            let mut row = json!({
+                "id":r.get::<_,i64>(0)?,"at":r.get::<_,i64>(1)?,"character_id":r.get::<_,i64>(2)?,
+                "character":r.get::<_,String>(3)?,"server":r.get::<_,String>(4)?,"source":r.get::<_,String>(5)?,
+                "kind":r.get::<_,String>(6)?,"label":r.get::<_,Option<String>>(7)?,"amount":r.get::<_,Option<i64>>(8)?,
+                "previous":r.get::<_,Option<i64>>(9)?,"status":r.get::<_,Option<String>>(10)?,"elapsed_seconds":r.get::<_,Option<i64>>(11)?
+            });
+            if let Some(category) = r.get::<_,Option<String>>(12)? {
+                row["category"] = json!(category);
+                row["x"] = json!(r.get::<_,Option<i64>>(13)?);
+                row["y"] = json!(r.get::<_,Option<i64>>(14)?);
+            }
+            Ok(row)
+        })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }).await?;
     Ok(Json(json!({"events":rows})))
@@ -147,6 +167,77 @@ mod tests {
         http::Request,
     };
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn native_logs_follow_report_scope_source_categories_and_clear_cursor() {
+        let (_tmp, app, friend) = fixture().await;
+        let owner = auth::random();
+        let owner_hash = auth::digest(&owner);
+        let credential = format!("sroster_{}", auth::random());
+        let hash = auth::digest(&credential);
+        let at = chrono::Utc::now().timestamp() - 10;
+        app.db(move |db| {
+            db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_hash])?;
+            db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+            db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 20])?;
+            Ok(())
+        }).await.unwrap();
+        let server = router(app.clone());
+        let publish = async |at, native_log: Value| {
+            let body = json!({"version":1,"server":"Legion","name":"Blade","level":114,"at":at,"native_log":native_log});
+            server.clone().oneshot(Request::post("/v1/report")
+                .header("authorization", format!("Bearer {credential}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+        };
+        let read = async |session: &str, path: &str| {
+            let response = server.clone().oneshot(Request::get(path)
+                .header("cookie", format!("sroster_session={session}"))
+                .body(Body::empty()).unwrap()).await.unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+        };
+        let valid = json!([
+            {"kind":"gold_pickup","amount":125},
+            {"kind":"walk","x":-232,"y":107},
+            {"kind":"gold_deposit","amount":240}
+        ]);
+        assert_eq!(publish(at, valid.clone()).await, 204);
+        assert_eq!(publish(at, valid).await, 204);
+        assert_eq!(publish(at + 1, json!([
+            {"kind":"gold_pickup","amount":100},
+            {"kind":"walk","x":-232,"y":107,"text":"synthetic credential"}
+        ])).await, 204);
+        let route = "/api/console?source=log";
+        assert_eq!(read("", route).await.0, 401);
+        assert_eq!(read(&friend, "/api/console?log_categories=gold,gold").await.0, 400);
+        assert!(read(&owner, "/api/console").await.1["events"].as_array().unwrap().iter()
+            .all(|row| row["source"] != "log"));
+        let all = read(&friend, route).await.1;
+        let rows = all["events"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["kind"], "gold_deposit");
+        assert_eq!(rows[1]["x"], -232);
+        assert_eq!(rows[2]["amount"], 125);
+        let after = format!("/api/console?source=log&after={}.{}", rows[1]["at"], rows[1]["id"]);
+        assert_eq!(read(&friend, &after).await.1["events"], json!([rows[0]]));
+        assert_eq!(read(&friend, "/api/console?source=log&log_categories=walking").await.1["events"], json!([rows[1]]));
+        assert_eq!(read(&friend, "/api/console?source=log&log_categories=").await.1["events"], json!([]));
+        app.db(|db| {
+            let latest: String = db.query_row("SELECT latest FROM sroster_character WHERE id=1", [], |r| r.get(0))?;
+            assert!(!latest.contains("native_log"));
+            assert!(!latest.contains("synthetic credential"));
+            db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(read(&friend, route).await.1["events"], json!([]));
+        app.db(|db| {
+            db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(read(&owner, route).await.1["events"], json!([]));
+    }
 
     #[tokio::test]
     async fn unique_announcements_group_current_visible_sightings_by_server_and_occurrence() {

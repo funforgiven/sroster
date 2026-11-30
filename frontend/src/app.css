@@ -735,6 +735,9 @@ body:has(.stream-page) {
 .console-entries { margin: 1rem 0 0; padding: 0; list-style: none; max-height: 16rem; overflow: auto; }
 .console-entries li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .8rem; border-top: 1px solid var(--line); padding: .45rem 0; }
 .console-entries time { color: var(--soft); font-variant-numeric: tabular-nums; }
+.console-filter summary { min-height: 2.75rem; cursor: pointer; color: var(--mint); }
+.console-filter fieldset { display: grid; gap: .4rem; }
+.console-filter fieldset label { display: flex; align-items: center; gap: .4rem; }
 .game-chat .actions { margin-block: .65rem; }
 .game-chat .chat-transfer { margin-block: 1rem; padding: .85rem; border: 1px solid var(--line); border-radius: .55rem; }
 .game-chat .chat-transfer input[readonly] { width: 100%; font-family: ui-monospace, monospace; }

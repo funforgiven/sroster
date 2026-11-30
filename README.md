@@ -74,6 +74,10 @@ Copy [Sroster.py](plugin/Sroster.py) to the phBot `Plugins` directory. Create a 
 
 Reload the plugin list in the Blade's phBot and enable Sroster. Check for its first report in the signed-in roster. Add the remaining five server/name pairs after verifying the Blade. An empty list pauses reporting. Omitting `characters` enrolls all characters on that installation. The plugin rereads this file every 20 seconds.
 
+### Enable phBot Console logs
+
+Add a `native_log_characters` array to `Config/Sroster.json` with the exact `server` and `name` of each telemetry-selected character. In **Console → Log → Show**, enable **phBot log**. The publisher sends typed Gold and Walking entries from new lines only. Raw log text stays on the machine. The Console honors the character’s current friend grants. [Console log contract](docs/api.md#phbot-console-log)
+
 ### Enable encrypted incoming chat
 
 Chat requires a build of Python `cryptography` compatible with phBot's embedded Python. Telemetry remains available when the dependency is absent. Open **Installations → Chat keys**, select an owned character and choose **Create chat key**. Copy the generated line to an owner-readable file on the phBot PC before you activate it. The file contains one ASCII line in the `sroster-chat-v1.<key>` format, where `<key>` is the unpadded base64url representation of 32 random bytes. The browser registers the SHA-256 key ID.

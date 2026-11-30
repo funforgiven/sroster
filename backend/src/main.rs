@@ -133,6 +133,7 @@ async fn clock(app: db::App) {
                     alerts::push::prune(db, now)?;
                     chat::prune(db, now)?;
                     chat::outgoing::prune(db, now)?;
+                    console::native_log::prune(db, now)?;
                     Ok(())
                 })
                 .await
