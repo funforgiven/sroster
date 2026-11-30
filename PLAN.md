@@ -151,6 +151,44 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | Overlay / drops and links | Test-drop and sample-character controls, drop rarity, duration, panel theme/scale, new session and link rotation. | Use synthetic drops; verify stacking, expiry, reset and revocation of the previous URL. | Observed only |
 | Alerts / delivery | In-app, per-device push and Discord webhook channels, each with delivery controls. | Verify a local test recipient for each transport and disable/revoke it. | Observed only |
 | Alerts / rules | Events include bot state, disconnection, death, nearby players and GMs, job enemies, level-ups, uniques, alchemy, stall sales and item watch words. | Replay labeled events and check routing, filtering and duplicate suppression. | Observed only |
+| Alerts / In the app | Enabled in the reference. Offers Send test alert. | Send a private in-app test, mark it read, disable the channel and check delivery refusal. | Exercised in Sroster |
+| Alerts / Push | Turn on here enrolls a device. Test is disabled until enrollment. | Enroll and remove a test device and verify per-device delivery. | Observed only |
+| Alerts / Discord | Add webhook is available. Delivery is disabled without a webhook. | Send a consenting test target a fixture alert, rotate and remove the destination. | Observed only |
+| Alerts / Offline | The bot stopped reporting. Help distinguishes this from a game disconnect. | After 90 seconds without a publisher report, send one alert and re-arm on reconnect. | Observed only |
+| Alerts / Game disconnect | phBot lost the game-server connection. | Keep the publisher running, simulate a game disconnect, and deduplicate callbacks. | Observed only |
+| Alerts / Back in game | The game connection recovered. | Distinguish successful game login from the publisher reconnecting. | Observed only |
+| Alerts / Uncommanded stop | Stops from SROverseer are excluded. | Compare a native stop with an acknowledged Sroster stop. | Observed only |
+| Alerts / No progress | While botting, no EXP, SP, gold or kills for 10, 15, 20, 30 or 60 minutes. Tracing and dead characters are excluded. The reference selected 15. | Exercise each threshold and recover on a qualifying measurement. | Observed only |
+| Alerts / Death | Died is enabled. | Deduplicate a native death event in the private inbox. | Observed only |
+| Alerts / Repeated deaths | Three deaths within 30 minutes. Enabled. | Receive a separate repeated-death receipt on the third qualifying event. | Observed only |
+| Alerts / Transport death | Pet or transport died is enabled. | Compare the native transport death event with the character’s private receipt. | Observed only |
+| Alerts / Login queue | Completion after at least one minute in the login queue. | Exercise below and above one minute. | Observed only |
+| Alerts / Nearby GM | GM nearby is enabled. | Receive a scoped native GM sighting. | Observed only |
+| Alerts / GM message | GM message is enabled. | Verify the arrival indicator with test message metadata and the account privacy settings. | Observed only |
+| Alerts / Private message | Private message is enabled. | Notify the intended owner without disclosing private chat to public shares. | Observed only |
+| Alerts / Player attack | Attacked by a player is enabled. | Receive the character-scoped native event. | Observed only |
+| Alerts / Nearby hunter | Hunter nearby is disabled by default. | Enable it and check a native hunter sighting. | Observed only |
+| Alerts / Nearby thief | Thief nearby is disabled by default. | Enable it and check a native thief sighting. | Observed only |
+| Alerts / Level up | Level up is enabled. | Deliver one receipt for an accepted level increase on the correct character. | Observed only |
+| Alerts / Unique | Unique spawned is enabled. | Receive the named unique from a fixture event. | Observed only |
+| Alerts / Alchemy | Alchemy finished is disabled by default. | Turn it on, publish a completed alchemy event and check its recipient. | Observed only |
+| Alerts / Stall sale | Item, buyer and price come from the bot log. | Verify a synthetic sale at the correct quantity and price. | Observed only |
+| Alerts / Expiring Premium or VIP | Reference describes alerts at under three days and under one day of the in-game entitlement. | Capture both thresholds once each. These are gameplay timers. | Observed only |
+| Alerts / Rare drops | Equipment drops can be limited to rare seal grades. | Match a native rare equipment drop and its name. | Observed only |
+| Alerts / Watch words | The watch list accepts matching names from loot, purchases or trades. | With a fixture inventory, match an added word once and remove it. | Observed only |
+| Alerts / Shared characters | Their alerts too is disabled by default. | Enable for a friend, check delivery, revoke access and verify the open inbox loses the entry. | Observed only |
+| Alerts / Quiet hours | From and to use the user's timezone. In-app history remains visible while phone and Discord delivery pause. | Exercise a window spanning midnight and a daylight-saving transition. | Observed only |
+| Alerts / Weapons drops | Equipment category switch is disabled by default. | Enable and match a fixture item in this category without matching the others. | Observed only |
+| Alerts / Armor drops | Equipment category switch is disabled by default. | Enable and match a fixture item in this category without matching the others. | Observed only |
+| Alerts / Shields drops | Equipment category switch is disabled by default. | Enable and match a fixture item in this category without matching the others. | Observed only |
+| Alerts / Accessories drops | Equipment category switch is disabled by default. | Enable and match a fixture item in this category without matching the others. | Observed only |
+| Quiet hours / Died exception | Separate exception switch is disabled while quiet hours are off. | Send this isolated event during quiet hours with the exception off and on. | Observed only |
+| Quiet hours / Disconnected from the game exception | Separate exception switch is disabled while quiet hours are off. | Send this isolated event during quiet hours with the exception off and on. | Observed only |
+| Quiet hours / GM nearby exception | Separate exception switch is disabled while quiet hours are off. | Send this isolated event during quiet hours with the exception off and on. | Observed only |
+| Quiet hours / GM message exception | Separate exception switch is disabled while quiet hours are off. | Send this isolated event during quiet hours with the exception off and on. | Observed only |
+| Quiet hours / Attacked by a player exception | Separate exception switch is disabled while quiet hours are off. | Send this isolated event during quiet hours with the exception off and on. | Observed only |
+| Quiet hours / Unique spawned exception | Separate exception switch is disabled while quiet hours are off. | Send this isolated event during quiet hours with the exception off and on. | Observed only |
+| Quiet hours / Reminders exception | Separate exception switch is disabled while quiet hours are off. | Send this isolated event during quiet hours with the exception off and on. | Observed only |
 | Alerts / quiet hours | Quiet hours, per-event exceptions, shared-character alerts and recent alerts are exposed. | Test local time rollover, an allowed exception and a revoked share. | Observed only |
 | Changelog / historical behavior | Releases describe delta uploads with periodic full snapshots, background-tab throttling, guild storage provenance, item-card links, and mobile layouts. | Verify these behaviors independently with a reconnect, hidden tab, mobile viewport and synthetic public link. | Observed only |
 | Map & 3D / first open | The beta tab explains that opening a previously unseen location can upload local game files from phBot to the reference service. It offers Open and a remember-choice checkbox. | Verify first-use disclosure, dismissal and remembered choice before testing the viewer. | Observed only |
@@ -956,6 +994,8 @@ The Blade-first pickup-radius update reported 30 units for the Blade and Warrior
 On 2026-11-30 the owner enabled all thirteen additional Sroster roster columns and reloaded. The Blade showed Mirror Dimension, 29.03% EXP, a 1h 16m level estimate, 67 native kills, 34 measured kills/h and ten free slots. The 21-column table retained all six reporters. Restoring defaults returned the original eight columns. EXP % also persisted across reload in SROverseer and was returned to its initial state. Sroster’s hourly rates use measured intervals, and its uninterrupted botting clock starts at its first observed baseline. Reference Premium, VIP, Ping, Job goods and Deaths columns still need matching data and live verification.
 
 On 2026-11-30 two loopback browser origins and independent server-managed sessions exercised account inheritance and revocation using a temporary database with synthetic identities and publishers. The owner saw two accounts. The friend’s already-open roster started empty, showed one character after a read-only account grant, then showed a newly reported second character on the same account. The other account stayed hidden. After revocation the same open roster became empty and a separate already-open character detail displayed “Resource unavailable.” Both views retained their Live indicator without a manual reload. The fixture database and listeners were removed. These session and access checks used the release build of the web app and the real Axum API. End-to-end ZITADEL sign-in was previously exercised with dedicated identities. Combined real-issuer, cross-browser checks over production HTTPS remain in the cutover procedure.
+
+On 2026-11-30 the local owner received a test alert, marked it read, disabled in-app delivery and verified the test button became unavailable. The alchemy rule survived a reload. The original event and channel defaults were restored with the test receipt read. The native event retry fixture delivered 55 distinct rare drops once each, plus one reported level gain. Other fixtures cover the three-death rule, private recipient boundaries and loss of access after revocation. Natural game events for each rule, device push and Discord remain separate checks.
 
 ## Implementation milestones and dependencies
 

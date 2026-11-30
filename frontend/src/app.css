@@ -376,7 +376,8 @@ body:has(.stream-page) {
   cursor: pointer;
   width: fit-content;
 }
-.roster-columns fieldset {
+.roster-columns fieldset,
+.alert-settings fieldset {
   margin: 0.65rem 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
@@ -384,7 +385,8 @@ body:has(.stream-page) {
   padding: 0.75rem;
   border: 1px solid var(--line);
 }
-.roster-columns label {
+.roster-columns label,
+.alert-settings label {
   display: flex;
   align-items: center;
   gap: 0.4rem;

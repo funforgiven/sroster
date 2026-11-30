@@ -1,3 +1,4 @@
+import { Alerts } from "./alerts";
 import { Notifications, NotificationLink } from "./reminders";
 import { WorldMap } from "./map";
 import { Overlay, StreamSource } from "./overlay";
@@ -77,6 +78,7 @@ function DashboardLayout() {
                 <Link to="/history">History</Link>
                 <Link to="/schedules">Schedules</Link>
                 <Link to="/notes">Notes</Link>
+                <Link to="/alerts">Alerts</Link>
                 <NotificationLink />
                 <Link to="/installations">Installations</Link>
                 <Link to="/sharing">Sharing</Link>
@@ -157,6 +159,11 @@ const friends = createRoute({
     );
   },
 });
+const alerts = createRoute({
+  getParentRoute: () => root,
+  path: "/alerts",
+  component: () => <Alerts csrf={useSession().data?.csrf_token ?? ""} />,
+});
 const notifications = createRoute({
   getParentRoute: () => root,
   path: "/notifications",
@@ -218,6 +225,7 @@ const router = createRouter({
     history,
     items,
     notes,
+    alerts,
     notifications,
     installs,
     friends,
