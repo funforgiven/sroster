@@ -51,3 +51,14 @@ The plugin sends changed containers and refreshes the full snapshot every five m
 ## Search across characters
 
 `GET /api/items` searches the current user's owned and shared character inventories. Optional parameters are `q` (a case-insensitive item name fragment), `source` (`all`, `carried` or a private container kind) and `offset` (starting at zero). Each result identifies the character, game server, container, slot, item and source report timestamp. Pages contain up to 50 results with a nullable `next_offset`. Each request rechecks current grants. Search excludes unavailable containers and preserves the reporting character for guild observations.
+
+## Personal notes
+
+Personal notes belong to the signed-in player. Linking a character adds context to that player’s note. Friends cannot read another player’s notes. A character that is no longer visible to the author disappears from the note’s linked characters and character filter results.
+
+| Method | Route | Contract |
+| --- | --- | --- |
+| GET | `/api/notes` | Optional `q` searches title, body and task text. Optional `done`, `character` and `offset` filter results. Returns up to 50 notes, newest change first, with `next_offset`. |
+| GET | `/api/notes/{uuid}` | Read the author's note including revision, title, body, done, tasks and currently visible character links. |
+| PUT | `/api/notes/{uuid}` | Send `revision`, `title`, `body`, `done`, `todos` (UUID, text and done) and `characters` (character IDs). Revision 0 creates the client-generated UUID. Each successful edit increments the revision. An obsolete revision returns 409. An inaccessible character rejects the whole edit. |
+| DELETE | `/api/notes/{uuid}?revision=N` | Author and CSRF required. Deletes the matching revision and character links. |

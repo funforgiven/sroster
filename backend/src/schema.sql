@@ -118,3 +118,20 @@ CREATE TABLE IF NOT EXISTS inventory_containers (
     contents TEXT CHECK (contents IS NULL OR json_valid(contents)),
     PRIMARY KEY(character,kind)
 );
+
+CREATE TABLE IF NOT EXISTS notes (
+    id TEXT PRIMARY KEY,
+    owner INTEGER NOT NULL REFERENCES sroster_player(id),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    done INTEGER NOT NULL,
+    todos TEXT NOT NULL CHECK(json_valid(todos)),
+    revision INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notes_by_owner ON notes(owner,updated DESC,id);
+CREATE TABLE IF NOT EXISTS note_characters (
+    note TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    PRIMARY KEY(note,character)
+);

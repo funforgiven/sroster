@@ -778,3 +778,150 @@ async fn unknown_oidc_callback_cannot_create_or_replace_a_session() {
         .unwrap();
     assert_eq!((sessions, profiles), (1, 2));
 }
+
+#[tokio::test]
+async fn notes_are_private_versioned_and_hide_revoked_character_links() {
+    use serde_json::json;
+    let (_temp, app, friend) = fixture().await;
+    let other = auth::random();
+    let hashed = auth::digest(&other);
+    app.db(move |db| {
+        db.execute(
+            "INSERT INTO web_sessions VALUES (?1,1,'fixture-csrf',unixepoch()+120)",
+            [hashed],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let id = uuid::Uuid::new_v4();
+    let path = format!("/api/notes/{id}");
+    let write = |token: &str, body: Value| {
+        Request::put(&path)
+            .header("cookie", format!("sroster_session={token}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let read = |token: &str, path: &str| {
+        Request::get(path)
+            .header("cookie", format!("sroster_session={token}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let delete = |token: &str, rev| {
+        Request::delete(format!("{path}?revision={rev}"))
+            .header("cookie", format!("sroster_session={token}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let todo = json!({"id":uuid::Uuid::new_v4(),"text":"Check shield","done":false});
+    let original =
+        json!({"revision":0,"title":"Gear","body":"Bag notes","characters":[1],"todos":[todo]});
+    let api = router(app.clone());
+    let as_json = async |reply: axum::response::Response| -> Value {
+        serde_json::from_slice(&to_bytes(reply.into_body(), 65536).await.unwrap()).unwrap()
+    };
+    let reply = api
+        .clone()
+        .oneshot(write(&friend, original.clone()))
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), 201);
+    let saved = as_json(reply).await;
+    assert_eq!(saved["revision"], 1);
+    assert_eq!(saved["characters"][0]["name"], "Blade");
+    assert_eq!(
+        api.clone()
+            .oneshot(write(&friend, original.clone()))
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    assert_eq!(
+        api.clone()
+            .oneshot(read(&other, &path))
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        api.clone()
+            .oneshot(write(&other, original))
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let edit = json!({"revision":1,"title":"Gear","body":"Bag notes","characters":[1],"done":true,
+        "todos":[{"id":todo["id"],"text":"Check shield","done":true}]});
+    assert_eq!(
+        api.clone()
+            .oneshot(write(&friend, edit))
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let filtered = as_json(
+        api.clone()
+            .oneshot(read(&friend, "/api/notes?q=SHIELD&character=1&done=true"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(filtered["notes"][0]["revision"], 2);
+    assert_eq!(filtered["notes"][0]["todos"][0]["done"], true);
+    assert_eq!(
+        api.clone()
+            .oneshot(delete(&friend, 1))
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let after = as_json(api.clone().oneshot(read(&friend, &path)).await.unwrap()).await;
+    assert_eq!(after["characters"], json!([]));
+    assert_eq!(after["body"], "Bag notes");
+    assert_eq!(
+        api.clone()
+            .oneshot(write(
+                &friend,
+                json!({"revision":2,"title":"Unlinked","characters":[1]})
+            ))
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        api.clone()
+            .oneshot(delete(&other, 2))
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        api.clone()
+            .oneshot(delete(&friend, 2))
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert_eq!(
+        api.oneshot(read(&friend, &path)).await.unwrap().status(),
+        404
+    );
+}

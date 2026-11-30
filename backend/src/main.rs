@@ -5,6 +5,7 @@ mod db;
 mod installations;
 mod items;
 mod live;
+mod notes;
 mod roster;
 mod sharing;
 mod telemetry;
@@ -110,6 +111,11 @@ fn router(state: db::App) -> Router {
         .route("/api/links/{id}/revoke", post(sharing::revoke_link))
         .route("/api/public/profile", get(sharing::public_profile))
         .merge(publisher_routes())
+        .route("/api/notes", get(notes::list))
+        .route(
+            "/api/notes/{id}",
+            get(notes::detail).put(notes::save).delete(notes::remove),
+        )
         .route("/api/items", get(items::search))
         .route("/api/party", get(roster::party))
         .route("/api/characters/{id}", get(roster::detail))
