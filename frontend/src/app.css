@@ -753,6 +753,8 @@ body:has(.stream-page) {
 .grid-ghost { z-index: 1; border: 2px dashed currentColor; background: color-mix(in srgb, var(--soft) 16%, transparent); pointer-events: none; }
 
 .statistics-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 1rem; margin-block: 1rem; }
+.statistics-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .75rem 1rem; }
+.statistics-metrics dd { font-variant-numeric: tabular-nums; }
 .statistics-chart { margin: 0; padding: .75rem; border: 1px solid var(--line); border-radius: .4rem; }
 .statistics-chart figcaption { font-weight: 650; }
 .statistics-chart svg { display: block; width: 100%; color: var(--mint); }

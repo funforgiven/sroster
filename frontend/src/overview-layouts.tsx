@@ -6,6 +6,7 @@ import { FlowCardsEditor } from "./flow-cards-editor";
 import { api, type Character } from "./lib/api";
 import { display } from "./measurements";
 import { levelDuration } from "./lib/history-events";
+import { goldAmount, useTodayGold } from "./lib/gold";
 import { galleryPath, useGalleryChange, type Adoptions, type OverviewBoard } from "./lib/layout-gallery";
 import { ShareLayout, StopUsingLayout } from "./layout-sharing";
 import { useSession } from "./lib/session";
@@ -212,13 +213,26 @@ function needsMetrics(kind: TileKind | OverviewBlock["kind"]): kind is ObservedM
 function tileValue(
   kind: TileKind, character: Character, sample: OverviewMetrics | undefined, waiting: boolean,
 ) {
-  if (!needsMetrics(kind)) return display(character[kind]);
+  if (kind === "session_deaths") return display(character.session_events?.deaths);
+  if (!needsMetrics(kind)) {
+    const current = character[kind];
+    if (typeof current === "number") {
+      if (kind === "xp_percent_per_hour") return `${display(current)}%`;
+      if (kind === "level_eta_seconds" || kind === "botting_seconds") return levelDuration(current);
+    }
+    return display(current);
+  }
   if (waiting) return "Loading…";
   const value = sample?.values?.[kind];
   if (value == null) return "Unavailable";
   if (kind === "in_game_time") return levelDuration(value);
   if (kind === "loot_count") return `${display(value)} · ${display(sample?.values?.rare_drops)} rare`;
   return display(value);
+}
+
+function TodayGoldValue({ id }: { id: number }) {
+  const today = useTodayGold(id);
+  return today.isError ? "Unavailable" : goldAmount(today.data?.change);
 }
 
 export function OverviewLayout({ character, cards }: { character: Character; cards: Record<FixedCard, ReactNode> }) {
@@ -257,7 +271,8 @@ export function OverviewLayout({ character, cards }: { character: Character; car
         <h2>{title}</h2>
         {shown.length > 0 ? <dl>{shown.map((tile) => <div key={tile.kind}>
           <dt>{tileTitles[tile.kind]}</dt>
-          <dd>{tileValue(tile.kind, character, sample, measurements.isPending)}</dd>
+          <dd>{tile.kind === "gold_today" ? <TodayGoldValue id={id} />
+            : tileValue(tile.kind, character, sample, measurements.isPending)}</dd>
         </div>)}</dl> : <p>All tiles are hidden.</p>}
       </section>;
     }

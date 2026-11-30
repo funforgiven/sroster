@@ -9,6 +9,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
 };
+use chrono::{NaiveTime, Utc};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,6 +19,32 @@ use uuid::Uuid;
 pub struct Filter {
     range: Option<String>,
     mark: Option<Uuid>,
+    timezone: Option<String>,
+}
+
+struct Window {
+    start: i64,
+    end: i64,
+    step: i64,
+    current_account_only: bool,
+}
+
+fn window(range: &str, timezone: Option<&str>, instant: chrono::DateTime<Utc>) -> Result<Window> {
+    let end = instant.timestamp();
+    if range == "today" {
+        let tz = timezone.unwrap_or("UTC").parse::<chrono_tz::Tz>()
+            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid time zone."))?;
+        let start = crate::progress::day_start(instant.with_timezone(&tz).date_naive(), NaiveTime::MIN, tz)?;
+        return Ok(Window { start, end, step: 3600, current_account_only: true });
+    }
+    let (seconds, step) = match range {
+        "6h" => (6 * 3600, 300),
+        "24h" => (86400, 900),
+        "7d" => (7 * 86400, 7200),
+        "30d" => (30 * 86400, 21600),
+        _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Choose today, 6 hours, 24 hours, 7 days or 30 days.")),
+    };
+    Ok(Window { start: end - seconds + 1, end, step, current_account_only: false })
 }
 
 #[derive(Default, Serialize)]
@@ -41,21 +68,10 @@ pub async fn series(
     Query(f): Query<Filter>,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    let (seconds, default_step) = match f.range.as_deref().unwrap_or("24h") {
-        "6h" => (6 * 3600, 300),
-        "24h" => (86400, 900),
-        "7d" => (7 * 86400, 7200),
-        "30d" => (30 * 86400, 21600),
-        _ => {
-            return Err(ApiError(
-                StatusCode::BAD_REQUEST,
-                "Choose 6 hours, 24 hours, 7 days or 30 days.",
-            ));
-        }
-    };
+    let window = window(f.range.as_deref().unwrap_or("24h"), f.timezone.as_deref(), Utc::now())?;
     app.db(move |db| {
         let tx = db.transaction()?;
-        read_series(&tx, viewer, character, f.mark, seconds, default_step)
+        read_series(&tx, viewer, character, f.mark, window)
     })
     .await
 }
@@ -65,14 +81,13 @@ fn read_series(
     viewer: i64,
     character: i64,
     mark: Option<Uuid>,
-    seconds: i64,
-    default_step: i64,
+    window: Window,
 ) -> Result<Json<Value>> {
     let (owned,account):(bool,Option<i64>)=tx.query_row(
             &format!("SELECT c.owner_id=?1,c.account_id FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),
             params![viewer,character],|r|Ok((r.get(0)?,r.get(1)?))
         ).optional()?.ok_or(ApiError(StatusCode::NOT_FOUND,"Character unavailable."))?;
-    let now = chrono::Utc::now().timestamp();
+    let now = window.end;
     let mark = mark.map(|id| id.to_string());
     let (start, step, last_report) = if let Some(id) = &mark {
         let at = marks::start(tx, viewer, id)?;
@@ -92,9 +107,9 @@ fn read_series(
         let minutes = ((now - at + 1).max(1) + 7199) / 7200;
         (at, minutes * 60, last_report.unwrap_or(0))
     } else {
-        (now - seconds + 1, default_step, 0)
+        (window.start, window.step, 0)
     };
-    let all_accounts = owned && mark.is_none();
+    let all_accounts = owned && mark.is_none() && !window.current_account_only;
     let mut buckets: Vec<Bucket> = (start..=now)
         .step_by(step as usize)
         .map(|at| Bucket {

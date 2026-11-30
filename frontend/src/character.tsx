@@ -33,8 +33,7 @@ const CharacterMasteries = lazy(() => import("./character-masteries"));
 const CharacterQuests = lazy(() => import("./character-activity").then((m) => ({ default: m.CharacterQuests })));
 const CharacterPets = lazy(() => import("./character-activity").then((m) => ({ default: m.CharacterPets })));
 const CharacterGold = lazy(() => import("./daily-summary").then((m) => ({ default: m.CharacterGold })));
-const Statistics = lazy(() => import("./statistics"));
-const MarkButton = lazy(() => import("./history-mark"));
+const CharacterStatistics = lazy(() => import("./character-statistics"));
 const GuildStorage = lazy(() => import("./guild-storage"));
 const GameChat = lazy(() => import("./chat"));
 const DashboardConsole = lazy(() => import("./dashboard-console"));
@@ -253,11 +252,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           <DashboardConsole character={character.id} members={[{ ...character, access }]} />
         </Suspense>,
       }} />;
-      case "statistics": return <>
-        {unlocked && <MarkButton characters={[character.id]} csrf={csrf} />}
-        <Statistics id={character.id} expanded />
-        <Link to="/history" search={{ view: "gold", character: character.id }}>View character gold history</Link>
-      </>;
+      case "statistics": return <CharacterStatistics key={character.id} character={character} access={access} csrf={csrf} unlocked={unlocked} />;
       case "map": return <CharacterMap member={{ ...character, access }} draft={mapDraft} onDraft={setMapDraft} />;
       case "inventory": return <CharacterInventory id={id} bag={character.inventory}
         receivedAt={character.received_at} canSort={canWrite && character.online && character.sort_controls === true} />;

@@ -6,6 +6,18 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+#[test]
+fn live_window_uses_local_midnight_and_hourly_buckets_across_clock_changes() {
+    let now = "2026-11-01T02:45:00-05:00".parse::<chrono::DateTime<chrono::FixedOffset>>().unwrap()
+        .with_timezone(&chrono::Utc);
+    let window = super::window("today", Some("America/New_York"), now).unwrap();
+    assert_eq!(window.start, 1793505600);
+    assert_eq!(window.end - window.start, 3 * 3600 + 45 * 60);
+    assert_eq!(window.step, 3600);
+    assert!(window.current_account_only);
+    assert!(super::window("today", Some("Fixture/Invalid"), now).is_err());
+}
+
 #[tokio::test]
 async fn statistics_separate_unobserved_buckets_accounts_and_mark_boundaries() {
     let (_tmp, app, friend) = fixture().await;
@@ -24,6 +36,12 @@ async fn statistics_separate_unobserved_buckets_accounts_and_mark_boundaries() {
         db.execute("INSERT INTO character_events(character,account,event_key,at,kind) VALUES
             (1,10,'same',?1,'rare_drop'),(1,10,'old',?1+10,'death'),(1,11,'foreign',?1+20,'death')",[at])?;
         db.execute("INSERT INTO history_mark_existing SELECT ?1,id FROM character_events WHERE event_key='old'",[mark])?;
+        let axum::Json(live) = super::read_series(db, 1, 1, None, super::Window {
+            start: at, end: at + 120, step: 3600, current_account_only: true,
+        })?;
+        assert_eq!(live["buckets"][0]["samples"], 3);
+        assert_eq!(live["buckets"][0]["level"], 51);
+        assert_eq!(live["buckets"][0]["deaths"], 1);
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
@@ -70,6 +88,8 @@ async fn statistics_separate_unobserved_buckets_accounts_and_mark_boundaries() {
         );
     }
     assert_eq!(get("range=5d").await.0, 400);
+    assert_eq!(get("range=today&timezone=UTC").await.1["bucket_seconds"], 3600);
+    assert_eq!(get("range=today&timezone=Fixture%2FInvalid").await.0, 400);
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant", [])?;
         Ok(())

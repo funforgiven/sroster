@@ -38,6 +38,7 @@ function Chart({ metric, buckets }: { metric: Metric; buckets: Bucket[] }) {
     b[metric] === null ? [] : [b[metric]],
   );
   const name = metrics[metric];
+  const format = (n: number) => metric === "xp_percent_per_hour" ? `${label(n)}%` : label(n);
   if (!values.length)
     return (
       <figure className="statistics-chart">
@@ -64,7 +65,7 @@ function Chart({ metric, buckets }: { metric: Metric; buckets: Bucket[] }) {
       <figcaption>{name}</figcaption>
       <svg
         role="img"
-        aria-label={name + " from " + label(low) + " to " + label(high)}
+        aria-label={name + " from " + format(low) + " to " + format(high)}
         viewBox="0 0 240 70"
       >
         <path
@@ -84,34 +85,67 @@ function Chart({ metric, buckets }: { metric: Metric; buckets: Bucket[] }) {
                 fill="currentColor"
               >
                 <title>
-                  {moment(bucket.at) + " · " + label(bucket[metric])}
+                  {moment(bucket.at) + " · " + format(bucket[metric])}
                 </title>
               </circle>
             ),
         )}
       </svg>
       <small>
-        Min {label(low)} · Max {label(high)}
+        Min {format(low)} · Max {format(high)}
       </small>
     </figure>
   );
 }
 
-function Charts({ id, initialMark }: { id: number; initialMark?: string }) {
-  const [period, setPeriod] = useState(initialMark ?? "24h");
-  const mark = period in ranges ? undefined : period;
+export function LiveExperienceChart({ id }: { id: number }) {
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const params = new URLSearchParams({ range: "today", timezone });
+  const query = useQuery({
+    queryKey: ["statistics", id, "today", timezone],
+    meta: { characterAccess: true },
+    refetchInterval: 20000,
+    queryFn: () => api<Result>(`/api/characters/${id}/statistics?${params}`),
+  });
+  if (query.error) return <p role="alert">{query.error.message}</p>;
+  if (!query.data) return <p role="status">Loading today’s EXP…</p>;
+  const buckets = query.data.buckets;
+  return <section className="panel" aria-label="Today’s experience rate">
+    <Chart metric="xp_percent_per_hour" buckets={buckets} />
+    <details>
+      <summary>Hourly EXP rates today</summary>
+      <dl>{buckets.map(({ at, xp_percent_per_hour }) => <div key={at}>
+        <dt>{new Date(at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", timeZoneName: "short" })}</dt>
+        <dd>{xp_percent_per_hour == null ? "—" : `${label(xp_percent_per_hour)}%`}</dd>
+      </div>)}</dl>
+    </details>
+  </section>;
+}
+
+export function HistoryCharts({ id, initialMark, markSelection, active = true }: {
+  id: number;
+  initialMark?: string;
+  markSelection?: { id?: string; onChange: (mark?: string) => void };
+  active?: boolean;
+}) {
+  const [period, setPeriod] = useState("24h");
+  const [localMark, setLocalMark] = useState(initialMark);
+  const mark = markSelection ? markSelection.id : localMark;
+  const changeMark = markSelection?.onChange ?? setLocalMark;
   const marks = useQuery({
     queryKey: ["history-marks"],
     meta: { characterAccess: true },
     queryFn: () => api<{ marks: Mark[] }>("/api/history/marks"),
+    enabled: active,
   });
   const available =
     marks.data?.marks.filter((m) => m.characters.some((c) => c.id === id)) ??
     [];
   const query = useQuery({
-    queryKey: ["statistics", id, period],
+    queryKey: ["statistics", id, mark ?? period],
     meta: { characterAccess: true },
-    refetchInterval: 20000,
+    enabled: active,
+    refetchInterval: active ? 20000 : false,
     queryFn: () =>
       api<Result>(
         "/api/characters/" +
@@ -126,9 +160,9 @@ function Charts({ id, initialMark }: { id: number; initialMark?: string }) {
         {Object.entries(ranges).map(([p, title]) => (
           <Button
             key={p}
-            variant={p === period ? "default" : "outline"}
-            aria-pressed={p === period}
-            onClick={() => setPeriod(p)}
+            variant={!mark && p === period ? "default" : "outline"}
+            aria-pressed={!mark && p === period}
+            onClick={() => { changeMark(undefined); setPeriod(p); }}
           >
             {title}
           </Button>
@@ -138,7 +172,7 @@ function Charts({ id, initialMark }: { id: number; initialMark?: string }) {
             Since mark{" "}
             <select
               value={mark ?? ""}
-              onChange={(e) => setPeriod(e.target.value || "24h")}
+              onChange={(e) => changeMark(e.target.value || undefined)}
             >
               <option value="">Choose mark</option>
               {mark && !available.some((m) => m.id === mark) && (
@@ -209,13 +243,11 @@ function Charts({ id, initialMark }: { id: number; initialMark?: string }) {
 export default function Statistics({
   id,
   mark,
-  expanded = false,
 }: {
   id: number;
   mark?: string;
-  expanded?: boolean;
 }) {
-  const [open, setOpen] = useState(expanded);
+  const [open, setOpen] = useState(false);
   return (
     <details
       className="panel"
@@ -224,7 +256,7 @@ export default function Statistics({
     >
       <summary>Statistics history</summary>
       {open && (
-        <Charts key={id + "/" + (mark ?? "")} id={id} initialMark={mark} />
+        <HistoryCharts key={id + "/" + (mark ?? "")} id={id} initialMark={mark} />
       )}
     </details>
   );

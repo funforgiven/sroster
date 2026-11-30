@@ -13,9 +13,11 @@ export type Mark = {
 export default function MarkButton({
   characters,
   csrf,
+  onView,
 }: {
   characters: number[];
   csrf: string;
+  onView?: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const cache = useQueryClient();
@@ -62,6 +64,7 @@ export default function MarkButton({
         {create.error && <span role="alert">{create.error.message}</span>}
       </form>
     );
+  const saved = create.data;
   return (
     <div className="actions">
       <Button
@@ -75,11 +78,15 @@ export default function MarkButton({
       >
         Mark now
       </Button>
-      {create.data && (
-        <Link to="/history" search={{ mark: create.data.id }}>
-          View history since {create.data.name}
+      {saved && (onView ? (
+        <Button variant="link" onClick={() => onView(saved.id)}>
+          View history since {saved.name}
+        </Button>
+      ) : (
+        <Link to="/history" search={{ mark: saved.id }}>
+          View history since {saved.name}
         </Link>
-      )}
+      ))}
     </div>
   );
 }

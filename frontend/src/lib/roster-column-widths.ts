@@ -19,6 +19,7 @@ const defaultWidths: Record<string, number> = {
   sp_per_hour: 114,
   kill_count: 88,
   kills_per_hour: 110,
+  session_deaths: 90,
   botting_seconds: 116,
   job: 126,
   job_goods: 158,

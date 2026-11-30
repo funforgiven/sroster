@@ -15,6 +15,8 @@ export const tileTitles = {
   hp: "HP", hp_max: "Max HP", mp: "MP", mp_max: "Max MP", dead: "Dead",
   xp: "XP", max_xp: "Next level", xp_rate: "XP/min", sp: "SP",
   xp_per_hour: "XP per hour", gold_per_hour: "Gold per hour", kills_per_hour: "Kills per hour",
+  xp_percent_per_hour: "EXP % per hour", level_eta_seconds: "Time to level", botting_seconds: "Botting for",
+  session_deaths: "Deaths", gold_today: "Gold today",
   ...metricTitles,
 };
 export type Card = keyof typeof titles;
@@ -40,7 +42,8 @@ export const devices: Device[] = ["computer", "phone"];
 export const tileGroups = ["now", "pace"] as const;
 const defaultTiles: Record<TileGroup, TileKind[]> = {
   now: ["hp", "hp_max", "mp", "mp_max", "dead", "xp", "max_xp", "xp_rate", "sp"],
-  pace: ["xp_per_hour", "sp_per_hour", "gold_per_hour", "kills_per_hour"],
+  pace: ["xp_percent_per_hour", "level_eta_seconds", "gold_per_hour", "kills_per_hour",
+    "botting_seconds", "session_deaths", "gold_today", "xp_per_hour", "sp_per_hour"],
 };
 
 export function isMetric(kind: TileKind | Card): kind is Metric {
@@ -51,7 +54,9 @@ export function fallbackBoard(device: Device): OverviewBlock[] {
   return (Object.keys(titles) as Card[]).map((kind) => ({
     kind, visible: !isMetric(kind), width: device === "phone" || kind === "map" || kind === "console" ? 2 : 1,
     ...(kind === "now" || kind === "pace" ? {
-      tiles: defaultTiles[kind].map((tile) => ({ kind: tile, visible: true })),
+      tiles: defaultTiles[kind].map((tile) => ({
+        kind: tile, visible: kind !== "pace" || (tile !== "xp_per_hour" && tile !== "sp_per_hour"),
+      })),
     } : {}),
   }));
 }

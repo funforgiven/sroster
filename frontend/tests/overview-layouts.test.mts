@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeLayout, deleteLayout, setOverride, type Settings } from "../src/lib/overview-layouts.ts";
+import { activeLayout, deleteLayout, fallbackBoard, setOverride, type Settings } from "../src/lib/overview-layouts.ts";
 
 const settings: Settings = {
   revision: 3,
@@ -8,6 +8,17 @@ const settings: Settings = {
   layouts: ["raid", "compact"].map((id) => ({ id, name: id, devices: { computer: [], phone: [] } })),
   overrides: [],
 };
+
+test("the offline layout fallback has the same ordered Pace tiles for both devices", () => {
+  for (const device of ["computer", "phone"] as const) {
+    const tiles = fallbackBoard(device).find(({ kind }) => kind === "pace")!.tiles!;
+    assert.deepEqual(tiles.filter(({ visible }) => visible).map(({ kind }) => kind), [
+      "xp_percent_per_hour", "level_eta_seconds", "gold_per_hour", "kills_per_hour",
+      "botting_seconds", "session_deaths", "gold_today",
+    ]);
+    assert.deepEqual(tiles.filter(({ visible }) => !visible).map(({ kind }) => kind), ["xp_per_hour", "sp_per_hour"]);
+  }
+});
 
 test("an explicit preset override is distinct from device inheritance", () => {
   let next = setOverride(settings, 1, "phone", null);

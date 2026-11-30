@@ -25,6 +25,12 @@ export interface Item {
   plus?: number;
   durability?: number;
 }
+export type SessionEvents = {
+  started_at: number;
+  deaths: number;
+  drops: number;
+  rare_drops: number;
+};
 export interface Character {
   id: number;
   name: string;
@@ -38,6 +44,7 @@ export interface Character {
   role?: string;
   xp_rate?: number;
   inventory?: Item[];
+  session_events?: SessionEvents;
   job_goods?: { pouch_units?: number; transport_units?: number };
   alchemy_plus_items?: Record<string, string>;
   alchemy_queue?: AlchemyQueueRow[];

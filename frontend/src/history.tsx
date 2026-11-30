@@ -113,7 +113,7 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
 }
 
 export function History() {
-  const { view = "events", character } = useSearch({ from: "/history" });
+  const { view = "events", character, mark } = useSearch({ from: "/history" });
   const navigate = useNavigate({ from: "/history" });
   return (
     <>
@@ -147,7 +147,10 @@ export function History() {
           <DailySummary />
         </Suspense>
       ) : (
-        <EventHistory key={view} view={view === "drops" ? "Drops" : view === "levels" ? "Levels" : "Events"} />
+        <EventHistory key={view} view={view === "drops" ? "Drops" : view === "levels" ? "Levels" : "Events"}
+          mark={mark} onMarkChange={(next) => void navigate({
+            to: "/history", search: (old) => ({ ...old, mark: next }), replace: true,
+          })} />
       )}
     </>
   );
@@ -182,11 +185,15 @@ function MarkedStatistics({ mark }: { mark: Mark }) {
   );
 }
 
-function EventHistory({ view }: { view: Journal }) {
+export function EventHistory({ view, characterId, mark, onMarkChange, active = true }: {
+  view: Journal;
+  characterId?: number;
+  mark?: string;
+  onMarkChange: (mark?: string) => void;
+  active?: boolean;
+}) {
   const journal = journals[view];
   const drops = view === "Drops";
-  const { mark } = useSearch({ from: "/history" });
-  const navigate = useNavigate();
   const session = useSession();
   const cache = useQueryClient();
   const [confirm, setConfirm] = useState(false);
@@ -194,16 +201,16 @@ function EventHistory({ view }: { view: Journal }) {
     queryKey: ["history-marks"],
     meta: { characterAccess: true },
     queryFn: () => api<{ marks: Mark[] }>("/api/history/marks"),
+    enabled: active,
   });
-  const selectedMark = marks.data?.marks.find((m) => m.id === mark);
-  function chooseMark(mark?: string) {
-    setPages([]);
+  const availableMarks = marks.data?.marks.filter((entry) =>
+    characterId === undefined || entry.characters.some((character) => character.id === characterId),
+  ) ?? [];
+  const selectedMark = availableMarks.find((m) => m.id === mark);
+  function chooseMark(nextMark?: string) {
+    setPagination({ mark: nextMark, pages: [] });
     setConfirm(false);
-    void navigate({
-      to: "/history",
-      search: (old) => ({ ...old, mark }),
-      replace: true,
-    });
+    onMarkChange(nextMark);
   }
   const remove = useMutation({
     mutationFn: (id: string) =>
@@ -219,10 +226,13 @@ function EventHistory({ view }: { view: Journal }) {
   const [range, setRange] = useState(journal.range);
   const [kind, setKind] = useState(journal.kind);
   const [category, setCategory] = useState<ItemCategory>("all");
-  const [character, setCharacter] = useState("");
+  const [characterFilter, setCharacterFilter] = useState("");
+  const character = characterId === undefined ? characterFilter : String(characterId);
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
-  const [pages, setPages] = useState<string[]>([]);
+  const [pagination, setPagination] = useState<{ mark?: string; pages: string[] }>({ pages: [] });
+  const pages = pagination.mark === mark ? pagination.pages : [];
+  function setPages(next: string[]) { setPagination({ mark, pages: next }); }
   const cursor = pages[pages.length - 1];
   const params = new URLSearchParams({ range, kind });
   if (q) params.set(drops ? "item" : "q", q);
@@ -246,11 +256,13 @@ function EventHistory({ view }: { view: Journal }) {
       api<{ events: HistoryEvent[]; next: string | null }>(
         "/api/history?" + params,
       ),
-    refetchInterval: cursor ? false : 10000,
+    enabled: active,
+    refetchInterval: active && !cursor ? 10000 : false,
   });
   const party = useQuery({
     queryKey: ["party"],
     queryFn: () => api<Party>("/api/party"),
+    enabled: active && characterId === undefined,
   });
   function search(e: FormEvent) {
     e.preventDefault();
@@ -265,7 +277,7 @@ function EventHistory({ view }: { view: Journal }) {
           <select
             value={mark ?? range}
             onChange={(e) => {
-              if (marks.data?.marks.some((m) => m.id === e.target.value))
+              if (availableMarks.some((m) => m.id === e.target.value))
                 chooseMark(e.target.value);
               else {
                 setRange(e.target.value);
@@ -280,9 +292,9 @@ function EventHistory({ view }: { view: Journal }) {
             {mark && !selectedMark && (
               <option value={mark}>Selected mark</option>
             )}
-            {!!marks.data?.marks.length && (
+            {availableMarks.length > 0 && (
               <optgroup label="Since mark">
-                {marks.data.marks.map((m) => (
+                {availableMarks.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name} · {new Date(m.at * 1000).toLocaleString()}
                   </option>
@@ -325,12 +337,12 @@ function EventHistory({ view }: { view: Journal }) {
             </select>
           </label>
         )}
-        <label>
+        {characterId === undefined && <label>
           Character{" "}
           <select
             value={character}
             onChange={(e) => {
-              setCharacter(e.target.value);
+              setCharacterFilter(e.target.value);
               setPages([]);
             }}
           >
@@ -341,7 +353,7 @@ function EventHistory({ view }: { view: Journal }) {
               </option>
             ))}
           </select>
-        </label>
+        </label>}
         <label>
           {drops ? "Search items" : "Search events"}{" "}
           <input
@@ -377,7 +389,7 @@ function EventHistory({ view }: { view: Journal }) {
           {remove.error && <span role="alert">{remove.error.message}</span>}
         </div>
       )}
-      {selectedMark && (
+      {selectedMark && characterId === undefined && (
         <MarkedStatistics key={selectedMark.id} mark={selectedMark} />
       )}
       {history.isError ? (

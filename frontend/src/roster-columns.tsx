@@ -28,6 +28,7 @@ const names: Record<string, string> = {
   sp_per_hour: "SP per hour",
   kill_count: "Kills",
   kills_per_hour: "Kills / h",
+  session_deaths: "Deaths",
   botting_seconds: "Botting for",
   job: "Job",
   job_goods: "Job goods",
@@ -214,6 +215,12 @@ export function columnCell(key: string, m: Character, now: number) {
     case "level_eta_seconds":
     case "botting_seconds":
       return typeof n === "number" ? elapsed(n) : "—";
+    case "session_deaths":
+      return m.session_events ? (
+        <span title={`Observed since ${new Date(m.session_events.started_at * 1000).toLocaleString()}`}>
+          {m.session_events.deaths.toLocaleString()}
+        </span>
+      ) : "—";
     case "inventory":
       return typeof m.free_slots === "number"
         ? m.free_slots + " free slots"
