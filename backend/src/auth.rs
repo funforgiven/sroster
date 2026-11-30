@@ -152,11 +152,32 @@ pub async fn callback(
         .set_pkce_verifier(PkceCodeVerifier::new(verifier))
         .request_async(&http)
         .await
-        .map_err(|_| denied())?;
+        .map_err(|_| {
+            eprintln!("OIDC code exchange rejected.");
+            denied()
+        })?;
     let id_token = tokens.extra_fields().id_token().ok_or_else(denied)?;
+    // ZITADEL includes its owning project alongside the client ID. Trust only
+    // the configured project as an additional audience. The client ID remains required.
+    let project = std::env::var("SROSTER_OIDC_PROJECT_ID").ok();
+    let verifier = c
+        .id_token_verifier()
+        .set_other_audience_verifier_fn(move |aud| project.as_deref() == Some(aud.as_str()));
     let claims = id_token
-        .claims(&c.id_token_verifier(), &Nonce::new(nonce))
-        .map_err(|_| denied())?;
+        .claims(&verifier, &Nonce::new(nonce))
+        .map_err(|error| {
+            use openidconnect::ClaimsVerificationError::*;
+            let category = match error {
+                InvalidAudience(_) => "audience",
+                InvalidNonce(_) => "nonce",
+                InvalidIssuer(_) => "issuer",
+                Expired(_) => "expiry",
+                SignatureVerification(_) => "signature",
+                _ => "other claim",
+            };
+            eprintln!("OIDC verification rejected {category}.");
+            denied()
+        })?;
     // The core claims verifier checks issuer, audience, signature, expiry and nonce.
     // Read the issuer-specific organization claim from this same verified ID token.
     let compact = id_token.to_string();
