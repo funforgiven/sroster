@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./lib/api";
+import { useParty } from "./lib/party";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
 import { ItemCard } from "./item-card";
@@ -46,11 +47,7 @@ export default function Market() {
       api<Catalog>("/api/public/market?" + params, { credentials: "omit" }),
     refetchInterval: 5000,
   });
-  const ownServers = useQuery({
-    queryKey: ["party"],
-    enabled: !!session.data?.user,
-    queryFn: () => api<import("./lib/api").Party>("/api/party"),
-  });
+  const ownServers = useParty();
   const options = [
     ...new Set([
       ...(query.data?.servers ?? []),

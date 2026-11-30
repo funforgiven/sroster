@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Party } from "./api";
+import { partyKey } from "./party";
 
-export function useLiveRoster(enabled: boolean) {
+export function useLiveRoster(scope: string | null) {
   const client = useQueryClient();
-  const [connected, setConnected] = useState(false);
+  const [connected, setConnected] = useState<string | null>(null);
   useEffect(() => {
-    if (!enabled) return;
+    if (!scope) {
+      setConnected(null);
+      return;
+    }
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     let socket: WebSocket | undefined;
@@ -18,7 +22,7 @@ export function useLiveRoster(enabled: boolean) {
       socket.onopen = () => {
         if (!stopped) {
           delay = 1000;
-          setConnected(true);
+          setConnected(scope);
           void client.invalidateQueries({ queryKey: ["session"] });
           void client.invalidateQueries({ queryKey: ["chat-inbox"] });
           void client.invalidateQueries({ queryKey: ["chat-outgoing"] });
@@ -29,7 +33,9 @@ export function useLiveRoster(enabled: boolean) {
         const event: { type: "roster"; data: Party; access_changed?: boolean }
           | { type: "chat_changed" } = JSON.parse(data);
         if (event.type === "roster") {
-          client.setQueryData(["party"], event.data);
+          const key = partyKey(scope);
+          if (event.access_changed) void client.cancelQueries({ queryKey: key, exact: true });
+          client.setQueryData(key, event.data);
           if (event.access_changed) {
             void client.resetQueries({
               predicate: (query) => query.meta?.characterAccess === true,
@@ -45,7 +51,7 @@ export function useLiveRoster(enabled: boolean) {
       };
       socket.onclose = () => {
         if (stopped) return;
-        setConnected(false);
+        setConnected(null);
         void client.invalidateQueries({ queryKey: ["session"] });
         timer = setTimeout(connect, delay);
         delay = Math.min(delay * 2, 15000);
@@ -57,6 +63,6 @@ export function useLiveRoster(enabled: boolean) {
       clearTimeout(timer);
       socket?.close();
     };
-  }, [client, enabled]);
-  return enabled && connected;
+  }, [client, scope]);
+  return !!scope && connected === scope;
 }

@@ -9,7 +9,8 @@ const DailySummary = lazy(() =>
 import { useState, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { api, type Party } from "./lib/api";
+import { api } from "./lib/api";
+import { useParty } from "./lib/party";
 import type { Mark } from "./history-mark";
 import { itemCategories, type ItemCategory } from "./lib/item-categories";
 import { ItemCard } from "./item-card";
@@ -260,11 +261,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
     enabled: active,
     refetchInterval: active && !cursor ? 10000 : false,
   });
-  const party = useQuery({
-    queryKey: ["party"],
-    queryFn: () => api<Party>("/api/party"),
-    enabled: active && characterId === undefined,
-  });
+  const party = useParty({ enabled: active && characterId === undefined });
   function search(e: FormEvent) {
     e.preventDefault();
     setQ(text.trim());

@@ -1,5 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useState, type FormEvent } from "react";
+import { Lock, LockOpen } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { post, type Session } from "./lib/api";
@@ -9,9 +10,11 @@ import { shellCopy } from "./lib/shell-copy";
 export function DashboardLock({
   user,
   csrf,
+  compact = false,
 }: {
   user: NonNullable<Session["user"]>;
   csrf: string;
+  compact?: boolean;
 }) {
   const copy = useCopy(shellCopy);
   const [open, setOpen] = useState(false);
@@ -32,6 +35,8 @@ export function DashboardLock({
     remove: "Remove dashboard PIN",
     lock: "Lock dashboard",
   }[action];
+  const triggerLabel = copy(user.locked ? "unlock" : "lock");
+  const LockIcon = user.locked ? LockOpen : Lock;
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
@@ -75,8 +80,9 @@ export function DashboardLock({
         setRemoving(false);
       }}
     >
-      <Dialog.Trigger render={<Button variant="outline" />}>
-        {copy(user.locked ? "unlock" : "lock")}
+      <Dialog.Trigger render={<Button variant="outline" aria-label={triggerLabel} title={compact ? triggerLabel : undefined}
+        className={compact ? "dashboard-tool" : undefined} />}>
+        {compact ? <LockIcon aria-hidden="true" /> : triggerLabel}
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="pin-backdrop" />

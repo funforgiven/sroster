@@ -2,7 +2,8 @@ import { useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, ty
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "./lib/session";
 import { Link } from "@tanstack/react-router";
-import { api, type Character, type Party } from "./lib/api";
+import { api, type Character } from "./lib/api";
+import { useParty } from "./lib/party";
 import { Button } from "./components/ui/button";
 import { PageTour } from "./guided-tours";
 import { RouteScript, type RoutePreview } from "./route-preview";
@@ -699,11 +700,7 @@ export function CharacterMap({ member, draft, onDraft }: {
   draft: string;
   onDraft: (draft: string) => void;
 }) {
-  const roster = useQuery({
-    queryKey: ["party"],
-    queryFn: () => api<Party>("/api/party"),
-    refetchInterval: 10000,
-  });
+  const roster = useParty({ refetchInterval: 10000 });
   if (!located(member)) return <p>This character has no available map position.</p>;
   const members = (roster.data?.members ?? []).filter(located).filter((candidate) =>
     candidate.id !== member.id && candidate.server === member.server && candidate.region === member.region,
@@ -745,11 +742,7 @@ function FleetMap({
 }) {
   const session = useSession();
   const { selected, drafts } = workspace;
-  const roster = useQuery({
-    queryKey: ["party"],
-    queryFn: () => api<Party>("/api/party"),
-    refetchInterval: 10000,
-  });
+  const roster = useParty({ refetchInterval: 10000 });
   if (roster.isError) return <p role="alert">{roster.error.message}</p>;
   if (!roster.data) return <p role="status">Loading map…</p>;
   const positions = roster.data.members.filter(located);

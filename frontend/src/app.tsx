@@ -1,6 +1,5 @@
-import { AlertBell, Alerts } from "./alerts";
-import { DashboardLock } from "./dashboard-lock";
-import { Notifications, NotificationLink } from "./reminders";
+import { Alerts } from "./alerts";
+import { Notifications } from "./reminders";
 import { Overlay, StreamSource } from "./overlay";
 import { Schedules } from "./schedules";
 import { Notes } from "./notes";
@@ -17,12 +16,8 @@ import {
 } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Suspense, useState } from "react";
-import {
-  CalendarDays, History, LayoutTemplate, ListChecks, Map, Newspaper, NotebookPen,
-  Package, Plug, Settings, Share2, ShieldAlert, Store, Tv, Users,
-} from "lucide-react";
-import { NavigationIcon } from "./components/navigation-icon";
-import { Button, buttonVariants } from "./components/ui/button";
+import { buttonVariants } from "./components/ui/button";
+import { Brand, DashboardShell } from "./dashboard-shell";
 import { post } from "./lib/api";
 import { useAppearance } from "./lib/appearance";
 import { useSession } from "./lib/session";
@@ -61,7 +56,7 @@ function DashboardLayout() {
   const localNotes = ["/notes", "/notifications"].includes(pathname.replace(/\/$/, ""));
   const englishPage = marketPage || galleryPage || feedbackReviewPage || publicPage ||
     (!!user && !localNotes && !newsPage && !changelogPage);
-  const online = useLiveRoster(!!user && !publicPage);
+  const online = useLiveRoster(user && !publicPage ? session.data?.cache_scope ?? null : null);
   const appearance = useAppearance(!!user);
   const theme = useDashboardTheme(session.data, appearance.data);
   const language = useDashboardLanguage(session.data, appearance.data);
@@ -76,95 +71,59 @@ function DashboardLayout() {
       setFailure((e as Error).message);
     }
   }
+  const content = <>
+    {failure && <p role="alert" lang="en">{failure}</p>}
+    {theme.error && <p role="alert" lang="en">{theme.error.message}</p>}
+    {language.error && <p role="alert" lang="en">{language.error.message}</p>}
+    {!publicPage && user?.locked && (
+      <p role="status" lang={language.locale}>{copy("locked")}</p>
+    )}
+    {publicPage || marketPage || galleryPage || newsPage || changelogPage || feedbackReviewPage ? (
+      <Outlet />
+    ) : session.isPending ? (
+      <p role="status" lang={language.locale}>{copy("opening")}</p>
+    ) : session.isError && !session.data ? (
+      <p role="alert" lang="en">{session.error.message}</p>
+    ) : user ? (
+      <Outlet key={user.locked ? "locked" : "unlocked"} />
+    ) : <>
+      <section className="intro">
+        <p className="eyebrow">Silkroad Online</p>
+        <h1>{copy("partyRoster")}</h1>
+        <div className="actions">
+          <Link to="/market">{copy("browseMarket")}</Link>
+          <Link to="/layouts">{copy("browseLayouts")}</Link>
+          <Link to="/changelog">{copy("changelog")}</Link>
+        </div>
+        <p>{copy("signInHelp")}</p>
+        <a className={buttonVariants()} href="/auth/login">{copy("signIn")}</a>
+      </section>
+      {pathname === "/" && <Suspense fallback={null}><RecentNews /></Suspense>}
+    </>}
+  </>;
+  const footer = user && <footer className="site-footer" id="dashboard-display" tabIndex={-1}>
+    <FeedbackControls key={session.data?.cache_scope} page={pathname} scope={session.data?.cache_scope ?? null}
+      csrf={session.data?.csrf_token ?? ""} locked={user.locked} />
+    <div className="dashboard-display-controls" role="group" aria-label={copy("displaySettings")}>
+      <LanguageMenu control={language} />
+      <ThemeMenu control={theme} />
+      <ThemeToggle control={theme} />
+    </div>
+  </footer>;
+  const contentLanguage = englishPage ? "en" : undefined;
   return (
     <LocaleContext.Provider value={language.locale}>
-      <header>
-        <div className="bar">
-          <Link to="/" className="brand">
-            <span className="mark" aria-hidden="true">
-              S
-            </span>
-            Sroster
-          </Link>
-          {user && !publicPage && (
-            <>
-              <nav aria-label={copy("navigation")} className="main-navigation"
-                data-icon-style={appearance.data?.icon_style ?? "standard"}>
-                <Link to="/" activeOptions={{ exact: true }}><NavigationIcon icon={Users} />{copy("roster")}</Link>
-                <Link to="/map"><NavigationIcon icon={Map} tone="sky" />{copy("map")}</Link>
-                <Link to="/items"><NavigationIcon icon={Package} tone="gold" />{copy("items")}</Link>
-                <Link to="/market"><NavigationIcon icon={Store} tone="gold" />{copy("market")}</Link>
-                <Link to="/layouts"><NavigationIcon icon={LayoutTemplate} tone="lilac" />{copy("layouts")}</Link>
-                <Link to="/history"><NavigationIcon icon={History} tone="sky" />{copy("history")}</Link>
-                <Link to="/schedules"><NavigationIcon icon={CalendarDays} tone="sky" />{copy("schedules")}</Link>
-                <Link to="/notes"><NavigationIcon icon={NotebookPen} tone="lilac" />{copy("notes")}</Link>
-                <Link to="/alerts"><NavigationIcon icon={ShieldAlert} tone="gold" />{copy("alerts")}</Link>
-                <AlertBell csrf={session.data?.csrf_token ?? ""} locked={user.locked} />
-                <NotificationLink />
-                <Link to="/installations"><NavigationIcon icon={Plug} tone="sky" />{copy("installations")}</Link>
-                <Link to="/sharing"><NavigationIcon icon={Share2} tone="lilac" />{copy("sharing")}</Link>
-                <Link to="/overlay"><NavigationIcon icon={Tv} tone="lilac" />{copy("overlay")}</Link>
-                <Link to="/preferences"><NavigationIcon icon={Settings} tone="sky" />{copy("preferences")}</Link>
-                <Link to="/changelog"><NavigationIcon icon={ListChecks} tone="sky" />{copy("changelog")}</Link>
-                <Link to="/news"><NavigationIcon icon={Newspaper} tone="gold" />{copy("news")}</Link>
-              </nav>
-              <div className="user">
-                <span className={online ? "online" : "muted"}>
-                  {copy(online ? "live" : "connecting")}
-                </span>
-                <Link to="/account" aria-label={copy("account")}>
-                  {user.name}
-                </Link>
-                <ThemeMenu control={theme} />
-                <LanguageMenu control={language} />
-                <DashboardLock user={user} csrf={session.data!.csrf_token!} />
-                <a href="/auth/login?select_account=true">{copy("switchAccount")}</a>
-                <Button variant="outline" onClick={signOut}>
-                  {copy("signOut")}
-                </Button>
-              </div>
-            </>
-          )}
-        </div>
-      </header>
-      <main tabIndex={-1} lang={englishPage ? "en" : undefined}>
-        {failure && <p role="alert" lang="en">{failure}</p>}
-        {theme.error && <p role="alert" lang="en">{theme.error.message}</p>}
-        {language.error && <p role="alert" lang="en">{language.error.message}</p>}
-        {!publicPage && user?.locked && (
-          <p role="status" lang={language.locale}>{copy("locked")}</p>
-        )}
-        {publicPage || marketPage || galleryPage || newsPage || changelogPage || feedbackReviewPage ? (
-          <Outlet />
-        ) : session.isPending ? (
-          <p role="status" lang={language.locale}>{copy("opening")}</p>
-        ) : session.isError && !session.data ? (
-          <p role="alert" lang="en">{session.error.message}</p>
-        ) : user ? (
-          <Outlet key={user.locked ? "locked" : "unlocked"} />
-        ) : <>
-          <section className="intro">
-            <p className="eyebrow">Silkroad Online</p>
-            <h1>{copy("partyRoster")}</h1>
-            <div className="actions">
-              <Link to="/market">{copy("browseMarket")}</Link>
-              <Link to="/layouts">{copy("browseLayouts")}</Link>
-              <Link to="/changelog">{copy("changelog")}</Link>
-            </div>
-            <p>{copy("signInHelp")}</p>
-            <a className={buttonVariants()} href="/auth/login">
-              {copy("signIn")}
-            </a>
-          </section>
-          {pathname === "/" && <Suspense fallback={null}><RecentNews /></Suspense>}
-        </>}
-      </main>
-      {user && <footer className="site-footer">
-        <FeedbackControls key={session.data?.cache_scope} page={pathname} scope={session.data?.cache_scope ?? null}
-          csrf={session.data?.csrf_token ?? ""} locked={user.locked} />
-        <LanguageMenu control={language} />
-        <ThemeToggle control={theme} />
-      </footer>}
+      {user && !publicPage ? (
+        <DashboardShell key={session.data?.cache_scope} user={user} csrf={session.data?.csrf_token ?? ""} online={online}
+          iconStyle={appearance.data?.icon_style ?? "standard"} contentLanguage={contentLanguage}
+          signOut={signOut} footer={footer}>
+          {content}
+        </DashboardShell>
+      ) : <>
+        <header className="public-header"><div className="bar"><Brand /></div></header>
+        <main tabIndex={-1} lang={contentLanguage}>{content}</main>
+        {footer}
+      </>}
     </LocaleContext.Provider>
   );
 }

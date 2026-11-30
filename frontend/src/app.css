@@ -249,27 +249,10 @@
   gap: 0.65rem;
   margin-block: 1rem;
 }
-.main-navigation {
-  flex: 1 1 38rem;
-  min-width: 0;
-  flex-wrap: wrap;
-  gap: 0.3rem 0.65rem;
-}
-.main-navigation a, .character-navigation nav a {
+.character-navigation nav a {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-}
-.main-navigation a {
-  min-height: 2.75rem;
-  padding-inline: 0.35rem 0.55rem;
-  border: 1px solid transparent;
-  border-radius: 0.4rem;
-}
-.main-navigation a[aria-current] {
-  border-color: var(--line);
-  background: var(--panel);
-  font-weight: 650;
 }
 .navigation-icon {
   --navigation-accent: var(--mint);

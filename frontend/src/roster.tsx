@@ -1,8 +1,7 @@
 import { lazy, Suspense, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { PageTour } from "./guided-tours";
-import { api, type Party } from "./lib/api";
+import { useParty } from "./lib/party";
 import { display } from "./measurements";
 import { OrganizedRoster } from "./roster-organization";
 import { RosterNextSteps } from "./roster-next-steps";
@@ -19,11 +18,7 @@ const TodayPanel = lazy(() =>
 
 export function PartyView({ csrf }: { csrf: string }) {
   const [workspace, setWorkspace] = useState<MapWorkspace>({ drafts: {} });
-  const roster = useQuery({
-    queryKey: ["party"],
-    queryFn: () => api<Party>("/api/party"),
-    refetchInterval: 15000,
-  });
+  const roster = useParty({ refetchInterval: 15000 });
   if (roster.isPending) return <p role="status">Loading character reports…</p>;
   if (roster.error) return <p role="alert">{roster.error.message}</p>;
   const { online, members, mean_rate, now } = roster.data;

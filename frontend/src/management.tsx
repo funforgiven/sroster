@@ -11,7 +11,8 @@ const PictureLinks = lazy(() =>
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog } from "@base-ui/react/dialog";
 import { Button } from "./components/ui/button";
-import { api, post, type Item, type Party } from "./lib/api";
+import { api, post, type Item } from "./lib/api";
+import { useParty } from "./lib/party";
 import { Link } from "@tanstack/react-router";
 import { display, Inventory } from "./measurements";
 import { useSession } from "./lib/session";
@@ -164,10 +165,7 @@ export function Installations({ csrf }: { csrf: string }) {
         ? 3000
         : false,
   });
-  const roster = useQuery({
-    queryKey: ["party"],
-    queryFn: () => api<Party>("/api/party"),
-  });
+  const roster = useParty();
   const ownedCharacters = roster.data?.members.filter((character) => character.access === "owner") ?? [];
   const issue = useWrite<{ id: number; token: string }>(
     "/api/installations",

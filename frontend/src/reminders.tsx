@@ -1,14 +1,12 @@
 import { useState } from "react";
-import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell } from "lucide-react";
-import { NavigationIcon } from "./components/navigation-icon";
 import { Button } from "./components/ui/button";
 import { PageTour } from "./guided-tours";
 import { api, post } from "./lib/api";
 import { type Locale, useCopy, useLocale } from "./lib/locale";
 import { notesCopy } from "./lib/notes-copy";
 import { shellCopy } from "./lib/shell-copy";
+import { useSession } from "./lib/session";
 
 const kinds = ["time", "level", "gold", "death", "offline", "bot_stop"] as const;
 type Kind = typeof kinds[number];
@@ -179,27 +177,19 @@ interface Notification {
   fired: number;
   read: boolean;
 }
-function useNotifications() {
+export function useNotifications() {
+  const scope = useSession().data?.cache_scope ?? null;
   return useQuery({
     meta: { characterAccess: true },
-    queryKey: ["notifications"],
-    queryFn: () =>
+    queryKey: ["notifications", scope],
+    enabled: !!scope,
+    queryFn: ({ signal }) =>
       api<{ unread: number; notifications: Notification[] }>(
         "/api/notifications",
+        { signal },
       ),
     refetchInterval: 5000,
   });
-}
-export function NotificationLink() {
-  const copy = useCopy(shellCopy);
-  const locale = useLocale();
-  const query = useNotifications();
-  return (
-    <Link to="/notifications">
-      <NavigationIcon icon={Bell} tone="gold" />
-      {copy("reminders")}{query.data?.unread ? ` (${query.data.unread.toLocaleString(locale)})` : ""}
-    </Link>
-  );
 }
 export function Notifications({ csrf }: { csrf: string }) {
   const t = useCopy(notesCopy);
