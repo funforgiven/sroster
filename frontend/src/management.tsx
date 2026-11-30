@@ -101,7 +101,7 @@ function Rotation({
             ).toLocaleTimeString()}
             . Its next new report activates the replacement.
           </p>
-          {issue.data && (
+          {issue.data?.expires === installation.rotation_expires && (
             <>
               <code className="secret">{issue.data.token}</code>
               <Button variant="outline" onClick={() => issue.reset()}>
