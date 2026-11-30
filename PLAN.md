@@ -328,7 +328,7 @@ Prerequisite for this table: Connected Blade; other characters available for com
 
 ### Individual phBot settings observed on the Blade
 
-On 2026-11-30 the subscribed character UI exposed the following 455 named settings. Each row records an **observed-only** reference control. Gameplay execution and Sroster parity are **open** for these settings. The prerequisite for each reference observation was the connected Blade and its synchronized configuration. The entry point combines the character sidebar section, tab and labeled control.
+On 2026-11-30 the subscribed character UI exposed the following 455 named settings. Each row records the observed reference control. The saved protection comparisons below identify controls also verified in Sroster. Native editing and gameplay effects remain open unless a separate round-trip check is recorded. The prerequisite for each reference observation was the connected Blade and its synchronized configuration. The entry point combines the character sidebar section, tab and labeled control.
 
 For each acceptance check, use a disposable phBot profile. Read the original value, change this setting through the Sroster API, confirm it in the frontend and phBot, and reload the profile. Repeat with the other valid state, then restore the original. Verify read-only viewers cannot write and a gameplay grantee cannot target another character. The fixture below supplies the behavior-specific check. Thresholds also need tests immediately below, at and above the configured value. Where a label is abbreviated in the reference UI, read the associated field and unit before implementing the setting.
 
@@ -940,7 +940,7 @@ For each acceptance check, use a disposable phBot profile. Read the original val
 
 ### Saved protection comparisons on 2026-11-30
 
-Each field below was compared between the private Sroster character view and the corresponding SROverseer control. All 45 matched on the Blade. All six publishers delivered complete field sets after the Blade-first rollout. The setting values are available in the authenticated application. Native file writes remain a separate acceptance check.
+The Blade’s private Sroster character view matched SROverseer on all 92 fields below. After the Blade-first rollout all six publishers reported all 92 fields. The oldest report was 19 seconds old, all six were botting, and only the Blade advertised gameplay commands. These checks compared saved readings. Native editing, restoration and gameplay effects remain open.
 
 <details>
 <summary>32 potion and 13 socket-stone comparisons</summary>
@@ -992,6 +992,61 @@ Each field below was compared between the private Sroster character view and the
 | Sockets | Iron Wall threshold | Matched | Edit and restore on a disposable profile. |
 | Sockets | Socket Stone of Concentration | Matched | Edit and restore on a disposable profile. |
 | Sockets | Socket Stone of Rapidity | Matched | Edit and restore on a disposable profile. |
+
+</details>
+
+<details>
+<summary>47 return, pet and stat allocation comparisons</summary>
+
+| Protection tab and group | Field | Read comparison | Remaining acceptance check |
+| --- | --- | --- | --- |
+| Return · Potions and inventory | Return at HP potion threshold | Matched | Edit and restore on a disposable profile. |
+| Return · Potions and inventory | HP potion threshold | Matched | Edit and restore on a disposable profile. |
+| Return · Potions and inventory | 5 or fewer MP potions left | Matched | Edit and restore on a disposable profile. |
+| Return · Potions and inventory | Out of universal pills | Matched | Edit and restore on a disposable profile. |
+| Return · Potions and inventory | Out of vigors | Matched | Edit and restore on a disposable profile. |
+| Return · Potions and inventory | Out of arrows/bolts | Matched | Edit and restore on a disposable profile. |
+| Return · Potions and inventory | Out of speed scrolls | Matched | Edit and restore on a disposable profile. |
+| Return · Potions and inventory | Inventory is full | Matched | Edit and restore on a disposable profile. |
+| Return · Potions and inventory | Weapon durability | Matched | Edit and restore on a disposable profile. |
+| Return · Potions and inventory | Shield durability | Matched | Edit and restore on a disposable profile. |
+| Return · Potions and inventory | Armor durability | Matched | Edit and restore on a disposable profile. |
+| Return · Potions and inventory | Union Party Tickets | Matched | Edit and restore on a disposable profile. |
+| Return · Potions and inventory | Energy of Life | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Return before next hour | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Minutes before next hour | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Return every interval | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Return interval | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Return at a set time | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Stop after scheduled return | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Return and disconnect | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Return and disconnect interval | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Return for Styria | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Stop for Styria | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Return below party size | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Party size threshold | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Disconnect every interval | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Disconnect interval | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Reset play time (VTC) | Matched | Edit and restore on a disposable profile. |
+| Return · Time | Reset play time EXP ratio | Matched | Edit and restore on a disposable profile. |
+| Return · Training | Return when dead | Matched | Edit and restore on a disposable profile. |
+| Return · Training | Return immediately if dead outside the training area | Matched | Edit and restore on a disposable profile. |
+| Return · Training | Return if not attacked | Matched | Edit and restore on a disposable profile. |
+| Return · Training | Time without an attack | Matched | Edit and restore on a disposable profile. |
+| Return · Training | Unique spawns near you | Matched | Edit and restore on a disposable profile. |
+| Return · Training | Job transport dies | Matched | Edit and restore on a disposable profile. |
+| Return · Training | Pink status | Matched | Edit and restore on a disposable profile. |
+| Return · Training | Murder status (disconnect) | Matched | Edit and restore on a disposable profile. |
+| Return · Training | Teleport wait | Matched | Edit and restore on a disposable profile. |
+| Pet return | Pet recovery kits | Matched | Edit and restore on a disposable profile. |
+| Pet return | Pet revive | Matched | Edit and restore on a disposable profile. |
+| Pet return | Pet feed | Matched | Edit and restore on a disposable profile. |
+| Pet return | Abnormal state | Matched | Edit and restore on a disposable profile. |
+| Pet return | Transport recovery kits | Matched | Edit and restore on a disposable profile. |
+| Pet return | Pick pet full | Matched | Edit and restore on a disposable profile. |
+| Stat points | Automatically add stat points | Matched | Edit and restore on a disposable profile. |
+| Stat points | Strength | Matched | Edit and restore on a disposable profile. |
+| Stat points | Intelligence | Matched | Edit and restore on a disposable profile. |
 
 </details>
 
@@ -1087,7 +1142,7 @@ A milestone closes when its Sroster API, browser and corresponding fixture or li
 | Roster and private inventory | Identity and reports | Personal group membership, collapse and character ordering passed. Verify column choices and dashboard layouts. Match avatar, job equipment, sorting and the remaining nonempty containers to phBot. |
 | Events and progress | Character identity and ordered reports | Verify drops against a natural event, level durations, job progression, daily XP and botting time, storage observations and transfer-adjusted gold history. |
 | Gameplay and schedules | Current grants and exact publisher targeting | Exercise per-action settings, full recurrence, town and disconnect on isolated characters and keep a receipt for each outcome. |
-| Character configuration | Gameplay and a disposable profile with a known restore path | 45 saved potion and socket readings matched the reference. Round-trip each remaining setting, including dependent thresholds, lists and ordering. Exercise native save, backup, failure and restoration. |
+| Character configuration | Gameplay and a disposable profile with a known restore path | 92 saved potion, socket, return, pet and stat allocation readings matched the reference. Round-trip each remaining setting, including dependent thresholds, lists and ordering. Exercise native save, backup, failure and restoration. |
 | Maps and routes | Scoped live spatial observations | Verify terrain and region transitions, nearby actors and events, planner costs, stops, script modes and import/export. |
 | Notes, alert delivery and chat | Access control, native events and durable delivery | Exercise note privacy under character grants and finish multi-device push, quiet hours, Discord and encrypted chat with test recipients and channel filters. |
 | Market and public features | Private inventory, current access grants and public field projections | Verify opt-in stall publication and search, share permission changes and OBS sources against an anonymous visitor. |

@@ -120,6 +120,58 @@ PROTECTION_FIELDS = {
         "VigorMPDelay", "UniversalDelay", "PurificationDelay",
     ),
 }
+# A null bound identifies a boolean. Integers have an inclusive maximum.
+RETURN_FIELDS = {
+    "HP": None,
+    "HPReturnAmount": 1000,
+    "MP": None,
+    "Universal": None,
+    "Vigor": None,
+    "Arrows/Bolts": None,
+    "Speed": None,
+    "Inventory": None,
+    "Weapon Durability": None,
+    "Shield Durability": None,
+    "Armor Durability": None,
+    "Union Party Tickets": None,
+    "Energy of Life": None,
+    "ReturnBeforeNextHour": None,
+    "ReturnBeforeNextHourMinutes": 59,
+    "ReturnEvery": None,
+    "ReturnEveryMinutes": 100000,
+    "ReturnAt": None,
+    "ReturnAtStop": None,
+    "ReturnAndDisconnect": None,
+    "ReturnAndDisconnectMinutes": 100000,
+    "ReturnStyria": None,
+    "ReturnStyriaStop": None,
+    "ReturnPartyLessThan": None,
+    "ReturnPartyLessThanAmount": 8,
+    "Disconnect": None,
+    "DisconnectMinutes": 100000,
+    "Reset Play Time": None,
+    "Reset Play Time Ratio": 100,
+    "Death": None,
+    "ReturnImmediatelyDeadOutsideTrainingArea": None,
+    "ReturnIfNotAttackedWithin": None,
+    "ReturnIfNotAttackedWithinMinutes": 100000,
+    "Unique": None,
+    "TransportDeath": None,
+    "ReturnPinkStatus": None,
+    "ReturnMurderStatus": None,
+    "TeleportWait": 600000,
+    "Pet Recovery": None,
+    "Pet Revive": None,
+    "Pet Feed": None,
+    "Pet Abnormal State": None,
+    "Transport Recovery": None,
+    "Pick Pet Full": None,
+}
+STAT_FIELDS = {
+    "Add": None,
+    "Str": 1000,
+    "Int": 1000,
+}
 last_protection = None
 
 
@@ -136,18 +188,31 @@ def saved_protection(native, expected):
             raw = stream.read(4_194_305)
         if len(raw) > 4_194_304:
             return None
-        section = json.loads(raw.decode("utf-8-sig")).get("AutoPotions")
-        if not isinstance(section, dict):
+        profile = json.loads(raw.decode("utf-8-sig"))
+        if not isinstance(profile, dict):
             return None
         values = {}
-        for unit, fields in PROTECTION_FIELDS.items():
-            for key in fields:
-                v = section.get(key)
-                if ((unit == "toggle" and type(v) is bool)
-                        or (unit == "percent" and type(v) in (int, float) and 0 <= v <= 100)
-                        or (unit == "ms" and type(v) is int and 0 <= v <= 600000)):
-                    values[key] = v
-        return values
+        potions = profile.get("AutoPotions")
+        if isinstance(potions, dict):
+            for unit, fields in PROTECTION_FIELDS.items():
+                for key in fields:
+                    v = potions.get(key)
+                    if ((unit == "toggle" and type(v) is bool)
+                            or (unit == "percent" and type(v) in (int, float) and 0 <= v <= 100)
+                            or (unit == "ms" and type(v) is int and 0 <= v <= 600000)):
+                        values[key] = v
+        town = profile.get("Town")
+        returns = town.get("Return") if isinstance(town, dict) else None
+        stat_points = profile.get("Stat Points")
+        for prefix, section, rules in (("return.", returns, RETURN_FIELDS), ("stat.", stat_points, STAT_FIELDS)):
+            if isinstance(section, dict):
+                for key, maximum in rules.items():
+                    v = section.get(key)
+                    if maximum is None and type(v) is bool:
+                        values[prefix + key] = v
+                    elif maximum is not None and type(v) is int and 0 <= v <= maximum:
+                        values[prefix + key] = v
+        return values if any(isinstance(s, dict) for s in (potions, returns, stat_points)) else None
     except (OSError, ValueError, AttributeError, TypeError, KeyError, RecursionError):
         return None
 

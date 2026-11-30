@@ -7,7 +7,7 @@ type Field = {
   section: string;
   key: string;
   label: string;
-  unit: "toggle" | "percent" | "ms";
+  unit: "toggle" | "percent" | "ms" | "count" | "minutes" | "integer_percent";
 };
 type Profile = {
   profile: string | null;
@@ -19,7 +19,15 @@ function value(field: Field, data: Profile) {
   const setting = data.values?.[field.key];
   if (setting === undefined) return "Unavailable";
   if (typeof setting === "boolean") return setting ? "On" : "Off";
-  return setting.toLocaleString() + (field.unit === "ms" ? " ms" : "%");
+  const suffix = {
+    toggle: "",
+    percent: "%",
+    integer_percent: "%",
+    count: "",
+    minutes: " min",
+    ms: " ms",
+  };
+  return setting.toLocaleString() + suffix[field.unit];
 }
 export function SavedProtection({ id }: { id: string }) {
   const [open, setOpen] = useState(false);

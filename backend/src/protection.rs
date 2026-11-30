@@ -22,6 +22,8 @@ struct Field {
     key: String,
     label: String,
     unit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max: Option<u64>,
 }
 
 static FIELDS: LazyLock<Vec<Field>> = LazyLock::new(|| {
@@ -44,7 +46,13 @@ fn valid(key: &str, value: &Value) -> bool {
     match field.unit.as_str() {
         "toggle" => value.is_boolean(),
         "percent" => value.as_f64().is_some_and(|p| (0.0..=100.0).contains(&p)),
-        "ms" => value.as_u64().is_some_and(|n| n <= 600000),
+        "ms" => value
+            .as_u64()
+            .is_some_and(|n| n <= field.max.unwrap_or(600000)),
+        "count" | "minutes" | "integer_percent" => value
+            .as_u64()
+            .zip(field.max)
+            .is_some_and(|(v, max)| v <= max),
         _ => false,
     }
 }

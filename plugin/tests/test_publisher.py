@@ -164,12 +164,17 @@ class PublisherTests(unittest.TestCase):
 
     def test_saved_profile_exports_only_cataloged_gameplay_scalars_from_the_active_file(self):
         fields = json.loads((Path(__file__).resolve().parents[2]/"backend/src/protection-fields.json").read_text())
-        self.assertEqual({key for names in self.plugin.PROTECTION_FIELDS.values() for key in names}, {f["key"] for f in fields})
+        existing = {key for names in self.plugin.PROTECTION_FIELDS.values() for key in names}
+        extra = {prefix+key:limit for prefix, rules in (("stat.",self.plugin.STAT_FIELDS),("return.",self.plugin.RETURN_FIELDS)) for key,limit in rules.items()}
+        self.assertEqual(existing | extra.keys(), {f["key"] for f in fields})
+        self.assertEqual(extra, {f["key"]:f.get("max") for f in fields if f["key"] not in existing})
         filename="Legion_Blade.Hunt.json"
         path=self.root/filename
-        raw={"AutoPotions":{"UseHP":True,"HPUsePercent":80.5,"HPUseDelay":1000,"SitMP":"private","UseMP":2,"MPSitPercent":101,"Unknown":"private"},"Chat":{"Name":"private"}}
+        raw={"AutoPotions":{"UseHP":True,"HPUsePercent":80.5,"HPUseDelay":1000,"SitMP":"private","UseMP":2,"MPSitPercent":101,"Unknown":"private"},"Chat":{"Name":"private"},
+             "Town":{"Return":{"Death":False,"HPReturnAmount":55,"ReturnPartyLessThanAmount":9,"Inventory":1,"ReturnAtTime":"private"}},
+             "Stat Points":{"Add":True,"Str":2,"Int":-1}}
         path.write_text(json.dumps(raw),encoding="utf-8-sig")
-        selected={"UseHP":True,"HPUsePercent":80.5,"HPUseDelay":1000}
+        selected={"UseHP":True,"HPUsePercent":80.5,"HPUseDelay":1000,"return.Death":False,"return.HPReturnAmount":55,"stat.Add":True,"stat.Str":2}
         self.assertEqual(self.plugin.saved_protection(str(path),filename),selected)
         self.assertIsNone(self.plugin.saved_protection(str(path),"Legion_Bard.Hunt.json"))
         with tempfile.TemporaryDirectory() as other:

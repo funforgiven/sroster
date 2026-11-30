@@ -35,7 +35,7 @@ async fn protection_fields_follow_the_active_profile_and_current_grants() {
             .body(Body::empty())
             .unwrap()
     };
-    let sample = json!({"UseHP":true,"HPUsePercent":80.5,"HPUseDelay":1000});
+    let sample = json!({"UseHP":true,"HPUsePercent":80.5,"HPUseDelay":1000,"stat.Add":true,"stat.Str":2,"return.Inventory":false,"return.ReturnPartyLessThanAmount":8});
     assert_eq!(
         api.clone()
             .oneshot(submit("Blade", "Other", sample.clone()))
@@ -57,6 +57,10 @@ async fn protection_fields_follow_the_active_profile_and_current_grants() {
         json!({"UseHP":1}),
         json!({"HPUsePercent":101}),
         json!({"HPUseDelay":0.5}),
+        json!({"return.ReturnPartyLessThanAmount":9}),
+        json!({"return.Reset Play Time Ratio":50.5}),
+        json!({"stat.Int":-1}),
+        json!({"stat.Str":true}),
     ] {
         assert_eq!(
             api.clone()
