@@ -192,3 +192,13 @@ CREATE TABLE IF NOT EXISTS schedule_commands (
     command TEXT PRIMARY KEY REFERENCES gameplay_commands(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS commands_by_schedule ON schedule_commands(schedule);
+
+CREATE TABLE IF NOT EXISTS stream_overlays (
+    owner INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    settings TEXT NOT NULL CHECK(json_valid(settings)),
+    panel_digest TEXT UNIQUE,
+    drops_digest TEXT UNIQUE,
+    session_at INTEGER NOT NULL,
+    session_event INTEGER NOT NULL
+);

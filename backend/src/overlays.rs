@@ -1,0 +1,287 @@
+use crate::{
+    auth,
+    db::{ApiError, App, Result},
+};
+use axum::{
+    Json,
+    extract::State,
+    http::{HeaderMap, StatusCode, header},
+};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Corner {
+    #[default]
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+pub struct Settings {
+    characters: Vec<i64>,
+    corner: Corner,
+    hide_names: bool,
+    split: bool,
+    panels: bool,
+    level_xp: bool,
+    hp_mp: bool,
+    drops: bool,
+    session_totals: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Save {
+    revision: u32,
+    settings: Settings,
+}
+#[derive(Deserialize)]
+pub struct Version {
+    revision: u32,
+}
+
+fn missing() -> ApiError {
+    ApiError(StatusCode::NOT_FOUND, "Overlay unavailable.")
+}
+fn conflict() -> ApiError {
+    ApiError(
+        StatusCode::CONFLICT,
+        "The overlay has changed. Reload before editing.",
+    )
+}
+fn decode(raw: &str) -> Result<Settings> {
+    serde_json::from_str(raw).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Overlay settings unavailable.",
+        )
+    })
+}
+
+pub async fn manage(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let owner = auth::user(&app, &headers).await?.id;
+    app.db(move |db|{
+        let tx=db.transaction()?;
+        let mut query=tx.prepare("SELECT id,name,server FROM sroster_character WHERE owner_id=?1 ORDER BY server,name")?;
+        let characters=query.query_map([owner],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?})))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let saved:Option<(u32,String,bool,i64)>=tx.query_row("SELECT revision,settings,panel_digest IS NOT NULL,session_at FROM stream_overlays WHERE owner=?1",
+            [owner],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
+        let (revision,settings,active,session)=match saved {
+            Some((rev,raw,active,start))=>(rev,decode(&raw)?,active,Some(start)),
+            None=>(0,Settings{panels:true,hide_names:true,level_xp:true,..Settings::default()},false,None)
+        };
+        Ok(Json(json!({"settings":settings,"revision":revision,"active":active,"session_at":session,"characters":characters})))
+    }).await
+}
+
+pub async fn save(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(edit): Json<Save>,
+) -> Result<Json<Value>> {
+    let owner = auth::writer(&app, &headers).await?.id;
+    let ids = &edit.settings.characters;
+    if ids.len() > 64
+        || ids.iter().any(|id| *id <= 0)
+        || ids.iter().collect::<HashSet<_>>().len() != ids.len()
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Invalid overlay character selection.",
+        ));
+    }
+    app.db(move |db|{
+        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let old:Option<(u32,String)>=tx.query_row("SELECT revision,settings FROM stream_overlays WHERE owner=?1",[owner],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        if old.as_ref().map_or(0,|(rev,_)|*rev)!=edit.revision{return Err(conflict());}
+        for char_id in &edit.settings.characters {
+            tx.query_row("SELECT 1 FROM sroster_character WHERE id=?1 AND owner_id=?2",params![char_id,owner],|_|Ok(()))?;
+        }
+        // Changing source boundaries invalidates previously issued bearer capabilities.
+        let revoke=match old{Some((_,raw))=>decode(&raw)?.split!=edit.settings.split,None=>false} || edit.settings.characters.is_empty();
+        let revision=edit.revision.checked_add(1).ok_or_else(conflict)?;
+        tx.execute("INSERT INTO stream_overlays(owner,revision,settings,session_at,session_event) VALUES(?1,?2,?3,unixepoch(),(SELECT coalesce(max(id),0) FROM character_events))
+            ON CONFLICT(owner) DO UPDATE SET settings=excluded.settings,revision=excluded.revision,
+            panel_digest=CASE WHEN ?4 THEN NULL ELSE panel_digest END,drops_digest=CASE WHEN ?4 THEN NULL ELSE drops_digest END",
+            params![owner,revision,json!(edit.settings).to_string(),revoke])?;
+        tx.commit()?;Ok(Json(json!({"revision":revision})))
+    }).await
+}
+
+pub async fn issue(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(version): Json<Version>,
+) -> Result<Json<Value>> {
+    let owner = auth::writer(&app, &headers).await?.id;
+    let origin = app.origin.clone();
+    app.db(move |db|{
+        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (revision,raw):(u32,String)=tx.query_row("SELECT revision,settings FROM stream_overlays WHERE owner=?1",[owner],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        if revision!=version.revision {return Err(conflict());}
+        let settings=decode(&raw)?;
+        if settings.characters.is_empty(){return Err(ApiError(StatusCode::CONFLICT,"Select an owned character first."));}
+        let main=auth::random();
+        let drops=settings.split.then(auth::random);
+        tx.execute("UPDATE stream_overlays SET revision=revision+1,panel_digest=?2,drops_digest=?3 WHERE owner=?1",
+            params![owner,auth::digest(&main),drops.as_deref().map(auth::digest)])?;
+        tx.commit()?;
+        Ok(Json(json!({"revision":revision+1,"panel":format!("{origin}/stream/#{main}"),"drops":drops.map(|t|format!("{origin}/stream/#{t}"))})))
+    }).await
+}
+
+pub async fn revoke(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(version): Json<Version>,
+) -> Result<StatusCode> {
+    let owner = auth::writer(&app, &headers).await?.id;
+    app.db(move |db|{
+        if db.execute("UPDATE stream_overlays SET panel_digest=NULL,drops_digest=NULL,revision=revision+1 WHERE owner=?1 AND revision=?2",params![owner,version.revision])?==0{return Err(conflict());}
+        Ok(())
+    }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn reset(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(version): Json<Version>,
+) -> Result<StatusCode> {
+    let owner = auth::writer(&app, &headers).await?.id;
+    app.db(move |db|{
+        if db.execute("UPDATE stream_overlays SET session_at=unixepoch(),session_event=(SELECT coalesce(max(id),0) FROM character_events),revision=revision+1 WHERE owner=?1 AND revision=?2",params![owner,version.revision])?==0{return Err(conflict());}
+        Ok(())
+    }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn data(
+    db: &Connection,
+    owner: i64,
+    settings: Settings,
+    drops_only: bool,
+    started: i64,
+    after_event: i64,
+) -> Result<Value> {
+    let mut panels = Vec::new();
+    let mut drops = Vec::new();
+    let with_drops = settings.drops && (drops_only || !settings.split);
+    for (ordinal, id) in settings.characters.iter().enumerate() {
+        let row: Option<(String, String, Option<i64>)> = db
+            .query_row(
+                "SELECT name,latest,account_id FROM sroster_character WHERE owner_id=?1 AND id=?2",
+                params![owner, id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((name, raw, account)) = row else {
+            continue;
+        };
+        let display = if settings.hide_names {
+            format!("Character {}", ordinal + 1)
+        } else {
+            name
+        };
+        if !drops_only && settings.panels {
+            let stats: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
+            let mut panel = json!({"name":display});
+            for (enabled, fields) in [
+                (settings.level_xp, &["level", "xp", "max_xp"][..]),
+                (settings.hp_mp, &["hp", "hp_max", "mp", "mp_max"][..]),
+            ] {
+                if enabled {
+                    for field in fields {
+                        if stats[*field].is_number() {
+                            panel[*field] = stats[*field].clone();
+                        }
+                    }
+                }
+            }
+            if settings.session_totals {
+                let (deaths,items,gold):(i64,i64,Option<i64>)=db.query_row("SELECT count(*) FILTER (WHERE kind='death'),
+                    count(*) FILTER (WHERE kind IN ('drop','rare_drop')),sum(amount-previous) FILTER (WHERE kind='gold')
+                    FROM character_events WHERE character=?1 AND account IS ?2 AND id>?4 AND at>=?3",
+                    params![id,account,started,after_event],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+                panel["session"] =
+                    json!({"deaths":deaths,"drops":items,"carried_gold_change":gold});
+            }
+            panels.push(panel);
+        }
+        if with_drops {
+            let mut q=db.prepare("SELECT at,kind,label FROM character_events WHERE character=?1 AND account IS ?2
+                AND id>?4 AND kind IN ('drop','rare_drop') AND at>=max(?3,unixepoch()-15) ORDER BY at DESC,id DESC LIMIT 8")?;
+            for row in q.query_map(params![id,account,started,after_event],|r|Ok(json!({"name":display,"at":r.get::<_,i64>(0)?,"rare":r.get::<_,String>(1)?=="rare_drop","item":r.get::<_,Option<String>>(2)?})) )?{drops.push(row?);}
+        }
+    }
+    drops.sort_by_key(|d| std::cmp::Reverse(d["at"].as_i64()));
+    drops.truncate(8);
+    Ok(json!({"corner":settings.corner,"panels":panels,"drops":drops}))
+}
+
+pub async fn public(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .filter(|v| v.len() == 43 && v.is_ascii())
+        .ok_or_else(missing)?;
+    let hash = auth::digest(token);
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        let (owner, raw, drops_only, started, after_event): (i64, String, bool, i64, i64) = tx
+            .query_row(
+            "SELECT owner,settings,drops_digest IS ?1,session_at,session_event FROM stream_overlays
+            WHERE panel_digest=?1 OR drops_digest=?1",
+            [hash],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
+        Ok(Json(data(
+            &tx,
+            owner,
+            decode(&raw)?,
+            drops_only,
+            started,
+            after_event,
+        )?))
+    })
+    .await
+}
+
+pub async fn preview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let owner = auth::user(&app, &headers).await?.id;
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        let row: Option<(String, i64, i64)> = tx
+            .query_row(
+                "SELECT settings,session_at,session_event FROM stream_overlays WHERE owner=?1",
+                [owner],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((raw, started, after_event)) = row else {
+            return Ok(Json(json!({"corner":"top_left","panels":[],"drops":[]})));
+        };
+        let mut settings = decode(&raw)?;
+        // Show the two sources together in the owner's preview.
+        settings.split = false;
+        Ok(Json(data(
+            &tx,
+            owner,
+            settings,
+            false,
+            started,
+            after_event,
+        )?))
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests;

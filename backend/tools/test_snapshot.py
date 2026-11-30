@@ -21,6 +21,7 @@ class SnapshotTest(unittest.TestCase):
                     INSERT INTO sroster_character VALUES(1,'test','char',0,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
                     INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
                         VALUES('wake',1,1,'start_bot',60,3,'UTC',1,1,unixepoch()+120);
+                    INSERT INTO stream_overlays VALUES(1,1,'{}','panel','drops',unixepoch(),0);
                     INSERT INTO web_sessions VALUES('private',1,'csrf',unixepoch()+60);
                     INSERT INTO oidc_attempts VALUES('private','state','nonce','secret',unixepoch()+60);
                     INSERT INTO gameplay_commands VALUES
@@ -37,6 +38,7 @@ class SnapshotTest(unittest.TestCase):
                     for table in ("web_sessions", "oidc_attempts"):
                         self.assertEqual(db.execute("SELECT count(*) FROM " + table).fetchone(), (0,))
             with closing(sqlite3.connect(restored)) as db:
+                self.assertEqual(db.execute("SELECT panel_digest,drops_digest,revision FROM stream_overlays").fetchone(),(None,None,2))
                 self.assertEqual(db.execute("SELECT enabled,revision FROM schedules").fetchone(), (0,2))
                 self.assertEqual(db.execute("SELECT status FROM gameplay_commands ORDER BY id").fetchall(),
                                  [("cancelled",), ("dispatched",), ("done",)])

@@ -8,6 +8,7 @@ mod items;
 mod live;
 mod map;
 mod notes;
+mod overlays;
 mod reminders;
 mod roster;
 mod schedules;
@@ -138,6 +139,12 @@ fn router(state: db::App) -> Router {
             "/api/notes/{id}",
             get(notes::detail).put(notes::save).delete(notes::remove),
         )
+        .route("/api/overlay", get(overlays::manage).put(overlays::save))
+        .route("/api/overlay/links", post(overlays::issue))
+        .route("/api/overlay/revoke", post(overlays::revoke))
+        .route("/api/overlay/session", post(overlays::reset))
+        .route("/api/overlay/preview", get(overlays::preview))
+        .route("/api/public/stream", get(overlays::public))
         .route("/api/schedules", get(schedules::list))
         .route(
             "/api/schedules/{id}",

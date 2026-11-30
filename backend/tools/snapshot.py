@@ -40,6 +40,8 @@ def snapshot(source, destination, restore):
                     if table in tables:
                         db.execute("DELETE FROM " + table)
                 if restore:
+                    if "stream_overlays" in tables:
+                        db.execute("UPDATE stream_overlays SET panel_digest=NULL,drops_digest=NULL,revision=revision+1 WHERE panel_digest IS NOT NULL OR drops_digest IS NOT NULL")
                     if "schedules" in tables:
                         db.execute("UPDATE schedules SET enabled=0,revision=revision+1 WHERE enabled=1")
                     db.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE status='queued'")
