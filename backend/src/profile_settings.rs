@@ -201,6 +201,9 @@ fn valid_value(field: &Field, value: &Value) -> bool {
                 .is_ok_and(|time| time.format("%H:%M").to_string() == value)
         }),
         "player_name" => value.as_str().is_some_and(|name| name.is_empty() || crate::telemetry::label(name, 120)),
+        "text" => value.as_str().zip(field.max).is_some_and(|(text, max)| {
+            text.is_empty() || (crate::telemetry::label(text, max as usize) && text.encode_utf16().count() <= max as usize)
+        }),
         "percent" => value.as_f64().is_some_and(|p| (0.0..=100.0).contains(&p)),
         "distance" => value.as_f64().zip(field.max).is_some_and(|(n, max)| n >= 0.0 && n <= max as f64),
         "ordered_names" | "invite_rules" | "player_names" => value.as_array().is_some_and(|names| {
@@ -211,6 +214,7 @@ fn valid_value(field: &Field, value: &Value) -> bool {
         "ms" => value
             .as_u64()
             .is_some_and(|n| n <= field.max.unwrap_or(600000)),
+        "level" => value.as_u64().zip(field.max).is_some_and(|(n, max)| (1..=max).contains(&n)),
         "count" | "minutes" | "seconds" | "integer_percent" => value
             .as_u64()
             .zip(field.max)
@@ -332,6 +336,15 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
     let settings: Map<String, Value> = serde_json::from_str(&settings).map_err(|_| {
         ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved profile settings unavailable.")
     })?;
+    let matching_levels = ["party.matchingStartLvl", "party.matchingEndLvl"];
+    if matches!(panel, Panel::Party) && matching_levels.iter().any(|key| changes.contains_key(*key)) {
+        let [lower, upper] = matching_levels.map(|key| {
+            changes.get(key).or_else(|| settings.get(key)).and_then(Value::as_u64)
+        });
+        if !lower.zip(upper).is_some_and(|(lower, upper)| lower <= upper) {
+            return Ok(false);
+        }
+    }
     Ok(changes.iter().any(|(key, value)| settings.get(key) != Some(value))
         && changes.iter().all(|(key, value)| settings.get(key).zip(panel.field(key)).is_some_and(|(previous, field)| {
             match editing_unit(panel, field, attack_membership) {

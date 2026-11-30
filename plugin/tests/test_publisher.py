@@ -1839,17 +1839,23 @@ class PublisherTests(unittest.TestCase):
         native = {"Party": {
             "Accept All Invites": True, "Accept Invites From List": True, "AutoAcceptParty": False,
             "Invite All Players": False, "Invite From List": False,
+            "Accept Delay": 0, "LeaveIfLeaderNotInList": True, "LeaveIfLeaderIsInTrainingArea": False,
             "InviteList": ["^(Cleric|Bard)$", "^Leader$"], "Party Leader Names": ["Leader"],
             "Matching Player Name": "", "Password": "fixture", "PartyInviteType": 3,
+            "MatchingTitle": "Forming", "Matching Join Title": "Joining", "DoNotRemoveMatching": False,
+            "matchingStartLvl": 1, "matchingEndLvl": 140,
         }, "Other": {"foo": 7}}
         current = self.plugin.party_fields(native)
         self.assertEqual(current["party.accept_mode"], "conflict")
         self.assertEqual(current["party.invite_mode"], "unset")
+        self.assertEqual(current["party.leave_mode"], "unlisted_leader")
         self.assertNotIn("party.Password", current)
         changes = {
             "party.accept_mode": "listed", "party.invite_mode": "all",
             "party.InviteList": ["^NewName$", "^(Cleric|Bard)$"],
             "party.Party Leader Names": ["NewName"], "party.Matching Player Name": "NewName",
+            "party.leave_mode": "training_area", "party.Accept Delay": 3600, "party.DoNotRemoveMatching": True,
+            "party.MatchingTitle": "🚀" * 32, "party.Matching Join Title": "", "party.matchingEndLvl": 255,
         }
         session = self.plugin.game_session_id(self.plugin.game_epoch)
         revision = self.plugin.party_settings_revision(session, "Hunt", current)
@@ -1861,6 +1867,8 @@ class PublisherTests(unittest.TestCase):
             **native["Party"], "Accept All Invites": False, "Invite All Players": True,
             "InviteList": changes["party.InviteList"], "Party Leader Names": ["NewName"],
             "Matching Player Name": "NewName",
+            "LeaveIfLeaderNotInList": False, "LeaveIfLeaderIsInTrainingArea": True, "Accept Delay": 3600,
+            "MatchingTitle": "🚀" * 32, "Matching Join Title": "", "DoNotRemoveMatching": True, "matchingEndLvl": 255,
         })
         self.assertEqual(updated["Other"], native["Other"])
         self.assertTrue(native["Party"]["Accept All Invites"])
@@ -1868,11 +1876,18 @@ class PublisherTests(unittest.TestCase):
             {"party.accept_mode": "conflict"}, {"party.InviteList": [".*"]},
             {"party.InviteList": ["^(Cleric|Bard)$"] * 2}, {"party.Party Leader Names": ["^Player$"]},
             {"party.Matching Player Name": "Player 1"}, {"party.Password": "changed"},
+            {"party.MatchingTitle": "🚀" * 33}, {"party.Matching Join Title": "A\nB"}, {"party.Accept Delay": 3601},
+            {"party.matchingEndLvl": 0}, {"party.matchingStartLvl": 141}, {"party.matchingStartLvl": 25, "party.matchingEndLvl": 20},
+            {"party.leave_mode": "unset"},
         ):
             self.assertIsNone(self.plugin.edit_party(native, current, invalid))
         self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
         partial = {"Party": {"Accept All Invites": True, "AutoInviteParty": False}}
         self.assertEqual(self.plugin.party_fields(partial), {"party.AutoInviteParty": False})
+        incomplete = {"Party": {"matchingStartLvl": 3, "MatchingTitle": "Old profile"}}
+        incomplete_fields = self.plugin.party_fields(incomplete)
+        self.assertIsNone(self.plugin.edit_party(incomplete, incomplete_fields, {"party.matchingStartLvl": 5}))
+        self.assertIsNotNone(self.plugin.edit_party(incomplete, incomplete_fields, {"party.MatchingTitle": "Updated"}))
 
     def test_union_party_settings_publish_and_keep_lists_independent(self):
         native = {"Party": {"InviteList": ["^Leader$"]}, "Union Party": {

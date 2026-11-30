@@ -575,15 +575,21 @@ PARTY_FIELDS = {
     "party": {
         "AutoAcceptParty": ("toggle", None),
         "AutoInviteParty": ("toggle", None),
+        "Accept Delay": ("seconds", 3600),
         "PartyAcceptNearTrainingArea": ("toggle", None),
         "PartyAllowInvite": ("toggle", None),
         "PartyRefuseInvites": ("toggle", None),
         "InviteList": ("invite_rules", None),
         "Party Leader Names": ("player_names", None),
         "AutoFormParty": ("toggle", None),
+        "DoNotRemoveMatching": ("toggle", None),
+        "MatchingTitle": ("text", 64),
+        "matchingStartLvl": ("level", 255),
+        "matchingEndLvl": ("level", 255),
         "Join By Name": ("toggle", None),
         "Join By Title": ("toggle", None),
         "Matching Player Name": ("player_name", None),
+        "Matching Join Title": ("text", 64),
     },
     "union": {
         "AcceptUnionPartyInvites": ("toggle", None),
@@ -593,9 +599,12 @@ PARTY_FIELDS = {
     },
 }
 PARTY_MODES = {
-    "party.accept_mode": ("Accept All Invites", "Accept Invites From List"),
-    "party.invite_mode": ("Invite All Players", "Invite From List"),
+    "party.accept_mode": (("Accept All Invites", "all"), ("Accept Invites From List", "listed")),
+    "party.invite_mode": (("Invite All Players", "all"), ("Invite From List", "listed")),
+    "party.leave_mode": (("LeaveIfLeaderNotInList", "unlisted_leader"),
+                         ("LeaveIfLeaderIsInTrainingArea", "training_area")),
 }
+PARTY_MATCHING_LEVELS = ("party.matchingStartLvl", "party.matchingEndLvl")
 # The matching vSRO profile and reference panel identify this value. Other ordinals need native fixtures.
 UNION_PARTY_VSRO_DISTRIBUTIONS = {0: "exp_free_items_random"}
 
@@ -607,6 +616,10 @@ def valid_profile_value(value, unit, maximum):
         return isinstance(value, list) and len(value) <= 48 and all(valid_label(name) for name in value)
     if unit == "player_name":
         return value == "" or valid_label(value)
+    if unit == "text":
+        return value == "" or (valid_label(value, maximum) and len(value.encode("utf-16-le")) <= maximum * 2)
+    if unit == "level":
+        return type(value) is int and 1 <= value <= maximum
     if unit in ("distance", "percent"):
         return type(value) in (int, float) and 0 <= value <= maximum
     return type(value) is int and 0 <= value <= maximum
@@ -674,11 +687,11 @@ def party_fields(profile):
     values = read_profile_fields(profile, PARTY_SECTIONS, PARTY_FIELDS) or {}
     native = profile_section(profile, PARTY_SECTIONS["party"])
     if isinstance(native, dict):
-        for key, (everyone, listed) in PARTY_MODES.items():
-            flags = native.get(everyone), native.get(listed)
+        for key, ((first_flag, first_value), (second_flag, second_value)) in PARTY_MODES.items():
+            flags = native.get(first_flag), native.get(second_flag)
             if all(type(flag) is bool for flag in flags):
                 values[key] = {
-                    (True, False): "all", (False, True): "listed",
+                    (True, False): first_value, (False, True): second_value,
                     (False, False): "unset", (True, True): "conflict",
                 }[flags]
     union = profile_section(profile, PARTY_SECTIONS["union"])
@@ -796,18 +809,22 @@ def edit_party(saved, current, changes):
     if (not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys()
             or "union.distribution" in changes):
         return None
+    if any(key in changes for key in PARTY_MATCHING_LEVELS):
+        lower, upper = (changes.get(key, current.get(key)) for key in PARTY_MATCHING_LEVELS)
+        if type(lower) is not int or type(upper) is not int or lower > upper:
+            return None
     updated = deepcopy(saved)
     ordinary = {}
     for key, value in changes.items():
         mode = PARTY_MODES.get(key)
         if mode is None:
             ordinary[key] = value
-        elif value in ("all", "listed"):
-            everyone, listed = mode
-            updated["Party"][everyone] = value == "all"
-            updated["Party"][listed] = value == "listed"
         else:
-            return None
+            (first_flag, first_value), (second_flag, second_value) = mode
+            if value not in (first_value, second_value):
+                return None
+            updated["Party"][first_flag] = value == first_value
+            updated["Party"][second_flag] = value == second_value
     if not patch_profile_fields(updated, current, ordinary, PARTY_SECTIONS, PARTY_FIELDS):
         return None
     result = party_fields(updated)

@@ -144,7 +144,7 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Bot → Notifications** shows native event switches, log visibility and local logging options for the active profile. Add `"bot_notifications"` to the character’s `command_characters` entry under `settings` for reviewed changes. Configure Sroster’s own delivery in **Alerts**. [Bot notifications API](docs/api.md#saved-bot-notification-settings)
 
-**Social → Party** has separate Party, Options and Matching views. Options contains the invitation policies and saved player lists. Matching includes automatic listing, join modes and the matching player name. Enable `"party"` in the character’s `command_characters` entry under `settings` to let gameplay users review and save these settings. [Party API](docs/api.md#saved-party-settings)
+**Social → Party** has separate Party, Options and Matching views. Options contains the invitation policies, accept delay, leave policy and saved player lists. Matching includes the listing title and level range, whether to keep the listing, and the player or title to join. Enable `"party"` in the character’s `command_characters` entry under `settings` to let gameplay users review and save these settings. [Party API](docs/api.md#saved-party-settings)
 
 On a fresh Party roster, open **Lists** beside a member to review the exact invite, leader, resurrection or protect list change. Invite and leader shortcuts use the `"party"` opt-in. Resurrection and protect shortcuts use `"attack"` and a publisher that supports member-list edits. [Party member lists API](docs/api.md#party-member-list-shortcuts)
 

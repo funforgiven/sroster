@@ -20,7 +20,7 @@ type Field = {
   key: string;
   label: string;
   unit: "toggle" | "percent" | "ms" | "count" | "minutes" | "seconds" | "clock" | "integer_percent" | "distance"
-    | "ordered_names" | "invite_rules" | "player_names" | "player_name" | "choice";
+    | "ordered_names" | "invite_rules" | "player_names" | "player_name" | "choice" | "text" | "level";
   max?: number;
   whole_number?: boolean;
   bulk_toggle?: boolean;
@@ -67,10 +67,11 @@ export type ProfileUpdate = {
 
 const unitLabel: Record<Field["unit"], string> = {
   toggle: "", percent: "%", integer_percent: "%", count: "", minutes: "min", seconds: "s", clock: "", ms: "ms",
-  distance: "units", ordered_names: "", invite_rules: "", player_names: "", player_name: "", choice: "",
+  distance: "units", ordered_names: "", invite_rules: "", player_names: "", player_name: "", choice: "", text: "", level: "",
 };
 const exactPlayerName = /^[A-Za-z0-9_]{1,64}$/;
 const clockTime = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+const matchingLevelKeys = ["party.matchingStartLvl", "party.matchingEndLvl"];
 
 function displayValue(field: Field, setting: Setting | undefined) {
   if (setting === undefined) return "Unavailable";
@@ -86,6 +87,10 @@ function maximum(field: Field) {
   return field.max ?? (field.unit === "ms" ? 600000 : 100);
 }
 
+function minimum(field: Field) {
+  return field.unit === "level" ? 1 : 0;
+}
+
 function parseValue(field: Field, raw: Draft): Setting | undefined {
   if (field.unit === "ordered_names" || field.unit === "invite_rules" || field.unit === "player_names") {
     return Array.isArray(raw) ? raw : undefined;
@@ -98,12 +103,16 @@ function parseValue(field: Field, raw: Draft): Setting | undefined {
   if (field.unit === "player_name") {
     return typeof raw === "string" && (raw === "" || exactPlayerName.test(raw)) ? raw : undefined;
   }
+  if (field.unit === "text") {
+    return typeof raw === "string" && (raw === "" || (raw.trim() && raw.length <= maximum(field) && !/[\p{Cc}\p{Cs}]/u.test(raw)))
+      ? raw : undefined;
+  }
   if (field.unit === "clock") {
     return typeof raw === "string" && raw.length === 5 && clockTime.test(raw) ? raw : undefined;
   }
   if (typeof raw !== "string" || !raw.trim()) return undefined;
   const value = Number(raw);
-  if (Number.isFinite(value) && value >= 0 && value <= maximum(field)
+  if (Number.isFinite(value) && value >= minimum(field) && value <= maximum(field)
     && (fractional(field) || Number.isInteger(value))) return value;
 }
 
@@ -176,7 +185,12 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
     return sameSetting(next, previous) ? [] : [{ field, previous, next }];
   });
   const invalid = edits.some(({ next }) => next === undefined);
-  const ready = !pending && edits.length > 0 && !invalid;
+  const [lower, upper] = matchingLevelKeys.map((key) => (
+    edits.find(({ field }) => field.key === key)?.next ?? data.values?.[key]
+  ));
+  const invalidMatchingLevels = panel === "party" && edits.some(({ field }) => matchingLevelKeys.includes(field.key))
+    && (typeof lower !== "number" || typeof upper !== "number" || lower > upper);
+  const ready = !pending && edits.length > 0 && !invalid && !invalidMatchingLevels;
   function change(key: string, raw: Draft) {
     setDraft((previous) => ({ ...previous, [key]: raw }));
     setReview(false);
@@ -226,9 +240,10 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
                 <option key={choice.value} value={choice.value} disabled={choice.read_only}>{choice.label}</option>
               ))}
             </select>
-          ) : field.unit === "player_name" ? (
+          ) : field.unit === "player_name" || field.unit === "text" ? (
             <input type="text" aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
-              maxLength={64} disabled={pending} aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
+              maxLength={field.unit === "player_name" ? 64 : maximum(field)} disabled={pending}
+              aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
               onChange={(event) => change(field.key, event.target.value)} />
           ) : field.unit === "clock" ? (
             <input type="time" aria-label={field.label} step={60} value={typeof raw === "string" ? raw : String(previous)}
@@ -237,7 +252,7 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
           ) : (
             <label className="protection-value">
               <input type="number" aria-label={unit ? `${field.label} (${unit})` : field.label}
-                min={0} max={maximum(field)} step={fractional(field) ? "any" : "1"}
+                min={minimum(field)} max={maximum(field)} step={fractional(field) ? "any" : "1"}
                 aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
                 value={typeof raw === "string" ? raw : previous} disabled={pending}
                 onChange={(event) => change(field.key, event.target.value)} />
@@ -248,6 +263,7 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
       })}
     </dl>
     {invalid && <p role="alert">Check the highlighted settings before saving.</p>}
+    {invalidMatchingLevels && <p role="alert">Both matching levels must be available, and the minimum must be at most the maximum.</p>}
     {review && <section className="stack" aria-label={`Review ${panelTitles[panel].toLowerCase()} changes`}>
       <h3>Review {panelTitles[panel].toLowerCase()} changes</h3>
       <p>Save to {character.name} on {character.server} and reload {profileLabel(profile)} in phBot.</p>

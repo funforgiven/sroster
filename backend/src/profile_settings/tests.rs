@@ -401,8 +401,10 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
                 "profile":"Hunt","expected_revision":revision,"changes":changes,
             }}).to_string())).unwrap()).await.unwrap().status()
     };
-    let keys = ["party.accept_mode","party.AutoAcceptParty","party.InviteList","party.Party Leader Names",
-        "party.Matching Player Name","union.AcceptUnionPartyInvites","union.AutoUnionPartyInvite",
+    let keys = ["party.accept_mode","party.leave_mode","party.Accept Delay","party.AutoAcceptParty",
+        "party.InviteList","party.Party Leader Names","party.Matching Player Name","party.MatchingTitle",
+        "party.Matching Join Title","party.matchingStartLvl","party.matchingEndLvl","party.DoNotRemoveMatching",
+        "union.AcceptUnionPartyInvites","union.AutoUnionPartyInvite",
         "union.UnionPartyInvite","union.UnionPartyAccept","union.distribution"];
     let report = |at, revision: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
         "profile":"Hunt","bot_controls":true,"party_edit_revision":revision,"party_edit_keys":keys,
@@ -413,9 +415,11 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
     let revision = "a".repeat(64);
     let newer = "b".repeat(64);
     let values = json!({
-        "party.accept_mode":"conflict","party.AutoAcceptParty":false,
+        "party.accept_mode":"conflict","party.leave_mode":"unlisted_leader","party.Accept Delay":0,
+        "party.AutoAcceptParty":false,
         "party.InviteList":["^(Cleric|Bard)$","^Leader$"],"party.Party Leader Names":["Leader"],
-        "party.Matching Player Name":"",
+        "party.Matching Player Name":"","party.MatchingTitle":"Listing","party.Matching Join Title":"Other group",
+        "party.matchingStartLvl":1,"party.matchingEndLvl":140,"party.DoNotRemoveMatching":false,
         "union.AcceptUnionPartyInvites":false,"union.AutoUnionPartyInvite":true,
         "union.UnionPartyInvite":[],"union.UnionPartyAccept":["^(Cleric|Bard)$"],
         "union.distribution":"exp_free_items_random",
@@ -436,6 +440,9 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
     assert!(distribution["choices"].as_array().unwrap().iter().all(|choice| choice["read_only"] == true));
     let changes = json!({"party.accept_mode":"listed","party.InviteList":["^Bard$","^(Cleric|Bard)$"],
         "party.Party Leader Names":["Bard"],"party.Matching Player Name":"Bard",
+        "party.leave_mode":"training_area","party.Accept Delay":3600,"party.MatchingTitle":"⚔ Night party",
+        "party.Matching Join Title":"","party.matchingStartLvl":255,"party.matchingEndLvl":255,
+        "party.DoNotRemoveMatching":true,
         "union.AcceptUnionPartyInvites":true,"union.AutoUnionPartyInvite":false,
         "union.UnionPartyInvite":["^Leader$"],"union.UnionPartyAccept":[]});
     assert_eq!(queue(&revision, changes.clone()).await, 404);
@@ -444,7 +451,10 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         Ok(())
     }).await.unwrap();
     for change in [json!({"party.accept_mode":"unset"}), json!({"party.Matching Player Name":"Bard | Cleric"}),
-        json!({"union.distribution":"unrecognized"}), json!({"union.distribution":1})] {
+        json!({"union.distribution":"unrecognized"}), json!({"union.distribution":1}),
+        json!({"party.Accept Delay":3601}), json!({"party.matchingEndLvl":0}),
+        json!({"party.MatchingTitle":"A\nB"}), json!({"party.Matching Join Title":"🚀".repeat(33)}),
+        json!({"party.leave_mode":"conflict"})] {
         assert_eq!(queue(&revision, change).await, 400);
     }
     for change in [
@@ -453,6 +463,8 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         json!({"party.Party Leader Names":["^Leader$"]}),
         json!({"party.Join By Title":true}),
         json!({"party.AutoAcceptParty":false}),
+        json!({"party.matchingStartLvl":141}),
+        json!({"party.matchingStartLvl":100,"party.matchingEndLvl":99}),
         json!({"union.UnionPartyInvite":["^(Cleric|Bard)$"]}),
     ] {
         assert_eq!(queue(&revision, change).await, 409);
