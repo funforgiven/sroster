@@ -3,6 +3,7 @@ mod activity;
 mod quest_catalog;
 mod pick_rules;
 mod town_buy;
+mod trade_items;
 mod appearance;
 mod admissions;
 mod alerts;
@@ -400,6 +401,7 @@ fn router(state: db::App) -> Router {
         .route("/api/characters/{id}/pet", get(profile_settings::pet))
         .route("/api/characters/{id}/quest_options", get(profile_settings::quest_options))
         .route("/api/characters/{id}/trade_options", get(profile_settings::trade_options))
+        .route("/api/characters/{id}/trade-items", get(trade_items::get))
         .route("/api/characters/{id}/containers", get(containers::list))
         .route("/api/map/preferences", get(map::preferences::get))
         .route("/api/map/preferences/events", axum::routing::put(map::events::set_preferences))
@@ -486,6 +488,7 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/pet", post(profile_settings::ingest_pet))
         .route("/v1/quest_options", post(profile_settings::ingest_quest_options))
         .route("/v1/trade_options", post(profile_settings::ingest_trade_options))
+        .route("/v1/trade-items", post(trade_items::ingest).layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)))
         .route("/v1/quest-catalog", post(quest_catalog::ingest).layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)))
         .route("/v1/quest-rules", post(quest_catalog::rules::ingest).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/v1/report", post(telemetry::ingest))

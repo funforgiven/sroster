@@ -6,6 +6,7 @@ import type { Character } from "./lib/api";
 import { display, ItemTable, useCharacterContainers } from "./measurements";
 import { profileLabel } from "./native-selection";
 import { SavedProfileSettings } from "./profile-settings";
+import { TradeItems } from "./trade-items";
 
 const cargoSections = [
   ["transport", "Transport cargo"],
@@ -18,7 +19,7 @@ export default function CharacterTrade({ id, character, canWrite, csrf }: {
   canWrite: boolean;
   csrf: string;
 }) {
-  const [tab, setTab] = useState<"loop" | "options">("loop");
+  const [tab, setTab] = useState<"loop" | "items" | "options">("loop");
   const cargo = useCharacterContainers(id, tab === "loop");
   const jobType = typeof character.job_type === "string" ? character.job_type : "";
   const nickname = typeof character.job_name === "string" ? character.job_name : "";
@@ -29,6 +30,7 @@ export default function CharacterTrade({ id, character, canWrite, csrf }: {
   return <Tabs.Root value={tab} onValueChange={setTab} className="stack">
     <Tabs.List className="actions inventory-tabs" aria-label="Trade views">
       <Tabs.Tab value="loop" className={buttonVariants({ variant: "outline" })}>Loop</Tabs.Tab>
+      <Tabs.Tab value="items" className={buttonVariants({ variant: "outline" })}>Items</Tabs.Tab>
       <Tabs.Tab value="options" className={buttonVariants({ variant: "outline" })}>Options</Tabs.Tab>
     </Tabs.List>
     <Tabs.Panel value="loop" keepMounted><div className="stack">
@@ -73,6 +75,9 @@ export default function CharacterTrade({ id, character, canWrite, csrf }: {
         })}
     </section>
     </div></Tabs.Panel>
+    <Tabs.Panel value="items">
+      <TradeItems id={id} character={character} csrf={csrf} canWrite={canWrite} />
+    </Tabs.Panel>
     <Tabs.Panel value="options" keepMounted>
       <SavedProfileSettings id={id} character={character} canWrite={canWrite} csrf={csrf}
         panel="trade_options" section="Options" visible={tab === "options"} />

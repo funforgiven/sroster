@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 69;
+const SCHEMA_VERSION: i64 = 70;
 
 #[derive(Clone)]
 pub struct App {
@@ -241,9 +241,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_69_adds_trade_items_and_preserves_trade_settings_and_receipts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(&include_str!("schema.sql").replace(",'edit_trade_items'", "")).unwrap();
+        db.execute_batch("DROP TABLE trade_item_frames;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO trade_option_frames VALUES(1,1,1,'Hunt',12,'{}',NULL);
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(69,'previous','request',1,1,1,'set_trade_options','done',1,60);
+            PRAGMA user_version=69;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands g JOIN command_accounts a ON a.command=g.id
+            JOIN trade_option_frames f ON f.character=g.target AND a.account=f.account
+            WHERE g.id='previous' AND g.rowid=69 AND g.status='done' AND f.profile='Hunt'").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM trade_item_frames").unwrap().exists([]).unwrap());
+        db.execute("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('trade','request-items',1,1,1,'edit_trade_items','queued',2,60)", []).unwrap();
+    }
+
+    #[test]
     fn version_68_adds_trade_settings_and_keeps_existing_command_accounts() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(&include_str!("schema.sql").replace(",'set_trade_options'", "")).unwrap();
+        db.execute_batch(&include_str!("schema.sql").replace(",'set_trade_options','edit_trade_items'", "")).unwrap();
         db.execute_batch("DROP TABLE trade_option_frames;
             INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
             INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);

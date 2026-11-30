@@ -2286,8 +2286,80 @@ def save_quest_rules(source, session, params, script_path=None):
         db.close()
 
 
+TRADE_ITEM_LIMIT = 1024
+TRADE_QUANTITY_MAX = 2**31 - 1
+
+
+def project_trade_items(db):
+    rows = []
+    previous = 0
+    for item_id, code, name, enabled, quantity in db.execute(
+        """SELECT id,CASE WHEN length(servername)<=255 THEN servername END,CASE WHEN length(name)<=255 THEN name END,
+                  enabled,quantity FROM trade ORDER BY id LIMIT ?""", (TRADE_ITEM_LIMIT + 1,),
+    ):
+        if social_int(item_id, previous + 1, 2**32 - 1) is None:
+            return None
+        previous = item_id
+        rows.append({"id": item_id, "code": code if valid_label(code, 255) else None, "name": social_label(name, 255),
+                     "enabled": social_flag(enabled), "quantity": social_int(quantity, 0, TRADE_QUANTITY_MAX)})
+    return rows if len(rows) <= TRADE_ITEM_LIMIT else None
+
+
+def read_trade_items(server, name):
+    return read_character_rules(server, name, project_trade_items)
+
+
+def can_edit_trade_items(config, me, _saved=None):
+    return (matches(config.get("trade_item_characters"), me)
+            and setting_enabled(config, me, "trade_items", "get_config_path"))
+
+
+def save_trade_items(source, session, params):
+    try:
+        import sqlite3
+    except ImportError:
+        return False
+    ids, changes = params["item_ids"], params["changes"]
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= TRADE_ITEM_LIMIT
+            or any(social_int(item_id, 1, 2**32 - 1) is None for item_id in ids) or len(set(ids)) != len(ids)
+            or not isinstance(changes, dict) or not changes or not changes.keys() <= {"enabled", "quantity"}
+            or any(type(value) is not bool if key == "enabled" else social_int(value, 0, TRADE_QUANTITY_MAX) is None
+                   for key, value in changes.items())):
+        return False
+    db = sqlite3.connect(source.as_uri() + "?mode=rw", uri=True, timeout=0.2)
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name='trade'").fetchone():
+                return False
+            rows = project_trade_items(db)
+            revision = character_rules_revision(session, "trade-items", rows)
+            if revision is None or revision != params["expected_revision"]:
+                return False
+            selected = {row["id"]: row for row in rows}
+            if any(item_id not in selected or selected[item_id]["code"] is None
+                   or any(selected[item_id][field] is None for field in changes) for item_id in ids):
+                return False
+            if all(selected[item_id][field] == value for item_id in ids for field, value in changes.items()):
+                return False
+            assignments = ",".join(field + "=?" for field in changes)
+            columns = ",".join(changes)
+            values = tuple(int(value) for value in changes.values())
+            for item_id in ids:
+                target = (item_id, selected[item_id]["code"])
+                changed = db.execute(f"UPDATE trade SET {assignments} WHERE id=? AND servername=?", values + target)
+                observed = db.execute(f"SELECT {columns} FROM trade WHERE id=? AND servername=?", target).fetchone()
+                if changed.rowcount != 1 or observed != values:
+                    db.rollback()
+                    return False
+        return True
+    finally:
+        db.close()
+
+
 pick_rules = CharacterRulePublisher("pick-rules", "pick_rule_characters", "rows", read_pick_rules, can_edit_pick_rules)
 town_buy = CharacterRulePublisher("town-buy", "town_buy_characters", "items", read_town_buy, can_edit_town_buy)
+trade_items = CharacterRulePublisher("trade-items", "trade_item_characters", "items", read_trade_items, can_edit_trade_items)
 quest_rules = CharacterRulePublisher("quest-rules", "quest_rule_characters", "rows", read_quest_rules, can_edit_quest_rules)
 
 
@@ -3554,6 +3626,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     profile = read_native_profile(*protection) if protection is not None else None
     pick_rules.observe(config, data, scope, profile)
     town_buy.observe(config, data, scope, profile)
+    trade_items.observe(config, data, scope, profile)
     quest_rules.observe(config, data, scope, profile)
     data.pop("quest_rules_bulk", None)
     if catalog is not None and data.get("quest_rules_edit") is True:
@@ -3660,6 +3733,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 last_quest_catalog = None
     pick_rules.send(config, envelope, scope[-1])
     town_buy.send(config, envelope, scope[-1])
+    trade_items.send(config, envelope, scope[-1])
     script_catalog = None
     if catalog is not None and data.get("quest_rules_edit") is True:
         choices = [{"id": token, "label": label} for token, label, _ in
@@ -4548,6 +4622,20 @@ def change_town_buy(config, me, cmd):
     return True
 
 
+def change_trade_items(config, me, cmd):
+    global next_report
+    params = cmd.get("parameters")
+    if (not isinstance(params, dict) or params.keys() != {"expected_revision", "item_ids", "changes"}
+            or not same_game_session(config, me, cmd) or not can_edit_trade_items(config, me)):
+        return False
+    source = character_db_path(me["server"], me["name"])
+    if source is None or not save_trade_items(source, game_session_id(game_epoch), params):
+        return False
+    trade_items.dirty.set()
+    next_report = 0
+    return True
+
+
 def change_quest_rules(config, me, cmd):
     global next_report
     params = cmd.get("parameters")
@@ -5208,6 +5296,8 @@ def handle_command():
                 success = change_pick_rules(cfg, me, cmd)
             elif cmd.get("action") == "edit_town_buy":
                 success = change_town_buy(cfg, me, cmd)
+            elif cmd.get("action") == "edit_trade_items":
+                success = change_trade_items(cfg, me, cmd)
             elif cmd.get("action") == "edit_quest_rules":
                 success = change_quest_rules(cfg, me, cmd)
             elif cmd.get("action") in PROFILE_WRITES:
@@ -5254,7 +5344,7 @@ def handle_command():
     except Exception:
         success = False
     ack_options = {}
-    if cmd.get("action") in (*PROFILE_WRITES, "edit_pick_rules", "edit_town_buy", "edit_quest_rules",
+    if cmd.get("action") in (*PROFILE_WRITES, "edit_pick_rules", "edit_town_buy", "edit_trade_items", "edit_quest_rules",
                              "reverse_return", "start_trade", "stop_trade",
                              *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]

@@ -2684,6 +2684,50 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM quest WHERE enabled=1 AND return_scroll=0 AND script=''")
                              .fetchone(), (751,))
 
+    def test_trade_items_use_the_character_table_and_save_a_revision_checked_selection(self):
+        database = self.root / "Legion_Blade.db3"
+        with sqlite3.connect(database) as db:
+            db.executescript("""CREATE TABLE trade(id INTEGER PRIMARY KEY, servername TEXT, name TEXT,
+                enabled BOOLEAN, quantity INTEGER); INSERT INTO trade VALUES
+                (16,'ITEM_A','Test silk',0,0),(27,'ITEM_B','Test pottery',1,21),(32,NULL,'Unknown item',0,0);
+                CREATE TABLE unrelated(value TEXT); INSERT INTO unrelated VALUES('untouched');""")
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "trade_item_characters": [target],
+                  "command_characters": [{**target, "settings": ["trade_items"]}]}
+        me = self.plugin.get_character_data()
+        scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
+        report = {**target, "game_session": self.plugin.game_session_id(self.plugin.game_epoch)}
+        with patch.object(self.plugin.phBot, "get_config_path", create=True), \
+             patch.object(self.plugin, "post") as send:
+            self.plugin.trade_items.observe(config, report, scope, None)
+            self.plugin.trade_items.send(config, target, scope[-1])
+            payload = send.call_args.args[1]
+            self.assertEqual(send.call_args.args[2], "trade-items")
+            self.assertTrue(report["trade_items_edit"])
+        self.assertEqual(payload["items"][0], {"id": 16, "name": "Test silk", "code": "ITEM_A", "enabled": False, "quantity": 0})
+        revision = payload["revision"]
+        params = {"expected_revision": revision, "item_ids": [16, 27], "changes": {"enabled": True, "quantity": 21}}
+
+        def change(overrides):
+            return self.plugin.change_trade_items(config, me, {"parameters": {**params, **overrides}})
+
+        with patch.object(self.plugin.phBot, "get_config_path", create=True), patch.object(self.plugin, "same_game_session", return_value=True):
+            self.assertFalse(change({"item_ids": [16, 32]}))
+            self.assertFalse(change({"item_ids": [16, 16]}))
+            self.assertFalse(change({"changes": {"quantity": 2**31}}))
+            with sqlite3.connect(database) as db:
+                db.execute("UPDATE trade SET servername='ITEM_REPLACED' WHERE id=27")
+            self.assertFalse(change({}))
+            with sqlite3.connect(database) as db:
+                self.assertEqual(db.execute("SELECT enabled,quantity FROM trade WHERE id=16").fetchone(), (0, 0))
+                db.execute("UPDATE trade SET servername='ITEM_B' WHERE id=27")
+            self.assertTrue(change({}))
+            self.assertFalse(change({}))
+        with sqlite3.connect(database) as db:
+            self.assertEqual(db.execute("SELECT id,enabled,quantity FROM trade ORDER BY id").fetchall(),
+                             [(16, 1, 21), (27, 1, 21), (32, 0, 0)])
+            self.assertEqual(db.execute("SELECT value FROM unrelated").fetchone(), ("untouched",))
+
     def test_town_buy_catalog_and_save_keep_other_items_and_tables_unchanged(self):
         from uuid import uuid4
 

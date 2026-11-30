@@ -231,6 +231,8 @@ Add `"start_trade"` and `"stop_trade"` independently to a character's `actions` 
 
 **Economy → Trade → Options** shows the active profile’s loop, return, town, thief and transport settings. Add `"trade_options"` under `settings` to enable reviewed changes for gameplay users. [Trade Options API](docs/api.md#saved-trade-options)
 
+**Economy → Trade → Items** shows saved Buy and Quantity values from the character’s phBot database. List the character in `trade_item_characters` to publish its items and add `"trade_items"` under `settings` to enable reviewed changes to a selection. [Trade Items API](docs/api.md#saved-trade-items)
+
 Economy → Alchemy shares a carried-item picker, 24-hour summary and Sroster queue across all seven Gear modes. **Show every item** saves a personal display preference across sessions. Plus still requires an eligible item from the current publisher. Enable the four native operations independently with `"add_alchemy_plus"`, `"start_alchemy"`, `"stop_alchemy"` and `"clear_alchemy_queue"` under `actions`. The six other modes direct players to phBot. Starting and clearing require separate confirmation because both affect phBot's entire native queue. [Alchemy API contract](docs/api.md#private-alchemy) · [phBot Alchemy API](https://plugins.phbot.org/phbot-api/alchemy)
 
 Use [plugin/update.py](plugin/update.py) with the pinned SSH configuration, Windows phBot directory and previously installed SHA-256 to stage updates. Reload the Blade first and verify its reports before reloading other instances.

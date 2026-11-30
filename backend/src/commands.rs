@@ -148,6 +148,9 @@ fn matches_saved_frame(db: &Connection, action: &str, character: i64, parameters
     if action == crate::town_buy::EDIT_ACTION {
         return crate::town_buy::matches_saved_edit(db, character, parameters);
     }
+    if action == crate::trade_items::EDIT_ACTION {
+        return crate::trade_items::matches_saved_edit(db, character, parameters);
+    }
     if action == crate::quest_catalog::rules::EDIT_ACTION {
         return crate::quest_catalog::rules::matches_saved_edit(db, character, parameters);
     }

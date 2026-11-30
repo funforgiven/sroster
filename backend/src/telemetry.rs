@@ -73,6 +73,9 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
     if let Some(revision) = input.get("town_buy_revision").and_then(Value::as_str).filter(|revision| hex_revision(revision)) {
         out.insert("town_buy_revision".into(), json!(revision));
     }
+    if let Some(revision) = input.get("trade_items_revision").and_then(Value::as_str).filter(|revision| hex_revision(revision)) {
+        out.insert("trade_items_revision".into(), json!(revision));
+    }
     for key in [
         "hp",
         "mp",
@@ -215,6 +218,11 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         && input.get("town_buy_edit").and_then(Value::as_bool) == Some(true)
     {
         out.insert("town_buy_edit".into(), json!(true));
+    }
+    if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
+        && out.contains_key("trade_items_revision") && input.get("trade_items_edit").and_then(Value::as_bool) == Some(true)
+    {
+        out.insert("trade_items_edit".into(), json!(true));
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
         && out.contains_key("profile") && out.contains_key("quest_catalog_revision") && out.contains_key("quest_rules_revision")

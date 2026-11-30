@@ -63,7 +63,7 @@
 .theme-menu-item[data-highlighted] { background: var(--table-surface); }
 .theme-menu-item[data-disabled] { opacity: .65; cursor: default; }
 .quest-review-rows { max-block-size: 22rem; overflow: auto; }
-[data-quest-selected] > * { background: color-mix(in srgb, var(--mint) 12%, var(--table-surface)); }
+:is([data-quest-selected], [data-trade-selected]) > * { background: color-mix(in srgb, var(--mint) 12%, var(--table-surface)); }
 .mastery-tree, .mastery-tree-children { list-style: none; padding: 0; margin-block: .35rem; }
 .mastery-tree-children { margin-inline-start: clamp(.6rem, 3vw, 1.5rem); border-inline-start: 1px solid var(--line); }
 .mastery-tree-row { display: flex; justify-content: space-between; align-items: center; gap: .45rem; padding: .2rem; }
@@ -913,6 +913,8 @@ body:has(.stream-page) {
   overflow: auto;
 }
 .quest-details-dialog { width: min(36rem, calc(100vw - 2rem)); }
+.trade-items-review { width: min(38rem, calc(100vw - 2rem)); }
+.trade-item-review-rows { max-block-size: 18rem; overflow: auto; overflow-wrap: anywhere; }
 .quest-notice { white-space: pre-wrap; overflow-wrap: anywhere; }
 .quest-details-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .25rem .8rem; }
 .quest-details-facts dd { margin: 0; overflow-wrap: anywhere; }
