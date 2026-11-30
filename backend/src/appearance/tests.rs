@@ -76,10 +76,30 @@ async fn appearance_is_shared_across_own_sessions_and_isolated_from_other_player
     assert_eq!(system["theme"], "system");
     assert_eq!(system["revision"], 7);
     assert_eq!(get(Some(&owner)).await.1, initial);
+
+    let language = |session: &str, revision: i64, value: &str| {
+        send("PUT", Some(session), "fixture-csrf", json!({"revision":revision,"locale":value}))
+    };
+    assert_eq!(language(&friend, 7, "pt").await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(send("PUT", Some(&friend), "bad", json!({"revision":7,"locale":"de"})).await.0, StatusCode::FORBIDDEN);
+    let german = json!({"revision":8,"character_page":"simple","icon_style":"color_badge","theme":"system","locale":"de"});
+    assert_eq!(language(&friend, 7, "de").await, (StatusCode::OK, german.clone()));
+    assert_eq!(get(Some(&second)).await.1, german);
+    assert_eq!(language(&second, 7, "tr").await.0, StatusCode::CONFLICT);
+    assert_eq!(get(Some(&owner)).await.1, initial);
+    let saved_dark = theme(&second, 8, "dark").await.1;
+    assert_eq!(saved_dark["locale"], "de");
+    assert_eq!(saved_dark["theme"], "dark");
+    for (revision, locale) in [(9, "tr"), (10, "es"), (11, "pt-BR"), (12, "en")] {
+        let result = language(&friend, revision, locale).await;
+        assert_eq!(result.0, StatusCode::OK);
+        assert_eq!(result.1["locale"], locale);
+    }
     app.db(|db| {
         db.execute("INSERT INTO dashboard_pins(player,encoded) VALUES(2,'fixture')", [])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(get(Some(&second)).await.1, system);
-    assert_eq!(theme(&second, 7, "light").await.0, StatusCode::LOCKED);
+    assert_eq!(get(Some(&second)).await.1["locale"], "en");
+    assert_eq!(theme(&second, 13, "light").await.0, StatusCode::LOCKED);
+    assert_eq!(language(&second, 13, "tr").await.0, StatusCode::LOCKED);
 }

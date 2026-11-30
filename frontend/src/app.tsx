@@ -30,9 +30,11 @@ import { useLiveRoster } from "./lib/live";
 import { PartyView } from "./roster";
 import { parseCharacterPanel, type CharacterPanel } from "./lib/character-panels";
 import { gallerySearch } from "./lib/layout-gallery";
-import { localeSearch } from "./lib/locale";
+import { copyFor, localeSearch, LocaleContext } from "./lib/locale";
+import { shellCopy } from "./lib/shell-copy";
 import { type ChangelogSearch } from "./changelog";
 import { ThemeMenu, ThemeToggle, useDashboardTheme } from "./theme";
+import { LanguageMenu, useDashboardLanguage } from "./language";
 import { FeedbackControls } from "./feedback";
 import "./app.css";
 
@@ -56,9 +58,14 @@ function DashboardLayout() {
   const changelogPage = pathname.replace(/\/$/, "") === "/changelog";
   const feedbackReviewPage = pathname === "/feedback/review" || pathname.startsWith("/feedback/review/");
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
+  const localNotes = ["/notes", "/notifications"].includes(pathname.replace(/\/$/, ""));
+  const englishPage = marketPage || galleryPage || feedbackReviewPage || publicPage ||
+    (!!user && !localNotes && !newsPage && !changelogPage);
   const online = useLiveRoster(!!user && !publicPage);
   const appearance = useAppearance(!!user);
   const theme = useDashboardTheme(session.data, appearance.data);
+  const language = useDashboardLanguage(session.data, appearance.data);
+  const copy = copyFor(shellCopy, language.locale);
   const [failure, setFailure] = useState("");
   async function signOut() {
     try {
@@ -70,7 +77,7 @@ function DashboardLayout() {
     }
   }
   return (
-    <>
+    <LocaleContext.Provider value={language.locale}>
       <header>
         <div className="bar">
           <Link to="/" className="brand">
@@ -81,73 +88,72 @@ function DashboardLayout() {
           </Link>
           {user && !publicPage && (
             <>
-              <nav aria-label="Main" className="main-navigation"
+              <nav aria-label={copy("navigation")} className="main-navigation"
                 data-icon-style={appearance.data?.icon_style ?? "standard"}>
-                <Link to="/" activeOptions={{ exact: true }}><NavigationIcon icon={Users} />Roster</Link>
-                <Link to="/map"><NavigationIcon icon={Map} tone="sky" />World map</Link>
-                <Link to="/items"><NavigationIcon icon={Package} tone="gold" />Items</Link>
-                <Link to="/market"><NavigationIcon icon={Store} tone="gold" />Market</Link>
-                <Link to="/layouts"><NavigationIcon icon={LayoutTemplate} tone="lilac" />Layouts</Link>
-                <Link to="/history"><NavigationIcon icon={History} tone="sky" />History</Link>
-                <Link to="/schedules"><NavigationIcon icon={CalendarDays} tone="sky" />Schedules</Link>
-                <Link to="/notes"><NavigationIcon icon={NotebookPen} tone="lilac" />Notes</Link>
-                <Link to="/alerts"><NavigationIcon icon={ShieldAlert} tone="gold" />Alerts</Link>
+                <Link to="/" activeOptions={{ exact: true }}><NavigationIcon icon={Users} />{copy("roster")}</Link>
+                <Link to="/map"><NavigationIcon icon={Map} tone="sky" />{copy("map")}</Link>
+                <Link to="/items"><NavigationIcon icon={Package} tone="gold" />{copy("items")}</Link>
+                <Link to="/market"><NavigationIcon icon={Store} tone="gold" />{copy("market")}</Link>
+                <Link to="/layouts"><NavigationIcon icon={LayoutTemplate} tone="lilac" />{copy("layouts")}</Link>
+                <Link to="/history"><NavigationIcon icon={History} tone="sky" />{copy("history")}</Link>
+                <Link to="/schedules"><NavigationIcon icon={CalendarDays} tone="sky" />{copy("schedules")}</Link>
+                <Link to="/notes"><NavigationIcon icon={NotebookPen} tone="lilac" />{copy("notes")}</Link>
+                <Link to="/alerts"><NavigationIcon icon={ShieldAlert} tone="gold" />{copy("alerts")}</Link>
                 <AlertBell csrf={session.data?.csrf_token ?? ""} locked={user.locked} />
                 <NotificationLink />
-                <Link to="/installations"><NavigationIcon icon={Plug} tone="sky" />Installations</Link>
-                <Link to="/sharing"><NavigationIcon icon={Share2} tone="lilac" />Sharing</Link>
-                <Link to="/overlay"><NavigationIcon icon={Tv} tone="lilac" />Stream overlay</Link>
-                <Link to="/preferences"><NavigationIcon icon={Settings} tone="sky" />Preferences</Link>
-                <Link to="/changelog"><NavigationIcon icon={ListChecks} tone="sky" />Changelog</Link>
-                <Link to="/news"><NavigationIcon icon={Newspaper} tone="gold" />News</Link>
+                <Link to="/installations"><NavigationIcon icon={Plug} tone="sky" />{copy("installations")}</Link>
+                <Link to="/sharing"><NavigationIcon icon={Share2} tone="lilac" />{copy("sharing")}</Link>
+                <Link to="/overlay"><NavigationIcon icon={Tv} tone="lilac" />{copy("overlay")}</Link>
+                <Link to="/preferences"><NavigationIcon icon={Settings} tone="sky" />{copy("preferences")}</Link>
+                <Link to="/changelog"><NavigationIcon icon={ListChecks} tone="sky" />{copy("changelog")}</Link>
+                <Link to="/news"><NavigationIcon icon={Newspaper} tone="gold" />{copy("news")}</Link>
               </nav>
               <div className="user">
                 <span className={online ? "online" : "muted"}>
-                  {online ? "Live" : "Connecting"}
+                  {copy(online ? "live" : "connecting")}
                 </span>
-                <Link to="/account" aria-label="Account">
+                <Link to="/account" aria-label={copy("account")}>
                   {user.name}
                 </Link>
                 <ThemeMenu control={theme} />
+                <LanguageMenu control={language} />
                 <DashboardLock user={user} csrf={session.data!.csrf_token!} />
-                <a href="/auth/login?select_account=true">Switch account</a>
+                <a href="/auth/login?select_account=true">{copy("switchAccount")}</a>
                 <Button variant="outline" onClick={signOut}>
-                  Sign out
+                  {copy("signOut")}
                 </Button>
               </div>
             </>
           )}
         </div>
       </header>
-      <main tabIndex={-1}>
-        {failure && <p role="alert">{failure}</p>}
-        {theme.error && <p role="alert">{theme.error.message}</p>}
+      <main tabIndex={-1} lang={englishPage ? "en" : undefined}>
+        {failure && <p role="alert" lang="en">{failure}</p>}
+        {theme.error && <p role="alert" lang="en">{theme.error.message}</p>}
+        {language.error && <p role="alert" lang="en">{language.error.message}</p>}
         {!publicPage && user?.locked && (
-          <p role="status">Dashboard locked. Live views are read-only.</p>
+          <p role="status" lang={language.locale}>{copy("locked")}</p>
         )}
         {publicPage || marketPage || galleryPage || newsPage || changelogPage || feedbackReviewPage ? (
           <Outlet />
         ) : session.isPending ? (
-          <p role="status">Opening Sroster…</p>
+          <p role="status" lang={language.locale}>{copy("opening")}</p>
         ) : session.isError && !session.data ? (
-          <p role="alert">{session.error.message}</p>
+          <p role="alert" lang="en">{session.error.message}</p>
         ) : user ? (
           <Outlet key={user.locked ? "locked" : "unlocked"} />
         ) : <>
           <section className="intro">
             <p className="eyebrow">Silkroad Online</p>
-            <h1>Party roster</h1>
+            <h1>{copy("partyRoster")}</h1>
             <div className="actions">
-              <Link to="/market">Browse the market</Link>
-              <Link to="/layouts">Browse layouts</Link>
-              <Link to="/changelog">Changelog</Link>
+              <Link to="/market">{copy("browseMarket")}</Link>
+              <Link to="/layouts">{copy("browseLayouts")}</Link>
+              <Link to="/changelog">{copy("changelog")}</Link>
             </div>
-            <p>
-              Sign in to see your characters, follow their progress, and connect
-              your phBot installations.
-            </p>
+            <p>{copy("signInHelp")}</p>
             <a className={buttonVariants()} href="/auth/login">
-              Sign in with ZITADEL
+              {copy("signIn")}
             </a>
           </section>
           {pathname === "/" && <Suspense fallback={null}><RecentNews /></Suspense>}
@@ -156,9 +162,10 @@ function DashboardLayout() {
       {user && <footer className="site-footer">
         <FeedbackControls key={session.data?.cache_scope} page={pathname} scope={session.data?.cache_scope ?? null}
           csrf={session.data?.csrf_token ?? ""} locked={user.locked} />
+        <LanguageMenu control={language} />
         <ThemeToggle control={theme} />
       </footer>}
-    </>
+    </LocaleContext.Provider>
   );
 }
 const root = createRootRoute({ component: Layout });

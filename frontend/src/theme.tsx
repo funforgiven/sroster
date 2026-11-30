@@ -4,9 +4,11 @@ import { useLayoutEffect, useSyncExternalStore } from "react";
 import { Button } from "./components/ui/button";
 import { type Session } from "./lib/api";
 import { type Appearance, type Theme, useSaveAppearance } from "./lib/appearance";
+import { useCopy } from "./lib/locale";
+import { shellCopy } from "./lib/shell-copy";
 
 const media = "(prefers-color-scheme: dark)";
-const choices = { light: "Light", dark: "Dark", system: "System" } satisfies Record<Theme, string>;
+const choices: Theme[] = ["light", "dark", "system"];
 
 function subscribeSystemTheme(update: () => void) {
   const query = window.matchMedia(media);
@@ -46,21 +48,22 @@ export function useDashboardTheme(session: Session | undefined, appearance: Appe
 type Control = ReturnType<typeof useDashboardTheme>;
 
 export function ThemeMenu({ control }: { control: Control }) {
+  const copy = useCopy(shellCopy);
   return <Menu.Root>
-    <Menu.Trigger render={<Button variant="outline" aria-label={`Theme: ${choices[control.theme]}`} />}>
-      Theme
+    <Menu.Trigger render={<Button variant="outline" aria-label={`${copy("theme")}: ${copy(control.theme)}`} />}>
+      {copy("theme")}
     </Menu.Trigger>
     <Menu.Portal>
       <Menu.Positioner align="end" sideOffset={6} className="theme-positioner">
-        <Menu.Popup className="theme-menu" aria-label="Theme">
+        <Menu.Popup className="theme-menu" aria-label={copy("theme")}>
           <Menu.RadioGroup value={control.theme} disabled={!control.editable}
             onValueChange={(value: Theme) => control.change(value)}>
-            {(Object.keys(choices) as Theme[]).map((theme) => (
+            {choices.map((theme) => (
               <Menu.RadioItem key={theme} value={theme} className="theme-menu-item" closeOnClick>
                 <Menu.RadioItemIndicator keepMounted className="theme-indicator">
                   <Check aria-hidden="true" size={16} />
                 </Menu.RadioItemIndicator>
-                {choices[theme]}
+                {copy(theme)}
               </Menu.RadioItem>
             ))}
           </Menu.RadioGroup>
@@ -71,10 +74,11 @@ export function ThemeMenu({ control }: { control: Control }) {
 }
 
 export function ThemeToggle({ control }: { control: Control }) {
+  const copy = useCopy(shellCopy);
   const next = control.dark ? "light" : "dark";
   const Icon = control.dark ? Sun : Moon;
   return <Button variant="outline" disabled={!control.editable} focusableWhenDisabled onClick={() => control.change(next)}>
     <Icon aria-hidden="true" />
-    Switch to {next} theme
+    {copy(next === "light" ? "switchLight" : "switchDark")}
   </Button>;
 }

@@ -3,6 +3,8 @@ import { useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { post, type Session } from "./lib/api";
+import { useCopy } from "./lib/locale";
+import { shellCopy } from "./lib/shell-copy";
 
 export function DashboardLock({
   user,
@@ -11,6 +13,7 @@ export function DashboardLock({
   user: NonNullable<Session["user"]>;
   csrf: string;
 }) {
+  const copy = useCopy(shellCopy);
   const [open, setOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,11 +76,11 @@ export function DashboardLock({
       }}
     >
       <Dialog.Trigger render={<Button variant="outline" />}>
-        {user.locked ? "Unlock dashboard" : "Lock dashboard"}
+        {copy(user.locked ? "unlock" : "lock")}
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="pin-backdrop" />
-        <Dialog.Popup className="panel pin-dialog">
+        <Dialog.Popup className="panel pin-dialog" lang="en">
           <Dialog.Title>{title}</Dialog.Title>
           <Dialog.Description>
             {

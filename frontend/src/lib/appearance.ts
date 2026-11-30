@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "./api";
+import type { Locale } from "./locale";
 import { useSession } from "./session";
 
 export type CharacterPageStyle = "full" | "simple";
@@ -10,6 +11,7 @@ export type Appearance = {
   character_page: CharacterPageStyle;
   icon_style: NavigationIconStyle;
   theme: Theme;
+  locale?: Locale;
 };
 type Update = Pick<Appearance, "revision"> & Partial<Omit<Appearance, "revision">>;
 type Save = { update: Update; csrf: string; scope: string | null };

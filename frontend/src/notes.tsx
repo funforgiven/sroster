@@ -5,6 +5,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { PageTour } from "./guided-tours";
 import { api, ApiError } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
+import { notesCopy } from "./lib/notes-copy";
+import { shellCopy } from "./lib/shell-copy";
 
 import { ReminderFields, type Reminder } from "./reminders";
 
@@ -45,6 +48,9 @@ function writeNote(id: string, csrf: string, method: "PUT" | "PATCH", payload: o
 }
 
 export function Notes({ csrf }: { csrf: string }) {
+  const t = useCopy(notesCopy);
+  const shell = useCopy(shellCopy);
+  const locale = useLocale();
   const queries = useQueryClient();
   const composer = useRef<HTMLInputElement>(null);
   const origin = useRef<HTMLElement | null>(null);
@@ -147,22 +153,22 @@ export function Notes({ csrf }: { csrf: string }) {
   }
 
   const statusFilters = [
-    ["", "All"], ["false", "Open"], ["true", "Done"],
+    ["", t("all")], ["false", t("open")], ["true", t("done")],
   ] as const;
   const filtered = !!search || activeCharacter !== "" || status !== "false";
   return (
     <div className="notes-page">
       <header>
-        <h1>Notes</h1>
-        <p>To-dos and reminders for your characters.</p>
+        <h1>{shell("notes")}</h1>
+        <p>{t("introduction")}</p>
       </header>
       <PageTour tour="notes" />
       <section className="panel stack">
         <form className="notes-composer" onSubmit={submitNote}>
           <input
             ref={composer}
-            aria-label="New note title"
-            placeholder="Add a note…"
+            aria-label={t("newTitle")}
+            placeholder={t("addNote")}
             maxLength={200}
             value={title}
             readOnly={create.isPending}
@@ -172,30 +178,30 @@ export function Notes({ csrf }: { csrf: string }) {
             }}
           />
           <Button type="submit" disabled={!title.trim() || create.isPending}>
-            {create.isPending ? "Adding…" : "Add"}
+            {t(create.isPending ? "adding" : "add")}
           </Button>
         </form>
-        {create.error && <p role="alert">{create.error.message}</p>}
+        {create.error && <p role="alert" lang="en">{create.error.message}</p>}
         <form className="actions notes-filters" onSubmit={find}>
           <label>
-            Search notes
+            {t("searchNotes")}
             <input type="search" value={q} maxLength={200} onChange={(event) => setQ(event.target.value)} />
           </label>
-          <Button type="submit" variant="outline">Search</Button>
+          <Button type="submit" variant="outline">{t("search")}</Button>
           <label>
-            Filter by character
+            {t("characterFilter")}
             <select value={activeCharacter} onChange={(event) => {
               setCharacter(event.target.value);
               setOffset(0);
             }}>
-              <option value="">Every character</option>
-              <option value="none">No character</option>
+              <option value="">{t("everyCharacter")}</option>
+              <option value="none">{t("noCharacter")}</option>
               {targets.data?.characters.map((c) => (
                 <option key={c.id} value={c.id}>{c.server} · {c.name}</option>
               ))}
             </select>
           </label>
-          <div className="actions" role="group" aria-label="Filter by status">
+          <div className="actions" role="group" aria-label={t("statusFilter")}>
             {statusFilters.map(([value, label]) => (
               <Button
                 key={value}
@@ -210,13 +216,13 @@ export function Notes({ csrf }: { csrf: string }) {
             ))}
           </div>
         </form>
-        {targets.error && <p role="alert">{targets.error.message}</p>}
+        {targets.error && <p role="alert" lang="en">{targets.error.message}</p>}
       </section>
-      {complete.error && <p role="alert">{complete.error.message}</p>}
+      {complete.error && <p role="alert" lang="en">{complete.error.message}</p>}
       {list.isError ? (
-        <p role="alert">{list.error.message}</p>
+        <p role="alert" lang="en">{list.error.message}</p>
       ) : list.isPending ? (
-        <p role="status">Loading notes…</p>
+        <p role="status">{t("loading")}</p>
       ) : list.data.notes.length ? (
         <ul className="notes-list">
           {list.data.notes.map((note) => (
@@ -228,9 +234,9 @@ export function Notes({ csrf }: { csrf: string }) {
                   </button>
                 </h2>
                 <p>
-                  {note.done ? "Done" : "Open"}
+                  {t(note.done ? "doneStatus" : "openStatus")}
                   {note.todos.length > 0 && (
-                    <> · {note.todos.filter((task) => task.done).length}/{note.todos.length} tasks</>
+                    <> · {t("tasks")} {note.todos.filter((task) => task.done).length.toLocaleString(locale)}/{note.todos.length.toLocaleString(locale)}</>
                   )}
                 </p>
                 {note.characters.length > 0 && (
@@ -241,29 +247,29 @@ export function Notes({ csrf }: { csrf: string }) {
                 <Button
                   variant="outline"
                   disabled={complete.isPending}
-                  aria-label={(note.done ? "Reopen " : "Mark done ") + note.title}
+                  aria-label={t(note.done ? "reopenNamed" : "completeNamed").replace("{name}", () => note.title)}
                   onClick={() => complete.mutate(note)}
-                >{note.done ? "Reopen" : "Done"}</Button>
+                >{t(note.done ? "reopen" : "markDone")}</Button>
                 <Button
                   variant="outline"
-                  aria-label={"Edit " + note.title}
+                  aria-label={t("editNamed").replace("{name}", () => note.title)}
                   onClick={(event) => openNote(note, event.currentTarget)}
-                >Edit</Button>
+                >{t("edit")}</Button>
               </div>
             </li>
           ))}
         </ul>
       ) : (
-        <p>{filtered || activeOffset ? "No matching notes." : "No open notes."}</p>
+        <p>{t(filtered || activeOffset ? "noMatching" : "noOpen")}</p>
       )}
       {(activeOffset > 0 || list.data?.next_offset != null) && (
-        <nav className="actions" aria-label="Note pages">
+        <nav className="actions" aria-label={t("pages")}>
           <Button variant="outline" disabled={!activeOffset}
-            onClick={() => setOffset(Math.max(0, activeOffset - 50))}>Previous</Button>
+            onClick={() => setOffset(Math.max(0, activeOffset - 50))}>{t("previous")}</Button>
           <Button variant="outline" disabled={list.data?.next_offset == null}
             onClick={() => {
               if (list.data?.next_offset != null) setOffset(list.data.next_offset);
-            }}>Next</Button>
+            }}>{t("next")}</Button>
         </nav>
       )}
       {draft && (
@@ -314,6 +320,7 @@ function Editor({
   onClosed: () => void;
   onFinish: (note: Note | null) => Promise<void>;
 }) {
+  const t = useCopy(notesCopy);
   const [draft, setDraft] = useState(initial);
   const [task, setTask] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -361,10 +368,10 @@ function Editor({
         <Dialog.Backdrop className="pin-backdrop" />
         <Dialog.Popup className="panel pin-dialog notes-dialog" initialFocus={titleField} finalFocus={returnFocus}>
           <header className="row">
-            <Dialog.Title>Edit note</Dialog.Title>
-            <Dialog.Close render={<Button variant="outline" disabled={mutate.isPending} />}>Close</Dialog.Close>
+            <Dialog.Title>{t("editNote")}</Dialog.Title>
+            <Dialog.Close render={<Button variant="outline" disabled={mutate.isPending} />}>{t("close")}</Dialog.Close>
           </header>
-          <Dialog.Description className="muted">Keep a checklist, link characters, and set reminders.</Dialog.Description>
+          <Dialog.Description className="muted">{t("editorHelp")}</Dialog.Description>
           <form
             className="stack note-editor"
             onSubmit={(e) => {
@@ -373,7 +380,7 @@ function Editor({
             }}
           >
             <label>
-              Title
+              {t("title")}
               <input
                 ref={titleField}
                 required
@@ -383,7 +390,7 @@ function Editor({
               />
             </label>
             <label>
-              Text
+              {t("text")}
               <textarea
                 rows={5}
                 maxLength={Math.max(5000, initial.body.length)}
@@ -392,18 +399,18 @@ function Editor({
               />
             </label>
             <fieldset>
-              <legend>To-dos</legend>
-              {draft.todos.map((t) => (
-                <div className="note-task" key={t.id}>
+              <legend>{t("tasks")}</legend>
+              {draft.todos.map((row) => (
+                <div className="note-task" key={row.id}>
                   <input
                     type="checkbox"
-                    aria-label={"Complete " + t.text}
-                    checked={t.done}
+                    aria-label={t("completeTask").replace("{name}", () => row.text)}
+                    checked={row.done}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
                         todos: draft.todos.map((task) =>
-                          task.id === t.id
+                          task.id === row.id
                             ? { ...task, done: e.target.checked }
                             : task,
                         ),
@@ -411,13 +418,13 @@ function Editor({
                     }
                   />
                   <input
-                    aria-label="To-do"
+                    aria-label={t("todo")}
                     required
                     maxLength={300}
-                    value={t.text}
+                    value={row.text}
                     onChange={(event) => setDraft({
                       ...draft,
-                      todos: draft.todos.map((todo) => todo.id === t.id
+                      todos: draft.todos.map((todo) => todo.id === row.id
                         ? { ...todo, text: event.target.value }
                         : todo),
                     })}
@@ -425,21 +432,21 @@ function Editor({
                   <Button
                     type="button"
                     variant="outline"
-                    aria-label={"Remove " + t.text}
+                    aria-label={t("removeTask").replace("{name}", () => row.text)}
                     onClick={() =>
                       setDraft({
                         ...draft,
-                        todos: draft.todos.filter((task) => task.id !== t.id),
+                        todos: draft.todos.filter((task) => task.id !== row.id),
                       })
                     }
                   >
-                    Remove
+                    {t("remove")}
                   </Button>
                 </div>
               ))}
               <div className="actions">
                 <label>
-                  Add a to-do{" "}
+                  {t("addTodo")}{" "}
                   <input
                     value={task}
                     maxLength={300}
@@ -458,12 +465,12 @@ function Editor({
                   disabled={!task.trim() || draft.todos.length >= 100}
                   onClick={addTask}
                 >
-                  Add task
+                  {t("addTask")}
                 </Button>
               </div>
             </fieldset>
             <fieldset>
-              <legend>Linked characters</legend>
+              <legend>{t("linked")}</legend>
               {roster.map((c) => (
                 <label key={c.id}>
                   <input
@@ -494,10 +501,10 @@ function Editor({
                 checked={draft.done}
                 onChange={(e) => setDraft({ ...draft, done: e.target.checked })}
               />{" "}
-              Done
+              {t("doneStatus")}
             </label>
-            {accessError && <p role="alert">{accessError}</p>}
-            {mutate.error && !confirmDelete && <p role="alert">{mutate.error.message}</p>}
+            {accessError && <p role="alert" lang="en">{accessError}</p>}
+            {mutate.error && !confirmDelete && <p role="alert" lang="en">{mutate.error.message}</p>}
             <div className="actions">
               <AlertDialog.Root
                 open={confirmDelete}
@@ -508,33 +515,33 @@ function Editor({
                 }}
               >
                 <AlertDialog.Trigger render={<Button type="button" variant="outline" disabled={mutate.isPending} />}>
-                  Delete note
+                  {t("delete")}
                 </AlertDialog.Trigger>
                 <AlertDialog.Portal>
                   <AlertDialog.Backdrop className="pin-backdrop note-delete-backdrop" />
                   <AlertDialog.Popup className="panel pin-dialog note-delete-dialog" initialFocus={keepNote}>
-                    <AlertDialog.Title>Delete “{initial.title}”?</AlertDialog.Title>
-                    <AlertDialog.Description>This also deletes the note’s checklist and reminders.</AlertDialog.Description>
-                    {mutate.error && <p role="alert">{mutate.error.message}</p>}
+                    <AlertDialog.Title>{t("deleteNamed").replace("{name}", () => initial.title)}</AlertDialog.Title>
+                    <AlertDialog.Description>{t("deleteHelp")}</AlertDialog.Description>
+                    {mutate.error && <p role="alert" lang="en">{mutate.error.message}</p>}
                     <div className="actions">
                       <AlertDialog.Close render={<Button ref={keepNote} type="button" variant="outline" disabled={mutate.isPending} />}>
-                        Cancel
+                        {t("cancel")}
                       </AlertDialog.Close>
                       <Button type="button" variant="destructive" disabled={mutate.isPending} onClick={() => mutate.mutate(true)}>
-                        Delete note
+                        {t("delete")}
                       </Button>
                     </div>
                   </AlertDialog.Popup>
                 </AlertDialog.Portal>
               </AlertDialog.Root>
               <Dialog.Close render={<Button variant="outline" type="button" disabled={mutate.isPending} />}>
-                Cancel
+                {t("cancel")}
               </Dialog.Close>
               <Button
                 disabled={!accessReady || mutate.isPending || !draft.title.trim()}
                 type="submit"
               >
-                Save note
+                {t("save")}
               </Button>
             </div>
           </form>

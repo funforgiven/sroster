@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 51;
+const SCHEMA_VERSION: i64 = 52;
 
 #[derive(Clone)]
 pub struct App {
@@ -96,6 +96,13 @@ fn initialize(db: &mut Connection) -> Result<()> {
     {
         tx.execute_batch("ALTER TABLE appearance_preferences ADD COLUMN theme TEXT NOT NULL DEFAULT 'system'
             CHECK(theme IN ('light','dark','system'))")?;
+    }
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('appearance_preferences') WHERE name='locale'")?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE appearance_preferences ADD COLUMN locale TEXT
+            CHECK(locale IN ('en','tr','de','es','pt-BR'))")?;
     }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('progress_intervals') WHERE name='job_xp_gain'")?
@@ -209,6 +216,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_51_adds_optional_locale_and_preserves_appearance() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE appearance_preferences DROP COLUMN locale;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO appearance_preferences(player,revision,character_page,icon_style,theme)
+            VALUES(1,7,'simple','color_badge','dark');
+            PRAGMA user_version=51;").unwrap();
+        initialize(&mut db).unwrap();
+        let saved: (i64, String, String, String, Option<String>) = db.query_row(
+            "SELECT revision,character_page,icon_style,theme,locale FROM appearance_preferences WHERE player=1",
+            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+        ).unwrap();
+        assert_eq!(saved, (7, "simple".into(), "color_badge".into(), "dark".into(), None));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_50_keeps_existing_admission_decisions() {

@@ -6,16 +6,12 @@ import { NavigationIcon } from "./components/navigation-icon";
 import { Button } from "./components/ui/button";
 import { PageTour } from "./guided-tours";
 import { api, post } from "./lib/api";
+import { type Locale, useCopy, useLocale } from "./lib/locale";
+import { notesCopy } from "./lib/notes-copy";
+import { shellCopy } from "./lib/shell-copy";
 
-const labels = {
-  time: "At a time",
-  level: "Reaches level",
-  gold: "Gold above",
-  death: "Dies",
-  offline: "Goes offline",
-  bot_stop: "Bot stops",
-};
-type Kind = keyof typeof labels;
+const kinds = ["time", "level", "gold", "death", "offline", "bot_stop"] as const;
+type Kind = typeof kinds[number];
 export interface Reminder {
   id: string;
   kind: Kind;
@@ -24,11 +20,11 @@ export interface Reminder {
   fired?: number | null;
 }
 type Character = { id: number; name: string; server: string };
-function description(kind: Kind, value: number | null) {
+function description(kind: Kind, value: number | null, label: string, locale: Locale) {
   if (kind === "time" && value != null)
-    return new Date(value * 1000).toLocaleString();
-  if (value != null) return `${labels[kind]} ${value.toLocaleString()}`;
-  return labels[kind];
+    return new Date(value * 1000).toLocaleString(locale);
+  if (value != null) return `${label} ${value.toLocaleString(locale)}`;
+  return label;
 }
 export function ReminderFields({
   value,
@@ -39,6 +35,9 @@ export function ReminderFields({
   onChange: (value: Reminder[]) => void;
   characters: Character[];
 }) {
+  const t = useCopy(notesCopy);
+  const shell = useCopy(shellCopy);
+  const locale = useLocale();
   const [kind, setKind] = useState<Kind>("time");
   const [target, setTarget] = useState("");
   const [clockTarget, setClockTarget] = useState("");
@@ -80,29 +79,29 @@ export function ReminderFields({
   }
   return (
     <fieldset>
-      <legend>Reminders</legend>
+      <legend>{shell("reminders")}</legend>
       {value.map((r) => (
         <div className="row" key={r.id}>
           <span>
-            {description(r.kind, r.threshold)}
+            {description(r.kind, r.threshold, t(r.kind), locale)}
             {r.character != null &&
               " · " +
                 (characters.find((c) => c.id === r.character)?.name ??
-                  "Unlinked character")}
-            {r.fired ? " · Delivered" : ""}
+                  t("unlinked"))}
+            {r.fired ? ` · ${t("delivered")}` : ""}
           </span>
           <Button
             type="button"
             variant="outline"
             onClick={() => onChange(value.filter((i) => i.id !== r.id))}
           >
-            Remove reminder
+            {t("removeReminder")}
           </Button>
         </div>
       ))}
       <div className="actions">
         <label>
-          Reminder type{" "}
+          {t("reminderType")}{" "}
           <select
             value={kind}
             onChange={(e) => {
@@ -110,21 +109,21 @@ export function ReminderFields({
               setAmount("");
             }}
           >
-            {Object.entries(labels).map(([v, text]) => (
-              <option key={v} value={v}>
-                {text}
+            {kinds.map((option) => (
+              <option key={option} value={option}>
+                {t(option)}
               </option>
             ))}
           </select>
         </label>
         {characters.length > 0 && (
           <label>
-            {kind === "time" ? "Character (optional)" : "Reminder character"}{" "}
+            {t(kind === "time" ? "optionalCharacter" : "reminderCharacter")}{" "}
             <select value={selected ?? ""} onChange={(e) => {
               if (kind === "time") setClockTarget(e.target.value);
               else setTarget(e.target.value);
             }}>
-              {kind === "time" && <option value="">No character</option>}
+              {kind === "time" && <option value="">{t("noCharacter")}</option>}
               {characters.map((c) => (
                 <option key={c.id} value={c.id}>{c.server} · {c.name}</option>
               ))}
@@ -133,7 +132,7 @@ export function ReminderFields({
         )}
         {kind === "time" && (
           <label>
-            Local date and time{" "}
+            {t("localTime")}{" "}
             <input
               type="datetime-local"
               value={time}
@@ -143,7 +142,7 @@ export function ReminderFields({
         )}
         {numeric && selected !== null && (
           <label>
-            {kind === "level" ? "Level" : "Gold"}{" "}
+            {t(kind === "level" ? "levelField" : "goldField")}{" "}
             <input
               inputMode="numeric"
               value={amount}
@@ -157,15 +156,14 @@ export function ReminderFields({
           disabled={!valid || value.length >= 50}
           onClick={add}
         >
-          Add reminder
+          {t("addReminder")}
         </Button>
       </div>
       {kind !== "time" && !characters.length && (
-        <p>Link a character to use this trigger.</p>
+        <p>{t("linkForTrigger")}</p>
       )}
       <p className="muted">
-        Times use {Intl.DateTimeFormat().resolvedOptions().timeZone}. Each reminder fires once.
-        An already reached level or gold threshold is checked on the next report.
+        {t("reminderTiming").replace("{zone}", Intl.DateTimeFormat().resolvedOptions().timeZone)}
       </p>
     </fieldset>
   );
@@ -193,15 +191,20 @@ function useNotifications() {
   });
 }
 export function NotificationLink() {
+  const copy = useCopy(shellCopy);
+  const locale = useLocale();
   const query = useNotifications();
   return (
     <Link to="/notifications">
       <NavigationIcon icon={Bell} tone="gold" />
-      Reminders{query.data?.unread ? ` (${query.data.unread})` : ""}
+      {copy("reminders")}{query.data?.unread ? ` (${query.data.unread.toLocaleString(locale)})` : ""}
     </Link>
   );
 }
 export function Notifications({ csrf }: { csrf: string }) {
+  const t = useCopy(notesCopy);
+  const shell = useCopy(shellCopy);
+  const locale = useLocale();
   const query = useNotifications();
   const client = useQueryClient();
   const read = useMutation({
@@ -211,23 +214,23 @@ export function Notifications({ csrf }: { csrf: string }) {
   });
   return (
     <>
-      <h1>Notifications</h1>
+      <h1>{shell("notifications")}</h1>
       <PageTour tour="notifications" />
-      {read.error && <p role="alert">{read.error.message}</p>}
+      {read.error && <p role="alert" lang="en">{read.error.message}</p>}
       {query.isError ? (
-        <p role="alert">{query.error.message}</p>
+        <p role="alert" lang="en">{query.error.message}</p>
       ) : query.isPending ? (
-        <p role="status">Loading notifications…</p>
+        <p role="status">{t("loadingNotifications")}</p>
       ) : query.data.notifications.length ? (
         query.data.notifications.map((n) => (
           <section key={n.note + n.id} className="panel row">
             <div>
               <h2>{n.title}</h2>
               <p>
-                {description(n.kind, n.threshold)}
+                {description(n.kind, n.threshold, t(n.kind), locale)}
                 {n.character && ` · ${n.server} · ${n.character}`}
               </p>
-              <small>{new Date(n.fired * 1000).toLocaleString()}</small>
+              <small>{new Date(n.fired * 1000).toLocaleString(locale)}</small>
             </div>
             {!n.read && (
               <Button
@@ -235,13 +238,13 @@ export function Notifications({ csrf }: { csrf: string }) {
                 disabled={read.isPending}
                 onClick={() => read.mutate(n)}
               >
-                Mark read
+                {t("markRead")}
               </Button>
             )}
           </section>
         ))
       ) : (
-        <p>No notifications yet.</p>
+        <p>{t("noNotifications")}</p>
       )}
     </>
   );

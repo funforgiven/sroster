@@ -10,6 +10,8 @@ import { QuietHours } from "./quiet-hours";
 import { DiscordAlerts } from "./discord-alerts";
 import { PushAlerts } from "./push-alerts";
 import { useSession } from "./lib/session";
+import { useCopy, useLocale } from "./lib/locale";
+import { shellCopy } from "./lib/shell-copy";
 
 type Settings = {
   revision: number;
@@ -105,6 +107,8 @@ function age(at: number) {
 }
 
 export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
+  const copy = useCopy(shellCopy);
+  const locale = useLocale();
   const [open, setOpen] = useState(false);
   const query = useAlerts();
   const read = useAlertRead(csrf);
@@ -113,13 +117,14 @@ export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
   const recent = query.data?.alerts.slice(0, 10) ?? [];
   return <Popover.Root open={open} onOpenChange={setOpen} modal="trap-focus">
     <Popover.Trigger className={buttonVariants({ variant: "outline", size: "lg" })}
-      aria-label={unread === undefined ? "Notifications" : `Notifications: ${unread} unread`}>
+      aria-label={unread === undefined ? copy("notifications")
+        : copy("unreadNotifications").replace("{count}", unread.toLocaleString(locale))}>
       <Bell aria-hidden="true" />
       {!!unread && <span aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Positioner className="alert-bell-position" side="bottom" align="start" sideOffset={8} collisionPadding={8}>
-        <Popover.Popup className="alert-bell-popup">
+        <Popover.Popup className="alert-bell-popup" lang="en">
           <Popover.Title>Notifications</Popover.Title>
           <Button variant="outline" disabled={disabled || !unread} onClick={() => read.mutate("all")}>
             Mark all as read

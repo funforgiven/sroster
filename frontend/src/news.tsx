@@ -4,14 +4,14 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { buttonVariants } from "./components/ui/button";
 import { api, ApiError } from "./lib/api";
-import { type Locale, type LocaleSearch } from "./lib/locale";
+import { type Locale, type LocaleSearch, useLocale } from "./lib/locale";
 
 const copy = {
-  en: { news: "News", recent: "Recent news", all: "All news", pictures: "Pictures", picture: "Picture", missing: "This article is unavailable." },
-  tr: { news: "Haberler", recent: "Son haberler", all: "Tüm haberler", pictures: "Görseller", picture: "Görsel", missing: "Bu yazıya ulaşılamıyor." },
-  de: { news: "Neuigkeiten", recent: "Aktuelle Neuigkeiten", all: "Alle Neuigkeiten", pictures: "Bilder", picture: "Bild", missing: "Dieser Artikel ist nicht verfügbar." },
-  es: { news: "Noticias", recent: "Noticias recientes", all: "Todas las noticias", pictures: "Imágenes", picture: "Imagen", missing: "Este artículo no está disponible." },
-  "pt-BR": { news: "Notícias", recent: "Notícias recentes", all: "Todas as notícias", pictures: "Imagens", picture: "Imagem", missing: "Este artigo não está disponível." },
+  en: { news: "News", recent: "Recent news", all: "All news", pictures: "Pictures", picture: "Picture", missing: "This article is unavailable.", loading: "Loading news…", loadingArticle: "Loading article…" },
+  tr: { news: "Haberler", recent: "Son haberler", all: "Tüm haberler", pictures: "Görseller", picture: "Görsel", missing: "Bu yazıya ulaşılamıyor.", loading: "Haberler yükleniyor…", loadingArticle: "Yazı yükleniyor…" },
+  de: { news: "Neuigkeiten", recent: "Aktuelle Neuigkeiten", all: "Alle Neuigkeiten", pictures: "Bilder", picture: "Bild", missing: "Dieser Artikel ist nicht verfügbar.", loading: "Neuigkeiten werden geladen…", loadingArticle: "Artikel wird geladen…" },
+  es: { news: "Noticias", recent: "Noticias recientes", all: "Todas las noticias", pictures: "Imágenes", picture: "Imagen", missing: "Este artículo no está disponible.", loading: "Cargando noticias…", loadingArticle: "Cargando artículo…" },
+  "pt-BR": { news: "Notícias", recent: "Notícias recentes", all: "Todas as notícias", pictures: "Imagens", picture: "Imagem", missing: "Este artigo não está disponível.", loading: "Carregando notícias…", loadingArticle: "Carregando artigo…" },
 };
 type Summary = { slug: string; published: string; locale: Locale; title: string; summary: string };
 type Picture = { url: string; alt: string; caption: string; width: number; height: number };
@@ -55,18 +55,20 @@ function NewsLink({ entry, search }: { entry: Summary; search: LocaleSearch }) {
 }
 
 export function NewsArchive({ search }: { search: LocaleSearch }) {
-  const result = useNews(search.locale);
-  const locale = result.data?.locale ?? "en";
+  const requested = useLocale(search.locale);
+  const result = useNews(requested);
+  const locale = result.data?.locale ?? requested;
   return <section className="news-page" lang={locale}>
     <h1>{copy[locale].news}</h1>
     {result.error ? <p role="alert" lang="en">{result.error.message}</p>
-      : !result.data ? <p role="status" lang="en">Loading news…</p>
+      : !result.data ? <p role="status">{copy[locale].loading}</p>
       : <NewsEntries entries={result.data.entries} search={search} />}
   </section>;
 }
 
 export function RecentNews() {
-  const result = useNews();
+  const requested = useLocale();
+  const result = useNews(requested);
   if (!result.data?.entries.length) return null;
   const { locale, entries } = result.data;
   return <section className="news-page recent-news" lang={locale} aria-labelledby="recent-news-title">
@@ -109,21 +111,23 @@ function NewsPictures({ article }: { article: Article }) {
 }
 
 export function NewsArticle({ slug, search }: { slug: string; search: LocaleSearch }) {
+  const requested = useLocale(search.locale);
   const result = useQuery({
-    queryKey: ["news", search.locale, slug],
-    queryFn: ({ signal }) => api<Article>(`${newsPath}/${encodeURIComponent(slug)}${querySuffix(search.locale)}`, {
+    queryKey: ["news", requested, slug],
+    queryFn: ({ signal }) => api<Article>(`${newsPath}/${encodeURIComponent(slug)}${querySuffix(requested)}`, {
       signal, credentials: "omit",
     }),
     staleTime: 5 * 60 * 1000,
   });
   const article = result.data;
-  const locale = article?.locale ?? "en";
+  const locale = article?.locale ?? requested;
   const labels = copy[locale];
+  const unavailable = result.error instanceof ApiError && result.error.status === 404;
   return <section className="news-page news-detail" lang={locale}>
     <Link to="/news" search={search} className="news-back"><ArrowLeft size={16} aria-hidden="true" />{labels.all}</Link>
-    {result.error ? <h1>{result.error instanceof ApiError && result.error.status === 404
+    {result.error ? <h1 lang={unavailable ? locale : "en"}>{unavailable
       ? labels.missing : result.error.message}</h1>
-      : !article ? <p role="status" lang="en">Loading article…</p>
+      : !article ? <p role="status">{labels.loadingArticle}</p>
       : <article>
         <DateLabel entry={article} />
         <h1>{article.title}</h1>

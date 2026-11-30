@@ -96,7 +96,7 @@ function TourVisit({ tour, progress, context }: {
   const [title, guidance] = steps[index];
   const last = index === steps.length - 1;
   const finish = () => change.mutate({ operation: "complete", generation, tour });
-  return <section className="panel guided-tour" ref={section} aria-labelledby={heading}>
+  return <section className="panel guided-tour" ref={section} aria-labelledby={heading} lang="en">
     <div aria-live="polite">
       <p className="eyebrow">Page guide{steps.length > 1 && ` · Step ${index + 1} of ${steps.length}`}</p>
       <h2 id={heading} ref={stepTitle} tabIndex={-1}>{title}</h2>

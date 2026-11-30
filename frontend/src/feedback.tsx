@@ -5,6 +5,8 @@ import { useRef, useState } from "react";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 import { feedbackCategories, type FeedbackCategory } from "./lib/feedback";
+import { useCopy } from "./lib/locale";
+import { shellCopy } from "./lib/shell-copy";
 
 type Info = { can_review: boolean; discord_notices: boolean };
 type Submission = { category: FeedbackCategory; page: string; message: string; contact: string };
@@ -13,6 +15,7 @@ type Receipt = { id: string; created: number };
 export function FeedbackControls({ page, csrf, scope, locked }: {
   page: string; csrf: string; scope: string | null; locked: boolean;
 }) {
+  const copy = useCopy(shellCopy);
   const info = useQuery({
     queryKey: ["feedback-info", scope],
     queryFn: ({ signal }) => api<Info>("/api/feedback/info", { signal }),
@@ -33,7 +36,7 @@ export function FeedbackControls({ page, csrf, scope, locked }: {
     && Array.from(message.trim()).length >= 10 && messageLength <= 2000;
 
   return <div className="feedback-actions">
-    {info.data?.can_review && <Link to="/feedback/review">Feedback inbox</Link>}
+    {info.data?.can_review && <Link to="/feedback/review">{copy("feedbackInbox")}</Link>}
     <Dialog.Root open={open} disablePointerDismissal onOpenChange={(next) => {
       if (send.isPending) return;
       if (next) {
@@ -46,10 +49,10 @@ export function FeedbackControls({ page, csrf, scope, locked }: {
       }
       setOpen(next);
     }}>
-      <Dialog.Trigger render={<Button variant="outline" />}>Feedback</Dialog.Trigger>
+      <Dialog.Trigger render={<Button variant="outline" />}>{copy("feedback")}</Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="pin-backdrop" />
-        <Dialog.Popup className="panel pin-dialog feedback-dialog">
+        <Dialog.Popup className="panel pin-dialog feedback-dialog" lang="en">
           <Dialog.Title>Send feedback</Dialog.Title>
           {send.data ? <>
             <Dialog.Description role="status">Feedback received.</Dialog.Description>

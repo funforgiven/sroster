@@ -458,7 +458,8 @@ CREATE TABLE IF NOT EXISTS appearance_preferences (
     revision INTEGER NOT NULL,
     character_page TEXT NOT NULL CHECK(character_page IN ('full','simple')),
     icon_style TEXT NOT NULL DEFAULT 'standard' CHECK(icon_style IN ('standard','soft_color','color_badge')),
-    theme TEXT NOT NULL DEFAULT 'system' CHECK(theme IN ('light','dark','system'))
+    theme TEXT NOT NULL DEFAULT 'system' CHECK(theme IN ('light','dark','system')),
+    locale TEXT CHECK(locale IN ('en','tr','de','es','pt-BR'))
 );
 
 CREATE TABLE IF NOT EXISTS tour_preferences (

@@ -113,6 +113,10 @@ The phBot tab now offers Automatic, a discovered Windows adapter and address, Re
 
 The documented phBot Inventory API exposes carried inventory, storage, guild storage and job pouch reads without a documented own-avatar inventory response. Nearby player observations identify different characters and cannot qualify the publisher's own equipped slots. Keep Avatar capture open for an authenticated, exact-character native fixture. [Inventory API](https://plugins.phbot.org/phbot-api/inventory) · [Players API](https://plugins.phbot.org/phbot-api/players)
 
+#### Language preference and Notes localization — 2026-12-01
+
+Schema v52 adds the optional appearance language without changing existing appearance settings or revisions. The five-language menu is available in the signed-in header and footer. The default is English for a player who has yet to select a language. Signed-out views follow the browser. The first translated surfaces cover navigation and shell controls, Notes and its editor, reminder fields and their inbox, and News and Changelog. Explicit public locale links keep their own language and retain their filters or article. The remaining screen, dialog, tour and server-error translations stay open in the parity catalog. Verify switching Deutsch from Notes with an unsaved title and active filters, all five menus at keyboard and phone widths, matching `lang` attributes, locked-session access, two independent sessions, a stale revision, account export and the v51 migration. [Appearance API](docs/api.md#appearance-preferences)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

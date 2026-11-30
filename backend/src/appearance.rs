@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    locale::Locale,
 };
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
@@ -79,6 +80,8 @@ pub struct Preferences {
     character_page: CharacterPage,
     icon_style: IconStyle,
     theme: Theme,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    locale: Option<Locale>,
 }
 
 #[derive(Deserialize)]
@@ -88,12 +91,13 @@ pub struct AppearanceUpdate {
     character_page: Option<CharacterPage>,
     icon_style: Option<IconStyle>,
     theme: Option<Theme>,
+    locale: Option<Locale>,
 }
 
 fn load(db: &Connection, viewer: i64) -> Result<Preferences> {
     Ok(db
         .query_row(
-            "SELECT revision,character_page,icon_style,theme FROM appearance_preferences WHERE player=?1",
+            "SELECT revision,character_page,icon_style,theme,locale FROM appearance_preferences WHERE player=?1",
             [viewer],
             |row| {
                 let page: String = row.get(1)?;
@@ -108,6 +112,7 @@ fn load(db: &Connection, viewer: i64) -> Result<Preferences> {
                     },
                     icon_style: IconStyle::from_db(&icon_style),
                     theme: Theme::from_db(&theme),
+                    locale: row.get::<_, Option<String>>(4)?.as_deref().and_then(Locale::parse),
                 })
             },
         )
@@ -126,7 +131,7 @@ pub async fn save(
     Json(value): Json<AppearanceUpdate>,
 ) -> Result<Json<Preferences>> {
     let viewer = auth::writer(&app, &headers).await?.id;
-    if value.character_page.is_none() && value.icon_style.is_none() && value.theme.is_none() {
+    if value.character_page.is_none() && value.icon_style.is_none() && value.theme.is_none() && value.locale.is_none() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Choose an appearance setting to update."));
     }
     let saved = app.db(move |db| {
@@ -143,16 +148,17 @@ pub async fn save(
             character_page: value.character_page.unwrap_or(current.character_page),
             icon_style: value.icon_style.unwrap_or(current.icon_style),
             theme: value.theme.unwrap_or(current.theme),
+            locale: value.locale.or(current.locale),
         };
         let page = match next.character_page {
             CharacterPage::Full => "full",
             CharacterPage::Simple => "simple",
         };
         tx.execute(
-            "INSERT INTO appearance_preferences(player,revision,character_page,icon_style,theme) VALUES(?1,?2,?3,?4,?5)
+            "INSERT INTO appearance_preferences(player,revision,character_page,icon_style,theme,locale) VALUES(?1,?2,?3,?4,?5,?6)
              ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,
-             character_page=excluded.character_page,icon_style=excluded.icon_style,theme=excluded.theme",
-            params![viewer, next.revision, page, next.icon_style.as_str(), next.theme.as_str()],
+             character_page=excluded.character_page,icon_style=excluded.icon_style,theme=excluded.theme,locale=excluded.locale",
+            params![viewer, next.revision, page, next.icon_style.as_str(), next.theme.as_str(), next.locale.map(Locale::tag)],
         )?;
         tx.commit()?;
         Ok(next)

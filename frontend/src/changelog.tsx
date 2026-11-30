@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, ApiError } from "./lib/api";
-import { type Locale, type LocaleSearch } from "./lib/locale";
+import { type Locale, type LocaleSearch, useLocale } from "./lib/locale";
 
 const kinds = ["all", "site", "plugin"] as const;
 type Kind = typeof kinds[number];
@@ -46,17 +46,17 @@ export function Changelog({ search, select }: {
 }) {
   const kind = search.kind ?? "all";
   const page = search.page ?? 1;
-  const query = new URLSearchParams({ kind, page: String(page) });
-  if (search.locale) query.set("locale", search.locale);
+  const requested = useLocale(search.locale);
+  const query = new URLSearchParams({ kind, page: String(page), locale: requested });
   const result = useQuery({
-    queryKey: ["changelog", kind, search.locale, page],
+    queryKey: ["changelog", kind, requested, page],
     queryFn: ({ signal }) => api<Page>("/api/public/changelog?" + query, { signal, credentials: "omit" }),
     staleTime: 5 * 60 * 1000,
-    placeholderData: (last, previous) => previous?.queryKey[1] === kind && previous?.queryKey[2] === search.locale
+    placeholderData: (last, previous) => previous?.queryKey[1] === kind && previous?.queryKey[2] === requested
       ? last : undefined,
   });
   const data = result.data;
-  const locale = data?.locale ?? "en";
+  const locale = data?.locale ?? requested;
   const labels = text[locale];
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" });
   const unavailable = result.error instanceof ApiError && result.error.status === 404;

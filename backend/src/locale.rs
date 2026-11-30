@@ -17,7 +17,7 @@ pub(crate) enum Locale {
 }
 
 impl Locale {
-    fn parse(tag: &str) -> Option<Self> {
+    pub(crate) fn parse(tag: &str) -> Option<Self> {
         let language = tag.trim().split('-').next()?.to_ascii_lowercase();
         match language.as_str() {
             "en" => Some(Self::En),
@@ -29,14 +29,14 @@ impl Locale {
         }
     }
 
-    fn header(self) -> HeaderValue {
-        HeaderValue::from_static(match self {
+    pub(crate) fn tag(self) -> &'static str {
+        match self {
             Self::En => "en",
             Self::Tr => "tr",
             Self::De => "de",
             Self::Es => "es",
             Self::PtBr => "pt-BR",
-        })
+        }
     }
 }
 
@@ -60,7 +60,7 @@ pub(crate) fn requested_locale(headers: &HeaderMap, explicit: Option<&str>) -> L
 
 pub(crate) fn localized_json(locale: Locale, data: impl Serialize) -> Response {
     let mut response = Json(data).into_response();
-    response.headers_mut().insert(header::CONTENT_LANGUAGE, locale.header());
+    response.headers_mut().insert(header::CONTENT_LANGUAGE, HeaderValue::from_static(locale.tag()));
     response.headers_mut().insert(header::VARY, HeaderValue::from_static("Accept-Language"));
     response
 }
