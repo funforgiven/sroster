@@ -50,7 +50,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=OFF;")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    const SCHEMA_VERSION: i64 = 37;
+    const SCHEMA_VERSION: i64 = 38;
     if version > SCHEMA_VERSION {
         return Err(ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -63,6 +63,12 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('roster_columns') WHERE name='widths'")?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE roster_columns ADD COLUMN widths TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(widths))")?;
+    }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('appearance_preferences') WHERE name='icon_style'")?
         .exists([])?
@@ -174,6 +180,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_37_adds_widths_without_resetting_column_selection_or_revision() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch(
+            "ALTER TABLE roster_columns DROP COLUMN widths;
+             INSERT INTO sroster_player VALUES(1,'issuer','user','Name','code');
+             INSERT INTO roster_columns VALUES(1,7,'[\"character\",\"status\",\"gold\"]');
+             PRAGMA user_version=37;",
+        ).unwrap();
+        initialize(&mut db).unwrap();
+        let saved: (i64, String, String) = db.query_row(
+            "SELECT revision,visible,widths FROM roster_columns WHERE player=1", [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(saved, (7, r#"["character","status","gold"]"#.to_owned(), "{}".to_owned()));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 38);
+    }
+
+    #[test]
     fn version_30_adds_tours_and_keeps_saved_appearance() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("schema.sql")).unwrap();
@@ -191,7 +216,7 @@ mod tests {
         ).unwrap();
         assert_eq!(saved, (7, String::from("simple"), String::from("color_badge")));
         assert!(!db.prepare("SELECT 1 FROM tour_preferences").unwrap().exists([]).unwrap());
-        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 37);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 38);
     }
 
     #[test]
@@ -217,7 +242,7 @@ mod tests {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ).unwrap();
         assert_eq!(stored, (7, String::from("simple"), String::from("standard")));
-        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 37);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 38);
     }
 
     #[test]
@@ -257,7 +282,7 @@ mod tests {
             [], |r| Ok((r.get(0)?, r.get(1)?)),
         ).unwrap();
         assert_eq!((xp, job), (4.0, None));
-        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 37);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 38);
     }
 
     #[test]

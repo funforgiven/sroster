@@ -228,7 +228,7 @@ mod tests {
                 [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
             ).unwrap();
             assert_eq!(prior, (String::from("done"), 2, String::from("revision")));
-            assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 37);
+            assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 38);
         }
         assert_eq!(
             db.query_row(

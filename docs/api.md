@@ -342,7 +342,9 @@ An override is `{character_id, device, layout}`. Missing overrides follow the ma
 
 ### Roster columns and progress estimates
 
-`GET /api/roster/columns` returns the player’s ordered `visible` columns, a `revision`, the `available` catalog, `required` identifiers and `defaults`. `PUT /api/roster/columns` accepts `revision` and `visible` with CSRF. Keep `character` and `status`. Unknowns and duplicates return 400, and a stale revision returns 409. All groups use these preferences. Sending the default array restores the original table.
+`GET /api/roster/columns` returns the player’s ordered `visible` columns, a `revision`, the `available` catalog, `required` identifiers, `defaults`, `widths` and `width_limits: {min, max}`. `PUT /api/roster/columns` accepts `revision`, `visible` and optional `widths` with an unlocked session and CSRF. Keep `character` and `status`. Unknown and duplicate visible columns return 400, and a stale revision returns 409.
+
+`widths` is a map of available column identifiers to whole CSS pixel widths from 64 through 640. All groups and devices use the player’s preferences. Hidden columns can retain overrides. Omitting `widths` preserves the stored map for older clients and visibility-only changes. Sending a map replaces the overrides, with a missing key using its default width. Send an empty map to reset every width. Sending the default `visible` array restores column visibility and order independently of widths.
 
 The private roster, character detail and WebSocket include `xp_percent`, `xp_per_hour` and an online `level_eta_seconds` when the underlying EXP and positive rate support them. `gold_per_hour`, `sp_per_hour` and `kills_per_hour` project observed deltas over the most recent 330 seconds. Each rate needs at least 60 measured seconds in the current continuous reporting run. Gold measures carried balance, SP measures net skill points, and a kill-counter reset contributes no kills. `botting_seconds` is the observed uninterrupted duration as of the current report. A stop, account change or reporting gap starts a new baseline.
 
