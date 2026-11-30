@@ -9,7 +9,7 @@ use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -73,9 +73,8 @@ pub fn record_report(
 
 #[derive(Deserialize)]
 pub struct Batch {
-    server: String,
-    name: String,
-    at: i64,
+    #[serde(flatten)]
+    target: crate::telemetry::ReportTarget,
     events: Vec<Event>,
 }
 #[derive(Deserialize)]
@@ -113,10 +112,7 @@ pub async fn ingest(
 ) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
     let now = chrono::Utc::now().timestamp();
-    if batch.at.abs_diff(now) > 75
-        || !label(&batch.name, 120)
-        || !label(&batch.server, 120)
-        || batch.events.len() > 128
+    if batch.events.len() > 128
         || batch.events.iter().any(|e| {
             !PLUGIN_EVENTS.contains(&e.kind.as_str())
                 || e.at < now - 86400
@@ -127,20 +123,28 @@ pub async fn ingest(
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid game events."));
     }
-    app.db(move|db|{
-        let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let install:i64=tx.query_row("SELECT id FROM sroster_installation WHERE credential_digest=?1 AND revoked_at IS NULL",
-            [hash],|r|r.get(0)).optional()?.ok_or_else(auth::unauthenticated)?;
-        let (target,account):(i64,Option<i64>)=tx.query_row("SELECT id,account_id FROM sroster_character
-            WHERE name=?1 AND server=?2 AND installation_id=?3 AND reported_at=?4",params![batch.name,batch.server,install,batch.at],|r|Ok((r.get(0)?,r.get(1)?))).optional()?
-            .ok_or(ApiError(StatusCode::CONFLICT,"Publish the matching character report first."))?;
-        for e in batch.events{
-            tx.execute("INSERT INTO character_events(character,account,event_key,at,kind,label,amount)
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let (target, _, account) = batch.target.resolve(&tx, &hash)?;
+        for e in batch.events {
+            tx.execute(
+                "INSERT INTO character_events(character,account,event_key,at,kind,label,amount)
                 VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING",
-                params![target,account,e.id.to_string(),e.at,e.kind,e.label,e.amount])?;
+                params![
+                    target,
+                    account,
+                    e.id.to_string(),
+                    e.at,
+                    e.kind,
+                    e.label,
+                    e.amount
+                ],
+            )?;
         }
-        tx.commit()?; Ok(())
-    }).await?;
+        tx.commit()?;
+        Ok(())
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

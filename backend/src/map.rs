@@ -1,0 +1,110 @@
+use crate::{
+    auth,
+    db::{ApiError, App, Result},
+    roster::VISIBLE,
+    telemetry::{ReportTarget, installation_hash, label},
+};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+};
+use rusqlite::{TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[derive(Deserialize, Serialize)]
+struct Marker {
+    name: String,
+    region: u16,
+    x: f64,
+    y: f64,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Layers {
+    monsters: Option<Vec<Marker>>,
+    npcs: Option<Vec<Marker>>,
+    drops: Option<Vec<Marker>>,
+}
+
+#[derive(Deserialize)]
+pub struct Frame {
+    #[serde(flatten)]
+    target: ReportTarget,
+    layers: Layers,
+}
+
+pub async fn ingest(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(frame): Json<Frame>,
+) -> Result<StatusCode> {
+    let hash = installation_hash(&headers)?;
+    for layer in [
+        &frame.layers.monsters,
+        &frame.layers.npcs,
+        &frame.layers.drops,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if layer.len() > 128
+            || layer
+                .iter()
+                .any(|m| !label(&m.name, 120) || m.x.abs() > 1_000_000.0 || m.y.abs() > 1_000_000.0)
+        {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "Invalid map observations.",
+            ));
+        }
+    }
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (character, _, _) = frame.target.resolve(&tx, &hash)?;
+        tx.execute(
+            "INSERT INTO map_frames(character,at,layers) VALUES (?1,?2,?3)
+             ON CONFLICT(character) DO UPDATE SET at=excluded.at,layers=excluded.layers WHERE excluded.at>map_frames.at",
+            params![character, frame.target.at, json!(frame.layers).to_string()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn nearby(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?;
+    let frame = app
+        .db(move |db| {
+            let (at, raw): (Option<i64>, Option<String>) = db.query_row(
+                &format!(
+                    "SELECT f.at,f.layers FROM sroster_character c LEFT JOIN map_frames f
+                      ON f.character=c.id AND f.at=c.reported_at
+                      WHERE c.id=?2 AND {VISIBLE}"
+                ),
+                params![viewer.id, id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            let layers: Option<Layers> = raw
+                .map(|s| serde_json::from_str(&s))
+                .transpose()
+                .map_err(|_| {
+                    ApiError(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Map observations unavailable.",
+                    )
+                })?;
+            Ok(json!({"at":at,"layers":layers}))
+        })
+        .await?;
+    Ok(Json(frame))
+}
+
+#[cfg(test)]
+mod tests;

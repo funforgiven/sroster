@@ -63,6 +63,24 @@ fn clean(report: &Report) -> Map<String, Value> {
             out.insert(key.into(), v.clone());
         }
     }
+    for key in ["region", "camp_region"] {
+        if let Some(region) = input
+            .get(key)
+            .and_then(Value::as_i64)
+            .filter(|r| (-32768..=65535).contains(r))
+        {
+            out.insert(key.into(), json!(region.rem_euclid(65536)));
+        }
+    }
+    for key in ["camp_x", "camp_y"] {
+        if let Some(value) = input
+            .get(key)
+            .and_then(Value::as_f64)
+            .filter(|n| n.abs() <= 1_000_000.0)
+        {
+            out.insert(key.into(), json!(value));
+        }
+    }
     for key in ["profile", "weapon", "shield", "zone", "camp", "role"] {
         if let Some(v) = input
             .get(key)
@@ -244,6 +262,33 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     )?;
     tx.commit()?;
     Ok(true)
+}
+
+#[derive(Deserialize)]
+pub struct ReportTarget {
+    pub server: String,
+    pub name: String,
+    pub at: i64,
+}
+
+impl ReportTarget {
+    /// Resolve auxiliary telemetry only against the report that established its scope.
+    pub fn resolve(&self, db: &Connection, hash: &str) -> Result<(i64, i64, Option<i64>)> {
+        if self.at.abs_diff(Utc::now().timestamp()) > 75
+            || !label(&self.server, 120)
+            || !label(&self.name, 120)
+        {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid report target."));
+        }
+        let installation: i64 = db.query_row(
+            "SELECT id FROM sroster_installation WHERE credential_digest=?1 AND revoked_at IS NULL",
+            [hash], |r| r.get(0)
+        ).optional()?.ok_or_else(auth::unauthenticated)?;
+        db.query_row(
+            "SELECT id,installation_id,account_id FROM sroster_character WHERE installation_id=?1 AND server=?2 AND name=?3 AND reported_at=?4",
+            params![installation,self.server,self.name,self.at], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+        ).optional()?.ok_or(ApiError(StatusCode::CONFLICT, "Publish the matching character report first."))
+    }
 }
 
 pub fn installation_hash(headers: &HeaderMap) -> Result<String> {

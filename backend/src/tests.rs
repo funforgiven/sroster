@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 use tower::ServiceExt;
 
-async fn fixture() -> (tempfile::TempDir, App, String) {
+pub(crate) async fn fixture() -> (tempfile::TempDir, App, String) {
     let temp = tempfile::tempdir().unwrap();
     let app = App::new(temp.path().join("test.db"), "http://localhost:8000".into())
         .await

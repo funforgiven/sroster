@@ -28,11 +28,11 @@ class PublisherTests(unittest.TestCase):
         fixtures = {
             "get_config_dir": str(self.root), "get_character_data": me,
             "get_inventory": {"items": slots, "size": 16}, "get_profile": "Default",
-            "get_training_area": {"name": "Field", "radius": 35}, "get_zone_name": "Zone",
+            "get_training_area": {"name": "Field", "radius": 35, "x": 129.25, "y": -5, "region": -17}, "get_zone_name": "Zone",
             "get_party": {1: {"name": "Blade"}, 2: {"name": "Bard"}},
             "get_active_skills": {4: {"name": "Shield"}},
             "get_mastery": {3: {"name": "Fire", "level": 51}},
-            "get_monsters": {5: {"name": "Wolf"}, 6: {"name": "Wolf"}},
+            "get_monsters": {5: {"name": "Wolf", "x":10, "y":20, "region":-17, "hidden":"omit"}, 6: {"name": "Wolf"}},
             "get_storage": {"size": 1, "items": [None], "gold": 1000}, "log": None, "start_bot": True, "stop_bot": True,
         }
         for name, result in fixtures.items():
@@ -67,7 +67,7 @@ class PublisherTests(unittest.TestCase):
         expected = {"role": "Blade", "weapon": "Dao +7", "xp": 20, "max_xp": 100,
                     "party_size": 2, "masteries": {"Fire": 51}, "buffs": ["Shield"],
                     "potions": {"hp": 19, "mp": 0}, "free_slots": 2, "durability": 98,
-                    "mobs": ["Wolf"], "bank_gold": 1000}
+                    "mobs": ["Wolf"], "bank_gold": 1000, "region": 12, "camp_region": -17, "camp_x":129.25,"camp_y":-5}
         for field, value in expected.items():
             self.assertEqual(data[field], value, field)
         self.assertEqual(data["inventory"][0]["slot"], 13)
@@ -100,15 +100,18 @@ class PublisherTests(unittest.TestCase):
             db.execute("INSERT INTO sroster_player (id,issuer,subject,display_name,friend_code) VALUES(1,'fixture','owner','Owner','owner')")
             db.execute("INSERT INTO sroster_installation (name,credential_digest,created_at,owner_id) VALUES ('fixture',?,CURRENT_TIMESTAMP,1)",
                        [hashlib.sha256(self.token.encode()).hexdigest()])
-        captures = {}
-        data = self.plugin.collect(self.plugin.get_character_data(), captures)
-        for route, body in (("report", data), ("containers", {"name":data["name"], "server":data["server"], "at":data["at"], "containers":captures})):
+        captures, nearby = {}, {}
+        data = self.plugin.collect(self.plugin.get_character_data(), captures, nearby)
+        for route, body in (("report", data), ("map", {**{k:data[k] for k in ("server","name","at")}, "layers":nearby}), ("containers", {"name":data["name"], "server":data["server"], "at":data["at"], "containers":captures})):
             req = urllib.request.Request(origin + "/v1/" + route, json.dumps(body).encode(),
                 {"Content-Type":"application/json","Authorization":"Bearer " + self.token})
             with urllib.request.urlopen(req, timeout=3) as response:
                 self.assertEqual(response.status,204)
         latest, number = db.execute("SELECT c.latest,a.number FROM sroster_character c JOIN sroster_gameaccount a ON a.id=c.account_id").fetchone()
+        layers = json.loads(db.execute("SELECT layers FROM map_frames").fetchone()[0])
+        self.assertEqual(layers, {"npcs":None, "drops":None, "monsters":[{"name":"Wolf","region":65519,"x":10,"y":20}]})
         self.assertEqual(number,17)
+        self.assertEqual(json.loads(latest)["camp_region"],65519)
         self.assertNotIn("game_account_id",json.loads(latest))
         self.assertEqual(json.loads(latest)["inventory"], [{"slot":13,"name":"HP potion","quantity":19}])
         self.assertEqual(db.execute("SELECT count(*) FROM inventory_containers").fetchone()[0], 6)

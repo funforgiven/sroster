@@ -164,3 +164,9 @@ CREATE TABLE IF NOT EXISTS character_events (
 );
 CREATE INDEX IF NOT EXISTS events_by_time ON character_events(at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS events_by_character ON character_events(character,at DESC,id DESC);
+
+CREATE TABLE IF NOT EXISTS map_frames (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    layers TEXT NOT NULL CHECK(json_valid(layers))
+);

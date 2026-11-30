@@ -26,6 +26,7 @@ SOFTWARE.
 
 import json
 import hashlib
+import math
 import re
 import queue
 import ssl
@@ -145,7 +146,29 @@ def collect_containers(slots, storage):
     }
 
 
-def collect(me, containers=None):
+def map_markers(objects, me):
+    if not isinstance(objects, dict):
+        return None
+    markers = []
+    for entry in objects.values():
+        if not isinstance(entry, dict):
+            continue
+        name, region = entry.get("name"), entry.get("region")
+        x, y = entry.get("x"), entry.get("y")
+        if not isinstance(name, str) or not name.strip() or len(name) > 120 or not name.isprintable():
+            continue
+        if type(region) is not int or not -32768 <= region <= 65535:
+            continue
+        if not all(type(n) in (float, int) and math.isfinite(n) and abs(n) <= 1_000_000 for n in (x, y)):
+            continue
+        markers.append({"name": name, "region": region % 65536, "x": x, "y": y})
+    # Keep the closest observations when the native list exceeds the wire limit.
+    if len(markers) > 128 and all(type(me.get(k)) in (int, float) for k in ("x", "y")):
+        markers.sort(key=lambda m: (m["x"] - me["x"])**2 + (m["y"] - me["y"])**2)
+    return markers[:128]
+
+
+def collect(me, containers=None, nearby=None):
     bag = get_inventory() or {}
     slots = bag.get("items") or []
     weapon = slots[6] if len(slots) > 6 else None
@@ -173,6 +196,7 @@ def collect(me, containers=None):
             "mp_max",
             "sp",
             "dead",
+            "region",
             "x",
             "y",
             "gold",
@@ -191,6 +215,9 @@ def collect(me, containers=None):
         max_xp=me.get("max_exp"),
         profile=get_profile(),
         camp=area.get("name"),
+        camp_region=area.get("region"),
+        camp_x=area.get("x"),
+        camp_y=area.get("y"),
         radius=area.get("radius"),
         zone=get_zone_name(me["region"]),
         role=role,
@@ -207,7 +234,11 @@ def collect(me, containers=None):
         ),
     )
     mobs = {}
-    for mob in (get_monsters() or {}).values():
+    monsters = get_monsters()
+    if nearby is not None:
+        nearby.update(monsters=map_markers(monsters, me), npcs=map_markers(optional_read("get_npcs"), me),
+                      drops=map_markers(optional_read("get_drops"), me))
+    for mob in (monsters or {}).values():
         name = (mob.get("name") or "").strip()
         if name:
             mobs[name] = mobs.get(name, 0) + 1
@@ -378,13 +409,20 @@ def publish_events(config, report):
         event_buffer.extend(kept)
 
 
-def publish(config, data, containers):
+def publish(config, data, containers, nearby=None):
     global last_containers
     send(config, data)
     if outcome != "sent":
         last_containers = None
         return
     publish_events(config, data)
+    envelope = {k: data[k] for k in ("server", "name", "at")}
+    if nearby is not None:
+        try:
+            post(config, dict(envelope, layers=nearby), "map")
+        except (OSError, ValueError):
+            # The next report replaces this frame. Inventory can still publish.
+            pass
     identity = (data["server"], data["name"], data.get("game_account_id"), config)
     now = time.monotonic()
     prior = {}
@@ -393,7 +431,6 @@ def publish(config, data, containers):
     changed = {k: v for k, v in containers.items() if k not in prior or prior[k] != v}
     if not changed:
         return
-    envelope = {k: data[k] for k in ("server", "name", "at")}
     try:
         # Large storage snapshots travel separately from the time-sensitive roster.
         if len(json.dumps(changed, ensure_ascii=False).encode("utf-8")) > 900_000:
@@ -477,9 +514,10 @@ def event_loop():
                 me = get_character_data() or {}
                 if me.get("name") and me.get("server") and me.get("level") and selected(active_config, me):
                     containers = {}
-                    payload = collect(me, containers)
+                    nearby = {}
+                    payload = collect(me, containers, nearby)
                     payload["bot_controls"] = matches(active_config.get("command_characters"), me)
-                    worker = threading.Thread(target=publish, args=(active_config, payload, containers), daemon=True)
+                    worker = threading.Thread(target=publish, args=(active_config, payload, containers, nearby), daemon=True)
                     worker.start()
         except Exception as exc:
             active_config = None

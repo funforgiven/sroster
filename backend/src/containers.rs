@@ -2,15 +2,14 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     roster::VISIBLE,
-    telemetry::{installation_hash, label},
+    telemetry::{ReportTarget, installation_hash, label},
 };
 use axum::{
     Json,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
 };
-use chrono::Utc;
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,9 +54,8 @@ impl Container {
 
 #[derive(Deserialize)]
 pub struct Report {
-    server: String,
-    name: String,
-    at: i64,
+    #[serde(flatten)]
+    target: ReportTarget,
     containers: BTreeMap<String, Option<Container>>,
 }
 
@@ -67,10 +65,7 @@ pub async fn ingest(
     Json(report): Json<Report>,
 ) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
-    if report.at.abs_diff(Utc::now().timestamp()) > 75
-        || !label(&report.server, 120)
-        || !label(&report.name, 120)
-        || report.containers.is_empty()
+    if report.containers.is_empty()
         || !report.containers.iter().all(|(kind, value)| {
             KINDS.contains(&kind.as_str()) && value.as_ref().is_none_or(Container::valid)
         })
@@ -82,19 +77,13 @@ pub async fn ingest(
     }
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let installation:i64 = tx.query_row("SELECT id FROM sroster_installation WHERE credential_digest=?1 AND revoked_at IS NULL",
-            [&hash],|r|r.get(0)).optional()?.ok_or_else(auth::unauthenticated)?;
-        // Bind the update to an accepted character report from this installation.
-        let (character,account):(i64,Option<i64>)=tx.query_row(
-            "SELECT id,account_id FROM sroster_character WHERE installation_id=?1 AND server=?2 AND name=?3 AND reported_at=?4",
-            params![installation,report.server,report.name,report.at],|r|Ok((r.get(0)?,r.get(1)?))
-        ).optional()?.ok_or(ApiError(StatusCode::CONFLICT,"Publish the matching character report first."))?;
+        let (character, installation, account) = report.target.resolve(&tx, &hash)?;
         for (kind,container) in report.containers {
             let contents=container.map(|v|json!(v).to_string());
             tx.execute("INSERT INTO inventory_containers(character,kind,installation,account,at,contents)
                 VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(character,kind) DO UPDATE SET
                 installation=excluded.installation,account=excluded.account,at=excluded.at,contents=excluded.contents
-                WHERE inventory_containers.at<excluded.at",params![character,kind,installation,account,report.at,contents])?;
+                WHERE inventory_containers.at<excluded.at",params![character,kind,installation,account,report.target.at,contents])?;
         }
         tx.commit()?;
         Ok(())
