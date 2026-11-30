@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { api } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { FlowCardsEditor, type FlowBlock } from "./flow-cards-editor";
 import { useLayoutDevice } from "./lib/layout-device";
+import { useSession } from "./lib/session";
 
 import {
   DashboardGrid,
@@ -22,6 +24,7 @@ type Layout = { id: string; name: string; devices: Devices; grid: Grids };
 type Settings = {
   revision: number;
   selected: string | null;
+  defaults?: Record<Device, string | null>;
   layouts: Layout[];
 };
 type Response = {
@@ -30,6 +33,12 @@ type Response = {
 };
 const key = ["dashboard-layouts"];
 const path = "/api/roster/layouts";
+const devices: Device[] = ["computer", "phone"];
+const deviceNames: Record<Device, string> = { computer: "Computer", phone: "Phone" };
+const previewPanels = Object.fromEntries(
+  Object.entries(titles).map(([kind, title]) => [kind, <section className="panel"><h3>{title}</h3></section>]),
+) as Record<Kind, ReactNode>;
+
 function nextName(layouts: Layout[], base: string) {
   let name = base;
   for (let n = 2; layouts.some((l) => l.name === name); n++)
@@ -41,14 +50,16 @@ export default function DashboardLayout({
   panels,
 }: {
   csrf: string;
-  panels: Record<Kind, ReactNode>;
+  panels?: Record<Kind, ReactNode>;
 }) {
+  const { data: session } = useSession();
   const queries = useQueryClient();
-  const query = useQuery({ queryKey: key, queryFn: () => api<Response>(path) });
-  const [edit, setEdit] = useState(false);
-  const [device, setDevice] = useState<Device>("computer");
+  const query = useQuery({ queryKey: key, queryFn: () => api<Response>(path), refetchInterval: 30000 });
+  const viewport = useLayoutDevice();
+  const [editingId, setEditingId] = useState<string>();
+  const [device, setDevice] = useState<Device>(viewport);
   const [remove, setRemove] = useState(false);
-  const isPhone = useLayoutDevice() === "phone";
+  const managing = !panels;
   const change = useMutation({
     mutationFn: (
       settings: Settings & {
@@ -62,24 +73,30 @@ export default function DashboardLayout({
       }),
     onSuccess: (data) => queries.setQueryData(key, data),
   });
-  if (query.error) return <p role="alert">{query.error.message}</p>;
-  if (!query.data) return <p role="status">Loading dashboard layout…</p>;
+  if (!query.data) return query.error ? <p role="alert">{query.error.message}</p>
+    : <p role="status">Loading dashboard layout…</p>;
   const { settings, preset } = query.data;
-  const current = settings.layouts.find((l) => l.id === settings.selected);
-  const screen: Device = edit ? device : isPhone ? "phone" : "computer";
-  const blocks = (current ?? preset).devices[screen];
-  const saving = change.isPending;
-  const board = (current ?? preset).grid[screen];
-  function save(part: Partial<Settings>, anchor?: Kind) {
+  const defaults = settings.defaults ?? { computer: settings.selected, phone: settings.selected };
+  const active = settings.layouts.find((layout) => layout.id === defaults[viewport]);
+  const current = settings.layouts.find((layout) => layout.id === editingId);
+  const edit = !!current;
+  const displayLayout = current ?? active;
+  const screen = edit ? device : viewport;
+  const blocks = (displayLayout ?? preset).devices[screen];
+  const saving = !csrf || !!session?.user?.locked || change.isPending;
+  const board = (displayLayout ?? preset).grid[screen];
+  const displayPanels = panels ?? previewPanels;
+  function save(part: Partial<Settings>, anchor?: Kind, after?: () => void) {
     if (!saving)
       change.mutate({
         ...settings,
+        defaults,
         ...part,
         placement:
           current && anchor
             ? { layout: current.id, device: screen, kind: anchor }
             : undefined,
-      });
+      }, { onSuccess: after });
   }
   function update(part: Partial<Layout>, anchor?: Kind) {
     if (current)
@@ -95,10 +112,15 @@ export default function DashboardLayout({
   function updateBoard(next: Board, anchor?: Kind) {
     if (current) update({ grid: { ...current.grid, [screen]: next } }, anchor);
   }
-  function create(copy: boolean) {
+  function openEditor(id?: string) {
+    setEditingId(id);
+    setRemove(false);
+    setDevice(viewport);
+  }
+  function create(copy?: Layout) {
     let name =
-      copy && current
-        ? nextName(settings.layouts, current.name.slice(0, 72) + " (copy)")
+      copy
+        ? nextName(settings.layouts, copy.name.slice(0, 72) + " (copy)")
         : "";
     if (!name) {
       let n = 1;
@@ -108,26 +130,25 @@ export default function DashboardLayout({
     const layout: Layout = {
       id: crypto.randomUUID(),
       name,
-      devices: copy && current ? current.devices : preset.devices,
-      grid: copy && current ? current.grid : preset.grid,
+      devices: copy?.devices ?? preset.devices,
+      grid: copy?.grid ?? preset.grid,
     };
-    save({ selected: layout.id, layouts: [...settings.layouts, layout] });
-    setRemove(false);
-    setEdit(true);
-    setDevice(isPhone ? "phone" : "computer");
+    save({
+      defaults: managing ? defaults : { ...defaults, [viewport]: layout.id },
+      layouts: [...settings.layouts, layout],
+    }, undefined, () => openEditor(layout.id));
   }
   return (
     <>
       <div className="actions layout-toolbar">
-        <label>
-          Layout{" "}
+        {(managing ? devices : [viewport]).map((target) => <label key={target}>
+          {deviceNames[target]} {managing ? "default" : "layout"}{" "}
           <select
             disabled={saving}
-            value={settings.selected ?? ""}
+            value={defaults[target] ?? ""}
             onChange={(e) => {
-              save({ selected: e.target.value || null });
-              setEdit(false);
-              setRemove(false);
+              save({ defaults: { ...defaults, [target]: e.target.value || null } },
+                undefined, managing ? undefined : () => openEditor());
             }}
           >
             <option value="">{preset.name}</option>
@@ -137,17 +158,21 @@ export default function DashboardLayout({
               </option>
             ))}
           </select>
-        </label>
-        {(!edit || !current) && (
+        </label>)}
+        {managing && settings.layouts.length > 0 && <label>
+          Edit layout{" "}
+          <select value={current?.id ?? ""} onChange={(event) => openEditor(event.target.value || undefined)}>
+            <option value="">Choose a layout</option>
+            {settings.layouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
+          </select>
+        </label>}
+        {!managing && !edit && (
           <Button
             variant="outline"
             disabled={saving}
             onClick={() => {
-              if (!current) create(false);
-              else {
-                setDevice(isPhone ? "phone" : "computer");
-                setEdit(true);
-              }
+              if (!active) create();
+              else openEditor(active.id);
             }}
           >
             Edit layout
@@ -156,14 +181,15 @@ export default function DashboardLayout({
         <Button
           variant="outline"
           disabled={saving}
-          onClick={() => create(false)}
+          onClick={() => create()}
         >
           New layout
         </Button>
+        {!managing && <Link to="/preferences" search={{ section: "appearance" }} hash="dashboard-layouts">Manage dashboard layouts</Link>}
       </div>
-      {change.error && (
+      {(change.error || query.error) && (
         <p role="alert">
-          {change.error.message}{" "}
+          {(change.error ?? query.error)?.message}{" "}
           <Button
             variant="outline"
             onClick={() => {
@@ -181,10 +207,7 @@ export default function DashboardLayout({
             <h2>Edit layout</h2>
             <Button
               variant="outline"
-              onClick={() => {
-                setEdit(false);
-                setRemove(false);
-              }}
+              onClick={() => openEditor()}
             >
               Done
             </Button>
@@ -214,14 +237,14 @@ export default function DashboardLayout({
             </Button>
           </form>
           <div className="actions">
-            {(["computer", "phone"] as const).map((d) => (
+            {devices.map((d) => (
               <Button
                 key={d}
                 variant={device === d ? "default" : "outline"}
                 aria-pressed={device === d}
                 onClick={() => setDevice(d)}
               >
-                {d === "computer" ? "Computer" : "Phone"}
+                {deviceNames[d]}
               </Button>
             ))}
           </div>
@@ -281,7 +304,7 @@ export default function DashboardLayout({
             <Button
               variant="outline"
               disabled={saving}
-              onClick={() => create(true)}
+              onClick={() => create(current)}
             >
               Duplicate
             </Button>
@@ -291,14 +314,15 @@ export default function DashboardLayout({
               onClick={() => {
                 if (remove) {
                   save({
-                    selected: null,
+                    defaults: {
+                      computer: defaults.computer === current.id ? null : defaults.computer,
+                      phone: defaults.phone === current.id ? null : defaults.phone,
+                    },
                     layouts: settings.layouts.filter(
                       (l) => l.id !== current.id,
                     ),
-                  });
-                  setEdit(false);
-                }
-                setRemove(!remove);
+                  }, undefined, () => openEditor());
+                } else setRemove(true);
               }}
             >
               {remove ? "Confirm deletion" : "Delete layout"}
@@ -309,13 +333,14 @@ export default function DashboardLayout({
               </Button>
             )}
           </div>
+          {remove && <p>Device defaults using this layout return to {preset.name}.</p>}
         </section>
       )}
-      {board.mode === "advanced" ? (
+      {(!managing || edit) && (board.mode === "advanced" ? (
         <DashboardGrid
-          key={(current?.id ?? "preset") + screen}
+          key={(displayLayout?.id ?? "preset") + screen}
           board={board}
-          panels={panels}
+          panels={displayPanels}
           edit={edit}
           saving={saving}
           phone={edit && device === "phone"}
@@ -338,11 +363,19 @@ export default function DashboardLayout({
                 data-block={b.kind}
                 className={"dashboard-block width-" + b.width}
               >
-                {panels[b.kind]}
+                {displayPanels[b.kind]}
               </div>
             ))}
         </div>
-      )}
+      ))}
     </>
   );
+}
+
+export function DashboardLayoutPreferences() {
+  const { data: session } = useSession();
+  return <section id="dashboard-layouts" className="panel">
+    <h2>Roster dashboard layouts</h2>
+    <DashboardLayout csrf={session?.csrf_token ?? ""} />
+  </section>;
 }

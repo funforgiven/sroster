@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
@@ -7,6 +7,10 @@ import { useSession } from "./lib/session";
 import { goldAmount, goldComponents, todayGoldKey, useTodayGold, type GoldSelection } from "./lib/gold";
 import { appearanceKey, appearancePath, useAppearance, type Appearance } from "./lib/appearance";
 import { OverviewLayoutPreferences } from "./overview-layouts";
+
+const DashboardLayoutPreferences = lazy(() => import("./dashboard-layout").then((mod) => ({
+  default: mod.DashboardLayoutPreferences,
+})));
 
 type Selection = {
   revision: number;
@@ -42,6 +46,9 @@ export function Preferences() {
       {section === "appearance" ? <>
         <AppearanceSettings />
         <OverviewLayoutPreferences />
+        <Suspense fallback={<p id="dashboard-layouts" role="status">Loading roster dashboard layouts…</p>}>
+          <DashboardLayoutPreferences />
+        </Suspense>
       </> : <GoldSettings />}
     </>
   );
