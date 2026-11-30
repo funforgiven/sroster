@@ -248,6 +248,19 @@ export function Installations({ csrf }: { csrf: string }) {
           </ul>
         ) : <p>Chat pairing is available after one of your characters reports.</p>}
       </section>
+      <section className="panel" aria-labelledby="publisher-network-heading">
+        <h2 id="publisher-network-heading">Publisher network</h2>
+        <p>
+          On the phBot PC, open the Sroster tab and use Send from to choose Automatic
+          or a Windows adapter and address. Save network applies to every Sroster
+          publisher using that phBot configuration folder.
+        </p>
+        <p>
+          If the selected address disappears, sending pauses. Refresh networks to
+          see current addresses. The Silkroad client and phBot game connection
+          keep their own network settings.
+        </p>
+      </section>
     </>
   );
 }

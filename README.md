@@ -78,6 +78,12 @@ Copy [Sroster.py](plugin/Sroster.py) to the phBot `Plugins` directory. Create a 
 
 Reload the plugin list in the Blade's phBot and enable Sroster. Check for its first report in the signed-in roster. Add the remaining five server/name pairs after verifying the Blade. An empty list pauses reporting. Omitting `characters` enrolls all characters on that installation. The plugin rereads this file every 20 seconds.
 
+### Choose the publisher network
+
+On the phBot PC, open the Sroster plugin tab. Pick **Automatic** or a Windows adapter and address under **Send from**, then choose **Save network**. **Refresh networks** rereads Windows adapters. phBots using the same `Config` directory share the selection through `SrosterNetwork.json`. New HTTPS connections read it immediately. The tab shows the saved choice and the latest report status.
+
+An explicit selection binds the Sroster HTTPS connection to the adapter and address. If the address or adapter becomes unavailable, reporting pauses and resumes on the next attempt that can use the same selection. After a network address change, refresh and select the new address or choose **Automatic**. The game keeps its own connection. [Publisher transport](docs/api.md#publisher-network)
+
 ### Enable phBot Console logs
 
 Add a `native_log_characters` array to `Config/Sroster.json` with the exact `server` and `name` of each telemetry-selected character. In **Console → Log → Show**, enable **phBot log**. The publisher sends typed Gold and Walking entries from new lines only. Raw log text stays on the machine. The Console honors the character’s current friend grants. [Console log contract](docs/api.md#phbot-console-log)

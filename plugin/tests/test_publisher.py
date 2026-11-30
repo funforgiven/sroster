@@ -75,6 +75,118 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(data["inventory"][0]["quantity"], 19)
         self.assertNotIn("private-fixture", req.data.decode())
 
+    def test_explicit_publisher_network_is_used_for_reports_and_auxiliary_requests(self):
+        source = self.plugin.network_source(19, "192.0.2.10")
+        self.assertIsNone(self.plugin.read_network_source())
+        self.plugin.replace_json(self.plugin.network_preferences_path(), source._asdict())
+        self.assertEqual(self.plugin.read_network_source(), source)
+        client = MagicMock()
+        client.open.return_value.__enter__.return_value.status = 204
+        with patch.object(self.plugin.request, "build_opener", return_value=client) as build:
+            for route in ("report", "containers", "commands/next", "chat/send/next"):
+                self.plugin.post(self.config, {"name":"Blade"}, route)
+                proxy, redirect, handler = build.call_args.args
+                self.assertEqual(proxy.proxies, {})
+                self.assertIsNone(redirect.redirect_request(None, None, 302, "", {}, "https://other.example"))
+                self.assertEqual(handler.source, source)
+                self.assertTrue(handler._context.check_hostname)
+                self.assertEqual(handler._context.verify_mode, self.plugin.ssl.CERT_REQUIRED)
+                self.assertNotIn(source.address, client.open.call_args.args[0].data.decode())
+            with patch.object(handler, "do_open") as dispatch:
+                handler.https_open(client.open.call_args.args[0])
+                make_connection, _ = dispatch.call_args.args
+                with patch.object(self.plugin, "connect_from_source") as connect:
+                    connection = make_connection("sroster.example", timeout=8, **dispatch.call_args.kwargs)
+                    self.assertIs(connection._context, handler._context)
+                    connection._create_connection(("sroster.example", 443), 8)
+                    connect.assert_called_once_with(source, ("sroster.example", 443), 8)
+            client.open.side_effect = self.plugin.error.URLError(self.plugin.PublisherNetworkUnavailable())
+            self.plugin.send(self.config, {"name":"Blade"})
+            self.assertEqual(self.plugin.outcome, self.plugin.NETWORK_PAUSED)
+            self.assertEqual(build.call_count, 5)
+
+        self.plugin.replace_json(self.plugin.network_preferences_path(), {
+            "interface":0, "address":"192.0.2.10",
+        })
+        with patch.object(self.plugin.request, "build_opener") as build:
+            self.plugin.send(self.config, {"name":"Blade"})
+            self.assertEqual(self.plugin.outcome, "ValueError")
+            build.assert_not_called()
+        self.plugin.replace_json(self.plugin.network_preferences_path(), None)
+        self.assertIsNone(self.plugin.read_network_source())
+
+    def test_socket_uses_selected_interface_and_keeps_binding_after_connect_failure(self):
+        v4 = self.plugin.network_source(7, "192.0.2.10")
+        v6 = self.plugin.network_source(21, "fe80::123")
+        for source, family, level, remote, bound, order in (
+            (v4, socket.AF_INET, socket.IPPROTO_IP, ("198.51.100.9", 443), ("192.0.2.10", 0), "big"),
+            (v6, socket.AF_INET6, socket.IPPROTO_IPV6, ("fe80::9", 443, 0, 21),
+             ("fe80::123", 0, 0, 21), self.plugin.sys.byteorder),
+        ):
+            first, second = MagicMock(), MagicMock()
+            first.connect.side_effect = OSError("fixture")
+            target = ("sroster.example", 443)
+            records = [(family, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", remote)] * 2
+            with patch.object(self.plugin.sys, "platform", "win32"), \
+                 patch.object(socket, "getaddrinfo", return_value=records) as resolve, \
+                 patch.object(socket, "socket", side_effect=[first, second]):
+                self.assertIs(self.plugin.connect_from_source(source, target, 8), second)
+                resolve.assert_called_once_with(*target, family, socket.SOCK_STREAM, socket.IPPROTO_TCP)
+                for connection in (first, second):
+                    connection.setsockopt.assert_called_once_with(level, 31, source.interface.to_bytes(4, order))
+                    connection.bind.assert_called_once_with(bound)
+                    connection.connect.assert_called_once_with(remote)
+                first.close.assert_called_once_with()
+                second.close.assert_not_called()
+
+        missing = MagicMock()
+        missing.bind.side_effect = OSError("fixture")
+        with patch.object(self.plugin.sys, "platform", "win32"), \
+             patch.object(socket, "getaddrinfo", return_value=[
+                 (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("198.51.100.9", 443))
+             ]), patch.object(socket, "socket", return_value=missing) as create:
+            with self.assertRaises(self.plugin.PublisherNetworkUnavailable):
+                self.plugin.connect_from_source(v4, ("sroster.example", 443), 8)
+            create.assert_called_once()
+            missing.connect.assert_not_called()
+            missing.close.assert_called_once_with()
+
+    def test_network_selector_saves_one_local_choice_without_editing_installation_config(self):
+        raw = json.dumps([
+            {"InterfaceIndex":42,"InterfaceAlias":"USB network","IPAddress":"192.0.2.10"},
+            {"InterfaceIndex":9,"InterfaceAlias":"Ethernet","IPAddress":"fe80::1%9"},
+            {"InterfaceIndex":0,"InterfaceAlias":"Unbound","IPAddress":"0.0.0.0"},
+            {"InterfaceIndex":21,"InterfaceAlias":"Invalid","IPAddress":"example.org"},
+        ])
+        interfaces = self.plugin.parse_network_choices(raw)
+        ethernet, modem = interfaces
+        self.assertEqual(ethernet.address, "fe80::1")
+        self.assertEqual(ethernet.interface, 9)
+        self.assertEqual(modem.interface, 42)
+        prior = self.plugin.CONFIG.read_bytes()
+
+        qt = MagicMock()
+        with patch.object(self.plugin, "QtBind", qt):
+            panel = self.plugin.NetworkPanel("instance A")
+            self.assertEqual(panel.choices, [None])
+            panel.result.put(interfaces)
+            panel.update()
+            self.assertEqual(panel.choices, [None, ethernet, modem])
+            qt.currentIndex.return_value = 2
+            panel.save()
+            self.assertEqual(self.plugin.read_network_source(), modem)
+
+            other = self.plugin.NetworkPanel("instance B")
+            self.assertEqual(other.choices, [modem, None])
+            other.result.put({ethernet: interfaces[ethernet]})
+            other.update()
+            self.assertEqual(other.choices, [modem, None, ethernet])
+            self.assertEqual(self.plugin.read_network_source(), modem)
+            qt.currentIndex.return_value = 1
+            other.save()
+            self.assertIsNone(self.plugin.read_network_source())
+        self.assertEqual(self.plugin.CONFIG.read_bytes(), prior)
+
     def test_native_experience_ratio_preserves_zero_and_omits_invalid_values(self):
         me = self.plugin.get_character_data.return_value
         for ratio in (0, 0.5, 1):

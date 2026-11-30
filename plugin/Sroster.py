@@ -26,22 +26,32 @@ SOFTWARE.
 
 import base64
 import hashlib
+import ipaddress
 import json
 import math
 import os
 import re
 import queue
+import socket
 import ssl
+import subprocess
+import sys
 import tempfile
 import threading
 import time
 import uuid
 from collections import Counter, deque, namedtuple
 from copy import deepcopy
+from functools import partial
+from http.client import HTTPSConnection
 from pathlib import Path
 from urllib import error, parse, request
 
 import phBot
+try:
+    import QtBind
+except ImportError:
+    QtBind = None
 from phBot import (
     get_active_skills,
     get_character_data,
@@ -1601,6 +1611,99 @@ class NoRedirect(request.HTTPRedirectHandler):
         return None
 
 
+class PublisherNetworkUnavailable(OSError):
+    pass
+
+
+NetworkSource = namedtuple("NetworkSource", "interface address")
+WINSOCK_UNICAST_IF = 31
+NETWORK_PAUSED = "selected network unavailable"
+
+
+def network_preferences_path():
+    return CONFIG.with_name("SrosterNetwork.json")
+
+
+def network_source(interface, address):
+    if type(interface) is not int or not 1 <= interface <= 0xffffffff:
+        raise ValueError("Invalid network interface")
+    if not isinstance(address, str) or "%" in address:
+        raise ValueError("Invalid network address")
+    ip = ipaddress.ip_address(address)
+    if ip.is_unspecified or ip.is_multicast or str(ip) == "255.255.255.255" or getattr(ip, "ipv4_mapped", None):
+        raise ValueError("Expected a unicast address")
+    return NetworkSource(interface, str(ip))
+
+
+def read_network_source():
+    try:
+        value = json.loads(network_preferences_path().read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return None
+    if value is None:
+        return None
+    if not isinstance(value, dict) or value.keys() != {"interface", "address"}:
+        raise ValueError("Invalid network preference")
+    return network_source(value["interface"], value["address"])
+
+
+def connect_from_source(source, target, timeout, _source_address=None):
+    if sys.platform != "win32":
+        raise PublisherNetworkUnavailable("Explicit adapter selection requires Windows")
+    ip = ipaddress.ip_address(source.address)
+    ipv6 = ip.version == 6
+    family = socket.AF_INET6 if ipv6 else socket.AF_INET
+    level = socket.IPPROTO_IPV6 if ipv6 else socket.IPPROTO_IP
+    index = source.interface.to_bytes(4, sys.byteorder if ipv6 else "big")
+    local = (source.address, 0, 0, source.interface if ip.is_link_local else 0) if ipv6 else (source.address, 0)
+    try:
+        addresses = socket.getaddrinfo(*target, family, socket.SOCK_STREAM, socket.IPPROTO_TCP)
+    except OSError as exc:
+        raise PublisherNetworkUnavailable("Receiver resolution failed on the selected network") from exc
+    for _, kind, protocol, _, remote in addresses:
+        try:
+            sock = socket.socket(family, kind, protocol)
+        except OSError as exc:
+            raise PublisherNetworkUnavailable("Cannot open a socket for the selected network") from exc
+        try:
+            sock.settimeout(timeout)
+            sock.setsockopt(level, WINSOCK_UNICAST_IF, index)
+            sock.bind(local)
+        except OSError as exc:
+            sock.close()
+            raise PublisherNetworkUnavailable("The selected adapter or address is unavailable") from exc
+        try:
+            sock.connect(remote)
+            return sock
+        except OSError:
+            sock.close()
+    raise PublisherNetworkUnavailable("The selected network cannot reach the receiver")
+
+
+class SourceHTTPSConnection(HTTPSConnection):
+    def __init__(self, source, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Keep the standard HTTP and TLS handshake after choosing a bound TCP socket.
+        self._create_connection = partial(connect_from_source, source)
+
+
+class SourceHTTPSHandler(request.HTTPSHandler):
+    def __init__(self, source, context):
+        super().__init__(context=context)
+        self.source = source
+
+    def https_open(self, req):
+        return self.do_open(partial(SourceHTTPSConnection, self.source), req, context=self._context)
+
+
+def publisher_client(context):
+    source = read_network_source()
+    if source is None:
+        return request.build_opener(NoRedirect(), request.HTTPSHandler(context=context))
+    # An environment proxy could send the request through a different network.
+    return request.build_opener(request.ProxyHandler({}), NoRedirect(), SourceHTTPSHandler(source, context))
+
+
 def selected(config, me):
     # An omitted list enrolls every character on this installation. An empty
     # list pauses publishing, which also allows a staged rollout on a shared PC.
@@ -1639,7 +1742,7 @@ def post(config, data, route="report", expected_credential=None):
         raise ValueError("Installation changed")
     ca_file = config.get("ca_file")
     context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
-    client = request.build_opener(NoRedirect(), request.HTTPSHandler(context=context))
+    client = publisher_client(context)
     body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and "activity" in data:
         # Keep the existing report limit and roster delivery even with a large quest dictionary.
@@ -1684,6 +1787,8 @@ def send(config, data, expected_credential=None):
     except error.HTTPError as exc:
         outcome = "HTTP " + str(exc.code)
         exc.close()
+    except error.URLError as exc:
+        outcome = NETWORK_PAUSED if isinstance(exc.reason, PublisherNetworkUnavailable) else "URLError"
     except Exception as exc:
         # URLs, settings, and exception messages can contain private values.
         outcome = type(exc).__name__
@@ -3302,11 +3407,11 @@ def active_profile_is(profile, path):
     return get_profile() == profile and isinstance(native, str) and not path.is_symlink() and Path(native).resolve() == path
 
 
-def replace_profile(path, profile):
+def replace_json(path, value):
     handle, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".sroster-", suffix=".tmp")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            json.dump(profile, stream, ensure_ascii=False, allow_nan=False)
+            json.dump(value, stream, ensure_ascii=False, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(tmp, path)
@@ -3425,11 +3530,11 @@ class ProfileWriter:
         if edit is None:
             return None
         desired, updated = edit
-        replace_profile(base.with_suffix(base.suffix + ".sroster.bak"), saved)
+        replace_json(base.with_suffix(base.suffix + ".sroster.bak"), saved)
         if (read_native_profile(str(base), base.name) != saved or not active_profile_is(PROFILE_HOLD, job["hold"])
                 or time.time() >= command["expires"]):
             return None
-        replace_profile(base, updated)
+        replace_json(base, updated)
         return desired
 
     def restore(self, profile):
@@ -3753,6 +3858,8 @@ def event_loop():
     global next_report, worker, last_message, outcome, active_config, next_poll, command_worker
     global active_game_frame, lost_game_scope, disconnect_request
     global next_route_poll, route_worker
+    if network_panel is not None:
+        network_panel.update()
     if disconnect_request is not None and time.time() >= disconnect_request[3]:
         disconnect_request = None
     check_native_transitions()
@@ -3866,3 +3973,136 @@ def event_loop():
                 route_worker.start()
     except Exception as exc:
         outcome = type(exc).__name__
+
+
+def parse_network_choices(raw):
+    rows = json.loads(raw)
+    if not isinstance(rows, list):
+        raise ValueError("Invalid adapter listing")
+    choices = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("IPAddress"), str):
+            continue
+        try:
+            source = network_source(row.get("InterfaceIndex"), row["IPAddress"].split("%", 1)[0])
+        except ValueError:
+            continue
+        name = social_label(row.get("InterfaceAlias"), 80) or f"Interface {source.interface}"
+        choices[source] = f"{name} · {source.address}"
+    return dict(sorted(choices.items(), key=lambda item: (item[1].casefold(), item[0])))
+
+
+def windows_network_choices():
+    if sys.platform != "win32":
+        return {}
+    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    script = (
+        "$ErrorActionPreference = 'Stop'; "
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+        "$addresses = @(Get-NetIPAddress -AddressState Preferred | "
+        "Select-Object InterfaceIndex, InterfaceAlias, IPAddress); "
+        "ConvertTo-Json -InputObject $addresses -Compress"
+    )
+    result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", script],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=6,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    return parse_network_choices(result.stdout.decode("utf-8-sig"))
+
+
+class NetworkPanel:
+    def __init__(self, gui):
+        self.gui = gui
+        self.discovered = {}
+        self.choices = []
+        self.result = queue.SimpleQueue()
+        self.scanning = False
+        self.last_outcome = None
+        QtBind.createLabel(gui, "Send from", 12, 16)
+        self.selector = QtBind.createCombobox(gui, 95, 12, 340, 25)
+        QtBind.createButton(gui, "sroster_refresh_networks", "Refresh networks", 12, 48)
+        QtBind.createButton(gui, "sroster_save_network", "Save network", 145, 48)
+        self.saved = QtBind.createLabel(gui, "", 12, 83)
+        self.report = QtBind.createLabel(gui, "Waiting for a report.", 12, 110)
+        self.render()
+
+    def render(self, discovery_message=""):
+        options = {None: "Automatic", **self.discovered}
+        try:
+            source = read_network_source()
+        except (OSError, ValueError):
+            self.choices = list(options)
+            message = "Saved network preference is unreadable. Choose a network and save it."
+        else:
+            if source not in options:
+                options[source] = f"Adapter {source.interface} · {source.address}"
+            # The first combo entry is selected by Qt when the list is rebuilt.
+            self.choices = [source, *(key for key in options if key != source)]
+            message = f"Saved: {options[source]}"
+        QtBind.clear(self.gui, self.selector)
+        for option in self.choices:
+            QtBind.append(self.gui, self.selector, options[option])
+        self.show_saved(message + discovery_message)
+
+    def show_saved(self, message):
+        QtBind.setText(self.gui, self.saved, message)
+
+    def refresh(self):
+        if self.scanning:
+            return
+        self.scanning = True
+        self.show_saved("Checking available networks…")
+        threading.Thread(target=self.scan, daemon=True).start()
+
+    def scan(self):
+        try:
+            self.result.put(windows_network_choices())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            self.result.put(None)
+
+    def save(self):
+        index = QtBind.currentIndex(self.gui, self.selector)
+        if self.scanning or not 0 <= index < len(self.choices):
+            return
+        source = self.choices[index]
+        try:
+            replace_json(network_preferences_path(), source._asdict() if source else None)
+        except OSError:
+            self.show_saved("Could not save the network preference. Try again.")
+            return
+        self.render()
+
+    def update(self):
+        try:
+            discovered = self.result.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            self.scanning = False
+            self.discovered = discovered or {}
+            self.render(" · Network list unavailable." if discovered is None else "")
+        if outcome == self.last_outcome:
+            return
+        self.last_outcome = outcome
+        if outcome == NETWORK_PAUSED:
+            message = "Sending paused. Refresh networks or choose Automatic."
+        elif outcome == "sent":
+            message = "Last report sent."
+        else:
+            message = "Last report unavailable." if outcome else "Waiting for a report."
+        QtBind.setText(self.gui, self.report, message)
+
+
+def sroster_refresh_networks():
+    if network_panel is not None:
+        network_panel.refresh()
+
+
+def sroster_save_network():
+    if network_panel is not None:
+        network_panel.save()
+
+
+network_panel = None
+if QtBind is not None:
+    network_panel = NetworkPanel(QtBind.init(__name__, "Sroster"))
+    network_panel.refresh()

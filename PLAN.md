@@ -107,6 +107,12 @@ The official phBot guide confirms that a stall sale appears in the bot log. The 
 
 Inventory now presents separate tabs, including Job and Job Pouch. A vSRO publisher tags the existing equipment frame when it recognizes the worn job suit or observes an empty job slot. The API projects slot 8 into Job, with the same report, account and installation binding. An older publisher can still report general Equipment, and loss of the job observation makes the Job view unavailable. Verify the Blade with a known suit, an empty slot, a carried spare and separate pouch cargo. Check Refresh, keyboard and phone tab navigation, the first report from an older publisher, a stale replay, account or installation changes, friend revocation, the private card and exactly one item-search result per slot. Qualify additional locales and Avatar equipment separately. [Container API](docs/api.md#private-inventory-containers)
 
+#### Publisher network selection — 2026-12-01
+
+The phBot tab now offers Automatic, a discovered Windows adapter and address, Refresh networks and Save network. Each publisher in the same configuration directory uses the local saved choice. Direct HTTPS connections in explicit mode bind to that adapter and address, preserving certificate and hostname checks. Verify save from one phBot and source selection in a second instance, both IPv4 and IPv6, login while offline, unlinking and reconnecting the selected interface, a new address, and resuming in Automatic. Check that the pinned receiver observes the selected route through reports, commands and auxiliary requests while the game stays connected independently. Verify the same transport for authorized scene assets when the 3D publisher is implemented. [Publisher transport](docs/api.md#publisher-network)
+
+The documented phBot Inventory API exposes carried inventory, storage, guild storage and job pouch reads without a documented own-avatar inventory response. Nearby player observations identify different characters and cannot qualify the publisher's own equipped slots. Keep Avatar capture open for an authenticated, exact-character native fixture. [Inventory API](https://plugins.phbot.org/phbot-api/inventory) · [Players API](https://plugins.phbot.org/phbot-api/players)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |
