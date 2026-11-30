@@ -6,7 +6,7 @@ The Axum backend and Vite frontend run separately. Browser sessions use a server
 | --- | --- | --- |
 | GET | `/healthz` | Returns `{"status":"ok"}`. |
 | GET | `/auth/login` | Starts the provisioned ZITADEL authorization-code flow with PKCE. Pass `select_account=true` to choose an account at the issuer. The callback rotates the existing local session. |
-| GET | `/auth/callback` | Checks the callback attempt, signed ID token, nonce, issuer, audience and organization. Sets a new server session and redirects to the frontend. |
+| GET | `/auth/callback` | Checks the callback attempt, signed ID token, nonce, issuer, audience, authorized party and organization. Sets a new server session and redirects to the frontend. |
 | GET | `/api/session` | Returns `user` (name and friend code) and `csrf_token`. Both are null when signed out. |
 | POST | `/auth/logout` | Expires the server session. Returns 204. |
 | GET | `/api/party` | Returns `now` (Unix seconds), `members`, `online` and `mean_rate` (XP/min or null). Only owned and currently granted characters are included. |

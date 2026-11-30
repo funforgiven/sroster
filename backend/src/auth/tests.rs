@@ -38,6 +38,7 @@ fn signed_tokens_require_the_issuer_client_nonce_expiry_and_provisioned_organiza
         verified_profile(
             &token,
             verifier.clone(),
+            &ClientId::new("local".into()),
             "attempt".into(),
             Some("project"),
             "players",
@@ -52,6 +53,8 @@ fn signed_tokens_require_the_issuer_client_nonce_expiry_and_provisioned_organiza
         ("iss", json!("https://unrelated.example")),
         ("aud", json!(["project"])),
         ("aud", json!(["local", "unrelated"])),
+        ("azp", json!("some-other-client")),
+        ("azp", Value::Null),
         ("nonce", json!("other")),
         ("exp", json!(now - 300)),
         (

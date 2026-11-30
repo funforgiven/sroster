@@ -185,6 +185,7 @@ pub async fn callback(
     let (sub, name) = verified_profile(
         id_token,
         c.id_token_verifier(),
+        c.client_id(),
         nonce,
         project.as_deref(),
         &org,
@@ -216,6 +217,7 @@ pub async fn callback(
 fn verified_profile<'a>(
     id_token: &CoreIdToken,
     verifier: CoreIdTokenVerifier<'a>,
+    client_id: &ClientId,
     nonce: String,
     project: Option<&'a str>,
     org: &str,
@@ -239,6 +241,12 @@ fn verified_profile<'a>(
             eprintln!("OIDC verification rejected {category}.");
             denied()
         })?;
+    // The library leaves the authorized-party check to the relying party.
+    match claims.authorized_party() {
+        Some(party) if party != client_id => return Err(denied()),
+        None if claims.audiences().len() > 1 => return Err(denied()),
+        _ => {}
+    }
     // The core claims verifier checks issuer, audience, signature, expiry and nonce.
     // Read the issuer-specific organization claim from this same verified ID token.
     let compact = id_token.to_string();
