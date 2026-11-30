@@ -420,7 +420,8 @@
   stroke: var(--gold);
   stroke-width: 2;
 }
-.map-character text {
+.map-character text,
+.map-actor-label {
   font: 12px system-ui;
   fill: var(--text);
   paint-order: stroke;
@@ -435,6 +436,16 @@
 }
 .map-marker.drops {
   fill: var(--gold);
+}
+.map-marker.party,
+.map-key.party {
+  color: var(--mint);
+}
+.map-marker.players {
+  fill: var(--lilac);
+}
+.map-key.players {
+  color: var(--lilac);
 }
 .map-key.monsters {
   color: var(--danger);

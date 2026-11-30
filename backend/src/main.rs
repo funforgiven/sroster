@@ -448,7 +448,7 @@ fn publisher_routes() -> Router<db::App> {
         )
         .route(
             "/v1/map",
-            post(map::ingest).layer(axum::extract::DefaultBodyLimit::max(262144)),
+            post(map::ingest).layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)),
         )
         .route(
             "/v1/events",

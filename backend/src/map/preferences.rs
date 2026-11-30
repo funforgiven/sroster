@@ -15,6 +15,8 @@ const LAYERS: &[&str] = &[
     "characters",
     "names",
     "training_radius",
+    "party",
+    "players",
     "monsters",
     "npcs",
     "drops",

@@ -167,7 +167,8 @@ async fn map_frame_belongs_to_one_matching_report_and_current_grant() {
             .unwrap()
     };
     let marker = json!({"name":"Wolf","region":1,"x":3,"y":4,"debug":"private fixture"});
-    let layers = json!({"monsters":[marker],"npcs":null,"drops":[]});
+    let actor = json!({"name":"Visitor","region":65519,"x":8,"y":-3,"items":"private fixture"});
+    let layers = json!({"monsters":[marker],"npcs":null,"drops":[],"party":[],"players":[actor]});
     for request in [
         publish(at - 1, "Blade", layers.clone()),
         publish(at, "Other", layers.clone()),
@@ -182,6 +183,11 @@ async fn map_frame_belongs_to_one_matching_report_and_current_grant() {
             .status(),
         400
     );
+    for key in ["players", "party"] {
+        let mut oversized = json!({});
+        oversized[key] = json!(vec![actor.clone();129]);
+        assert_eq!(api.clone().oneshot(publish(at, "Blade", oversized)).await.unwrap().status(), 400);
+    }
     assert_eq!(
         api.clone()
             .oneshot(publish(at, "Blade", layers))
@@ -205,8 +211,17 @@ async fn map_frame_belongs_to_one_matching_report_and_current_grant() {
     assert!(!frame.to_string().contains("private fixture"));
     assert_eq!(frame["layers"]["drops"], json!([]));
     assert!(frame["layers"]["npcs"].is_null());
+    assert_eq!(frame["layers"]["party"], json!([]));
+    assert_eq!(frame["layers"]["players"], json!([{"name":"Visitor","region":65519,"x":8.0,"y":-3.0}]));
     app.db(|db| {
-        db.execute("UPDATE sroster_character SET reported_at=reported_at+1", [])?;
+        db.execute("UPDATE sroster_character SET received_at=datetime('now','-91 seconds') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let reply = api.clone().oneshot(read()).await.unwrap();
+    let frame: Value = serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(frame, json!({"at":null,"layers":null}));
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET received_at=CURRENT_TIMESTAMP,reported_at=reported_at+1", [])?;
         Ok(())
     })
     .await
@@ -215,6 +230,13 @@ async fn map_frame_belongs_to_one_matching_report_and_current_grant() {
     let frame: Value =
         serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
     assert!(frame["layers"].is_null());
+    let legacy = json!({"monsters":[],"npcs":null,"drops":null});
+    assert_eq!(api.clone().oneshot(publish(at + 1, "Blade", legacy)).await.unwrap().status(), 204);
+    let reply = api.clone().oneshot(read()).await.unwrap();
+    let frame: Value = serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(frame["layers"]["monsters"], json!([]));
+    assert!(frame["layers"]["party"].is_null());
+    assert!(frame["layers"]["players"].is_null());
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant", [])?;
         Ok(())
@@ -283,7 +305,11 @@ async fn personal_map_layers_merge_independent_changes_and_require_an_unlocked_w
     assert_eq!(get(&friend).await.1["hidden"], json!(["monsters", "names"]));
     assert_eq!(get(&owner).await.1["hidden"], json!([]));
     assert_eq!(set("monsters", true, "fixture-csrf").await, 200);
-    assert_eq!(get(&friend).await.1["hidden"], json!(["names"]));
+    assert_eq!(set("players", false, "fixture-csrf").await, 200);
+    assert_eq!(set("party", false, "fixture-csrf").await, 200);
+    assert_eq!(set("players", true, "fixture-csrf").await, 200);
+    assert_eq!(get(&friend).await.1["hidden"], json!(["names", "party"]));
+    assert_eq!(get(&owner).await.1["hidden"], json!([]));
     app.db(|db| {
         db.execute(
             "INSERT INTO dashboard_pins(player,encoded) VALUES(2,'test')",

@@ -944,14 +944,18 @@ def nearby_player(member, native):
     }
 
 
-def players_observation(me, party):
+UNREAD_PLAYERS = object()
+
+
+def players_observation(me, party, native=UNREAD_PLAYERS):
     ours = (social_label(me.get("name")) or "").casefold()
 
     def other(row):
         name = social_label(row.get("name")) if isinstance(row, dict) else None
         return name is not None and name.casefold() != ours
 
-    native = optional_read("get_players")
+    if native is UNREAD_PLAYERS:
+        native = optional_read("get_players")
     native_available = False
     if isinstance(native, dict):
         observed = [row for player_id, row in native.items() if type(player_id) is int and player_id > 0
@@ -985,7 +989,7 @@ def taxi_passengers(native):
     })
 
 
-def social_snapshot(me, party):
+def social_snapshot(me, party, native_players=UNREAD_PLAYERS):
     joined_guild = me.get("guild") != ""
     guild = optional_read("get_guild") if joined_guild else {}
     union = optional_read("get_guild_union") if joined_guild else {}
@@ -1000,7 +1004,7 @@ def social_snapshot(me, party):
             "level": social_int(row.get("level"), 1, 255), "online": social_flag(row.get("online")),
             "member_type": social_int(row.get("type"), 0, 255),
         }),
-        "players": players_observation(me, party),
+        "players": players_observation(me, party, native_players),
         "taxi": taxi_passengers(optional_read("get_taxi")),
     }
 
@@ -1331,7 +1335,7 @@ def mastery_observation(config, me, native_masteries, native_skills):
     return {"disciplines": disciplines, "skills": learned, "catalog": books}
 
 
-def map_markers(objects, me):
+def map_markers(objects, me, *, fallback_region=None):
     if not isinstance(objects, dict):
         return None
     markers = []
@@ -1342,15 +1346,47 @@ def map_markers(objects, me):
         x, y = entry.get("x"), entry.get("y")
         if not isinstance(name, str) or not name.strip() or len(name) > 120 or not name.isprintable():
             continue
-        if type(region) is not int or not -32768 <= region <= 65535:
+        region = fallback_region if region is None else social_region(region)
+        if region is None:
             continue
-        if not all(type(n) in (float, int) and math.isfinite(n) and abs(n) <= 1_000_000 for n in (x, y)):
+        if not all(type(n) in (float, int) and abs(n) <= 1_000_000 for n in (x, y)):
             continue
-        markers.append({"name": name, "region": region % 65536, "x": x, "y": y})
+        markers.append({"name": name, "region": region, "x": x, "y": y})
     # Keep the closest observations when the native list exceeds the wire limit.
-    if len(markers) > 128 and all(type(me.get(k)) in (int, float) for k in ("x", "y")):
+    if len(markers) > 128 and all(type(n) in (int, float) and abs(n) <= 1_000_000 for n in (me.get("x"), me.get("y"))):
         markers.sort(key=lambda m: (m["x"] - me["x"])**2 + (m["y"] - me["y"])**2)
     return markers[:128]
+
+
+def map_actor_layers(me, party, players):
+    region = social_region(me.get("region"))
+    if region is None:
+        return {"party": None, "players": None}
+    own_name = (social_label(me.get("name")) or "").casefold()
+    party_names = set()
+    party_rows = None
+    if isinstance(party, dict):
+        party_rows = {}
+        for row in party.values():
+            name = social_label(row.get("name")) if isinstance(row, dict) else None
+            if name is None or name.casefold() == own_name:
+                continue
+            key = name.casefold()
+            party_names.add(key)
+            spawned = social_int(row.get("player_id"), 1, 2**32 - 1) is not None
+            if spawned and (row.get("x"), row.get("y")) != (0, 0):
+                party_rows[key] = dict(row, name=name)
+    player_rows = None
+    if isinstance(players, dict):
+        player_rows = {}
+        for player_id, row in players.items():
+            if social_int(player_id, 1, 2**32 - 1) is None or not isinstance(row, dict):
+                continue
+            name = social_label(row.get("name"))
+            if name is not None and name.casefold() != own_name and name.casefold() not in party_names:
+                player_rows[name.casefold()] = dict(row, name=name)
+    return {"party": map_markers(party_rows, me, fallback_region=region),
+            "players": map_markers(player_rows, me, fallback_region=region)}
 
 
 def nearby_npc_distances(npcs, me):
@@ -1471,11 +1507,12 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     )
     area = (get_training_area() if native_area is UNREAD_AREA else native_area) or {}
     native_party = get_party()
+    native_players = optional_read("get_players") if nearby is not None or social is not None else None
     native_masteries = get_mastery()
     party = {p["name"].strip() for p in native_party.values()
              if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"].strip()} if isinstance(native_party, dict) else set()
     if social is not None:
-        social.update(social_snapshot(me, native_party))
+        social.update(social_snapshot(me, native_party, native_players))
     data = {
         key: me.get(key)
         for key in (
@@ -1546,6 +1583,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     if nearby is not None:
         nearby.update(monsters=map_markers(monsters, me), npcs=map_markers(npcs, me),
                       drops=map_markers(optional_read("get_drops"), me))
+        nearby.update(map_actor_layers(me, native_party, native_players))
         merchant = gold_merchant(npcs, me, npc_goods)
         if merchant is not None:
             data["gold_merchant"] = merchant
@@ -2588,7 +2626,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 last_social = None
     if nearby is not None:
         try:
-            post(config, dict(envelope, layers=nearby), "map")
+            post(config, dict(envelope, layers=nearby), "map", scope[-1])
         except (OSError, ValueError):
             # The next report replaces this frame. Inventory can still publish.
             pass

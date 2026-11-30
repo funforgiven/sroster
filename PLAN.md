@@ -137,6 +137,12 @@ The web manifest opens `/` in standalone mode and supplies 192 and 512 px launch
 
 In the final pass, run `npm --prefix frontend run test:install` and verify prompt eligibility, native cancellation and retry, the one-use event fallback and installation from the browser menu. On Android and iOS, verify safe-area placement, launcher icon masking, sign-in through the installed root, navigation from a notification and push state before and after enrollment. Check an unsupported browser, an insecure LAN origin, an iframe, a shared character link and an OBS source for the expected header controls. [Browser fixtures](FEATURES.md#remaining-browser-fixtures)
 
+#### Party and player map layers — 2026-12-01
+
+The character map, world map and roster Live panel offer independent Party members and Nearby players layers. Party uses spawned phBot observations, including party members who have no publisher. Nearby players uses the optional native reader and shares that single read with Social → Players. phBot documents that the reader is disabled on some builds. The API and browser distinguish that unavailable state from an empty layer. Scoped frames expire when a reporter becomes stale, and personal layer settings and character visibility control markers independently. [Private map API](docs/api.md#private-2d-map) · [phBot party reader](https://plugins.phbot.org/phbot-api/party) · [phBot player reader](https://plugins.phbot.org/phbot-api/players)
+
+Verify both map toggles with one locally reported character, a spawned party member without Sroster and a separate visible player. Compare an unsupported reader, positive and zero native spawn IDs, signed cave regions, explicit region changes, duplicate and hidden roster pins, blank and stale frames, credential changes and a revoked grant on an open map. Replay a prior publisher frame and check that other layers remain usable. Real nonparty positions need a supported phBot build to qualify.
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

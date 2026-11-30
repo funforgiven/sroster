@@ -11,6 +11,8 @@ use chrono::Utc;
 use rusqlite::{Connection, Row, params};
 use serde_json::{Value, json};
 
+pub(crate) const ONLINE_SECONDS: i64 = 90;
+
 // Reads and live snapshots resolve every grant against the current roster.
 pub const VISIBLE: &str =
     "(c.owner_id=?1 OR EXISTS(SELECT 1 FROM active_character_grants g WHERE g.grantee_id=?1
@@ -31,7 +33,7 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     record["name"] = json!(row.get::<_, String>(1)?);
     record["server"] = json!(row.get::<_, String>(2)?);
     record["received_at"] = json!(seen);
-    record["online"] = json!(now - seen <= 90);
+    record["online"] = json!(now - seen <= ONLINE_SECONDS);
     let xp = record["xp"].as_f64();
     let max_xp = record["max_xp"].as_f64().filter(|n| *n > 0.0);
     if let Some((xp, max)) = xp.zip(max_xp).filter(|(xp, max)| *xp >= 0.0 && xp <= max) {

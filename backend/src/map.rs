@@ -6,7 +6,7 @@ pub mod scripts;
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    roster::VISIBLE,
+    roster::{ONLINE_SECONDS, VISIBLE},
     telemetry::{ReportTarget, installation_hash, label},
 };
 use axum::{
@@ -31,6 +31,8 @@ struct Layers {
     monsters: Option<Vec<Marker>>,
     npcs: Option<Vec<Marker>>,
     drops: Option<Vec<Marker>>,
+    party: Option<Vec<Marker>>,
+    players: Option<Vec<Marker>>,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +52,8 @@ pub async fn ingest(
         &frame.layers.monsters,
         &frame.layers.npcs,
         &frame.layers.drops,
+        &frame.layers.party,
+        &frame.layers.players,
     ]
     .into_iter()
     .flatten()
@@ -91,6 +95,7 @@ pub async fn nearby(
                 &format!(
                     "SELECT f.at,f.layers FROM sroster_character c LEFT JOIN map_frames f
                       ON f.character=c.id AND f.at=c.reported_at
+                      AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
                       WHERE c.id=?2 AND {VISIBLE}"
                 ),
                 params![viewer.id, id],

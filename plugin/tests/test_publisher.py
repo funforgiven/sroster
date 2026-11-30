@@ -269,6 +269,45 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(self.plugin.players_observation(me, {}), {"source": "nearby", "rows": []})
             self.assertEqual(self.plugin.players_observation(me, party)["source"], "party")
 
+    def test_map_projects_spawned_party_and_native_players_separately(self):
+        me = dict(self.plugin.get_character_data(), region=-17, x=5, y=-5)
+        self.plugin.get_party.return_value = {
+            1: {"name": "Blade", "player_id": 1, "x": 5, "y": -5},
+            2: {"name": "Bard", "player_id": 2, "x": 8, "y": -3},
+            3: {"name": "Waiting", "player_id": 0, "x": 8, "y": -3},
+            4: {"name": "Missing position", "player_id": 4, "x": 0, "y": 0},
+        }
+        native_players = {
+            1: {"name": "Blade", "x": 5, "y": -5},
+            2: {"name": "bard", "x": 8, "y": -3},
+            3: {"name": "Visitor", "x": 7, "y": 2, "region": -17, "guild": "Unsent", "items": []},
+            4: {"name": "Different region", "x": 9, "y": 2, "region": -16},
+            5: {"name": "Unplaced", "x": float("nan"), "y": 2},
+            6: {"name": "Invalid region", "x": 8, "y": 1, "region": "12"},
+            "7": {"name": "Invalid ID", "x": 8, "y": 1},
+        }
+        nearby, social = {}, {}
+        with patch.object(self.plugin.phBot, "get_players", create=True, return_value=native_players) as read:
+            report = self.plugin.collect(me, nearby=nearby, social=social)
+            read.assert_called_once_with()
+        self.assertNotIn("players", report)
+        self.assertNotIn("party", report)
+        self.assertEqual(social["players"]["source"], "nearby")
+        self.assertEqual(nearby["party"], [{"name":"Bard", "x":8, "y":-3, "region":65519}])
+        self.assertEqual(nearby["players"], [
+            {"name":"Visitor", "x":7, "y":2, "region":65519},
+            {"name":"Different region", "x":9, "y":2, "region":65520},
+        ])
+        with patch.object(self.plugin, "post") as post:
+            self.plugin.publish(self.config, report, {}, nearby=nearby)
+        envelope = {key:report[key] for key in ("server", "name", "at")}
+        post.assert_any_call(self.config, dict(envelope, layers=nearby), "map",
+                             hashlib.sha256(self.token.encode()).digest())
+        self.assertEqual(self.plugin.map_actor_layers(me, {}, {}), {"party": [], "players": []})
+        self.assertEqual(self.plugin.map_actor_layers(me, {}, None), {"party": [], "players": None})
+        self.assertEqual(self.plugin.map_actor_layers(dict(me, region=None), {}, {}),
+                         {"party": None, "players": None})
+
     def test_taxi_projection_uses_passenger_names_and_keeps_optional_states(self):
         native = {
             "Guest": {"remaining": 0, "party": True, "exchanging": False, "level": 50,
@@ -566,7 +605,8 @@ class PublisherTests(unittest.TestCase):
                 self.assertEqual(response.status,204)
         latest, number = db.execute("SELECT c.latest,a.number FROM sroster_character c JOIN sroster_gameaccount a ON a.id=c.account_id").fetchone()
         layers = json.loads(db.execute("SELECT layers FROM map_frames").fetchone()[0])
-        self.assertEqual(layers, {"npcs":None, "drops":None, "monsters":[{"name":"Wolf","region":65519,"x":10,"y":20}]})
+        self.assertEqual(layers, {"npcs":None, "drops":None, "party":[], "players":None,
+                                  "monsters":[{"name":"Wolf","region":65519,"x":10,"y":20}]})
         self.assertEqual(json.loads(latest)["profile"],"")
         self.assertEqual(json.loads(latest)["pick_radius"],30)
         self.assertEqual(number,17)

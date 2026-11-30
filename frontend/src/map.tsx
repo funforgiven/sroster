@@ -15,7 +15,7 @@ import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarke
 type Point = { x: number; y: number };
 type Marker = Point & { name: string; region: number };
 type Located = Character & Point & { region: number };
-type Layer = "monsters" | "npcs" | "drops";
+type Layer = "party" | "players" | "monsters" | "npcs" | "drops";
 type MapLayer = Layer | "characters" | "names" | "training_radius";
 type Preferences = { layers: MapLayer[]; hidden: MapLayer[]; events?: MapEventSettings };
 type MapFit = "focus" | "party" | "route" | "waypoints" | "event";
@@ -24,6 +24,8 @@ type Frame = {
   layers: Record<Layer, Marker[] | null> | null;
 };
 const kinds: Record<Layer, string> = {
+  party: "Party members",
+  players: "Nearby players",
   monsters: "Monsters",
   npcs: "NPCs",
   drops: "Drops",
@@ -132,6 +134,7 @@ function Scene({
     center("event");
   }
   const shown = (layer: MapLayer) => !preferences.data?.hidden.includes(layer);
+  const showCharacters = shown("characters");
   const rings = shown("training_radius");
   const labels = shown("names");
   const visibleLayers = layerKeys.filter(shown);
@@ -140,6 +143,7 @@ function Scene({
     meta: { characterAccess: true },
     queryKey: ["nearby", focus.id, focus.received_at],
     queryFn: () => api<Frame>(`/api/characters/${focus.id}/nearby`),
+    enabled: focus.online,
     refetchInterval: 5000,
     gcTime: 15000,
   });
@@ -269,7 +273,11 @@ function Scene({
       { length: Math.ceil((end - start) / tick) + 1 },
       (_, i) => (Math.ceil(start / tick) + i) * tick,
     ).filter((v) => v <= end);
-  const plotLayers = frame.data?.layers;
+  const plotLayers = focus.online && !frame.isError ? frame.data?.layers : null;
+  const rosterNames = new Set(members.filter((member) => showCharacters || hidden.includes(member.id))
+    .map((member) => member.name.toLowerCase()));
+  const layerMarkers = (kind: Layer) => plotLayers?.[kind]?.filter((marker) => marker.region === focus.region &&
+    ((kind !== "players" && kind !== "party") || !rosterNames.has(marker.name.toLowerCase())));
   function center(target: MapFit) {
     setFit(target);
     setScale(1);
@@ -457,8 +465,7 @@ function Scene({
               </circle>
             )}
             {visibleLayers.flatMap((kind) =>
-              (plotLayers?.[kind] ?? [])
-                .filter((m) => m.region === focus.region)
+              (layerMarkers(kind) ?? [])
                 .map((m, i) => (
                   <g
                     key={kind + i}
@@ -473,13 +480,18 @@ function Scene({
                       <path d="M0 -4L4 0 0 4 -4 0Z" />
                     ) : kind === "npcs" ? (
                       <rect x="-3" y="-3" width="6" height="6" />
+                    ) : kind === "party" ? (
+                      <circle r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
                     ) : (
                       <circle r="3" />
+                    )}
+                    {labels && (kind === "players" || kind === "party") && (
+                      <text className="map-actor-label" x="8" y="-7">{m.name}</text>
                     )}
                   </g>
                 )),
             )}
-            {shown("characters") &&
+            {showCharacters &&
               visible.map((m) => (
                 <g
                   key={m.id}
@@ -574,8 +586,7 @@ function Scene({
                 />
                 <span className={`map-key ${k}`}>{kinds[k]}</span>
                 <small>
-                  {plotLayers?.[k]?.filter((m) => m.region === focus.region)
-                    .length ?? "Unavailable"}
+                  {layerMarkers(k)?.length ?? "Unavailable"}
                 </small>
               </label>
             ))}
