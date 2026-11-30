@@ -173,6 +173,45 @@ async fn training_area_edits_require_matching_frames_and_current_gameplay_grants
     assert_eq!(claim.status(), 200);
     let response: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
     assert!(response["command"].is_null());
+
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let rename = json!({"operation":"rename","name":"Hills","new_name":"East Hills"});
+    assert_eq!(queue(&newer, rename.clone()).await, 409); // Older publisher has no management evidence.
+    let managed = "c".repeat(64);
+    let mut current = report(at + 2, &managed);
+    current["camp"] = json!("Live");
+    let areas = json!([
+        {"name":"Hills","enabled":false,"management":{"linked_conditions":2,"unresolved_reference":false}},
+        {"name":"Polygon","enabled":true,"management":{"linked_conditions":0,"unresolved_reference":false}},
+        {"name":"Reserved","enabled":false,"management":{"linked_conditions":0,"unresolved_reference":true}},
+        {"name":"Live","enabled":false,"management":{"linked_conditions":0,"unresolved_reference":false}},
+    ]);
+    assert_eq!(send("/v1/report", current).await.status(), 204);
+    assert_eq!(send("/v1/training", frame(at + 2, &managed, areas)).await.status(), 204);
+    assert_eq!(read().await["areas"][0]["management"]["linked_conditions"], 2);
+    assert_eq!(queue(&managed, json!({"operation":"rename","name":"Hills","new_name":"Hills"})).await, 400);
+    assert_eq!(queue(&managed, json!({"operation":"rename","name":"Hills","new_name":"polygon"})).await, 409);
+    assert_eq!(queue(&managed, json!({"operation":"rename","name":"Reserved","new_name":"New"})).await, 409);
+    assert_eq!(queue(&managed, json!({"operation":"delete","name":"Hills","radius":12})).await, 400);
+    for name in ["Hills", "Polygon", "Reserved", "Live", "Missing"] {
+        assert_eq!(queue(&managed, json!({"operation":"delete","name":name})).await, 409);
+    }
+    let target = json!({"server":"Legion","name":"Blade"});
+    assert_eq!(queue(&managed, rename.clone()).await, 202);
+    let claim = send("/v1/commands/next", target.clone()).await;
+    let response: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(response["command"]["parameters"]["changes"], rename);
+    let delete = json!({"operation":"delete","name":"Hills","remove_linked_conditions":true});
+    assert_eq!(queue(&managed, delete).await, 202);
+    let mut switched = report(at + 3, &managed);
+    switched["camp"] = json!("Hills");
+    assert_eq!(send("/v1/report", switched).await.status(), 204);
+    let claim = send("/v1/commands/next", target).await;
+    let response: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(response["command"].is_null()); // The area became active after the delete was queued.
 }
 
 #[tokio::test]

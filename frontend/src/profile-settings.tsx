@@ -37,6 +37,7 @@ export type SavedTrainingArea = {
   pick_radius: number | null;
   has_script: boolean | null;
   radius_based?: boolean;
+  management?: { linked_conditions: number; unresolved_reference: boolean };
 };
 export type SavedTrainingCondition =
   { kind: "level"; area: string; level: number } | { kind: "unsupported" };

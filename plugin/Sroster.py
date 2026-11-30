@@ -857,11 +857,43 @@ def saved_training_areas(profile):
 
 
 def editable_training_areas(profile):
-    return saved_training_definitions(profile) if saved_training_areas(profile) is not None else None
+    if saved_training_areas(profile) is None:
+        return None
+    definitions = saved_training_definitions(profile)
+    loop = profile["Loop"]
+    rules = loop.get("Conditions")
+    targets = []
+    other = [
+        {key: value for key, value in profile.items() if key != "Loop"},
+        {key: value for key, value in loop.items() if key not in ("Script", "Conditions")},
+        *definitions.values(),
+    ]
+    if isinstance(rules, list) and len(rules) <= 128:
+        for row, projected in zip(rules, project_training_conditions((definitions, rules))):
+            name = projected.get("area")
+            targets.append(name)
+            other.append(row if name is None else {key: value for key, value in row.items()
+                                                    if key not in ("Name", "Type", "Value")})
+    else:
+        other.append(rules)
+    # Opaque condition types and other configuration may name an area. An exact
+    # match there is kept local and prevents us from rewriting the wrong field.
+    names = {name.lower() for name in definitions}
+    unresolved = set()
+    while names and other:
+        node = other.pop()
+        if isinstance(node, dict):
+            other.extend(node.keys())
+            other.extend(node.values())
+        elif isinstance(node, list):
+            other.extend(node)
+        elif isinstance(node, str) and node.lower() in names:
+            unresolved.add(node.lower())
+    return definitions, rules, targets, sorted(unresolved)
 
 
-def training_area_edit_revision(session, profile, definitions):
-    return mastery_revision(session, "training-area-edit:" + profile, definitions)
+def training_area_edit_revision(session, profile, state):
+    return mastery_revision(session, "training-area-edit:" + profile, state)
 
 
 def training_condition_state(profile):
@@ -1030,13 +1062,16 @@ def edit_training_area(saved, current, changes):
         return None
     operation, name = changes.get("operation"), changes.get("name")
     fields = changes.keys() - {"operation", "name"}
+    if operation in ("rename", "delete"):
+        return manage_training_area(saved, current, operation, name, fields, changes)
+    original = current[0]
     if not valid_label(name) or not fields or not fields <= {"position", "radius", "pick_radius"}:
         return None
     if operation == "create":
         if (fields != {"position", "radius", "pick_radius"} or name.strip() != name
-                or len(current) >= 128 or any(existing.lower() == name.lower() for existing in current)):
+                or len(original) >= 128 or any(existing.lower() == name.lower() for existing in original)):
             return None
-    elif operation != "update" or name not in current or not radius_training_area(current[name]):
+    elif operation != "update" or name not in original or not radius_training_area(original[name]):
         return None
     updated = deepcopy(saved)
     definitions = saved_training_definitions(updated)
@@ -1062,7 +1097,35 @@ def edit_training_area(saved, current, changes):
         if type(old_region) is not int or old_region % 65536 != region:
             area["Region"] = region
         area["X"], area["Y"], area["Z"] = coords
-    return (definitions, updated) if definitions != current else None
+    return (editable_training_areas(updated), updated) if definitions != original else None
+
+
+def manage_training_area(saved, current, operation, name, fields, changes):
+    definitions, _, targets, unresolved = current
+    if not valid_label(name) or name not in definitions or name.lower() in unresolved:
+        return None
+    if operation == "rename":
+        new_name = changes.get("new_name")
+        if (fields != {"new_name"} or not valid_label(new_name) or new_name.strip() != new_name or new_name == name
+                or any(existing != name and existing.lower() == new_name.lower() for existing in definitions)):
+            return None
+    elif (fields - {"remove_linked_conditions"} or len(definitions) < 2 or definitions[name]["Enabled"]
+          or ("remove_linked_conditions" in changes and type(changes["remove_linked_conditions"]) is not bool)
+          or (name in targets and changes.get("remove_linked_conditions") is not True)):
+        return None
+
+    updated = deepcopy(saved)
+    loop = updated["Loop"]
+    if operation == "rename":
+        loop["Script"] = {new_name if key == name else key: area for key, area in loop["Script"].items()}
+        for index, target in enumerate(targets):
+            if target == name:
+                loop["Conditions"][index]["Name"] = new_name
+    else:
+        del loop["Script"][name]
+        if name in targets:
+            loop["Conditions"] = [row for row, target in zip(loop["Conditions"], targets) if target != name]
+    return editable_training_areas(updated), updated
 
 
 def training_choices(profile, snapshot):
@@ -3211,7 +3274,12 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     area_revision = None
     if (areas is not None and writable_profile and data.get("bot_controls") is True
             and setting_enabled(config, data, "training_area_edit", "set_profile")):
-        area_revision = training_area_edit_revision(data["game_session"], active_profile, saved_training_definitions(profile))
+        area_state = editable_training_areas(profile)
+        area_revision = training_area_edit_revision(data["game_session"], active_profile, area_state)
+        _, _, targets, unresolved = area_state
+        for area in areas:
+            area["management"] = {"linked_conditions": targets.count(area["name"]),
+                                  "unresolved_reference": area["name"].lower() in unresolved}
         data["training_area_edit_revision"] = area_revision
     mastery = data.get("activity", {}).get("mastery")
     if mastery is not None and valid_profile_name(active_profile):
@@ -4272,6 +4340,12 @@ class ProfileWriter:
         profile = parameters["profile"]
         if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold():
             return False
+        if command["action"] == "edit_training_area":
+            changes = parameters["changes"]
+            if isinstance(changes, dict) and changes.get("operation") == "delete":
+                current = get_training_area()
+                if isinstance(current, dict) and current.get("name") == changes.get("name"):
+                    return False
         paths = profile_write_files(me, profile)
         if paths is None or not active_profile_is(profile, paths[0]):
             return False

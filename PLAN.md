@@ -239,6 +239,14 @@ The separate `training_flowers` opt-in enables a reviewed patch of the master sw
 
 In final verification, exercise the v61 upgrade, all five native item choices, spot set and clear, a signed cave region, unavailable legacy slots and unrelated native fields. Compare owner and friend permissions, assignment to another reporter, map placement by pointer and touch, manual inputs, stale drafts and profile reload. On a disposable Blade profile, fill a slot through phBot to confirm the native item and position encodings, then compare the stored result and observe an actual summon before restoring the original configuration.
 
+#### Saved training area names and removal — 2026-12-01
+
+A read-only Gorgonzola scan found 71 areas across 17 owned profiles with saved training lists. All had one enabled area. There were 54 saved level rules with exact targets, an integer `Type` of 0 and a string `Value`. Of these, 53 targeted inactive areas. The scan found no other exact references to the saved names in those profiles. The signed-in Training area menu from the previous pass exposes Rename, Delete and Copy coordinates. Delete was disabled for the live active sole area. [Training area browser evidence](FEATURES.md#signed-in-read-only-follow-up--2026-12-01) · [phBot training areas](https://guide.phbot.org/phbot/training-area#trainingarea)
+
+Sroster adds reviewed Rename and Delete under the existing `training_area_edit` opt-in, plus Copy coordinates for readers. A rename keeps geometry and activation and retargets recognized level rules. An inactive area with linked rules can be deleted with explicit confirmation of their removal. A possible native reference with an unverified encoding blocks the operation. The revision includes the saved rule state, and the done receipt requires native readback after the profile reload. [Area API](docs/api.md#saved-training-areas-and-settings)
+
+During final verification, rename an enabled area and an inactive polygonal area on a disposable Blade profile. Compare area order, current area, paths and surviving rules after readback. Delete an inactive area with and without linked levels. Confirm denial for an active or sole area, an opaque rule, a stale native writer and a change to the active area after enqueue. Compare the clipboard and manual copy paths, old publisher behavior and both friend roles. Restore the prior profile from its backup.
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

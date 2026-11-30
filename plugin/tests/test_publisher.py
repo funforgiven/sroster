@@ -1409,7 +1409,7 @@ class PublisherTests(unittest.TestCase):
         create = {"operation": "create", "name": "West", "position": {"region": 65535, "x": 4, "y": 1.5, "z": -3},
                   "radius": 30, "pick_radius": 0}
         desired, saved = self.plugin.prepare_profile_edit(self.config, {}, command(native, create), native)
-        self.assertEqual(desired, {"West": {"Enabled": False, "Type": 0, "Data": [], "Polygon": [], "Path": "",
+        self.assertEqual(desired[0], {"West": {"Enabled": False, "Type": 0, "Data": [], "Polygon": [], "Path": "",
                                            "Region": 65535, "X": 4, "Y": 1.5, "Z": -3, "Radius": 30, "Pick Radius": 0}})
         self.assertEqual(saved["Loop"]["Conditions"], ["fixture"])
         self.assertEqual(native["Loop"]["Script"], {})
@@ -1422,8 +1422,8 @@ class PublisherTests(unittest.TestCase):
         update = {"operation": "update", "name": "West", "pick_radius": 15,
                   "position": {"region": 65535, "x": 10, "y": 11, "z": 0}}
         desired, edited = self.plugin.prepare_profile_edit(self.config, {}, command(saved, update), saved)
-        self.assertEqual(desired["West"], {**west, "X": 10, "Y": 11, "Z": 0, "Pick Radius": 15})
-        self.assertEqual(desired["Polygon"], saved["Loop"]["Script"]["Polygon"])
+        self.assertEqual(desired[0]["West"], {**west, "X": 10, "Y": 11, "Z": 0, "Pick Radius": 15})
+        self.assertEqual(desired[0]["Polygon"], saved["Loop"]["Script"]["Polygon"])
         self.assertEqual(edited["Other"], 4)
         pending = command(saved, update)
         west["Path"] = "C:/private/new-route.txt"
@@ -1435,6 +1435,70 @@ class PublisherTests(unittest.TestCase):
             {"operation": "update", "name": "West", "pick_radius": -1},
         ):
             self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command(saved, invalid), saved))
+
+    def test_training_area_management_keeps_native_references_consistent(self):
+        west = {"Enabled": True, "Type": 0, "Polygon": [], "Path": "C:/private/training.txt"}
+        east = {"Enabled": False, "Type": 1, "Polygon": [[1, 2]], "Native": 10}
+        east_level = {"Name": "East", "Type": 0, "Value": "7", "Other": "retain"}
+        west_level = {"Name": "West", "Type": 0, "Value": "2"}
+        opaque = {"Name": "Elsewhere", "Type": 2, "Value": "unmapped"}
+        native = {"Loop": {"Script": {"West": west, "East": east, "South": {"Enabled": False}},
+                           "Conditions": [east_level, opaque, west_level]},
+                  "Conditions": [{"Unknown action target": "south"}]}
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        state = self.plugin.editable_training_areas(native)
+        revision = self.plugin.training_area_edit_revision(session, "Hunt", state)
+
+        def edit(changes, profile=native):
+            command = {"action": "edit_training_area", "parameters": {
+                "profile": "Hunt", "expected_revision": revision, "changes": changes,
+            }}
+            return self.plugin.prepare_profile_edit(self.config, {}, command, profile)
+
+        rename = {"operation": "rename", "name": "East", "new_name": "Sunrise"}
+        desired, renamed = edit(rename)
+        self.assertEqual(list(renamed["Loop"]["Script"]), ["West", "Sunrise", "South"])
+        self.assertEqual(renamed["Loop"]["Script"]["Sunrise"], east)
+        self.assertEqual(renamed["Loop"]["Conditions"], [{**east_level, "Name": "Sunrise"}, opaque, west_level])
+        self.assertEqual(renamed["Conditions"], native["Conditions"])
+        self.assertEqual(self.plugin.editable_training_areas(renamed), desired)
+        self.assertIsNotNone(edit({"operation": "rename", "name": "West", "new_name": "west"}))
+        self.assertIsNone(edit({**rename, "new_name": "west"}))
+        self.assertIsNone(edit({**rename, "name": "South"}))
+        changed = {**native, "Loop": {**native["Loop"], "Conditions": [{**east_level, "Value": "8"}, opaque, west_level]}}
+        self.assertIsNone(edit(rename, changed))
+        external = {**native, "Quest": {"Unknown location": "East"}}
+        self.assertIsNone(edit(rename, external))
+        unknown_target = {**native, "Loop": {**native["Loop"], "Conditions": [{**opaque, "Name": "East"}]}}
+        unknown_state = self.plugin.editable_training_areas(unknown_target)
+        self.assertIsNone(self.plugin.edit_training_area(unknown_target, unknown_state, rename))
+
+        remove = {"operation": "delete", "name": "East"}
+        self.assertIsNone(edit(remove))
+        self.assertIsNone(edit({**remove, "name": "West", "remove_linked_conditions": True}))
+        self.assertIsNone(edit({**remove, "name": "South"}))
+        desired, deleted = edit({**remove, "remove_linked_conditions": True})
+        self.assertEqual(list(deleted["Loop"]["Script"]), ["West", "South"])
+        self.assertEqual(deleted["Loop"]["Conditions"], [opaque, west_level])
+        self.assertEqual(self.plugin.editable_training_areas(deleted), desired)
+        self.assertEqual(native["Loop"]["Conditions"], [east_level, opaque, west_level])
+
+        self.plugin.get_profile.return_value = "Hunt"
+        path = self.root / "Legion_Blade.Hunt.json"
+        path.write_text(json.dumps(native))
+        config = {**self.config, "command_characters": [
+            {"server": "Legion", "name": "Blade", "settings": ["training_area_edit"]},
+        ]}
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report = self.plugin.collect(self.plugin.get_character_data())
+            report["bot_controls"] = True
+            self.plugin.publish(config, report, {}, protection=(str(path), path.name))
+            frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "training")
+            projected = {area["name"]: area["management"] for area in frame["areas"]}
+            self.assertEqual(projected["East"], {"linked_conditions": 1, "unresolved_reference": False})
+            self.assertEqual(projected["South"], {"linked_conditions": 0, "unresolved_reference": True})
+            self.assertEqual(frame["area_revision"], report["training_area_edit_revision"])
+            self.assertNotIn("private", json.dumps(frame))
 
     def test_training_settings_and_saved_areas_keep_native_paths_and_conditions_local(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "training-fields.json"

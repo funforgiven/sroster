@@ -26,6 +26,15 @@ pub(super) struct SavedArea {
     has_script: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     radius_based: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    management: Option<Management>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Management {
+    linked_conditions: u16,
+    unresolved_reference: bool,
 }
 
 pub(super) fn valid(areas: &[SavedArea]) -> bool {
@@ -38,6 +47,7 @@ pub(super) fn valid(areas: &[SavedArea]) -> bool {
             && names.insert(area.name.as_str())
             && [area.x, area.y, area.z].into_iter().flatten().all(|n| n.abs() <= 1e6)
             && [area.radius, area.pick_radius].into_iter().flatten().all(|n| (0.0..=1e16).contains(&n))
+            && area.management.as_ref().is_none_or(|state| state.linked_conditions <= 128)
     })
 }
 
@@ -55,6 +65,8 @@ struct Position {
 enum Operation {
     Create,
     Update,
+    Rename,
+    Delete,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -68,6 +80,10 @@ struct Changes {
     radius: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pick_radius: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remove_linked_conditions: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -96,26 +112,41 @@ impl Edit {
         }
         let count = [changes.position.is_some(), changes.radius.is_some(), changes.pick_radius.is_some()]
             .into_iter().filter(|present| *present).count();
-        match changes.operation {
-            Operation::Create if count != 3 || changes.name.trim() != changes.name => Err(invalid()),
-            Operation::Update if count == 0 => Err(invalid()),
-            _ => Ok(edit),
+        let ordinary = changes.new_name.is_none() && changes.remove_linked_conditions.is_none();
+        let valid = match changes.operation {
+            Operation::Create => ordinary && count == 3 && changes.name.trim() == changes.name,
+            Operation::Update => ordinary && count > 0,
+            Operation::Rename => count == 0 && changes.remove_linked_conditions.is_none()
+                && changes.new_name.as_ref().is_some_and(|name| {
+                    name != &changes.name && label(name, 120) && name.trim() == name.as_str()
+                }),
+            Operation::Delete => count == 0 && changes.new_name.is_none(),
+        };
+        if valid {
+            Ok(edit)
+        } else {
+            Err(invalid())
         }
     }
 
     pub(crate) fn matches(&self, report: &Value) -> bool {
         report["profile"].as_str() == Some(self.profile.as_str())
             && report["training_area_edit_revision"].as_str() == Some(self.expected_revision.as_str())
+            && (self.changes.operation != Operation::Delete
+                || report["camp"].as_str() != Some(self.changes.name.as_str()))
     }
 
     fn could_change(&self, areas: &[SavedArea]) -> bool {
         let changes = &self.changes;
+        let area = areas.iter().find(|area| area.name == changes.name);
+        let management = area.and_then(|area| area.management.as_ref())
+            .filter(|state| !state.unresolved_reference);
         match changes.operation {
             Operation::Create => {
                 let name = changes.name.to_lowercase();
                 areas.len() < 128 && !areas.iter().any(|area| area.name.to_lowercase() == name)
             }
-            Operation::Update => areas.iter().find(|area| area.name == changes.name).is_some_and(|area| {
+            Operation::Update => area.is_some_and(|area| {
                 area.radius_based == Some(true) && (
                     changes.position.as_ref().is_some_and(|position| {
                         (area.region, area.x, area.y, area.z)
@@ -125,6 +156,14 @@ impl Edit {
                     || changes.pick_radius.is_some_and(|n| area.pick_radius != Some(n))
                 )
             }),
+            Operation::Rename => management.is_some() && changes.new_name.as_ref().is_some_and(|name| {
+                let folded = name.to_lowercase();
+                areas.iter().all(|other| other.name == changes.name || other.name.to_lowercase() != folded)
+            }),
+            Operation::Delete => areas.len() > 1 && area.is_some_and(|area| !area.enabled)
+                && management.is_some_and(|state| {
+                    state.linked_conditions == 0 || changes.remove_linked_conditions == Some(true)
+                }),
         }
     }
 }

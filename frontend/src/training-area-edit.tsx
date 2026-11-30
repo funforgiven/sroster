@@ -7,17 +7,20 @@ import type { SavedTrainingArea } from "./profile-settings";
 
 export type TrainingAreaTarget = { area: SavedTrainingArea | null; profile: string; revision: string };
 type Position = { region: number; x: number; y: number; z: number };
-type Changes = {
+type GeometryChanges = {
   operation: "create" | "update";
   name: string;
   position?: Position;
   radius?: number;
   pick_radius?: number;
 };
-type Request = {
+export type AreaManagementChanges =
+  | { operation: "rename"; name: string; new_name: string }
+  | { operation: "delete"; name: string; remove_linked_conditions?: true };
+export type TrainingAreaRequest = {
   action: "edit_training_area";
   request_id: string;
-  parameters: { profile: string; expected_revision: string; changes: Changes };
+  parameters: { profile: string; expected_revision: string; changes: GeometryChanges | AreaManagementChanges };
 };
 
 const fields = {
@@ -53,10 +56,10 @@ function reportedPosition(character: Character): Position | undefined {
   }
 }
 
-function changeDraft(draft: Draft, area: SavedTrainingArea | null): Changes | undefined {
+function changeDraft(draft: Draft, area: SavedTrainingArea | null): GeometryChanges | undefined {
   const name = area?.name ?? draft.name.trim();
   if (!name || Array.from(name).length > 120) return;
-  const change: Changes = { operation: area ? "update" : "create", name };
+  const change: GeometryChanges = { operation: area ? "update" : "create", name };
   if (!area || coordinates.some((field) => draft[field] !== String(area[field] ?? ""))) {
     const [region, x, y, z] = coordinates.map((field) => validNumber(field, draft[field]));
     if (region === undefined || x === undefined || y === undefined || z === undefined) return;
@@ -85,10 +88,10 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
   }));
   const [review, setReview] = useState(false);
   const [receipt, setReceipt] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState<Request | null>(null);
+  const [attempt, setAttempt] = useState<TrainingAreaRequest | null>(null);
   const client = useQueryClient();
   const save = useMutation({
-    mutationFn: (request: Request) => post<{ id: string }>(
+    mutationFn: (request: TrainingAreaRequest) => post<{ id: string }>(
       `/api/characters/${encodeURIComponent(id)}/commands`, csrf, request,
     ),
     onSuccess: ({ id: result }) => {
@@ -130,7 +133,7 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
         setReview(true);
         return;
       }
-      const request: Request = {
+      const request: TrainingAreaRequest = {
         action: "edit_training_area", request_id: crypto.randomUUID(),
         parameters: { profile, expected_revision: revision, changes },
       };
