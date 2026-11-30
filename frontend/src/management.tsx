@@ -1,6 +1,7 @@
 import { publicRead, usePublicToken } from "./lib/public";
 import { lazy, Suspense, useState, type FormEvent } from "react";
 const Admissions = lazy(() => import("./admissions"));
+const ReceivedGrants = lazy(() => import("./received-grants"));
 const PictureLinks = lazy(() =>
   import("./picture-links").then(({ PictureLinks }) => ({
     default: PictureLinks,
@@ -507,6 +508,9 @@ export function Friends({
   return (
     <>
       <h1>Friend access</h1>
+      <Suspense fallback={<p role="status">Loading shared characters…</p>}>
+        <ReceivedGrants />
+      </Suspense>
       <section className="panel">
         <h2>Your friend code</h2>
         <p>

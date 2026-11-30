@@ -223,6 +223,7 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/public/stream", get(overlays::public))
         .route("/api/schedules", get(schedules::list))
+        .route("/api/grants/received", get(sharing::received::list))
         .route("/api/account/sessions", get(auth::sessions::list))
         .route(
             "/api/account/sessions/others",

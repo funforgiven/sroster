@@ -12,6 +12,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+pub mod received;
 
 const SECTIONS: [&str; 4] = ["equipment", "location", "inventory", "activity"];
 fn missing() -> ApiError {

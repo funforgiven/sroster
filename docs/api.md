@@ -52,6 +52,8 @@ A valid installation reporting an unapproved or ignored new character receives 4
 
 ## Sharing
 
+`GET /api/grants/received` lists the signed-in recipient’s active grants. Each entry includes its ID, the sharer's display name, access level, scope, server, optional expiry and currently covered characters (`id` and `name`). A whole-account grant includes later characters and can have an empty character list. Overlapping account and character grants appear separately at their respective access levels. Expired and revoked grants disappear. Owners manage outgoing grants through `/api/grants`.
+
 | Method | Route | Contract |
 | --- | --- | --- |
 | GET | `/api/grants` | Lists the owner’s possible character/account targets and existing grants. Account targets include current character names. Grants include nullable Unix `expires_at` and the server-evaluated `expired` flag. |
