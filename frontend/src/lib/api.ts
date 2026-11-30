@@ -10,7 +10,13 @@ export interface Session {
 }
 
 export type Measurement =
-  number | string | boolean | null | string[] | Record<string, number> | Item[];
+  number | string | boolean | null | string[] | Record<string, number> | Record<string, string> | Item[] | AlchemyQueueRow[];
+export interface AlchemyQueueRow {
+  slot: number;
+  name: string;
+  target: number;
+  ready: boolean;
+}
 export interface Item {
   slot: number;
   name: string;
@@ -32,6 +38,8 @@ export interface Character {
   role?: string;
   xp_rate?: number;
   inventory?: Item[];
+  alchemy_plus_items?: Record<string, string>;
+  alchemy_queue?: AlchemyQueueRow[];
   [field: string]: Measurement | undefined;
 }
 export interface Party {

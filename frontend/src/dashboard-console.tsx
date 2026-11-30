@@ -1,4 +1,4 @@
-import { botActions, tradeActions } from "./lib/commands";
+import { alchemyActions, botActions, tradeActions } from "./lib/commands";
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Character } from "./lib/api";
@@ -20,6 +20,7 @@ type Entry =
 const actionNames: Record<string, string> = {
   ...botActions,
   ...tradeActions,
+  ...alchemyActions,
   ...nativeTransitionLabels,
   sort_inventory: "Sort carried inventory",
   set_training_radius: "Set training radius",

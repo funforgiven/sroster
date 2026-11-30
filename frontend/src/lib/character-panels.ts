@@ -14,6 +14,7 @@ export const characterPanels = {
   sharing: "Sharing",
   stall: "Stall",
   trade: "Trade",
+  alchemy: "Alchemy",
   masteries: "Masteries",
   quest: "Quest",
   pet: "Pet",
@@ -27,7 +28,7 @@ export const characterGroups: ReadonlyArray<{
   { label: "Monitor", panels: ["overview", "statistics", "map", "inventory", "chat"] },
   { label: "Bot", panels: ["training", "protection"] },
   { label: "Social", panels: ["party", "players", "guild", "academy", "guild-storage", "sharing"] },
-  { label: "Economy", panels: ["stall", "trade", "masteries", "quest", "pet"] },
+  { label: "Economy", panels: ["stall", "trade", "alchemy", "masteries", "quest", "pet"] },
 ];
 
 export const simplePanels: readonly CharacterPanel[] = [

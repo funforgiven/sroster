@@ -8,6 +8,13 @@ export const botActions = {
 export type BotAction = keyof typeof botActions;
 export const tradeActions = { start_trade: "Start auto trade", stop_trade: "Stop auto trade" } as const;
 export type TradeAction = keyof typeof tradeActions;
+export const alchemyActions = {
+  add_alchemy_plus: "Add Plus job",
+  start_alchemy: "Start alchemy",
+  stop_alchemy: "Stop alchemy",
+  clear_alchemy_queue: "Clear alchemy queue",
+} as const;
+export type AlchemyAction = keyof typeof alchemyActions;
 export function available(action: BotAction, member: Character) {
   if (member.bot_controls !== true) return false;
   if (action === "return_to_town") return member.return_controls === true;

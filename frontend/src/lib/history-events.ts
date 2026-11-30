@@ -16,6 +16,7 @@ export const kinds = {
   gm: "GMs",
   unique: "Uniques",
   alchemy: "Alchemy",
+  alchemy_attempt: "Alchemy attempts",
   connection: "Bot and connection",
   first_report: "First reports",
   reconnected: "Publisher reconnects",
@@ -45,6 +46,7 @@ export type HistoryEvent = {
   character_id: number;
   character: string;
   server: string;
+  alchemy_attempt?: { slot: number; success: boolean } | null;
 };
 export function levelDuration(seconds: number | null): string | null {
   if (seconds == null) return null;
@@ -55,6 +57,10 @@ export function levelDuration(seconds: number | null): string | null {
     : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 export function describe(e: HistoryEvent): string {
+  if (e.alchemy_attempt) {
+    const attempt = e.alchemy_attempt;
+    return `${e.label ?? `Slot ${attempt.slot}`} · ${attempt.success ? "Succeeded" : "Failed"}${e.amount == null ? "" : ` · +${e.amount}`}`;
+  }
   if (e.kind === "storage_deposit" && e.amount != null)
     return e.amount.toLocaleString() + " gold deposited";
   if (e.kind === "gold" && e.amount != null)

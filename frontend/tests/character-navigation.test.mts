@@ -34,9 +34,9 @@ test("a deep link selects the same panel in either layout and private panels req
   }
 });
 
-test("Trade, Quest and Pet belong to Economy and are reachable through Simple More", () => {
+test("Trade, Alchemy, Quest and Pet belong to Economy and are reachable through Simple More", () => {
   const economy = characterGroups.find((group) => group.label === "Economy");
-  for (const panel of ["trade", "quest", "pet"] as const) {
+  for (const panel of ["trade", "alchemy", "quest", "pet"] as const) {
     assert.ok(economy?.panels.includes(panel));
     assert.ok(!simplePanels.includes(panel));
   }
