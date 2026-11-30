@@ -135,6 +135,25 @@ async fn open_socket_rechecks_grants_and_sessions() {
     let first = socket.next().await.unwrap().unwrap();
     let first: Value = serde_json::from_str(first.to_text().unwrap()).unwrap();
     assert_eq!(first["data"]["members"][0]["name"], "Blade");
+    assert_eq!(first["access_changed"], true);
+    app.db(|db| {
+        db.execute(
+            "UPDATE sroster_character SET received_at=datetime('now','-2 days') WHERE id=1",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    app.notify();
+    let old = tokio::time::timeout(Duration::from_secs(2), socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let old: Value = serde_json::from_str(old.to_text().unwrap()).unwrap();
+    assert!(old["data"]["members"].as_array().unwrap().is_empty());
+    assert_eq!(old["access_changed"], false);
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant", [])?;
         Ok(())
@@ -149,6 +168,7 @@ async fn open_socket_rechecks_grants_and_sessions() {
         .unwrap();
     let revoked: Value = serde_json::from_str(revoked.to_text().unwrap()).unwrap();
     assert_eq!(revoked["data"]["members"].as_array().unwrap().len(), 0);
+    assert_eq!(revoked["access_changed"], true);
     app.db(|db| {
         db.execute("DELETE FROM web_sessions", params![])?;
         Ok(())
@@ -841,6 +861,23 @@ async fn notes_are_private_versioned_and_hide_revoked_character_links() {
     let as_json = async |reply: axum::response::Response| -> Value {
         serde_json::from_slice(&to_bytes(reply.into_body(), 65536).await.unwrap()).unwrap()
     };
+    app.db(|db| {
+        db.execute(
+            "UPDATE sroster_character SET received_at=datetime('now','-2 days') WHERE id=1",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let targets = as_json(
+        api.clone()
+            .oneshot(read(&friend, "/api/notes/characters"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(targets["characters"][0]["name"], "Blade");
     let reply = api
         .clone()
         .oneshot(write(&friend, original.clone()))
@@ -910,6 +947,14 @@ async fn notes_are_private_versioned_and_hide_revoked_character_links() {
     let after = as_json(api.clone().oneshot(read(&friend, &path)).await.unwrap()).await;
     assert_eq!(after["characters"], json!([]));
     assert_eq!(after["body"], "Bag notes");
+    let targets = as_json(
+        api.clone()
+            .oneshot(read(&friend, "/api/notes/characters"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(targets["characters"], json!([]));
     assert_eq!(
         api.clone()
             .oneshot(write(

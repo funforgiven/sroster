@@ -50,6 +50,7 @@ export function Alerts({ csrf }: { csrf: string }) {
     queryFn: () => api<Options>("/api/alerts/settings"),
   });
   const inbox = useQuery({
+    meta: { characterAccess: true },
     queryKey: inboxKey,
     queryFn: () => api<{ unread: number; alerts: Alert[] }>("/api/alerts"),
     refetchInterval: 5000,

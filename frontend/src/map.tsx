@@ -60,6 +60,7 @@ function Scene({
   ]);
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const frame = useQuery({
+    meta: { characterAccess: true },
     queryKey: ["nearby", focus.id, focus.received_at],
     queryFn: () => api<Frame>(`/api/characters/${focus.id}/nearby`),
     refetchInterval: 5000,

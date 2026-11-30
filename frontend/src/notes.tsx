@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, type Party } from "./lib/api";
+import { api } from "./lib/api";
 
 import { ReminderFields, type Reminder } from "./reminders";
 
@@ -45,15 +45,18 @@ export function Notes({ csrf }: { csrf: string }) {
   if (status) params.set("done", status);
   if (character) params.set("character", character);
   const list = useQuery({
+    meta: { characterAccess: true },
     queryKey: ["notes", search, status, character, offset],
     queryFn: () =>
       api<{ notes: Note[]; next_offset: number | null }>(
         "/api/notes?" + params,
       ),
   });
-  const party = useQuery({
-    queryKey: ["party"],
-    queryFn: () => api<Party>("/api/party"),
+  const targets = useQuery({
+    queryKey: ["note-characters"],
+    meta: { characterAccess: true },
+    queryFn: () =>
+      api<{ characters: CharacterLink[] }>("/api/notes/characters"),
   });
   function makeNote() {
     setDraft({
@@ -80,20 +83,14 @@ export function Notes({ csrf }: { csrf: string }) {
     setSearch(q.trim());
   }
   if (draft) {
-    const known = new Map(
-      (party.data?.members ?? []).map((c) => [
-        c.id,
-        { id: c.id, name: c.name, server: c.server },
-      ]),
-    );
-    const saved = list.data?.notes.find((n) => n.id === draft.id);
-    for (const linked of saved?.characters ?? []) known.set(linked.id, linked);
     return (
       <Editor
         key={draft.id}
         initial={draft}
         csrf={csrf}
-        roster={Array.from(known.values())}
+        roster={targets.data?.characters ?? []}
+        accessReady={!!targets.data && !targets.error}
+        accessError={targets.error?.message}
         onClose={finish}
         onFinish={finish}
       />
@@ -139,7 +136,7 @@ export function Notes({ csrf }: { csrf: string }) {
             }}
           >
             <option value="">All characters</option>
-            {party.data?.members.map((c) => (
+            {targets.data?.characters.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.server} · {c.name}
               </option>
@@ -211,12 +208,16 @@ function Editor({
   initial,
   csrf,
   roster,
+  accessReady,
+  accessError,
   onClose,
   onFinish,
 }: {
   initial: Draft;
   csrf: string;
   roster: CharacterLink[];
+  accessReady: boolean;
+  accessError?: string;
   onClose: () => void;
   onFinish: () => Promise<void>;
 }) {
@@ -224,6 +225,11 @@ function Editor({
   const [task, setTask] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const url = "/api/notes/" + initial.id;
+  const visibleIds = new Set(roster.map((c) => c.id));
+  const characters = draft.characters.filter((id) => visibleIds.has(id));
+  const reminders = draft.reminders.filter(
+    (r) => r.character === null || characters.includes(r.character),
+  );
   const mutate = useMutation({
     mutationFn: async (remove: boolean) => {
       const headers = {
@@ -241,10 +247,8 @@ function Editor({
           headers,
           body: JSON.stringify({
             ...draft,
-            reminders: draft.reminders.filter(
-              (r) =>
-                r.character === null || draft.characters.includes(r.character),
-            ),
+            characters,
+            reminders,
           }),
         });
     },
@@ -266,7 +270,7 @@ function Editor({
         className="panel stack note-editor"
         onSubmit={(e) => {
           e.preventDefault();
-          mutate.mutate(false);
+          if (accessReady) mutate.mutate(false);
         }}
       >
         <label>
@@ -369,10 +373,7 @@ function Editor({
           ))}
         </fieldset>
         <ReminderFields
-          value={draft.reminders.filter(
-            (r) =>
-              r.character === null || draft.characters.includes(r.character),
-          )}
+          value={reminders}
           onChange={(reminders) => setDraft({ ...draft, reminders })}
           characters={roster.filter((c) => draft.characters.includes(c.id))}
         />
@@ -384,10 +385,11 @@ function Editor({
           />{" "}
           Done
         </label>
+        {accessError && <p role="alert">{accessError}</p>}
         {mutate.error && <p role="alert">{mutate.error.message}</p>}
         <div className="actions">
           <Button
-            disabled={mutate.isPending || !draft.title.trim()}
+            disabled={!accessReady || mutate.isPending || !draft.title.trim()}
             type="submit"
           >
             Save note

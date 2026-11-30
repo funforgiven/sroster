@@ -100,6 +100,7 @@ const groups: Record<string, Record<string, string>> = {
 };
 export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
   const result = useQuery({
+    meta: { characterAccess: true },
     queryKey: ["character", id],
     queryFn: () =>
       api<CharacterDetails>(`/api/characters/${encodeURIComponent(id)}`),

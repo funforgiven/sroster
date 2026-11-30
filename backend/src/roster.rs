@@ -48,6 +48,16 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     Ok(record)
 }
 
+// Kept on the server. Include older characters because their notes, inventory
+// and history remain accessible after they leave the 24-hour roster.
+pub fn access_scope(db: &Connection, viewer: i64) -> Result<Vec<(i64, Option<i64>, String)>> {
+    let mut query = db.prepare(&format!(
+        "SELECT c.id,c.account_id,{ACCESS} FROM sroster_character c WHERE {VISIBLE} ORDER BY c.id"
+    ))?;
+    let rows = query.query_map([viewer], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
     let sql = format!(
         "SELECT {COLUMNS},{ACCESS} FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"

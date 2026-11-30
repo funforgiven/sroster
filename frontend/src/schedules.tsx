@@ -88,6 +88,7 @@ export function Schedules({ csrf }: { csrf: string }) {
   const client = useQueryClient();
   const [notice, setNotice] = useState("");
   const result = useQuery({
+    meta: { characterAccess: true },
     queryKey: ["schedules"],
     queryFn: () =>
       api<{ schedules: Schedule[]; characters: Target[] }>("/api/schedules"),

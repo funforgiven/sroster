@@ -92,6 +92,7 @@ export default function GoldHistoryView() {
   const [start, setStart] = useState("00:00");
   const [draftStart, setDraftStart] = useState(start);
   const org = useQuery({
+    meta: { characterAccess: true },
     queryKey: ["roster-organization"],
     queryFn: () =>
       api<{ groups: { id: string; name: string }[] }>(
@@ -106,6 +107,7 @@ export default function GoldHistoryView() {
   });
   if (group) params.set("group", group);
   const result = useQuery({
+    meta: { characterAccess: true },
     queryKey: ["gold-history", timezone, period, start, group, basis],
     queryFn: () => api<GoldHistory>("/api/history/gold?" + params),
     refetchInterval: 15000,

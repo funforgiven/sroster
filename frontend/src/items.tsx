@@ -20,6 +20,7 @@ export function ItemSearch() {
   const [source, setSource] = useState("all");
   const [offset, setOffset] = useState(0);
   const query = useQuery({
+    meta: { characterAccess: true },
     queryKey: ["items", term, source, offset],
     queryFn: () =>
       api<{ items: Match[]; next_offset: number | null }>(

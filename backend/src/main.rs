@@ -172,6 +172,7 @@ fn router(state: db::App) -> Router {
         .route("/api/alerts/test", post(alerts::test_delivery))
         .route("/api/notifications", get(reminders::notifications))
         .route("/api/notifications/read", post(reminders::mark_read))
+        .route("/api/notes/characters", get(notes::characters))
         .route("/api/notes", get(notes::list))
         .route(
             "/api/notes/{id}",

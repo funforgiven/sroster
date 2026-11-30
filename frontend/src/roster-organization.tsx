@@ -153,6 +153,7 @@ export function OrganizedRoster({
   const controls = useRosterColumns(csrf);
   const columns = controls.query.data?.visible ?? initialColumns;
   const current = useQuery({
+    meta: { characterAccess: true },
     queryKey,
     queryFn: () => api<Organization>(path),
   });

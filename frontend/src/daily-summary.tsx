@@ -68,6 +68,7 @@ export function DailySummary() {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const params = new URLSearchParams({ date: day, timezone });
   const result = useQuery({
+    meta: { characterAccess: true },
     queryKey: ["daily-summary", day, timezone],
     queryFn: () => api<Summary>("/api/history/summary?" + params),
     refetchInterval: day === today ? 15000 : false,

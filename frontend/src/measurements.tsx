@@ -74,6 +74,7 @@ interface Snapshot {
 export function CharacterInventory({ id, bag }: { id: string; bag?: Item[] }) {
   const [kind, setKind] = useState<Kind>("carried");
   const query = useQuery({
+    meta: { characterAccess: true },
     queryKey: ["containers", id],
     queryFn: () =>
       api<{ containers: Partial<Record<Kind, Snapshot>> }>(

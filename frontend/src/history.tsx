@@ -120,6 +120,7 @@ function EventHistory() {
   if (character) params.set("character", character);
   if (cursor) params.set("before", cursor);
   const history = useQuery({
+    meta: { characterAccess: true },
     queryKey: ["history", range, kind, character, q, cursor ?? ""],
     queryFn: () =>
       api<{ events: HistoryEvent[]; next: string | null }>(

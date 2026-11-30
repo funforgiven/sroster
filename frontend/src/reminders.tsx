@@ -180,6 +180,7 @@ interface Notification {
 }
 function useNotifications() {
   return useQuery({
+    meta: { characterAccess: true },
     queryKey: ["notifications"],
     queryFn: () =>
       api<{ unread: number; notifications: Notification[] }>(

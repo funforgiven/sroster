@@ -11,7 +11,7 @@ The Axum backend and Vite frontend run separately. Browser sessions use a server
 | POST | `/auth/logout` | Expires the server session. Returns 204. |
 | GET | `/api/party` | Returns `now` (Unix seconds), `members`, `online` and `mean_rate` (XP/min or null). Only owned and currently granted characters are included. |
 | GET | `/api/characters/{id}` | Returns `character` with measurements and `access` (`owner`, `play` or `read`). Unknown and inaccessible characters return 404. |
-| WebSocket | `/api/live` | Connect with the session cookie and configured Origin. Each text message is `{"type":"roster","data":...}` with the same body as the HTTP roster. The server sends changes, rechecks grants and expiry, and closes on invalid sessions. Reconnects begin with a fresh snapshot. |
+| WebSocket | `/api/live` | Connect with the session cookie and configured Origin. Each text message includes `type: "roster"`, `data` with the HTTP roster body, and a boolean `access_changed`. The flag is true on the initial snapshot and when the viewer’s accessible characters, their current account associations or their effective roles change. Changes for characters outside the 24-hour roster also produce a frame. On this signal, clear cached character-scoped results and reload open views. The server sends changes, rechecks grants and expiry, and closes on invalid sessions. Reconnects begin with a fresh snapshot. |
 
 Direct integration tests open an HTTP listener and WebSocket connection, then revoke a grant and invalidate the session while that socket remains open. The browser uses the same contract. The phBot protocol is authenticated separately with a per-installation bearer credential.
 
@@ -67,6 +67,7 @@ Personal notes belong to the signed-in player. Linking a character adds context 
 | Method | Route | Contract |
 | --- | --- | --- |
 | GET | `/api/notes` | Optional `q` searches title, body and task text. Optional `done`, `character` and `offset` filter results. Returns up to 50 notes, newest change first, with `next_offset`. |
+| GET | `/api/notes/characters` | Lists currently accessible character IDs, names and servers, including characters whose last report is older than 24 hours. Use this list for note links and character filters. |
 | GET | `/api/notes/{uuid}` | Read the author's note including revision, title, body, done, tasks and currently visible character links. |
 | PUT | `/api/notes/{uuid}` | Send `revision`, `title`, `body`, `done`, `todos` (UUID, text and done) and `characters` (character IDs). Revision 0 creates the client-generated UUID. Each successful edit increments the revision. An obsolete revision returns 409. An inaccessible character rejects the whole edit. |
 | DELETE | `/api/notes/{uuid}?revision=N` | Author and CSRF required. Deletes the matching revision and character links. |

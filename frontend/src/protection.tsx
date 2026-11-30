@@ -33,6 +33,7 @@ export function SavedProtection({ id }: { id: string }) {
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState("Potions");
   const query = useQuery({
+    meta: { characterAccess: true },
     queryKey: ["protection", id],
     queryFn: () =>
       api<Profile>(`/api/characters/${encodeURIComponent(id)}/protection`),

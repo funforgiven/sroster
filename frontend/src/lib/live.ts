@@ -24,10 +24,17 @@ export function useLiveRoster(enabled: boolean) {
       };
       socket.onmessage = ({ data }) => {
         if (stopped) return;
-        const event: { type: string; data: Party } = JSON.parse(data);
+        const event: { type: string; data: Party; access_changed?: boolean } =
+          JSON.parse(data);
         if (event.type === "roster") {
           client.setQueryData(["party"], event.data);
-          void client.invalidateQueries({ queryKey: ["character"] });
+          if (event.access_changed) {
+            void client.resetQueries({
+              predicate: (query) => query.meta?.characterAccess === true,
+            });
+          } else {
+            void client.invalidateQueries({ queryKey: ["character"] });
+          }
         }
       };
       socket.onclose = () => {

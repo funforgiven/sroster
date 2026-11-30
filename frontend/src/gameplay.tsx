@@ -101,6 +101,7 @@ export function Gameplay({
   const path = `/api/characters/${encodeURIComponent(id)}/commands`;
   const key = ["commands", id];
   const history = useQuery({
+    meta: { characterAccess: true },
     queryKey: key,
     queryFn: () => api<{ commands: Command[] }>(path),
     refetchInterval: (query) =>

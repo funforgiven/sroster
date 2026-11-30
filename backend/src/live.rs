@@ -38,6 +38,7 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
     let mut changed = app.changes.subscribe();
     let mut ticker = tokio::time::interval(Duration::from_secs(5));
     let mut last: Option<Value> = None;
+    let mut last_scope = None;
     loop {
         tokio::select! {
             _ = ticker.tick() => {},
@@ -50,17 +51,26 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
             let _ = socket.send(Message::Close(None)).await;
             return;
         };
-        let Ok(data) = app
-            .db(move |db| roster::snapshot(db, player.id, Utc::now().timestamp()))
+        let Ok((data, scope)) = app
+            .db(move |db| {
+                let tx = db.transaction()?;
+                let data = roster::snapshot(&tx, player.id, Utc::now().timestamp())?;
+                let scope = roster::access_scope(&tx, player.id)?;
+                Ok((data, scope))
+            })
             .await
         else {
             return;
         };
-        if last.as_ref() != Some(&data["members"]) {
+        let access_changed = last_scope.as_ref() != Some(&scope);
+        if access_changed || last.as_ref() != Some(&data["members"]) {
+            last_scope = Some(scope);
             last = Some(data["members"].clone());
             if socket
                 .send(Message::Text(
-                    json!({"type":"roster","data":data}).to_string().into(),
+                    json!({"type":"roster","data":data,"access_changed":access_changed})
+                        .to_string()
+                        .into(),
                 ))
                 .await
                 .is_err()
