@@ -7,6 +7,104 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn active_public_link_sections_change_independently_without_reissuing_the_link() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let public = auth::random();
+    let owner_hash = auth::digest(&owner);
+    let link_hash = auth::digest(&public);
+    app.db(move |db| {
+        db.execute(
+            "INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)",
+            [owner_hash],
+        )?;
+        db.execute(
+            "INSERT INTO sroster_publiclink(id,character_id,digest,label,sections,created_at)
+            VALUES(4,1,?1,'Guest','[]',CURRENT_TIMESTAMP)",
+            [link_hash],
+        )?;
+        db.execute("UPDATE sroster_friendgrant SET access='play'", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let service = router(app.clone());
+    let edit = async |session: &str, csrf: &str, section: &str, included: bool| {
+        service
+            .clone()
+            .oneshot(
+                Request::put(format!("/api/links/4/sections/{section}"))
+                    .header("cookie", format!("sroster_session={session}"))
+                    .header("x-csrf-token", csrf)
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"included":included}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+    };
+    let read = async || {
+        let resp = service
+            .clone()
+            .oneshot(
+                Request::get("/api/public/profile")
+                    .header("authorization", format!("Bearer {public}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = resp.status();
+        let json: Value =
+            serde_json::from_slice(&to_bytes(resp.into_body(), 4096).await.unwrap()).unwrap();
+        (status, json)
+    };
+    assert_eq!(read().await.1["sections"], json!({}));
+    assert_eq!(edit("", "", "inventory", true).await, 401);
+    assert_eq!(edit(&friend, "fixture-csrf", "inventory", true).await, 404);
+    assert_eq!(edit(&owner, "bad", "inventory", true).await, 403);
+    assert_eq!(edit(&owner, "csrf", "chat", true).await, 400);
+    let (a, b) = tokio::join!(
+        edit(&owner, "csrf", "location", true),
+        edit(&owner, "csrf", "activity", true)
+    );
+    assert_eq!((a.as_u16(), b.as_u16()), (204, 204));
+    assert_eq!(edit(&owner, "csrf", "location", true).await, 204);
+    assert_eq!(
+        read().await.1["sections"],
+        json!({"location":{},"activity":{"online":true}})
+    );
+    assert_eq!(edit(&owner, "csrf", "location", false).await, 204);
+    assert_eq!(
+        read().await.1["sections"],
+        json!({"activity":{"online":true}})
+    );
+    app.db(|db| {
+        db.execute(
+            "INSERT INTO dashboard_pins(player,encoded) VALUES(1,'fixture')",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(edit(&owner, "csrf", "inventory", true).await, 423);
+    app.db(|db| {
+        db.execute("DELETE FROM dashboard_pins", [])?;
+        db.execute(
+            "UPDATE sroster_publiclink SET revoked_at=CURRENT_TIMESTAMP",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(edit(&owner, "csrf", "inventory", true).await, 404);
+    assert_eq!(read().await.0, 404);
+}
+
+#[tokio::test]
 async fn a_gameplay_grant_expires_independently_of_overlapping_read_access() {
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();

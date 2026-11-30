@@ -82,6 +82,47 @@ pub async fn revoke_link(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SectionSetting {
+    included: bool,
+}
+
+pub async fn set_link_section(
+    State(app): State<App>,
+    Path((id, section)): Path<(i64, String)>,
+    headers: HeaderMap,
+    Json(setting): Json<SectionSetting>,
+) -> Result<StatusCode> {
+    let owner = auth::writer(&app, &headers).await?;
+    if !SECTIONS.contains(&section.as_str()) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Unknown public section."));
+    }
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let raw: String = tx.query_row(
+            "SELECT l.sections FROM sroster_publiclink l
+             JOIN sroster_character c ON c.id=l.character_id
+             WHERE l.id=?1 AND c.owner_id=?2 AND l.revoked_at IS NULL",
+            params![id, owner.id],
+            |row| row.get(0),
+        )?;
+        let mut selected: BTreeSet<String> = serde_json::from_str(&raw).map_err(|_| missing())?;
+        if setting.included {
+            selected.insert(section);
+        } else {
+            selected.remove(&section);
+        }
+        tx.execute(
+            "UPDATE sroster_publiclink SET sections=?2 WHERE id=?1",
+            params![id, json!(selected).to_string()],
+        )?;
+        tx.commit()?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
 fn fields(source: &Value, names: &[&str]) -> Value {
     let mut safe = json!({});
     for &name in names {

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post, type Item } from "./lib/api";
 import { display, Inventory } from "./measurements";
+import { useSession } from "./lib/session";
 
 type Installation = {
   id: number;
@@ -218,10 +219,64 @@ export function Installations({ csrf }: { csrf: string }) {
   );
 }
 
+function LinkSections({
+  link,
+  sections,
+  csrf,
+  refresh,
+}: {
+  link: PublicLink;
+  sections: string[];
+  csrf: string;
+  refresh: string[];
+}) {
+  const client = useQueryClient();
+  const session = useSession();
+  const update = useMutation({
+    mutationFn: ({
+      section,
+      included,
+    }: {
+      section: string;
+      included: boolean;
+    }) =>
+      api<void>(`/api/links/${link.id}/sections/${section}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ included }),
+      }),
+    onSettled: () => client.invalidateQueries({ queryKey: refresh }),
+  });
+  return (
+    <details>
+      <summary>Edit public sections</summary>
+      <fieldset
+        disabled={update.isPending || !csrf || !!session.data?.user?.locked}
+      >
+        <legend>Visible through {link.label}</legend>
+        {sections.map((section) => (
+          <label key={section}>
+            <input
+              type="checkbox"
+              checked={link.sections.includes(section)}
+              onChange={(e) =>
+                update.mutate({ section, included: e.target.checked })
+              }
+            />{" "}
+            {section}
+          </label>
+        ))}
+      </fieldset>
+      {update.error && <p role="alert">{update.error.message}</p>}
+    </details>
+  );
+}
+
 export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
   const key = ["links", id];
   const path = `/api/characters/${encodeURIComponent(id)}/links`;
   const list = useQuery({
+    meta: { characterAccess: true },
     queryKey: key,
     queryFn: () =>
       api<{ links: PublicLink[]; available_sections: string[] }>(path),
@@ -248,12 +303,20 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
             {l.revoked_at && " · Revoked"}
           </p>
           {!l.revoked_at && (
-            <Revoke
-              path={`/api/links/${l.id}/revoke`}
-              csrf={csrf}
-              refresh={key}
-              label="Revoke link"
-            />
+            <>
+              <LinkSections
+                link={l}
+                sections={list.data?.available_sections ?? []}
+                csrf={csrf}
+                refresh={key}
+              />
+              <Revoke
+                path={`/api/links/${l.id}/revoke`}
+                csrf={csrf}
+                refresh={key}
+                label="Revoke link"
+              />
+            </>
           )}
         </div>
       ))}

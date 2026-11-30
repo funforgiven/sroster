@@ -164,6 +164,10 @@ fn router(state: db::App) -> Router {
             get(sharing::list_links).post(sharing::issue_link),
         )
         .route("/api/links/{id}/revoke", post(sharing::revoke_link))
+        .route(
+            "/api/links/{id}/sections/{section}",
+            axum::routing::put(sharing::set_link_section),
+        )
         .route("/api/public/profile", get(sharing::public_profile))
         .merge(publisher_routes())
         .route(

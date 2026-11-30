@@ -40,6 +40,7 @@ All four routes require an existing ZITADEL-backed session and its CSRF token. `
 | GET | `/api/characters/{id}/links` | Owner only. Lists links and available sections. Previously issued tokens are never returned. |
 | POST | `/api/characters/{id}/links` | Send a `label` and optional `sections` array. Returns 201 with ID and the one-time share URL. |
 | POST | `/api/links/{id}/revoke` | Owner only. Revocation invalidates the next anonymous read. |
+| PUT | `/api/links/{id}/sections/{section}` | The owner of an active link sends `{"included":true}` or `{"included":false}` with CSRF. Returns 204. Each update affects one of equipment, location, inventory or activity. The same URL reflects the change at its next read. Concurrent edits to different sections are retained. A revoked link returns 404. |
 | GET | `/api/public/profile` | Anonymous request with the share fragment as a bearer token. Returns a basic `character` and only the issued `sections`. Equipment, location, inventory and activity are independent choices. Invalid and revoked links return 404. |
 
 An expiring grant stops authorizing reads and commands at the exact second shown. Overlapping grants continue at their own access levels. Each private roster member includes effective `access` (`owner`, `play` or `read`), allowing a live connection to report a downgrade even when the character remains visible. The socket rechecks at least every five seconds. Dispatch, scheduled gameplay, reminders and shared alerts check active grants at execution or delivery.
