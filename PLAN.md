@@ -79,6 +79,7 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | Blade / Stop bot | The server marked the command done and the character became Stopped. | Send a character-scoped stop and observe the game-side acknowledgement. | Exercised |
 | Blade / Start bot | Start completed, the game log confirmed botting, and the Stop control returned. | Resume the same character and verify the previous running state. | Exercised |
 | Character / Share | Dialog offers view, operator, settings, full and custom permissions. Invitations take an e-mail or share code and may expire. | Test each supported grant and expiry with two provisioned users. Add account-wide and selected-character grants from the project rules. | Observed only |
+| Character / friend access duration | The reference offers access until ended, or 1 hour, 1 day, 7 days or 30 days. | Expire a whole-account grant while the friend has its roster and a future character detail open. Preserve any narrower grant and cancel queued gameplay without current access. | Reference choices inspected, exercised in the Sroster browser and API |
 | Global / console | Log and chat tabs, per-character filters and show, clear and collapse controls. | Filter events to one character and restore the fleet view. | Observed only |
 | Account / character admission | Account settings expose automatic admission and approval of new characters. | Verify a newly seen character follows the owner's configured admission policy. | Observed only |
 | Account / data and identity | Nickname, data and deletion sections coexist with native e-mail/password settings. | Use ZITADEL for sign-in and credential lifecycle; verify local profile, export and deletion boundaries. | Observed only |
@@ -1068,6 +1069,9 @@ On 2026-11-30 the private React preview showed two sample characters, a Seal of 
 The owner’s light-theme sample panel measured 54, 72, 89 and 108 pixels tall at 75%, 100%, 125% and 150% in the private preview. Each stayed within the canvas at its selected corner. Persistent drops survived a reload, then the original top-left, dark, 100%, drop-card-off settings were restored. The backend tested all four reference durations and the existing 15-second setting, latest-drop retention in the private preview, and session reset boundaries.
 
 A disposable Sroster owner set a PIN in the browser, kept reading live data and received a write refusal on its test alert. Entering the correct PIN enabled the write. The fixture received exactly one alert and removed its PIN. API tests also covered new sign-ins, independent existing sessions, account-wide attempt throttling, locked commands and installation management, and sign-out while locked. The real operator and SROverseer accounts were left without a newly configured PIN.
+
+A disposable owner selected one hour for an account grant in React. The friend’s open roster gained the first character and a later publisher on that account. The unrelated account remained private. For the expiry check only, the harness advanced the same synthetic grant to six seconds before its deadline. Without a manual reload both characters disappeared from the open roster and the open detail reported “Resource unavailable.” Both kept their live connection. Axum also verified an unexpired individual read grant survived the end of an account gameplay grant and canceled a queued command at dispatch.
+
 
 
 

@@ -129,13 +129,15 @@ pub async fn list_grants(State(app): State<App>, headers: HeaderMap) -> Result<J
             WHERE c.account_id=a.id ORDER BY name)) FROM sroster_gameaccount a WHERE a.owner_id=?1 ORDER BY a.id")?;
         let accounts=acc.query_map([u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"server":r.get::<_,String>(1)?,
             "characters":serde_json::from_str::<Vec<String>>(&r.get::<_,String>(2)?).unwrap_or_default()})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut gs=db.prepare("SELECT g.id,p.display_name,g.access,g.character_id,g.account_id FROM sroster_friendgrant g
+        let mut gs=db.prepare("SELECT g.id,p.display_name,g.access,g.character_id,g.account_id,e.expires_at,
+            coalesce(e.expires_at<=unixepoch(),0) FROM sroster_friendgrant g
+            LEFT JOIN friend_grant_expirations e ON e.grant_id=g.id
             JOIN sroster_player p ON p.id=g.grantee_id LEFT JOIN sroster_character c ON c.id=g.character_id
             LEFT JOIN sroster_gameaccount a ON a.id=g.account_id WHERE c.owner_id=?1 OR a.owner_id=?1 ORDER BY g.id")?;
         let grants=gs.query_map([u.id],|r|{
             let character:Option<i64>=r.get(3)?; let account:Option<i64>=r.get(4)?;
             Ok(json!({"id":r.get::<_,i64>(0)?,"recipient":r.get::<_,String>(1)?,"access":r.get::<_,String>(2)?,
-                "scope":if character.is_some(){"character"}else{"account"},"target":character.or(account)}))
+                "scope":if character.is_some(){"character"}else{"account"},"target":character.or(account),"expires_at":r.get::<_,Option<i64>>(5)?,"expired":r.get::<_,bool>(6)?}))
         })?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"grants":grants,"characters":characters,"accounts":accounts}))
     }).await?))
@@ -153,6 +155,23 @@ pub struct GrantRequest {
     scope: Scope,
     access: String,
     targets: BTreeSet<i64>,
+    #[serde(default)]
+    duration_seconds: DurationChange,
+}
+
+#[derive(Default)]
+enum DurationChange {
+    #[default]
+    Keep,
+    Set(Option<i64>),
+}
+
+impl<'de> Deserialize<'de> for DurationChange {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        Ok(Self::Set(Option::<i64>::deserialize(deserializer)?))
+    }
 }
 pub async fn grant(
     State(app): State<App>,
@@ -172,6 +191,14 @@ pub async fn grant(
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
             "Select valid targets and access.",
+        ));
+    }
+    if let DurationChange::Set(Some(seconds)) = req.duration_seconds
+        && !(1..=30 * 86400).contains(&seconds)
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Choose a duration of up to 30 days.",
         ));
     }
     app.db(move |db| {
@@ -194,11 +221,31 @@ pub async fn grant(
         let sql = format!(
             "INSERT INTO sroster_friendgrant(grantee_id,{column},access)
             SELECT ?1,id,?2 FROM {table} WHERE id=?3 AND owner_id=?4
-            ON CONFLICT(grantee_id,{column}) DO UPDATE SET access=excluded.access"
+            ON CONFLICT(grantee_id,{column}) DO UPDATE SET access=excluded.access RETURNING id"
         );
+        let now = chrono::Utc::now().timestamp();
         for id in req.targets {
-            if tx.execute(&sql, params![friend, req.access, id, u.id])? == 0 {
-                return Err(missing());
+            let grant: i64 = tx
+                .query_row(&sql, params![friend, req.access, id, u.id], |row| {
+                    row.get(0)
+                })
+                .optional()?
+                .ok_or_else(missing)?;
+            match req.duration_seconds {
+                DurationChange::Set(Some(seconds)) => {
+                    tx.execute(
+                        "INSERT INTO friend_grant_expirations(grant_id,expires_at) VALUES(?1,?2)
+                        ON CONFLICT(grant_id) DO UPDATE SET expires_at=excluded.expires_at",
+                        params![grant, now + seconds],
+                    )?;
+                }
+                DurationChange::Set(None) => {
+                    tx.execute(
+                        "DELETE FROM friend_grant_expirations WHERE grant_id=?1",
+                        [grant],
+                    )?;
+                }
+                DurationChange::Keep => {}
             }
         }
         tx.commit()?;
@@ -222,3 +269,6 @@ pub async fn revoke_grant(
     app.notify();
     Ok(StatusCode::NO_CONTENT)
 }
+
+#[cfg(test)]
+mod tests;

@@ -14,8 +14,11 @@ use serde_json::{Value, json};
 // Account grants automatically include later characters. All reads, including
 // live snapshots, use the same owner/character/account predicate.
 pub const VISIBLE: &str =
-    "(c.owner_id=?1 OR EXISTS(SELECT 1 FROM sroster_friendgrant g WHERE g.grantee_id=?1
+    "(c.owner_id=?1 OR EXISTS(SELECT 1 FROM active_friend_grants g WHERE g.grantee_id=?1
     AND (g.character_id=c.id OR g.account_id=c.account_id)))";
+const ACCESS: &str = "CASE WHEN c.owner_id=?1 THEN 'owner' WHEN EXISTS(SELECT 1 FROM active_friend_grants g
+    WHERE g.grantee_id=?1 AND g.access='play' AND (g.character_id=c.id OR g.account_id=c.account_id))
+    THEN 'play' ELSE 'read' END";
 const COLUMNS: &str = "c.id,c.name,c.server,c.latest,unixepoch(c.received_at)";
 
 fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
@@ -47,11 +50,15 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
 
 pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
     let sql = format!(
-        "SELECT {COLUMNS} FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
+        "SELECT {COLUMNS},{ACCESS} FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
     );
     let mut statement = db.prepare(&sql)?;
     let members = statement
-        .query_map(params![owner, now - 86400], |r| member(r, now))?
+        .query_map(params![owner, now - 86400], |r| {
+            let mut record = member(r, now)?;
+            record["access"] = json!(r.get::<_, String>(5)?);
+            Ok(record)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let online: Vec<_> = members.iter().filter(|m| m["online"] == true).collect();
     let rates: Option<Vec<_>> = online.iter().map(|m| m["xp_rate"].as_f64()).collect();
@@ -75,9 +82,8 @@ pub async fn detail(
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let player = auth::user(&app, &headers).await?;
-    let sql=format!("SELECT {COLUMNS}, CASE WHEN c.owner_id=?1 THEN 'owner' WHEN EXISTS(SELECT 1 FROM sroster_friendgrant g
-        WHERE g.grantee_id=?1 AND g.access='play' AND (g.character_id=c.id OR g.account_id=c.account_id)) THEN 'play' ELSE 'read' END
-        FROM sroster_character c WHERE {VISIBLE} AND c.id=?2");
+    let sql =
+        format!("SELECT {COLUMNS},{ACCESS} FROM sroster_character c WHERE {VISIBLE} AND c.id=?2");
     Ok(Json(
         app.db(move |db| {
             Ok(db.query_row(&sql, params![player.id, id], |r| {

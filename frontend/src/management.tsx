@@ -30,6 +30,8 @@ type Grant = {
   scope: "account" | "character";
   target: number;
   access: "read" | "play";
+  expires_at: number | null;
+  expired: boolean;
 };
 type GrantSettings = {
   accounts: Target[];
@@ -312,6 +314,7 @@ function GrantForm({
     e.preventDefault();
     const form = e.currentTarget;
     const fields = new FormData(form);
+    const duration = fields.get("duration");
     setMessage("");
     save.mutate(
       {
@@ -319,6 +322,9 @@ function GrantForm({
         access: fields.get("access"),
         targets: fields.getAll("targets").map(Number),
         friend_code: fields.get("friend_code"),
+        ...(duration === "keep"
+          ? {}
+          : { duration_seconds: duration ? Number(duration) : null }),
       },
       {
         onSuccess: () => {
@@ -365,6 +371,19 @@ function GrantForm({
             <option value="play">Full gameplay</option>
           </select>
         </label>
+        <label>
+          Duration
+          <select name="duration" defaultValue="keep">
+            <option value="keep">
+              Keep existing expiry (new grants stay active)
+            </option>
+            <option value="">Until revoked</option>
+            <option value="3600">1 hour</option>
+            <option value="86400">1 day</option>
+            <option value="604800">7 days</option>
+            <option value="2592000">30 days</option>
+          </select>
+        </label>
         <Button type="submit" disabled={save.isPending}>
           Save access
         </Button>
@@ -385,6 +404,17 @@ export function Friends({
   const query = useQuery({
     queryKey: ["grants"],
     queryFn: () => api<GrantSettings>("/api/grants"),
+    refetchInterval: (q) => {
+      const upcoming = q.state.data?.grants.filter(
+        (g) => g.expires_at !== null && !g.expired,
+      );
+      if (!upcoming?.length) return false;
+      const next = upcoming.reduce(
+        (min, g) => Math.min(min, g.expires_at!),
+        Infinity,
+      );
+      return Math.max(1000, Math.min(60000, next * 1000 - Date.now()));
+    },
   });
   const settings = query.data;
   return (
@@ -412,6 +442,15 @@ export function Friends({
                   {g.access === "play" ? "Full gameplay" : "Read only"}
                   <br />
                   {target && targetName(target)}
+                  {g.expires_at != null && (
+                    <>
+                      <br />
+                      <small>
+                        {g.expired ? "Expired" : "Expires"}{" "}
+                        {new Date(g.expires_at * 1000).toLocaleString()}
+                      </small>
+                    </>
+                  )}
                 </p>
                 <Revoke
                   path={`/api/grants/${g.id}/revoke`}

@@ -294,3 +294,12 @@ CREATE TABLE IF NOT EXISTS dashboard_pins (
 CREATE TABLE IF NOT EXISTS dashboard_unlocks (
     session TEXT PRIMARY KEY REFERENCES web_sessions(digest) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS friend_grant_expirations (
+    grant_id INTEGER PRIMARY KEY REFERENCES sroster_friendgrant(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL
+);
+CREATE VIEW IF NOT EXISTS active_friend_grants AS
+    SELECT g.* FROM sroster_friendgrant g
+    LEFT JOIN friend_grant_expirations e ON e.grant_id=g.id
+    WHERE e.expires_at IS NULL OR e.expires_at>unixepoch();

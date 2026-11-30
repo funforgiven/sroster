@@ -34,13 +34,15 @@ All four routes require an existing ZITADEL-backed session and its CSRF token. `
 
 | Method | Route | Contract |
 | --- | --- | --- |
-| GET | `/api/grants` | Lists the owner’s possible character/account targets and existing grants. Account targets include current character names. |
-| POST | `/api/grants` | Send a provisioned recipient’s `friend_code`, `scope` (`character` or `account`), a list of numeric target IDs in `targets` and `access` (`read` or `play`). Validates all targets atomically, then creates or updates the grants. Returns 204. |
+| GET | `/api/grants` | Lists the owner’s possible character/account targets and existing grants. Account targets include current character names. Grants include nullable Unix `expires_at` and the server-evaluated `expired` flag. |
+| POST | `/api/grants` | Send a provisioned recipient’s `friend_code`, `scope` (`character` or `account`), a list of numeric target IDs in `targets` and `access` (`read` or `play`). An optional `duration_seconds` between 1 and 2,592,000 sets a lifetime measured from the server clock. Explicit null removes the expiry. Omitting the field preserves an existing expiry and creates a permanent grant for new targets. The server validates and updates all targets atomically. Returns 204. |
 | POST | `/api/grants/{id}/revoke` | Owner only. The next HTTP read and open roster socket recheck access. |
 | GET | `/api/characters/{id}/links` | Owner only. Lists links and available sections. Previously issued tokens are never returned. |
 | POST | `/api/characters/{id}/links` | Send a `label` and optional `sections` array. Returns 201 with ID and the one-time share URL. |
 | POST | `/api/links/{id}/revoke` | Owner only. Revocation invalidates the next anonymous read. |
 | GET | `/api/public/profile` | Anonymous request with the share fragment as a bearer token. Returns a basic `character` and only the issued `sections`. Equipment, location, inventory and activity are independent choices. Invalid and revoked links return 404. |
+
+An expiring grant stops authorizing reads and commands at the exact second shown. Overlapping grants continue at their own access levels. Each private roster member includes effective `access` (`owner`, `play` or `read`), allowing a live connection to report a downgrade even when the character remains visible. The socket rechecks at least every five seconds. Dispatch, scheduled gameplay, reminders and shared alerts check active grants at execution or delivery.
 
 ## Gameplay commands
 
