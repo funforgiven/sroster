@@ -22,6 +22,8 @@ type Alert = {
   amount: number | null;
 };
 const names: Record<string, string> = {
+  offline: "Character offline",
+  observed_bot_stop: "Bot stopped on its own",
   level_up: "Level up",
   death: "Died",
   repeated_deaths: "Three deaths in 30 minutes",

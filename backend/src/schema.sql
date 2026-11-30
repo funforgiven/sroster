@@ -262,3 +262,9 @@ CREATE TABLE IF NOT EXISTS gameplay_alerts (
     UNIQUE(recipient,event,kind)
 );
 CREATE INDEX IF NOT EXISTS alerts_by_recipient ON gameplay_alerts(recipient,at DESC,id DESC);
+
+CREATE TABLE IF NOT EXISTS alert_presence (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    due INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS alert_presence_by_due ON alert_presence(due);

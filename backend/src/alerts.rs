@@ -1,3 +1,4 @@
+pub mod presence;
 use axum::{
     Json,
     extract::{Path, State},
@@ -15,6 +16,8 @@ use crate::{
 };
 
 const KINDS: &[&str] = &[
+    "offline",
+    "observed_bot_stop",
     "level_up",
     "death",
     "repeated_deaths",
@@ -27,6 +30,8 @@ const KINDS: &[&str] = &[
     "drop",
 ];
 const DEFAULTS: &[&str] = &[
+    "offline",
+    "observed_bot_stop",
     "level_up",
     "death",
     "repeated_deaths",

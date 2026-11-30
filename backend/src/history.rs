@@ -131,6 +131,8 @@ const PLUGIN_EVENTS: &[&str] = &[
     "alchemy",
 ];
 const SERVER_EVENTS: &[&str] = &[
+    "offline",
+    "observed_bot_stop",
     "first_report",
     "reconnected",
     "level_up",

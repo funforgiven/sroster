@@ -19,6 +19,7 @@ class SnapshotTest(unittest.TestCase):
                     INSERT INTO sroster_player VALUES(1,'issuer','user','name','friend');
                     INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
                     INSERT INTO sroster_character VALUES(1,'test','char',0,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+                    INSERT INTO alert_presence VALUES(1,unixepoch()+91);
                     INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
                         VALUES('wake',1,1,'start_bot',60,3,'UTC',1,1,unixepoch()+120);
                     INSERT INTO installation_rotations VALUES(1,'pending-replacement',unixepoch()+600,NULL);
@@ -39,6 +40,7 @@ class SnapshotTest(unittest.TestCase):
                     for table in ("web_sessions", "oidc_attempts"):
                         self.assertEqual(db.execute("SELECT count(*) FROM " + table).fetchone(), (0,))
             with closing(sqlite3.connect(restored)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM alert_presence").fetchone(),(0,))
                 self.assertEqual(db.execute("SELECT pending_digest FROM installation_rotations").fetchone(),(None,))
                 self.assertEqual(db.execute("SELECT panel_digest,drops_digest,revision FROM stream_overlays").fetchone(),(None,None,2))
                 self.assertEqual(db.execute("SELECT enabled,revision FROM schedules").fetchone(), (0,2))

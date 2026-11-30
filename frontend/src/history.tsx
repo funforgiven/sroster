@@ -24,6 +24,8 @@ const kinds = {
   connection: "Bot and connection",
   first_report: "First reports",
   reconnected: "Reconnects",
+  offline: "Character offline",
+  observed_bot_stop: "Uncommanded bot stops",
   bot_start: "Bot starts",
   bot_stop: "Bot stops",
   drop: "Item drops",

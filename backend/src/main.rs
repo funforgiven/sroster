@@ -99,6 +99,13 @@ async fn clock(app: db::App) {
     loop {
         timer.tick().await;
         let now = chrono::Utc::now().timestamp();
+        if app
+            .db(move |db| alerts::presence::tick(db, now))
+            .await
+            .is_err()
+        {
+            eprintln!("Character availability check unavailable.");
+        }
         if app.db(move |db| reminders::tick(db, now)).await.is_err() {
             eprintln!("Reminder check unavailable.");
         }
