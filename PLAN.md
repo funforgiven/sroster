@@ -2,6 +2,8 @@
 
 [FEATURES.md](FEATURES.md) is the detailed implementation catalog assembled from the signed-in audit, current source and project requirements. Use its stable feature IDs to choose work and track acceptance. This plan keeps the dated observations, operational evidence, sequencing and cutover criteria.
 
+The [website layout and settings walkthrough](FEATURES.md#website-layout-and-settings-walkthrough) records the follow-up signed-in browser inspection on 2026-11-30. Use its `UI-*` entries for navigation hierarchy, dashboard and character composition, website settings and exact control choices. The active desktop viewport supplied direct layout evidence. Device-specific, destructive and conditional states have acceptance checks wherever direct coverage is still pending. Use the interaction findings with Sroster’s own visual design.
+
 ## Setup record — 2026-11-30
 
 | Check | Finding | Next verification |
