@@ -342,6 +342,7 @@ CREATE TABLE IF NOT EXISTS history_mark_targets (
     mark TEXT NOT NULL REFERENCES history_marks(id) ON DELETE CASCADE,
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     account INTEGER REFERENCES sroster_gameaccount(id),
+    last_report INTEGER,
     PRIMARY KEY(mark,character)
 );
 -- Some publishers report a few seconds ahead of the server. Remember already

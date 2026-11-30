@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { WorldMap } from "./map";
+const Statistics = lazy(() => import("./statistics"));
 const MarkButton = lazy(() => import("./history-mark"));
 const DashboardLayout = lazy(() => import("./dashboard-layout"));
 const DashboardConsole = lazy(() => import("./dashboard-console"));
@@ -185,6 +186,9 @@ export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
         canWrite={result.data.access !== "read" && m.bot_controls === true}
         character={m}
       />
+      <Suspense fallback={null}>
+        <Statistics key={id} id={m.id} />
+      </Suspense>
       <SavedProtection key={id} id={id} />
       <CharacterInventory id={id} bag={m.inventory} />
       {result.data.access === "owner" && <CharacterLinks id={id} csrf={csrf} />}

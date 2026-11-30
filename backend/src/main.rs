@@ -223,6 +223,10 @@ fn router(state: db::App) -> Router {
             get(organization::get).put(organization::save),
         )
         .route("/api/characters/{id}", get(roster::detail))
+        .route(
+            "/api/characters/{id}/statistics",
+            get(history::statistics::series),
+        )
         .route("/api/characters/{id}/protection", get(protection::get))
         .route("/api/characters/{id}/containers", get(containers::list))
         .route("/api/characters/{id}/nearby", get(map::nearby))

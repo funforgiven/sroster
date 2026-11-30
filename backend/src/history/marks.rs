@@ -64,7 +64,7 @@ pub async fn create(
             }
             return Ok((StatusCode::OK,Json(json!({"id":id,"name":name,"at":at}))));
         };
-        let insert = format!("INSERT INTO history_mark_targets(mark,character,account) SELECT ?3,c.id,c.account_id
+        let insert = format!("INSERT INTO history_mark_targets(mark,character,account,last_report) SELECT ?3,c.id,c.account_id,c.reported_at
             FROM sroster_character c WHERE {VISIBLE} AND c.id=?2");
         for target in req.characters {
             if tx.execute(&insert, params![viewer, target, id])? != 1 {

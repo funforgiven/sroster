@@ -1,4 +1,5 @@
 pub mod marks;
+pub mod statistics;
 use crate::{
     auth,
     db::{ApiError, App, Result},

@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 const GoldHistoryView = lazy(() => import("./gold-history"));
+const Statistics = lazy(() => import("./statistics"));
 const DailySummary = lazy(() =>
   import("./daily-summary").then((m) => ({ default: m.DailySummary })),
 );
@@ -42,6 +43,35 @@ export function History() {
         <EventHistory />
       )}
     </>
+  );
+}
+
+function MarkedStatistics({ mark }: { mark: Mark }) {
+  const [id, setId] = useState(mark.characters[0].id);
+  const selected = mark.characters.some((c) => c.id === id)
+    ? id
+    : mark.characters[0].id;
+  return (
+    <div className="marked-charts">
+      {mark.characters.length > 1 && (
+        <label>
+          Chart character{" "}
+          <select
+            value={selected}
+            onChange={(e) => setId(Number(e.target.value))}
+          >
+            {mark.characters.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.server} · {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <Suspense fallback={null}>
+        <Statistics key={selected} id={selected} mark={mark.id} />
+      </Suspense>
+    </div>
   );
 }
 
@@ -207,6 +237,9 @@ function EventHistory() {
           )}
           {remove.error && <span role="alert">{remove.error.message}</span>}
         </div>
+      )}
+      {selectedMark && (
+        <MarkedStatistics key={selectedMark.id} mark={selectedMark} />
       )}
       {history.isError ? (
         <p role="alert">{history.error.message}</p>

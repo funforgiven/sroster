@@ -65,6 +65,14 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx
+        .prepare(
+            "SELECT 1 FROM pragma_table_info('history_mark_targets') WHERE name='last_report'",
+        )?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE history_mark_targets ADD COLUMN last_report INTEGER;")?;
+    }
     if new_gold_samples {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
     }
