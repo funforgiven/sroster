@@ -23,6 +23,7 @@ type Field = {
     | "ordered_names" | "invite_rules" | "player_names" | "player_name" | "choice";
   max?: number;
   whole_number?: boolean;
+  bulk_toggle?: boolean;
   choices?: { value: string; label: string; read_only?: boolean }[];
 };
 export type SavedTrainingArea = {
@@ -153,6 +154,8 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
 }) {
   const [draft, setDraft] = useState<Record<string, Draft>>({});
   const [review, setReview] = useState(false);
+  const sectionFields = data.fields.filter((field) => field.section === section);
+  const bulkFields = sectionFields.filter((field) => field.bulk_toggle && typeof data.values?.[field.key] === "boolean");
   const edits = data.fields.flatMap((field) => {
     const raw = draft[field.key];
     const previous = data.values?.[field.key];
@@ -166,6 +169,11 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
     setDraft((previous) => ({ ...previous, [key]: raw }));
     setReview(false);
   }
+  function toggleBulk(enabled: boolean) {
+    const changes = Object.fromEntries(bulkFields.map((field) => [field.key, enabled]));
+    setDraft((previous) => ({ ...previous, ...changes }));
+    setReview(false);
+  }
   function save() {
     if (!ready) return;
     const changes: Record<string, Setting> = {};
@@ -177,8 +185,13 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
     onSave(changes);
   }
   return <>
+    {bulkFields.length > 0 && <div className="actions" role="group" aria-label={`${section} bulk choices`}>
+      {[true, false].map((enabled) => <Button key={String(enabled)} type="button" variant="outline"
+        disabled={pending || bulkFields.every((field) => (draft[field.key] ?? data.values?.[field.key]) === enabled)}
+        onClick={() => toggleBulk(enabled)}>{enabled ? "Enable all" : "Disable all"}</Button>)}
+    </div>}
     <dl>
-      {data.fields.filter((field) => field.section === section).map((field) => {
+      {sectionFields.map((field) => {
         const previous = data.values?.[field.key];
         const raw = draft[field.key];
         const unit = unitLabel[field.unit];

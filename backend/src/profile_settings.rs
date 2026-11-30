@@ -31,6 +31,8 @@ struct Field {
     choices: Vec<Choice>,
     #[serde(default, skip_serializing_if = "is_false")]
     whole_number: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    bulk_toggle: bool,
 }
 
 #[derive(Serialize, Deserialize)]

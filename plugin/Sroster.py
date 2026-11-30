@@ -224,6 +224,19 @@ PROTECTION_SCALAR_FIELDS = {
     "berserk.": {**ACTIVATION_MONSTER_FIELDS, "Full": None, "Full Not Attacking": None, "Script": None},
     "spirit.": {**ACTIVATION_MONSTER_FIELDS, "Ready": None, "Ready Not Attacking": None},
     "stat.": STAT_FIELDS,
+    "scroll.": {name: None for name in (
+        "Accuracy", "Strength", "Intelligence", "Damage Increase", "Damage Absorption", "HP Increase", "MP Increase",
+        "Subscription Card", "Skill Point", "Evasion", "EXP Increase", "SP EXP Increase", "Speed", "Trigger",
+        "EXPTickets", "SPEXPTickets", "ScrollsBottingOnly", "ScrollsTracingOnly", "Premium",
+    )},
+    "town.": {"StopDeath": None, "StopDieAmount": 1000, "StopDeathJustice": None,
+              "RemoveBerserk": None, "RemoveInvisible": None},
+    "skills.": {"StopBotGreyBar50": None, "StopBotGreyBar": None},
+    "loop.": {name: None for name in (
+        "Respawn Job Transport", "DisconnectGMSpawn", "Disconnect Attacking", "Stop Thief Found", "Only Repair Equipped",
+    )},
+    "monster.": {"Priority": None},
+    "target.": {"Attack Quest Monster": None},
 }
 last_profile_settings = {}
 TRAINING_REVISION_KEY = os.urandom(32)
@@ -256,6 +269,12 @@ def protection_sections(profile):
         "berserk.": profile.get("Berserk"),
         "spirit.": profile.get("Devil's Spirit"),
         "stat.": profile.get("Stat Points"),
+        "scroll.": profile.get("Scrolls"),
+        "town.": town,
+        "skills.": profile.get("Skills"),
+        "loop.": profile.get("Loop"),
+        "monster.": profile.get("Monster Priority"),
+        "target.": profile if "Attack Quest Monster" in profile else None,
     }
 
 
@@ -282,7 +301,9 @@ def protection_fields(profile):
                     values[prefix + key] = v
                 elif maximum is not None and type(v) is int and 0 <= v <= maximum:
                     values[prefix + key] = v
-    return values if any(isinstance(section, dict) for section in sections.values()) else None
+    # Shared sections such as Loop and Skills can exist on profiles that lack Protection values.
+    primary = ("", "return.", "berserk.", "spirit.", "stat.", "scroll.", "monster.")
+    return values if values or any(isinstance(sections[key], dict) for key in primary) else None
 
 
 def protection_revision(session, profile, values):

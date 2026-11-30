@@ -847,6 +847,9 @@ async fn protection_fields_follow_the_active_profile_and_current_grants() {
         "return.Inventory":false,"return.ReturnPartyLessThanAmount":8,
         "berserk.Attacking":true,"berserk.Attacking Amount":0,"berserk.Script":false,
         "spirit.Attacking":false,"spirit.Attacking Amount":2_147_483_647,"spirit.Ready Not Attacking":true,
+        "scroll.Accuracy":false,"scroll.EXPTickets":true,"scroll.ScrollsBottingOnly":true,"scroll.Premium":false,
+        "town.StopDeath":true,"town.StopDieAmount":1000,"skills.StopBotGreyBar50":false,
+        "loop.Only Repair Equipped":true,"monster.Priority":true,"target.Attack Quest Monster":false,
     });
     assert_eq!(
         api.clone()
@@ -879,6 +882,11 @@ async fn protection_fields_follow_the_active_profile_and_current_grants() {
         json!({"spirit.Attacking Amount":0.5}),
         json!({"spirit.Ready":1}),
         json!({"spirit.Script":true}),
+        json!({"scroll.EXPTickets":1}),
+        json!({"scroll.ScrollsTracingOnly":"false"}),
+        json!({"town.StopDieAmount":1001}),
+        json!({"town.StopDieAmount":-1}),
+        json!({"monster.Priority":1}),
     ] {
         assert_eq!(
             api.clone()
@@ -914,6 +922,15 @@ async fn protection_fields_follow_the_active_profile_and_current_grants() {
         assert_eq!(count["unit"], "count");
         assert_eq!(count["max"], 2_147_483_647);
     }
+    let bulk: Vec<_> = fields.iter().filter(|field| field["bulk_toggle"] == true).collect();
+    assert_eq!(bulk.len(), 16);
+    assert!(bulk.iter().all(|field| field["section"] == "Scrolls" && field["unit"] == "toggle"));
+    for excluded in ["scroll.ScrollsBottingOnly", "scroll.ScrollsTracingOnly", "scroll.Premium"] {
+        let field = fields.iter().find(|field| field["key"] == excluded).unwrap();
+        assert!(field.get("bulk_toggle").is_none());
+    }
+    let count = fields.iter().find(|field| field["key"] == "town.StopDieAmount").unwrap();
+    assert_eq!(count["max"], 1000);
     app.db(|db| {
         db.execute(
             "UPDATE sroster_character SET latest=json_set(latest,'$.profile','Other')",
@@ -964,7 +981,9 @@ async fn protection_edits_require_current_grants_revision_and_observed_keys() {
         "version":1,"server":"Legion","name":"Blade","at":at,"level":114,"profile":"Hunt",
         "bot_controls":true,"protection_edit_revision":revision,
         "protection_edit_keys":["stat.Str","HPUsePercent","UseHP","UseHP","unmapped",
-            "berserk.Attacking Amount","berserk.Full","spirit.Attacking Amount","spirit.Ready"],
+            "berserk.Attacking Amount","berserk.Full","spirit.Attacking Amount","spirit.Ready",
+            "scroll.Accuracy","scroll.EXPTickets","scroll.ScrollsBottingOnly","town.StopDieAmount",
+            "loop.Only Repair Equipped","monster.Priority","target.Attack Quest Monster"],
     }));
     let frame = |revision: &str, values| publisher("/v1/protection", json!({
         "server":"Legion","name":"Blade","at":first,"profile":"Hunt","revision":revision,"values":values,
@@ -979,7 +998,9 @@ async fn protection_edits_require_current_grants_revision_and_observed_keys() {
     };
     assert_eq!(api.clone().oneshot(report(first, &revision)).await.unwrap().status(), 204);
     let values = json!({"UseHP":true,"HPUsePercent":80.5,"stat.Str":2,
-        "berserk.Attacking Amount":4,"berserk.Full":false,"spirit.Attacking Amount":2,"spirit.Ready":true});
+        "berserk.Attacking Amount":4,"berserk.Full":false,"spirit.Attacking Amount":2,"spirit.Ready":true,
+        "scroll.Accuracy":false,"scroll.EXPTickets":false,"scroll.ScrollsBottingOnly":true,"town.StopDieAmount":10,
+        "loop.Only Repair Equipped":false,"monster.Priority":false,"target.Attack Quest Monster":true});
     assert_eq!(api.clone().oneshot(frame(&second_revision, values.clone())).await.unwrap().status(), 409);
     assert_eq!(api.clone().oneshot(frame(&revision, json!({"UseHP":true}))).await.unwrap().status(), 409);
     assert_eq!(api.clone().oneshot(frame(&revision, values.clone())).await.unwrap().status(), 204);
@@ -995,7 +1016,9 @@ async fn protection_edits_require_current_grants_revision_and_observed_keys() {
     };
     let key = uuid::Uuid::new_v4();
     let changes = json!({"UseHP":false,"HPUsePercent":55.25,"stat.Str":3,
-        "berserk.Attacking Amount":0,"berserk.Full":true,"spirit.Attacking Amount":3,"spirit.Ready":false});
+        "berserk.Attacking Amount":0,"berserk.Full":true,"spirit.Attacking Amount":3,"spirit.Ready":false,
+        "scroll.Accuracy":true,"scroll.EXPTickets":true,"town.StopDieAmount":0,
+        "loop.Only Repair Equipped":true,"monster.Priority":true,"target.Attack Quest Monster":false});
     assert_eq!(queue(key, changes.clone()).await.status(), 404);
     app.db(|db| {
         db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
@@ -1004,12 +1027,13 @@ async fn protection_edits_require_current_grants_revision_and_observed_keys() {
     for invalid in [
         json!({}), json!({"UseHP":1}), json!({"stat.Str":3.5}), json!({"stat.Str":1001}),
         json!({"berserk.Attacking Amount":2_147_483_648_u64}), json!({"spirit.Attacking Amount":true}),
-        json!({"berserk.Full":1}),
+        json!({"berserk.Full":1}), json!({"town.StopDieAmount":true}), json!({"town.StopDieAmount":1001}),
     ] {
         assert_eq!(queue(uuid::Uuid::new_v4(), invalid).await.status(), 400);
     }
     assert_eq!(queue(uuid::Uuid::new_v4(), json!({"MPUseDelay":100})).await.status(), 409);
     assert_eq!(queue(uuid::Uuid::new_v4(), json!({"spirit.Pillars":true})).await.status(), 409);
+    assert_eq!(queue(uuid::Uuid::new_v4(), json!({"scroll.Premium":true})).await.status(), 409);
     let accepted = queue(key, changes.clone()).await;
     assert_eq!(accepted.status(), 202);
     let receipt = to_bytes(accepted.into_body(), 4096).await.unwrap();

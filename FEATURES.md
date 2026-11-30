@@ -590,8 +590,8 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | CONFIG-PROTECTION-POTIONS-AND-SOCKETS | Protection / Potions and Sockets | HP/MP items, grains, pills, pet healing and socket stone options. | Round-trip distinct HP and MP thresholds and slot choices. Test the reviewed partial patch on the disposable Blade profile and compare the saved controls in phBot. | Written · current observed scalar fields are editable after publisher opt-in. Dependent control states and native effects remain to verify. |
 | CONFIG-PROTECTION-RETURN-AND-PET-RETURN | Protection / Return and Pet Return | Character and pet supply, status and threshold return conditions. | Test boundary values with simulated events. Check preview and native save across Return and Pet Return, including a missing field and a concurrent local edit. | Partial · observed toggles and numeric fields are editable. Clock strings, day masks, additional return conditions and live behavior remain. |
 | CONFIG-PROTECTION-BERSERK-AND-DEVIL-S-SPIRIT | Protection / Berserk and Devil’s Spirit | Both panels show separate attacking threshold switches and counts, charge readiness and monster triggers. Berserk also offers Script. | Verify a reviewed save of independent values in both native sections, then compare trigger outcomes in controlled encounters. | Written · 29 mapped fields, private reads and opt-in edits. Native count clamping, saves and trigger outcomes remain. [Saved conditions](PLAN.md#saved-berserk-and-devils-spirit-conditions--2026-12-01) |
-| CONFIG-PROTECTION-MONSTER-PREFERENCES | Protection / Monster Preferences | Ordered monster ID, name and preference records. | Change a test ordering and inspect the resulting list. | Open · reference control observed. Sroster implementation or verification remains. |
-| CONFIG-PROTECTION-SCROLLS-STAT-POINTS-AND-MISC | Protection / Scrolls, Stat Points and Misc. | Consumable mappings, point allocation, death and transport settings. | Verify distinct saved values on a disposable profile. Test independent Add, Strength and Intelligence settings before trying separately scoped gameplay. | Partial · the three observed stat allocation fields are editable. Scrolls and additional Misc. mappings remain open. |
+| CONFIG-PROTECTION-MONSTER-PREFERENCES | Protection / Monster Preferences | Ordered monster ID, name and preference records, a list-position switch and a quest-monster switch. | Change a test ordering and inspect the list and independent target switches. | Partial · both saved switches written. A populated native list fixture is still needed. |
+| CONFIG-PROTECTION-SCROLLS-STAT-POINTS-AND-MISC | Protection / Scrolls, Stat Points and Misc. | Consumable switches, point allocation, death and transport settings. Scrolls offers Enable all, Disable all and independent timing switches. | Verify each read and save on a disposable profile. Verify bulk scope, the 0–1000 death count, shared equipped repair and independent Add, Strength and Intelligence. | Written · mapped settings and reviewed bulk scroll changes. The native Premium flag is individually available. Native effects remain. [Dated evidence](PLAN.md#protection-scrolls-miscellaneous-controls-and-targeting-switches--2026-12-01) |
 | CONFIG-TOWN-BUY | Town / Buy | Item search, quantity, item level, activation level, once and buy flags. | Compare exact native item IDs and duplicate names, then create and reload a test shopping rule. | Partial · private nearby NPC catalog and search written. Full town catalog, buy-rule storage and edits remain. |
 | CONFIG-TOWN-OPTIONS | Town / Options | Guild storage, full bags, script and excess-supply behavior. | Verify saved options against a test profile. | Partial · saved town script skip, equipped repair and personal gold storage written. Other options and live checks remain. |
 | CONFIG-PICK-FILTER-MAIN-AND-EZ | Pick filter / main and EZ | The main filter has category, name or ID, Change and Refresh. EZ has 14 group rows and the Pick, Pet pick, Sell, Store and Store guild columns, each with an every-row control. | Compare saved rules, filters and the result of selected-item and group patches against a disposable native database. Verify reload and untouched rows. | Partial · private read-only per-item catalog and search written. Native rule editing, refresh and EZ apply remain. [Dated evidence](PLAN.md#saved-per-item-pick-rule-catalog--2026-12-01) |
@@ -760,8 +760,8 @@ Use the existing saved-field allowlist as the first editable family. Several con
 | CFG-PROTECTION-BERSERK-UNIQUE | Berserk | Unique | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Unique` |
 | CFG-PROTECTION-BERSERK-SCRIPT | Berserk | Script | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Script` |
 | CFG-PROTECTION-BERSERK-PILLARS | Berserk | Pillars | FIXTURE-BERSERK-ACTIVATION | Written · `berserk.Pillars` |
-| CFG-PROTECTION-MONSTER-PREFERENCES-SWITCH-MONSTER-BASED-ON-POSITION-IN-THE-LIST | Monster Preferences | Switch monster based on position in the list | FIXTURE-TARGET-SELECTION | Open mapping |
-| CFG-PROTECTION-MONSTER-PREFERENCES-ALLOW-ATTACKING-QUEST-MONSTERS | Monster Preferences | Allow attacking quest monsters | FIXTURE-TARGET-SELECTION | Open mapping |
+| CFG-PROTECTION-MONSTER-PREFERENCES-SWITCH-MONSTER-BASED-ON-POSITION-IN-THE-LIST | Monster Preferences | Switch monster based on position in the list | FIXTURE-TARGET-SELECTION | Written · `monster.Priority` |
+| CFG-PROTECTION-MONSTER-PREFERENCES-ALLOW-ATTACKING-QUEST-MONSTERS | Monster Preferences | Allow attacking quest monsters | FIXTURE-TARGET-SELECTION | Written · `target.Attack Quest Monster` |
 | CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-MONSTERS-ATTACKING-GT | Devil's Spirit / Monsters | Monsters attacking > | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Attacking` and `spirit.Attacking Amount` |
 | CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-EVEN-IF-NO-MONSTERS-ARE-ATTACKING | Devil's Spirit / Monsters | even if no monsters are attacking | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Ready Not Attacking` |
 | CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-READY | Devil's Spirit / Monsters | Ready | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Ready` |
@@ -775,36 +775,36 @@ Use the existing saved-field allowlist as the first editable family. Several con
 | CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-EVENT | Devil's Spirit / Monsters | Event | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Event` |
 | CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-UNIQUE | Devil's Spirit / Monsters | Unique | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Unique` |
 | CFG-PROTECTION-DEVIL-S-SPIRIT-MONSTERS-PILLARS | Devil's Spirit / Monsters | Pillars | FIXTURE-SPIRIT-ACTIVATION | Written · `spirit.Pillars` |
-| CFG-PROTECTION-SCROLLS-ACCURACY | Scrolls | Accuracy | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-STRENGTH | Scrolls | Strength | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-INTELLIGENCE | Scrolls | Intelligence | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-DAMAGE-INCREASE | Scrolls | Damage Increase | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-DAMAGE-ABSORPTION | Scrolls | Damage Absorption | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-HP-INCREASE | Scrolls | HP Increase | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-MP-INCREASE | Scrolls | MP Increase | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-SUBSCRIPTION-CARD | Scrolls | Subscription Card | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-SKILL-POINT | Scrolls | Skill Point | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-EVASION | Scrolls | Evasion | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-EXP-INCREASE | Scrolls | EXP Increase | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-SP-EXP-INCREASE | Scrolls | SP EXP Increase | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-SPEED | Scrolls | Speed | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-TRIGGER | Scrolls | Trigger | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-EXP-TICKETS | Scrolls | EXP Tickets | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-SP-EXP-TICKETS | Scrolls | SP EXP Tickets | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-ONLY-USE-WHILE-BOTTING | Scrolls | Only use while botting | FIXTURE-SCROLL-USE | Open mapping |
-| CFG-PROTECTION-SCROLLS-ONLY-USE-WHILE-TRACING | Scrolls | Only use while tracing | FIXTURE-SCROLL-USE | Open mapping |
+| CFG-PROTECTION-SCROLLS-ACCURACY | Scrolls | Accuracy | FIXTURE-SCROLL-USE | Written · `scroll.Accuracy` |
+| CFG-PROTECTION-SCROLLS-STRENGTH | Scrolls | Strength | FIXTURE-SCROLL-USE | Written · `scroll.Strength` |
+| CFG-PROTECTION-SCROLLS-INTELLIGENCE | Scrolls | Intelligence | FIXTURE-SCROLL-USE | Written · `scroll.Intelligence` |
+| CFG-PROTECTION-SCROLLS-DAMAGE-INCREASE | Scrolls | Damage Increase | FIXTURE-SCROLL-USE | Written · `scroll.Damage Increase` |
+| CFG-PROTECTION-SCROLLS-DAMAGE-ABSORPTION | Scrolls | Damage Absorption | FIXTURE-SCROLL-USE | Written · `scroll.Damage Absorption` |
+| CFG-PROTECTION-SCROLLS-HP-INCREASE | Scrolls | HP Increase | FIXTURE-SCROLL-USE | Written · `scroll.HP Increase` |
+| CFG-PROTECTION-SCROLLS-MP-INCREASE | Scrolls | MP Increase | FIXTURE-SCROLL-USE | Written · `scroll.MP Increase` |
+| CFG-PROTECTION-SCROLLS-SUBSCRIPTION-CARD | Scrolls | Subscription Card | FIXTURE-SCROLL-USE | Written · `scroll.Subscription Card` |
+| CFG-PROTECTION-SCROLLS-SKILL-POINT | Scrolls | Skill Point | FIXTURE-SCROLL-USE | Written · `scroll.Skill Point` |
+| CFG-PROTECTION-SCROLLS-EVASION | Scrolls | Evasion | FIXTURE-SCROLL-USE | Written · `scroll.Evasion` |
+| CFG-PROTECTION-SCROLLS-EXP-INCREASE | Scrolls | EXP Increase | FIXTURE-SCROLL-USE | Written · `scroll.EXP Increase` |
+| CFG-PROTECTION-SCROLLS-SP-EXP-INCREASE | Scrolls | SP EXP Increase | FIXTURE-SCROLL-USE | Written · `scroll.SP EXP Increase` |
+| CFG-PROTECTION-SCROLLS-SPEED | Scrolls | Speed | FIXTURE-SCROLL-USE | Written · `scroll.Speed` |
+| CFG-PROTECTION-SCROLLS-TRIGGER | Scrolls | Trigger | FIXTURE-SCROLL-USE | Written · `scroll.Trigger` |
+| CFG-PROTECTION-SCROLLS-EXP-TICKETS | Scrolls | EXP Tickets | FIXTURE-SCROLL-USE | Written · `scroll.EXPTickets` |
+| CFG-PROTECTION-SCROLLS-SP-EXP-TICKETS | Scrolls | SP EXP Tickets | FIXTURE-SCROLL-USE | Written · `scroll.SPEXPTickets` |
+| CFG-PROTECTION-SCROLLS-ONLY-USE-WHILE-BOTTING | Scrolls | Only use while botting | FIXTURE-SCROLL-USE | Written · `scroll.ScrollsBottingOnly` |
+| CFG-PROTECTION-SCROLLS-ONLY-USE-WHILE-TRACING | Scrolls | Only use while tracing | FIXTURE-SCROLL-USE | Written · `scroll.ScrollsTracingOnly` |
 | CFG-PROTECTION-STAT-POINTS-AUTOMATICALLY-ADD-STAT-POINTS | Stat Points | Automatically add stat points | FIXTURE-POINT-ALLOCATION | Read verified READ-STAT-ADD, READ-STAT-STR, READ-STAT-INT |
-| CFG-PROTECTION-MISC-STOP-BOT-WHEN-YOU-DIE-GT | Misc. | Stop bot when you die > | FIXTURE-PROTECTION-DECISION | Open mapping |
-| CFG-PROTECTION-MISC-STOP-IF-YOU-DIE-BY-A-STATUE-OF-JUSTICE | Misc. | Stop if you die by a Statue of Justice | FIXTURE-PROTECTION-DECISION | Open mapping |
-| CFG-PROTECTION-MISC-STOP-BOT-AT-50-PERCENT-EXP-SILKROADR | Misc. | Stop bot at 50% EXP (SilkroadR) | FIXTURE-PROTECTION-DECISION | Open mapping |
-| CFG-PROTECTION-MISC-STOP-BOT-AT-0-PERCENT-EXP-SILKROADR | Misc. | Stop bot at 0% EXP (SilkroadR) | FIXTURE-PROTECTION-DECISION | Open mapping |
-| CFG-PROTECTION-MISC-REMOVE-BERSERK-FROM-THE-GAME | Misc. | Remove berserk from the game | FIXTURE-PROTECTION-DECISION | Open mapping |
-| CFG-PROTECTION-MISC-REMOVE-INVISIBLE-FROM-THE-GAME | Misc. | Remove invisible from the game | FIXTURE-PROTECTION-DECISION | Open mapping |
-| CFG-PROTECTION-MISC-RE-SPAWN-THE-JOB-TRANSPORT-IF-IT-DIES | Misc. | Re-spawn the job transport if it dies | FIXTURE-PROTECTION-DECISION | Open mapping |
-| CFG-PROTECTION-MISC-DISCONNECT-IF-A-GM-SPAWNS | Misc. | Disconnect if a GM spawns | FIXTURE-PROTECTION-DECISION | Open mapping |
-| CFG-PROTECTION-MISC-DISCONNECT-IF-A-PLAYER-ATTACKS-YOU-WHILE-BOTTING | Misc. | Disconnect if a player attacks you while botting | FIXTURE-PROTECTION-DECISION | Open mapping |
-| CFG-PROTECTION-MISC-STOP-IF-A-THIEF-PLAYER-IS-FOUND-IN-TOWN | Misc. | Stop if a thief player is found in town | FIXTURE-PROTECTION-DECISION | Open mapping |
-| CFG-PROTECTION-MISC-ONLY-REPAIR-EQUIPPED-ITEMS | Misc. | Only repair equipped items | FIXTURE-PROTECTION-DECISION | Open mapping |
+| CFG-PROTECTION-MISC-STOP-BOT-WHEN-YOU-DIE-GT | Misc. | Stop bot when you die > | FIXTURE-PROTECTION-DECISION | Written · `town.StopDeath` and `town.StopDieAmount` |
+| CFG-PROTECTION-MISC-STOP-IF-YOU-DIE-BY-A-STATUE-OF-JUSTICE | Misc. | Stop if you die by a Statue of Justice | FIXTURE-PROTECTION-DECISION | Written · `town.StopDeathJustice` |
+| CFG-PROTECTION-MISC-STOP-BOT-AT-50-PERCENT-EXP-SILKROADR | Misc. | Stop bot at 50% EXP (SilkroadR) | FIXTURE-PROTECTION-DECISION | Written · `skills.StopBotGreyBar50` |
+| CFG-PROTECTION-MISC-STOP-BOT-AT-0-PERCENT-EXP-SILKROADR | Misc. | Stop bot at 0% EXP (SilkroadR) | FIXTURE-PROTECTION-DECISION | Written · `skills.StopBotGreyBar` |
+| CFG-PROTECTION-MISC-REMOVE-BERSERK-FROM-THE-GAME | Misc. | Remove berserk from the game | FIXTURE-PROTECTION-DECISION | Written · `town.RemoveBerserk` |
+| CFG-PROTECTION-MISC-REMOVE-INVISIBLE-FROM-THE-GAME | Misc. | Remove invisible from the game | FIXTURE-PROTECTION-DECISION | Written · `town.RemoveInvisible` |
+| CFG-PROTECTION-MISC-RE-SPAWN-THE-JOB-TRANSPORT-IF-IT-DIES | Misc. | Re-spawn the job transport if it dies | FIXTURE-PROTECTION-DECISION | Written · `loop.Respawn Job Transport` |
+| CFG-PROTECTION-MISC-DISCONNECT-IF-A-GM-SPAWNS | Misc. | Disconnect if a GM spawns | FIXTURE-PROTECTION-DECISION | Written · `loop.DisconnectGMSpawn` |
+| CFG-PROTECTION-MISC-DISCONNECT-IF-A-PLAYER-ATTACKS-YOU-WHILE-BOTTING | Misc. | Disconnect if a player attacks you while botting | FIXTURE-PROTECTION-DECISION | Written · `loop.Disconnect Attacking` |
+| CFG-PROTECTION-MISC-STOP-IF-A-THIEF-PLAYER-IS-FOUND-IN-TOWN | Misc. | Stop if a thief player is found in town | FIXTURE-PROTECTION-DECISION | Written · `loop.Stop Thief Found` |
+| CFG-PROTECTION-MISC-ONLY-REPAIR-EQUIPPED-ITEMS | Misc. | Only repair equipped items | FIXTURE-PROTECTION-DECISION | Written · `loop.Only Repair Equipped` |
 
 
 #### Attack settings

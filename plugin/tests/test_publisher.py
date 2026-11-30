@@ -1855,6 +1855,49 @@ class PublisherTests(unittest.TestCase):
         command["parameters"]["changes"] = changes
         self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
 
+    def test_scrolls_misc_and_monster_toggles_preserve_native_siblings(self):
+        profile = {
+            "Scrolls": {"Accuracy": False, "EXPTickets": False, "ScrollsBottingOnly": True,
+                        "Premium": False, "Private": "fixture"},
+            "Town": {"StopDeath": True, "StopDieAmount": 0, "StopDeathJustice": False,
+                     "RemoveBerserk": True, "RemoveInvisible": 1, "Return": {"Inventory": True}},
+            "Skills": {"StopBotGreyBar50": False, "StopBotGreyBar": False, "sNormal": ["Slice"]},
+            "Loop": {"Only Repair Equipped": False, "DisconnectGMSpawn": True, "Script": {}},
+            "Monster Priority": {"Priority": False},
+            "Attack Quest Monster": True,
+            "Monster Preferences": [{"local": "fixture"}],
+        }
+        saved = self.plugin.protection_fields(profile)
+        self.assertEqual(saved, {
+            "return.Inventory": True, "scroll.Accuracy": False, "scroll.EXPTickets": False,
+            "scroll.ScrollsBottingOnly": True, "scroll.Premium": False,
+            "town.StopDeath": True, "town.StopDieAmount": 0, "town.StopDeathJustice": False,
+            "town.RemoveBerserk": True, "skills.StopBotGreyBar50": False, "skills.StopBotGreyBar": False,
+            "loop.Only Repair Equipped": False, "loop.DisconnectGMSpawn": True,
+            "monster.Priority": False, "target.Attack Quest Monster": True,
+        })
+        self.assertIsNone(self.plugin.protection_fields({"Loop": {"Something Else": True}, "Skills": {"sNormal": []}}))
+        changes = {"scroll.Accuracy": True, "scroll.EXPTickets": True, "town.StopDieAmount": 1000,
+                   "skills.StopBotGreyBar": True, "loop.Only Repair Equipped": True,
+                   "monster.Priority": True, "target.Attack Quest Monster": False}
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        arguments = {"profile": "Hunt", "expected_revision": self.plugin.protection_revision(session, "Hunt", saved),
+                     "changes": changes}
+        command = {"action": "set_protection", "parameters": arguments}
+        observed, updated = self.plugin.prepare_profile_edit(self.config, {}, command, profile)
+        self.assertEqual(observed, {**saved, **changes})
+        self.assertEqual(updated["Scrolls"], {**profile["Scrolls"], "Accuracy": True, "EXPTickets": True})
+        self.assertEqual(updated["Town"], {**profile["Town"], "StopDieAmount": 1000})
+        self.assertEqual(updated["Skills"]["sNormal"], profile["Skills"]["sNormal"])
+        self.assertEqual(updated["Monster Preferences"], profile["Monster Preferences"])
+        self.assertTrue(self.plugin.town_fields(updated)["loop.Only Repair Equipped"])
+        self.assertNotEqual(self.plugin.town_revision(session, "Hunt", self.plugin.town_fields(profile)),
+                            self.plugin.town_revision(session, "Hunt", self.plugin.town_fields(updated)))
+        self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
+        for invalid in ({"town.StopDieAmount": 1001}, {"town.StopDieAmount": True}, {"scroll.Accuracy": 1},
+                        {"town.RemoveInvisible": True}, {"monster.Priority": "true"}):
+            self.assertIsNone(self.plugin.edit_protection(profile, saved, invalid))
+
     def test_protection_publishes_and_writes_only_current_observed_native_fields(self):
         from uuid import uuid4
 
