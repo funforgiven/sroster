@@ -57,6 +57,9 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("marked_events", "SELECT t.mark,t.event FROM history_mark_existing t JOIN history_marks m ON m.id=t.mark
         WHERE m.author=?1 AND t.event IN events ORDER BY t.mark,t.event", &[]),
     ("routes", "SELECT id,server,name,script,created_at FROM saved_route_scripts WHERE player=?1 ORDER BY id", &[]),
+    ("route_calculations", "SELECT n.id,n.mode,n.status,n.destination,n.created,n.expires,n.script,n.character
+        FROM native_route_requests n JOIN owned c ON c.id=n.character AND c.installation_id=n.installation AND c.account_id IS n.account
+        WHERE n.actor=?1 AND n.expires>unixepoch()-900 ORDER BY n.created,n.id", &["destination"]),
     ("roster_groups", "SELECT revision,organization FROM roster_organization WHERE player=?1", &["organization"]),
     ("roster_columns", "SELECT revision,visible FROM roster_columns WHERE player=?1", &["visible"]),
     ("dashboard_layout", "SELECT revision,settings FROM dashboard_layouts WHERE player=?1", &["settings"]),

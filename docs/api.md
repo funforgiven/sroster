@@ -185,6 +185,14 @@ Walk lines accept world `x,y,z` or section `rx,ry,local_x,local_y,z`. Section by
 
 `GET /api/map/preferences` returns the current player's supported `layers` and their `hidden` subset. All layers initially show. Use `PUT /api/map/preferences/{layer}` with CSRF and `{"visible":false}` or `{"visible":true}` to change one layer. The response gives the updated preferences. Independent layer edits can run concurrently and duplicate requests are idempotent. Layer IDs are `characters`, `names`, `training_radius`, `monsters`, `npcs` and `drops`. The world map, character map and embedded live panel share these presentation settings. Server-side character access still determines which sightings can be read.
 
+### Calculate a route from the live position
+
+`POST /api/characters/{id}/routes/calculate` accepts `{request_id,mode,destination:{region,x,y,z}}` with a browser session and CSRF. The owner or a friend with current read or gameplay access may queue a preview. Reusing the same UUID and input returns the original receipt. An opted-in, fresh reporter advertises `route_walk` and `route_teleports` independently. Mode `walking` uses the current region and sets the selected script height on each XY waypoint. Mode `allow_teleports` uses phBot's script generator with the requested region and height. Each reporter handles one pending calculation and gives native pathfinding at least five seconds between calls.
+
+`GET /api/characters/{id}/routes/calculations/{uuid}` returns `{status,script,preview}` to the requesting player with current access and the original publisher and account scope. Outcomes include `queued`, `running`, `ready`, `no_path`, `unavailable`, `cancelled` and `expired`. The request expires after 45 seconds. A ready result remains available for 15 minutes after the request expires. Its script supports the same preview, copy, download, and private library as a pasted route.
+
+An opted-in publisher authenticates to `POST /v1/routes/next` with `{server,name}`, receives `{route: null}` or the request, and returns `{server,name,status,script}` to `POST /v1/routes/{uuid}/result`. The publisher rechecks the exact character, credential and game login on phBot's event thread. The server checks the actor's access again at claim and completion. The result accepts only valid walk, wait, and allowed teleport lines. [phBot Paths API](https://plugins.phbot.org/phbot-api/paths)
+
 
 ## Recurring gameplay schedules
 

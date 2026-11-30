@@ -327,6 +327,14 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/live", get(live::upgrade))
         .route(
+            "/api/characters/{id}/routes/calculate",
+            post(map::native::queue),
+        )
+        .route(
+            "/api/characters/{id}/routes/calculations/{request}",
+            get(map::native::status),
+        )
+        .route(
             "/api/characters/{id}/commands",
             get(commands::list).post(commands::queue),
         )
@@ -353,6 +361,11 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/report", post(telemetry::ingest))
         .route("/v1/commands/next", post(commands::next))
         .route("/v1/commands/{id}/ack", post(commands::ack))
+        .route("/v1/routes/next", post(map::native::next))
+        .route(
+            "/v1/routes/{id}/result",
+            post(map::native::finish).layer(axum::extract::DefaultBodyLimit::max(96 * 1024)),
+        )
         .layer(axum::extract::DefaultBodyLimit::max(65536))
 }
 

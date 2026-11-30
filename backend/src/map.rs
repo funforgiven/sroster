@@ -1,3 +1,4 @@
+pub mod native;
 pub mod preferences;
 pub mod routes;
 pub mod scripts;

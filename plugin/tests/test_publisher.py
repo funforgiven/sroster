@@ -396,6 +396,48 @@ class PublisherTests(unittest.TestCase):
                              [(13, "Elixir", 3), (15, "HP potion", 19)])
             self.assertEqual(after["weapon"], before["weapon"])
 
+    def test_native_routes_use_the_same_login_and_only_call_pathfinding(self):
+        from uuid import uuid4
+
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "route_characters": [target]}
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        scope = self.plugin.event_scope(config, "Legion", "Blade", 17)
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        epoch = self.plugin.game_epoch
+        clock = 0
+
+        def calculate(mode, region=12, login=epoch, elapsed=5):
+            nonlocal clock
+            clock += elapsed
+            job = {**target, "id": str(uuid4()), "mode": mode, "expires": int(time.time()) + 35,
+                   "destination": {"region": region, "x": 8, "y": 22, "z": -1}}
+            self.plugin.pending_route.put((config, target, (scope, login), job))
+            with patch.object(self.plugin.threading, "Thread") as output, \
+                 patch.object(self.plugin.time, "monotonic", return_value=clock):
+                self.plugin.handle_route()
+                return output.call_args.kwargs["args"][-2:]
+
+        with patch.object(self.plugin.phBot, "generate_path", create=True, return_value=[(12, 4, 8), (8, 22)]) as walk, \
+             patch.object(self.plugin.phBot, "generate_script", create=True, return_value=["walk,4,8,1", "wait,5000", "teleport,West,East", "walk,8,22,-1"]) as full:
+            self.assertEqual(calculate("walking", login=epoch + 1), ("unavailable", None))
+            self.assertEqual(calculate("walking", region=16), ("unavailable", None))
+            walk.assert_not_called()
+            self.assertEqual(calculate("walking"), ("ready", "walk,4,8,-1\nwalk,8,22,-1"))
+            walk.assert_called_once_with(8, 22)
+            self.assertEqual(calculate("allow_teleports", 16, elapsed=4), ("unavailable", None))
+            full.assert_not_called()
+            self.assertEqual(calculate("allow_teleports", 16)[0], "ready")
+            full.assert_called_once_with(16, 8, 22, -1)
+            full.return_value = ["walk,4,8,1", "start_bot"]
+            self.assertEqual(calculate("allow_teleports"), ("unavailable", None))
+            full.return_value = None
+            self.assertEqual(calculate("allow_teleports"), ("no_path", None))
+            walk.return_value = False
+            self.assertEqual(calculate("walking"), ("unavailable", None))
+            self.plugin.start_bot.assert_not_called()
+            self.plugin.stop_bot.assert_not_called()
+
     def test_container_snapshots_distinguish_empty_unavailable_and_changed(self):
         with patch.object(self.plugin.phBot, "get_pets", create=True, return_value={
             5: {"type":"pick", "items":[None, {"name":"Elixir","quantity":3,"secret":"private"}]}

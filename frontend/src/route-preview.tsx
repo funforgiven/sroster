@@ -4,6 +4,7 @@ import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 import { useSession } from "./lib/session";
 import { RouteLibrary } from "./route-library";
+import { NativeRoute } from "./native-route";
 
 type Waypoint = { line: number; x: number; y: number; z: number };
 export type RoutePreview = {
@@ -21,15 +22,18 @@ export function RouteScript({
   setScript,
   onPreview,
   onFit,
+  native,
 }: {
   character: number;
   script: string;
   setScript: (value: string) => void;
   onPreview: (route: RoutePreview | null) => void;
   onFit: () => void;
+  native?: { region: number; walking: boolean; teleports: boolean };
 }) {
   const session = useSession();
   const [copyStatus, setCopyStatus] = useState("");
+  const [route, setRoute] = useState<RoutePreview | null>(null);
   const url = `/api/characters/${character}/routes`;
   const preview = useMutation({
     mutationFn: async (source: string | number) => {
@@ -45,20 +49,23 @@ export function RouteScript({
       return { text, route };
     },
   });
-  const route = preview.data?.route;
+  function publishPreview(text: string, next: RoutePreview) {
+    setScript(text);
+    setRoute(next);
+    onPreview(next);
+  }
   function show(source: string | number) {
+    setRoute(null);
     onPreview(null);
     setCopyStatus("");
     preview.mutate(source, {
-      onSuccess: ({ text, route }) => {
-        setScript(text);
-        onPreview(route);
-      },
+      onSuccess: ({ text, route }) => publishPreview(text, route),
     });
   }
   function edit(value: string) {
     setScript(value);
     preview.reset();
+    setRoute(null);
     onPreview(null);
     setCopyStatus("");
   }
@@ -75,6 +82,19 @@ export function RouteScript({
   return (
     <details className="route-script">
       <summary>Route script</summary>
+      {native && (
+        <NativeRoute
+          key={JSON.stringify(native)}
+          {...native}
+          character={character}
+          previewBusy={preview.isPending}
+          onUse={(text, next) => {
+            preview.reset();
+            setCopyStatus("");
+            publishPreview(text, next);
+          }}
+        />
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();

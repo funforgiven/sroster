@@ -35,6 +35,13 @@ pub struct Preview {
     skipped_lines: Vec<usize>,
 }
 
+impl Preview {
+    pub(super) fn is_native_route(&self, allows_teleports: bool) -> bool {
+        !self.legs.is_empty() && self.skipped_lines.is_empty()
+            && (allows_teleports || self.teleports == 0)
+    }
+}
+
 fn coordinate(s: &str) -> Option<f64> {
     s.parse::<f64>().ok().filter(|n| n.abs() <= 1_000_000.)
 }

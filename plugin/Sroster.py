@@ -64,6 +64,10 @@ last_message = 0
 command_worker = None
 pending = queue.Queue(maxsize=1)
 next_poll = 0
+route_worker = None
+pending_route = queue.Queue(maxsize=1)
+next_route_poll = 0
+last_route_attempt = float("-inf")
 active_config = None
 last_containers = None
 observed_guild_scope = None
@@ -495,7 +499,7 @@ def post(config, data, route="report", expected_credential=None):
     with client.open(req, timeout=8) as response:
         if response.status == 204:
             return None
-        if response.status == 200 and route == "commands/next":
+        if response.status == 200 and route in ("commands/next", "routes/next"):
             raw = response.read(4097)
             if len(raw) <= 4096:
                 return json.loads(raw)
@@ -832,6 +836,113 @@ def acknowledge(config, target, command_id, success, expected_credential=None):
                 time.sleep(1)
 
 
+ROUTE_CALLS = {"walking": "generate_path", "allow_teleports": "generate_script"}
+
+
+def route_enabled(config, me, mode):
+    return matches(config.get("route_characters"), me) and callable(getattr(phBot, ROUTE_CALLS[mode], None))
+
+
+def poll_route(config, target, session):
+    try:
+        response = post(config, target, "routes/next", expected_credential=session[0][-1])
+        job = response.get("route")
+        if isinstance(job, dict):
+            pending_route.put_nowait((config, target, session, job))
+    except (OSError, ValueError, AttributeError, queue.Full):
+        pass
+
+
+def native_route_script(job, me):
+    destination = job.get("destination")
+    if not isinstance(destination, dict):
+        return "unavailable", None
+    region, x, y, z = (destination.get(key) for key in ("region", "x", "y", "z"))
+    if type(region) is not int or not 0 <= region <= 65535 or not all(
+            type(n) in (int, float) and math.isfinite(n) and abs(n) <= 1_000_000 for n in (x, y, z)):
+        return "unavailable", None
+    walking = job["mode"] == "walking"
+    if walking:
+        current = me.get("region")
+        if type(current) is not int or current % 65536 != region:
+            return "unavailable", None
+        values = phBot.generate_path(x, y)
+    else:
+        values = phBot.generate_script(region, x, y, z)
+    if values is None or values == []:
+        return "no_path", None
+    if not isinstance(values, list) or len(values) > 1024:
+        return "unavailable", None
+    lines = []
+    for value in values:
+        if walking:
+            if not isinstance(value, (list, tuple)) or len(value) not in (2, 3):
+                return "unavailable", None
+            if len(value) == 3 and (type(value[0]) is not int or value[0] % 65536 != region):
+                return "unavailable", None
+            walk_x, walk_y = value[-2:]
+            if not all(type(n) in (int, float) and math.isfinite(n) and abs(n) <= 1_000_000
+                       for n in (walk_x, walk_y)):
+                return "unavailable", None
+            lines.append("walk,{},{},{}".format(walk_x, walk_y, z))
+        else:
+            if (not isinstance(value, str) or len(value) > 256 or any(ord(ch) < 32 for ch in value)
+                    or value.split(",", 1)[0].strip().lower() not in ("walk", "wait", "teleport")):
+                return "unavailable", None
+            lines.append(value)
+    script = "\n".join(lines)
+    if len(script.encode("utf-8")) > 64 * 1024:
+        return "unavailable", None
+    return "ready", script
+
+
+def send_route(config, target, key, job_id, status, script):
+    for attempt in range(2):
+        try:
+            post(config, dict(target, status=status, script=script), "routes/" + job_id + "/result",
+                 expected_credential=key)
+            return
+        except error.HTTPError as exc:
+            code = exc.code
+            exc.close()
+            if code == 400 and status == "ready":
+                status, script = "unavailable", None
+            elif code < 500:
+                return
+        except (OSError, ValueError):
+            if attempt == 0:
+                time.sleep(1)
+
+
+def handle_route():
+    global route_worker, last_route_attempt
+    try:
+        config, target, session, job = pending_route.get_nowait()
+    except queue.Empty:
+        return
+    job_id = job.get("id")
+    if not isinstance(job_id, str) or not re.fullmatch(r"[a-f0-9-]{36}", job_id):
+        return
+    status, script = "unavailable", None
+    try:
+        live = get_character_data() or {}
+        mode = job.get("mode")
+        if (not game_loading and read_config() == config and selected(config, live) and mode in ROUTE_CALLS
+                and route_enabled(config, live, mode) and type(job.get("expires")) is int
+                and time.time() < job["expires"] and
+                all(target[k] == job.get(k) == live.get(k) for k in ("server", "name"))):
+            scope = event_scope(config, live["server"], live["name"], live.get("account_id"))
+            now = time.monotonic()
+            if (active_game_frame and active_game_frame[0] == scope
+                    and session == (scope, game_epoch) and now - last_route_attempt >= 5):
+                last_route_attempt = now
+                status, script = native_route_script(job, live)
+    except (ValueError, TypeError, OSError, OverflowError, RuntimeError):
+        pass
+    route_worker = threading.Thread(target=send_route, args=(config, target, session[0][-1], job_id, status, script), daemon=True)
+    route_worker.start()
+
+
 def radius_enabled(config, me):
     return callable(getattr(phBot, "set_training_radius", None)) and any(
         matches([entry], me) and isinstance(entry.get("settings"), list)
@@ -925,9 +1036,11 @@ def handle_command():
 def event_loop():
     global next_report, worker, last_message, outcome, active_config, next_poll, command_worker
     global active_game_frame, lost_game_scope, disconnect_request
+    global next_route_poll, route_worker
     if disconnect_request is not None and time.time() >= disconnect_request[3]:
         disconnect_request = None
     handle_command()
+    handle_route()
     now = time.monotonic()
     if now >= next_report and not (worker and worker.is_alive()):
         next_report = now + 20
@@ -948,6 +1061,8 @@ def event_loop():
                     payload["return_controls"] = action_enabled(active_config, me, "return_to_town")
                     payload["disconnect_controls"] = action_enabled(active_config, me, "disconnect")
                     payload["sort_controls"] = action_enabled(active_config, me, "sort_inventory")
+                    payload["route_walk"] = route_enabled(active_config, me, "walking")
+                    payload["route_teleports"] = route_enabled(active_config, me, "allow_teleports")
                     protection = None
                     if isinstance(payload.get("profile"), str):
                         profile = payload["profile"]
@@ -971,18 +1086,29 @@ def event_loop():
             storage_log.source = None
             active_config = None
             outcome = type(exc).__name__
-    if game_loading or not active_config or not active_config.get("command_characters") or now < next_poll:
+    if game_loading or not active_config:
         return
-    if command_worker and command_worker.is_alive():
+    check_commands = (active_config.get("command_characters") and now >= next_poll
+                      and not (command_worker and command_worker.is_alive()))
+    check_routes = (active_config.get("route_characters") and now >= next_route_poll and now - last_route_attempt >= 5
+                    and not (route_worker and route_worker.is_alive()) and pending_route.empty())
+    if not (check_commands or check_routes):
         return
-    next_poll = now + 4
+    if check_commands:
+        next_poll = now + 4
+    if check_routes:
+        next_route_poll = now + 4
     try:
         me = get_character_data() or {}
-        if (me.get("name") and me.get("server") and selected(active_config, me)
-                and matches(active_config.get("command_characters"), me)):
+        if me.get("name") and me.get("server") and selected(active_config, me):
             target = {"name": me["name"], "server": me["server"]}
             scope = event_scope(active_config, me["server"], me["name"], me.get("account_id"))
-            command_worker = threading.Thread(target=poll_command, args=(active_config, target, (scope, game_epoch)), daemon=True)
-            command_worker.start()
+            session = (scope, game_epoch)
+            if check_commands and matches(active_config.get("command_characters"), me):
+                command_worker = threading.Thread(target=poll_command, args=(active_config, target, session), daemon=True)
+                command_worker.start()
+            if check_routes and any(route_enabled(active_config, me, mode) for mode in ROUTE_CALLS):
+                route_worker = threading.Thread(target=poll_route, args=(active_config, target, session), daemon=True)
+                route_worker.start()
     except Exception as exc:
         outcome = type(exc).__name__

@@ -34,8 +34,8 @@ fn empty_parameters() -> Value {
 
 #[derive(Deserialize)]
 pub struct Target {
-    server: String,
-    name: String,
+    pub(crate) server: String,
+    pub(crate) name: String,
 }
 #[derive(Deserialize)]
 pub struct Ack {
@@ -130,7 +130,7 @@ fn stored_json(raw: String) -> rusqlite::Result<Value> {
     })
 }
 
-fn target(db: &Connection, hash: &str, server: &str, name: &str) -> Result<(i64, i64)> {
+pub(crate) fn target(db: &Connection, hash: &str, server: &str, name: &str) -> Result<(i64, i64)> {
     let install: i64 = db
         .query_row(
             "SELECT id FROM sroster_installation WHERE credential_digest=?1 AND revoked_at IS NULL",

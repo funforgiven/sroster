@@ -1,0 +1,233 @@
+use super::routes;
+use crate::{auth, commands, db::{ApiError, App, Result}, roster::VISIBLE, telemetry};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+};
+use chrono::Utc;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+#[cfg(test)]
+mod tests;
+
+const REQUEST_LIFETIME: i64 = 45;
+const RESULT_LIFETIME: i64 = 15 * 60;
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Mode {
+    Walking,
+    AllowTeleports,
+}
+
+impl Mode {
+    fn label(self) -> &'static str {
+        match self { Self::Walking => "walking", Self::AllowTeleports => "allow_teleports" }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Destination {
+    region: u16,
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Calculate {
+    request_id: Uuid,
+    mode: Mode,
+    destination: Destination,
+}
+
+struct Scope {
+    installation: i64,
+    account: Option<i64>,
+    age: i64,
+    report: Value,
+}
+
+fn scope(db: &Connection, actor: i64, character: i64) -> Result<Option<Scope>> {
+    Ok(db.query_row(
+        &format!("SELECT c.installation_id,c.account_id,unixepoch()-unixepoch(c.received_at),c.latest
+          FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
+          WHERE {VISIBLE} AND c.id=?2 AND i.revoked_at IS NULL"),
+        params![actor,character], |r| {
+            let raw: String = r.get(3)?;
+            Ok(Scope { installation:r.get(0)?,account:r.get(1)?,age:r.get(2)?,
+                report:serde_json::from_str(&raw)
+                    .map_err(|e|rusqlite::Error::FromSqlConversionFailure(3,rusqlite::types::Type::Text,Box::new(e)))? })
+        },
+    ).optional()?)
+}
+
+impl Scope {
+    fn supports(&self, mode: &str, region: u64) -> bool {
+        self.age <= 90 && match mode {
+            "walking" => self.report["route_walk"] == true && self.report["region"].as_u64() == Some(region),
+            "allow_teleports" => self.report["route_teleports"] == true,
+            _ => false,
+        }
+    }
+}
+
+fn unavailable() -> ApiError {
+    ApiError(StatusCode::NOT_FOUND, "Route calculation unavailable.")
+}
+
+pub async fn queue(
+    State(app): State<App>,
+    Path(character): Path<i64>,
+    headers: HeaderMap,
+    Json(input): Json<Calculate>,
+) -> Result<(StatusCode,Json<Value>)> {
+    let actor = auth::csrf_user(&app,&headers).await?.id;
+    if [input.destination.x,input.destination.y,input.destination.z].iter().any(|n| !n.is_finite() || n.abs()>1_000_000.) {
+        return Err(ApiError(StatusCode::BAD_REQUEST,"Use finite destination coordinates within one million units."));
+    }
+    let request = input.request_id.to_string();
+    let receipt = app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let scope = scope(&tx,actor,character)?.ok_or_else(unavailable)?;
+        let mode = input.mode.label();
+        let destination = json!(input.destination).to_string();
+        let now = Utc::now().timestamp();
+        tx.execute("DELETE FROM native_route_requests WHERE expires<=?1",[now-RESULT_LIFETIME])?;
+        let prior: Option<(i64,i64,i64,Option<i64>,String,String)> = tx.query_row(
+            "SELECT actor,character,installation,account,mode,destination FROM native_route_requests WHERE id=?1",
+            [&request], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)),
+        ).optional()?;
+        if let Some(prior) = prior {
+            if prior == (actor,character,scope.installation,scope.account,mode.into(),destination) {
+                return Ok(json!({"id":request}));
+            }
+            return Err(ApiError(StatusCode::CONFLICT,"Request ID already used."));
+        }
+        if !scope.supports(mode,u64::from(input.destination.region)) {
+            return Err(ApiError(StatusCode::CONFLICT,"This live publisher does not offer that route mode in the requested region."));
+        }
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM native_route_requests WHERE character=?1 AND installation=?2 AND account IS ?3
+             AND expires>?4 AND (status IN ('queued','running') OR coalesce(dispatched,created)>?4-5))",
+            params![character,scope.installation,scope.account,now], |r|r.get::<_,bool>(0),
+        )? {
+            return Err(ApiError(StatusCode::TOO_MANY_REQUESTS,"Wait for the character’s current calculation or try again in five seconds."));
+        }
+        tx.execute("INSERT INTO native_route_requests(id,actor,character,installation,account,destination,mode,status,created,expires)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,'queued',?8,?9)",
+            params![request,actor,character,scope.installation,scope.account,destination,mode,now,now+REQUEST_LIFETIME])?;
+        tx.commit()?;
+        Ok(json!({"id":request}))
+    }).await?;
+    Ok((StatusCode::ACCEPTED,Json(receipt)))
+}
+
+pub async fn status(
+    State(app): State<App>, Path((character,request)): Path<(i64,Uuid)>, headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let actor = auth::user(&app,&headers).await?.id;
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        let scope = scope(&tx,actor,character)?.ok_or_else(unavailable)?;
+        let now = Utc::now().timestamp();
+        let (state, script):(String,Option<String>) = tx.query_row(
+            "SELECT CASE WHEN expires<=?6 AND status IN ('running','queued') THEN 'expired' ELSE status END,script
+             FROM native_route_requests WHERE id=?1 AND actor=?2 AND character=?3 AND installation=?4 AND account IS ?5 AND expires>?6-?7",
+             params![request.to_string(),actor,character,scope.installation,scope.account,now,RESULT_LIFETIME],
+             |r|Ok((r.get(0)?,r.get(1)?)),
+        ).optional()?.ok_or_else(unavailable)?;
+        let preview = script.as_deref().map(routes::parse).transpose()?;
+        Ok(Json(json!({"status":state,"script":script,"preview":preview})))
+    }).await
+}
+
+pub async fn next(
+    State(app): State<App>, headers: HeaderMap, Json(target): Json<commands::Target>,
+) -> Result<Json<Value>> {
+    let hash = telemetry::installation_hash(&headers)?;
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (installation,character) = commands::target(&tx,&hash,&target.server,&target.name)?;
+        let now = Utc::now().timestamp();
+        let request = tx.query_row(
+            "SELECT id,actor,account,mode,destination,expires FROM native_route_requests
+             WHERE character=?1 AND installation=?2 AND status='queued' AND expires>?3 ORDER BY created,id LIMIT 1",
+            params![character,installation,now], |r| {
+                Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,Option<i64>>(2)?,r.get::<_,String>(3)?,
+                    r.get::<_,String>(4)?,r.get::<_,i64>(5)?))
+            },
+        ).optional()?;
+        let Some((id,actor,account,mode,raw,expires)) = request else {
+            return Ok(Json(json!({"route":null})));
+        };
+        let destination: Value = serde_json::from_str(&raw).map_err(|_|unavailable())?;
+        let valid = scope(&tx,actor,character)?.is_some_and(|s| {
+            s.installation == installation && s.account == account
+                && destination["region"].as_u64().is_some_and(|region| s.supports(&mode,region))
+        });
+        if !valid {
+            tx.execute("UPDATE native_route_requests SET status='cancelled' WHERE id=?1",[id])?;
+            tx.commit()?;
+            return Ok(Json(json!({"route":null})));
+        }
+        tx.execute("UPDATE native_route_requests SET status='running',dispatched=?2 WHERE id=?1",params![id,now])?;
+        tx.commit()?;
+        Ok(Json(json!({"route":{"id":id,"server":target.server,"name":target.name,
+            "mode":mode,"destination":destination,"expires":expires}})))
+    }).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Outcome {
+    Ready,
+    NoPath,
+    Unavailable,
+}
+
+#[derive(Deserialize)]
+pub struct Finish {
+    #[serde(flatten)]
+    target: commands::Target,
+    status: Outcome,
+    script: Option<String>,
+}
+
+pub async fn finish(
+    State(app): State<App>, Path(request): Path<Uuid>, headers: HeaderMap, Json(result): Json<Finish>,
+) -> Result<StatusCode> {
+    let hash = telemetry::installation_hash(&headers)?;
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (installation,character) = commands::target(&tx,&hash,&result.target.server,&result.target.name)?;
+        let id = request.to_string();
+        let (actor,account,mode,old,old_script,expires):(i64,Option<i64>,String,String,Option<String>,i64) =
+            tx.query_row("SELECT actor,account,mode,status,script,expires FROM native_route_requests
+                WHERE id=?1 AND character=?2 AND installation=?3",
+                params![id,character,installation], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)),
+            ).optional()?.ok_or_else(unavailable)?;
+        if expires<=Utc::now().timestamp() || !scope(&tx,actor,character)?.is_some_and(|s| s.account == account && s.installation == installation) {
+            return Err(unavailable());
+        }
+        let state = match (&result.status,&result.script) {
+            (Outcome::Ready,Some(script)) if routes::parse(script)?.is_native_route(mode == "allow_teleports") => "ready",
+            (Outcome::NoPath,None) => "no_path",
+            (Outcome::Unavailable,None) => "unavailable",
+            _ => return Err(ApiError(StatusCode::BAD_REQUEST,"The publisher did not return a valid route.")),
+        };
+        if old != "running" {
+            return if old == state && old_script == result.script { Ok(()) } else { Err(unavailable()) };
+        }
+        tx.execute("UPDATE native_route_requests SET status=?2,script=?3 WHERE id=?1",params![id,state,result.script])?;
+        tx.commit()?;
+        Ok(())
+    }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

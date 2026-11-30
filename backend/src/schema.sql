@@ -358,6 +358,23 @@ CREATE VIEW IF NOT EXISTS active_character_grants AS
     JOIN sroster_gameaccount a ON a.owner_id=g.all_accounts_owner
     JOIN sroster_character c ON c.account_id=a.id AND c.owner_id=a.owner_id;
 
+CREATE TABLE IF NOT EXISTS native_route_requests (
+    id TEXT PRIMARY KEY,
+    actor INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id),
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    destination TEXT NOT NULL CHECK (json_valid(destination)),
+    mode TEXT NOT NULL CHECK (mode IN ('walking','allow_teleports')),
+    status TEXT NOT NULL CHECK (status IN ('queued','running','ready','no_path','unavailable','cancelled')),
+    created INTEGER NOT NULL,
+    expires INTEGER NOT NULL,
+    dispatched INTEGER,
+    script TEXT
+);
+CREATE INDEX IF NOT EXISTS native_routes_by_target ON native_route_requests(character,created);
+CREATE INDEX IF NOT EXISTS native_routes_by_expiry ON native_route_requests(expires);
+
 CREATE TABLE IF NOT EXISTS gold_samples (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     account INTEGER REFERENCES sroster_gameaccount(id),

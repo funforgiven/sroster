@@ -423,6 +423,15 @@ function Scene({
       </div>
       <RouteScript
         character={focus.id}
+        native={
+          focus.online && (focus.route_walk === true || focus.route_teleports === true)
+            ? {
+                region: focus.region,
+                walking: focus.route_walk === true,
+                teleports: focus.route_teleports === true,
+              }
+            : undefined
+        }
         script={draft}
         setScript={onDraft}
         onPreview={(next) => {

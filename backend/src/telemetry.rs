@@ -129,6 +129,8 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         "return_controls",
         "disconnect_controls",
         "sort_controls",
+        "route_walk",
+        "route_teleports",
         "botting",
     ] {
         if let Some(v) = input.get(key).and_then(Value::as_bool) {

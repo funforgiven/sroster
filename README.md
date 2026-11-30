@@ -110,6 +110,8 @@ Add optional actions to the `actions` list in a character’s `command_character
 
 Use [plugin/update.py](plugin/update.py) with the pinned SSH configuration, Windows phBot directory and previously installed SHA-256 to stage updates. Reload the Blade first and verify its reports before reloading other instances.
 
+Set `route_characters` to an explicit array of server/name pairs to offer native route calculations. This is independent of bot controls. The dashboard can request a walking-only path within the current region or an itinerary that allows teleports. It opens the result as a map preview and script. The publisher calls phBot's pathfinding functions while the selected character is in game. [phBot Paths API](https://plugins.phbot.org/phbot-api/paths)
+
 ## Back up and restore the local database
 
 Use SQLite’s online backup while the API is running. Choose a private destination directory on a protected volume. The tool checks database integrity and foreign keys, strips browser sessions and pending sign-ins, and writes a new owner-readable file. The example paths below refer to a private directory you control.
