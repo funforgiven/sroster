@@ -26,6 +26,7 @@ SOFTWARE.
 
 import json
 import re
+import queue
 import ssl
 import threading
 import time
@@ -45,6 +46,8 @@ from phBot import (
     get_training_area,
     get_zone_name,
     log,
+    start_bot,
+    stop_bot,
 )
 
 CONFIG = Path(get_config_dir()) / "Sroster.json"
@@ -52,6 +55,10 @@ next_report = 0
 worker = None
 outcome = None
 last_message = 0
+command_worker = None
+pending = queue.Queue(maxsize=1)
+next_poll = 0
+active_config = None
 WEAPONS = {
     "EU_SWORD": "Warrior",
     "EU_TSWORD": "Warrior",
@@ -186,36 +193,51 @@ def selected(config, me):
     # list pauses publishing, which also allows a staged rollout on a shared PC.
     if "characters" not in config:
         return True
-    characters = config["characters"]
+    return matches(config["characters"], me)
+
+
+def matches(characters, me):
     return isinstance(characters, list) and any(
         isinstance(entry, dict)
-        and entry.get("server") == me["server"]
-        and entry.get("name") == me["name"]
+        and entry.get("server") == me.get("server")
+        and entry.get("name") == me.get("name")
         for entry in characters
     )
+
+
+def post(config, data, route="report"):
+    endpoint = config["endpoint"]
+    url = parse.urlsplit(endpoint)
+    if (url.scheme != "https" or not url.hostname or url.username is not None
+            or url.password is not None or url.query or url.fragment):
+        raise ValueError("Expected an HTTPS report endpoint")
+    if route != "report":
+        if not url.path.endswith("/v1/report"):
+            raise ValueError("Expected a versioned publisher endpoint")
+        endpoint = endpoint[:-len("report")] + route
+    token = (CONFIG.parent / config["token_file"]).read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"sroster_[A-Za-z0-9_-]{43}", token):
+        raise ValueError("Invalid installation credential")
+    ca_file = config.get("ca_file")
+    context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
+    client = request.build_opener(NoRedirect(), request.HTTPSHandler(context=context))
+    req = request.Request(endpoint, json.dumps(data, allow_nan=False).encode("utf-8"),
+        headers={"Content-Type":"application/json", "Authorization":"Bearer " + token}, method="POST")
+    with client.open(req, timeout=8) as response:
+        if response.status == 204:
+            return None
+        if response.status == 200 and route == "commands/next":
+            raw = response.read(4097)
+            if len(raw) <= 4096:
+                return json.loads(raw)
+        raise ValueError("Unexpected publisher response")
 
 
 def send(config, data):
     global outcome
     try:
-        endpoint = config["endpoint"]
-        url = parse.urlsplit(endpoint)
-        if (url.scheme != "https" or not url.hostname or url.username is not None
-                or url.password is not None or url.query or url.fragment):
-            raise ValueError("Expected an HTTPS report endpoint")
-        token = (CONFIG.parent / config["token_file"]).read_text(encoding="ascii").strip()
-        if not re.fullmatch(r"sroster_[A-Za-z0-9_-]{43}", token):
-            raise ValueError("Invalid installation credential")
-        ca_file = config.get("ca_file")
-        context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
-        client = request.build_opener(NoRedirect(), request.HTTPSHandler(context=context))
-        report = request.Request(
-            endpoint, json.dumps(data, allow_nan=False).encode("utf-8"),
-            headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
-            method="POST",
-        )
-        with client.open(report, timeout=8) as response:
-            outcome = "sent" if response.status == 204 else "unexpected response"
+        post(config, data)
+        outcome = "sent"
     except error.HTTPError as exc:
         outcome = "HTTP " + str(exc.code)
         exc.close()
@@ -224,28 +246,92 @@ def send(config, data):
         outcome = type(exc).__name__
 
 
-def event_loop():
-    global next_report, worker, last_message, outcome
-    now = time.monotonic()
-    if now < next_report or (worker and worker.is_alive()):
-        return
-    next_report = now + 20
-    if outcome and outcome != "sent" and now - last_message >= 120:
-        log("Sroster: report unavailable (" + outcome + ")")
-        last_message = now
+def read_config():
+    if not CONFIG.is_file():
+        return None
+    cfg = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
+    if not isinstance(cfg, dict):
+        raise ValueError("Invalid configuration")
+    return cfg
+
+
+def poll_command(config, target):
     try:
-        if not CONFIG.is_file():
+        response = post(config, target, "commands/next")
+        command = response.get("command")
+        if command is not None and isinstance(command, dict):
+            pending.put_nowait((config, target, command))
+    except (OSError, ValueError, AttributeError, queue.Full):
+        # Polling resumes on the next tick. Never log credentials or response bodies.
+        pass
+
+
+def acknowledge(config, target, command_id, success):
+    for attempt in range(2):
+        try:
+            post(config, dict(target, success=success), "commands/" + command_id + "/ack")
             return
+        except (OSError, ValueError):
+            if attempt == 0:
+                time.sleep(1)
+
+
+def handle_command():
+    try:
+        config, target, cmd = pending.get_nowait()
+    except queue.Empty:
+        return
+    command_id = cmd.get("id")
+    if not isinstance(command_id, str) or not re.fullmatch(r"[a-f0-9-]{36}", command_id):
+        return
+    success = False
+    try:
         me = get_character_data() or {}
-        if not (me.get("name") and me.get("server") and me.get("level")):
-            return
-        config = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
-        if not isinstance(config, dict):
-            raise ValueError("Invalid configuration")
-        if selected(config, me):
-            payload = collect(me)
-            worker = threading.Thread(target=send, args=(config, payload), daemon=True)
-            worker.start()
+        cfg = read_config()
+        same_character = all(target[k] == cmd.get(k) == me.get(k) for k in ("server", "name"))
+        actions = {"start_bot": start_bot, "stop_bot": stop_bot}
+        action = actions.get(cmd.get("action"))
+        if (cfg == config and matches(cfg.get("command_characters"), me) and same_character and selected(cfg, me)
+                and action and type(cmd.get("expires")) is int and time.time() < cmd["expires"]):
+            # phBot's native API must run on the plugin's event thread.
+            success = bool(action())
+    except Exception:
+        success = False
+    threading.Thread(target=acknowledge, args=(config, target, command_id, success), daemon=True).start()
+
+
+def event_loop():
+    global next_report, worker, last_message, outcome, active_config, next_poll, command_worker
+    handle_command()
+    now = time.monotonic()
+    if now >= next_report and not (worker and worker.is_alive()):
+        next_report = now + 20
+        if outcome and outcome != "sent" and now - last_message >= 120:
+            log("Sroster: report unavailable (" + outcome + ")")
+            last_message = now
+        try:
+            active_config = read_config()
+            if active_config:
+                me = get_character_data() or {}
+                if me.get("name") and me.get("server") and me.get("level") and selected(active_config, me):
+                    payload = collect(me)
+                    payload["bot_controls"] = matches(active_config.get("command_characters"), me)
+                    worker = threading.Thread(target=send, args=(active_config, payload), daemon=True)
+                    worker.start()
+        except Exception as exc:
+            active_config = None
+            outcome = type(exc).__name__
+    if not active_config or not active_config.get("command_characters") or now < next_poll:
+        return
+    if command_worker and command_worker.is_alive():
+        return
+    next_poll = now + 4
+    try:
+        me = get_character_data() or {}
+        if (me.get("name") and me.get("server") and selected(active_config, me)
+                and matches(active_config.get("command_characters"), me)):
+            target = {"name": me["name"], "server": me["server"]}
+            command_worker = threading.Thread(target=poll_command, args=(active_config, target), daemon=True)
+            command_worker.start()
     except Exception as exc:
-        # Keep API/configuration failures isolated from the game loop.
         outcome = type(exc).__name__

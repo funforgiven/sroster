@@ -33,7 +33,7 @@ class PublisherTests(TestCase):
             "get_active_skills": {4: {"name": "Shield"}},
             "get_mastery": {3: {"name": "Fire", "level": 51}},
             "get_monsters": {5: {"name": "Wolf"}, 6: {"name": "Wolf"}},
-            "get_storage": {"size": 1, "items": [None], "gold": 1000}, "log": None,
+            "get_storage": {"size": 1, "items": [None], "gold": 1000}, "log": None, "start_bot": True, "stop_bot": True,
         }
         for name, result in fixtures.items():
             setattr(phbot, name, MagicMock(return_value=result))
@@ -110,3 +110,26 @@ class PublisherTests(TestCase):
             self.plugin.send(self.config, {})
             self.assertEqual(self.plugin.outcome, "ValueError")
             build.assert_not_called()
+
+    def test_command_dispatch_rechecks_target_expiry_configuration_and_acknowledges(self):
+        from uuid import uuid4
+        cfg = {**self.config, "command_characters": [{"name": "Blade", "server": "Legion"}]}
+        self.plugin.CONFIG.write_text(json.dumps(cfg))
+        me = {"name": "Blade", "server": "Legion"}
+        cmd = {**me, "id": str(uuid4()), "action": "stop_bot", "expires": int(time.time()) + 40}
+        with patch.object(self.plugin.threading, "Thread") as worker:
+            self.plugin.pending.put((cfg, me, {**cmd, "name": "Bard"}))
+            self.plugin.handle_command()
+            self.plugin.stop_bot.assert_not_called()
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+            self.plugin.pending.put((cfg, me, {**cmd, "expires": 0}))
+            self.plugin.handle_command()
+            self.plugin.stop_bot.assert_not_called()
+            self.plugin.pending.put((cfg, me, cmd))
+            self.plugin.handle_command()
+            self.plugin.stop_bot.assert_called_once()
+            self.assertTrue(worker.call_args.kwargs["args"][-1])
+            self.plugin.CONFIG.write_text(json.dumps(self.config))
+            self.plugin.pending.put((cfg, me, cmd))
+            self.plugin.handle_command()
+            self.plugin.stop_bot.assert_called_once()

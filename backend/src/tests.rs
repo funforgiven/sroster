@@ -406,7 +406,8 @@ async fn commands_require_current_gameplay_scope_and_exact_publisher_target() {
     let hash = auth::digest(&credential);
     app.db(move|db|{db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1",[hash])?;
          db.execute_batch("INSERT INTO sroster_character(name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
-            VALUES('Bard','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');")?;Ok(())}).await.unwrap();
+            VALUES('Bard','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+            UPDATE sroster_character SET latest=json_set(latest,'$.bot_controls',json('true')) WHERE id=1;")?;Ok(())}).await.unwrap();
     let service = router(app.clone());
     let change = |access: &'static str| {
         app.db(move |db| {

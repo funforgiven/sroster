@@ -69,7 +69,7 @@ pub async fn queue(
     let key = req.request_id.to_string();
     let command=app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let q=format!("SELECT c.installation_id,unixepoch()-unixepoch(c.received_at),i.revoked_at IS NULL FROM sroster_character c
+        let q=format!("SELECT c.installation_id,unixepoch()-unixepoch(c.received_at),(i.revoked_at IS NULL AND coalesce(json_extract(c.latest,'$.bot_controls'),0)=1) FROM sroster_character c
             JOIN sroster_installation i ON i.id=c.installation_id WHERE {PLAY} AND c.id=?2");
         let (installation,age,active):(i64,i64,bool)=tx.query_row(&q,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or_else(hidden)?;
         let prior:Option<(String,i64,String)>=tx.query_row("SELECT id,target,action FROM gameplay_commands WHERE actor=?1 AND request_id=?2",
@@ -77,7 +77,7 @@ pub async fn queue(
         if let Some((old,target,action))=prior{
             return if target==id && req.action==action {Ok(old)}else{Err(ApiError(StatusCode::CONFLICT,"Request ID already used."))};
         }
-        if age>90||!active{return Err(ApiError(StatusCode::CONFLICT,"The target is offline."));}
+        if age>90||!active{return Err(ApiError(StatusCode::CONFLICT,"The target is offline or has not enabled bot controls."));}
         let cmd=uuid::Uuid::new_v4().to_string();
         tx.execute("INSERT INTO gameplay_commands (id,request_id,actor,target,installation,action,status,created,expires)
             VALUES (?1,?2,?3,?4,?5,?6,'queued',unixepoch(),unixepoch()+60)",params![cmd,key,user.id,id,installation,req.action])?;
@@ -122,7 +122,7 @@ pub async fn next(
                 WHERE target=?1 AND installation=?2 AND status='queued' AND expires>unixepoch() ORDER BY rowid LIMIT 1",
                 params![id,installation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
             let Some((cmd,action,actor,expires))=row else {tx.commit()?; return Ok(Value::Null);};
-            let permitted=tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM sroster_character c WHERE {PLAY} AND c.id=?2)"),
+            let permitted=tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM sroster_character c WHERE {PLAY} AND c.id=?2 AND coalesce(json_extract(c.latest,'$.bot_controls'),0)=1)"),
                 params![actor,id],|r|r.get::<_,bool>(0))?;
             if !permitted{
                 tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
