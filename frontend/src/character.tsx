@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import {
   Backpack, BookOpen, Bot, Building2, ChartNoAxesCombined, Coins, Crosshair,
   FlaskConical, GraduationCap, LayoutDashboard, Map, MessageCircle, Monitor,
-  Package, PawPrint, ScrollText, Share2, Shield, Store, Swords, UserRound, Users, Wallet,
+  Package, PawPrint, ScrollText, Settings, Share2, Shield, Store, Swords, UserRound, Users, Wallet,
 } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
 import { PageTour } from "./guided-tours";
@@ -69,6 +69,7 @@ const panelIcons = {
   attack: { icon: Swords },
   protection: { icon: Shield },
   town: { icon: Store },
+  "auto-configure": { icon: Settings },
   party: { icon: Users, tone: "lilac" },
   players: { icon: UserRound, tone: "lilac" },
   guild: { icon: Building2, tone: "lilac" },
@@ -265,6 +266,10 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "attack": case "protection": return <SavedProfileSettings key={`${active}:${id}:${canWrite}`}
         {...gameplay} panel={active} expanded />;
       case "town": return <CharacterTown key={`${id}:${canWrite}`} {...gameplay} />;
+      case "auto-configure": return <div className="stack">
+        <Gameplay key={`${id}:${canWrite}`} {...gameplay} variant="profile" />
+        <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay} panel="auto_configure" section="Options" />
+      </div>;
       case "party": return <CharacterParty key={`${id}:${canWrite}`} {...gameplay} reportedCount={partyCount} />;
       case "players": return <div className="stack">
         <PlayersRoster key={id} id={id} />

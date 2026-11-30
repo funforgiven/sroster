@@ -116,6 +116,8 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Bot → Town** shows nearby NPC goods by name, item ID and merchant. **Options** shows available settings for town scripts, equipped-item repair and personal gold storage. Enable `"town"` in the character’s `command_characters` entry under `settings` to allow the scoped profile editor. [Town API](docs/api.md#town-settings-and-nearby-goods)
 
+**Bot → Auto configure** shows the active profile. Under `settings` in the character’s `command_characters` entry, `"profile"` enables switching to an eligible profile and `"auto_configure"` enables reviewed changes to **Auto configure before each town loop** on supported saved profiles. [Auto configure API](docs/api.md#saved-auto-configure-settings)
+
 **Social → Party** has separate Party, Options and Matching views. Options contains the invitation policies and saved player lists. Matching includes automatic listing, join modes and the matching player name. Enable `"party"` in the character’s `command_characters` entry under `settings` to let gameplay users review and save these settings. [Party API](docs/api.md#saved-party-settings)
 
 On a fresh Party roster, open **Lists** beside a member to review the exact invite, leader, resurrection or protect list change. Invite and leader shortcuts use the `"party"` opt-in. Resurrection and protect shortcuts use `"attack"` and a publisher that supports member-list edits. [Party member lists API](docs/api.md#party-member-list-shortcuts)

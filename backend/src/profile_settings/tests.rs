@@ -351,6 +351,71 @@ async fn trace_options_are_scoped_to_the_active_profile_and_gameplay_grant() {
 }
 
 #[tokio::test]
+async fn auto_configure_reads_and_edits_an_observed_boolean_in_the_current_scope() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, value: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(value.to_string())).unwrap()).await.unwrap()
+    };
+    let read = async || api.clone().oneshot(Request::get("/api/characters/1/auto_configure")
+        .header("cookie", format!("sroster_session={friend}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    let queue = async |expected_revision: &str, changes: Value| {
+        api.clone().oneshot(Request::post("/api/characters/1/commands")
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"action":"set_auto_configure","request_id":uuid::Uuid::new_v4(),"parameters":{
+                "profile":"Hunt","expected_revision":expected_revision,"changes":changes
+            }}).to_string())).unwrap()).await.unwrap().status()
+    };
+    let revision = "e".repeat(64);
+    let frame = |profile: &str, values| json!({
+        "server":"Legion","name":"Blade","at":at,"profile":profile,"revision":revision,"values":values
+    });
+    let report = |at, profile: &str| json!({
+        "version":1,"server":"Legion","name":"Blade","at":at,"level":114,"profile":profile,
+        "bot_controls":true,"auto_configure_edit_revision":revision,"auto_configure_edit_keys":["options.Auto Configure"]
+    });
+    assert_eq!(send("/v1/report", report(at, "Hunt")).await.status(), 204);
+    let values = json!({"options.Auto Configure":false});
+    let changes = json!({"options.Auto Configure":true});
+    assert_eq!(send("/v1/auto_configure", frame("Camp", values.clone())).await.status(), 409);
+    assert_eq!(send("/v1/auto_configure", frame("Hunt", json!({"options.Auto Configure":0}))).await.status(), 400);
+    assert_eq!(send("/v1/auto_configure", frame("Hunt", values.clone())).await.status(), 204);
+    let response = read().await;
+    assert_eq!(response.status(), 200);
+    let saved: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(saved["values"], values);
+    assert_eq!(queue(&revision, changes.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(&revision, values).await, 409);
+    assert_eq!(queue(&revision, changes.clone()).await, 202);
+    let claim = send("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(claim["command"]["action"], "set_auto_configure");
+    assert_eq!(claim["command"]["parameters"]["changes"], changes);
+    assert_eq!(send("/v1/report", report(at + 1, "Camp")).await.status(), 204);
+    let saved: Value = serde_json::from_slice(&to_bytes(read().await.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(saved["values"].is_null());
+    assert_eq!(queue(&revision, changes).await, 409);
+}
+
+#[tokio::test]
 async fn town_commands_bind_to_the_independent_saved_profile_frame() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

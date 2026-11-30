@@ -36,6 +36,7 @@ const labels: Record<string, string> = {
   sort_inventory: "Sort carried inventory",
   stop_trace: "Stop trace",
   set_trace: "Save trace settings",
+  set_auto_configure: "Save auto configure settings",
   reverse_return: "Reverse return",
   ...nativeTransitionLabels,
   ...nativeSelectionLabels,
@@ -175,7 +176,7 @@ export function Gameplay({
   csrf: string;
   canWrite: boolean;
   character: Character;
-  variant: "compact" | "overview" | "training" | "players" | "party" | "trade";
+  variant: "compact" | "overview" | "training" | "players" | "party" | "trade" | "profile";
 }) {
   const compact = variant === "compact";
   const overview = variant === "overview";
@@ -183,7 +184,10 @@ export function Gameplay({
   const players = variant === "players";
   const party = variant === "party";
   const trade = variant === "trade";
-  const recentOnly = compact || overview || party || trade;
+  const profile = variant === "profile";
+  const recentOnly = compact || overview || party || trade || profile;
+  const profileChoices = Array.isArray(character.available_profiles)
+    && character.available_profiles.some((name) => typeof name === "string" && name !== character.profile);
   const queries = useQueryClient();
   const area = trainingArea(character);
   const [confirm, setConfirm] = useState<BotAction | null>(null);
@@ -248,10 +252,10 @@ export function Gameplay({
   return (
     <section
       className={compact ? "map-bot-controls" : overview || party || trade ? "stack" : "panel"}
-      aria-label={trade ? "Auto trade" : players ? "Player tracking" : "Bot controls"}
+      aria-label={profile ? "Active profile" : trade ? "Auto trade" : players ? "Player tracking" : "Bot controls"}
     >
       {!recentOnly && <h2>{players ? "Nearby players" : "Bot controls"}</h2>}
-      {!players && !party && !trade && canWrite && (
+      {!players && !party && !trade && !profile && canWrite && (
         <div className="actions">
           {actions.map((action) => (
             <Button
@@ -315,6 +319,15 @@ export function Gameplay({
             }}
           />
         ))}
+      {profile && <>
+        <h2>Active profile</h2>
+        <p>{typeof character.profile === "string" ? profileLabel(character.profile) : "Profile unavailable"}</p>
+        {canWrite && (profileChoices ? (
+          <NativeSelectionCommand action="set_profile" members={[character]}
+            disabled={!csrf || submit.isPending || !character.online}
+            send={([change]) => { if (change) select("set_profile", change.parameters); }} />
+        ) : <p>No other selectable profiles were reported.</p>)}
+      </>}
       {overview && canWrite && (
         <>
           <NativeTransitionControls members={[character]} actions={["job_suit_on", "job_suit_off"]}

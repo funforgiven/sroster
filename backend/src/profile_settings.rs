@@ -63,6 +63,9 @@ static TRAINING: LazyLock<Vec<Field>> = LazyLock::new(|| {
 static TRACE: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("trace-fields.json")).expect("valid trace field catalog")
 });
+static AUTO_CONFIGURE: LazyLock<Vec<Field>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("auto-configure-fields.json")).expect("valid auto configure field catalog")
+});
 
 #[derive(Clone, Copy)]
 pub(crate) enum Panel {
@@ -72,6 +75,7 @@ pub(crate) enum Panel {
     Party,
     Training,
     Trace,
+    AutoConfigure,
 }
 
 impl Panel {
@@ -83,6 +87,7 @@ impl Panel {
             Self::Party => &PARTY,
             Self::Training => &TRAINING,
             Self::Trace => &TRACE,
+            Self::AutoConfigure => &AUTO_CONFIGURE,
         }
     }
 
@@ -98,6 +103,7 @@ impl Panel {
             Self::Party => ("party_settings_frames", "party_edit_revision", "party_edit_keys"),
             Self::Training => ("training_frames", "training_edit_revision", "training_edit_keys"),
             Self::Trace => ("trace_settings_frames", "trace_edit_revision", "trace_edit_keys"),
+            Self::AutoConfigure => ("auto_configure_frames", "auto_configure_edit_revision", "auto_configure_edit_keys"),
         }
     }
 
@@ -109,6 +115,7 @@ impl Panel {
             "set_party" => Some(Self::Party),
             "set_training" => Some(Self::Training),
             "set_trace" => Some(Self::Trace),
+            "set_auto_configure" => Some(Self::AutoConfigure),
             _ => None,
         }
     }
@@ -121,6 +128,7 @@ impl Panel {
             "party_settings" => Some(Self::Party),
             "training_settings" => Some(Self::Training),
             "trace_settings" => Some(Self::Trace),
+            "auto_configure" => Some(Self::AutoConfigure),
             _ => None,
         }
     }
@@ -423,6 +431,10 @@ pub async fn trace(State(app): State<App>, Path(id): Path<i64>, headers: HeaderM
     get(Panel::Trace, app, id, headers).await
 }
 
+pub async fn auto_configure(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    get(Panel::AutoConfigure, app, id, headers).await
+}
+
 pub async fn ingest_protection(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Protection, app, headers, frame).await
 }
@@ -445,6 +457,10 @@ pub async fn ingest_training(State(app): State<App>, headers: HeaderMap, Json(fr
 
 pub async fn ingest_trace(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Trace, app, headers, frame).await
+}
+
+pub async fn ingest_auto_configure(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest(Panel::AutoConfigure, app, headers, frame).await
 }
 
 #[cfg(test)]

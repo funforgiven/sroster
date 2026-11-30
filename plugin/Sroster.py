@@ -403,6 +403,9 @@ TRACE_FIELDS = {"trace": {
     "Pick": ("toggle", None),
 }}
 
+AUTO_CONFIGURE_SECTIONS = {"options": None}
+AUTO_CONFIGURE_FIELDS = {"options": {"Auto Configure": ("toggle", None)}}
+
 PARTY_SECTIONS = {"party": "Party"}
 PARTY_FIELDS = {
     "party": {
@@ -442,7 +445,8 @@ def read_profile_fields(profile, sections, catalog):
         return None
     values = {}
     for prefix, fields in catalog.items():
-        section = profile.get(sections[prefix])
+        section_name = sections[prefix]
+        section = profile if section_name is None else profile.get(section_name)
         if isinstance(section, dict):
             for name, (unit, maximum) in fields.items():
                 value = section.get(name)
@@ -470,6 +474,10 @@ def trace_fields(profile):
         if type(distance) is float and distance.is_integer():
             values["trace.Distance"] = int(distance)
     return values
+
+
+def auto_configure_fields(profile):
+    return read_profile_fields(profile, AUTO_CONFIGURE_SECTIONS, AUTO_CONFIGURE_FIELDS)
 
 
 def party_fields(profile):
@@ -507,6 +515,10 @@ def trace_revision(session, profile, values):
     return mastery_revision(session, "trace:" + profile, values)
 
 
+def auto_configure_revision(session, profile, values):
+    return mastery_revision(session, "auto_configure:" + profile, values)
+
+
 def valid_member_list_edit(previous, desired, unit):
     old = Counter(previous)
     pattern = r"\^[A-Za-z0-9_]{1,64}\$" if unit == "invite_rules" else r"[A-Za-z0-9_]{1,64}"
@@ -526,7 +538,9 @@ def patch_profile_fields(updated, current, changes, sections, catalog):
             return False
         if unit == "player_name" and value and not re.fullmatch(r"[A-Za-z0-9_]{1,64}", value):
             return False
-        updated[sections[prefix]][name] = value
+        section_name = sections[prefix]
+        section = updated if section_name is None else updated[section_name]
+        section[name] = value
     return True
 
 
@@ -560,6 +574,10 @@ def edit_trace(saved, current, changes):
         return None
     _, updated = result
     return trace_fields(updated), updated
+
+
+def edit_auto_configure(saved, current, changes):
+    return edit_profile_fields(saved, current, changes, AUTO_CONFIGURE_SECTIONS, AUTO_CONFIGURE_FIELDS)
 
 
 def edit_party(saved, current, changes):
@@ -2412,7 +2430,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                                         ("town", town_fields, town_revision),
                                         ("party", party_fields, party_revision),
                                         ("training", training_fields, training_revision),
-                                        ("trace", trace_fields, trace_revision)):
+                                        ("trace", trace_fields, trace_revision),
+                                        ("auto_configure", auto_configure_fields, auto_configure_revision)):
         values = reader(profile)
         revision = None
         if (values and writable_profile and data.get("bot_controls") is True
@@ -3243,6 +3262,7 @@ PROFILE_WRITES = {
     "set_party": ("party", "changes"),
     "set_training": ("training", "changes"),
     "set_trace": ("trace", "changes"),
+    "set_auto_configure": ("auto_configure", "changes"),
     "edit_training_area": ("training_area_edit", "changes"),
 }
 PROFILE_FIELD_WRITES = {
@@ -3252,6 +3272,7 @@ PROFILE_FIELD_WRITES = {
     "set_party": (party_fields, party_revision, edit_party),
     "set_training": (training_fields, training_revision, edit_training),
     "set_trace": (trace_fields, trace_revision, edit_trace),
+    "set_auto_configure": (auto_configure_fields, auto_configure_revision, edit_auto_configure),
     "edit_training_area": (editable_training_areas, training_area_edit_revision, edit_training_area),
 }
 

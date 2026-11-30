@@ -6,7 +6,12 @@ import { profileLabel } from "./native-selection";
 
 type Setting = number | boolean | string | string[];
 type Draft = string | boolean | string[];
-type Panel = "protection" | "attack" | "town" | "party" | "training" | "trace";
+type Panel = "protection" | "attack" | "town" | "party" | "training" | "trace" | "auto_configure";
+
+const panelTitles: Record<Panel, string> = {
+  attack: "Attack", protection: "Protection", town: "Town", party: "Party",
+  training: "Training", trace: "Trace", auto_configure: "Auto configure",
+};
 
 type Field = {
   section: string;
@@ -207,8 +212,8 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
       })}
     </dl>
     {invalid && <p role="alert">Check the highlighted settings before saving.</p>}
-    {review && <section className="stack" aria-label={`Review ${panel} changes`}>
-      <h3>Review {panel} changes</h3>
+    {review && <section className="stack" aria-label={`Review ${panelTitles[panel].toLowerCase()} changes`}>
+      <h3>Review {panelTitles[panel].toLowerCase()} changes</h3>
       <p>Save to {character.name} on {character.server} and reload {profileLabel(profile)} in phBot.</p>
       <ul>{edits.map(({ field, previous, next }) => <li key={field.key}>
         {field.section} · {field.label}: {displayValue(field, previous)} → {displayValue(field, next)}
@@ -303,11 +308,12 @@ export function SavedProfileSettings({
   const [open, setOpen] = useState(expanded);
   const [localSection, setSection] = useState({
     attack: "Attack", protection: "Potions", town: "Options", party: "Options", training: "Collision", trace: "Options",
+    auto_configure: "Options",
   }[panel]);
   const section = externalSection ?? localSection;
   const observe = visible && (open || externalSection !== undefined);
   const reportedRevision = reportedSettingsRevision(panel, character);
-  const title = { attack: "Attack", protection: "Protection", town: "Town", party: "Party", training: "Training", trace: "Trace" }[panel];
+  const title = panelTitles[panel];
   const query = useSavedProfileSettings(id, character, panel, observe);
   const save = useProfileSave(id, csrf, canWrite);
   const data = query.data;
@@ -349,7 +355,7 @@ export function SavedProfileSettings({
   }
   return (
     <details className="panel profile-settings" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>Saved {panel} settings</summary>
+      <summary>Saved {title.toLowerCase()} settings</summary>
       {open && content}
     </details>
   );

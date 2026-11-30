@@ -1402,6 +1402,25 @@ class PublisherTests(unittest.TestCase):
         rounded = self.plugin.trace_fields({"Trace": {"Distance": 0.0}})
         self.assertIs(type(rounded["trace.Distance"]), int)
 
+    def test_auto_configure_edits_only_the_top_level_boolean(self):
+        catalog = Path(__file__).resolve().parents[2] / "backend" / "src" / "auto-configure-fields.json"
+        key = json.loads(catalog.read_text())[0]["key"]
+        native = {"Auto Configure": False, "Loop": {"Skip Town Script": True}}
+        current = self.plugin.auto_configure_fields(native)
+        self.assertEqual(current, {key: False})
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        command = {"action": "set_auto_configure", "parameters": {
+            "profile": "Hunt", "expected_revision": self.plugin.auto_configure_revision(session, "Hunt", current),
+            "changes": {key: True},
+        }}
+        observed, saved = self.plugin.prepare_profile_edit(self.config, {}, command, native)
+        self.assertEqual(observed, {key: True})
+        self.assertEqual(saved, {**native, "Auto Configure": True})
+        self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, saved))
+        self.assertIsNone(self.plugin.edit_auto_configure(native, current, {key: 1}))
+        for invalid in ({}, {"Auto Configure": {}}, {"Auto Configure": "false"}):
+            self.assertIsNone(self.plugin.auto_configure_fields(invalid))
+
     def test_town_settings_leave_purchase_rules_and_paths_alone(self):
         catalog_file = Path(__file__).resolve().parents[2] / "backend" / "src" / "town-fields.json"
         catalog = json.loads(catalog_file.read_text())
