@@ -199,6 +199,10 @@ CREATE TABLE IF NOT EXISTS admission_preferences (
     owner INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     ask_first INTEGER NOT NULL CHECK (ask_first IN (0,1))
 );
+CREATE TABLE IF NOT EXISTS player_nicknames (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    nickname TEXT NOT NULL CHECK(length(nickname) BETWEEN 2 AND 24)
+);
 CREATE TABLE IF NOT EXISTS character_admissions (
     id TEXT PRIMARY KEY,
     owner INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,

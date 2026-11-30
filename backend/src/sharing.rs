@@ -170,10 +170,11 @@ pub async fn list_grants(State(app): State<App>, headers: HeaderMap) -> Result<J
             WHERE c.account_id=a.id ORDER BY name)) FROM sroster_gameaccount a WHERE a.owner_id=?1 ORDER BY a.id")?;
         let accounts=acc.query_map([u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"server":r.get::<_,String>(1)?,
             "characters":serde_json::from_str::<Vec<String>>(&r.get::<_,String>(2)?).unwrap_or_default()})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut gs=db.prepare("SELECT g.id,p.display_name,g.access,g.character_id,g.account_id,e.expires_at,
+        let mut gs=db.prepare("SELECT g.id,coalesce(n.nickname,p.display_name),g.access,g.character_id,g.account_id,e.expires_at,
             coalesce(e.expires_at<=unixepoch(),0) FROM sroster_friendgrant g
             LEFT JOIN friend_grant_expirations e ON e.grant_id=g.id
-            JOIN sroster_player p ON p.id=g.grantee_id LEFT JOIN sroster_character c ON c.id=g.character_id
+            JOIN sroster_player p ON p.id=g.grantee_id LEFT JOIN player_nicknames n ON n.player=p.id
+            LEFT JOIN sroster_character c ON c.id=g.character_id
             LEFT JOIN sroster_gameaccount a ON a.id=g.account_id WHERE c.owner_id=?1 OR a.owner_id=?1 ORDER BY g.id")?;
         let grants=gs.query_map([u.id],|r|{
             let character:Option<i64>=r.get(3)?; let account:Option<i64>=r.get(4)?;

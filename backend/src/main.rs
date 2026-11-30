@@ -1,3 +1,4 @@
+mod account;
 mod admissions;
 mod alerts;
 mod auth;
@@ -222,6 +223,10 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/public/stream", get(overlays::public))
         .route("/api/schedules", get(schedules::list))
+        .route(
+            "/api/account/profile",
+            get(account::profile).put(account::rename),
+        )
         .route(
             "/api/admissions",
             get(admissions::list).put(admissions::policy),

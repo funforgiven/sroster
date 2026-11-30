@@ -80,7 +80,9 @@ function DashboardLayout() {
                 <span className={online ? "online" : "muted"}>
                   {online ? "Live" : "Connecting"}
                 </span>
-                <span>{user.name}</span>
+                <Link to="/account" aria-label="Account">
+                  {user.name}
+                </Link>
                 <DashboardLock user={user} csrf={session.data!.csrf_token!} />
                 <a href="/auth/login?select_account=true">Switch account</a>
                 <Button variant="outline" onClick={signOut}>
@@ -123,6 +125,11 @@ function DashboardLayout() {
   );
 }
 const root = createRootRoute({ component: Layout });
+const account = createRoute({
+  getParentRoute: () => root,
+  path: "/account",
+  component: lazyRouteComponent(() => import("./account"), "Account"),
+});
 const party = createRoute({
   getParentRoute: () => root,
   path: "/",
@@ -237,6 +244,7 @@ const router = createRouter({
     alerts,
     notifications,
     installs,
+    account,
     friends,
     overlay,
     stream,

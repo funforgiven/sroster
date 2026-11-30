@@ -291,8 +291,9 @@ pub struct User {
 pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
     let hash = digest(&read_cookie(headers, "sroster_session").ok_or_else(unauthenticated)?);
     app.db(move |db| {
-        db.query_row("SELECT p.id,p.display_name,p.friend_code,s.csrf,pin.player IS NOT NULL,
+        db.query_row("SELECT p.id,coalesce(n.nickname,p.display_name),p.friend_code,s.csrf,pin.player IS NOT NULL,
             pin.player IS NOT NULL AND u.session IS NULL FROM web_sessions s JOIN sroster_player p ON p.id=s.player
+            LEFT JOIN player_nicknames n ON n.player=p.id
             LEFT JOIN dashboard_pins pin ON pin.player=p.id LEFT JOIN dashboard_unlocks u ON u.session=s.digest
             WHERE s.digest=?1 AND s.expires>unixepoch()",[&hash],|r| Ok(User{id:r.get(0)?,name:r.get(1)?,friend_code:r.get(2)?,csrf:r.get(3)?,
             session:hash.clone(),pin_configured:r.get(4)?,locked:r.get(5)?}))

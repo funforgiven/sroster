@@ -15,6 +15,10 @@ The Axum backend and Vite frontend run separately. Browser sessions use a server
 
 Direct integration tests open an HTTP listener and WebSocket connection, then revoke a grant and invalidate the session while that socket remains open. The browser uses the same contract. The phBot protocol is authenticated separately with a per-installation bearer credential.
 
+## Account nickname
+
+`GET /api/account/profile` returns the player's `nickname` (empty when unset) and effective `display_name`. `PUT /api/account/profile` requires an unlocked session, CSRF and `{"nickname":"Kılıç_02","expected":""}`, where `expected` is the nickname last read. A nickname accepts 2–24 letters, digits, spaces, dots, underscores or hyphens. Leading and trailing spaces are trimmed. A repeat of the current value succeeds, conflicting edits return 409, and an empty nickname restores the provisioned ZITADEL display name. The session and a sharing owner's grant list use the effective display name.
+
 ## Dashboard PIN
 
 All four routes require an existing ZITADEL-backed session and its CSRF token. `POST /api/session/lock/setup` takes `{"pin":"<4–8 digits>"}`, configures the optional account PIN and locks the calling session. Other existing sessions keep their access. Subsequent sign-ins start locked. `POST /api/session/lock` locks just the current session. A locked session can read, receive live updates, sign out or post its PIN to `/api/session/unlock`. Other browser writes return 423, including commands, settings, sharing and installation credentials.
