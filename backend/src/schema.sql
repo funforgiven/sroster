@@ -209,3 +209,8 @@ CREATE TABLE IF NOT EXISTS installation_rotations (
     expires INTEGER NOT NULL,
     completed INTEGER
 );
+
+CREATE TABLE IF NOT EXISTS character_level_times (
+    event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
+    elapsed INTEGER NOT NULL CHECK(elapsed>0)
+);

@@ -19,7 +19,7 @@ async fn public_sources_have_independent_scopes_and_revocation() {
     let hash = auth::digest(&owner);
     app.db(move|db|{
         db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)",[hash])?;
-        db.execute_batch(r#"UPDATE sroster_character SET latest='{"level":114,"xp":123,"hp":120,"chat":"private","location":"private","gold":400}';"#)?;
+        db.execute_batch(r#"UPDATE sroster_character SET latest='{"level":114,"xp":123,"hp":120,"chat":"private","location":"private","gold":400,"job_level":4,"job_xp":15,"job_name":"PrivateAlias"}';"#)?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
@@ -45,7 +45,7 @@ async fn public_sources_have_independent_scopes_and_revocation() {
             .unwrap()
     };
     let mut settings = json!({"characters":[1],"corner":"bottom_left","hide_names":true,"split":true,
-        "panels":true,"level_xp":true,"hp_mp":false,"drops":true,"session_totals":true});
+        "panels":true,"level_xp":true,"hp_mp":false,"job":true,"drops":true,"session_totals":true});
     let save = |revision: u32, settings: &Value| json!({"revision":revision,"settings":settings});
     assert_eq!(
         api.clone()
@@ -76,7 +76,7 @@ async fn public_sources_have_independent_scopes_and_revocation() {
     let data = response(api.clone().oneshot(get(panel)).await.unwrap()).await;
     assert_eq!(
         data["panels"][0],
-        json!({"name":"Character 1","level":114,"xp":123,"session":{"deaths":0,"drops":1,"carried_gold_change":null}})
+        json!({"name":"Character 1","level":114,"xp":123,"job_level":4,"job_xp":15,"session":{"deaths":0,"drops":1,"carried_gold_change":null}})
     );
     assert_eq!(data["drops"], json!([]));
     let cards = response(api.clone().oneshot(get(drops)).await.unwrap()).await;

@@ -9,7 +9,7 @@ use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -24,6 +24,8 @@ pub struct Previous {
     pub botting: Option<bool>,
     pub level: Option<i64>,
     pub gold: Option<i64>,
+    pub job_level: Option<i64>,
+    pub job_type: Option<String>,
 }
 
 pub fn record_report(
@@ -57,10 +59,53 @@ pub fn record_report(
     } else if previous.is_some_and(|old| received - old.received > 90) {
         add("reconnected", None, None)?;
     }
-    let level = values["level"].as_i64();
-    if let Some(start) = previous.and_then(|old| old.level) {
-        if level.is_some_and(|l| l > start) {
-            add("level_up", level, Some(start))?;
+    // A duration requires two consecutive, observed entries into adjacent levels.
+    // Reconnects, level loss and job changes interrupt only the affected timeline.
+    let job_changed =
+        previous.is_some_and(|p| p.job_type.as_deref() != values["job_type"].as_str());
+    let lost_job =
+        previous.is_some_and(|p| p.job_level.is_some()) && values["job_level"].as_i64().is_none();
+    if job_changed || lost_job {
+        add("job_reset", None, None)?;
+    }
+    for (up, down, from, to) in [
+        (
+            "level_up",
+            "level_down",
+            previous.and_then(|v| v.level),
+            values["level"].as_i64(),
+        ),
+        (
+            "job_level_up",
+            "job_level_down",
+            previous.filter(|_| !job_changed).and_then(|v| v.job_level),
+            values["job_level"].as_i64(),
+        ),
+    ] {
+        let (Some(from), Some(to)) = (from, to) else {
+            continue;
+        };
+        if from == to {
+            continue;
+        }
+        if to < from {
+            add(down, Some(to), Some(from))?;
+            continue;
+        }
+        let started:Option<i64> = db.query_row(
+            "SELECT at FROM (
+                SELECT kind,at,amount,previous FROM character_events WHERE character=?1 AND account IS ?2
+                AND (kind IN (?3,?4,'first_report','reconnected') OR (?3='job_level_up' AND kind='job_reset'))
+                ORDER BY at DESC,id DESC LIMIT 1
+            ) last WHERE kind=?3 AND amount=?5 AND previous=amount-1 AND NOT EXISTS (
+                SELECT 1 FROM character_events b WHERE b.character=?1 AND b.account IS ?2 AND b.at=last.at
+                AND (b.kind IN ('reconnected','first_report') OR (?3='job_level_up' AND b.kind='job_reset')))",
+            params![target,account,up,down,from],|r|r.get(0)
+        ).optional()?;
+        add(up, Some(to), Some(from))?;
+        if let Some(start) = started.filter(|t| *t < at && to == from + 1) {
+            db.execute("INSERT OR IGNORE INTO character_level_times(event,elapsed) SELECT id,?3 FROM character_events
+                WHERE character=?1 AND event_key=?2", params![target,format!("report:{at}:{up}"),at-start])?;
         }
     }
     let gold = values["gold"].as_i64();
@@ -100,6 +145,10 @@ const SERVER_EVENTS: &[&str] = &[
     "first_report",
     "reconnected",
     "level_up",
+    "level_down",
+    "job_level_up",
+    "job_level_down",
+    "job_reset",
     "gold",
     "bot_start",
     "bot_stop",
@@ -191,6 +240,7 @@ pub async fn list(
     if kind != "all"
         && kind != "drops"
         && kind != "connection"
+        && kind != "levels"
         && !PLUGIN_EVENTS.contains(&kind)
         && !SERVER_EVENTS.contains(&kind)
     {
@@ -211,11 +261,11 @@ pub async fn list(
         }
     };
     let kind = kind.to_string();
-    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server
-        FROM character_events e JOIN sroster_character c ON c.id=e.character
+    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed
+        FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id
         WHERE {VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
         AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop'))
-        OR (?6='connection' AND e.kind IN ('first_report','reconnected','bot_start','bot_stop')))
+        OR (?6='levels' AND e.kind IN ('level_up','job_level_up')) OR (?6='connection' AND e.kind IN ('first_report','reconnected','bot_start','bot_stop')))
         ORDER BY e.at DESC,e.id DESC");
     let data=app.db(move|db|{
         let mut stmt=db.prepare(&sql)?;
@@ -231,9 +281,12 @@ pub async fn list(
             let id:i64=row.get(0)?;let at:i64=row.get(1)?;
             last=Some(format!("{at}.{id}"));
             events.push(json!({"id":id,"at":at,"kind":category,"label":description,"amount":row.get::<_,Option<i64>>(4)?,
-                "previous":row.get::<_,Option<i64>>(5)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
+                "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
         }
         Ok(json!({"events":events,"next":next}))
     }).await?;
     Ok(Json(data))
 }
+
+#[cfg(test)]
+mod tests;

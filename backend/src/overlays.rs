@@ -31,6 +31,8 @@ pub struct Settings {
     panels: bool,
     level_xp: bool,
     hp_mp: bool,
+    #[serde(default)]
+    job: bool,
     drops: bool,
     session_totals: bool,
 }
@@ -195,6 +197,7 @@ fn data(
             for (enabled, fields) in [
                 (settings.level_xp, &["level", "xp", "max_xp"][..]),
                 (settings.hp_mp, &["hp", "hp_max", "mp", "mp_max"][..]),
+                (settings.job, &["job_level", "job_xp", "job_max_xp"][..]),
             ] {
                 if enabled {
                     for field in fields {
@@ -203,6 +206,9 @@ fn data(
                         }
                     }
                 }
+            }
+            if settings.job && !settings.hide_names && stats["job_name"].is_string() {
+                panel["job_name"] = stats["job_name"].clone();
             }
             if settings.session_totals {
                 let (deaths,items,gold):(i64,i64,Option<i64>)=db.query_row("SELECT count(*) FILTER (WHERE kind='death'),

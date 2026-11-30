@@ -8,7 +8,12 @@ const kinds = {
   all: "All events",
   drops: "All drops",
   gold: "Gold",
-  level_up: "Level ups",
+  levels: "All level ups",
+  level_up: "Character level ups",
+  level_down: "Character level losses",
+  job_level_up: "Job level ups",
+  job_level_down: "Job level losses",
+  job_reset: "Job tracking reset",
   death: "Deaths",
   transport_death: "Transport deaths",
   attack: "Attacks",
@@ -30,6 +35,7 @@ type HistoryEvent = {
   label: string | null;
   amount: number | null;
   previous: number | null;
+  elapsed_seconds: number | null;
   character_id: number;
   character: string;
   server: string;
@@ -39,7 +45,21 @@ function describe(e: HistoryEvent): string {
     return e.previous == null
       ? `${e.amount.toLocaleString()} gold`
       : `${e.previous.toLocaleString()} → ${e.amount.toLocaleString()} gold`;
-  if (e.kind === "level_up") return `Level ${e.previous} → ${e.amount}`;
+  if (
+    ["level_up", "level_down", "job_level_up", "job_level_down"].includes(
+      e.kind,
+    )
+  ) {
+    const label = e.kind.startsWith("job_") ? "Job level" : "Level";
+    const elapsed = e.elapsed_seconds;
+    const duration =
+      elapsed == null
+        ? ""
+        : elapsed < 60
+          ? ` · ${elapsed}s`
+          : ` · ${Math.floor(elapsed / 3600)}h ${Math.floor((elapsed % 3600) / 60)}m`;
+    return `${label} ${e.previous} → ${e.amount}${duration}`;
+  }
   return e.label ?? (e.amount != null ? `Model ${e.amount}` : "—");
 }
 export function History() {

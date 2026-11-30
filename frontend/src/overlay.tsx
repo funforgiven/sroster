@@ -12,6 +12,7 @@ interface Settings {
   panels: boolean;
   level_xp: boolean;
   hp_mp: boolean;
+  job: boolean;
   drops: boolean;
   session_totals: boolean;
 }
@@ -35,6 +36,10 @@ interface Panel {
   hp_max?: number;
   mp?: number;
   mp_max?: number;
+  job_level?: number;
+  job_name?: string;
+  job_xp?: number;
+  job_max_xp?: number;
   session?: {
     deaths: number;
     drops: number;
@@ -57,6 +62,7 @@ const fields = {
   panels: "Character panels",
   level_xp: "Level and EXP",
   hp_mp: "HP and MP",
+  job: "Job level, EXP and nickname",
   session_totals: "Session totals",
   drops: "Drop cards",
   split: "Separate drop-card source",
@@ -97,6 +103,13 @@ function Output({ frame }: { frame: Frame }) {
           <Meter label="HP" value={c.hp} max={c.hp_max} />
           <Meter label="MP" value={c.mp} max={c.mp_max} />
           <Meter label="EXP" value={c.xp} max={c.max_xp} />
+          {(c.job_level != null || c.job_name) && (
+            <p>
+              {c.job_name ?? "Job"}
+              {c.job_level != null && ` · Lv. ${c.job_level}`}
+            </p>
+          )}
+          <Meter label="Job EXP" value={c.job_xp} max={c.job_max_xp} />
           {c.session && (
             <div className="stream-totals">
               <span>{c.session.drops} drops</span>

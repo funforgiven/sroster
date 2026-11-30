@@ -110,6 +110,13 @@ const groups: Record<string, Record<string, string>> = {
     xp_rate: "XP/min",
     sp: "SP",
   },
+  Job: {
+    job_type: "Type",
+    job_name: "Nickname",
+    job_level: "Level",
+    job_xp: "EXP",
+    job_max_xp: "Next level",
+  },
   "Equipment and skills": {
     weapon: "Weapon",
     shield: "Shield",

@@ -200,6 +200,10 @@ def collect(me, containers=None, nearby=None):
             "x",
             "y",
             "gold",
+            "job_level",
+            "job_name",
+            "job_type",
+            "kill_count",
         )
     }
     if type(me.get("botting")) is bool:
@@ -213,6 +217,8 @@ def collect(me, containers=None, nearby=None):
         at=int(time.time()),
         xp=me.get("current_exp"),
         max_xp=me.get("max_exp"),
+        job_xp=me.get("job_current_exp"),
+        job_max_xp=me.get("job_max_exp"),
         profile=get_profile(),
         camp=area.get("name"),
         camp_region=area.get("region"),

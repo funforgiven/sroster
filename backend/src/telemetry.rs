@@ -63,6 +63,22 @@ fn clean(report: &Report) -> Map<String, Value> {
             out.insert(key.into(), v.clone());
         }
     }
+    for key in ["job_xp", "job_max_xp", "kill_count"] {
+        if let Some(v) = input
+            .get(key)
+            .and_then(Value::as_u64)
+            .filter(|v| *v <= 9_007_199_254_740_991)
+        {
+            out.insert(key.into(), json!(v));
+        }
+    }
+    if let Some(level) = input
+        .get("job_level")
+        .and_then(Value::as_u64)
+        .filter(|v| (1..=255).contains(v))
+    {
+        out.insert("job_level".into(), json!(level));
+    }
     for key in ["region", "camp_region"] {
         if let Some(region) = input
             .get(key)
@@ -81,7 +97,9 @@ fn clean(report: &Report) -> Map<String, Value> {
             out.insert(key.into(), json!(value));
         }
     }
-    for key in ["profile", "weapon", "shield", "zone", "camp", "role"] {
+    for key in [
+        "profile", "weapon", "shield", "zone", "camp", "role", "job_name", "job_type",
+    ] {
         if let Some(v) = input
             .get(key)
             .and_then(Value::as_str)
@@ -202,10 +220,10 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     let (install, owner) = (publisher.id, publisher.owner);
     let previous = tx.query_row(
         "SELECT reported_at,unixepoch(received_at),xp_samples,account_id,json_extract(latest,'$.dead'),
-         json_extract(latest,'$.botting'),json_extract(latest,'$.level'),CAST(json_extract(latest,'$.gold') AS INTEGER)
+         json_extract(latest,'$.botting'),json_extract(latest,'$.level'),CAST(json_extract(latest,'$.gold') AS INTEGER),json_extract(latest,'$.job_level'),json_extract(latest,'$.job_type')
          FROM sroster_character WHERE owner_id=?1 AND server=?2 AND name=?3",
          params![owner,report.server,report.name], |r| Ok(crate::history::Previous{at:r.get(0)?,received:r.get(1)?,
-            xp_samples:r.get(2)?,account:r.get(3)?,dead:r.get(4)?,botting:r.get(5)?,level:r.get(6)?,gold:r.get(7)?})
+            xp_samples:r.get(2)?,account:r.get(3)?,dead:r.get(4)?,botting:r.get(5)?,level:r.get(6)?,gold:r.get(7)?,job_level:r.get(8)?,job_type:r.get(9)?})
     ).optional()?;
     if let Some(old) = &previous {
         if report.at == old.at {

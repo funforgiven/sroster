@@ -21,7 +21,7 @@ class PublisherTests(unittest.TestCase):
         self.root = Path(directory.name)
         phbot = ModuleType("phBot")
         me = dict(server="Legion", name="Blade", level=51, region=12, hp=100,
-                  current_exp=20, max_exp=100, account_id=17, account="private-fixture")
+                  current_exp=20, max_exp=100, job_name="Fixture",job_level=5,job_type="Hunter",job_current_exp=110,job_max_exp=200,kill_count=32, account_id=17, account="private-fixture")
         slots = [None] * 16
         slots[6] = dict(name="Dao", plus=7, servername="ITEM_CH_BLADE_10_A", durability=98)
         slots[13] = dict(name="HP potion", servername="ITEM_ETC_HP_POTION_01", quantity=19)
@@ -67,7 +67,7 @@ class PublisherTests(unittest.TestCase):
         expected = {"role": "Blade", "weapon": "Dao +7", "xp": 20, "max_xp": 100,
                     "party_size": 2, "masteries": {"Fire": 51}, "buffs": ["Shield"],
                     "potions": {"hp": 19, "mp": 0}, "free_slots": 2, "durability": 98,
-                    "mobs": ["Wolf"], "bank_gold": 1000, "region": 12, "camp_region": -17, "camp_x":129.25,"camp_y":-5}
+                    "mobs": ["Wolf"], "bank_gold": 1000, "region": 12, "camp_region": -17, "camp_x":129.25,"camp_y":-5, "job_level":5, "job_xp":110, "job_max_xp":200, "kill_count":32}
         for field, value in expected.items():
             self.assertEqual(data[field], value, field)
         self.assertEqual(data["inventory"][0]["slot"], 13)
