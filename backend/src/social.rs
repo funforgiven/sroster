@@ -53,6 +53,52 @@ struct AcademyMember {
     member_type: Option<u8>,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PlayerSource { Nearby, Party }
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PlayerGear {
+    name: String,
+    model: Option<u32>,
+    level: Option<u8>,
+    degree: Option<u8>,
+    plus: Option<u8>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NearbyPlayer {
+    name: String,
+    guild: Option<String>,
+    level: Option<u8>,
+    position: Option<Position>,
+    gear: Option<Vec<PlayerGear>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Players {
+    source: PlayerSource,
+    rows: Vec<NearbyPlayer>,
+}
+
+impl Players {
+    fn valid(&self) -> bool {
+        let mut names = HashSet::new();
+        self.rows.len() <= 128 && self.rows.iter().all(|player| {
+            label(&player.name, 120) && names.insert(player.name.to_lowercase())
+                && player.guild.as_deref().is_none_or(|guild| label(guild, 120))
+                && player.level != Some(0)
+                && player.position.as_ref().is_none_or(|p| p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0)
+                && player.gear.as_ref().is_none_or(|gear| matches!(self.source, PlayerSource::Nearby)
+                    && gear.len() <= 32 && gear.iter().all(|item| label(&item.name, 120)
+                        && item.model != Some(0) && item.degree.is_none_or(|degree| degree <= 32)))
+        })
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Observations {
@@ -60,6 +106,7 @@ struct Observations {
     guild: Option<Vec<GuildMember>>,
     guild_union: Option<Vec<UnionGuild>>,
     academy: Option<Vec<AcademyMember>>,
+    players: Option<Players>,
 }
 
 impl Observations {
@@ -72,6 +119,7 @@ impl Observations {
         }) && valid_roster(&self.guild, 256, |m| m.name.as_str(), |m| m.region.is_none() || m.online == Some(true))
             && valid_roster(&self.guild_union, 64, |g| g.name.as_str(), |g| g.master.as_deref().is_none_or(|name| label(name,120)))
             && valid_roster(&self.academy, 64, |m| m.name.as_str(), |_| true)
+            && self.players.as_ref().is_none_or(Players::valid)
     }
 }
 
@@ -140,15 +188,19 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     let data = app.db(move |db| {
-        let (at, fresh, raw): (Option<i64>, bool, Option<String>) = db.query_row(
-            &format!("SELECT f.at,coalesce(f.received>=unixepoch()-90 AND unixepoch(c.received_at)>=unixepoch()-90,0),f.observations
+        let (at, fresh, raw, active): (Option<i64>, bool, Option<String>, bool) = db.query_row(
+            &format!("SELECT f.at,coalesce(f.received>=unixepoch()-90 AND unixepoch(c.received_at)>=unixepoch()-90,0),f.observations,
+                EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
              FROM sroster_character c LEFT JOIN social_frames f ON f.character=c.id
                 AND f.installation=c.installation_id AND f.account IS c.account_id
              WHERE c.id=?2 AND {VISIBLE}"),
-            params![viewer,id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+            params![viewer,id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
         )?;
-        let observations = raw.map(|value| serde_json::from_str::<Observations>(&value)).transpose()
+        let mut observations = raw.map(|value| serde_json::from_str::<Observations>(&value)).transpose()
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
+        if !active && let Some(frame) = observations.as_mut() {
+            frame.players = None;
+        }
         Ok(json!({"at":at,"fresh":fresh,"observations":observations}))
     }).await?;
     Ok(Json(data))

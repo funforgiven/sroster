@@ -117,6 +117,46 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(observed["guild_union"][0]["master"],"Master")
         self.assertEqual(observed["academy"],[{"name":"Apprentice","level":None,"online":True,"member_type":0}])
 
+    def test_players_observation_projects_available_gear_and_distinguishes_party_fallback(self):
+        me = {"name": "Blade", "x": 5, "y": -5, "region": -17}
+        gear = {"name": "Fixture ring", "model": 14, "level": 32, "degree": 5, "plus": 0,
+                "instance_id": 505, "servername": "NATIVE_ITEM"}
+        native = {
+            1: {"name": "Blade", "items": [gear]},
+            2: {"name": "Visitor", "guild": "Fixture guild", "level": 32,
+                "region": 65519, "x": 10, "y": -3, "items": [gear] * 36, "grant": "Unsent"},
+            3: {"name": "Second", "items": []},
+            "4": {"name": "Ignored", "items": [gear]},
+        }
+        party = {
+            1: {"name": "Bard", "player_id": 31, "level": 32, "guild": "Fixture guild",
+                "region": 65519, "x": 8, "y": -3, "items": [gear]},
+            2: {"name": "Unspawned", "player_id": 0, "region": -17, "x": 8, "y": -3},
+            3: {"name": "Different region", "player_id": 32, "region": -16, "x": 8, "y": -3},
+            4: {"name": "Distant", "player_id": 33, "region": -17, "x": 80, "y": -5},
+        }
+        with patch.object(self.plugin.phBot, "get_players", create=True, return_value=native) as read:
+            observation = self.plugin.players_observation(me, party)
+            self.assertEqual(observation["source"], "nearby")
+            empty, visitor = observation["rows"]
+            self.assertEqual(empty["gear"], [])
+            self.assertEqual(visitor["position"], {"region": 65519, "x": 10, "y": -3})
+            self.assertEqual(visitor["gear"], [{
+                "name": "Fixture ring", "model": 14, "level": 32, "degree": 5, "plus": 0,
+            }] * 32)
+            self.assertNotIn("grant", visitor)
+            self.assertNotIn("player_id", visitor)
+
+            read.return_value = None
+            self.assertEqual(self.plugin.players_observation(me, party), {"source": "party", "rows": [{
+                "name": "Bard", "level": 32, "guild": "Fixture guild", "gear": None,
+                "position": {"region": 65519, "x": 8, "y": -3},
+            }]})
+            self.assertIsNone(self.plugin.players_observation(me, None))
+            read.return_value = {}
+            self.assertEqual(self.plugin.players_observation(me, {}), {"source": "nearby", "rows": []})
+            self.assertEqual(self.plugin.players_observation(me, party)["source"], "party")
+
     def test_social_upload_uses_the_accepted_report_and_refreshes_unchanged_rosters(self):
         data = self.plugin.collect(self.plugin.get_character_data())
         observed = {"party": [], "guild": None, "guild_union": None, "academy": None}

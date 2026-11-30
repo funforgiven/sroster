@@ -38,6 +38,7 @@ const GuildStorage = lazy(() => import("./guild-storage"));
 const GameChat = lazy(() => import("./chat"));
 const DashboardConsole = lazy(() => import("./dashboard-console"));
 const PartyRoster = lazy(() => import("./social").then((m) => ({ default: m.PartyRoster })));
+const PlayersRoster = lazy(() => import("./social").then((m) => ({ default: m.PlayersRoster })));
 const GuildRoster = lazy(() => import("./social").then((m) => ({ default: m.GuildRoster })));
 const AcademyRoster = lazy(() => import("./social").then((m) => ({ default: m.AcademyRoster })));
 
@@ -266,6 +267,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "town": return <CharacterTown key={`${id}:${canWrite}`} {...gameplay} />;
       case "party": return <CharacterParty key={`${id}:${canWrite}`} {...gameplay} reportedCount={partyCount} />;
       case "players": return <div className="stack">
+        <PlayersRoster key={id} id={id} />
         <Gameplay {...gameplay} variant="players" />
         <h2>Trace options</h2>
         <SavedProfileSettings key={id + ":" + canWrite} {...gameplay} panel="trace" section="Options" />

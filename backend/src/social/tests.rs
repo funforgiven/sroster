@@ -37,6 +37,8 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     let observations = json!({
         "party":[{"name":"Bard","level":51,"hp":3,"mp":10,"nearby":false}],
         "guild":[],"guild_union":[{"name":"Fixture guild","level":5,"count":23}],"academy":null,
+        "players":{"source":"nearby","rows":[{"name":"Visitor","guild":"Fixture","level":66,
+            "position":{"region":65519,"x":14,"y":-52},"gear":[{"name":"Test ring","model":1,"level":66,"degree":8,"plus":0}]}]},
     });
     let side = |time, game_session: &str, values: Value| publish("/v1/social",json!({
         "server":"Legion","name":"Blade","at":time,"game_session":game_session,"observations":values,
@@ -53,12 +55,20 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     let mut invalid = observations.clone();
     invalid["party"][0]["position"] = json!({"region":22,"x":3,"y":5});
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
+    let mut invalid = observations.clone();
+    invalid["players"]["source"] = json!("party");
+    assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
+    let mut invalid = observations.clone();
+    invalid["players"]["rows"][0]["gear"][0]["instance_id"] = json!(17);
+    assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(send(side(at,&session,observations)).await.0,StatusCode::NO_CONTENT);
     assert_eq!(send(side(at,&session,json!({"party":[]}))).await.0,StatusCode::NO_CONTENT);
     let accepted = send(read(path)).await.1;
     assert_eq!(accepted["observations"]["party"][0]["hp"],3);
     assert_eq!(accepted["observations"]["guild"],json!([]));
     assert_eq!(accepted["observations"]["academy"],Value::Null);
+    assert_eq!(accepted["observations"]["players"]["source"],"nearby");
+    assert_eq!(accepted["observations"]["players"]["rows"][0]["gear"][0]["plus"],0);
     assert!(accepted.get("game_session").is_none());
     assert!(send(read("/api/characters/1")).await.1["character"].get("observations").is_none());
 
@@ -69,9 +79,18 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert_eq!(send(base(at+2,&session,"Guild B")).await.0,StatusCode::NO_CONTENT);
     assert_eq!(send(read(path)).await.1["observations"],Value::Null);
     assert_eq!(send(side(at+2,&session,json!({"party":[]}))).await.0,StatusCode::NO_CONTENT);
+    assert!(send(read(path)).await.1["observations"]["players"].is_null());
     assert_eq!(send(base(at+3,&"c".repeat(32),"Guild B")).await.0,StatusCode::NO_CONTENT);
     assert_eq!(send(read(path)).await.1["observations"],Value::Null);
     assert_eq!(send(side(at+2,&session,json!({"party":[]}))).await.0,StatusCode::CONFLICT);
+    let next_session = "c".repeat(32);
+    assert_eq!(send(side(at+3,&next_session,json!({"players":{"source":"party","rows":[]}}))).await.0,StatusCode::NO_CONTENT);
+    assert_eq!(send(read(path)).await.1["observations"]["players"]["rows"],json!([]));
+    app.db(|db| {
+        db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert!(send(read(path)).await.1["observations"]["players"].is_null());
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant",[])?; Ok(()) }).await.unwrap();
     assert_eq!(send(read(path)).await.0,StatusCode::NOT_FOUND);
 }

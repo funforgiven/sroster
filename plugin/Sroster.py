@@ -868,6 +868,79 @@ def guild_member(native):
     }
 
 
+def nearby_party_players(me, party):
+    if not isinstance(party, dict):
+        return None
+    if not party:
+        return []
+    x, y = me.get("x"), me.get("y")
+    if not all(type(v) in (int, float) and abs(v) <= 1_000_000 for v in (x, y)):
+        return None
+    ours = me.get("region")
+    nearby = []
+    for player in party.values():
+        if not isinstance(player, dict) or social_int(player.get("player_id"), 1, 2**32 - 1) is None:
+            continue
+        region = player.get("region")
+        if type(ours) is int and type(region) is int and (ours & 65535) != (region & 65535):
+            continue
+        px, py = player.get("x"), player.get("y")
+        if (all(type(v) in (int, float) and abs(v) <= 1_000_000 for v in (px, py))
+                and (px, py) != (0, 0) and math.hypot(px - x, py - y) < 75):
+            nearby.append(player)
+    return nearby
+
+
+def nearby_player(member, native):
+    gear = None
+    if native and isinstance(member.get("items"), (list, tuple)):
+        items = member["items"]
+        slots = []
+        for item in items[:32]:
+            name = social_label(item.get("name")) if isinstance(item, dict) else None
+            if name is not None:
+                slots.append({
+                    "name": name, "model": social_int(item.get("model"), 1, 2**32 - 1),
+                    "level": social_int(item.get("level"), 0, 255),
+                    "degree": social_int(item.get("degree"), 0, 32), "plus": social_int(item.get("plus"), 0, 255),
+                })
+        gear = slots if slots or not items else None
+    x, y = member.get("x"), member.get("y")
+    position = None
+    if all(type(v) in (int, float) and abs(v) <= 1_000_000 for v in (x, y)):
+        position = {"region": social_region(member.get("region")), "x": x, "y": y}
+    return {
+        "guild": social_label(member.get("guild")), "level": social_int(member.get("level"), 1, 255),
+        "position": position, "gear": gear,
+    }
+
+
+def players_observation(me, party):
+    ours = (social_label(me.get("name")) or "").casefold()
+
+    def other(row):
+        name = social_label(row.get("name")) if isinstance(row, dict) else None
+        return name is not None and name.casefold() != ours
+
+    native = optional_read("get_players")
+    native_available = False
+    if isinstance(native, dict):
+        observed = [row for player_id, row in native.items() if type(player_id) is int and player_id > 0
+                    and isinstance(row, dict) and social_label(row.get("name")) is not None]
+        native_available = bool(observed) or not native
+        visible = [row for row in observed if other(row)]
+        if visible:
+            return {"source": "nearby", "rows": social_rows(visible, 128, lambda row: nearby_player(row, True))}
+    fallback = nearby_party_players(me, party)
+    if fallback is not None:
+        peers = [row for row in fallback if other(row)]
+        if peers or not native_available:
+            return {"source": "party", "rows": social_rows(peers, 128, lambda row: nearby_player(row, False))}
+    if native_available:
+        return {"source": "nearby", "rows": []}
+    return None
+
+
 def social_snapshot(me, party):
     joined_guild = me.get("guild") != ""
     guild = optional_read("get_guild") if joined_guild else {}
@@ -883,6 +956,7 @@ def social_snapshot(me, party):
             "level": social_int(row.get("level"), 1, 255), "online": social_flag(row.get("online")),
             "member_type": social_int(row.get("type"), 0, 255),
         }),
+        "players": players_observation(me, party),
     }
 
 
@@ -1452,6 +1526,13 @@ def post(config, data, route="report", expected_credential=None):
             body = payload_bytes({key: value for key, value in data.items() if key != "activity"})
     if route == "report" and len(body) > 65536 and "native_log" in data:
         body = payload_bytes({key: value for key, value in data.items() if key not in ("activity", "native_log")})
+    if route == "social" and len(body) > 262144 and data["observations"].get("players") is not None:
+        observations = data["observations"]
+        players = observations["players"]
+        reduced = {**players, "rows": [dict(row, gear=None) for row in players["rows"]]}
+        body = payload_bytes(dict(data, observations=dict(observations, players=reduced)))
+        if len(body) > 262144:
+            body = payload_bytes(dict(data, observations=dict(observations, players=None)))
     req = request.Request(endpoint, body,
         headers={"Content-Type":"application/json", "Authorization":"Bearer " + token}, method="POST")
     with client.open(req, timeout=3 if route == "social" else 8) as response:
@@ -2930,24 +3011,10 @@ def trace_targets(me):
 
     # A positive party player ID denotes a spawn in this client. Require a
     # current nearby position as well since party membership can be remote.
-    party = optional_read("get_party")
-    if isinstance(party, dict):
-        for player in party.values():
-            name = target_name(player)
-            if name is None or player.get("hp_percent") == 0:
-                continue
-            player_id = player.get("player_id")
-            if type(player_id) is not int or player_id <= 0:
-                continue
-            region, ours = player.get("region"), me.get("region")
-            if type(region) is int and type(ours) is int and (region & 65535) != (ours & 65535):
-                continue
-            coords = (me.get("x"), me.get("y"), player.get("x"), player.get("y"))
-            if not all(type(n) in (int, float) and -1_000_000 <= n <= 1_000_000 for n in coords):
-                continue
-            x, y, px, py = coords
-            if (px, py) != (0, 0) and math.hypot(px - x, py - y) < 75:
-                names.add(name)
+    for player in nearby_party_players(me, optional_read("get_party")) or []:
+        name = target_name(player)
+        if name is not None and player.get("hp_percent") != 0:
+            names.add(name)
     return sorted(names)[:128], source
 
 

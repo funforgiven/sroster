@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
@@ -6,17 +6,20 @@ import { api } from "./lib/api";
 import { display } from "./measurements";
 
 type Member = { name: string; level: number | null };
+type Position = { region: number | null; x: number; y: number };
 type PartyMember = Member & {
   guild: string | null;
   hp: number | null;
   mp: number | null;
   leader: boolean | null;
   nearby: boolean | null;
-  position: { region: number | null; x: number; y: number } | null;
+  position: Position | null;
 };
 type GuildMember = Member & { online: boolean | null; region: number | null; donated_gp: number | null; authority: number | null };
 type UnionGuild = Member & { count: number | null; master: string | null };
 type AcademyMember = Member & { online: boolean | null; member_type: number | null };
+type PlayerGear = Member & { model: number | null; degree: number | null; plus: number | null };
+type NearbyPlayer = Member & { guild: string | null; position: Position | null; gear: PlayerGear[] | null };
 type SocialFrame = {
   at: number | null;
   fresh: boolean;
@@ -25,6 +28,7 @@ type SocialFrame = {
     guild: GuildMember[] | null;
     guild_union: UnionGuild[] | null;
     academy: AcademyMember[] | null;
+    players?: { source: "nearby" | "party"; rows: NearbyPlayer[] } | null;
   } | null;
 };
 
@@ -47,19 +51,84 @@ function SocialStatus({ result }: { result: ReturnType<typeof useSocial> }) {
   </p>;
 }
 
-function RosterTable<Row extends Member>({ rows, columns }: {
+function RosterTable<Row extends Member>({ rows, columns, nameLabel = "Name", nameCell, rowKey }: {
   rows: Row[];
   columns: { label: string; value: (row: Row) => ReactNode }[];
+  nameLabel?: string;
+  nameCell?: (row: Row) => ReactNode;
+  rowKey?: (row: Row, index: number) => string;
 }) {
   return <div className="table-scroll">
     <table>
-      <thead><tr><th scope="col">Name</th>{columns.map((col) => <th key={col.label} scope="col">{col.label}</th>)}</tr></thead>
-      <tbody>{rows.map((row) => <tr key={row.name}>
-        <th scope="row">{row.name}</th>
+      <thead><tr><th scope="col">{nameLabel}</th>{columns.map((col) => <th key={col.label} scope="col">{col.label}</th>)}</tr></thead>
+      <tbody>{rows.map((row, index) => <tr key={rowKey ? rowKey(row, index) : row.name}>
+        <th scope="row">{nameCell ? nameCell(row) : row.name}</th>
         {columns.map((col) => <td key={col.label}>{col.value(row)}</td>)}
       </tr>)}</tbody>
     </table>
   </div>;
+}
+
+export function PlayersRoster({ id }: { id: string }) {
+  const result = useSocial(id);
+  const frame = result.data;
+  const players = frame?.observations?.players;
+  const detailId = useId();
+  const [selected, setSelected] = useState<string | null>(null);
+  const [clearedAt, setClearedAt] = useState<number | null>(null);
+  const cleared = clearedAt !== null && clearedAt === frame?.at;
+  const rows = !result.error && !cleared ? players?.rows : undefined;
+  const details = rows?.find((row) => row.name === selected);
+
+  return <section className="panel">
+    <div className="row">
+      <h2>{players?.source === "party" ? "Nearby party members" : "Players nearby"}</h2>
+      <div className="actions">
+        <Button variant="outline" disabled={result.isFetching} onClick={() => {
+          setClearedAt(null);
+          void result.refetch();
+        }}>Refresh</Button>
+        <Button variant="outline" disabled={!rows?.length} onClick={() => {
+          setSelected(null);
+          setClearedAt(frame?.at ?? null);
+        }}>Clear</Button>
+      </div>
+    </div>
+    <SocialStatus result={result} />
+    {!result.error && frame?.at != null && (
+      !players ? <p>Nearby player observations are unavailable.</p>
+      : cleared ? <p>Cleared from this view. Refresh to show the latest observation.</p>
+      : !rows?.length ? <p>{players.source === "party" ? "No nearby party members reported." : "No nearby players reported."}</p>
+      : <>
+        <p className="muted">{rows.length} {rows.length === 1 ? "player" : "players"}</p>
+        <RosterTable rows={rows} nameLabel="Player"
+          nameCell={(row) => <button type="button" className="item-name"
+            aria-expanded={selected === row.name} aria-controls={selected === row.name ? detailId : undefined}
+            onClick={() => setSelected((current) => current === row.name ? null : row.name)}>
+            {row.name}
+          </button>}
+          columns={[
+            { label: "Level", value: (row) => display(row.level) },
+            { label: "Guild", value: (row) => display(row.guild) },
+            { label: "Gear", value: (row) => row.gear === null ? "Unavailable" : String(row.gear.length) },
+          ]}
+        />
+      </>
+    )}
+    {details && <section id={detailId} aria-label={`Observed player ${details.name}`}>
+      <h3>{details.name}</h3>
+      {details.position && <p>{details.position.region == null ? "" : `Region ${details.position.region} · `}
+        X {display(details.position.x)} · Y {display(details.position.y)}</p>}
+      {details.gear == null ? <p>Gear observation unavailable.</p>
+        : details.gear.length === 0 ? <p>No gear reported for this player.</p>
+        : <RosterTable rows={details.gear} nameLabel="Item" rowKey={(item, index) => item.name + ":" + index} columns={[
+          { label: "Model", value: (item) => display(item.model) },
+          { label: "Item level", value: (item) => display(item.level) },
+          { label: "Degree", value: (item) => display(item.degree) },
+          { label: "Enhancement", value: (item) => item.plus == null ? "—" : `+${item.plus}` },
+        ]} />}
+    </section>}
+  </section>;
 }
 
 function online(value: boolean | null) {

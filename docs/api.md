@@ -406,6 +406,14 @@ Saving the originating board updates a publication's board and revision in the s
 
 `GET /api/characters/{id}/social` is limited to current character access. It returns `{at, fresh, observations}` with the last accepted frame for the current game session. `fresh` requires both the frame and accepted character reports to have arrived within 90 seconds. No frame returns null `at` and `observations`, with `fresh: false`. A change of account, installation, game session or guild clears the previous frame. Revoked grants return 404. Social observations have no public projection. The authenticated account export includes observations for owned characters without native IDs or the game-session string.
 
+### Nearby players
+
+The optional `observations.players` object is `{source,rows}` with at most 128 distinct player names. `source` is `nearby` for the general phBot Players read or `party` for a fallback observation of spawned party members. The fallback requires a positive player ID, a reported position within 75 native units and matching regions when both are known. The reporter is excluded. A null or omitted object means unavailable. Empty `rows` means no other players were observed through the indicated source. [phBot Players API](https://plugins.phbot.org/phbot-api/players) · [phBot Party API](https://plugins.phbot.org/phbot-api/party)
+
+Each row has `name`, optional `level` and `guild`, nullable `position` with `{region,x,y}`, and nullable `gear`. Gear is supplied by the general read only, with at most 32 entries containing `name`, optional `model`, `level`, `degree`, and `plus`. The publisher strips instance IDs and unlisted fields. An oversized social report can omit gear or the Players observation to preserve other social data. Older publishers can omit the field. A revoked installation hides its Players observation in private reads and exports.
+
+The Players table uses the same authenticated GET for automatic and manual refreshes. Clear hides the current frame in that view until a newer frame arrives or the viewer refreshes. The table remains observational. Trace commands use the independently validated current target list.
+
 ## Private character activity
 
 The existing `POST /v1/report` may include `activity` with nullable arrays `quests` and `pets`. Quest rows are `{id, name, code, npcs, objectives_completed, completed}`. IDs and NPC models are positive unsigned 32-bit game identifiers. Each NPC row has `model` and optional `name`, resolved only when that model appears in native nearby observations. The two completion flags are independent and nullable. The publisher accepts up to 128 quests and projects up to 16 distinct NPCs per quest. [phBot Quest API](https://plugins.phbot.org/phbot-api/quests)
