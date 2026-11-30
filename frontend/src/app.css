@@ -1,0 +1,12 @@
+@import "tailwindcss";
+@import "../style.css";
+@theme inline {
+  --color-primary: var(--mint);
+  --color-primary-foreground: #10201b;
+  --color-foreground: var(--text);
+  --color-background: var(--bg);
+  --color-muted: var(--panel);
+  --color-muted-foreground: var(--soft);
+  --color-border: var(--line);
+  --color-ring: var(--gold);
+}

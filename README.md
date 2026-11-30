@@ -15,9 +15,13 @@ Sroster is a local-first development project for a free Silkroad Online dashboar
 
 Keep each feature’s business rules in the backend and expose its full behavior through a documented API. Tests at the API boundary and in the browser establish parity. Apply SOLID, KISS and YAGNI when choosing module boundaries and adding dependencies. Keep local development and live plugin testing separate from the production rollout.
 
+## Run the frontend
+
+From `frontend/`, run `npm ci` and `npm run dev`. Vite serves `http://localhost:8000` and proxies the HTTP API, sign-in redirects and WebSocket to Axum on port 8001. `npm run build` type-checks TypeScript and produces the independently deployable static assets in `dist/`. Set `SROSTER_API_ORIGIN` to use another development API origin.
+
 ## Run the Axum API
 
-From the repository root, run `cargo run --manifest-path backend/Cargo.toml`. It listens on `127.0.0.1:8001` and opens the existing local SQLite database. Override `SROSTER_BIND`, `SROSTER_DB` or `SROSTER_ORIGIN` for other development setups. The OIDC variables below apply to both backends during migration. Run `cargo test --manifest-path backend/Cargo.toml` to check HTTP and WebSocket access. See the [HTTP and WebSocket contract](docs/api.md).
+From the repository root, run `cargo run --manifest-path backend/Cargo.toml`. It listens on `127.0.0.1:8001` and opens the existing local SQLite database. Override `SROSTER_BIND`, `SROSTER_DB` or `SROSTER_ORIGIN` for other development setups. The OIDC variables below apply to both backends during migration. Axum also accepts `SROSTER_OIDC_PROJECT_ID` for the dedicated project audience that ZITADEL includes alongside the client ID. Run `cargo test --manifest-path backend/Cargo.toml` to check HTTP and WebSocket access. See the [HTTP and WebSocket contract](docs/api.md).
 
 ## Run the Django reference locally
 

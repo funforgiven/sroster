@@ -143,6 +143,8 @@ Use a Vite/React/TypeScript frontend with shadcn/ui (Base UI), TanStack Router f
 | Verify the web client against that contract | Repeat the same use case in the browser with matching results, including errors, stale data, revocation and live updates. |
 | Preserve access boundaries across independently deployed components | Verify session, CSRF, role and scope behavior at the API. Repeat owner, friend, unrelated-user and anonymous cases through the frontend. |
 
+On 2026-11-30 the standalone Vite frontend completed a live ZITADEL sign-in through Axum and showed six online characters over its authenticated WebSocket. The Blade detail view displayed current statistics, equipment and skills, camp, supplies and bag inventory. A real loopback WebSocket test removed a character after grant revocation and closed the connection after session invalidation. The phBot TLS receiver and the remaining management screens are still being migrated.
+
 ## Delivery order
 
 **Local implementation status, 2026-11-30.** The Django application uses database-backed sessions and identifies players by ZITADEL issuer and subject. The authorization-code callback verifies signed ID tokens and the operator's organization claim. Three tests exercised the PKCE redirect, callback, rejected identities, session lifecycle, and CSRF protection using a local signing key. A subsequent browser sign-in against the dedicated localhost client succeeded and created the owner’s local profile. The encrypted infra identity state was round-trip verified after applying the two Sroster additions; the operator deferred the Backblaze download check.

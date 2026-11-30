@@ -1,0 +1,29 @@
+export interface Session {
+  user: { name: string; friend_code: string } | null
+  csrf_token: string | null
+}
+
+export type Measurement = number | string | boolean | null | string[] | Record<string, number> | Item[]
+export interface Item {slot: number; name: string; quantity?: number; plus?: number; durability?: number}
+export interface Character {
+  id: number; name: string; server: string; level: number; received_at: number; online: boolean
+  hp?: number; hp_max?: number; camp?: string; role?: string; xp_rate?: number; inventory?: Item[]
+  [field: string]: Measurement | undefined
+}
+export interface Party {now: number; online: number; mean_rate: number | null; members: Character[]}
+export interface CharacterDetails {character: Character; access: "owner" | "play" | "read"}
+
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) { super(message) }
+}
+export async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(url, {credentials: "same-origin", cache: "no-store", ...options})
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new ApiError(response.status, body?.error ?? `Request failed (${response.status}).`)
+  }
+  return response.status === 204 ? undefined as T : response.json()
+}
+export function post<T>(url: string, csrf: string, data: unknown = {}) {
+  return api<T>(url, {method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf}, body: JSON.stringify(data)})
+}
