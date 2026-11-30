@@ -170,6 +170,9 @@ export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
       <Link to="/map" search={{ character: m.id }}>
         Open character map
       </Link>
+      <Link to="/history" search={{ view: "gold", character: m.id }}>
+        View character gold history
+      </Link>
       <div className="columns">
         {Object.entries(groups).map(([heading, fields]) => (
           <section className="panel" key={heading}>

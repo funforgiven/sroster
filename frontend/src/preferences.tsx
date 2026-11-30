@@ -1,0 +1,142 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "./components/ui/button";
+import { api } from "./lib/api";
+import { useSession } from "./lib/session";
+
+type Selection = {
+  revision: number;
+  aggregation: "summed" | "by_group";
+  excluded: number[];
+};
+type GoldPreferences = Selection & {
+  characters: { id: number; name: string; server: string }[];
+};
+
+const path = "/api/preferences/gold";
+const queryKey = ["gold-preferences"];
+const modes = [["summed", "All summed"], ["by_group", "By group"]] as const;
+
+export function Preferences() {
+  const { data: session } = useSession();
+  const cache = useQueryClient();
+  const [draft, setDraft] = useState<Selection>();
+  const query = useQuery({
+    queryKey,
+    meta: { characterAccess: true },
+    queryFn: () => api<GoldPreferences>(path),
+  });
+  const save = useMutation({
+    mutationFn: (selection: Selection) =>
+      api<Selection>(path, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": session?.csrf_token ?? "",
+        },
+        body: JSON.stringify(selection),
+      }),
+    onSuccess: (saved) => {
+      cache.setQueryData<GoldPreferences>(queryKey, (previous) =>
+        previous && { ...saved, characters: previous.characters },
+      );
+      setDraft(undefined);
+      void cache.invalidateQueries({ queryKey });
+      void cache.invalidateQueries({ queryKey: ["daily-summary"] });
+      void cache.invalidateQueries({ queryKey: ["gold-history"] });
+    },
+  });
+  const data = query.data;
+  const selection = draft ?? data;
+  const readOnly = session?.user?.locked || save.isPending;
+  return (
+    <>
+      <h1>Preferences</h1>
+      <section className="panel" aria-labelledby="gold-preferences-title">
+        <h2 id="gold-preferences-title">Gold</h2>
+        {query.error && <p role="alert">{query.error.message}</p>}
+        {query.isPending && <p role="status">Loading gold preferences…</p>}
+        {data && selection && (
+          <form
+            className="stack"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!draft || readOnly) return;
+              save.mutate({
+                revision: draft.revision,
+                aggregation: draft.aggregation,
+                excluded: data.characters
+                  .filter((c) => draft.excluded.includes(c.id))
+                  .map((c) => c.id),
+              });
+            }}
+          >
+            <fieldset disabled={readOnly}>
+              <legend>On the roster</legend>
+              <div className="actions">
+                {modes.map(([value, label]) => (
+                  <label key={value}>
+                    <input
+                      type="radio"
+                      name="gold-aggregation"
+                      checked={selection.aggregation === value}
+                      onChange={() => setDraft({
+                        revision: selection.revision,
+                        aggregation: value,
+                        excluded: selection.excluded,
+                      })}
+                    />{" "}{label}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset disabled={readOnly}>
+              <legend>Leave out of roster and history gold</legend>
+              <p>These characters keep their individual gold history and their other progress totals.</p>
+              <div className="stack">
+                {data.characters.length === 0 && <p>No accessible characters yet.</p>}
+                {data.characters.map((c) => (
+                  <label key={c.id}>
+                    <input
+                      type="checkbox"
+                      checked={selection.excluded.includes(c.id)}
+                      onChange={(event) => {
+                        const excluded = event.target.checked
+                          ? [...selection.excluded, c.id]
+                          : selection.excluded.filter((id) => id !== c.id);
+                        setDraft({
+                          revision: selection.revision,
+                          aggregation: selection.aggregation,
+                          excluded,
+                        });
+                      }}
+                    />{" "}{c.name} · {c.server}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <div className="actions">
+              <Button type="submit" disabled={!draft || readOnly}>Save gold preferences</Button>
+              {draft && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={save.isPending}
+                  onClick={() => {
+                    setDraft(undefined);
+                    save.reset();
+                    void query.refetch();
+                  }}
+                >
+                  Discard and reload
+                </Button>
+              )}
+            </div>
+            {save.error && <p role="alert">{save.error.message}</p>}
+            {save.isSuccess && !draft && <p role="status">Gold preferences saved.</p>}
+          </form>
+        )}
+      </section>
+    </>
+  );
+}

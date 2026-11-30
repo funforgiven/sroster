@@ -75,6 +75,7 @@ function DashboardLayout() {
                 <Link to="/installations">Installations</Link>
                 <Link to="/sharing">Sharing</Link>
                 <Link to="/overlay">Stream overlay</Link>
+                <Link to="/preferences">Preferences</Link>
               </nav>
               <div className="user">
                 <span className={online ? "online" : "muted"}>
@@ -129,6 +130,11 @@ const account = createRoute({
   getParentRoute: () => root,
   path: "/account",
   component: lazyRouteComponent(() => import("./account"), "Account"),
+});
+const preferences = createRoute({
+  getParentRoute: () => root,
+  path: "/preferences",
+  component: lazyRouteComponent(() => import("./preferences"), "Preferences"),
 });
 const party = createRoute({
   getParentRoute: () => root,
@@ -199,11 +205,23 @@ const schedules = createRoute({
 const history = createRoute({
   getParentRoute: () => root,
   path: "/history",
-  validateSearch: (search: Record<string, unknown>): { mark?: string } =>
-    typeof search.mark === "string" &&
-    /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(search.mark)
-      ? { mark: search.mark }
-      : {},
+  validateSearch: (search: Record<string, unknown>): {
+    mark?: string;
+    view?: "events" | "drops" | "levels" | "guild-storage" | "gold" | "summary";
+    character?: number;
+  } => {
+    const { view, mark, character } = search;
+    return {
+      mark: typeof mark === "string" &&
+        /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(mark)
+        ? mark : undefined,
+      view: view === "events" || view === "drops" || view === "levels" ||
+        view === "guild-storage" || view === "gold" || view === "summary"
+        ? view : undefined,
+      character: view === "gold" && typeof character === "number" &&
+        Number.isSafeInteger(character) && character > 0 ? character : undefined,
+    };
+  },
   component: lazyRouteComponent(() => import("./history"), "History"),
 });
 const market = createRoute({
@@ -245,6 +263,7 @@ const router = createRouter({
     notifications,
     installs,
     account,
+    preferences,
     friends,
     overlay,
     stream,

@@ -58,12 +58,12 @@ const journals = {
 };
 type Journal = keyof typeof journals;
 const views = [
-  "Events",
-  "Drops",
-  "Levels",
-  "Guild storage",
-  "Gold",
-  "Daily summary",
+  ["events", "Events"],
+  ["drops", "Drops"],
+  ["levels", "Levels"],
+  ["guild-storage", "Guild storage"],
+  ["gold", "Gold"],
+  ["summary", "Daily summary"],
 ] as const;
 
 function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
@@ -112,36 +112,40 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
 }
 
 export function History() {
-  const [view, setView] = useState<(typeof views)[number]>("Events");
+  const { view = "events", character } = useSearch({ from: "/history" });
+  const navigate = useNavigate({ from: "/history" });
   return (
     <>
       <h1>History</h1>
       <div className="actions history-views" aria-label="History views">
-        {views.map((label) => (
+        {views.map(([value, label]) => (
           <Button
             key={label}
-            variant={view === label ? "default" : "outline"}
-            aria-pressed={view === label}
-            onClick={() => setView(label)}
+            variant={view === value ? "default" : "outline"}
+            aria-pressed={view === value}
+            onClick={() => void navigate({
+              to: "/history",
+              search: (old) => ({ ...old, view: value, character: undefined }),
+            })}
           >
             {label}
           </Button>
         ))}
       </div>
-      {view === "Guild storage" ? (
+      {view === "guild-storage" ? (
         <Suspense fallback={<p role="status">Loading guild storage…</p>}>
           <GuildStorage />
         </Suspense>
-      ) : view === "Gold" ? (
+      ) : view === "gold" ? (
         <Suspense fallback={<p role="status">Loading gold history…</p>}>
-          <GoldHistoryView />
+          <GoldHistoryView key={character ?? "roster"} character={character} />
         </Suspense>
-      ) : view === "Daily summary" ? (
+      ) : view === "summary" ? (
         <Suspense fallback={<p role="status">Loading daily summary…</p>}>
           <DailySummary />
         </Suspense>
       ) : (
-        <EventHistory key={view} view={view} />
+        <EventHistory key={view} view={view === "drops" ? "Drops" : view === "levels" ? "Levels" : "Events"} />
       )}
     </>
   );
@@ -195,7 +199,7 @@ function EventHistory({ view }: { view: Journal }) {
     setConfirm(false);
     void navigate({
       to: "/history",
-      search: mark ? { mark } : {},
+      search: (old) => ({ ...old, mark }),
       replace: true,
     });
   }

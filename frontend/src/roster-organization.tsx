@@ -244,6 +244,8 @@ export function OrganizedRoster({
       }),
     onSuccess: (next) => {
       queries.setQueryData(queryKey, next);
+      void queries.invalidateQueries({ queryKey: ["daily-summary"] });
+      void queries.invalidateQueries({ queryKey: ["gold-history"] });
       setEditor(null);
       setRemove(null);
     },

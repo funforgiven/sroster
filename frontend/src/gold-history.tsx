@@ -32,7 +32,7 @@ function GoldByDay({ days }: Pick<GoldHistory, "days">) {
   return (
     <section className="panel">
       <h2>Gold by day</h2>
-      <figure aria-label="Daily carried gold changes" className="gold-chart">
+      <figure aria-label="Daily gold changes" className="gold-chart">
         {days.map((d) => (
           <div
             className="gold-chart-day"
@@ -84,15 +84,16 @@ function GoldByDay({ days }: Pick<GoldHistory, "days">) {
   );
 }
 
-export default function GoldHistoryView() {
+export default function GoldHistoryView({ character }: { character?: number }) {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  const [basis, setBasis] = useState("carried");
+  const [basis, setBasis] = useState("adjusted");
   const [period, setPeriod] = useState(30);
   const [group, setGroup] = useState("");
   const [start, setStart] = useState("00:00");
   const [draftStart, setDraftStart] = useState(start);
   const org = useQuery({
     meta: { characterAccess: true },
+    enabled: character === undefined,
     queryKey: ["roster-organization"],
     queryFn: () =>
       api<{ groups: { id: string; name: string }[] }>(
@@ -105,10 +106,12 @@ export default function GoldHistoryView() {
     basis,
     start,
   });
-  if (group) params.set("group", group);
+  const activeGroup = org.data?.groups.some((g) => g.id === group) ? group : "";
+  if (character !== undefined) params.set("character", String(character));
+  else if (activeGroup) params.set("group", activeGroup);
   const result = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["gold-history", timezone, period, start, group, basis],
+    queryKey: ["gold-history", timezone, period, start, activeGroup, basis, character],
     queryFn: () => api<GoldHistory>("/api/history/gold?" + params),
     refetchInterval: 15000,
   });
@@ -142,17 +145,22 @@ export default function GoldHistoryView() {
             ))}
           </select>
         </label>
-        <label>
-          Roster group{" "}
-          <select value={group} onChange={(e) => setGroup(e.target.value)}>
-            <option value="">Every character</option>
-            {org.data?.groups.map((g) => (
-              <option value={g.id} key={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {character === undefined ? (
+          <>
+            <label>
+              Roster group{" "}
+              <select value={activeGroup} onChange={(e) => setGroup(e.target.value)}>
+                <option value="">All included characters</option>
+                {org.data?.groups.map((g) => (
+                  <option value={g.id} key={g.id}>{g.name}</option>
+                ))}
+              </select>
+            </label>
+            <Link to="/preferences">Gold preferences</Link>
+          </>
+        ) : (
+          <Link to="/history" search={{ view: "gold" }}>Show roster gold history</Link>
+        )}
         <form
           className="actions"
           onSubmit={(e) => {
@@ -194,6 +202,7 @@ export default function GoldHistoryView() {
         <>
           <section className="panel">
             <h2>
+              {character !== undefined && data.characters[0] && `${data.characters[0].name} · `}
               {basis === "carried"
                 ? "Carried gold change"
                 : "Deposit-adjusted gold change"}
@@ -249,7 +258,7 @@ export default function GoldHistoryView() {
                 </table>
               </div>
             ) : (
-              <p>No accessible characters in this selection.</p>
+              <p>No characters counted in this selection.</p>
             )}
           </section>
         </>

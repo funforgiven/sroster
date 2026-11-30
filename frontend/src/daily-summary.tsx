@@ -28,6 +28,12 @@ interface CharacterDay extends Metrics {
 interface Summary {
   characters: CharacterDay[];
   totals: Metrics;
+  gold: {
+    change: number | null;
+    aggregation: "summed" | "by_group";
+    groups: { id: string | number; name: string; server: string | null; change: number | null }[];
+    characters: { id: number; change: number | null }[];
+  };
 }
 function localDay(date: Date) {
   return [
@@ -56,7 +62,6 @@ function duration(n: number | null) {
 }
 const measures: [keyof Metrics, string][] = [
   ["levels_change", "Levels gained"],
-  ["carried_gold_change", "Carried gold change"],
   ["kills", "Kills"],
   ["deaths", "Deaths"],
   ["rare_drops", "Rare drops"],
@@ -81,25 +86,41 @@ export function TodayPanel() {
   return (
     <section className="panel" aria-label="Today">
       <h2>Today</h2>
+      <div className="actions">
+        <Link to="/preferences">Change what gold counts</Link>
+        <Link to="/history" search={{ view: "summary" }}>Day summary</Link>
+      </div>
       {result.error ? (
         <p role="alert">{result.error.message}</p>
       ) : !data ? (
         <p role="status">Loading today’s totals…</p>
       ) : (
-        <dl className="gold-summary">
-          {[
-            ["Carried gold change", number(data.totals.carried_gold_change)],
-            ["EXP gained", number(data.totals.xp_change)],
-            ["Botting time", duration(data.totals.bot_seconds)],
-            ["Deaths", number(data.totals.deaths)],
-            ["Rare drops", number(data.totals.rare_drops)],
-          ].map(([title, value]) => (
-            <div key={title}>
-              <dt>{title}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
+        <>
+          <dl className="gold-summary">
+            {[
+              ["Gold change", number(data.gold.change)],
+              ["EXP gained", number(data.totals.xp_change)],
+              ["Botting time", duration(data.totals.bot_seconds)],
+              ["Deaths", number(data.totals.deaths)],
+              ["Rare drops", number(data.totals.rare_drops)],
+            ].map(([title, value]) => (
+              <div key={title}>
+                <dt>{title}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {data.gold.aggregation === "by_group" && data.gold.groups.length > 0 && (
+            <dl aria-label="Gold by group" className="gold-summary">
+              {data.gold.groups.map((group) => (
+                <div key={group.id}>
+                  <dt>{group.name}{group.server && ` · ${group.server}`}</dt>
+                  <dd>{number(group.change)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </>
       )}
     </section>
   );
@@ -109,6 +130,9 @@ export function DailySummary() {
   const today = localDay(new Date());
   const [day, setDay] = useState(today);
   const { result, timezone } = useDay(day, today);
+  const gold = new Map<number, number | null>(
+    result.data?.gold.characters.map((row) => [row.id, row.change]),
+  );
   return (
     <>
       <div className="panel actions">
@@ -140,11 +164,15 @@ export function DailySummary() {
         <p role="alert">{result.error.message}</p>
       ) : result.isPending ? (
         <p role="status">Loading daily summary…</p>
-      ) : result.data.characters.length === 0 ? (
+      ) : result.data.characters.length === 0 && result.data.gold.change == null ? (
         <p>No character activity recorded for this day.</p>
       ) : (
         <>
           <div className="summary-metrics" aria-label="Fleet totals">
+            <div className="panel">
+              <span>Gold change</span>
+              <strong>{number(result.data.gold.change)}</strong>
+            </div>
             {measures.map(([key, title]) => (
               <div className="panel" key={key}>
                 <span>{title}</span>
@@ -177,7 +205,7 @@ export function DailySummary() {
                   {[
                     ["EXP change", number(c.xp_change)],
                     ["Levels gained", number(c.levels_change, 3)],
-                    ["Carried gold change", number(c.carried_gold_change)],
+                    ...(gold.has(c.id) ? [["Gold change", number(gold.get(c.id) ?? null)]] : []),
                     ["SP change", number(c.sp_change)],
                     ["Kills", number(c.kills)],
                     ["Deaths", number(c.deaths)],
