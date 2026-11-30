@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ChatComposer } from "./chat-compose";
+import { ChatFilterControls, useChatDisplay } from "./chat-filters";
 import { api } from "./lib/api";
+import { chatCategories, chatCategory, matchesChatSearch, type ChatFilter } from "./lib/chat-categories";
 import { useSession } from "./lib/session";
 import {
   generateChatKey, importChatKey, openReceivedChat,
@@ -32,7 +34,9 @@ function retained(oldest: number | null, ...pages: Envelope[][]) {
   return [...unique.values()].sort((a, b) => b.sequence - a.sequence);
 }
 
-export default function GameChat({ character, compact = false }: { character: string; compact?: boolean }) {
+export default function GameChat({ character, compact = false, filter }: {
+  character: string; compact?: boolean; filter?: ChatFilter;
+}) {
   const session = useSession();
   const scope = session.isSuccess ? session.data.cache_scope : null;
   const unlocked = Boolean(scope && session.data?.user && !session.data.user.locked);
@@ -46,15 +50,27 @@ export default function GameChat({ character, compact = false }: { character: st
       {!compact && <h2>Game chat</h2>}
       {session.data?.user?.locked ? <p>Unlock the dashboard to open chat.</p>
         : !window.isSecureContext || !window.crypto?.subtle ? <p>Game chat needs a secure browser connection.</p>
-        : unlocked && scope ? (
+        : unlocked && scope ? (filter ? (
           <OwnerChat key={scope + ":" + character} scope={scope} character={character}
-            csrf={session.data?.csrf_token ?? ""} />
-        ) : session.isSuccess && session.data.user ? <p>Chat requires an updated Sroster API.</p> : null}
+            csrf={session.data?.csrf_token ?? ""} filter={filter} />
+        ) : <StandaloneOwnerChat key={scope + ":" + character} scope={scope} character={character}
+          csrf={session.data?.csrf_token ?? ""} />)
+          : session.isSuccess && session.data.user ? <p>Chat requires an updated Sroster API.</p> : null}
     </section>
   );
 }
 
-function OwnerChat({ scope, character, csrf }: { scope: string; character: string; csrf: string }) {
+type OwnerScope = { scope: string; character: string; csrf: string };
+
+function StandaloneOwnerChat(props: OwnerScope) {
+  const display = useChatDisplay();
+  return <>
+    <ChatFilterControls display={display} />
+    <OwnerChat {...props} filter={display.filter} />
+  </>;
+}
+
+function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: ChatFilter }) {
   const client = useQueryClient();
   const path = `/api/characters/${encodeURIComponent(character)}/chat`;
   const cache = ["chat-inbox", scope, character];
@@ -260,7 +276,7 @@ function OwnerChat({ scope, character, csrf }: { scope: string; character: strin
       {failure && <p role="alert">{failure}</p>}
       {binding && key && (
         <div key={binding}>
-          <ChatMessages binding={binding} secret={key} inbox={ready} path={path}
+          <ChatMessages binding={binding} secret={key} inbox={ready} path={path} filter={filter}
             refresh={() => { void inbox.refetch(); }} />
           <ChatComposer binding={binding} secret={key} scope={scope} csrf={csrf} path={path} />
         </div>
@@ -269,13 +285,12 @@ function OwnerChat({ scope, character, csrf }: { scope: string; character: strin
   );
 }
 
-function ChatMessages({ binding, secret, inbox, path, refresh }: {
-  binding: string; secret: CryptoKey; inbox: Inbox; path: string; refresh: () => void;
+function ChatMessages({ binding, secret, inbox, path, refresh, filter }: {
+  binding: string; secret: CryptoKey; inbox: Inbox; path: string; refresh: () => void; filter: ChatFilter;
 }) {
   const [earlier, setEarlier] = useState<{ messages: Envelope[]; cursor: number | null } | null>(null);
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState("");
-  const [channel, setChannel] = useState("");
   const [view, setView] = useState<{
     packets: Envelope[]; secret: CryptoKey; rows: (ReceivedChat & { id: string; at: number })[]; invalid: number;
   } | null>(null);
@@ -305,9 +320,8 @@ function ChatMessages({ binding, secret, inbox, path, refresh }: {
     return () => { active = false; };
   }, [binding, packets, secret]);
   const visible = view?.packets === packets && view.secret === secret ? view : null;
-  const types = [...new Set(visible?.rows.map((row) => row.type))].sort((a, b) => a - b);
-  const filter = types.some((type) => String(type) === channel) ? channel : "";
-  const rows = visible?.rows.filter((row) => !filter || String(row.type) === filter) ?? [];
+  const rows = visible?.rows.filter((row) => filter.categories.includes(chatCategory(row.type))
+    && matchesChatSearch(filter.search, row.sender, row.text)) ?? [];
   const cursor = earlier ? earlier.cursor : inbox.next_before;
   const more = cursor !== null && inbox.oldest_sequence !== null && cursor > inbox.oldest_sequence;
   async function loadMore() {
@@ -332,15 +346,6 @@ function ChatMessages({ binding, secret, inbox, path, refresh }: {
   }
   return (
     <div>
-      {types.length > 0 && (
-        <label className="actions">
-          Channel
-          <select value={filter} onChange={(event) => setChannel(event.target.value)}>
-            <option value="">All channels</option>
-            {types.map((type) => <option value={type} key={type}>Channel {type}</option>)}
-          </select>
-        </label>
-      )}
       {visible && visible.invalid > 0 && <p role="status">{visible.invalid} messages could not be authenticated.</p>}
       {!visible && packets.length > 0 ? <p role="status">Decrypting messages…</p>
         : rows.length ? (
@@ -348,13 +353,13 @@ function ChatMessages({ binding, secret, inbox, path, refresh }: {
             {rows.map((row) => (
               <li key={row.id}>
                 <time dateTime={new Date(row.at * 1000).toISOString()}>{new Date(row.at * 1000).toLocaleString()}</time>
-                <span className="muted">Channel {row.type}</span>
+                <span className="muted" title={`Native channel ${row.type}`}>{chatCategories[chatCategory(row.type)]}</span>
                 {row.sender && <strong>{row.sender}</strong>}
                 <span className="chat-text">{row.text}</span>
               </li>
             ))}
           </ol>
-        ) : <p>No readable messages yet.</p>}
+        ) : <p>{visible?.rows.length ? "No messages match the current filters." : "No readable messages yet."}</p>}
       {more && <Button variant="outline" disabled={loading} onClick={() => void loadMore()}>
         {loading ? "Loading…" : "Load earlier messages"}
       </Button>}

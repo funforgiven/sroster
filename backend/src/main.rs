@@ -301,6 +301,7 @@ fn router(state: db::App) -> Router {
         .route("/api/history/gold", get(gold::history))
         .route("/api/history/gold/today", get(gold::today))
         .route("/api/preferences/overview-layouts", get(organization::overviews::get).put(organization::overviews::save))
+        .route("/api/preferences/chat", get(chat::preferences::get).put(chat::preferences::save))
         .route("/api/layout-gallery", get(organization::gallery::browse).post(organization::gallery::publish))
         .route("/api/layout-gallery/mine", get(organization::gallery::mine))
         .route("/api/layout-gallery/{id}", get(organization::gallery::detail)

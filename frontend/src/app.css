@@ -740,6 +740,10 @@ body:has(.stream-page) {
 .game-chat .chat-transfer input[readonly] { width: 100%; font-family: ui-monospace, monospace; }
 .chat-messages { margin-bottom: .75rem; }
 .chat-text { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.chat-filters { align-items: flex-start; }
+.chat-filters details summary { min-height: 2.75rem; cursor: pointer; color: var(--mint); }
+.chat-filters fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem .75rem; }
+.chat-filters fieldset label { display: flex; align-items: center; gap: .4rem; }
 .chat-compose { margin-top: .85rem; padding-top: .7rem; border-top: 1px solid var(--line); }
 .chat-compose input:not([type=checkbox]) { width: 100%; }
 .roster-live-panel { margin-block: 1rem; }

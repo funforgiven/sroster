@@ -459,6 +459,12 @@ The phBot publisher explicitly opts in by server and character. It imports AES-G
 
 The browser generates or imports the key locally with Web Crypto. The browser can remember the non-extractable key in IndexedDB under the pairing binding. Forgetting the key affects this browser. Removing the pairing changes the server state and clears the inbox. The dashboard lock hides the decrypted view. Signed-in owners open messages and filter observed native channel numbers in the character view or dashboard console. The API and WebSocket carry ciphertext or refresh metadata only. [Web Cryptography API key storage](https://www.w3.org/TR/webcrypto/#key-storage)
 
+### Chat display preferences
+
+`GET /api/preferences/chat` returns `settings` with a `revision` and `categories` array, plus the allowed category IDs in `available`. `PUT` accepts the settings with the current revision, an unlocked session and CSRF. An empty selection hides all categories. Unknown or repeated categories return 400 and a stale revision returns 409. New players start with all fourteen choices enabled. The settings belong to the current Sroster account and apply to Console Chat and the character chat view.
+
+Chat search is applied in the browser to the currently loaded and decrypted messages. It combines terms across sender and text, then applies the saved categories. Console Chat also filters its scoped Unique announcements in the browser. Search text is never sent by either query and is not persisted. Supported native channel numbers have readable labels. Unqualified numbers appear under Other with their native number available in the row. Party Union and Note are separate settings with native mapping still to qualify. [xChat callback mapping](https://github.com/JellyBitz/phBot-xPlugins/blob/master/xChat.py) · [SROMC callback mapping](https://github.com/ilkerccom/sromc-plugin/blob/main/SROMCv0-9-5.py)
+
 ### Outgoing encrypted chat
 
 The browser requests the sender's current capability separately from the inbox. The publisher advertises `chat_send_channels` and its confirmed `chat_send_binding` in its accepted report, associated with the private `game_session`. Channel, target and message text are sealed together. Accepted channel names are `all`, `private`, `party`, `guild`, `union`, `stall`, `note` and `global`, where enabled by the publisher.

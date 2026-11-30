@@ -213,6 +213,12 @@ CREATE TABLE IF NOT EXISTS map_event_positions (
 );
 CREATE INDEX IF NOT EXISTS map_event_positions_by_region ON map_event_positions(region,event);
 
+CREATE TABLE IF NOT EXISTS chat_preferences (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    categories TEXT NOT NULL CHECK(json_type(categories)='array')
+);
+
 CREATE TABLE IF NOT EXISTS chat_pairings (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
     installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,

@@ -1,6 +1,8 @@
 import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Character } from "./lib/api";
+import { matchesChatSearch } from "./lib/chat-categories";
+import { ChatFilterControls, useChatDisplay } from "./chat-filters";
 
 const GameChat = lazy(() => import("./chat"));
 
@@ -12,7 +14,7 @@ type Announcement = {
   reporters: { id: number; name: string }[];
 };
 
-function UniqueAnnouncements({ character }: { character?: number }) {
+function UniqueAnnouncements({ character, search }: { character?: number; search: string }) {
   const path = character === undefined ? "/api/console/uniques" : `/api/console/uniques?character=${character}`;
   const query = useQuery({
     queryKey: ["console-uniques", character ?? "all"],
@@ -20,12 +22,15 @@ function UniqueAnnouncements({ character }: { character?: number }) {
     meta: { characterAccess: true },
     refetchInterval: 5000,
   });
+  const shown = query.data?.announcements.filter((row) => matchesChatSearch(
+    search, row.name, row.server, ...row.reporters.map((reporter) => reporter.name),
+  )) ?? [];
   return <section aria-label="Unique announcements">
     <h3>Unique announcements</h3>
     {query.error ? <p role="alert">{query.error.message}</p>
       : query.isPending ? <p role="status">Loading Unique announcements…</p>
-      : query.data?.announcements.length ? <ol className="console-entries">
-        {query.data.announcements.map(({ id, at, server, name, reporters }) => <li key={id}>
+      : shown.length ? <ol className="console-entries">
+        {shown.map(({ id, at, server, name, reporters }) => <li key={id}>
           <time dateTime={new Date(at * 1000).toISOString()}>{new Date(at * 1000).toLocaleTimeString()}</time>
           <strong>{name}</strong>
           <span>{server}</span>
@@ -33,13 +38,14 @@ function UniqueAnnouncements({ character }: { character?: number }) {
             {reporters.length === 1 ? `Seen by ${reporters[0].name}` : `Seen by ${reporters.length} characters`}
           </span>
         </li>)}
-      </ol> : <p>No recent Unique announcements.</p>}
+      </ol> : <p>{search.trim() ? "No Unique announcements match the current search." : "No recent Unique announcements."}</p>}
   </section>;
 }
 
 export default function ConsoleChat({ members, character, reporter, onReporter }: {
   members: Character[]; character?: number; reporter: string; onReporter: (reporter: string) => void;
 }) {
+  const display = useChatDisplay();
   const selected = members.find((member) => character === undefined
     ? String(member.id) === reporter : member.id === character);
   return <div className="stack">
@@ -52,10 +58,12 @@ export default function ConsoleChat({ members, character, reporter, onReporter }
         </option>)}
       </select>
     </label>}
-    <UniqueAnnouncements character={character ?? selected?.id} />
+    <ChatFilterControls display={display} />
+    {display.filter.categories.includes("unique") &&
+      <UniqueAnnouncements character={character ?? selected?.id} search={display.filter.search} />}
     {selected?.access === "owner" ? (
       <Suspense fallback={<p role="status">Opening game chat…</p>}>
-        <GameChat key={selected.id} character={String(selected.id)} compact />
+        <GameChat key={selected.id} character={String(selected.id)} compact filter={display.filter} />
       </Suspense>
     ) : <p>{selected ? "Encrypted chat is available to the character owner."
       : "Select one of your characters to open its encrypted chat."}</p>}

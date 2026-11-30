@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub(crate) mod outgoing;
+pub(crate) mod preferences;
 
 const RETENTION: i64 = 7 * 86400;
 const MAX_MESSAGES: i64 = 1000;

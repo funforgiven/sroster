@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
 import { test } from "node:test";
 import { generateChatKey, importChatKey, openReceivedChat, sealChatSend } from "../src/lib/chat-crypto.ts";
+import { allChatCategories, chatCategory, matchesChatSearch } from "../src/lib/chat-categories.ts";
 
 const raw = Buffer.from(Array.from({ length: 32 }, (_, i) => i));
 const token = `sroster-chat-v1.${raw.toString("base64url")}`;
@@ -9,6 +10,23 @@ const binding = "b1b55555-1111-4111-a111-111111111111";
 const id = "c2c55555-2222-4222-b222-222222222222";
 const at = 1796000000;
 const message = { type: 2, sender: "Fixture 송", text: "A synthetic message." };
+
+test("chat categories keep unsupported channel numbers in Other and preserve separate category choices", () => {
+  assert.equal(allChatCategories.length, 14);
+  assert.equal(chatCategory(2), "private");
+  assert.equal(chatCategory(3), "gm");
+  assert.equal(chatCategory(11), "union");
+  assert.equal(chatCategory(65535), "other");
+  assert.ok(allChatCategories.includes("party_union"));
+  assert.ok(allChatCategories.includes("note"));
+});
+
+test("chat search matches all words across text and sender with Unicode normalization", () => {
+  assert.ok(matchesChatSearch("BOW ÉBÈNE", "E\u0301bène", "A bow appeared"));
+  assert.ok(matchesChatSearch("appeared BOW", null, "A bow appeared"));
+  assert.ok(!matchesChatSearch("unknown BOW", null, "A bow appeared"));
+  assert.ok(matchesChatSearch("  ", null, "A bow appeared"));
+});
 
 test("imports the publisher format into a non-extractable key", async () => {
   const imported = await importChatKey(token);
