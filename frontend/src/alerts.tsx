@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { Popover } from "@base-ui/react/popover";
+import { Bell } from "lucide-react";
 import { api, post } from "./lib/api";
-import { Button } from "./components/ui/button";
+import { Button, buttonVariants } from "./components/ui/button";
 import { PageTour } from "./guided-tours";
 import { QuietHours } from "./quiet-hours";
 import { DiscordAlerts } from "./discord-alerts";
@@ -28,6 +30,7 @@ type Alert = {
   server: string | null;
   label: string | null;
   amount: number | null;
+  position?: { region: number; x: number; y: number } | null;
 };
 const names: Record<string, string> = {
   game_disconnect: "Disconnected from the game",
@@ -65,6 +68,91 @@ const triggerGroups = [
 const settingsKey = ["alert-settings"],
   inboxKey = ["game-alerts"];
 
+function useAlerts() {
+  return useQuery({
+    meta: { characterAccess: true },
+    queryKey: inboxKey,
+    queryFn: () => api<{ unread: number; alerts: Alert[] }>("/api/alerts"),
+    refetchInterval: 5000,
+  });
+}
+
+function useAlertRead(csrf: string) {
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number | "all") => post(
+      id === "all" ? "/api/alerts/read-all" : `/api/alerts/${id}/read`, csrf,
+    ),
+    onSuccess: () => cache.invalidateQueries({ queryKey: inboxKey }),
+  });
+}
+
+const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const coordinate = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+
+function alertLocation({ position }: Alert) {
+  if (!position) return null;
+  return `Region ${position.region} · ${coordinate.format(position.x)}, ${coordinate.format(position.y)}`;
+}
+
+function age(at: number) {
+  const seconds = Math.max(0, Math.floor(Date.now() / 1000) - at);
+  if (seconds < 60) return relative.format(-seconds, "second");
+  if (seconds < 3600) return relative.format(-Math.floor(seconds / 60), "minute");
+  if (seconds < 86400) return relative.format(-Math.floor(seconds / 3600), "hour");
+  return relative.format(-Math.floor(seconds / 86400), "day");
+}
+
+export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
+  const [open, setOpen] = useState(false);
+  const query = useAlerts();
+  const read = useAlertRead(csrf);
+  const unread = query.data?.unread;
+  const disabled = locked || !csrf || read.isPending;
+  const recent = query.data?.alerts.slice(0, 10) ?? [];
+  return <Popover.Root open={open} onOpenChange={setOpen} modal="trap-focus">
+    <Popover.Trigger className={buttonVariants({ variant: "outline", size: "lg" })}
+      aria-label={unread === undefined ? "Notifications" : `Notifications: ${unread} unread`}>
+      <Bell aria-hidden="true" />
+      {!!unread && <span aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
+    </Popover.Trigger>
+    <Popover.Portal>
+      <Popover.Positioner className="alert-bell-position" side="bottom" align="start" sideOffset={8} collisionPadding={8}>
+        <Popover.Popup className="alert-bell-popup">
+          <Popover.Title>Notifications</Popover.Title>
+          <Button variant="outline" disabled={disabled || !unread} onClick={() => read.mutate("all")}>
+            Mark all as read
+          </Button>
+          {read.error && <p role="alert">{read.error.message}</p>}
+          {query.error ? <p role="alert">{query.error.message}</p>
+            : query.isPending ? <p role="status">Loading alerts…</p>
+            : recent.length ? <ul className="alert-bell-rows">
+              {recent.map((alert) => <li key={alert.id}>
+                <div className="row">
+                  <strong>{names[alert.kind] ?? "Gameplay alert"}</strong>
+                  {!alert.read && <small>Unread</small>}
+                </div>
+                {alert.label && <p>{alert.label}</p>}
+                <small>
+                  {alert.character && `${alert.name} · ${alert.server} · `}
+                  <time dateTime={new Date(alert.at * 1000).toISOString()}>{age(alert.at)}</time>
+                </small>
+                {alert.position && <p>{alertLocation(alert)}</p>}
+                {!alert.read && <Button variant="ghost" disabled={disabled} onClick={() => read.mutate(alert.id)}>
+                  Mark read
+                </Button>}
+              </li>)}
+            </ul> : <p>No alerts yet.</p>}
+          <div className="row">
+            <Link to="/alerts" onClick={() => setOpen(false)}>All alerts</Link>
+            <Popover.Close className={buttonVariants({ variant: "ghost" })}>Close</Popover.Close>
+          </div>
+        </Popover.Popup>
+      </Popover.Positioner>
+    </Popover.Portal>
+  </Popover.Root>;
+}
+
 export function Alerts({ csrf }: { csrf: string }) {
   const client = useQueryClient();
   const session = useSession();
@@ -73,12 +161,7 @@ export function Alerts({ csrf }: { csrf: string }) {
     queryKey: settingsKey,
     queryFn: () => api<Options>("/api/alerts/settings"),
   });
-  const inbox = useQuery({
-    meta: { characterAccess: true },
-    queryKey: inboxKey,
-    queryFn: () => api<{ unread: number; alerts: Alert[] }>("/api/alerts"),
-    refetchInterval: 5000,
-  });
+  const inbox = useAlerts();
   const save = useMutation({
     mutationFn: (data: Settings) =>
       api<Options>("/api/alerts/settings", {
@@ -93,10 +176,7 @@ export function Alerts({ csrf }: { csrf: string }) {
     mutationFn: () => post("/api/alerts/test", csrf),
     onSuccess: update,
   });
-  const read = useMutation({
-    mutationFn: (id: number) => post(`/api/alerts/${id}/read`, csrf),
-    onSuccess: update,
-  });
+  const read = useAlertRead(csrf);
   const prefs = settings.data?.settings;
   const terms = prefs?.watch_terms ?? [];
   const disabled = !csrf || session.data?.user?.locked === true || save.isPending;
@@ -216,10 +296,11 @@ export function Alerts({ csrf }: { csrf: string }) {
       )}
       <QuietHours labels={names} />
       <section>
-        <h2>
-          Recent alerts
-          {inbox.data?.unread ? ` · ${inbox.data.unread} unread` : ""}
-        </h2>
+        <div className="row">
+          <h2>Recent alerts{inbox.data?.unread ? ` · ${inbox.data.unread} unread` : ""}</h2>
+          <Button variant="outline" disabled={disabled || read.isPending || !inbox.data?.unread}
+            onClick={() => read.mutate("all")}>Mark all as read</Button>
+        </div>
         {read.error && <p role="alert">{read.error.message}</p>}
         {inbox.error ? (
           <p role="alert">{inbox.error.message}</p>
@@ -250,6 +331,7 @@ export function Alerts({ csrf }: { csrf: string }) {
                   </p>
                 )}
                 {a.label && <p>{a.label}</p>}
+                {a.position && <p>{alertLocation(a)}</p>}
                 <time dateTime={new Date(a.at * 1000).toISOString()}>
                   {new Date(a.at * 1000).toLocaleString()}
                 </time>
@@ -257,7 +339,7 @@ export function Alerts({ csrf }: { csrf: string }) {
               {!a.read && (
                 <Button
                   variant="outline"
-                  disabled={read.isPending}
+                  disabled={disabled || read.isPending}
                   onClick={() => read.mutate(a.id)}
                 >
                   Mark read

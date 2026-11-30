@@ -656,6 +656,20 @@ body:has(.stream-page) {
 }
 .alert-settings .alert-watch-list { display: block; }
 .alert-watch-list input, .alert-watch-list li span { min-width: 0; overflow-wrap: anywhere; }
+.alert-bell-position { z-index: 40; }
+.alert-bell-popup {
+  width: min(22rem, calc(100vw - 2rem));
+  display: grid;
+  gap: .65rem;
+  padding: .9rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--panel);
+  box-shadow: 0 12px 30px #0004;
+}
+.alert-bell-rows { max-height: min(20rem, 55vh); overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.alert-bell-rows li { padding: .5rem .25rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.alert-bell-rows li p { margin: .25rem 0; }
 
 .profile-settings summary {
   cursor: pointer;

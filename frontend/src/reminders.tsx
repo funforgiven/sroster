@@ -197,7 +197,7 @@ export function NotificationLink() {
   return (
     <Link to="/notifications">
       <NavigationIcon icon={Bell} tone="gold" />
-      Notifications{query.data?.unread ? ` (${query.data.unread})` : ""}
+      Reminders{query.data?.unread ? ` (${query.data.unread})` : ""}
     </Link>
   );
 }

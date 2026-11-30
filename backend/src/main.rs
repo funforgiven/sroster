@@ -236,6 +236,7 @@ fn router(state: db::App) -> Router {
         .route("/api/alerts/push/{id}", axum::routing::delete(alerts::push::remove))
         .route("/api/alerts/push/{id}/test", post(alerts::push::test_delivery))
         .route("/api/alerts/{id}/read", post(alerts::read))
+        .route("/api/alerts/read-all", post(alerts::read_all))
         .route("/api/alerts/test", post(alerts::test_delivery))
         .route("/api/notifications", get(reminders::notifications))
         .route("/api/notifications/read", post(reminders::mark_read))

@@ -258,11 +258,18 @@ pub async fn inbox(State(app): State<App>, headers: HeaderMap) -> Result<Json<Va
         let tx=db.transaction()?;
         let scope=visible();
         let unread:i64=tx.query_row(&format!("SELECT count(*) {SOURCES} WHERE {scope} AND a.read_at IS NULL"),[user.id],|r|r.get(0))?;
-        let mut query=tx.prepare(&format!("SELECT a.id,a.kind,a.at,a.read_at IS NOT NULL,c.id,c.name,c.server,e.label,e.amount
-            {SOURCES} WHERE {scope} ORDER BY a.at DESC,a.id DESC LIMIT 100"))?;
-        let rows=query.query_map([user.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?,
-            "read":r.get::<_,bool>(3)?,"character":r.get::<_,Option<i64>>(4)?,"name":r.get::<_,Option<String>>(5)?,"server":r.get::<_,Option<String>>(6)?,
-            "label":r.get::<_,Option<String>>(7)?,"amount":r.get::<_,Option<i64>>(8)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut query=tx.prepare(&format!("SELECT a.id,a.kind,a.at,a.read_at IS NOT NULL,c.id,c.name,c.server,e.label,e.amount,
+            p.region,p.x,p.y {SOURCES} LEFT JOIN map_event_positions p ON p.event=e.id
+            WHERE {scope} ORDER BY a.at DESC,a.id DESC LIMIT 100"))?;
+        let rows=query.query_map([user.id],|r|{
+            let position = match (r.get::<_,Option<i64>>(9)?,r.get::<_,Option<f64>>(10)?,r.get::<_,Option<f64>>(11)?) {
+                (Some(region),Some(x),Some(y)) => Some(json!({"region":region,"x":x,"y":y})),
+                _ => None,
+            };
+            Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?,
+                "read":r.get::<_,bool>(3)?,"character":r.get::<_,Option<i64>>(4)?,"name":r.get::<_,Option<String>>(5)?,"server":r.get::<_,Option<String>>(6)?,
+                "label":r.get::<_,Option<String>>(7)?,"amount":r.get::<_,Option<i64>>(8)?,"position":position}))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"unread":unread,"alerts":rows}))
     }).await?))
 }
@@ -290,6 +297,17 @@ pub async fn read(
     .await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+pub async fn read_all(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode> {
+    let player = auth::writer(&app, &headers).await?;
+    app.db(move |db| {
+        db.execute(&format!("UPDATE gameplay_alerts SET read_at=unixepoch() WHERE id IN (
+            SELECT a.id {SOURCES} WHERE {} AND a.read_at IS NULL)", visible()), [player.id])?;
+        Ok(())
+    }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn test_delivery(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode> {
     let user = auth::writer(&app, &headers).await?;
     app.db(move |db| {

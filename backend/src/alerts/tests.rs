@@ -85,6 +85,53 @@ async fn drop_rules_use_typed_categories_and_private_watch_terms_on_every_channe
 }
 
 #[tokio::test]
+async fn read_all_updates_only_currently_visible_receipts_even_beyond_the_first_page() {
+    let (_temp, app, friend) = fixture().await;
+    app.db(|db| {
+        db.execute_batch("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Warrior','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+            INSERT INTO character_events(id,character,event_key,at,kind) VALUES
+                (1,1,'visible',unixepoch(),'death'),(2,2,'unshared',unixepoch(),'death');
+            INSERT INTO map_event_positions(event,installation,region,x,y) VALUES(1,1,25038,125.5,-60),(2,1,24440,15,16);
+            INSERT INTO gameplay_alerts(recipient,event,kind,at) VALUES
+                (2,1,'death',unixepoch()),(2,2,'death',unixepoch()),(1,1,'death',unixepoch());
+            WITH RECURSIVE counter(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM counter WHERE n<101)
+            INSERT INTO gameplay_alerts(recipient,kind,at) SELECT 2,'test',unixepoch()-n FROM counter;")?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let inbox = async || {
+        let response = api.clone().oneshot(Request::get("/api/alerts")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 100000).await.unwrap()).unwrap()
+    };
+    let mark = async |csrf: &str| {
+        api.clone().oneshot(Request::post("/api/alerts/read-all")
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", csrf).body(Body::empty()).unwrap()).await.unwrap().status()
+    };
+    let before = inbox().await;
+    let visible = before["alerts"].as_array().unwrap();
+    assert_eq!(visible.len(), 100);
+    assert_eq!(before["unread"], 102);
+    let shared = visible.iter().find(|alert| alert["kind"] == "death").unwrap();
+    assert_eq!(shared["position"], json!({"region":25038,"x":125.5,"y":-60.0}));
+    assert_eq!(mark("wrong").await, 403);
+    assert_eq!(mark("fixture-csrf").await, 204);
+    assert_eq!(mark("fixture-csrf").await, 204);
+    assert_eq!(inbox().await["unread"], 0);
+    app.db(|db| {
+        let mut query = db.prepare("SELECT recipient,event FROM gameplay_alerts WHERE read_at IS NULL ORDER BY recipient")?;
+        let rows = query.query_map([], |row| Ok((row.get::<_, i64>(0)?,row.get::<_, i64>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(rows, vec![(1,1),(2,2)]);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn event_alerts_require_enabled_rules_and_current_access() {
     let (_temp, app, friend) = fixture().await;
     let owner = auth::random();

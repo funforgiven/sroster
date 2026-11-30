@@ -1,4 +1,4 @@
-import { Alerts } from "./alerts";
+import { AlertBell, Alerts } from "./alerts";
 import { DashboardLock } from "./dashboard-lock";
 import { Notifications, NotificationLink } from "./reminders";
 import { Overlay, StreamSource } from "./overlay";
@@ -83,6 +83,7 @@ function DashboardLayout() {
                 <Link to="/schedules"><NavigationIcon icon={CalendarDays} tone="sky" />Schedules</Link>
                 <Link to="/notes"><NavigationIcon icon={NotebookPen} tone="lilac" />Notes</Link>
                 <Link to="/alerts"><NavigationIcon icon={ShieldAlert} tone="gold" />Alerts</Link>
+                <AlertBell csrf={session.data?.csrf_token ?? ""} locked={user.locked} />
                 <NotificationLink />
                 <Link to="/installations"><NavigationIcon icon={Plug} tone="sky" />Installations</Link>
                 <Link to="/sharing"><NavigationIcon icon={Share2} tone="lilac" />Sharing</Link>
