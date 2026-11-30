@@ -16,6 +16,7 @@ import { describe, type HistoryEvent } from "./lib/history-events";
 
 const CharacterMap = lazy(() => import("./map").then((m) => ({ default: m.CharacterMap })));
 const CharacterStall = lazy(() => import("./market").then((m) => ({ default: m.CharacterStall })));
+const CharacterTrade = lazy(() => import("./character-trade"));
 const CharacterGold = lazy(() => import("./daily-summary").then((m) => ({ default: m.CharacterGold })));
 const Statistics = lazy(() => import("./statistics"));
 const MarkButton = lazy(() => import("./history-mark"));
@@ -261,6 +262,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         </fieldset>
       </>;
       case "stall": return <CharacterStall id={character.id} csrf={csrf} canPublish={owner && unlocked} />;
+      case "trade": return <CharacterTrade {...gameplay} />;
       case "masteries": return <Fields title="Equipment and skills" character={character} fields={equipment} />;
     }
   }

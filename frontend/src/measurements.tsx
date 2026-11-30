@@ -65,6 +65,19 @@ interface Snapshot {
   contents: { size: number; items: Item[] } | null;
 }
 
+export function useCharacterContainers(id: string, enabled = true) {
+  return useQuery({
+    meta: { characterAccess: true },
+    queryKey: ["containers", id],
+    queryFn: () => api<{ containers: Partial<Record<Kind, Snapshot>> }>(
+      `/api/characters/${encodeURIComponent(id)}/containers`,
+    ),
+    enabled,
+    refetchInterval: 10000,
+    retry: false,
+  });
+}
+
 function RefreshContainer({ id, kind }: { id: string; kind: Kind }) {
   const client = useQueryClient();
   const refresh = useMutation({
@@ -113,17 +126,7 @@ export function CharacterInventory({
   receivedAt: number;
 }) {
   const [kind, setKind] = useState<Kind>("carried");
-  const query = useQuery({
-    meta: { characterAccess: true },
-    queryKey: ["containers", id],
-    queryFn: () =>
-      api<{ containers: Partial<Record<Kind, Snapshot>> }>(
-        `/api/characters/${encodeURIComponent(id)}/containers`,
-      ),
-    enabled: kind !== "carried",
-    refetchInterval: 10000,
-    retry: false,
-  });
+  const query = useCharacterContainers(id, kind !== "carried");
   const sample = query.data?.containers[kind];
   const carried = kind === "carried";
   const items = carried ? bag : sample?.contents?.items;

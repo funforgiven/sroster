@@ -6,6 +6,8 @@ export const botActions = {
   disconnect: "Disconnect",
 } as const;
 export type BotAction = keyof typeof botActions;
+export const tradeActions = { start_trade: "Start auto trade", stop_trade: "Stop auto trade" } as const;
+export type TradeAction = keyof typeof tradeActions;
 export function available(action: BotAction, member: Character) {
   if (member.bot_controls !== true) return false;
   if (action === "return_to_town") return member.return_controls === true;

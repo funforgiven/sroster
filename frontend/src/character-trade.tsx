@@ -1,0 +1,67 @@
+import { Button } from "./components/ui/button";
+import { Gameplay } from "./gameplay";
+import type { Character } from "./lib/api";
+import { display, ItemTable, useCharacterContainers } from "./measurements";
+import { profileLabel } from "./native-selection";
+
+const cargoSections = [
+  ["transport", "Transport cargo"],
+  ["job_pouch", "Job pouch"],
+] as const;
+
+export default function CharacterTrade({ id, character, canWrite, csrf }: {
+  id: string;
+  character: Character;
+  canWrite: boolean;
+  csrf: string;
+}) {
+  const cargo = useCharacterContainers(id);
+  const jobType = typeof character.job_type === "string" ? character.job_type : "";
+  const nickname = typeof character.job_name === "string" ? character.job_name : "";
+  const level = typeof character.job_level === "number" ? character.job_level : null;
+  const progress = typeof character.job_xp === "number" && typeof character.job_max_xp === "number"
+    ? `${display(character.job_xp)} / ${display(character.job_max_xp)} EXP`
+    : null;
+  return <div className="stack">
+    <section className="panel">
+      <h2>Trade loop</h2>
+      <dl>
+        <div><dt>Auto trade</dt><dd>{!character.online ? "Last report is stale"
+          : character.trading === true ? "Running"
+          : character.trading === false ? "Stopped" : "Awaiting native state"}</dd></div>
+        <div><dt>Active phBot profile</dt><dd>{typeof character.profile === "string" ? profileLabel(character.profile) : "Unavailable"}</dd></div>
+      </dl>
+      {canWrite && <Gameplay key={id} id={id} character={character} canWrite={canWrite} csrf={csrf} variant="trade" />}
+    </section>
+    {(jobType || nickname || level !== null || progress) ? <section className="panel">
+      <h2>Job progress</h2>
+      <dl>
+        {jobType && <div><dt>Job</dt><dd>{jobType}</dd></div>}
+        {nickname && <div><dt>Nickname</dt><dd>{nickname}</dd></div>}
+        {level !== null && <div><dt>Level</dt><dd>{display(level)}</dd></div>}
+        {progress && <div><dt>Progress</dt><dd>{progress}</dd></div>}
+      </dl>
+    </section> : null}
+    <section className="panel">
+      <div className="actions">
+        <h2>Cargo</h2>
+        <Button type="button" variant="outline" disabled={cargo.isFetching} onClick={() => void cargo.refetch()}>
+          {cargo.isFetching ? "Loading cargo…" : "Refresh cargo"}
+        </Button>
+      </div>
+      {cargo.error ? <p role="alert">{cargo.error.message}</p> : cargo.isPending ? <p role="status">Loading cargo…</p>
+        : cargoSections.map(([kind, title]) => {
+          const sample = cargo.data?.containers[kind];
+          const contents = sample?.contents;
+          return <section key={kind} aria-label={title}>
+            <h3>{title}</h3>
+            {sample && <p>Last reported {new Date(sample.at * 1000).toLocaleString()}{contents &&
+              ` · ${contents.items.length} of ${contents.size} slots occupied`}</p>}
+            {!sample ? <p>Waiting for a report.</p> : !contents ? <p>Unavailable in phBot.</p>
+              : contents.items.length ? <ItemTable items={contents.items} target={{ character: character.id, source: kind }} />
+              : <p>Empty.</p>}
+          </section>;
+        })}
+    </section>
+  </div>;
+}

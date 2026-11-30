@@ -3,6 +3,8 @@ import {
   available,
   travelDescription,
   type BotAction,
+  tradeActions,
+  type TradeAction,
 } from "./lib/commands";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -30,6 +32,7 @@ interface Command {
 }
 const labels: Record<string, string> = {
   ...botActions,
+  ...tradeActions,
   sort_inventory: "Sort carried inventory",
   stop_trace: "Stop trace",
   reverse_return: "Reverse return",
@@ -75,6 +78,36 @@ function trainingArea(m: Character) {
     camp_y: m.camp_y,
     radius: m.radius,
   };
+}
+
+type TradeParameters = { expected_profile: string };
+
+function TradeControls({ character, disabled, send }: {
+  character: Character;
+  disabled: boolean;
+  send: (action: TradeAction, parameters?: TradeParameters) => void;
+}) {
+  const [startProfile, setStartProfile] = useState<string | null>(null);
+  const profile = typeof character.profile === "string" ? character.profile : null;
+  const start = character.start_trade_controls === true;
+  const stop = character.stop_trade_controls === true;
+  const startAllowed = start && !disabled && profile !== null && character.dead !== true && character.trading !== true;
+  const confirming = profile !== null && startAllowed && startProfile === profile;
+  if (!start && !stop) return <p>Trade controls are disabled on this publisher.</p>;
+  return <div className="actions" aria-label="Trade commands">
+    {start && <Button type="button" variant="outline" disabled={!startAllowed}
+      onClick={() => setStartProfile(profile)}>{tradeActions.start_trade}</Button>}
+    {stop && <Button type="button" variant="outline" disabled={disabled || character.trading === false}
+      onClick={() => { setStartProfile(null); send("stop_trade"); }}>{tradeActions.stop_trade}</Button>}
+    {confirming && <>
+      <p role="status">Start the trade loop configured in {profileLabel(profile)} for {character.name}?</p>
+      <Button type="button" onClick={() => {
+        setStartProfile(null);
+        send("start_trade", { expected_profile: profile });
+      }}>Confirm start</Button>
+      <Button type="button" variant="outline" onClick={() => setStartProfile(null)}>Cancel</Button>
+    </>}
+  </div>;
 }
 
 function RadiusEditor({
@@ -141,21 +174,22 @@ export function Gameplay({
   csrf: string;
   canWrite: boolean;
   character: Character;
-  variant: "compact" | "overview" | "training" | "players" | "party";
+  variant: "compact" | "overview" | "training" | "players" | "party" | "trade";
 }) {
   const compact = variant === "compact";
   const overview = variant === "overview";
   const training = variant === "training";
   const players = variant === "players";
   const party = variant === "party";
-  const recentOnly = compact || overview || party;
+  const trade = variant === "trade";
+  const recentOnly = compact || overview || party || trade;
   const queries = useQueryClient();
   const area = trainingArea(character);
   const [confirm, setConfirm] = useState<BotAction | null>(null);
   const [lastSent, setLastSent] = useState<string | null>(null);
   const [nativeAttempt, setNativeAttempt] = useState<{
-    action: NativeTransitionAction | "reverse_return";
-    parameters: ReverseParameters | TransitionParameters;
+    action: NativeTransitionAction | TradeAction | "reverse_return";
+    parameters?: ReverseParameters | TransitionParameters | TradeParameters;
     request_id: string;
   } | null>(null);
   const path = `/api/characters/${encodeURIComponent(id)}/commands`;
@@ -181,7 +215,7 @@ export function Gameplay({
       action: string;
       request_id: string;
       parameters?: { expected: NonNullable<typeof area>; radius: number }
-        | NativeChoiceParameters | ReverseParameters | TransitionParameters;
+        | NativeChoiceParameters | ReverseParameters | TransitionParameters | TradeParameters;
     }) => post<{ id: string }>(path, csrf, { action, request_id, parameters }),
     onSuccess: (result, request) => {
       setNativeAttempt((attempt) => attempt?.request_id === request.request_id ? null : attempt);
@@ -203,7 +237,8 @@ export function Gameplay({
   function select(action: NativeSelection, parameters: NativeChoiceParameters) {
     submit.mutate({ action, request_id: crypto.randomUUID(), parameters });
   }
-  function queueNative(action: NativeTransitionAction | "reverse_return", parameters: ReverseParameters | TransitionParameters) {
+  function queueNative(action: NativeTransitionAction | TradeAction | "reverse_return",
+    parameters?: ReverseParameters | TransitionParameters | TradeParameters) {
     const retry = nativeAttempt?.action === action && JSON.stringify(nativeAttempt.parameters) === JSON.stringify(parameters);
     const request = retry && nativeAttempt ? nativeAttempt : { action, parameters, request_id: crypto.randomUUID() };
     setNativeAttempt(request);
@@ -211,11 +246,11 @@ export function Gameplay({
   }
   return (
     <section
-      className={compact ? "map-bot-controls" : overview || party ? "stack" : "panel"}
-      aria-label={players ? "Player tracking" : "Bot controls"}
+      className={compact ? "map-bot-controls" : overview || party || trade ? "stack" : "panel"}
+      aria-label={trade ? "Auto trade" : players ? "Player tracking" : "Bot controls"}
     >
       {!recentOnly && <h2>{players ? "Nearby players" : "Bot controls"}</h2>}
-      {!players && !party && canWrite && (
+      {!players && !party && !trade && canWrite && (
         <div className="actions">
           {actions.map((action) => (
             <Button
@@ -297,6 +332,8 @@ export function Gameplay({
       {party && canWrite && <NativeTransitionControls members={[character]} actions={["leave_party"]}
         disabled={!csrf || submit.isPending}
         send={(action, [change]) => { if (change) queueNative(action, change.parameters); }} />}
+      {trade && canWrite && <TradeControls key={JSON.stringify([character.profile, character.trading])} character={character}
+        disabled={!csrf || !character.online || submit.isPending} send={queueNative} />}
       {players && (typeof character.tracing === "boolean" ||
         Array.isArray(character.trace_targets) || character.stop_trace_controls === true) && (
         <section aria-label="Nearby players">
