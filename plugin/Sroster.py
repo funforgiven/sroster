@@ -570,7 +570,7 @@ BOT_NOTIFICATION_FIELDS = {
     )},
 }
 
-PARTY_SECTIONS = {"party": "Party", "union": "Union Party"}
+PARTY_SECTIONS = {"party": "Party", "taxi": "Taxi", "union": "Union Party"}
 PARTY_FIELDS = {
     "party": {
         "AutoAcceptParty": ("toggle", None),
@@ -590,6 +590,17 @@ PARTY_FIELDS = {
         "Join By Title": ("toggle", None),
         "Matching Player Name": ("player_name", None),
         "Matching Join Title": ("text", 64),
+        "Taxi Exchange Message": ("text", 200),
+        "Taxi Kick Message": ("text", 200),
+        "Taxi Kick Delay": ("minutes", 1440),
+    },
+    "taxi": {
+        "Cost": ("count", 100_000_000_000),
+        "Kick": ("toggle", None),
+        "Auto Add": ("toggle", None),
+        "Auto Blacklist": ("toggle", None),
+        "Blacklist After": ("count", 1000),
+        "Blacklist": ("player_names", None),
     },
     "union": {
         "AcceptUnionPartyInvites": ("toggle", None),

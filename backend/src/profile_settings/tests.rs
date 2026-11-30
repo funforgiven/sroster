@@ -404,6 +404,8 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
     let keys = ["party.accept_mode","party.leave_mode","party.Accept Delay","party.AutoAcceptParty",
         "party.InviteList","party.Party Leader Names","party.Matching Player Name","party.MatchingTitle",
         "party.Matching Join Title","party.matchingStartLvl","party.matchingEndLvl","party.DoNotRemoveMatching",
+        "taxi.Cost","taxi.Kick","taxi.Auto Add","taxi.Auto Blacklist","taxi.Blacklist After","taxi.Blacklist",
+        "party.Taxi Exchange Message","party.Taxi Kick Message","party.Taxi Kick Delay",
         "union.AcceptUnionPartyInvites","union.AutoUnionPartyInvite",
         "union.UnionPartyInvite","union.UnionPartyAccept","union.distribution"];
     let report = |at, revision: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
@@ -420,6 +422,9 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         "party.InviteList":["^(Cleric|Bard)$","^Leader$"],"party.Party Leader Names":["Leader"],
         "party.Matching Player Name":"","party.MatchingTitle":"Listing","party.Matching Join Title":"Other group",
         "party.matchingStartLvl":1,"party.matchingEndLvl":140,"party.DoNotRemoveMatching":false,
+        "taxi.Cost":1_000_000,"taxi.Kick":false,"taxi.Auto Add":false,"taxi.Auto Blacklist":false,
+        "taxi.Blacklist After":1,"taxi.Blacklist":["Passenger"],"party.Taxi Exchange Message":"Pay %0 gold",
+        "party.Taxi Kick Message":"%0 minutes left","party.Taxi Kick Delay":5,
         "union.AcceptUnionPartyInvites":false,"union.AutoUnionPartyInvite":true,
         "union.UnionPartyInvite":[],"union.UnionPartyAccept":["^(Cleric|Bard)$"],
         "union.distribution":"exp_free_items_random",
@@ -438,11 +443,19 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
     let distribution = read["fields"].as_array().unwrap().iter()
         .find(|field| field["key"] == "union.distribution").unwrap();
     assert!(distribution["choices"].as_array().unwrap().iter().all(|choice| choice["read_only"] == true));
+    let exchange = read["fields"].as_array().unwrap().iter()
+        .find(|field| field["key"] == "party.Taxi Exchange Message").unwrap();
+    assert_eq!(exchange["section"], "Taxi Options");
+    assert_eq!(exchange["group"], "Messages");
     let changes = json!({"party.accept_mode":"listed","party.InviteList":["^Bard$","^(Cleric|Bard)$"],
         "party.Party Leader Names":["Bard"],"party.Matching Player Name":"Bard",
         "party.leave_mode":"training_area","party.Accept Delay":3600,"party.MatchingTitle":"⚔ Night party",
         "party.Matching Join Title":"","party.matchingStartLvl":255,"party.matchingEndLvl":255,
         "party.DoNotRemoveMatching":true,
+        "taxi.Cost":100_000_000_000_u64,"taxi.Kick":true,"taxi.Auto Add":true,"taxi.Auto Blacklist":true,
+        "taxi.Blacklist After":1000,"taxi.Blacklist":["AnotherPassenger"],
+        "party.Taxi Exchange Message":"Exchange %0", "party.Taxi Kick Message":"Time remaining: %0 minutes",
+        "party.Taxi Kick Delay":1440,
         "union.AcceptUnionPartyInvites":true,"union.AutoUnionPartyInvite":false,
         "union.UnionPartyInvite":["^Leader$"],"union.UnionPartyAccept":[]});
     assert_eq!(queue(&revision, changes.clone()).await, 404);
@@ -454,6 +467,8 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         json!({"union.distribution":"unrecognized"}), json!({"union.distribution":1}),
         json!({"party.Accept Delay":3601}), json!({"party.matchingEndLvl":0}),
         json!({"party.MatchingTitle":"A\nB"}), json!({"party.Matching Join Title":"🚀".repeat(33)}),
+        json!({"taxi.Cost":100_000_000_001_u64}), json!({"taxi.Blacklist After":1001}),
+        json!({"party.Taxi Kick Delay":1441}), json!({"party.Taxi Kick Message":"🚀".repeat(101)}),
         json!({"party.leave_mode":"conflict"})] {
         assert_eq!(queue(&revision, change).await, 400);
     }
@@ -465,6 +480,8 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         json!({"party.AutoAcceptParty":false}),
         json!({"party.matchingStartLvl":141}),
         json!({"party.matchingStartLvl":100,"party.matchingEndLvl":99}),
+        json!({"taxi.Blacklist":["^Passenger$"]}),
+        json!({"taxi.Blacklist":["Passenger","Passenger"]}),
         json!({"union.UnionPartyInvite":["^(Cleric|Bard)$"]}),
     ] {
         assert_eq!(queue(&revision, change).await, 409);

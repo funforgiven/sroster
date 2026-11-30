@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
@@ -17,6 +17,7 @@ const panelTitles: Record<Panel, string> = {
 
 type Field = {
   section: string;
+  group?: string;
   key: string;
   label: string;
   unit: "toggle" | "percent" | "ms" | "count" | "minutes" | "seconds" | "clock" | "integer_percent" | "distance"
@@ -125,6 +126,23 @@ function sameSetting(first: Setting | undefined, second: Setting) {
   return first.length === second.length && first.every((name, i) => name === second[i]);
 }
 
+function ProfileFieldList({ fields, renderValue }: { fields: Field[]; renderValue: (field: Field) => ReactNode }) {
+  const groups = new Map<string, Field[]>();
+  for (const field of fields) {
+    const group = field.group ?? "";
+    const entries = groups.get(group);
+    if (entries) entries.push(field);
+    else groups.set(group, [field]);
+  }
+  return [...groups].map(([group, entries]) => <Fragment key={group}>
+    {group && <h2>{group}</h2>}
+    <dl>{entries.map((field) => <div key={field.key}>
+      <dt>{field.label}</dt>
+      <dd>{renderValue(field)}</dd>
+    </div>)}</dl>
+  </Fragment>);
+}
+
 function OrderedSettings({ field, names, pending, onChange }: {
   field: Field; names: string[]; pending: boolean; onChange: (names: string[]) => void;
 }) {
@@ -216,52 +234,47 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
         disabled={pending || bulkFields.every((field) => (draft[field.key] ?? data.values?.[field.key]) === enabled)}
         onClick={() => toggleBulk(enabled)}>{enabled ? "Enable all" : "Disable all"}</Button>)}
     </div>}
-    <dl>
-      {sectionFields.map((field) => {
-        const previous = data.values?.[field.key];
-        const raw = draft[field.key];
-        const unit = unitLabel[field.unit];
-        const readOnly = field.unit === "choice" && !field.choices?.some((choice) => !choice.read_only);
-        return <div key={field.key}>
-          <dt>{field.label}</dt>
-          <dd>{previous === undefined || readOnly ? displayValue(field, previous) : Array.isArray(previous) ? (
-            <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending}
-              onChange={(names) => change(field.key, names)} />
-          ) : typeof previous === "boolean" ? (
-            <label className="protection-value">
-              <input type="checkbox" aria-label={field.label} checked={(raw ?? previous) === true}
-                disabled={pending} onChange={(event) => change(field.key, event.target.checked)} />
-              {(raw ?? previous) === true ? "On" : "Off"}
-            </label>
-          ) : field.unit === "choice" ? (
-            <select aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
-              disabled={pending} onChange={(event) => change(field.key, event.target.value)}>
-              {field.choices?.map((choice) => (
-                <option key={choice.value} value={choice.value} disabled={choice.read_only}>{choice.label}</option>
-              ))}
-            </select>
-          ) : field.unit === "player_name" || field.unit === "text" ? (
-            <input type="text" aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
-              maxLength={field.unit === "player_name" ? 64 : maximum(field)} disabled={pending}
-              aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
-              onChange={(event) => change(field.key, event.target.value)} />
-          ) : field.unit === "clock" ? (
-            <input type="time" aria-label={field.label} step={60} value={typeof raw === "string" ? raw : String(previous)}
-              disabled={pending} aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
-              onChange={(event) => change(field.key, event.target.value)} />
-          ) : (
-            <label className="protection-value">
-              <input type="number" aria-label={unit ? `${field.label} (${unit})` : field.label}
-                min={minimum(field)} max={maximum(field)} step={fractional(field) ? "any" : "1"}
-                aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
-                value={typeof raw === "string" ? raw : previous} disabled={pending}
-                onChange={(event) => change(field.key, event.target.value)} />
-              {unit}
-            </label>
-          )}</dd>
-        </div>;
-      })}
-    </dl>
+    <ProfileFieldList fields={sectionFields} renderValue={(field) => {
+      const previous = data.values?.[field.key];
+      const raw = draft[field.key];
+      const unit = unitLabel[field.unit];
+      const readOnly = field.unit === "choice" && !field.choices?.some((choice) => !choice.read_only);
+      return previous === undefined || readOnly ? displayValue(field, previous) : Array.isArray(previous) ? (
+        <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending}
+          onChange={(names) => change(field.key, names)} />
+      ) : typeof previous === "boolean" ? (
+        <label className="protection-value">
+          <input type="checkbox" aria-label={field.label} checked={(raw ?? previous) === true}
+            disabled={pending} onChange={(event) => change(field.key, event.target.checked)} />
+          {(raw ?? previous) === true ? "On" : "Off"}
+        </label>
+      ) : field.unit === "choice" ? (
+        <select aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
+          disabled={pending} onChange={(event) => change(field.key, event.target.value)}>
+          {field.choices?.map((choice) => (
+            <option key={choice.value} value={choice.value} disabled={choice.read_only}>{choice.label}</option>
+          ))}
+        </select>
+      ) : field.unit === "player_name" || field.unit === "text" ? (
+        <input type="text" aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
+          maxLength={field.unit === "player_name" ? 64 : maximum(field)} disabled={pending}
+          aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
+          onChange={(event) => change(field.key, event.target.value)} />
+      ) : field.unit === "clock" ? (
+        <input type="time" aria-label={field.label} step={60} value={typeof raw === "string" ? raw : String(previous)}
+          disabled={pending} aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
+          onChange={(event) => change(field.key, event.target.value)} />
+      ) : (
+        <label className="protection-value">
+          <input type="number" aria-label={unit ? `${field.label} (${unit})` : field.label}
+            min={minimum(field)} max={maximum(field)} step={fractional(field) ? "any" : "1"}
+            aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
+            value={typeof raw === "string" ? raw : previous} disabled={pending}
+            onChange={(event) => change(field.key, event.target.value)} />
+          {unit}
+        </label>
+      );
+    }} />
     {invalid && <p role="alert">Check the highlighted settings before saving.</p>}
     {invalidMatchingLevels && <p role="alert">Both matching levels must be available, and the minimum must be at most the maximum.</p>}
     {review && <section className="stack" aria-label={`Review ${panelTitles[panel].toLowerCase()} changes`}>
@@ -398,11 +411,8 @@ export function SavedProfileSettings({
         profile={profile} pending={save.blocked} onSave={(changes) => {
           save.submit({ action: `set_${panel}`, request_id: crypto.randomUUID(),
             parameters: { profile, expected_revision: revision, changes } });
-        }} /> : <dl>{data.fields.filter((field) => field.section === section).map((field) => (
-          <div key={field.key}>
-            <dt>{field.label}</dt><dd>{displayValue(field, data.values?.[field.key])}</dd>
-          </div>
-        ))}</dl>}
+        }} /> : <ProfileFieldList fields={data.fields.filter((field) => field.section === section)}
+          renderValue={(field) => displayValue(field, data.values?.[field.key])} />}
       {canWrite && !editable && <p>Editing requires a fresh saved profile from a publisher with {title} editing enabled.</p>}
     </>}
     {canWrite && <ProfileSaveFeedback save={save} label={`${title} save`} />}

@@ -25,6 +25,8 @@ pub(crate) mod training;
 #[derive(Serialize, Deserialize)]
 struct Field {
     section: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<String>,
     key: String,
     label: String,
     unit: String,

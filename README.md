@@ -150,6 +150,8 @@ On a fresh Party roster, open **Lists** beside a member to review the exact invi
 
 **Social → Party → Taxi** shows passenger time remaining, party membership and exchange status from the publisher’s private social observation. Fresh in-party observations can show an estimate that counts down between reports. Older publishers and unsupported reads display an unavailable state. [Taxi API](docs/api.md#taxi-observations)
 
+**Social → Party → Taxi Options** shows the hourly rate, expiry and blacklist policies, both message templates, and blocked players from the active phBot profile. The `"party"` opt-in enables reviewed saves. [Taxi Options API](docs/api.md#taxi-options)
+
 **Social → Union party** shows the active profile's two invitation switches and separate invite and accept lists. The `"party"` opt-in enables reviewed saves. The observed distribution is read-only. [Union party API](docs/api.md#union-party)
 
 **Social → Players → Trace options** shows how the active phBot profile handles movement distance, monsters, buffs and pickups during a trace. Enable `"trace"` in the character’s `command_characters` entry under `settings` for reviewed edits. The live Start trace and Stop trace controls use their own permissions and target checks. [Trace settings API](docs/api.md#saved-trace-settings)

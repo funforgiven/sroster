@@ -648,13 +648,28 @@ The publisher rechecks the current game session and the active profile’s saved
 
 ## Saved party settings
 
-`POST /v1/party` accepts the saved-profile frame `{server, name, at, profile, values, revision}`. `GET /api/characters/{id}/party` returns `{profile, at, values, revision, fields}` under current character access. The catalog projects verified keys from the active profile’s `Party` and `Union Party` sections. Missing keys stay unavailable. Live party membership comes from the [private social endpoint](#private-social-observations). The frame and owner export contain the cataloged fields. [Party field catalog](../backend/src/party-fields.json) · [Legion profile mapping](../../lsro-legion/overnight_profile.py) · [phBot Party guide](https://guide.phbot.org/phbot/party)
+`POST /v1/party` accepts the saved-profile frame `{server, name, at, profile, values, revision}`. `GET /api/characters/{id}/party` returns `{profile, at, values, revision, fields}` under current character access. The catalog projects verified keys from the active profile’s `Party`, `Taxi`, and `Union Party` sections. Field metadata may include a `group` within a section. Missing keys stay unavailable. Live party membership comes from the [private social endpoint](#private-social-observations). The frame and owner export contain the cataloged fields. [Party field catalog](../backend/src/party-fields.json) · [Legion profile mapping](../../lsro-legion/overnight_profile.py) · [phBot Party guide](https://guide.phbot.org/phbot/party)
 
 `party.accept_mode`, `party.invite_mode`, and `party.leave_mode` each represent two native flags. A reported pair with neither or both enabled appears as `unset` or `conflict`, respectively. The field metadata marks these choices `read_only`. Saving a supported choice selects one flag and clears its counterpart while preserving the separate enable switches. `party.leave_mode` maps `unlisted_leader` to `LeaveIfLeaderNotInList` and `training_area` to `LeaveIfLeaderIsInTrainingArea`. The latter applies to an unlisted leader in the training area. `party.Accept Delay` is the native integer delay in seconds from 0 through 3,600. [phBot Party guide](https://guide.phbot.org/phbot/party#party_accept_invite)
 
 Matching reads `party.MatchingTitle` for the registration title and `party.Matching Join Title` for the title to join. Title edits accept an empty string or a single label of up to 64 UTF-16 code units. `party.matchingStartLvl` and `party.matchingEndLvl` are integers from 1 through 255. A write to either bound requires the resulting pair to be available and ordered, with equal levels allowed. The API checks the saved range at enqueue and claim, and the publisher rechecks the active profile. `party.DoNotRemoveMatching` maps the native keep-listed Boolean. The two titles and the keep-listed switch are independent of the enable flags. The party distribution enum and matching block and password controls are still pending native qualification. Password values are outside this frame. [phBot Matching guide](https://guide.phbot.org/phbot/party#partymatching) · [Observed schema and verification](../PLAN.md#saved-party-matching-and-invitation-policies--2026-12-01)
 
 Enable `"party"` under the publisher’s per-character `settings` to advertise `party_edit_revision` and `party_edit_keys`. Submit `set_party` to the character commands endpoint with `{profile, expected_revision, changes}`. The receiver requires a matching saved frame and current gameplay access at enqueue and claim. The publisher restores the selected profile and checks the saved values before acknowledging success. The leader and invite lists accept up to 48 observed entries. A patch can reorder, remove or retain existing entries and their exact spelling, including native regexes in the invite list. New names use 1–64 ASCII letters, digits or underscores. New invite entries take the exact form `^Name$`. A new entry may appear only once. An empty matching player name clears the field. [phBot profile API](https://plugins.phbot.org/phbot-api/misc#set_profile)
+
+### Taxi options
+
+Taxi Options uses the `party` publisher opt-in and the same `set_party` review and revision as the other Party settings. One command may patch selected fields in both native sections. The live timer uses the independent [Taxi observation](#taxi-observations).
+
+| Group | Fields | Accepted values |
+| --- | --- | --- |
+| Settings | `taxi.Cost` | Integer hourly price in gold from 0 through 100,000,000,000. |
+| Settings | `taxi.Kick`, `taxi.Auto Add`, `taxi.Auto Blacklist` | Independent Booleans for expiry removal, adding party-matching joins and automatic blacklisting. |
+| Settings | `taxi.Blacklist After` | Integer kick threshold from 0 through 1,000. |
+| Messages | `party.Taxi Exchange Message`, `party.Taxi Kick Message` | Empty or single-line text up to 200 UTF-16 code units per template. Save `%0` literally. phBot uses it for the exchange gold or the kick warning’s minutes, respectively. |
+| Messages | `party.Taxi Kick Delay` | Integer delay in minutes from 0 through 1,440. |
+| Blacklist | `taxi.Blacklist` | Up to 48 ordered player names. A review can preserve, reorder or remove observed entries and add new exact player names using the Party list rules above. |
+
+The numeric bounds and text length reflect the inspected reference form. Native high-value pricing, a populated blacklist and actual message substitution remain live fixture checks. [phBot Taxi guide](https://guide.phbot.org/phbot/party#taxi) · [Native evidence and acceptance](../PLAN.md#saved-taxi-options--2026-12-01)
 
 ### Union party
 

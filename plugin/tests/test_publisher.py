@@ -1931,6 +1931,35 @@ class PublisherTests(unittest.TestCase):
                          "UnionPartyInvite": [{"pattern": "Bard"}], "AutoUnionPartyInvite": False}}),
                          {"union.AutoUnionPartyInvite": False})
 
+    def test_taxi_settings_edit_both_native_sections_without_changing_party_rules(self):
+        native = {
+            "Taxi": {"Cost": 1_000_000, "Kick": False, "Auto Add": False, "Auto Blacklist": False,
+                     "Blacklist After": 1, "Blacklist": ["Passenger"], "Other": 7},
+            "Party": {"Taxi Exchange Message": "Pay %0 gold", "Taxi Kick Message": "%0 minutes left",
+                      "Taxi Kick Delay": 5, "InviteList": ["^Leader$"]},
+        }
+        current = self.plugin.party_fields(native)
+        changes = {"taxi.Cost": 100_000_000_000, "taxi.Kick": True, "taxi.Auto Add": True,
+                   "taxi.Auto Blacklist": True, "taxi.Blacklist After": 1000, "taxi.Blacklist": ["AnotherPassenger"],
+                   "party.Taxi Exchange Message": "Exchange %0 gold", "party.Taxi Kick Message": "🚀" * 100,
+                   "party.Taxi Kick Delay": 1440}
+        desired, updated = self.plugin.edit_party(native, current, changes)
+        self.assertEqual(desired, {**current, **changes})
+        self.assertEqual(updated, {
+            "Taxi": {"Cost": 100_000_000_000, "Kick": True, "Auto Add": True, "Auto Blacklist": True,
+                     "Blacklist After": 1000, "Blacklist": ["AnotherPassenger"], "Other": 7},
+            "Party": {"Taxi Exchange Message": "Exchange %0 gold", "Taxi Kick Message": "🚀" * 100,
+                      "Taxi Kick Delay": 1440, "InviteList": ["^Leader$"]},
+        })
+        for invalid in ({"taxi.Cost": 100_000_000_001}, {"party.Taxi Kick Delay": 1441},
+                        {"taxi.Blacklist After": 1001}, {"party.Taxi Exchange Message": "🚀" * 101},
+                        {"taxi.Blacklist": ["^Passenger$"]}, {"taxi.Blacklist": ["Passenger"] * 2}):
+            self.assertIsNone(self.plugin.edit_party(native, current, invalid))
+        legacy = {"Party": {"Taxi Kick Delay": 0}}
+        fields = self.plugin.party_fields(legacy)
+        self.assertEqual(fields, {"party.Taxi Kick Delay": 0})
+        self.assertIsNone(self.plugin.edit_party(legacy, fields, {"taxi.Kick": True}))
+
     def test_trace_settings_keep_target_local_and_preserve_legacy_distances(self):
         fields_file = Path(__file__).resolve().parents[2] / "backend" / "src" / "trace-fields.json"
         catalog = json.loads(fields_file.read_text())
