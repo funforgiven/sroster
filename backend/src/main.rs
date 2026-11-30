@@ -102,15 +102,23 @@ async fn main() -> anyhow::Result<()> {
 async fn clock(app: db::App) {
     let mut timer = tokio::time::interval(std::time::Duration::from_secs(5));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut next_gold_prune = 0;
+    let mut next_prune = 0;
     loop {
         timer.tick().await;
         let now = chrono::Utc::now().timestamp();
-        if now >= next_gold_prune {
-            if app.db(move |db| gold::prune(db, now)).await.is_ok() {
-                next_gold_prune = now + 300;
+        if now >= next_prune {
+            if app
+                .db(move |db| {
+                    gold::prune(db, now)?;
+                    db.execute("DELETE FROM item_picture_links WHERE expires_at<=?1", [now])?;
+                    Ok(())
+                })
+                .await
+                .is_ok()
+            {
+                next_prune = now + 300;
             } else {
-                eprintln!("Gold history retention check unavailable.");
+                eprintln!("Retention check unavailable.");
             }
         }
         if app
@@ -165,6 +173,22 @@ fn router(state: db::App) -> Router {
             get(sharing::list_links).post(sharing::issue_link),
         )
         .route("/api/links/{id}/revoke", post(sharing::revoke_link))
+        .route(
+            "/api/characters/{id}/picture-links",
+            get(item_cards::links::list),
+        )
+        .route(
+            "/api/characters/{id}/cards/{source}/{item}/links",
+            post(item_cards::links::issue),
+        )
+        .route(
+            "/api/picture-links/{id}",
+            axum::routing::put(item_cards::links::update).delete(item_cards::links::revoke),
+        )
+        .route(
+            "/api/public/item-pictures/{file}",
+            get(item_cards::links::public),
+        )
         .route(
             "/api/links/{id}/sections/{section}",
             axum::routing::put(sharing::set_link_section),

@@ -429,3 +429,25 @@ CREATE TABLE IF NOT EXISTS saved_route_scripts (
     created_at INTEGER NOT NULL,
     UNIQUE(player,server,name)
 );
+
+CREATE TABLE IF NOT EXISTS item_picture_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    digest TEXT NOT NULL UNIQUE,
+    owner INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    request_id TEXT NOT NULL,
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    item TEXT NOT NULL CHECK(json_valid(item)),
+    theme TEXT NOT NULL CHECK(theme IN ('dark','light')),
+    show_name INTEGER NOT NULL,
+    png BLOB,
+    revision INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    UNIQUE(owner, request_id)
+);
+CREATE INDEX IF NOT EXISTS picture_links_by_owner ON item_picture_links(owner,character,expires_at);
+CREATE INDEX IF NOT EXISTS picture_links_by_expiry ON item_picture_links(expires_at);
+CREATE TRIGGER IF NOT EXISTS reset_picture_links AFTER UPDATE OF owner_id,account_id,installation_id ON sroster_character
+WHEN OLD.owner_id != NEW.owner_id OR OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id
+BEGIN
+    DELETE FROM item_picture_links WHERE character=NEW.id;
+END;

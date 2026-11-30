@@ -7,6 +7,185 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_day_expiry() {
+    use crate::auth;
+    use serde_json::json;
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let hash = auth::digest(&owner);
+    app.db(move|db|{
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)",[hash])?;
+        db.execute("UPDATE sroster_friendgrant SET access='play'",[])?;
+        db.execute(r#"UPDATE sroster_character SET latest='{"inventory":[{"slot":13,"name":"Bracelet","model":19,"quantity":1,"plus":2}]}'"#,[])?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let call = async |method: &str, path: &str, session: &str, csrf: &str, body: Value| {
+        let resp = service
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("cookie", format!("sroster_session={session}"))
+                    .header("x-csrf-token", csrf)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let (parts, body) = resp.into_parts();
+        (
+            parts.status,
+            parts.headers,
+            to_bytes(body, 2_000_000).await.unwrap(),
+        )
+    };
+    let data = |b: &[u8]| serde_json::from_slice::<Value>(b).unwrap();
+    let base = "/api/characters/1/cards/carried/13";
+    let collection = "/api/characters/1/picture-links";
+    let issue_path = format!("{base}/links");
+    let card = data(&call("GET", base, &owner, "", Value::Null).await.2);
+    let request = json!({"theme":"dark","show_name":false,"expected":card["fingerprint"],"request_id":uuid::Uuid::new_v4()});
+    assert_eq!(
+        call(
+            "POST",
+            &issue_path,
+            &friend,
+            "fixture-csrf",
+            request.clone()
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        call("POST", &issue_path, &owner, "wrong", request.clone())
+            .await
+            .0,
+        403
+    );
+    let now = chrono::Utc::now().timestamp();
+    let (status, _, issued) = call("POST", &issue_path, &owner, "csrf", request.clone()).await;
+    assert_eq!(status, 201);
+    let link = data(&issued);
+    let expires = link["expires_at"].as_i64().unwrap();
+    assert!((now + 604800..=chrono::Utc::now().timestamp() + 604800).contains(&expires));
+    let raw_url = link["url"].as_str().unwrap();
+    let url = url::Url::parse(raw_url).unwrap();
+    let image_path = url.path();
+    let id = link["id"].as_i64().unwrap();
+    let manage = format!("/api/picture-links/{id}");
+    assert_eq!(
+        call("POST", &issue_path, &owner, "csrf", request.clone())
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        call("GET", collection, &friend, "", Value::Null).await.0,
+        404
+    );
+    let rows = data(&call("GET", collection, &owner, "", Value::Null).await.2);
+    assert_eq!(rows["links"].as_array().unwrap().len(), 1);
+    assert!(!rows.to_string().contains(raw_url));
+    let (status, headers, original) = call("GET", image_path, "", "", Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(headers["content-type"], "image/png");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(
+        original,
+        call(
+            "GET",
+            &format!(
+                "{base}/picture?theme=dark&show_name=false&expected={}",
+                card["fingerprint"].as_str().unwrap()
+            ),
+            &owner,
+            "",
+            Value::Null
+        )
+        .await
+        .2
+    );
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest='{}'", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        call("GET", image_path, "", "", Value::Null).await.2,
+        original
+    );
+    let edit = json!({"revision":1,"theme":"light","show_name":true});
+    assert_eq!(
+        call("PUT", &manage, &friend, "fixture-csrf", edit.clone())
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call("PUT", &manage, &owner, "csrf", edit.clone()).await.0,
+        204
+    );
+    assert_eq!(call("PUT", &manage, &owner, "csrf", edit).await.0, 409);
+    let fresh = data(&call("GET", collection, &owner, "", Value::Null).await.2);
+    assert_eq!(fresh["links"][0]["expires_at"], expires);
+    assert_eq!(fresh["links"][0]["revision"], 2);
+    let (status, _, updated) = call("GET", image_path, "", "", Value::Null).await;
+    assert_eq!(status, 200);
+    assert_ne!(original, updated);
+    app.db(move |db| {
+        db.execute(
+            "UPDATE item_picture_links SET expires_at=unixepoch() WHERE id=?1",
+            [id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(call("GET", image_path, "", "", Value::Null).await.0, 404);
+    assert_eq!(
+        data(&call("GET", collection, &owner, "", Value::Null).await.2)["links"],
+        json!([])
+    );
+    app.db(move |db| {
+        db.execute(
+            "UPDATE item_picture_links SET expires_at=unixepoch()+100 WHERE id=?1",
+            [id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        call("DELETE", &manage, &friend, "fixture-csrf", Value::Null)
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call("DELETE", &manage, &owner, "csrf", Value::Null).await.0,
+        204
+    );
+    assert_eq!(call("GET", image_path, "", "", Value::Null).await.0, 404);
+    assert_eq!(
+        call(
+            "PUT",
+            &manage,
+            &owner,
+            "csrf",
+            json!({"revision":2,"theme":"dark","show_name":false})
+        )
+        .await
+        .0,
+        404
+    );
+}
+
+#[tokio::test]
 async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gameplay() {
     let (_tmp, app, friend) = fixture().await;
     app.db(|db| {

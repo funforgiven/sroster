@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./lib/api";
 import type { CardItem, CardTarget } from "./item-card";
 import { Button } from "./components/ui/button";
+import { SharePicture } from "./picture-links";
 
 type Details = {
   item: CardItem;
@@ -143,6 +144,16 @@ export default function ItemPicture({
         <p role="status">Preparing picture…</p>
       )}
       {status && <p role="status">{status}</p>}
+      {details.data?.can_share && matches && !details.error && (
+        <SharePicture
+          key={details.data.fingerprint}
+          path={path}
+          fingerprint={details.data.fingerprint}
+          theme={theme}
+          showName={showName}
+          ready={!!available}
+        />
+      )}
     </section>
   );
 }

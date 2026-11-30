@@ -41,6 +41,8 @@ def snapshot(source, destination, restore):
                     if table in tables:
                         db.execute("DELETE FROM " + table)
                 if restore:
+                    if "item_picture_links" in tables:
+                        db.execute("DELETE FROM item_picture_links")
                     if "alert_presence" in tables:
                         db.execute("DELETE FROM alert_presence")
                     if "installation_rotations" in tables:

@@ -1,5 +1,10 @@
 import { publicRead, usePublicToken } from "./lib/public";
-import { useState, type FormEvent } from "react";
+import { lazy, Suspense, useState, type FormEvent } from "react";
+const PictureLinks = lazy(() =>
+  import("./picture-links").then(({ PictureLinks }) => ({
+    default: PictureLinks,
+  })),
+);
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post, type Item } from "./lib/api";
@@ -294,6 +299,9 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
   return (
     <section className="panel">
       <h2>Public links</h2>
+      <Suspense fallback={null}>
+        <PictureLinks character={id} csrf={csrf} />
+      </Suspense>
       {list.error && <p role="alert">{list.error.message}</p>}
       {list.data?.links.map((l) => (
         <div key={l.id} className="row">

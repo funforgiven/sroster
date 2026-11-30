@@ -515,3 +515,5 @@ body:has(.stream-page) {
 .item-picture img { width: 100%; height: auto; border-radius: .4rem; }
 .item-card-close + .item-card-close { margin-inline-start: 1rem; }
 .item-download { color: var(--mint); }
+.item-picture-share, .picture-links fieldset { display: grid; gap: .5rem; margin-block: .65rem; }
+.item-picture-share a { color: var(--mint); }

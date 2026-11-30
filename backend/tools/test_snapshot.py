@@ -25,6 +25,8 @@ class SnapshotTest(unittest.TestCase):
                     INSERT INTO installation_rotations VALUES(1,'pending-replacement',unixepoch()+600,NULL);
                     INSERT INTO stream_overlays VALUES(1,1,'{}','panel','drops',unixepoch(),0);
                     INSERT INTO stall_publication VALUES(1,1,1);
+                    INSERT INTO item_picture_links(digest,owner,request_id,character,item,theme,show_name,png,revision,expires_at)
+                    VALUES('picture',1,'request',1,'{"name":"Bow"}','light',0,X'706e67',1,unixepoch()+600);
                     INSERT INTO web_sessions VALUES('private',1,'csrf',unixepoch()+60);
                     INSERT INTO dashboard_pins(player,encoded) VALUES(1,'fixture-digest');
                     INSERT INTO dashboard_unlocks(session) VALUES('private');
@@ -45,6 +47,7 @@ class SnapshotTest(unittest.TestCase):
                     self.assertEqual(db.execute("SELECT count(*) FROM dashboard_pins").fetchone(), (1,))
             with closing(sqlite3.connect(restored)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM alert_presence").fetchone(),(0,))
+                self.assertEqual(db.execute("SELECT count(*) FROM item_picture_links").fetchone(),(0,))
                 self.assertEqual(db.execute("SELECT pending_digest FROM installation_rotations").fetchone(),(None,))
                 self.assertEqual(db.execute("SELECT panel_digest,drops_digest,revision FROM stream_overlays").fetchone(),(None,None,2))
                 self.assertEqual(db.execute("SELECT enabled,revision FROM schedules").fetchone(), (0,2))

@@ -1,3 +1,4 @@
+pub mod links;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -17,12 +18,12 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Item {
     name: String,
     model: Option<u32>,
     quantity: Option<u64>,
-    plus: Option<u16>,
+    plus: Option<u64>,
     durability: Option<u64>,
     category: Option<String>,
     unit_gold: Option<u64>,
@@ -37,7 +38,7 @@ pub struct Card {
     fingerprint: String,
 }
 
-#[derive(Deserialize, Serialize, Clone, Copy)]
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Theme {
     Dark,
@@ -137,7 +138,11 @@ pub async fn picture(
     })
     .await
     .map_err(|_| render::unavailable())??;
-    Ok((
+    Ok(png_response(png))
+}
+
+fn png_response(png: Vec<u8>) -> Response {
+    (
         [
             (header::CONTENT_TYPE, "image/png"),
             (
@@ -147,5 +152,5 @@ pub async fn picture(
         ],
         png,
     )
-        .into_response())
+        .into_response()
 }
