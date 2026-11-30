@@ -226,17 +226,22 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     Ok(true)
 }
 
-pub async fn ingest(
-    State(app): State<App>,
-    headers: HeaderMap,
-    body: std::result::Result<Json<Report>, axum::extract::rejection::JsonRejection>,
-) -> Result<StatusCode> {
+pub fn installation_hash(headers: &HeaderMap) -> Result<String> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|v| v.len() == 51 && v.starts_with("sroster_"))
         .ok_or_else(auth::unauthenticated)?;
+    Ok(auth::digest(token))
+}
+
+pub async fn ingest(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: std::result::Result<Json<Report>, axum::extract::rejection::JsonRejection>,
+) -> Result<StatusCode> {
+    let hash = installation_hash(&headers)?;
     let Json(report) = body.map_err(|e| match e.status() {
         StatusCode::PAYLOAD_TOO_LARGE => {
             ApiError(StatusCode::PAYLOAD_TOO_LARGE, "Report too large.")
@@ -246,7 +251,6 @@ pub async fn ingest(
         }
         _ => bad(),
     })?;
-    let hash = auth::digest(token);
     if app
         .db(move |db| save(db, hash, report, Utc::now().timestamp()))
         .await?

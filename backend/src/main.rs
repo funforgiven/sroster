@@ -1,4 +1,5 @@
 mod auth;
+mod commands;
 mod db;
 mod installations;
 mod live;
@@ -110,6 +111,10 @@ fn router(state: db::App) -> Router {
         .route("/api/party", get(roster::party))
         .route("/api/characters/{id}", get(roster::detail))
         .route("/api/live", get(live::upgrade))
+        .route(
+            "/api/characters/{id}/commands",
+            get(commands::list).post(commands::queue),
+        )
         .with_state(state)
         .layer(middleware::from_fn(response_headers))
 }
@@ -117,6 +122,8 @@ fn router(state: db::App) -> Router {
 fn publisher_routes() -> Router<db::App> {
     Router::new()
         .route("/v1/report", post(telemetry::ingest))
+        .route("/v1/commands/next", post(commands::next))
+        .route("/v1/commands/{id}/ack", post(commands::ack))
         .layer(axum::extract::DefaultBodyLimit::max(65536))
 }
 

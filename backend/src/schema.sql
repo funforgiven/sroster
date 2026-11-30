@@ -93,3 +93,18 @@ CREATE TABLE IF NOT EXISTS oidc_attempts (
     verifier TEXT NOT NULL,
     expires INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS gameplay_commands (
+    id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    actor INTEGER NOT NULL REFERENCES sroster_player(id),
+    target INTEGER NOT NULL REFERENCES sroster_character(id),
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id),
+    action TEXT NOT NULL CHECK (action IN ('start_bot', 'stop_bot')),
+    status TEXT NOT NULL CHECK (status IN ('queued','dispatched','done','failed','cancelled')),
+    created INTEGER NOT NULL,
+    expires INTEGER NOT NULL,
+    completed INTEGER,
+    UNIQUE (actor, request_id)
+);
+CREATE INDEX IF NOT EXISTS commands_by_target ON gameplay_commands(target, created);

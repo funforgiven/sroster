@@ -397,3 +397,129 @@ async fn public_and_friend_shares_enforce_current_scope() {
     );
     assert_eq!(service.oneshot(profile()).await.unwrap().status(), 404);
 }
+
+#[tokio::test]
+async fn commands_require_current_gameplay_scope_and_exact_publisher_target() {
+    use serde_json::json;
+    let (_temp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    app.db(move|db|{db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1",[hash])?;
+         db.execute_batch("INSERT INTO sroster_character(name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES('Bard','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');")?;Ok(())}).await.unwrap();
+    let service = router(app.clone());
+    let change = |access: &'static str| {
+        app.db(move |db| {
+            db.execute(
+                "UPDATE sroster_friendgrant SET access=?1 WHERE grantee_id=2",
+                [access],
+            )?;
+            Ok(())
+        })
+    };
+    let key = uuid::Uuid::new_v4();
+    let queue = |k: uuid::Uuid| {
+        Request::post("/api/characters/1/commands")
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"action":"stop_bot","request_id":k}).to_string(),
+            ))
+            .unwrap()
+    };
+    let plugin = |path: &str, name: &str| {
+        Request::post(path)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"server":"Legion","name":name,"success":true}).to_string(),
+            ))
+            .unwrap()
+    };
+    async fn json_response(response: axum::response::Response) -> Value {
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+    }
+    assert_eq!(
+        service.clone().oneshot(queue(key)).await.unwrap().status(),
+        404
+    );
+    change("play").await.unwrap();
+    assert_eq!(
+        service.clone().oneshot(queue(key)).await.unwrap().status(),
+        202
+    );
+    change("read").await.unwrap();
+    assert!(
+        json_response(
+            service
+                .clone()
+                .oneshot(plugin("/v1/commands/next", "Blade"))
+                .await
+                .unwrap()
+        )
+        .await["command"]
+            .is_null()
+    );
+    change("play").await.unwrap();
+    let newer = uuid::Uuid::new_v4();
+    let id =
+        json_response(service.clone().oneshot(queue(newer)).await.unwrap()).await["id"].clone();
+    assert_eq!(
+        json_response(service.clone().oneshot(queue(newer)).await.unwrap()).await["id"],
+        id
+    );
+    assert!(
+        json_response(
+            service
+                .clone()
+                .oneshot(plugin("/v1/commands/next", "Bard"))
+                .await
+                .unwrap()
+        )
+        .await["command"]
+            .is_null()
+    );
+    let claim = json_response(
+        service
+            .clone()
+            .oneshot(plugin("/v1/commands/next", "Blade"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(claim["command"]["id"], id);
+    assert_eq!(claim["command"]["name"], "Blade");
+    assert!(
+        json_response(
+            service
+                .clone()
+                .oneshot(plugin("/v1/commands/next", "Blade"))
+                .await
+                .unwrap()
+        )
+        .await["command"]
+            .is_null()
+    );
+    let ack = format!("/v1/commands/{}/ack", id.as_str().unwrap());
+    assert_eq!(
+        service
+            .clone()
+            .oneshot(plugin(&ack, "Bard"))
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            service
+                .clone()
+                .oneshot(plugin(&ack, "Blade"))
+                .await
+                .unwrap()
+                .status(),
+            204
+        );
+    }
+}

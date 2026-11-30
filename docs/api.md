@@ -35,3 +35,9 @@ Direct integration tests open an HTTP listener and WebSocket connection, then re
 | POST | `/api/characters/{id}/links` | Send a `label` and optional `sections` array. Returns 201 with ID and the one-time share URL. |
 | POST | `/api/links/{id}/revoke` | Owner only. Revocation invalidates the next anonymous read. |
 | GET | `/api/public/profile` | Anonymous request with the share fragment as a bearer token. Returns a basic `character` and only the issued `sections`. Equipment, location, inventory and activity are independent choices. Invalid and revoked links return 404. |
+
+## Gameplay commands
+
+An owner or full-gameplay grantee posts `{"action":"start_bot","request_id":"<UUID>"}` to `/api/characters/{id}/commands`. Supported actions are `start_bot` and `stop_bot`. A queued operation returns 202 with its ID. Retry with the same request ID to get the same operation. A read-only viewer can GET that route for the latest 20 results. Offline targets reject new commands.
+
+With `"commands": true` in the installation configuration, the plugin posts its server and character name to `/v1/commands/next`. The server rechecks the actor’s current grant and installation before releasing one matching command. The plugin checks the live character, configuration, expiry and action before dispatching on the game thread. It posts the target and boolean `success` to `/v1/commands/{id}/ack`. Commands expire after 60 seconds. A dispatched command with a missing acknowledgement is shown as unconfirmed and does not execute a second time.
