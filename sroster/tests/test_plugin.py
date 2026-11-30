@@ -133,3 +133,22 @@ class PublisherTests(TestCase):
             self.plugin.pending.put((cfg, me, cmd))
             self.plugin.handle_command()
             self.plugin.stop_bot.assert_called_once()
+
+    def test_container_snapshots_distinguish_empty_unavailable_and_changed(self):
+        with patch.object(self.plugin.phBot, "get_pets", create=True, return_value={
+            5: {"type":"pick", "items":[None, {"name":"Elixir","quantity":3,"secret":"private"}]}
+        }):
+            captured = {}
+            report = self.plugin.collect(self.plugin.get_character_data(), captured)
+        self.assertEqual(captured["equipment"]["items"][0]["slot"], 6)
+        self.assertEqual(captured["storage"]["items"], [])
+        self.assertIsNone(captured["transport"])
+        self.assertEqual(captured["pickup_pet"]["items"], [{"slot":1,"name":"Elixir","quantity":3}])
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.time, "monotonic", side_effect=[100,120,140,401]):
+            self.plugin.publish(self.config, report, captured)
+            self.plugin.publish(self.config, report, captured)
+            changed = {**captured, "pickup_pet":None}
+            self.plugin.publish(self.config, report, changed)
+            self.plugin.publish(self.config, report, changed)
+            uploads = [call.args[1]["containers"] for call in post.call_args_list if len(call.args)==3]
+            self.assertEqual(uploads, [captured, {"pickup_pet":None}, changed])

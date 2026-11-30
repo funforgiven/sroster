@@ -33,6 +33,7 @@ import time
 from pathlib import Path
 from urllib import error, parse, request
 
+import phBot
 from phBot import (
     get_active_skills,
     get_character_data,
@@ -59,6 +60,7 @@ command_worker = None
 pending = queue.Queue(maxsize=1)
 next_poll = 0
 active_config = None
+last_containers = None
 WEAPONS = {
     "EU_SWORD": "Warrior",
     "EU_TSWORD": "Warrior",
@@ -82,7 +84,59 @@ def equipment(item):
         return item["name"] + (f" +{item['plus']}" if item.get("plus") else "")
 
 
-def collect(me):
+def container(slots, size):
+    if not isinstance(slots, list) or type(size) is not int or not 0 < size <= 2048:
+        return None
+    if not slots:
+        return None
+    items = []
+    for slot, item in enumerate(slots[:size]):
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name) > 120 or not name.isprintable():
+            continue
+        row = {"slot": slot, "name": name}
+        for field in ("quantity", "plus", "durability"):
+            value = item.get(field)
+            limit = 65535 if field == "plus" else 2**64 - 1
+            if type(value) is int and 0 <= value <= limit:
+                row[field] = value
+        items.append(row)
+    return {"size": size, "items": items}
+
+
+def native_container(data):
+    if isinstance(data, dict):
+        slots = data.get("items")
+        if isinstance(slots, list):
+            return container(slots, data.get("size", len(slots)))
+    return None
+
+
+def optional_read(name):
+    reader = getattr(phBot, name, None)
+    if reader:
+        try:
+            return reader()
+        except Exception:
+            return None
+
+
+def collect_containers(slots, storage):
+    pets = optional_read("get_pets") or {}
+    by_type = {p.get("type"): p for p in pets.values() if isinstance(p, dict)}
+    return {
+        "equipment": container(slots[:13], min(len(slots), 13)),
+        "job_pouch": native_container(optional_read("get_job_pouch")),
+        "storage": native_container(storage),
+        "guild": native_container(optional_read("get_guild_storage")),
+        "pickup_pet": native_container(by_type.get("pick")),
+        "transport": native_container(by_type.get("transport")),
+    }
+
+
+def collect(me, containers=None):
     bag = get_inventory() or {}
     slots = bag.get("items") or []
     weapon = slots[6] if len(slots) > 6 else None
@@ -180,6 +234,8 @@ def collect(me):
     storage = get_storage() or {}
     if storage.get("size") and storage.get("items"):
         data["bank_gold"] = storage.get("gold")
+    if containers is not None:
+        containers.update(collect_containers(slots, storage))
     return data
 
 
@@ -221,7 +277,7 @@ def post(config, data, route="report"):
     ca_file = config.get("ca_file")
     context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
     client = request.build_opener(NoRedirect(), request.HTTPSHandler(context=context))
-    req = request.Request(endpoint, json.dumps(data, allow_nan=False).encode("utf-8"),
+    req = request.Request(endpoint, json.dumps(data, allow_nan=False, ensure_ascii=False).encode("utf-8"),
         headers={"Content-Type":"application/json", "Authorization":"Bearer " + token}, method="POST")
     with client.open(req, timeout=8) as response:
         if response.status == 204:
@@ -244,6 +300,35 @@ def send(config, data):
     except Exception as exc:
         # URLs, settings, and exception messages can contain private values.
         outcome = type(exc).__name__
+
+
+def publish(config, data, containers):
+    global last_containers
+    send(config, data)
+    if outcome != "sent":
+        last_containers = None
+        return
+    identity = (data["server"], data["name"], data.get("game_account_id"), config)
+    now = time.monotonic()
+    prior = {}
+    if last_containers and last_containers[0] == identity and now < last_containers[1]:
+        prior = last_containers[2]
+    changed = {k: v for k, v in containers.items() if k not in prior or prior[k] != v}
+    if not changed:
+        return
+    envelope = {k: data[k] for k in ("server", "name", "at")}
+    try:
+        # Large storage snapshots travel separately from the time-sensitive roster.
+        if len(json.dumps(changed, ensure_ascii=False).encode("utf-8")) > 900_000:
+            for kind, value in changed.items():
+                post(config, dict(envelope, containers={kind:value}), "containers")
+        else:
+            post(config, dict(envelope, containers=changed), "containers")
+    except (OSError, ValueError):
+        last_containers = None
+        return
+    deadline = last_containers[1] if prior else now + 300
+    last_containers = (identity, deadline, containers)
 
 
 def read_config():
@@ -314,9 +399,10 @@ def event_loop():
             if active_config:
                 me = get_character_data() or {}
                 if me.get("name") and me.get("server") and me.get("level") and selected(active_config, me):
-                    payload = collect(me)
+                    containers = {}
+                    payload = collect(me, containers)
                     payload["bot_controls"] = matches(active_config.get("command_characters"), me)
-                    worker = threading.Thread(target=send, args=(active_config, payload), daemon=True)
+                    worker = threading.Thread(target=publish, args=(active_config, payload, containers), daemon=True)
                     worker.start()
         except Exception as exc:
             active_config = None
