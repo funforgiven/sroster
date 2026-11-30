@@ -48,7 +48,16 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | World map / layers | Fleet overlays expose training areas, per-character updates, grouped requests and event positions. | Place six reporters on the map and verify layer toggles against reported positions. | Observed only |
 | History / events and ranges | Events, drops, levels, guild storage, gold and summary tabs; 24-hour, weekly, monthly and all-time filters. | Use known timestamped test events to check period boundaries and character filters. | Observed only |
 | Schedules / recurrence | The editor offered character selection, town/stop/start/disconnect actions, time, presets and individual days. | Use a test installation and simulated clock to verify one dispatch on each selected day. | Observed only |
-| Notes / lifecycle | Created a temporary note, saved body text, added a to-do, linked the Blade, marked it done, reopened it and deleted it. Confirmed absence after refresh. | Repeat with two owners and verify isolation, persistence and cleanup. | Exercised |
+| Notes / create | Adding a title opens the editor. | Create a private note and read its initial revision. | Exercised |
+| Notes / edit text | Saving retained the title and body. | Reopen the note, edit its text, and reject a stale concurrent edit. | Exercised |
+| Notes / add task | Added a to-do to the note. | Save a named task and read it back with its identifier. | Exercised |
+| Notes / complete task | A task has a completion control. | Mark the task complete, reopen and verify its saved state. | Observed only in reference; exercised in Sroster |
+| Notes / link character | The note editor retained the Blade selection. | Link the Blade, then verify a revoked character grant removes that link from subsequent reads. | Exercised |
+| Notes / mark done | The completed note appeared in Done. | Mark done and filter the list by completion status. | Exercised |
+| Notes / reopen | Switching the note back to open restored it to the open list. | Reopen a completed note, repeat both filters and verify task state survives. | Exercised |
+| Notes / search | The notes page offers text search. | Search title, body and task text and verify private notes from other users stay hidden. | Observed only |
+| Notes / character filter | The notes page offers a per-character filter. | Select one character, then revoke the underlying grant and repeat the same filter. | Observed only |
+| Notes / delete | Confirmed deletion removes the note from the list. | Verify obsolete revisions are rejected and deletion removes the note and its links. | Exercised |
 | Notes / reminders | The editor offers reminders for time, level and gold; it explains local time and once-only firing. | Drive each trigger through its boundary and confirm a single notification. | Observed only |
 | Items / cross-character search | Search and tabs for carried items, storage, guild and stalls. | Search a known item across two characters and check each location filter. | Observed only |
 | Market / browsing | Search and weapon, armor, shield, accessory and other filters; cheapest sort. | Seed listings at different prices and verify filtering, order and opt-in visibility. | Observed only |
@@ -218,6 +227,8 @@ Use a Vite/React/TypeScript frontend with shadcn/ui (Base UI), TanStack Router f
 On 2026-11-30 the standalone Vite frontend completed a live ZITADEL sign-in through Axum and showed six online characters over its authenticated WebSocket. The Blade detail view displayed current statistics, equipment and skills, camp, supplies and bag inventory. A real loopback WebSocket test removed a character after grant revocation and closed the connection after session invalidation. Axum then took over the TLS listener at the same endpoint. All six publishers sent fresh account-linked reports within 19 seconds. React’s installation page read the existing Gorgonzola credential metadata. A local browser test created a basic-only Blade link, opened its anonymous profile, revoked it and observed the already-open page remove the character. Automated Axum integration tests cover private fields, inherited account grants, wrong-owner writes, report ordering, XP rollover and credential revocation.
 
 On 2026-11-30 the inventory update was tested on the Blade and then reloaded on the other five instances. All six published six container states, with reports 1–16 seconds old. The Blade’s live private inventory showed 12 of 13 equipment slots, 7 of 28 pickup-pet slots, 22 of 150 personal storage slots and empty guild storage (121 slots). The native job pouch and transport were unavailable. In React, a cross-character potion search returned carried stacks with their slot and owner, the personal-storage filter gave no matches, and pagination worked in both directions. Source filtering and revocation also passed API tests. Avatar and job equipment, stall listings and item sorting remain open.
+
+On 2026-11-30 a private note linked to the Blade completed the React and Axum create, edit, task-completion, done, reopen and delete cycle. The temporary note was removed on both systems. API tests verify owner boundaries, revision conflicts, Unicode-aware text search, and hidden character links after access revocation. The reference reminder triggers remain a separate deliverable.
 
 ## Delivery order
 

@@ -358,3 +358,13 @@ select {
   flex-wrap: wrap;
   gap: .6rem;
 }
+
+.note-editor textarea {
+  width: 100%;
+  resize: vertical;
+  padding: .65rem;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: .4rem;
+}

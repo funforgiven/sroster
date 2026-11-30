@@ -1,3 +1,4 @@
+import { Notes } from "./notes";
 import { ItemSearch } from "./items";
 import { Friends, Installations, SharedCharacter } from "./management";
 import { createRoot } from "react-dom/client";
@@ -62,6 +63,7 @@ function Layout() {
               <nav aria-label="Main">
                 <Link to="/">Roster</Link>
                 <Link to="/items">Items</Link>
+                <Link to="/notes">Notes</Link>
                 <Link to="/installations">Installations</Link>
                 <Link to="/sharing">Sharing</Link>
               </nav>
@@ -140,6 +142,11 @@ const friends = createRoute({
     );
   },
 });
+const notes = createRoute({
+  getParentRoute: () => root,
+  path: "/notes",
+  component: () => <Notes csrf={useSession().data?.csrf_token ?? ""} />,
+});
 const items = createRoute({
   getParentRoute: () => root,
   path: "/items",
@@ -155,6 +162,7 @@ const router = createRouter({
     party,
     character,
     items,
+    notes,
     installs,
     friends,
     shared,
