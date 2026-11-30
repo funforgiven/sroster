@@ -385,7 +385,7 @@ function Scene({
             onLostPointerCapture={() => { drag.current = null; setDragPoint(null); }}
             aria-label={`Positions in region ${focus.region}, focused on ${focus.name}`}
           >
-            <rect width="800" height="400" fill="#121e22" />
+            <rect width="800" height="400" fill="var(--map-background)" />
             {ticks(cx - 400 / factor, cx + 400 / factor).map((x) => (
               <g key={x} className="map-gridline">
                 <line x1={projectX(x)} y1="0" x2={projectX(x)} y2="400" />

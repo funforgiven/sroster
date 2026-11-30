@@ -93,7 +93,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         WHERE n.actor=?1 AND n.expires>unixepoch()-900 ORDER BY n.created,n.id", &["destination"]),
     ("roster_groups", "SELECT revision,organization FROM roster_organization WHERE player=?1", &["organization"]),
     ("roster_columns", "SELECT revision,visible,widths FROM roster_columns WHERE player=?1", &["visible", "widths"]),
-    ("appearance_preferences", "SELECT revision,character_page,icon_style FROM appearance_preferences WHERE player=?1", &[]),
+    ("appearance_preferences", "SELECT revision,character_page,icon_style,theme FROM appearance_preferences WHERE player=?1", &[]),
     ("tour_preferences", "SELECT generation,completed FROM tour_preferences WHERE player=?1", &["completed"]),
     ("gold_preferences", "SELECT revision,aggregation,components,(SELECT json_group_array(e.value) FROM json_each(p.excluded) e
         WHERE e.value IN (SELECT id FROM owned)) AS excluded FROM gold_preferences p WHERE p.player=?1", &["components","excluded"]),

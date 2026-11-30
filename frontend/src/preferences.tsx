@@ -8,7 +8,7 @@ import { TourPreferences } from "./guided-tours";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
 import { goldAmount, goldComponents, todayGoldKey, useTodayGold, type GoldSelection } from "./lib/gold";
-import { appearanceKey, appearancePath, useAppearance, type Appearance } from "./lib/appearance";
+import { useAppearance, useSaveAppearance, type Appearance } from "./lib/appearance";
 import { OverviewLayoutPreferences } from "./overview-layouts";
 
 const DashboardLayoutPreferences = lazy(() => import("./dashboard-layout").then((mod) => ({
@@ -36,6 +36,7 @@ const iconStyles = [
 
 export function Preferences() {
   const { section = "appearance" } = useSearch({ from: "/preferences" });
+  const { data: session } = useSession();
   return (
     <>
       <h1>Preferences</h1>
@@ -52,7 +53,7 @@ export function Preferences() {
         </Link>
       </nav>
       {section === "appearance" ? <>
-        <AppearanceSettings />
+        <AppearanceSettings key={session?.cache_scope} />
         <OverviewLayoutPreferences />
         <Suspense fallback={<p id="dashboard-layouts" role="status">Loading roster dashboard layouts…</p>}>
           <DashboardLayoutPreferences />
@@ -65,20 +66,9 @@ export function Preferences() {
 
 function AppearanceSettings() {
   const { data: session } = useSession();
-  const cache = useQueryClient();
   const query = useAppearance();
   const [draft, setDraft] = useState<Appearance>();
-  const save = useMutation({
-    mutationFn: (appearance: Appearance) => api<Appearance>(appearancePath, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": session?.csrf_token ?? "" },
-      body: JSON.stringify(appearance),
-    }),
-    onSuccess: (next) => {
-      cache.setQueryData(appearanceKey, next);
-      setDraft(undefined);
-    },
-  });
+  const save = useSaveAppearance();
   const value = draft ?? query.data;
   const readOnly = session?.user?.locked || save.isPending;
   return (
@@ -90,7 +80,14 @@ function AppearanceSettings() {
       {value && (
         <form className="stack" onSubmit={(event) => {
           event.preventDefault();
-          if (draft && !readOnly) save.mutate(draft);
+          if (draft && !readOnly && session?.csrf_token) {
+            const { revision, character_page, icon_style } = draft;
+            save.mutate({
+              update: { revision, character_page, icon_style },
+              csrf: session.csrf_token,
+              scope: session.cache_scope ?? null,
+            }, { onSuccess: () => setDraft(undefined) });
+          }
         }}>
           <fieldset disabled={readOnly}>
             <legend>Navigation icons</legend>

@@ -24,8 +24,8 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
             INSERT INTO notes VALUES('n1',1,'Owner journal','Personal body',0,'[]',0,1),('n2',2,'Friend journal','Friend-only body',0,'[]',0,1);
             INSERT INTO note_characters VALUES('n1',1),('n1',2);
             INSERT INTO roster_organization VALUES(1,3,'{"revision":3,"order":[2,1],"groups":[]}');
-            INSERT INTO appearance_preferences(player,revision,character_page,icon_style)
-                VALUES(1,3,'simple','color_badge'),(2,7,'full','soft_color');
+            INSERT INTO appearance_preferences(player,revision,character_page,icon_style,theme)
+                VALUES(1,3,'simple','color_badge','light'),(2,7,'full','soft_color','dark');
             INSERT INTO stream_overlays(owner,revision,session_at,session_event,settings) VALUES(1,3,0,0,'{"characters":[1,2],"corner":"top_left","hide_names":false,"split":false,"panels":true,"level_xp":true,"hp_mp":true,"drops":true,"session_totals":false}');
             INSERT INTO sroster_publiclink VALUES(1,'private-link-digest','For friends','[]',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO protection_frames(character,installation,account,profile,at,settings)
@@ -84,7 +84,7 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     );
     assert_eq!(result["incoming_grants"][0]["access"], "play");
     assert_eq!(result["appearance_preferences"], serde_json::json!([
-        {"revision":3,"character_page":"simple","icon_style":"color_badge"}
+        {"revision":3,"character_page":"simple","icon_style":"color_badge","theme":"light"}
     ]));
     let contents = std::str::from_utf8(&bytes).unwrap();
     for excluded in [
@@ -107,7 +107,7 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     assert_eq!(other["events"].as_array().unwrap().len(), 1);
     assert_eq!(other["notes"][0]["title"], "Friend journal");
     assert_eq!(other["appearance_preferences"], serde_json::json!([
-        {"revision":7,"character_page":"full","icon_style":"soft_color"}
+        {"revision":7,"character_page":"full","icon_style":"soft_color","theme":"dark"}
     ]));
     assert!(other["public_links"].as_array().unwrap().is_empty());
     app.db(|db| {

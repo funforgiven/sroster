@@ -46,29 +46,59 @@ impl IconStyle {
     }
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Theme {
+    Light,
+    Dark,
+    #[default]
+    System,
+}
+
+impl Theme {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::System => "system",
+        }
+    }
+
+    fn from_db(value: &str) -> Self {
+        match value {
+            "light" => Self::Light,
+            "dark" => Self::Dark,
+            _ => Self::System,
+        }
+    }
+}
+
 #[derive(Default, Serialize)]
 pub struct Preferences {
     revision: i64,
     character_page: CharacterPage,
     icon_style: IconStyle,
+    theme: Theme,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppearanceUpdate {
     revision: i64,
-    character_page: CharacterPage,
+    character_page: Option<CharacterPage>,
     icon_style: Option<IconStyle>,
+    theme: Option<Theme>,
 }
 
 fn load(db: &Connection, viewer: i64) -> Result<Preferences> {
     Ok(db
         .query_row(
-            "SELECT revision,character_page,icon_style FROM appearance_preferences WHERE player=?1",
+            "SELECT revision,character_page,icon_style,theme FROM appearance_preferences WHERE player=?1",
             [viewer],
             |row| {
                 let page: String = row.get(1)?;
                 let icon_style: String = row.get(2)?;
+                let theme: String = row.get(3)?;
                 Ok(Preferences {
                     revision: row.get(0)?,
                     character_page: if page == "simple" {
@@ -77,6 +107,7 @@ fn load(db: &Connection, viewer: i64) -> Result<Preferences> {
                         CharacterPage::Full
                     },
                     icon_style: IconStyle::from_db(&icon_style),
+                    theme: Theme::from_db(&theme),
                 })
             },
         )
@@ -95,6 +126,9 @@ pub async fn save(
     Json(value): Json<AppearanceUpdate>,
 ) -> Result<Json<Preferences>> {
     let viewer = auth::writer(&app, &headers).await?.id;
+    if value.character_page.is_none() && value.icon_style.is_none() && value.theme.is_none() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Choose an appearance setting to update."));
+    }
     let saved = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = load(&tx, viewer)?;
@@ -106,18 +140,19 @@ pub async fn save(
         }
         let next = Preferences {
             revision: current.revision + 1,
-            character_page: value.character_page,
+            character_page: value.character_page.unwrap_or(current.character_page),
             icon_style: value.icon_style.unwrap_or(current.icon_style),
+            theme: value.theme.unwrap_or(current.theme),
         };
         let page = match next.character_page {
             CharacterPage::Full => "full",
             CharacterPage::Simple => "simple",
         };
         tx.execute(
-            "INSERT INTO appearance_preferences(player,revision,character_page,icon_style) VALUES(?1,?2,?3,?4)
+            "INSERT INTO appearance_preferences(player,revision,character_page,icon_style,theme) VALUES(?1,?2,?3,?4,?5)
              ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,
-             character_page=excluded.character_page,icon_style=excluded.icon_style",
-            params![viewer, next.revision, page, next.icon_style.as_str()],
+             character_page=excluded.character_page,icon_style=excluded.icon_style,theme=excluded.theme",
+            params![viewer, next.revision, page, next.icon_style.as_str(), next.theme.as_str()],
         )?;
         tx.commit()?;
         Ok(next)

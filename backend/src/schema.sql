@@ -435,7 +435,8 @@ CREATE TABLE IF NOT EXISTS appearance_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,
     character_page TEXT NOT NULL CHECK(character_page IN ('full','simple')),
-    icon_style TEXT NOT NULL DEFAULT 'standard' CHECK(icon_style IN ('standard','soft_color','color_badge'))
+    icon_style TEXT NOT NULL DEFAULT 'standard' CHECK(icon_style IN ('standard','soft_color','color_badge')),
+    theme TEXT NOT NULL DEFAULT 'system' CHECK(theme IN ('light','dark','system'))
 );
 
 CREATE TABLE IF NOT EXISTS tour_preferences (

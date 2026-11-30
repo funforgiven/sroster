@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 47;
+const SCHEMA_VERSION: i64 = 48;
 
 #[derive(Clone)]
 pub struct App {
@@ -82,6 +82,13 @@ fn initialize(db: &mut Connection) -> Result<()> {
     {
         tx.execute_batch("ALTER TABLE appearance_preferences ADD COLUMN icon_style TEXT NOT NULL DEFAULT 'standard'
             CHECK(icon_style IN ('standard','soft_color','color_badge'))")?;
+    }
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('appearance_preferences') WHERE name='theme'")?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE appearance_preferences ADD COLUMN theme TEXT NOT NULL DEFAULT 'system'
+            CHECK(theme IN ('light','dark','system'))")?;
     }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('progress_intervals') WHERE name='job_xp_gain'")?
@@ -194,6 +201,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_47_adds_the_system_theme_without_revising_saved_appearance() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE appearance_preferences DROP COLUMN theme;
+            INSERT INTO sroster_player VALUES(1,'issuer','user','Name','code');
+            INSERT INTO appearance_preferences(player,revision,character_page,icon_style)
+            VALUES(1,12,'simple','color_badge');
+            PRAGMA user_version=47;").unwrap();
+        initialize(&mut db).unwrap();
+        let saved: (i64, String, String, String) = db.query_row(
+            "SELECT revision,character_page,icon_style,theme FROM appearance_preferences WHERE player=1",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        ).unwrap();
+        assert_eq!(saved, (12, "simple".into(), "color_badge".into(), "system".into()));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_45_adds_an_empty_catalog_and_preserves_active_quests() {
@@ -342,7 +367,8 @@ mod tests {
         db.execute_batch(
             "DROP TABLE tour_preferences;
              INSERT INTO sroster_player VALUES(1,'issuer','user','Name','code');
-             INSERT INTO appearance_preferences VALUES(1,7,'simple','color_badge');
+             INSERT INTO appearance_preferences(player,revision,character_page,icon_style)
+             VALUES(1,7,'simple','color_badge');
              PRAGMA user_version=30;",
         ).unwrap();
         initialize(&mut db).unwrap();

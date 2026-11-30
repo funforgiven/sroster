@@ -30,6 +30,7 @@ import { useLiveRoster } from "./lib/live";
 import { PartyView } from "./roster";
 import { parseCharacterPanel, type CharacterPanel } from "./lib/character-panels";
 import { gallerySearch } from "./lib/layout-gallery";
+import { ThemeFooter, ThemeMenu, useDashboardTheme } from "./theme";
 import "./app.css";
 
 const queries = new QueryClient({
@@ -49,7 +50,8 @@ function DashboardLayout() {
   const galleryPage = pathname === "/layouts" || pathname.startsWith("/layouts/");
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
   const online = useLiveRoster(!!user && !publicPage);
-  const appearance = useAppearance(!!user && !publicPage);
+  const appearance = useAppearance(!!user);
+  const theme = useDashboardTheme(session.data, appearance.data);
   const [failure, setFailure] = useState("");
   async function signOut() {
     try {
@@ -97,6 +99,7 @@ function DashboardLayout() {
                 <Link to="/account" aria-label="Account">
                   {user.name}
                 </Link>
+                <ThemeMenu control={theme} />
                 <DashboardLock user={user} csrf={session.data!.csrf_token!} />
                 <a href="/auth/login?select_account=true">Switch account</a>
                 <Button variant="outline" onClick={signOut}>
@@ -109,6 +112,7 @@ function DashboardLayout() {
       </header>
       <main tabIndex={-1}>
         {failure && <p role="alert">{failure}</p>}
+        {theme.error && <p role="alert">{theme.error.message}</p>}
         {!publicPage && user?.locked && (
           <p role="status">Dashboard locked. Live views are read-only.</p>
         )}
@@ -136,6 +140,7 @@ function DashboardLayout() {
           </section>
         )}
       </main>
+      {user && <ThemeFooter control={theme} />}
     </>
   );
 }

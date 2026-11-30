@@ -1,22 +1,51 @@
-import { useQuery } from "@tanstack/react-query";
-import { api } from "./api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError } from "./api";
+import { useSession } from "./session";
 
 export type CharacterPageStyle = "full" | "simple";
 export type NavigationIconStyle = "standard" | "soft_color" | "color_badge";
+export type Theme = "light" | "dark" | "system";
 export type Appearance = {
   revision: number;
   character_page: CharacterPageStyle;
   icon_style: NavigationIconStyle;
+  theme: Theme;
 };
+type Update = Pick<Appearance, "revision"> & Partial<Omit<Appearance, "revision">>;
+type Save = { update: Update; csrf: string; scope: string | null };
 
-export const appearancePath = "/api/preferences/appearance";
-export const appearanceKey = ["appearance-preferences"];
+const appearancePath = "/api/preferences/appearance";
+const appearanceKey = (scope: string | null) => ["appearance-preferences", scope];
 
 export function useAppearance(enabled = true) {
+  const { data: session } = useSession();
   return useQuery({
-    queryKey: appearanceKey,
-    queryFn: () => api<Appearance>(appearancePath),
-    enabled,
+    queryKey: appearanceKey(session?.cache_scope ?? null),
+    queryFn: ({ signal }) => api<Appearance>(appearancePath, { signal }),
+    enabled: enabled && !!session?.user,
     refetchInterval: 30000,
+  });
+}
+
+export function useSaveAppearance() {
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: ({ update, csrf }: Save) => api<Appearance>(appearancePath, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+      body: JSON.stringify(update),
+    }),
+    onSuccess: async (next, { scope }) => {
+      const queryKey = appearanceKey(scope);
+      await cache.cancelQueries({ queryKey });
+      cache.setQueryData<Appearance>(queryKey, (current) =>
+        current && current.revision > next.revision ? current : next,
+      );
+    },
+    onError: (error, { scope }) => {
+      if (error instanceof ApiError && error.status === 409) {
+        return cache.invalidateQueries({ queryKey: appearanceKey(scope) });
+      }
+    },
   });
 }

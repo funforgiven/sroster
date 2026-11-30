@@ -75,7 +75,7 @@ async fn tour_progress_merges_completions_and_reset_rejects_old_visits() {
     assert_eq!(complete(&second, 0, "notes").await.0, StatusCode::CONFLICT);
     assert_eq!(get(Some(&second)).await.1, cleared);
     let appearance = request("GET", "/api/preferences/appearance", Some(&first), "", Value::Null).await;
-    assert_eq!(appearance.1, json!({"revision":5,"character_page":"simple","icon_style":"color_badge"}));
+    assert_eq!(appearance.1, json!({"revision":5,"character_page":"simple","icon_style":"color_badge","theme":"system"}));
     assert_eq!(complete(&second, 1, "notes").await.1, json!({"generation":1,"completed":["notes"]}));
 
     app.db(|db| {

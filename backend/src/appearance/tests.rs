@@ -44,9 +44,12 @@ async fn appearance_is_shared_across_own_sessions_and_isolated_from_other_player
         }
         send("PUT", Some(session), csrf, value)
     };
-    let initial = json!({"revision":0,"character_page":"full","icon_style":"standard"});
-    let soft = json!({"revision":1,"character_page":"simple","icon_style":"soft_color"});
-    let badge = json!({"revision":3,"character_page":"full","icon_style":"color_badge"});
+    let theme = |session: &str, revision: i64, selection: &str| {
+        send("PUT", Some(session), "fixture-csrf", json!({"revision":revision,"theme":selection}))
+    };
+    let initial = json!({"revision":0,"character_page":"full","icon_style":"standard","theme":"system"});
+    let soft = json!({"revision":1,"character_page":"simple","icon_style":"soft_color","theme":"system"});
+    let badge = json!({"revision":3,"character_page":"full","icon_style":"color_badge","theme":"system"});
     assert_eq!(get(None).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(get(Some(&friend)).await.1, initial);
     assert_eq!(set(&friend, "wrong", 0, "simple", Some("soft_color")).await.0, StatusCode::FORBIDDEN);
@@ -56,14 +59,27 @@ async fn appearance_is_shared_across_own_sessions_and_isolated_from_other_player
     assert_eq!(get(Some(&second)).await.1, soft);
     assert_eq!(set(&second, "fixture-csrf", 0, "full", Some("color_badge")).await.0, StatusCode::CONFLICT);
     let older_client = set(&second, "fixture-csrf", 1, "full", None).await;
-    assert_eq!(older_client.1, json!({"revision":2,"character_page":"full","icon_style":"soft_color"}));
+    assert_eq!(older_client.1, json!({"revision":2,"character_page":"full","icon_style":"soft_color","theme":"system"}));
     assert_eq!(set(&second, "fixture-csrf", 2, "full", Some("color_badge")).await.1, badge);
     assert_eq!(get(Some(&friend)).await.1, badge);
+    assert_eq!(theme(&second, 3, "auto").await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(send("PUT", Some(&friend), "fixture-csrf", json!({"revision":3})).await.0, StatusCode::BAD_REQUEST);
+    let light = json!({"revision":4,"character_page":"full","icon_style":"color_badge","theme":"light"});
+    assert_eq!(theme(&second, 3, "light").await.1, light);
+    assert_eq!(get(Some(&friend)).await.1, light);
+    assert_eq!(theme(&friend, 3, "dark").await.0, StatusCode::CONFLICT);
+    let dark = theme(&friend, 4, "dark").await.1;
+    assert_eq!(dark["theme"], "dark");
+    let saved = set(&second, "fixture-csrf", 5, "simple", None).await.1;
+    assert_eq!(saved, json!({"revision":6,"character_page":"simple","icon_style":"color_badge","theme":"dark"}));
+    let system = theme(&second, 6, "system").await.1;
+    assert_eq!(system["theme"], "system");
+    assert_eq!(system["revision"], 7);
     assert_eq!(get(Some(&owner)).await.1, initial);
     app.db(|db| {
         db.execute("INSERT INTO dashboard_pins(player,encoded) VALUES(2,'fixture')", [])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(get(Some(&second)).await.1, badge);
-    assert_eq!(set(&second, "fixture-csrf", 3, "full", Some("standard")).await.0, StatusCode::LOCKED);
+    assert_eq!(get(Some(&second)).await.1, system);
+    assert_eq!(theme(&second, 7, "light").await.0, StatusCode::LOCKED);
 }

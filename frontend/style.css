@@ -7,9 +7,47 @@
   --soft: #b5c3ca;
   --mint: #86d6b7;
   --gold: #f1c889;
+  --on-mint: #10201b;
+  --surface: #141d22;
+  --table-surface: #1a242b;
+  --control-line: #71828b;
+  --sky: #9ac6ee;
+  --lilac: #d4b6ef;
+  --danger: #ffaaa1;
+  --gain: #578873;
+  --loss: #b56652;
+  --map-background: #121e22;
+  --map-grid: #2d3e42;
   font-family: Inter,"Segoe UI",system-ui,sans-serif;
   background: var(--bg);
   color: var(--text);
+}
+
+@supports (color: light-dark(white, black)) {
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f1f5f4, #11171c);
+    --panel: light-dark(#fff, #182127);
+    --line: light-dark(#b6c9c4, #334048);
+    --text: light-dark(#1e302e, #eff2ef);
+    --soft: light-dark(#455e59, #b5c3ca);
+    --mint: light-dark(#176149, #86d6b7);
+    --gold: light-dark(#795018, #f1c889);
+    --on-mint: light-dark(#fff, #10201b);
+    --surface: light-dark(#f8fbfa, #141d22);
+    --table-surface: light-dark(#eaf2f0, #1a242b);
+    --control-line: light-dark(#6f8881, #71828b);
+    --sky: light-dark(#245f87, #9ac6ee);
+    --lilac: light-dark(#674382, #d4b6ef);
+    --danger: light-dark(#a13329, #ffaaa1);
+    --gain: light-dark(#2e6d57, #578873);
+    --loss: light-dark(#a13f2d, #b56652);
+    --map-background: light-dark(#e8f1ef, #121e22);
+    --map-grid: light-dark(#c3d8d3, #2d3e42);
+  }
+
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
 }
 
 * {
@@ -20,29 +58,29 @@ body {
   margin: 0;
 }
 
-a {
-  color: var(--mint);
-  text-underline-offset: .22em;
-}
+@layer base {
+  a {
+    color: var(--mint);
+    text-underline-offset: .22em;
+  }
 
-button,input {
-  font: inherit;
-}
+  button,input { font: inherit; }
 
-button,.primary {
-  background: var(--mint);
-  color: #10201b;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  padding: .57rem .88rem;
-  font-weight: 650;
-  cursor: pointer;
-  text-decoration: none;
-  display: inline-block;
-}
+  button,.primary {
+    background: var(--mint);
+    color: var(--on-mint);
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: .57rem .88rem;
+    font-weight: 650;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-block;
+  }
 
-button:hover,.primary:hover {
-  filter: brightness(1.12);
+  button:not([data-slot="button"]):hover,.primary:hover {
+    filter: brightness(1.12);
+  }
 }
 
 :focus-visible {
@@ -52,7 +90,7 @@ button:hover,.primary:hover {
 
 header {
   border-bottom: 1px solid var(--line);
-  background: #141d22;
+  background: var(--surface);
 }
 
 .bar,main {
@@ -85,7 +123,7 @@ header {
   width: 1.8rem;
   height: 1.8rem;
   background: var(--mint);
-  color: var(--bg);
+  color: var(--on-mint);
   border-radius: 6px;
   font-family: Georgia,serif;
   font-style: italic;
@@ -111,6 +149,9 @@ nav [aria-current] {
   margin-left: auto;
   color: var(--soft);
   font-size: .85rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: .35rem;
 }
 
 .quiet {
@@ -217,7 +258,7 @@ th {
   font-size: .75rem;
   font-weight: 550;
   color: var(--soft);
-  background: #1a242b;
+  background: var(--table-surface);
 }
 
 tbody tr:last-child td {
@@ -281,7 +322,7 @@ dd {
   padding: .65rem;
   color: var(--text);
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: 4px;
 }
 
@@ -348,7 +389,7 @@ fieldset label {
 select {
   color: var(--text);
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   padding: .45rem;
   font: inherit;
 }
@@ -363,7 +404,7 @@ select {
   width: 100%;
   resize: vertical;
   padding: .65rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   background: var(--bg);
   color: var(--text);
   border-radius: .4rem;
