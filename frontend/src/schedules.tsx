@@ -1,5 +1,5 @@
 import { botActions } from "./lib/commands";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
@@ -35,16 +35,22 @@ const presets: Record<string, number[]> = {
   Weekends: [6, 7],
 };
 const actions: Record<string, string> = botActions;
+const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const browserClock = new Intl.DateTimeFormat(undefined, {
+  hour: "numeric",
+  minute: "2-digit",
+  timeZone: browserZone,
+});
 function blank(): Draft {
   return {
     id: crypto.randomUUID(),
     revision: 0,
-    action: "start_bot",
+    action: "return_to_town",
     time: "00:00",
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    timezone: browserZone,
     days: [...presets["Every day"]],
     enabled: true,
-    target: "",
+    target: "all",
   };
 }
 function fromSchedule(s: Schedule): Draft {
@@ -79,6 +85,22 @@ function when(at: number, timezone: string) {
     month: "short",
     day: "numeric",
   }).format(at * 1000);
+}
+
+function LocalClock() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      60000 - (Date.now() % 60000),
+    );
+    return () => window.clearTimeout(timer);
+  }, [now]);
+  return (
+    <p>
+      Your time: {browserClock.format(now)} ({browserZone})
+    </p>
+  );
 }
 
 export function Schedules({ csrf }: { csrf: string }) {
@@ -236,6 +258,7 @@ export function Schedules({ csrf }: { csrf: string }) {
             ))}
           </div>
         </fieldset>
+        <LocalClock />
         <label className="schedule-enabled">
           <input
             type="checkbox"
