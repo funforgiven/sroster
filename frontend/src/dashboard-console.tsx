@@ -35,6 +35,7 @@ const actionNames: Record<string, string> = {
   set_town: "Save town settings",
   set_party: "Save party settings",
   set_training: "Save training settings",
+  edit_training_area: "Save training area",
 };
 function message(e: Entry) {
   if (e.source === "command")

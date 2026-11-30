@@ -112,7 +112,7 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Social → Party** has separate Party, Options and Matching views. Options contains the invitation policies and saved player lists. Matching includes automatic listing, join modes and the matching player name. Enable `"party"` in the character’s `command_characters` entry under `settings` to let gameplay users review and save these settings. [Party API](docs/api.md#saved-party-settings)
 
-**Bot → Training area** lists the active profile’s saved areas, including their state, coordinates, attack and pickup radii, and whether a script is assigned. Its Collision, Options and Script views share a reviewed draft. Enable `"training"` in the character’s `command_characters` entry under `settings` for those profile changes. The live area selector and live radius editor use their existing `"training_area"` and `"training_radius"` opt-ins. [Training API](docs/api.md#saved-training-areas-and-settings)
+**Bot → Training area** lists the active profile’s saved areas, including their state, coordinates, attack and pickup radii, and whether a script is assigned. Add `"training_area_edit"` to the character’s `command_characters` entry under `settings` to create disabled circular camps or edit their coordinates and radii. Use the last reported position or enter coordinates, then review the target camp and profile before saving. The Collision, Options and Script views share a separate draft enabled by `"training"`. The live area selector and live radius editor use `"training_area"` and `"training_radius"`. [Training API](docs/api.md#saved-training-areas-and-settings)
 
 ## Character sharing
 

@@ -17,7 +17,7 @@ type Field = {
   max?: number;
   choices?: { value: string; label: string; read_only?: boolean }[];
 };
-type SavedTrainingArea = {
+export type SavedTrainingArea = {
   name: string;
   enabled: boolean;
   region: number | null;
@@ -27,6 +27,7 @@ type SavedTrainingArea = {
   radius: number | null;
   pick_radius: number | null;
   has_script: boolean | null;
+  radius_based?: boolean;
 };
 type Profile = {
   profile: string | null;
@@ -35,6 +36,7 @@ type Profile = {
   revision: string | null;
   fields: Field[];
   areas?: SavedTrainingArea[] | null;
+  area_revision?: string | null;
 };
 type Update = {
   action: `set_${Panel}`;
@@ -232,7 +234,8 @@ function reportedSettingsRevision(panel: Panel, character: Character) {
 export function useSavedProfileSettings(id: string, character: Character, panel: Panel, observe = true) {
   return useQuery({
     meta: { characterAccess: true },
-    queryKey: [panel, id, character.profile, reportedSettingsRevision(panel, character)],
+    queryKey: [panel, id, character.profile, reportedSettingsRevision(panel, character),
+      panel === "training" ? character.training_area_edit_revision : null],
     queryFn: () => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`),
     enabled: observe,
     refetchInterval: observe ? 15000 : false,
