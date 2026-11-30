@@ -10,3 +10,126 @@
   --color-border: var(--line);
   --color-ring: var(--gold);
 }
+
+.map-heading,
+.map-heading .actions,
+.map-pan {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.map-heading {
+  justify-content: space-between;
+  margin: 1rem 0;
+}
+.map-heading h2,
+.map-heading p {
+  margin: 0;
+}
+.map-heading p,
+.map-pan span {
+  color: var(--soft);
+  font-size: 0.88rem;
+}
+.map-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(10rem, 13rem);
+  gap: 1rem;
+}
+.map-canvas {
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  align-self: start;
+  overflow: hidden;
+}
+.map-canvas svg {
+  width: 100%;
+  display: block;
+}
+.map-gridline line {
+  stroke: #2d3e42;
+  stroke-width: 0.8;
+}
+.map-gridline text {
+  fill: #82999d;
+  font:
+    10px ui-monospace,
+    monospace;
+}
+.map-ring {
+  fill: #86d6b709;
+  stroke: #77baa9;
+  stroke-dasharray: 4 5;
+}
+.map-character circle {
+  fill: var(--mint);
+  stroke: #183529;
+  stroke-width: 1.5;
+}
+.map-character.offline circle {
+  fill: #9ba4a0;
+}
+.map-character .map-focus {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 2;
+}
+.map-character text {
+  font: 12px system-ui;
+  fill: #f1f8f5;
+  paint-order: stroke;
+  stroke: #121e22;
+  stroke-width: 3;
+}
+.map-marker.monsters {
+  fill: #e98e7b;
+}
+.map-marker.npcs {
+  fill: #99b9f5;
+}
+.map-marker.drops {
+  fill: var(--gold);
+}
+.map-key.monsters {
+  color: #e98e7b;
+}
+.map-key.npcs {
+  color: #99b9f5;
+}
+.map-key.drops {
+  color: var(--gold);
+}
+.map-controls fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+.map-controls legend {
+  font-weight: 650;
+  margin-bottom: 0.45rem;
+}
+.map-controls label {
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+  font-size: 0.9rem;
+  margin: 0.3rem 0;
+}
+.map-controls small {
+  color: var(--soft);
+  margin-left: auto;
+}
+.map-pan {
+  margin: 1rem 0;
+}
+@media (max-width: 760px) {
+  .map-grid {
+    grid-template-columns: 1fr;
+  }
+  .map-controls {
+    display: flex;
+    gap: 1.5rem;
+    flex-wrap: wrap;
+  }
+}

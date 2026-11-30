@@ -1,4 +1,5 @@
 import { Notifications, NotificationLink } from "./reminders";
+import { WorldMap } from "./map";
 import { History } from "./history";
 import { Notes } from "./notes";
 import { ItemSearch } from "./items";
@@ -63,6 +64,7 @@ function Layout() {
             <>
               <nav aria-label="Main">
                 <Link to="/">Roster</Link>
+                <Link to="/map">World map</Link>
                 <Link to="/items">Items</Link>
                 <Link to="/history">History</Link>
                 <Link to="/notes">Notes</Link>
@@ -155,6 +157,18 @@ const notes = createRoute({
   path: "/notes",
   component: () => <Notes csrf={useSession().data?.csrf_token ?? ""} />,
 });
+const mapRoute = createRoute({
+  getParentRoute: () => root,
+  path: "/map",
+  validateSearch: (search: Record<string, unknown>): { character?: number } => {
+    const id = Number(search.character);
+    return Number.isSafeInteger(id) && id > 0 ? { character: id } : {};
+  },
+  component: () => {
+    const { character } = mapRoute.useSearch();
+    return <WorldMap key={character ?? "fleet"} character={character} />;
+  },
+});
 const history = createRoute({
   getParentRoute: () => root,
   path: "/history",
@@ -174,6 +188,7 @@ const router = createRouter({
   routeTree: root.addChildren([
     party,
     character,
+    mapRoute,
     history,
     items,
     notes,

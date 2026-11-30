@@ -160,6 +160,9 @@ export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
         <Status online={m.online} /> · Last report{" "}
         {new Date(m.received_at * 1000).toLocaleString()}
       </p>
+      <Link to="/map" search={{ character: m.id }}>
+        Open character map
+      </Link>
       <div className="columns">
         {Object.entries(groups).map(([heading, fields]) => (
           <section className="panel" key={heading}>

@@ -1,0 +1,417 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { api, type Character, type Party } from "./lib/api";
+import { Button } from "./components/ui/button";
+
+type Point = { x: number; y: number };
+type Marker = Point & { name: string; region: number };
+type Located = Character & Point & { region: number };
+type Layer = "monsters" | "npcs" | "drops";
+type Frame = {
+  at: number | null;
+  layers: Record<Layer, Marker[] | null> | null;
+};
+const kinds: Record<Layer, string> = {
+  monsters: "Monsters",
+  npcs: "NPCs",
+  drops: "Drops",
+};
+const layerKeys = Object.keys(kinds) as Layer[];
+
+function located(c: Character): c is Located {
+  return (
+    typeof c.x === "number" &&
+    typeof c.y === "number" &&
+    typeof c.region === "number"
+  );
+}
+
+function camp(c: Located) {
+  if (
+    c.camp_region !== c.region ||
+    typeof c.camp_x !== "number" ||
+    typeof c.camp_y !== "number" ||
+    typeof c.radius !== "number" ||
+    c.radius <= 0
+  )
+    return null;
+  return { x: c.camp_x, y: c.camp_y, r: c.radius };
+}
+
+function Scene({
+  focus,
+  members,
+  at,
+}: {
+  focus: Located;
+  members: Located[];
+  at: number;
+}) {
+  const [scale, setScale] = useState(1);
+  const [fit, setFit] = useState(false);
+  const [rings, setRings] = useState(true);
+  const [labels, setLabels] = useState(true);
+  const [hidden, setHidden] = useState<number[]>([]);
+  const [visibleLayers, setVisibleLayers] = useState<Layer[]>([
+    "monsters",
+    "npcs",
+    "drops",
+  ]);
+  const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
+  const frame = useQuery({
+    queryKey: ["nearby", focus.id, focus.received_at],
+    queryFn: () => api<Frame>(`/api/characters/${focus.id}/nearby`),
+    refetchInterval: 5000,
+    gcTime: 15000,
+  });
+  const visible = members.filter((m) => !hidden.includes(m.id));
+  const areas = visible.flatMap((m) => {
+    const a = camp(m);
+    return a ? [{ ...a, id: m.id, name: m.name }] : [];
+  });
+  const anchors: Point[] = fit && visible.length ? [...visible] : [focus];
+  if (fit && rings) {
+    for (const a of areas)
+      anchors.push(
+        { x: a.x - a.r, y: a.y - a.r },
+        { x: a.x + a.r, y: a.y + a.r },
+      );
+  }
+  const xs = anchors.map((p) => p.x),
+    ys = anchors.map((p) => p.y);
+  const left = Math.min(...xs),
+    right = Math.max(...xs),
+    bottom = Math.min(...ys),
+    top = Math.max(...ys);
+  const cx = (left + right) / 2 + offset.x,
+    cy = (top + bottom) / 2 + offset.y;
+  // One uniform scale preserves game distances and the circular training radius.
+  const factor =
+    Math.min(
+      680 / Math.max(160, right - left),
+      320 / Math.max(80, top - bottom),
+    ) * scale;
+  const projectX = (x: number) => 400 + (x - cx) * factor,
+    projectY = (y: number) => 200 - (y - cy) * factor;
+  const step = 10 ** Math.floor(Math.log10(100 / factor));
+  const tick =
+    100 / factor / step >= 5
+      ? 5 * step
+      : 100 / factor / step >= 2
+        ? 2 * step
+        : step;
+  const ticks = (start: number, end: number) =>
+    Array.from(
+      { length: Math.ceil((end - start) / tick) + 1 },
+      (_, i) => (Math.ceil(start / tick) + i) * tick,
+    ).filter((v) => v <= end);
+  const plotLayers = frame.data?.layers;
+  function center(all: boolean) {
+    setFit(all);
+    setScale(1);
+    setOffset({ x: 0, y: 0 });
+  }
+  function pan(dx: number, dy: number) {
+    setOffset((v) => ({
+      x: v.x + (dx * 80) / factor,
+      y: v.y + (dy * 80) / factor,
+    }));
+  }
+  return (
+    <>
+      <div className="map-heading">
+        <div>
+          <h2>
+            {typeof focus.zone === "string"
+              ? focus.zone
+              : "Region " + focus.region}
+          </h2>
+          <p>
+            {focus.server} · Region {focus.region} ·{" "}
+            {focus.online ? "Live" : "Last known position"}
+          </p>
+        </div>
+        <div className="actions">
+          <Button variant="outline" onClick={() => center(false)}>
+            Recenter
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setHidden([]);
+              center(true);
+            }}
+          >
+            Show all
+          </Button>
+          <Button
+            variant="outline"
+            aria-label="Zoom out"
+            disabled={scale <= 0.125}
+            onClick={() => setScale((v) => Math.max(v / 2, 0.125))}
+          >
+            −
+          </Button>
+          <output aria-label="Zoom">{scale}×</output>
+          <Button
+            variant="outline"
+            aria-label="Zoom in"
+            disabled={scale >= 16}
+            onClick={() => setScale((v) => Math.min(v * 2, 16))}
+          >
+            +
+          </Button>
+        </div>
+      </div>
+      <div className="map-grid">
+        <div className="map-canvas">
+          <svg
+            viewBox="0 0 800 400"
+            role="img"
+            aria-label={`Positions in region ${focus.region}, focused on ${focus.name}`}
+          >
+            <rect width="800" height="400" fill="#121e22" />
+            {ticks(cx - 400 / factor, cx + 400 / factor).map((x) => (
+              <g key={x} className="map-gridline">
+                <line x1={projectX(x)} y1="0" x2={projectX(x)} y2="400" />
+                <text x={projectX(x) + 4} y="392">
+                  {x}
+                </text>
+              </g>
+            ))}
+            {ticks(cy - 200 / factor, cy + 200 / factor).map((y) => (
+              <g key={y} className="map-gridline">
+                <line x1="0" y1={projectY(y)} x2="800" y2={projectY(y)} />
+                <text x="4" y={projectY(y) - 4}>
+                  {y}
+                </text>
+              </g>
+            ))}
+            {rings &&
+              areas.map((a) => (
+                <circle
+                  key={a.id}
+                  className="map-ring"
+                  cx={projectX(a.x)}
+                  cy={projectY(a.y)}
+                  r={a.r * factor}
+                >
+                  <title>
+                    {a.name} training radius {a.r}
+                  </title>
+                </circle>
+              ))}
+            {visibleLayers.flatMap((kind) =>
+              (plotLayers?.[kind] ?? [])
+                .filter((m) => m.region === focus.region)
+                .map((m, i) => (
+                  <g
+                    key={kind + i}
+                    transform={`translate(${projectX(m.x)} ${projectY(m.y)})`}
+                    className={`map-marker ${kind}`}
+                  >
+                    <title>
+                      {kinds[kind]} · {m.name} ({Math.round(m.x)},{" "}
+                      {Math.round(m.y)})
+                    </title>
+                    {kind === "drops" ? (
+                      <path d="M0 -4L4 0 0 4 -4 0Z" />
+                    ) : kind === "npcs" ? (
+                      <rect x="-3" y="-3" width="6" height="6" />
+                    ) : (
+                      <circle r="3" />
+                    )}
+                  </g>
+                )),
+            )}
+            {visible.map((m) => (
+              <g
+                key={m.id}
+                transform={`translate(${projectX(m.x)} ${projectY(m.y)})`}
+                className={m.online ? "map-character" : "map-character offline"}
+              >
+                <title>
+                  {m.name} ({m.x.toFixed(1)}, {m.y.toFixed(1)})
+                </title>
+                {m.id === focus.id && <circle r="9" className="map-focus" />}
+                <circle r="4.5" />
+                {labels && (
+                  <text x="8" y="-7">
+                    {m.name}
+                  </text>
+                )}
+              </g>
+            ))}
+          </svg>
+        </div>
+        <aside className="map-controls">
+          <fieldset>
+            <legend>Layers</legend>
+            <label>
+              <input
+                type="checkbox"
+                checked={rings}
+                onChange={(e) => setRings(e.target.checked)}
+              />{" "}
+              Training radius
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={labels}
+                onChange={(e) => setLabels(e.target.checked)}
+              />{" "}
+              Character names
+            </label>
+            {layerKeys.map((k) => (
+              <label key={k}>
+                <input
+                  type="checkbox"
+                  checked={visibleLayers.includes(k)}
+                  onChange={(e) =>
+                    setVisibleLayers((v) =>
+                      e.target.checked ? [...v, k] : v.filter((t) => t !== k),
+                    )
+                  }
+                />
+                <span className={`map-key ${k}`}>{kinds[k]}</span>
+                <small>
+                  {plotLayers?.[k]?.filter((m) => m.region === focus.region)
+                    .length ?? "Unavailable"}
+                </small>
+              </label>
+            ))}
+          </fieldset>
+          <fieldset>
+            <legend>Characters</legend>
+            {members.map((c) => (
+              <label key={c.id}>
+                <input
+                  type="checkbox"
+                  checked={!hidden.includes(c.id)}
+                  onChange={(e) =>
+                    setHidden((v) =>
+                      e.target.checked
+                        ? v.filter((id) => id !== c.id)
+                        : [...v, c.id],
+                    )
+                  }
+                />
+                {c.name}
+              </label>
+            ))}
+          </fieldset>
+        </aside>
+      </div>
+      {frame.isError && <p role="alert">{frame.error.message}</p>}
+      <div className="actions map-pan">
+        {(
+          [
+            ["West", -1, 0],
+            ["North", 0, 1],
+            ["South", 0, -1],
+            ["East", 1, 0],
+          ] as const
+        ).map(([name, x, y]) => (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={`Pan ${name.toLowerCase()}`}
+            key={name}
+            onClick={() => pan(x, y)}
+          >
+            {name}
+          </Button>
+        ))}
+        <span>
+          Center {cx.toFixed(1)}, {cy.toFixed(1)} · Grid {tick} units
+        </span>
+      </div>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Character</th>
+              <th>Position</th>
+              <th>Training center</th>
+              <th>Radius</th>
+              <th>Last report</th>
+            </tr>
+          </thead>
+          <tbody>
+            {members.map((c) => {
+              const a = camp(c);
+              return (
+                <tr key={c.id}>
+                  <td>
+                    <Link to="/characters/$id" params={{ id: String(c.id) }}>
+                      {c.name}
+                    </Link>
+                  </td>
+                  <td>
+                    {c.x.toFixed(1)}, {c.y.toFixed(1)}
+                  </td>
+                  <td>{a ? `${a.x.toFixed(1)}, ${a.y.toFixed(1)}` : "—"}</td>
+                  <td>{a?.r ?? "—"}</td>
+                  <td>{Math.max(0, at - c.received_at)}s ago</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+export function WorldMap({ character }: { character?: number }) {
+  const [selected, setSelected] = useState(character);
+  const roster = useQuery({
+    queryKey: ["party"],
+    queryFn: () => api<Party>("/api/party"),
+    refetchInterval: 10000,
+  });
+  if (roster.isError) return <p role="alert">{roster.error.message}</p>;
+  if (!roster.data) return <p role="status">Loading map…</p>;
+  const positions = roster.data.members.filter(located);
+  const focus =
+    selected == null ? positions[0] : positions.find((c) => c.id === selected);
+  return (
+    <>
+      <h1>World map</h1>
+      <div className="panel">
+        <label>
+          Focus character{" "}
+          <select
+            value={focus?.id ?? ""}
+            onChange={(e) => setSelected(Number(e.target.value))}
+          >
+            {!focus && <option value="">Choose a character</option>}
+            {positions.map((c) => (
+              <option value={c.id} key={c.id}>
+                {c.server} · {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {focus ? (
+          <Scene
+            key={`${focus.id}/${focus.server}/${focus.region}`}
+            focus={focus}
+            members={positions.filter(
+              (c) => c.server === focus.server && c.region === focus.region,
+            )}
+            at={roster.data.now}
+          />
+        ) : (
+          <p>
+            {selected
+              ? "This character has no available map position."
+              : "Waiting for character positions."}
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
