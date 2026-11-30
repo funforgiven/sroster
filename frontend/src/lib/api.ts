@@ -10,7 +10,12 @@ export interface Session {
 }
 
 export type Measurement =
-  number | string | boolean | null | string[] | Record<string, number> | Record<string, string> | Item[] | AlchemyQueueRow[];
+  number | string | boolean | null | string[] | Record<string, number> | Record<string, string> | Item[] | AlchemyQueueRow[]
+  | ProfileBackups;
+export interface ProfileBackups {
+  revision: string;
+  choices: { id: string; profile: string; date: string }[];
+}
 export interface AlchemyQueueRow {
   slot: number;
   name: string;
@@ -40,6 +45,7 @@ export interface Character {
   level: number;
   received_at: number;
   online: boolean;
+  profile_backups?: ProfileBackups;
   hp?: number;
   hp_max?: number;
   camp?: string;

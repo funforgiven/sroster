@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 59 {
+    if version >= 60 {
         return Ok((false, false));
     }
     let commands = tx
@@ -95,14 +95,15 @@ mod tests {
 
     #[test]
     fn upgrading_keeps_queue_order_schedule_links_and_original_accounts() {
-        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35, 36, 37, 44, 46, 54, 55, 57, 58] {
+        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35, 36, 37, 44, 46, 54, 55, 57, 58, 59] {
             check_command_upgrade(version);
         }
     }
 
     fn check_command_upgrade(version: i64) {
         let mut db = Connection::open_in_memory().unwrap();
-        let schema = include_str!("../schema.sql").replace(",'edit_pick_rules'", "");
+        let schema = include_str!("../schema.sql").replace(",'restore_profile_backup'", "");
+        let schema = if version < 59 { schema.replace(",'edit_pick_rules'", "") } else { schema };
         let schema = if version < 58 { schema.replace(",'edit_training_condition'", "") } else { schema };
         let schema = if version < 56 { schema.replace(",'set_pick_filter'", "") } else { schema };
         let schema = if version < 55 { schema.replace(",'set_bot_notifications'", "") } else { schema };
@@ -240,6 +241,10 @@ mod tests {
                 INSERT INTO pick_rule_frames VALUES(1,1,2,1,'pick-revision','[]');
                 INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
                 VALUES(164,'previous-training-condition','req-41',1,1,1,'edit_training_condition','dispatched',0,60);").unwrap();
+        }
+        if version == 59 {
+            db.execute_batch("INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(165,'previous-edit-pick-rules','req-43',1,1,1,'edit_pick_rules','queued',0,60);").unwrap();
         }
         initialize(&mut db).unwrap();
         if version == 32 {
@@ -398,7 +403,15 @@ mod tests {
             VALUES('training-condition','req-40',1,1,1,'edit_training_condition','queued',0,60);
             INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
             VALUES('edit-pick-rules','req-42',1,1,1,'edit_pick_rules','queued',0,60);
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('restore-profile','req-44',1,1,1,'restore_profile_backup','queued',0,60);
             UPDATE schedules SET action='disconnect';").unwrap();
+        if version == 59 {
+            let receipt = db.query_row("SELECT g.rowid,g.status,c.account FROM gameplay_commands g
+                JOIN command_accounts c ON c.command=g.id WHERE g.id='previous-edit-pick-rules'", [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).unwrap();
+            assert_eq!(receipt, (165, "queued".to_owned(), 2));
+        }
         if version == 58 {
             assert_eq!(db.query_row("SELECT condition_revision FROM training_frames WHERE character=1", [], |r| r.get::<_, String>(0)).unwrap(), "condition-revision");
             assert_eq!(db.query_row("SELECT revision FROM pick_rule_frames WHERE character=1", [], |r| r.get::<_, String>(0)).unwrap(), "pick-revision");

@@ -206,6 +206,12 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
         && out.get("profile").and_then(Value::as_str).is_some_and(profile_name)
+        && let Some(backups) = input.get("profile_backups").and_then(crate::profile_settings::restore::project)
+    {
+        out.insert("profile_backups".into(), backups);
+    }
+    if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
+        && out.get("profile").and_then(Value::as_str).is_some_and(profile_name)
         && let Some(revision) = input
             .get("training_area_revision")
             .and_then(Value::as_str)

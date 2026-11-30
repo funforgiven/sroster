@@ -1663,6 +1663,99 @@ class PublisherTests(unittest.TestCase):
         for invalid in ({}, {"Auto Configure": {}}, {"Auto Configure": "false"}):
             self.assertIsNone(self.plugin.auto_configure_fields(invalid))
 
+    def test_profile_restore_keeps_backup_contents_local_and_rechecks_the_handoff(self):
+        from uuid import uuid4
+
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "command_characters": [{**target, "settings": ["profile_restore"]}]}
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        me = self.plugin.get_character_data()
+        scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        self.plugin.get_profile.return_value = "Hunt"
+        base = self.root / "Legion_Blade.Hunt.json"
+        hold = self.root / "Legion_Blade.SrosterMasteryWrite.json"
+        other = self.root / "Legion_Blade.Patrol_Field.json"
+        backup_dir = self.root / "Backup"
+        backup_dir.mkdir()
+        dated = backup_dir / "Legion_Blade.Patrol_Field_2026-11-28.json"
+        initial = {"Auto Configure": False, "version": 1, "Local": {"Notes": "before restore"}}
+        backup = {"Auto Configure": True, "version": 1, "Local": {"Notes": "backup data stays on Windows"}}
+        base.write_text(json.dumps(initial))
+        other.write_text(json.dumps({"exists": "untouched"}))
+        dated.write_text(json.dumps(backup))
+        (backup_dir / "Legion_Blade_2026-11-25.json").write_text(json.dumps(initial))
+        (backup_dir / "Legion_Blade2.Patrol_2026-11-29.json").write_text(json.dumps(backup))
+        (backup_dir / "Legion_Blade.SrosterMasteryWrite_2026-11-30.json").write_text(json.dumps(backup))
+        (backup_dir / "Legion_Blade.Broken_2026-11-31.json").write_text(json.dumps(backup))
+        (backup_dir / "Legion_Blade.Broken_2026-11-29.json").write_text('{"broken": NaN}')
+
+        def switch(profile):
+            self.plugin.get_profile.return_value = profile
+            path.return_value = str(hold if profile == self.plugin.PROFILE_HOLD else base)
+            return True
+
+        def report(publisher):
+            data = self.plugin.collect(me)
+            data["bot_controls"] = True
+            self.plugin.publish(publisher, data, {}, protection=(str(base), base.name))
+            return data.get("profile_backups")
+
+        def restore(revision, choice, profile="Hunt"):
+            command = {**target, "action": "restore_profile_backup", "id": str(uuid4()),
+                       "expires": int(time.time()) + 50, "_local_session": (scope, self.plugin.game_epoch),
+                       "parameters": {"profile": profile, "expected_revision": revision, "backup_id": choice}}
+            self.plugin.pending.put((config, target, command))
+            self.plugin.handle_command()
+            return command["id"]
+
+        with patch.object(self.plugin.phBot, "set_profile", create=True, side_effect=switch) as toggle, \
+             patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(base)) as path, \
+             patch.object(self.plugin, "post"), patch.object(self.plugin.threading, "Thread") as worker:
+            self.assertIsNone(report(self.config))
+            catalog = report(config)
+            choices = catalog["choices"]
+            self.assertEqual([(choice["profile"], choice["date"]) for choice in choices],
+                             [("Patrol_Field", "2026-11-28"), ("", "2026-11-25")])
+            self.assertTrue(all(set(choice) == {"profile", "date", "id"} for choice in choices))
+            self.assertNotIn("backup data stays on Windows", json.dumps(catalog))
+            self.assertNotIn(".json", json.dumps(catalog))
+            revision, choice = catalog["revision"], choices[0]["id"]
+
+            for bad_revision, bad_choice, profile in (
+                ("0" * 64, choice, "Hunt"), (revision, "../native.json", "Hunt"), (revision, choice, "Patrol_Field"),
+            ):
+                rejected = restore(bad_revision, bad_choice, profile)
+                self.assertEqual(worker.call_args.kwargs["args"], (config, target, rejected, False))
+            toggle.assert_not_called()
+
+            rejected = restore(revision, choice)
+            dated.write_text(json.dumps({**backup, "changed": True}))
+            self.assertTrue(self.plugin.profile_writer.tick())
+            self.assertFalse(self.plugin.profile_writer.tick())
+            self.assertEqual(worker.call_args.kwargs["args"], (config, target, rejected, False))
+            self.assertEqual(json.loads(base.read_text()), initial)
+
+            dated.write_text(json.dumps(backup))
+            self.plugin.profile_writer.next_restore = 0
+            confirmed = restore(revision, choice)
+            self.assertTrue(self.plugin.profile_writer.tick())
+            self.assertFalse(self.plugin.profile_writer.tick())
+            self.assertEqual(worker.call_args.kwargs["args"], (config, target, confirmed, True))
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+            self.assertEqual(json.loads(base.read_text()), backup)
+            self.assertEqual(json.loads(other.read_text()), {"exists": "untouched"})
+            rollback = base.with_suffix(".json.sroster.bak")
+            self.assertEqual(json.loads(rollback.read_text()), initial)
+            self.assertFalse(hold.exists())
+            self.assertEqual(self.plugin.get_profile(), "Hunt")
+
+            old_times = toggle.call_count
+            same = restore(report(config)["revision"], choice)
+            self.assertEqual(worker.call_args.kwargs["args"], (config, target, same, True))
+            self.assertEqual(toggle.call_count, old_times)
+            self.assertEqual(json.loads(rollback.read_text()), initial)
+
     def test_bot_notifications_publish_booleans_and_prepare_only_observed_edits(self):
         catalog = Path(__file__).resolve().parents[2] / "backend" / "src" / "bot-notification-fields.json"
         self.assertEqual(

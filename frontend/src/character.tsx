@@ -18,6 +18,7 @@ import { useSession } from "./lib/session";
 import { display, CharacterInventory } from "./measurements";
 import { Gameplay } from "./gameplay";
 import { SavedProfileSettings } from "./profile-settings";
+import { ProfileBackups } from "./profile-backups";
 import { CharacterLinks, GrantForm } from "./management";
 import { OverviewLayout } from "./overview-layouts";
 import { describe, type HistoryEvent } from "./lib/history-events";
@@ -276,8 +277,9 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay} panel="training" section="Conditions" />
       </div>;
       case "auto-configure": return <div className="stack">
-        <Gameplay key={`${id}:${canWrite}`} {...gameplay} variant="profile" />
-        <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay} panel="auto_configure" section="Options" />
+        <Gameplay key={`profile:${id}:${canWrite}`} {...gameplay} variant="profile" />
+        <ProfileBackups key={`backups:${id}:${canWrite}`} {...gameplay} />
+        <SavedProfileSettings key={`options:${id}:${canWrite}`} {...gameplay} panel="auto_configure" section="Options" />
       </div>;
       case "notifications": return <div className="stack">
         <p>Manage phBot notifications and local logs for this profile. For Sroster delivery, open <Link to="/alerts">Alerts</Link>.</p>

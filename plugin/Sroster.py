@@ -42,6 +42,7 @@ import time
 import uuid
 from collections import Counter, deque, namedtuple
 from copy import deepcopy
+from datetime import date
 from functools import partial
 from http.client import HTTPSConnection
 from pathlib import Path
@@ -250,6 +251,7 @@ PROTECTION_SCALAR_FIELDS = {
 }
 last_profile_settings = {}
 TRAINING_REVISION_KEY = os.urandom(32)
+MAX_PROFILE_BYTES = 4_194_304
 
 
 def read_native_profile(native, expected):
@@ -262,8 +264,8 @@ def read_native_profile(native, expected):
             return None
         # Bound the read even if phBot replaces its file between stat and open.
         with path.open("rb") as stream:
-            raw = stream.read(4_194_305)
-        if len(raw) > 4_194_304:
+            raw = stream.read(MAX_PROFILE_BYTES + 1)
+        if len(raw) > MAX_PROFILE_BYTES:
             return None
         profile = json.loads(raw.decode("utf-8-sig"))
         return profile if isinstance(profile, dict) else None
@@ -2959,6 +2961,14 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         data.update(training_choices(profile, training) or {})
     active_profile = data.get("profile")
     writable_profile = valid_profile_name(active_profile) and active_profile.casefold() != PROFILE_HOLD.casefold()
+    data.pop("profile_backups", None)
+    if (profile is not None and writable_profile and data.get("bot_controls") is True
+            and setting_enabled(config, data, "profile_restore", "set_profile")):
+        session = data["game_session"]
+        data["profile_backups"] = {
+            "revision": profile_restore_revision(session, active_profile, profile),
+            "choices": [entry for entry, _ in profile_backups(data, session)],
+        }
     if script_target is not None and writable_profile:
         script_revision = training_script_revision(data["game_session"], profile, script_target)
         if script_revision:
@@ -3773,6 +3783,59 @@ def profile_filename(me, profile):
     return me["server"] + "_" + me["name"] + ("." + profile if profile else "") + ".json"
 
 
+PROFILE_BACKUP_LIMIT = 32
+
+
+def profile_restore_revision(session, profile, saved):
+    return mastery_revision(session, "profile-restore:" + profile, saved)
+
+
+def profile_backups(me, session):
+    if not all(valid_profile_name(me.get(key)) and me[key] for key in ("name", "server")):
+        return
+    try:
+        root = CONFIG.parent.resolve(strict=True)
+        directory = root / "Backup"
+        if directory.is_symlink() or directory.resolve(strict=True) != directory:
+            return
+        stem = re.escape(profile_filename(me, "")[:-5])
+        pattern = re.compile(stem + r"(?:\.(.+))?_([0-9]{4}-[0-9]{2}-[0-9]{2})\.json", re.IGNORECASE)
+        candidates = []
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                matched = pattern.fullmatch(entry.name)
+                if not matched or not entry.is_file(follow_symlinks=False):
+                    continue
+                profile, day = matched.group(1) or "", matched.group(2)
+                if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold():
+                    continue
+                try:
+                    date.fromisoformat(day)
+                except ValueError:
+                    continue
+                candidates.append((day, entry.name, profile))
+        for day, filename, profile in sorted(candidates, reverse=True)[:PROFILE_BACKUP_LIMIT]:
+            source = directory / filename
+            try:
+                if source.is_symlink() or not source.is_file() or source.resolve(strict=True).parent != directory:
+                    continue
+                with source.open("rb") as stream:
+                    raw = stream.read(MAX_PROFILE_BYTES + 1)
+                if len(raw) > MAX_PROFILE_BYTES:
+                    continue
+                saved = json.loads(raw.decode("utf-8-sig"))
+                if not isinstance(saved, dict) or not saved:
+                    continue
+                # A strict JSON writer must be able to persist this backup unchanged in meaning.
+                json.dumps(saved, allow_nan=False)
+                identity = mastery_revision(session, "profile-backup", [filename, hashlib.sha256(raw).hexdigest()])
+                yield {"id": identity, "profile": profile, "date": day}, saved
+            except (OSError, ValueError, RuntimeError):
+                continue
+    except (OSError, ValueError, RuntimeError):
+        return
+
+
 def available_profiles(config, me, current):
     if not setting_enabled(config, me, "profile", "set_profile"):
         return []
@@ -3838,6 +3901,7 @@ def change_pick_rules(config, me, cmd):
 # Retain the native name so earlier versions' interrupted handoffs can recover.
 PROFILE_HOLD = "SrosterMasteryWrite"
 PROFILE_WRITES = {
+    "restore_profile_backup": ("profile_restore", "backup_id"),
     "set_auto_mastery": ("auto_mastery", "settings"),
     "set_protection": ("protection", "changes"),
     "set_attack": ("attack", "changes"),
@@ -3921,6 +3985,14 @@ def prepare_profile_edit(config, me, command, saved):
     profile = params["profile"]
     session = game_session_id(game_epoch)
     expected = params["expected_revision"]
+    if command["action"] == "restore_profile_backup":
+        if saved is None or expected != profile_restore_revision(session, profile, saved):
+            return None
+        wanted = params["backup_id"]
+        for choice, backup in profile_backups(me, session):
+            if choice["id"] == wanted:
+                return profile_restore_revision(session, profile, backup), backup
+        return None
     field_write = PROFILE_FIELD_WRITES.get(command["action"])
     if field_write is not None:
         reader, fingerprint, edit = field_write
@@ -3959,8 +4031,11 @@ class ProfileWriter:
             return False
         base, hold, marker = paths
         saved = read_native_profile(str(base), base.name)
-        if prepare_profile_edit(config, me, command, saved) is None:
+        edit = prepare_profile_edit(config, me, command, saved)
+        if edit is None:
             return False
+        if command["action"] == "restore_profile_backup" and edit[0] == parameters["expected_revision"]:
+            return True
         if marker.exists() and profile_recovery_marker(marker, me) is not None:
             self.cleanup(hold, marker)
         if hold.exists() or hold.is_symlink() or marker.exists() or marker.is_symlink():
@@ -4004,7 +4079,12 @@ class ProfileWriter:
             return None
         desired, updated = edit
         replace_json(base.with_suffix(base.suffix + ".sroster.bak"), saved)
-        if (read_native_profile(str(base), base.name) != saved or not active_profile_is(PROFILE_HOLD, job["hold"])
+        latest = read_native_profile(str(base), base.name)
+        unchanged = latest == saved
+        if command["action"] == "restore_profile_backup":
+            unchanged = (latest is not None and profile_restore_revision(game_session_id(game_epoch), job["profile"], latest)
+                         == command["parameters"]["expected_revision"])
+        if (not unchanged or not active_profile_is(PROFILE_HOLD, job["hold"])
                 or time.time() >= command["expires"]):
             return None
         replace_json(base, updated)
@@ -4071,9 +4151,13 @@ class ProfileWriter:
         self.job = None
         self.cleanup(job["hold"], job["marker"])
         command = job["command"]
-        field_write = PROFILE_FIELD_WRITES.get(command["action"])
-        reader = field_write[0] if field_write is not None else saved_mastery
-        observed = reader(read_native_profile(str(job["base"]), job["base"].name)) if original_active else None
+        saved = read_native_profile(str(job["base"]), job["base"].name) if original_active else None
+        if command["action"] == "restore_profile_backup":
+            observed = profile_restore_revision(game_session_id(game_epoch), job["profile"], saved) if saved is not None else None
+        else:
+            field_write = PROFILE_FIELD_WRITES.get(command["action"])
+            reader = field_write[0] if field_write is not None else saved_mastery
+            observed = reader(saved) if original_active else None
         success = job["desired"] is not None and observed == job["desired"]
         next_report = 0
         if time.time() >= command["expires"]:

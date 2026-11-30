@@ -17,6 +17,7 @@ use crate::{
 };
 
 pub(crate) mod conditions;
+pub(crate) mod restore;
 pub(crate) mod training;
 
 #[derive(Serialize, Deserialize)]

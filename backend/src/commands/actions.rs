@@ -252,6 +252,9 @@ pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
         super::training_script::ACTION => super::training_script::parameters(value),
         crate::profile_settings::training::EDIT_ACTION => crate::profile_settings::training::parameters(value),
         crate::profile_settings::conditions::EDIT_ACTION => crate::profile_settings::conditions::parameters(value),
+        crate::profile_settings::restore::ACTION => {
+            Ok(serde_json::json!(crate::profile_settings::restore::Restore::parse(value)?))
+        }
         crate::pick_rules::EDIT_ACTION => Ok(serde_json::json!(crate::pick_rules::Edit::parse(value)?)),
         "set_auto_mastery" => super::mastery::parameters(value),
         "set_training_radius" => Ok(serde_json::json!(RadiusChange::parse(value)?)),
@@ -306,6 +309,8 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
         }
         crate::pick_rules::EDIT_ACTION => crate::pick_rules::Edit::parse(parameters.clone())
             .is_ok_and(|edit| edit.matches(report)),
+        crate::profile_settings::restore::ACTION => crate::profile_settings::restore::Restore::parse(parameters.clone())
+            .is_ok_and(|restore| restore.matches(report)),
         "set_auto_mastery" => super::mastery::enabled(parameters, report),
         "start_bot" | "stop_bot" => true,
         "return_to_town" => report["return_controls"] == true,
