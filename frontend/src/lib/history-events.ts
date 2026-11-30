@@ -41,6 +41,14 @@ export type HistoryEvent = {
   character: string;
   server: string;
 };
+export function levelDuration(seconds: number | null): string | null {
+  if (seconds == null) return null;
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60
+    ? `${minutes}m`
+    : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
 export function describe(e: HistoryEvent): string {
   if (e.kind === "storage_deposit" && e.amount != null)
     return e.amount.toLocaleString() + " gold deposited";
@@ -54,14 +62,8 @@ export function describe(e: HistoryEvent): string {
     )
   ) {
     const label = e.kind.startsWith("job_") ? "Job level" : "Level";
-    const elapsed = e.elapsed_seconds;
-    const duration =
-      elapsed == null
-        ? ""
-        : elapsed < 60
-          ? ` · ${elapsed}s`
-          : ` · ${Math.floor(elapsed / 3600)}h ${Math.floor((elapsed % 3600) / 60)}m`;
-    return `${label} ${e.previous} → ${e.amount}${duration}`;
+    const elapsed = levelDuration(e.elapsed_seconds);
+    return `${label} ${e.previous} → ${e.amount}${elapsed == null ? "" : " · " + elapsed}`;
   }
   return e.label ?? (e.amount != null ? `Model ${e.amount}` : "—");
 }

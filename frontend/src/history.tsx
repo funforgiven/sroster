@@ -13,7 +13,12 @@ import type { Mark } from "./history-mark";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
 
-import { kinds, describe, type HistoryEvent } from "./lib/history-events";
+import {
+  kinds,
+  describe,
+  levelDuration,
+  type HistoryEvent,
+} from "./lib/history-events";
 
 export function History() {
   const [view, setView] = useState("Events");
@@ -21,16 +26,18 @@ export function History() {
     <>
       <h1>History</h1>
       <div className="actions history-views" aria-label="History views">
-        {["Events", "Guild storage", "Gold", "Daily summary"].map((label) => (
-          <Button
-            key={label}
-            variant={view === label ? "default" : "outline"}
-            aria-pressed={view === label}
-            onClick={() => setView(label)}
-          >
-            {label}
-          </Button>
-        ))}
+        {["Events", "Levels", "Guild storage", "Gold", "Daily summary"].map(
+          (label) => (
+            <Button
+              key={label}
+              variant={view === label ? "default" : "outline"}
+              aria-pressed={view === label}
+              onClick={() => setView(label)}
+            >
+              {label}
+            </Button>
+          ),
+        )}
       </div>
       {view === "Guild storage" ? (
         <Suspense fallback={<p role="status">Loading guild storage…</p>}>
@@ -45,7 +52,7 @@ export function History() {
           <DailySummary />
         </Suspense>
       ) : (
-        <EventHistory />
+        <EventHistory key={view} levels={view === "Levels"} />
       )}
     </>
   );
@@ -80,7 +87,7 @@ function MarkedStatistics({ mark }: { mark: Mark }) {
   );
 }
 
-function EventHistory() {
+function EventHistory({ levels }: { levels: boolean }) {
   const { mark } = useSearch({ from: "/history" });
   const navigate = useNavigate();
   const session = useSession();
@@ -112,8 +119,11 @@ function EventHistory() {
       void cache.invalidateQueries({ queryKey: ["history-marks"] });
     },
   });
-  const [range, setRange] = useState("7d");
-  const [kind, setKind] = useState("all");
+  const [range, setRange] = useState(levels ? "30d" : "7d");
+  const [kind, setKind] = useState(levels ? "levels" : "all");
+  const choices = levels
+    ? { levels: "Level ups", level_up: "Character", job_level_up: "Job" }
+    : kinds;
   const [character, setCharacter] = useState("");
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
@@ -176,7 +186,7 @@ function EventHistory() {
           </select>
         </label>
         <label>
-          Event{" "}
+          {levels ? "Progression" : "Event"}{" "}
           <select
             value={kind}
             onChange={(e) => {
@@ -184,7 +194,7 @@ function EventHistory() {
               setPages([]);
             }}
           >
-            {Object.entries(kinds).map(([v, label]) => (
+            {Object.entries(choices).map(([v, label]) => (
               <option key={v} value={v}>
                 {label}
               </option>
@@ -257,8 +267,8 @@ function EventHistory() {
               <tr>
                 <th>When</th>
                 <th>Character</th>
-                <th>Event</th>
-                <th>Details</th>
+                <th>{levels ? "Reached" : "Event"}</th>
+                <th>{levels ? "Time taken" : "Details"}</th>
               </tr>
             </thead>
             <tbody>
@@ -275,15 +285,24 @@ function EventHistory() {
                     <br />
                     <small>{e.server}</small>
                   </td>
-                  <td>{kinds[e.kind]}</td>
-                  <td>{describe(e)}</td>
+                  <td>
+                    {levels
+                      ? (e.kind === "job_level_up" ? "Job level " : "Level ") +
+                        e.amount
+                      : kinds[e.kind]}
+                  </td>
+                  <td>
+                    {levels
+                      ? (levelDuration(e.elapsed_seconds) ?? "Unknown")
+                      : describe(e)}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ) : (
-        <p>No matching events.</p>
+        <p>{levels ? "No level ups in this period." : "No matching events."}</p>
       )}
       {(pages.length > 0 || history.data?.next) && (
         <nav className="actions" aria-label="History pages">
