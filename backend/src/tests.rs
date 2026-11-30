@@ -599,7 +599,7 @@ async fn private_containers_bind_to_the_character_report_and_current_grant() {
             .body(Body::empty())
             .unwrap()
     };
-    let snapshots = json!({"equipment":{"size":13,"items":[{"slot":6,"name":"Dao","plus":10,"hidden":"private"}]},
+    let snapshots = json!({"equipment":{"size":13,"items":[{"slot":6,"name":"Dao","model":4108,"plus":10,"hidden":"private"}]},
                    "storage":{"size":32,"items":[]},"pickup_pet":null});
     assert_eq!(
         api.clone()
@@ -649,6 +649,10 @@ async fn private_containers_bind_to_the_character_report_and_current_grant() {
     let result: Value =
         serde_json::from_slice(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap();
     assert!(!result.to_string().contains("private"));
+    assert_eq!(
+        result["containers"]["equipment"]["contents"]["items"][0]["model"],
+        4108
+    );
     assert_eq!(
         result["containers"]["equipment"]["contents"]["items"][0]["slot"],
         6

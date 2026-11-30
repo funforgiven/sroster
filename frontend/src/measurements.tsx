@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Item } from "./lib/api";
+const InventoryTable = lazy(() => import("./item-table"));
 
 const GuildStorage = lazy(() => import("./guild-storage"));
 
@@ -20,28 +21,9 @@ export function display(value: unknown): string {
 }
 export function ItemTable({ items }: { items: Item[] }) {
   return (
-    <div className="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            {["Slot", "Item", "Quantity", "Plus", "Durability"].map((h) => (
-              <th key={h}>{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((i) => (
-            <tr key={i.slot}>
-              <td>{i.slot}</td>
-              <td>{i.name}</td>
-              <td>{display(i.quantity)}</td>
-              <td>{display(i.plus)}</td>
-              <td>{display(i.durability)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <Suspense fallback={<p role="status">Loading inventory…</p>}>
+      <InventoryTable items={items} />
+    </Suspense>
   );
 }
 

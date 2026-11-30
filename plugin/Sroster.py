@@ -226,6 +226,23 @@ def equipment(item):
         return item["name"] + (f" +{item['plus']}" if item.get("plus") else "")
 
 
+def slot_item(slot, item):
+    if not isinstance(item, dict):
+        return None
+    name = item.get("name")
+    if not isinstance(name, str) or not name.strip() or len(name) > 120 or not name.isprintable():
+        return None
+    row = {"slot": slot, "name": name}
+    for field, limit in (("quantity", 2**64 - 1), ("plus", 65535), ("durability", 2**64 - 1)):
+        value = item.get(field)
+        if type(value) is int and 0 <= value <= limit:
+            row[field] = value
+    model = item.get("model")
+    if type(model) is int and 0 < model <= 2**32 - 1:
+        row["model"] = model
+    return row
+
+
 def container(slots, size):
     if not isinstance(slots, list) or type(size) is not int or not 0 < size <= 2048:
         return None
@@ -233,18 +250,9 @@ def container(slots, size):
         return None
     items = []
     for slot, item in enumerate(slots[:size]):
-        if not isinstance(item, dict):
-            continue
-        name = item.get("name")
-        if not isinstance(name, str) or not name.strip() or len(name) > 120 or not name.isprintable():
-            continue
-        row = {"slot": slot, "name": name}
-        for field in ("quantity", "plus", "durability"):
-            value = item.get(field)
-            limit = 65535 if field == "plus" else 2**64 - 1
-            if type(value) is int and 0 <= value <= limit:
-                row[field] = value
-        items.append(row)
+        row = slot_item(slot, item)
+        if row is not None:
+            items.append(row)
     return {"size": size, "items": items}
 
 
@@ -407,12 +415,11 @@ def collect(me, containers=None, nearby=None):
     data["mobs"] = sorted(mobs, key=mobs.get, reverse=True)[:4]
     if slots:
         capacity = bag.get("size") or len(slots)
-        data["inventory"] = [
-            {"slot": slot, "name": item["name"], "quantity": item.get("quantity"),
-             "plus": item.get("plus"), "durability": item.get("durability")}
-            for slot, item in enumerate(slots[13:capacity], start=13)
-            if item and item.get("name")
-        ]
+        data["inventory"] = []
+        for slot, item in enumerate(slots[13:capacity], start=13):
+            row = slot_item(slot, item)
+            if row is not None:
+                data["inventory"].append(row)
         occupied = sum(1 for item in slots[13:capacity] if item and item.get("servername"))
         data["free_slots"] = max(0, capacity - 13 - occupied)
         data["durability"] = min(

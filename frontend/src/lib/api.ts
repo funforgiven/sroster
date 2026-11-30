@@ -13,6 +13,7 @@ export type Measurement =
 export interface Item {
   slot: number;
   name: string;
+  model?: number;
   quantity?: number;
   plus?: number;
   durability?: number;

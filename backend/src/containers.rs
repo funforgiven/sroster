@@ -28,6 +28,8 @@ struct Slot {
     slot: u16,
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<std::num::NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     quantity: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     plus: Option<u16>,

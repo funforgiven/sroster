@@ -11,6 +11,7 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { api, type Party } from "./lib/api";
 import type { Mark } from "./history-mark";
 import { itemCategories, type ItemCategory } from "./lib/item-categories";
+import { ItemCard } from "./item-card";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
 
@@ -78,7 +79,16 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
   if (view === "Drops")
     return (
       <>
-        <td>{event.label ?? "Unknown item"}</td>
+        <td>
+          <ItemCard
+            item={{
+              name: event.label ?? "Unknown item",
+              model: event.amount,
+              category: event.drop_item?.category,
+              rare: event.kind === "rare_drop",
+            }}
+          />
+        </td>
         <td>
           {event.drop_item?.category
             ? itemCategories[event.drop_item.category]

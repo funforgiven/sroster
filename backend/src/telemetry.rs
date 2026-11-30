@@ -170,6 +170,12 @@ fn clean(report: &Report) -> Map<String, Value> {
                 continue;
             };
             let mut row = json!({"slot":slot,"name":name});
+            if let Some(model) = item["model"]
+                .as_u64()
+                .filter(|id| (1..=u32::MAX as u64).contains(id))
+            {
+                row["model"] = json!(model);
+            }
             for field in ["quantity", "plus", "durability"] {
                 if let Some(n) = item[field].as_u64().filter(|n| *n <= 1_000_000_000_000) {
                     row[field] = json!(n);

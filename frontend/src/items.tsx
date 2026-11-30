@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Item } from "./lib/api";
 import { containerNames, display } from "./measurements";
+import { ItemCard } from "./item-card";
 
 const sourceNames = { ...containerNames, stall: "Stall" };
 
@@ -134,8 +135,10 @@ export function ItemSearch() {
                 ({ character_id, character, server, source, at, item }) => (
                   <tr key={`${character_id}-${source}-${item.slot}`}>
                     <td>
-                      {item.name}
-                      {item.plus ? ` +${item.plus}` : ""}
+                      <ItemCard
+                        item={item}
+                        label={item.name + (item.plus ? ` +${item.plus}` : "")}
+                      />
                     </td>
                     <td>{display(item.quantity)}</td>
                     <td>

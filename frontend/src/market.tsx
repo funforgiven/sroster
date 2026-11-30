@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
+import { ItemCard } from "./item-card";
 
 import {
   itemCategories as groups,
@@ -144,7 +145,9 @@ export default function Market() {
             <tbody>
               {query.data.listings.map((item, i) => (
                 <tr key={i}>
-                  <td>{item.name}</td>
+                  <td>
+                    <ItemCard item={item} />
+                  </td>
                   <td>{groups[item.category]}</td>
                   <td>{item.seller}</td>
                   <td>{item.quantity.toLocaleString()}</td>
@@ -246,7 +249,9 @@ export function CharacterStall({ id, csrf }: { id: number; csrf: string }) {
                     {stall.items.map((item) => (
                       <tr key={item.slot}>
                         <td>{item.slot}</td>
-                        <td>{item.name}</td>
+                        <td>
+                          <ItemCard item={item} />
+                        </td>
                         <td>{item.quantity.toLocaleString()}</td>
                         <td>{item.unit_gold.toLocaleString()}</td>
                       </tr>

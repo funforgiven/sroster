@@ -23,8 +23,8 @@ class PublisherTests(unittest.TestCase):
         me = dict(server="Legion", name="Blade", level=51, region=12, hp=100,
                   current_exp=20, max_exp=100, job_name="Fixture",job_level=5,job_type="Hunter",job_current_exp=110,job_max_exp=200,kill_count=32, account_id=17, account="private-fixture")
         slots = [None] * 16
-        slots[6] = dict(name="Dao", plus=7, servername="ITEM_CH_BLADE_10_A", durability=98)
-        slots[13] = dict(name="HP potion", servername="ITEM_ETC_HP_POTION_01", quantity=19)
+        slots[6] = dict(name="Dao", model=4108, plus=7, servername="ITEM_CH_BLADE_10_A", durability=98)
+        slots[13] = dict(name="HP potion", model=8, servername="ITEM_ETC_HP_POTION_01", quantity=19)
         fixtures = {
             "get_config_dir": str(self.root), "get_character_data": me,
             "get_inventory": {"items": slots, "size": 16}, "get_profile": "Default",
@@ -116,7 +116,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(number,17)
         self.assertEqual(json.loads(latest)["camp_region"],65519)
         self.assertNotIn("game_account_id",json.loads(latest))
-        self.assertEqual(json.loads(latest)["inventory"], [{"slot":13,"name":"HP potion","quantity":19}])
+        self.assertEqual(json.loads(latest)["inventory"], [{"slot":13,"name":"HP potion","quantity":19,"model":8}])
         self.assertEqual(db.execute("SELECT count(*) FROM inventory_containers").fetchone()[0], 6)
 
         with db:
@@ -361,6 +361,7 @@ class PublisherTests(unittest.TestCase):
             captured = {}
             report = self.plugin.collect(self.plugin.get_character_data(), captured)
         self.assertEqual(captured["equipment"]["items"][0]["slot"], 6)
+        self.assertEqual(captured["equipment"]["items"][0]["model"], 4108)
         self.assertEqual(captured["storage"]["items"], [])
         self.assertIsNone(captured["transport"])
         self.assertEqual(captured["pickup_pet"]["items"], [{"slot":1,"name":"Elixir","quantity":3}])
