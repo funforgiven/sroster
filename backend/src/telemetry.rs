@@ -404,11 +404,13 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         previous.as_ref(),
         &measurements,
     )?;
-    if let Some(candidate) = report.measurements.get("storage_deposit")
-        && let Some(prior) =
-            previous_state.filter(|p| p.installation == Some(install) && now - p.received <= 90)
-    {
-        crate::gold::confirm_deposit(&tx, target, report.at, prior, &measurements, candidate)?;
+    if let Some(prior) = previous_state.filter(|p| p.installation == Some(install) && now - p.received <= 90) {
+        if let Some(candidate) = report.measurements.get("storage_deposit") {
+            crate::gold::confirm_deposit(&tx, target, report.at, prior, &measurements, candidate)?;
+        }
+        if let Some(evidence) = report.measurements.get("gold_pickup") {
+            crate::gold::record_pickup(&tx, target, report.at, prior, &measurements, evidence)?;
+        }
     }
     crate::progress::record(
         &tx,

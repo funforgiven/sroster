@@ -1107,9 +1107,11 @@ def publish_events(config, report=None, target=None):
         deliver_events(config, scope, at, batch)
 
 
-class StorageLog:
-    """Read complete new lines from this character's native storage log."""
-    deposit = re.compile(rb"\[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] Storage: Storing \[([1-9]\d{0,15})\] gold")
+class GoldLog:
+    """Read bounded amounts from complete new lines in the character's bot log."""
+    timestamp = rb"\[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] "
+    deposit = re.compile(timestamp + rb"Storage: Storing \[([1-9]\d{0,15})\] gold")
+    pickup = re.compile(timestamp + rb"Picked ([1-9]\d{0,15}) gold")
     limit = 128 * 1024
 
     def __init__(self):
@@ -1165,19 +1167,29 @@ class StorageLog:
                 if self.skip_fragment:
                     lines = lines[1:]
                     self.skip_fragment = False
-                total = 0
+                deposit = 0
+                pickup = 0
                 for line in lines:
-                    match = self.deposit.fullmatch(line.rstrip(b"\r"))
+                    line = line.rstrip(b"\r")
+                    match = self.deposit.fullmatch(line)
                     if match:
-                        total += int(match.group(1))
-                if 0 < total <= 10**16:
-                    return {"from_at": previous_at, "amount": total}
+                        deposit += int(match.group(1))
+                        continue
+                    match = self.pickup.fullmatch(line)
+                    if match:
+                        pickup += int(match.group(1))
+                result = {}
+                if 0 < deposit <= 10**16:
+                    result["storage_deposit"] = {"from_at": previous_at, "amount": deposit}
+                if 0 < pickup <= 10**16:
+                    result["gold_pickup"] = {"from_at": previous_at, "amount": pickup}
+                return result or None
         except (OSError, ValueError, TypeError, RuntimeError):
             self.source = None
         return None
 
 
-storage_log = StorageLog()
+gold_log = GoldLog()
 
 
 def publish(config, data, containers, nearby=None, protection=None, log_source=None, training=None):
@@ -1188,9 +1200,9 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         outcome = type(exc).__name__
         return
     if log_source is not None:
-        candidate = storage_log.read(log_source[0], scope, log_source[1], data)
-        if candidate is not None:
-            data["storage_deposit"] = candidate
+        evidence = gold_log.read(log_source[0], scope, log_source[1], data)
+        if evidence is not None:
+            data.update(evidence)
     training_read = training is not None and protection is not None
     profile = read_native_profile(*protection) if training_read else None
     if training_read:
@@ -1686,7 +1698,7 @@ def event_loop():
                                               daemon=True)
                     worker.start()
                 else:
-                    storage_log.source = None
+                    gold_log.source = None
                     if me.get("name") and me.get("server"):
                         active_game_frame = lost_game_scope = None
                     with event_lock:
@@ -1695,9 +1707,9 @@ def event_loop():
                         worker = threading.Thread(target=publish_events, args=(active_config,), daemon=True)
                         worker.start()
             else:
-                storage_log.source = None
+                gold_log.source = None
         except Exception as exc:
-            storage_log.source = None
+            gold_log.source = None
             active_config = None
             outcome = type(exc).__name__
     chat_capture.tick(active_config, now)

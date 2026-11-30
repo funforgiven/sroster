@@ -81,6 +81,36 @@ pub fn confirm_deposit(
     Ok(())
 }
 
+/// Exact pickup amounts can accompany a falling wallet when spending happened
+/// in the same interval. Require a matched report boundary and known balances.
+pub fn record_pickup(
+    db: &Connection,
+    character: i64,
+    at: i64,
+    prior: &Previous,
+    values: &Value,
+    evidence: &Value,
+) -> Result<()> {
+    let Some(amount) = evidence["amount"].as_i64()
+        .filter(|n| (1..=10_000_000_000_000_000).contains(n)) else {
+        return Ok(());
+    };
+    let Some(balance) = values["gold"].as_i64().filter(|n| *n >= 0) else {
+        return Ok(());
+    };
+    if prior.gold.is_some_and(|n| n >= 0)
+        && evidence["from_at"].as_i64() == Some(prior.at)
+        && (1..=90).contains(&(at - prior.at))
+    {
+        db.execute(
+            "INSERT INTO gold_pickups(character,account,at,amount,balance) VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT DO NOTHING",
+            params![character, prior.account, at, amount, balance],
+        )?;
+    }
+    Ok(())
+}
+
 #[derive(Copy, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Basis {
@@ -91,6 +121,7 @@ enum Basis {
 
 pub fn prune(db: &Connection, now: i64) -> Result<()> {
     db.execute("DELETE FROM gold_samples WHERE at<?1", [now - RETENTION])?;
+    db.execute("DELETE FROM gold_pickups WHERE at<?1", [now - RETENTION])?;
     Ok(())
 }
 

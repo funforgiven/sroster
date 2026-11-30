@@ -617,6 +617,16 @@ CREATE INDEX IF NOT EXISTS gold_samples_by_time ON gold_samples(at);
 CREATE INDEX IF NOT EXISTS gold_deposits_by_character ON character_events(character,account,at)
     WHERE kind='storage_deposit';
 
+CREATE TABLE IF NOT EXISTS gold_pickups (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    at INTEGER NOT NULL,
+    amount INTEGER NOT NULL CHECK(amount BETWEEN 1 AND 10000000000000000),
+    balance INTEGER NOT NULL CHECK(balance >= 0),
+    PRIMARY KEY(character, at)
+);
+CREATE INDEX IF NOT EXISTS gold_pickups_by_time ON gold_pickups(at);
+
 CREATE TABLE IF NOT EXISTS command_accounts (
     command TEXT PRIMARY KEY REFERENCES gameplay_commands(id) ON DELETE CASCADE,
     account INTEGER REFERENCES sroster_gameaccount(id)

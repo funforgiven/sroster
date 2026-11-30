@@ -342,21 +342,25 @@ class PublisherTests(unittest.TestCase):
             payload = {**data, "at":data["at"]+20, "gold":1000, "bank_gold":700}
             self.plugin.publish(self.config, payload, {}, log_source=(str(log_dir),1))
             with native_log.open("ab") as stream:
-                stream.write(b"[12:01:00] Storage: Storing [100] gold\r\n")
+                stream.write(b"[12:01:00] Storage: Storing [100] gold\r\n[12:01:01] Picked 50 gold\n")
             next_report = {**payload, "at":payload["at"]+20, "gold":870,"bank_gold":800}
             self.plugin.publish(self.config, next_report, {},log_source=(str(log_dir),1))
             self.assertEqual(self.plugin.outcome, "sent")
             self.assertEqual(db.execute("SELECT amount FROM character_events WHERE kind='storage_deposit'").fetchall(),[(100,)])
+            self.plugin.send(self.config, next_report, hashlib.sha256(self.token.encode()).digest())
+            self.assertEqual(db.execute("SELECT amount,balance FROM gold_pickups").fetchall(), [(50, 870)])
             public_fields=json.loads(db.execute("SELECT latest FROM sroster_character").fetchone()[0])
             self.assertNotIn("storage_deposit",public_fields)
+            self.assertNotIn("gold_pickup", public_fields)
 
-    def test_storage_log_follows_only_new_complete_native_deposits_for_one_game_session(self):
+    def test_gold_log_follows_only_new_complete_native_lines_for_one_game_session(self):
         logs=self.root/"Log"
         logs.mkdir()
         path=logs/"Legion_Blade_Log.txt"
         native=b"[09:25:07] Storage: Storing [75] gold"
-        path.write_bytes(native+b"\r\n"+native[:5])
-        reader=self.plugin.StorageLog()
+        pickup=b"[09:25:07] Picked 125 gold"
+        path.write_bytes(native+b"\r\n"+pickup+b"\n"+native[:5])
+        reader=self.plugin.GoldLog()
         def read(at,epoch=1,directory=logs,name="Blade",scope="first"):
             return reader.read(str(directory),scope,epoch,{"at":at,"server":"Legion","name":name})
         def append(data):
@@ -365,9 +369,13 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(read(100))
             append(native[5:]+b"\n[09:25:07] Chat: "+native+b"\n"+native[:10])
             self.assertIsNone(read(120))
-            append(native[10:]+b"\r\n"+native+b"\n")
-            self.assertEqual(read(140),{"from_at":120,"amount":150})
-            self.assertIsNone(read(160))
+            append(native[10:]+b"\r\n"+native+b"\n"+pickup+b"\r\n"+pickup[:15])
+            self.assertEqual(read(140), {
+                "storage_deposit": {"from_at": 120, "amount": 150},
+                "gold_pickup": {"from_at": 120, "amount": 125},
+            })
+            append(pickup[15:]+b"\n"+pickup+b" from chat\n[29:00:00] Picked 700 gold\n")
+            self.assertEqual(read(160), {"gold_pickup": {"from_at": 140, "amount": 125}})
             append(native+b"\n")
             self.assertIsNone(read(180,epoch=2))
             append(native+b"\n")
@@ -398,11 +406,11 @@ class PublisherTests(unittest.TestCase):
             worker.return_value.is_alive.return_value = True
             self.plugin.event_loop()
             worker.return_value.is_alive.return_value = False
-            self.plugin.storage_log.source = "previous selection"
+            self.plugin.gold_log.source = "previous selection"
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
-            self.assertIsNone(self.plugin.storage_log.source)
+            self.assertIsNone(self.plugin.gold_log.source)
 
     def test_saved_profile_exports_only_cataloged_gameplay_scalars_from_the_active_file(self):
         fields = json.loads((Path(__file__).resolve().parents[2]/"backend/src/protection-fields.json").read_text())

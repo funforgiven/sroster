@@ -35,6 +35,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         WHERE e.id IN events ORDER BY e.id", &[]),
     ("gold", "SELECT character,account,at,balance FROM gold_samples WHERE character IN (SELECT id FROM owned)
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
+    ("gold_pickups", "SELECT character,account,at,amount,balance FROM gold_pickups WHERE character IN (SELECT id FROM owned)
+        AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
     ("progress", "SELECT character,account,at,since,from_level,level,xp_gain,levels_gain,sp_change,gold_change,kills,bot_seconds
         FROM progress_intervals WHERE character IN (SELECT id FROM owned) AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
     ("commands", "SELECT g.id,c.id AS character,g.actor=?1 AS issued_by_me,g.action,CASE WHEN c.id IS NOT NULL THEN g.parameters END AS parameters,
