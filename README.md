@@ -100,6 +100,8 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Economy → Masteries** shows live levels, learned skills and the active profile's saved auto-leveling settings. For unlearned books and series, set `"mastery_catalogs": {"Legion": "Legion.db3"}` using the verified server-specific file name in phBot's `Data` directory. Add `"auto_mastery"` to a character's `command_characters` entry under `settings` to let its gameplay users edit the gap and ordered lists. A save briefly selects a temporary profile, retains a backup, restores the original selection and rereads its settings. [Masteries API](docs/api.md#masteries-and-skills)
 
+**Bot → Protection** displays the active profile's saved potion, socket, return, pet-return and stat allocation settings. Add `"protection"` to the character's `command_characters` entry under `settings` to offer editing for observed fields. Review changes across the sections before saving through phBot's profile handoff. The save receipt and the next saved snapshot show the result. Read access and older publishers still display the available settings. [Protection API](docs/api.md#saved-protection-settings)
+
 ## Character sharing
 
 Open your display name in the header to set an **Account** nickname. People sharing characters with you see it in their grant list. Clearing the nickname restores the display name supplied by ZITADEL.

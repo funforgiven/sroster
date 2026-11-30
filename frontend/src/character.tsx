@@ -228,7 +228,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <Fields title="Training area" character={character} fields={training} />
         <Gameplay {...gameplay} variant="training" />
       </>;
-      case "protection": return <SavedProtection id={id} expanded />;
+      case "protection": return <SavedProtection key={`${id}:${canWrite}`} {...gameplay} expanded />;
       case "party": return <>
         <PartyRoster id={id} reportedCount={partyCount} />
         {canWrite && <Gameplay key={id} {...gameplay} variant="party" />}

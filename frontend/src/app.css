@@ -483,6 +483,14 @@ body:has(.stream-page) {
 .profile-settings .actions {
   margin: 0.75rem 0;
 }
+.protection-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.protection-value input[type="number"] {
+  width: 7rem;
+}
 .pin-backdrop {
   position: fixed;
   inset: 0;
