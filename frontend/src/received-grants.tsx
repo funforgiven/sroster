@@ -6,10 +6,10 @@ type Grant = {
   id: number;
   owner: string;
   access: "read" | "play";
-  scope: "character" | "account";
-  server: string;
+  scope: "character" | "account" | "all_accounts";
+  server: string | null;
   expires_at: number | null;
-  characters: { id: number; name: string }[];
+  characters: { id: number; name: string; server?: string }[];
 };
 export default function ReceivedGrants() {
   const query = useQuery({
@@ -40,12 +40,14 @@ export default function ReceivedGrants() {
           {query.data.grants.map((grant) => (
             <li key={grant.id}>
               <strong>{grant.owner}</strong> ·{" "}
-              {grant.access === "play" ? "Full gameplay" : "Read only"} ·{" "}
-              {grant.server}
+              {grant.access === "play" ? "Full gameplay" : "Read only"}
+              {grant.server && <> · {grant.server}</>}
               <p>
-                {grant.scope === "account"
-                  ? "Whole account, including future characters"
-                  : "Selected character"}
+                {grant.scope === "all_accounts"
+                  ? "All current and future Silkroad accounts"
+                  : grant.scope === "account"
+                    ? "Whole account, including future characters"
+                    : "Selected character"}
                 {grant.expires_at !== null && (
                   <>
                     {" "}
@@ -60,6 +62,7 @@ export default function ReceivedGrants() {
                     <li key={c.id}>
                       <Link to="/characters/$id" params={{ id: String(c.id) }}>
                         {c.name}
+                        {c.server && ` · ${c.server}`}
                       </Link>
                     </li>
                   ))}

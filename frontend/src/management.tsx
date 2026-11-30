@@ -8,6 +8,7 @@ const PictureLinks = lazy(() =>
   })),
 );
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Dialog } from "@base-ui/react/dialog";
 import { Button } from "./components/ui/button";
 import { api, post, type Item } from "./lib/api";
 import { display, Inventory } from "./measurements";
@@ -35,8 +36,8 @@ type Target = {
 type Grant = {
   id: number;
   recipient: string;
-  scope: "account" | "character";
-  target: number;
+  scope: "account" | "character" | "all_accounts";
+  target: number | null;
   access: "read" | "play";
   expires_at: number | null;
   expired: boolean;
@@ -375,6 +376,16 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
 function targetName(target: Target) {
   return `${target.server} · ${target.name ?? (target.characters?.join(", ") || "No current characters")}`;
 }
+const allAccountsLabel = "All current and future Silkroad accounts";
+type GrantPayload = {
+  scope: Grant["scope"];
+  access: Grant["access"];
+  targets: number[];
+  friend_code: string;
+  duration_seconds?: number | null;
+  confirm_all_accounts?: boolean;
+};
+
 export function GrantForm({
   scope,
   targets,
@@ -388,44 +399,81 @@ export function GrantForm({
 }) {
   const save = useWrite<void>("/api/grants", csrf, ["grants"]);
   const [message, setMessage] = useState("");
+  const allAccounts = scope === "all_accounts";
+  const [review, setReview] = useState<{
+    recipient: string;
+    payload: GrantPayload;
+    form: HTMLFormElement;
+    duration: string;
+  } | null>(null);
+  const lookup = useMutation({
+    mutationFn: (code: string) =>
+      post<{ recipient: string }>("/api/grants/recipient", csrf, {
+        friend_code: code,
+      }),
+  });
+
+  function saveAccess(payload: GrantPayload, form: HTMLFormElement) {
+    save.mutate(payload, {
+      onSuccess: () => {
+        form.reset();
+        setReview(null);
+        setMessage("Access saved.");
+      },
+    });
+  }
+
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
     const fields = new FormData(form);
-    const duration = fields.get("duration");
+    const duration = String(fields.get("duration"));
     setMessage("");
-    save.mutate(
-      {
-        scope,
-        access: fields.get("access"),
-        targets: fromRoster
-          ? targets.map((t) => t.id)
-          : fields.getAll("targets").map(Number),
-        friend_code: fields.get("friend_code"),
-        ...(duration === "keep"
-          ? {}
-          : { duration_seconds: duration ? Number(duration) : null }),
-      },
-      {
-        onSuccess: () => {
-          form.reset();
-          setMessage("Access saved.");
+    save.reset();
+    const payload: GrantPayload = {
+      scope,
+      access: fields.get("access") === "play" ? "play" : "read",
+      targets: fromRoster
+        ? targets.map((t) => t.id)
+        : fields.getAll("targets").map(Number),
+      friend_code: String(fields.get("friend_code")).trim(),
+      ...(duration === "keep"
+        ? {}
+        : { duration_seconds: duration ? Number(duration) : null }),
+    };
+    if (allAccounts) {
+      const durationLabel =
+        form.querySelector<HTMLSelectElement>('select[name="duration"]')
+          ?.selectedOptions[0]?.text ?? "";
+      lookup.mutate(payload.friend_code, {
+        onSuccess: ({ recipient }) => {
+          setReview({ recipient, payload, form, duration: durationLabel });
         },
-      },
-    );
+      });
+    } else {
+      saveAccess(payload, form);
+    }
   }
   return (
     <section className="panel">
       <h2>
-        {scope === "account"
-          ? "Share whole accounts"
-          : "Share selected characters"}
+        {allAccounts
+          ? "Share all current and future accounts"
+          : scope === "account"
+            ? "Share whole accounts"
+            : "Share selected characters"}
       </h2>
       {scope === "account" && (
         <p>Access includes future characters on the same Silkroad account.</p>
       )}
+      {allAccounts && (
+        <p>
+          Includes characters on every Silkroad account you connect now or
+          later.
+        </p>
+      )}
       <form className="stack" onSubmit={submit}>
-        {fromRoster ? (
+        {allAccounts ? null : fromRoster ? (
           <ul aria-label="Selected characters">
             {targets.map((t) => (
               <li key={t.id}>{targetName(t)}</li>
@@ -472,12 +520,65 @@ export function GrantForm({
             <option value="2592000">30 days</option>
           </select>
         </label>
-        <Button type="submit" disabled={save.isPending}>
-          Save access
+        <Button
+          type="submit"
+          disabled={!csrf || save.isPending || lookup.isPending}
+        >
+          {allAccounts ? "Review all-accounts access" : "Save access"}
         </Button>
       </form>
-      {save.error && <p role="alert">{save.error.message}</p>}
+      {lookup.error && <p role="alert">{lookup.error.message}</p>}
+      {!review && save.error && <p role="alert">{save.error.message}</p>}
       {message && <p role="status">{message}</p>}
+      {allAccounts && (
+        <Dialog.Root
+          open={!!review}
+          onOpenChange={(open) => {
+            if (!open && !save.isPending) setReview(null);
+          }}
+        >
+          <Dialog.Portal>
+            <Dialog.Backdrop className="pin-backdrop" />
+            <Dialog.Popup className="panel pin-dialog">
+              <Dialog.Title>Confirm sharing across every account</Dialog.Title>
+              {review && (
+                <>
+                  <Dialog.Description>
+                    {review.recipient} will get{" "}
+                    {review.payload.access === "play"
+                      ? "full gameplay access"
+                      : "read-only access"}{" "}
+                    to characters on all your current and future Silkroad
+                    accounts.
+                  </Dialog.Description>
+                  <p>{review.duration}</p>
+                  {save.error && <p role="alert">{save.error.message}</p>}
+                  <div className="actions">
+                    <Dialog.Close
+                      render={
+                        <Button variant="outline" disabled={save.isPending} />
+                      }
+                    >
+                      Cancel
+                    </Dialog.Close>
+                    <Button
+                      disabled={save.isPending}
+                      onClick={() =>
+                        saveAccess(
+                          { ...review.payload, confirm_all_accounts: true },
+                          review.form,
+                        )
+                      }
+                    >
+                      Confirm all-accounts access
+                    </Button>
+                  </div>
+                </>
+              )}
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
     </section>
   );
 }
@@ -572,7 +673,9 @@ export function Friends({
                   <strong>{g.recipient}</strong> ·{" "}
                   {g.access === "play" ? "Full gameplay" : "Read only"}
                   <br />
-                  {target && targetName(target)}
+                  {g.scope === "all_accounts"
+                    ? allAccountsLabel
+                    : target && targetName(target)}
                   {g.expires_at != null && (
                     <>
                       <br />
@@ -610,6 +713,7 @@ export function Friends({
               csrf={csrf}
             />
           )}
+          <GrantForm scope="all_accounts" targets={[]} csrf={csrf} />
         </div>
       )}
     </>

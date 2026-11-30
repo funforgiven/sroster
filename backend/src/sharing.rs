@@ -8,10 +8,12 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+#[cfg(test)]
+mod all_accounts_tests;
 pub mod received;
 
 const SECTIONS: [&str; 4] = ["equipment", "location", "inventory", "activity"];
@@ -176,21 +178,24 @@ pub async fn list_grants(State(app): State<App>, headers: HeaderMap) -> Result<J
             LEFT JOIN friend_grant_expirations e ON e.grant_id=g.id
             JOIN sroster_player p ON p.id=g.grantee_id LEFT JOIN player_nicknames n ON n.player=p.id
             LEFT JOIN sroster_character c ON c.id=g.character_id
-            LEFT JOIN sroster_gameaccount a ON a.id=g.account_id WHERE c.owner_id=?1 OR a.owner_id=?1 ORDER BY g.id")?;
+            LEFT JOIN sroster_gameaccount a ON a.id=g.account_id
+            WHERE c.owner_id=?1 OR a.owner_id=?1 OR g.all_accounts_owner=?1 ORDER BY g.id")?;
         let grants=gs.query_map([u.id],|r|{
             let character:Option<i64>=r.get(3)?; let account:Option<i64>=r.get(4)?;
             Ok(json!({"id":r.get::<_,i64>(0)?,"recipient":r.get::<_,String>(1)?,"access":r.get::<_,String>(2)?,
-                "scope":if character.is_some(){"character"}else{"account"},"target":character.or(account),"expires_at":r.get::<_,Option<i64>>(5)?,"expired":r.get::<_,bool>(6)?}))
+                "scope":if character.is_some(){"character"}else if account.is_some(){"account"}else{"all_accounts"},
+                "target":character.or(account),"expires_at":r.get::<_,Option<i64>>(5)?,"expired":r.get::<_,bool>(6)?}))
         })?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"grants":grants,"characters":characters,"accounts":accounts}))
     }).await?))
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Scope {
     Account,
     Character,
+    AllAccounts,
 }
 #[derive(Deserialize)]
 pub struct GrantRequest {
@@ -198,6 +203,8 @@ pub struct GrantRequest {
     scope: Scope,
     access: String,
     targets: BTreeSet<i64>,
+    #[serde(default)]
+    confirm_all_accounts: bool,
     #[serde(default)]
     duration_seconds: DurationChange,
 }
@@ -216,24 +223,60 @@ impl<'de> Deserialize<'de> for DurationChange {
         Ok(Self::Set(Option::<i64>::deserialize(deserializer)?))
     }
 }
+
+fn recipient(db: &Connection, owner: i64, code: &str) -> Result<(i64, String)> {
+    let normalized = uuid::Uuid::parse_str(code.trim())
+        .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid friend code."))?
+        .simple()
+        .to_string();
+    let person = db
+        .query_row(
+            "SELECT p.id,coalesce(n.nickname,p.display_name) FROM sroster_player p
+         LEFT JOIN player_nicknames n ON n.player=p.id WHERE p.friend_code=?1",
+            [normalized],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(missing)?;
+    if person.0 == owner {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Choose another player."));
+    }
+    Ok(person)
+}
+
+#[derive(Deserialize)]
+pub struct RecipientLookup {
+    friend_code: String,
+}
+
+pub async fn review_recipient(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(req): Json<RecipientLookup>,
+) -> Result<Json<Value>> {
+    let owner = auth::writer(&app, &headers).await?.id;
+    let name = app
+        .db(move |db| Ok(recipient(db, owner, &req.friend_code)?.1))
+        .await?;
+    Ok(Json(json!({"recipient":name})))
+}
+
 pub async fn grant(
     State(app): State<App>,
     headers: HeaderMap,
     Json(req): Json<GrantRequest>,
 ) -> Result<StatusCode> {
     let u = auth::writer(&app, &headers).await?;
-    let code = uuid::Uuid::parse_str(req.friend_code.trim())
-        .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid friend code."))?
-        .simple()
-        .to_string();
+    let all_accounts = matches!(req.scope, Scope::AllAccounts);
     if !["read", "play"].contains(&req.access.as_str())
-        || req.targets.is_empty()
+        || req.targets.is_empty() != all_accounts
+        || req.confirm_all_accounts != all_accounts
         || req.targets.len() > 100
         || req.targets.iter().any(|id| *id <= 0)
     {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
-            "Select valid targets and access.",
+            "Select valid targets and access. Confirm a grant to all current and future accounts explicitly.",
         ));
     }
     if let DurationChange::Set(Some(seconds)) = req.duration_seconds
@@ -246,28 +289,27 @@ pub async fn grant(
     }
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let friend: i64 = tx
-            .query_row(
-                "SELECT id FROM sroster_player WHERE friend_code=?1",
-                [code],
-                |r| r.get(0),
-            )
-            .optional()?
-            .ok_or_else(missing)?;
-        if friend == u.id {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "Choose another player."));
-        }
-        let (table, column) = match req.scope {
+        let (friend, _) = recipient(&tx, u.id, &req.friend_code)?;
+        let (source, column) = match req.scope {
             Scope::Account => ("sroster_gameaccount", "account_id"),
             Scope::Character => ("sroster_character", "character_id"),
+            Scope::AllAccounts => (
+                "(SELECT id,id AS owner_id FROM sroster_player)",
+                "all_accounts_owner",
+            ),
         };
         let sql = format!(
             "INSERT INTO sroster_friendgrant(grantee_id,{column},access)
-            SELECT ?1,id,?2 FROM {table} WHERE id=?3 AND owner_id=?4
+            SELECT ?1,id,?2 FROM {source} WHERE id=?3 AND owner_id=?4
             ON CONFLICT(grantee_id,{column}) DO UPDATE SET access=excluded.access RETURNING id"
         );
         let now = chrono::Utc::now().timestamp();
-        for id in req.targets {
+        let target_ids = if all_accounts {
+            BTreeSet::from([u.id])
+        } else {
+            req.targets
+        };
+        for id in target_ids {
             let grant: i64 = tx
                 .query_row(&sql, params![friend, req.access, id, u.id], |row| {
                     row.get(0)
@@ -306,7 +348,8 @@ pub async fn revoke_grant(
     let u = auth::writer(&app, &headers).await?;
     app.db(move|db|{
         if db.execute("DELETE FROM sroster_friendgrant WHERE id=?1 AND (character_id IN
-            (SELECT id FROM sroster_character WHERE owner_id=?2) OR account_id IN (SELECT id FROM sroster_gameaccount WHERE owner_id=?2))",params![id,u.id])?==0{return Err(missing())}
+            (SELECT id FROM sroster_character WHERE owner_id=?2) OR account_id IN (SELECT id FROM sroster_gameaccount WHERE owner_id=?2)
+            OR all_accounts_owner=?2)",params![id,u.id])?==0{return Err(missing())}
         Ok(())
     }).await?;
     app.notify();

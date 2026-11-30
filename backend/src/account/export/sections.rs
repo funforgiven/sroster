@@ -66,13 +66,16 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         FROM gameplay_alerts WHERE recipient=?1 ORDER BY id", &[]),
     ("overlay", "SELECT revision,settings,session_at FROM stream_overlays WHERE owner=?1", &["settings"]),
     ("overlay_previews", "SELECT kind,started FROM overlay_preview_samples WHERE owner=?1 ORDER BY kind", &[]),
-    ("outgoing_grants", "SELECT g.access,g.character_id,g.account_id,coalesce(n.nickname,p.display_name) AS friend,x.expires_at
+    ("outgoing_grants", "SELECT g.access,g.character_id,g.account_id,g.all_accounts_owner IS NOT NULL AS all_accounts,
+        coalesce(n.nickname,p.display_name) AS friend,x.expires_at
         FROM sroster_friendgrant g JOIN sroster_player p ON p.id=g.grantee_id LEFT JOIN player_nicknames n ON n.player=p.id
-        LEFT JOIN friend_grant_expirations x ON x.grant_id=g.id WHERE g.character_id IN (SELECT id FROM owned) OR g.account_id IN accounts ORDER BY g.id", &[]),
-    ("incoming_grants", "SELECT g.access,CASE WHEN g.account_id IS NULL THEN 'character' ELSE 'account' END AS scope,
+        LEFT JOIN friend_grant_expirations x ON x.grant_id=g.id
+        WHERE g.character_id IN (SELECT id FROM owned) OR g.account_id IN accounts OR g.all_accounts_owner=?1 ORDER BY g.id", &[]),
+    ("incoming_grants", "SELECT g.access,
+        CASE WHEN g.all_accounts_owner IS NOT NULL THEN 'all_accounts' WHEN g.account_id IS NOT NULL THEN 'account' ELSE 'character' END AS scope,
         coalesce(n.nickname,p.display_name) AS owner,x.expires_at FROM active_friend_grants g
         LEFT JOIN sroster_character c ON c.id=g.character_id LEFT JOIN sroster_gameaccount a ON a.id=g.account_id
-        JOIN sroster_player p ON p.id=coalesce(c.owner_id,a.owner_id) LEFT JOIN player_nicknames n ON n.player=p.id
+        JOIN sroster_player p ON p.id=coalesce(g.all_accounts_owner,c.owner_id,a.owner_id) LEFT JOIN player_nicknames n ON n.player=p.id
         LEFT JOIN friend_grant_expirations x ON x.grant_id=g.id WHERE g.grantee_id=?1 ORDER BY g.id", &[]),
     ("public_links", "SELECT character_id,label,sections,created_at,revoked_at FROM sroster_publiclink
         WHERE character_id IN (SELECT id FROM owned) ORDER BY id", &["sections"]),

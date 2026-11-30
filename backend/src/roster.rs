@@ -11,13 +11,13 @@ use chrono::Utc;
 use rusqlite::{Connection, Row, params};
 use serde_json::{Value, json};
 
-// Account grants automatically include later characters. All reads, including
-// live snapshots, use the same owner/character/account predicate.
+// Reads and live snapshots resolve every grant against the current roster.
 pub const VISIBLE: &str =
-    "(c.owner_id=?1 OR EXISTS(SELECT 1 FROM active_friend_grants g WHERE g.grantee_id=?1
-    AND (g.character_id=c.id OR g.account_id=c.account_id)))";
-const ACCESS: &str = "CASE WHEN c.owner_id=?1 THEN 'owner' WHEN EXISTS(SELECT 1 FROM active_friend_grants g
-    WHERE g.grantee_id=?1 AND g.access='play' AND (g.character_id=c.id OR g.account_id=c.account_id))
+    "(c.owner_id=?1 OR EXISTS(SELECT 1 FROM active_character_grants g WHERE g.grantee_id=?1
+    AND g.character_id=c.id))";
+const ACCESS: &str =
+    "CASE WHEN c.owner_id=?1 THEN 'owner' WHEN EXISTS(SELECT 1 FROM active_character_grants g
+    WHERE g.grantee_id=?1 AND g.access='play' AND g.character_id=c.id)
     THEN 'play' ELSE 'read' END";
 const COLUMNS: &str = "c.id,c.name,c.server,c.latest,unixepoch(c.received_at)";
 

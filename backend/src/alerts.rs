@@ -152,7 +152,7 @@ fn deliver(db: &Connection, event: i64, kind: &str) -> Result<()> {
         JOIN sroster_character c ON c.id=e.character WHERE e.id=?1
     ), recipients AS (
         SELECT s.owner_id AS recipient FROM source s
-        UNION SELECT g.grantee_id FROM source s JOIN active_friend_grants g ON (g.character_id=s.character OR g.account_id=s.account_id)
+        UNION SELECT g.grantee_id FROM source s JOIN active_character_grants g ON g.character_id=s.character
           JOIN alert_preferences p ON p.player=g.grantee_id AND p.shared=1 WHERE s.account IS s.account_id
     )
     INSERT INTO gameplay_alerts(recipient,event,kind,at)

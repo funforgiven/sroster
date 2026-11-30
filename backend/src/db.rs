@@ -1,4 +1,5 @@
 mod commands;
+mod grants;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -47,13 +48,15 @@ fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=OFF;")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if version > 3 {
+    const SCHEMA_VERSION: i64 = 4;
+    if version > SCHEMA_VERSION {
         return Err(ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Database requires a newer Sroster version.",
         ));
     }
     let staged = commands::stage(&tx, version)?;
+    let staged_grants = grants::stage(&tx, version)?;
     let new_gold_samples = !tx
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
@@ -76,14 +79,15 @@ fn initialize(db: &mut Connection) -> Result<()> {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
     }
     commands::restore(&tx, staged)?;
-    if version < 3 {
+    grants::restore(&tx, staged_grants)?;
+    if version < SCHEMA_VERSION {
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
             return Err(ApiError(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Schema migration failed its reference check.",
             ));
         }
-        tx.pragma_update(None, "user_version", 3)?;
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     tx.commit()?;
     db.pragma_update(None, "foreign_keys", true)?;

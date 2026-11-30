@@ -170,6 +170,7 @@ fn router(state: db::App) -> Router {
             get(sharing::list_grants).post(sharing::grant),
         )
         .route("/api/grants/{id}/revoke", post(sharing::revoke_grant))
+        .route("/api/grants/recipient", post(sharing::review_recipient))
         .route(
             "/api/characters/{id}/links",
             get(sharing::list_links).post(sharing::issue_link),

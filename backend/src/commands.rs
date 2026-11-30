@@ -14,8 +14,8 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-pub(crate) const PLAY:&str="(c.owner_id=?1 OR EXISTS(SELECT 1 FROM active_friend_grants g WHERE g.grantee_id=?1 AND g.access='play'
-    AND (g.character_id=c.id OR g.account_id=c.account_id)))";
+pub(crate) const PLAY: &str = "(c.owner_id=?1 OR EXISTS(SELECT 1 FROM active_character_grants g
+    WHERE g.grantee_id=?1 AND g.access='play' AND g.character_id=c.id))";
 pub(crate) const RECEIPT_STATUS: &str =
     "CASE WHEN g.expires<=unixepoch() AND g.status='queued' THEN 'expired'
           WHEN g.expires<=unixepoch() AND g.status='dispatched' THEN 'unconfirmed' ELSE g.status END";

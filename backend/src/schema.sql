@@ -56,9 +56,12 @@ CREATE TABLE IF NOT EXISTS "sroster_friendgrant" (
     "character_id" bigint NULL REFERENCES "sroster_character" ("id") DEFERRABLE INITIALLY DEFERRED,
     "grantee_id" bigint NOT NULL REFERENCES "sroster_player" ("id") DEFERRABLE INITIALLY DEFERRED,
     "account_id" bigint NULL REFERENCES "sroster_gameaccount" ("id") DEFERRABLE INITIALLY DEFERRED,
-    CONSTRAINT "one_grant_target" CHECK ((("account_id" IS NULL AND "character_id" IS NOT NULL) OR ("account_id" IS NOT NULL AND "character_id" IS NULL))),
+    "all_accounts_owner" bigint NULL REFERENCES "sroster_player" ("id") ON DELETE CASCADE,
+    CONSTRAINT "one_grant_target" CHECK (
+        ("character_id" IS NOT NULL) + ("account_id" IS NOT NULL) + ("all_accounts_owner" IS NOT NULL) = 1),
     CONSTRAINT "unique_character_grant" UNIQUE ("grantee_id", "character_id"),
-    CONSTRAINT "unique_account_grant" UNIQUE ("grantee_id", "account_id")
+    CONSTRAINT "unique_account_grant" UNIQUE ("grantee_id", "account_id"),
+    CONSTRAINT "unique_all_accounts_grant" UNIQUE ("grantee_id", "all_accounts_owner")
 );
 
 CREATE INDEX IF NOT EXISTS "sroster_installation_owner_id_c3b887d4" ON "sroster_installation" ("owner_id");
@@ -78,6 +81,8 @@ CREATE INDEX IF NOT EXISTS "sroster_friendgrant_character_id_a22a1150" ON "srost
 CREATE INDEX IF NOT EXISTS "sroster_friendgrant_grantee_id_473b15c8" ON "sroster_friendgrant" ("grantee_id");
 
 CREATE INDEX IF NOT EXISTS "sroster_friendgrant_account_id_66742765" ON "sroster_friendgrant" ("account_id");
+CREATE INDEX IF NOT EXISTS friendgrant_all_accounts_owner ON sroster_friendgrant(all_accounts_owner)
+    WHERE all_accounts_owner IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS web_sessions (
     digest TEXT PRIMARY KEY,
@@ -340,6 +345,18 @@ CREATE VIEW IF NOT EXISTS active_friend_grants AS
     SELECT g.* FROM sroster_friendgrant g
     LEFT JOIN friend_grant_expirations e ON e.grant_id=g.id
     WHERE e.expires_at IS NULL OR e.expires_at>unixepoch();
+
+CREATE VIEW IF NOT EXISTS active_character_grants AS
+    SELECT g.id AS grant_id,g.grantee_id,g.access,g.character_id FROM active_friend_grants g
+    WHERE g.character_id IS NOT NULL
+    UNION ALL
+    SELECT g.id,g.grantee_id,g.access,c.id FROM active_friend_grants g
+    JOIN sroster_gameaccount a ON a.id=g.account_id
+    JOIN sroster_character c ON c.account_id=a.id AND c.owner_id=a.owner_id
+    UNION ALL
+    SELECT g.id,g.grantee_id,g.access,c.id FROM active_friend_grants g
+    JOIN sroster_gameaccount a ON a.owner_id=g.all_accounts_owner
+    JOIN sroster_character c ON c.account_id=a.id AND c.owner_id=a.owner_id;
 
 CREATE TABLE IF NOT EXISTS gold_samples (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
