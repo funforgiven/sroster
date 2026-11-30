@@ -566,12 +566,12 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 
 | ID | Entry point | Reference behavior and required outcome | Sroster acceptance | Sroster state |
 | --- | --- | --- | --- | --- |
-| CONFIG-TRAINING-AREA-TRAINING | Training area / Training | Area creation, current position, radius and pick radius controls. | Round-trip a temporary area on an isolated profile. | Open · reference control observed. Sroster implementation or verification remains. |
+| CONFIG-TRAINING-AREA-TRAINING | Training area / Training | Area creation, current position, radius and pick radius controls. | Compare saved and active areas independently. Exercise missing and empty lists, disabled areas, partial geometry and an assigned script. Round-trip a temporary area on an isolated profile. | Partial · scoped saved area list and existing live selection and radius controls. Area creation, coordinate and pickup-radius edits, polygon geometry and script assignment remain. [Training API](docs/api.md#saved-training-areas-and-settings) |
 | CONFIG-TRAINING-AREA-RADIUS | Training area / Radius | The Blade’s active Overnight camp showed a 35-unit radius and a separate 30-unit pickup radius. | Require explicit radius permission for this character. Change 35 to 36, observe a fresh native report, then restore 35. Keep the pickup radius and party controls intact. | Verified · historical Sroster coverage for the stated slice. Use the dated audit result for environment and scope. |
 | CONFIG-TRAINING-AREA-CONDITIONS | Training area / Conditions | Add-condition control for an area. | Check a matching and nonmatching area condition. | Open · reference control observed. Sroster implementation or verification remains. |
-| CONFIG-TRAINING-AREA-COLLISION | Training area / Collision | Collision detection, obstacle and drop navigation, and location exclusions. | Compare configuration round-trip with the native profile. | Open · reference control observed. Sroster implementation or verification remains. |
-| CONFIG-TRAINING-AREA-OPTIONS | Training area / Options | Movement, event objects, equipment and repair options. | Read and round-trip one reversible option per group. | Open · reference control observed. Sroster implementation or verification remains. |
-| CONFIG-TRAINING-AREA-SCRIPT | Training area / Script | Town script continuation, failure behavior, avoidance and walk delay. | Verify a harmless script setting using an isolated profile. | Open · reference control observed. Sroster implementation or verification remains. |
+| CONFIG-TRAINING-AREA-COLLISION | Training area / Collision | Collision detection, obstacle and drop navigation, and location exclusions. | Compare configuration round-trip with the native profile and test behavior with and without navmesh data. | Partial · collision detection, obstacle navigation and Guide/Advice NPC settings written. Other navigation and exclusions remain. |
+| CONFIG-TRAINING-AREA-OPTIONS | Training area / Options | Movement, event objects, equipment and repair options. | Read and round-trip one reversible option per group. | Partial · movement and two automatic Reverse Return settings written. The remaining options and native effects need verification. |
+| CONFIG-TRAINING-AREA-SCRIPT | Training area / Script | Town script continuation, failure behavior, avoidance and walk delay. | Verify a harmless script setting using an isolated profile, then make competing edits to Skip town script from both Training and Town. | Partial · Skip town script shares its native setting with Town Options. Continue, failure, delay, remount and other script settings remain. |
 | CONFIG-TRAINING-AREA-FLOWERS | Training area / Flowers | Summon setting and editor. | Save, read and restore a sample configuration. | Open · reference control observed. Sroster implementation or verification remains. |
 | CONFIG-ATTACK-ATTACK | Attack / Attack | Ordered attack list, filters, skill priority and target preferences. | Reorder fixture skills and verify the persisted order. | Partial · mapped targeting options and ordered monster-group lists. Membership, imbue and unmapped filters remain. |
 | CONFIG-ATTACK-BUFFS | Attack / Buffs | Ordered buffs, attack-time buffing and spirit choices. | Verify a test buff configuration and its ordering. | Partial · mapped buff controls, emergency thresholds and ordered lists. Spirit and other unmapped triggers remain. |
@@ -878,17 +878,19 @@ Sroster’s Town panel reads nearby NPC goods by native item ID, merchant, page 
 
 Compare training, collision, semantic waypoints, scripts, path options and flowers on a disposable camp profile. Keep timing and active/stored profile distinct.
 
+The first saved editor projects eight verified `Loop` switches. Training displays saved camp state and geometry beside the active area and existing live actions. Script assignment is indicated without exposing the local path or body. Collision, Options and Script share their profile revision and review. [Training field catalog](backend/src/training-fields.json) · [Training API](docs/api.md#saved-training-areas-and-settings) · [Legion profile mapping](../lsro-legion/overnight_profile.py)
+
 | ID | Tab/group | Observed control | Acceptance fixture | Read availability |
 | --- | --- | --- | --- | --- |
-| CFG-BOT-COLLISION-ENABLE-COLLISION-DETECTION-IN-THE-TRAINING-AREA | Collision | Enable collision detection in the training area | FIXTURE-PATH-CHOICE | Open mapping |
-| CFG-BOT-COLLISION-NAVIGATE-AROUND-OBSTACLES | Collision | Navigate around obstacles | FIXTURE-PATH-CHOICE | Open mapping |
+| CFG-BOT-COLLISION-ENABLE-COLLISION-DETECTION-IN-THE-TRAINING-AREA | Collision | Enable collision detection in the training area | FIXTURE-PATH-CHOICE | Mapped · final native check pending |
+| CFG-BOT-COLLISION-NAVIGATE-AROUND-OBSTACLES | Collision | Navigate around obstacles | FIXTURE-PATH-CHOICE | Mapped · final native check pending |
 | CFG-BOT-COLLISION-NAVIGATE-TO-ITEM-DROPS | Collision | Navigate to item drops | FIXTURE-PATH-CHOICE | Open mapping |
 | CFG-BOT-COLLISION-DISABLE-SAMARKAND | Collision | Disable Samarkand | FIXTURE-PATH-CHOICE | Open mapping |
 | CFG-BOT-COLLISION-DISABLE-ALEXANDRIA | Collision | Disable Alexandria | FIXTURE-PATH-CHOICE | Open mapping |
-| CFG-BOT-COLLISION-DISABLE-GUIDE-ADVICE-NPCS | Collision | Disable Guide/Advice NPCs | FIXTURE-PATH-CHOICE | Open mapping |
+| CFG-BOT-COLLISION-DISABLE-GUIDE-ADVICE-NPCS | Collision | Disable Guide/Advice NPCs | FIXTURE-PATH-CHOICE | Mapped · final native check pending |
 | CFG-BOT-COLLISION-DISABLE-TAKLAMAKAN | Collision | Disable Taklamakan | FIXTURE-PATH-CHOICE | Open mapping |
 | CFG-BOT-COLLISION-IGNORE-TELEPORT-LEVEL | Collision | Ignore teleport level | FIXTURE-PATH-CHOICE | Open mapping |
-| CFG-BOT-OPTIONS-DON-T-WALK-AROUND | Options | Don't walk around | FIXTURE-TRAINING-DECISION | Open mapping |
+| CFG-BOT-OPTIONS-DON-T-WALK-AROUND | Options | Don't walk around | FIXTURE-TRAINING-DECISION | Mapped · final native check pending |
 | CFG-BOT-OPTIONS-USE-TREASURE-BOXES | Options | Use Treasure Boxes | FIXTURE-TRAINING-DECISION | Open mapping |
 | CFG-BOT-OPTIONS-USE-EASTER-EGG-EVENT-NPCS | Options | Use Easter Egg event NPCs | FIXTURE-TRAINING-DECISION | Open mapping |
 | CFG-BOT-OPTIONS-EQUIP-BETTER-ITEMS | Options | Equip better items | FIXTURE-TRAINING-DECISION | Open mapping |
@@ -896,18 +898,18 @@ Compare training, collision, semantic waypoints, scripts, path options and flowe
 | CFG-BOT-OPTIONS-USE-BERSERKER-REGENERATION-POTIONS | Options | Use berserker regeneration potions | FIXTURE-TRAINING-DECISION | Open mapping |
 | CFG-BOT-OPTIONS-USE-ENERGY-OF-LIFE-POTIONS | Options | Use Energy of Life potions | FIXTURE-TRAINING-DECISION | Open mapping |
 | CFG-BOT-OPTIONS-USE-ENERGY-OF-LIFE-BERSERK-REGENERATION | Options | Use Energy of Life berserk regeneration | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-USE-A-REVERSE-RETURN-SCROLL-WHEN-YOU-DIE | Options | Use a reverse return scroll when you die | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-USE-A-REVERSE-RETURN-SCROLL-AFTER-RETURNING-TO-TOWN | Options | Use a reverse return scroll after returning to town | FIXTURE-TRAINING-DECISION | Open mapping |
+| CFG-BOT-OPTIONS-USE-A-REVERSE-RETURN-SCROLL-WHEN-YOU-DIE | Options | Use a reverse return scroll when you die | FIXTURE-TRAINING-DECISION | Mapped · final native check pending |
+| CFG-BOT-OPTIONS-USE-A-REVERSE-RETURN-SCROLL-AFTER-RETURNING-TO-TOWN | Options | Use a reverse return scroll after returning to town | FIXTURE-TRAINING-DECISION | Mapped · final native check pending |
 | CFG-BOT-OPTIONS-USE-MONSTER-SUMMON-SCROLLS-PANDORA-S-BOX-IN-THE-TRAINING-AREA | Options | Use monster summon scrolls & Pandora's Box in the training area | FIXTURE-TRAINING-DECISION | Open mapping |
 | CFG-BOT-OPTIONS-WAIT-FOR-ALL-STRONG-MONSTERS-TO-BE-KILLED-BEFORE-SUMMONING | Options | Wait for all strong monsters to be killed before summoning | FIXTURE-TRAINING-DECISION | Open mapping |
 | CFG-BOT-OPTIONS-USE-SPEED-DRUGS | Options | Use speed drugs | FIXTURE-TRAINING-DECISION | Open mapping |
 | CFG-BOT-OPTIONS-ONLY-USE-SPEED-DRUGS-IN-THE-SCRIPT | Options | Only use speed drugs in the script | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-OPTIONS-STAY-IN-TRAINING-AREA | Options | Stay in training area | FIXTURE-TRAINING-DECISION | Open mapping |
+| CFG-BOT-OPTIONS-STAY-IN-TRAINING-AREA | Options | Stay in training area | FIXTURE-TRAINING-DECISION | Mapped · final native check pending |
 | CFG-BOT-OPTIONS-ATTACK-STATUE-OF-JUSTICE | Options | Attack Statue of Justice | FIXTURE-TRAINING-DECISION | Open mapping |
 | CFG-BOT-OPTIONS-DON-T-SPAWN-A-HORSE | Options | Don't spawn a horse | FIXTURE-TRAINING-DECISION | Open mapping |
 | CFG-BOT-OPTIONS-RETREAT-AT-LOW-MP | Options | Retreat at low MP | FIXTURE-TRAINING-DECISION | Open mapping |
 | CFG-BOT-OPTIONS-MAINTAIN-PANDORA-COUNT | Options | Maintain Pandora count | FIXTURE-TRAINING-DECISION | Open mapping |
-| CFG-BOT-SCRIPT-SKIP-TOWN-SCRIPT-ENTIRELY | Script | Skip town script entirely | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
+| CFG-BOT-SCRIPT-SKIP-TOWN-SCRIPT-ENTIRELY | Script | Skip town script entirely | FIXTURE-SCRIPT-PROGRESSION | Mapped · shares Town Options key |
 | CFG-BOT-SCRIPT-CONTINUE-TOWN-SCRIPTS | Script | Continue town scripts | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
 | CFG-BOT-SCRIPT-RETURN-WHEN-CAN-T-CONTINUE-SCRIPT | Script | Return when can't continue script | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
 | CFG-BOT-SCRIPT-AVOID-STATUE-OF-JUSTICE-IN-SCRIPT | Script | Avoid Statue of Justice in script | FIXTURE-SCRIPT-PROGRESSION | Open mapping |
@@ -1527,7 +1529,7 @@ The sidebar navigation exposes these settings and page entry points. [Characters
 | UI-QUEST-OPTIONS | Retrieve quests above your level was checked with a 0–255 integer input showing 5. The remaining seven toggles included Change training area when quest completes. | Round-trip the enable switch and level difference independently. Check each remaining toggle and its locale and profile constraints. | Direct · limits and checked values. Native mappings and writes remain. [Quest settings](#quest-settings) |
 | UI-PET-ATTACK | Attack Pet groups use, passive behavior, summon location, revival, return, protection and recall. Auto revive has a 0–1000 count with 0 meaning unlimited. Attack radius has a 0–1000 input and showed 50. The reporter had no summoned attack pet. | Compare no pet with visible summons and their HP. Verify all settings, dependent inputs and boundary values on a disposable profile. | Direct · layout, observed values and empty state. Native settings remain. [Pet settings](#pet-settings) |
 | UI-PET-PICK-TRANSPORT-FELLOW | Transport showed no transport or horse. Pick showed a summoned unnamed pet with 0/28 slots and an empty Inventory. Fellow split unique/readied skills from growth potion and town SP recall, showed no summoned fellow and explained the skills cast only while clientless. | Distinguish absent, unavailable, summoned with no name, and summoned with empty or populated stock. Match fellow casting constraints before enabling writes. | Direct · observed states and options. Sroster reads each native pet category and checks stock separately. |
-| UI-CHARACTER-TRAINING-TABS | Training area subroutes are Training, Conditions, Collision, Options, Script and Flowers. | Preserve active profile context and appropriate disabled/empty states per panel. Compare the same setting via form and API and require a confirmed native reread before claiming a change took effect. | Direct · nested navigation. Native controls are cataloged above. |
+| UI-CHARACTER-TRAINING-TABS | Training area subroutes are Training, Conditions, Collision, Options, Script and Flowers. | Preserve active profile context and appropriate disabled/empty states per panel. Compare the same setting via form and API and require a confirmed native reread before claiming a change took effect. | Direct · nested navigation. Written · Training, Collision, Options and Script views. Conditions, Flowers and final browser checks remain. |
 
 The Trade transport list appeared in this order for the observed Legion reporter. Repeated labels are separate visible options.
 

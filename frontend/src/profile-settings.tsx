@@ -6,7 +6,7 @@ import { profileLabel } from "./native-selection";
 
 type Setting = number | boolean | string | string[];
 type Draft = string | boolean | string[];
-type Panel = "protection" | "attack" | "town" | "party";
+type Panel = "protection" | "attack" | "town" | "party" | "training";
 
 type Field = {
   section: string;
@@ -17,12 +17,24 @@ type Field = {
   max?: number;
   choices?: { value: string; label: string; read_only?: boolean }[];
 };
+type SavedTrainingArea = {
+  name: string;
+  enabled: boolean;
+  region: number | null;
+  x: number | null;
+  y: number | null;
+  z: number | null;
+  radius: number | null;
+  pick_radius: number | null;
+  has_script: boolean | null;
+};
 type Profile = {
   profile: string | null;
   at: number | null;
   values: Record<string, Setting> | null;
   revision: string | null;
   fields: Field[];
+  areas?: SavedTrainingArea[] | null;
 };
 type Update = {
   action: `set_${Panel}`;
@@ -212,6 +224,21 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
   </>;
 }
 
+function reportedSettingsRevision(panel: Panel, character: Character) {
+  const value = character[`${panel}_edit_revision`];
+  return typeof value === "string" ? value : null;
+}
+
+export function useSavedProfileSettings(id: string, character: Character, panel: Panel, observe = true) {
+  return useQuery({
+    meta: { characterAccess: true },
+    queryKey: [panel, id, character.profile, reportedSettingsRevision(panel, character)],
+    queryFn: () => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`),
+    enabled: observe,
+    refetchInterval: observe ? 15000 : false,
+  });
+}
+
 export function SavedProfileSettings({
   id, character, csrf, canWrite, panel, expanded = false, section: externalSection, visible = true,
 }: {
@@ -219,23 +246,18 @@ export function SavedProfileSettings({
   expanded?: boolean; section?: string; visible?: boolean;
 }) {
   const [open, setOpen] = useState(expanded);
-  const [localSection, setSection] = useState({ attack: "Attack", protection: "Potions", town: "Options", party: "Options" }[panel]);
+  const [localSection, setSection] = useState({
+    attack: "Attack", protection: "Potions", town: "Options", party: "Options", training: "Collision",
+  }[panel]);
   const section = externalSection ?? localSection;
   const observe = visible && (open || externalSection !== undefined);
   const [last, setLast] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<Update | null>(null);
   const client = useQueryClient();
   const target = `/api/characters/${encodeURIComponent(id)}`;
-  const observedRevision = character[`${panel}_edit_revision`];
-  const reportedRevision = typeof observedRevision === "string" ? observedRevision : null;
-  const title = { attack: "Attack", protection: "Protection", town: "Town", party: "Party" }[panel];
-  const query = useQuery({
-    meta: { characterAccess: true },
-    queryKey: [panel, id, reportedRevision],
-    queryFn: () => api<Profile>(`${target}/${panel}`),
-    enabled: observe,
-    refetchInterval: observe ? 15000 : false,
-  });
+  const reportedRevision = reportedSettingsRevision(panel, character);
+  const title = { attack: "Attack", protection: "Protection", town: "Town", party: "Party", training: "Training" }[panel];
+  const query = useSavedProfileSettings(id, character, panel, observe);
   const receipts = useQuery({
     queryKey: ["commands", id], meta: { characterAccess: true }, enabled: canWrite && last !== null,
     queryFn: () => api<{ commands: { id: string; status: string }[] }>(`${target}/commands`),

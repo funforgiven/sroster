@@ -27,6 +27,7 @@ const CharacterStall = lazy(() => import("./market").then((m) => ({ default: m.C
 const CharacterTrade = lazy(() => import("./character-trade"));
 const CharacterTown = lazy(() => import("./character-town"));
 const CharacterParty = lazy(() => import("./character-party"));
+const CharacterTraining = lazy(() => import("./character-training"));
 const CharacterAlchemy = lazy(() => import("./character-alchemy"));
 const CharacterMasteries = lazy(() => import("./character-masteries"));
 const CharacterQuests = lazy(() => import("./character-activity").then((m) => ({ default: m.CharacterQuests })));
@@ -261,10 +262,10 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "inventory": return <CharacterInventory id={id} bag={character.inventory}
         receivedAt={character.received_at} canSort={canWrite && character.online && character.sort_controls === true} />;
       case "chat": return <GameChat character={id} />;
-      case "training": return <>
-        <Fields title="Training area" character={character} fields={training} />
+      case "training": return <CharacterTraining key={`${id}:${canWrite}`} {...gameplay}>
+        <Fields title="Active training area" character={character} fields={training} />
         <Gameplay {...gameplay} variant="training" />
-      </>;
+      </CharacterTraining>;
       case "attack": case "protection": return <SavedProfileSettings key={`${active}:${id}:${canWrite}`}
         {...gameplay} panel={active} expanded />;
       case "town": return <CharacterTown key={`${id}:${canWrite}`} {...gameplay} />;
