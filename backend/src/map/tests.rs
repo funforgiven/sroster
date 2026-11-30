@@ -7,6 +7,79 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn routes_preview_checks_visibility_and_never_queues_gameplay() {
+    let (_tmp, app, reader) = fixture().await;
+    let service = router(app.clone());
+    let preview = async |session: &str, csrf: &str, script: &str| {
+        let request = Request::post("/api/characters/1/routes/preview")
+            .header("cookie", format!("sroster_session={session}"))
+            .header("content-type", "application/json")
+            .header("x-csrf-token", csrf)
+            .body(Body::from(json!({"script":script}).to_string()))
+            .unwrap();
+        let reply = service.clone().oneshot(request).await.unwrap();
+        let status = reply.status();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap();
+        (status, body)
+    };
+    let mixed = "\u{feff}walk,6434,1096,-32\r\nwait,1000\r\nwalk,168,97,988,1195,-32\nteleport,Alpha,Beta\nwalk,6444,1106,-32\nunhandled,example";
+    assert_eq!(preview("", "bad", mixed).await.0, 401);
+    assert_eq!(preview(&reader, "bad", mixed).await.0, 403);
+    app.db(|db| {
+        db.execute(
+            "INSERT INTO dashboard_pins(player,encoded) VALUES(2,'test')",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let (status, result) = preview(&reader, "fixture-csrf", mixed).await;
+    assert_eq!(status, 200);
+    assert_eq!(result["legs"][0][1]["x"], 6434.8);
+    assert_eq!(result["legs"][0][1]["y"], 1079.5);
+    assert_eq!(result["legs"][1][0]["line"], 5);
+    assert_eq!(result["distance"].as_f64().unwrap().round(), 17.);
+    assert_eq!(result["estimated_seconds"].as_f64().unwrap().round(), 19.);
+    assert_eq!(result["teleports"], 1);
+    assert_eq!(result["skipped_lines"], json!([6]));
+    assert!(!result.to_string().contains("unhandled"));
+    for invalid in [
+        "wait,50",
+        "walk,NaN,0,0",
+        "walk,256,97,0,0,0",
+        "walk,0,0,0\nwait,-1",
+        "walk,0,0,0\nteleport,a,",
+        "walk,0,1e100,5",
+    ] {
+        assert_eq!(preview(&reader, "fixture-csrf", invalid).await.0, 400);
+    }
+    assert_eq!(
+        preview(&reader, "fixture-csrf", &"walk,0,0,0\n".repeat(1025))
+            .await
+            .0,
+        400
+    );
+    let (_, simple) = preview(
+        &reader,
+        "fixture-csrf",
+        "walk,0,0,1\nwait,5000\nwalk,30,40,900",
+    )
+    .await;
+    assert_eq!(simple["distance"], 50.);
+    assert_eq!(simple["estimated_seconds"], 15.);
+    app.db(|db| {
+        assert!(!db.prepare("SELECT 1 FROM gameplay_commands")?.exists([])?);
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(preview(&reader, "fixture-csrf", mixed).await.0, 404);
+}
+
+#[tokio::test]
 async fn map_frame_belongs_to_one_matching_report_and_current_grant() {
     let (_temp, app, session) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

@@ -470,3 +470,32 @@ body:has(.stream-page) {
 .statistics-chart svg { display: block; width: 100%; color: var(--mint); }
 .statistics-chart small, .statistics-chart p { color: var(--soft); }
 .marked-charts { margin-block: 1rem; }
+
+.route-script {
+  margin: 1rem 0;
+}
+.route-script summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.route-script label,
+.route-script textarea {
+  display: block;
+}
+.route-script textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0.5rem 0;
+  font-family: monospace;
+}
+.map-route polyline {
+  stroke: #f0b960;
+  stroke-width: 2;
+  stroke-dasharray: 6 3;
+  fill: none;
+}
+.map-route circle {
+  fill: #f0b960;
+  stroke: #121e22;
+  stroke-width: 1;
+}

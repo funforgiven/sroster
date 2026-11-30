@@ -243,6 +243,10 @@ fn router(state: db::App) -> Router {
             axum::routing::put(map::preferences::set),
         )
         .route("/api/characters/{id}/nearby", get(map::nearby))
+        .route(
+            "/api/characters/{id}/routes/preview",
+            post(map::routes::preview).layer(axum::extract::DefaultBodyLimit::max(96 * 1024)),
+        )
         .route("/api/live", get(live::upgrade))
         .route(
             "/api/characters/{id}/commands",

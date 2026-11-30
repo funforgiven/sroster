@@ -311,7 +311,7 @@ pub async fn writer(app: &App, headers: &HeaderMap) -> Result<User> {
     Ok(user)
 }
 
-async fn csrf_user(app: &App, headers: &HeaderMap) -> Result<User> {
+pub(crate) async fn csrf_user(app: &App, headers: &HeaderMap) -> Result<User> {
     let u = user(app, headers).await?;
     if let Some(origin) = headers.get(header::ORIGIN) {
         if origin.as_bytes() != app.origin.as_bytes() {

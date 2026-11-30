@@ -1,4 +1,5 @@
 pub mod preferences;
+pub mod routes;
 use crate::{
     auth,
     db::{ApiError, App, Result},

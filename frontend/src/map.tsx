@@ -4,6 +4,7 @@ import { useSession } from "./lib/session";
 import { Link } from "@tanstack/react-router";
 import { api, type Character, type Party } from "./lib/api";
 import { Button } from "./components/ui/button";
+import { RouteScript, type RoutePreview } from "./route-preview";
 
 type Point = { x: number; y: number };
 type Marker = Point & { name: string; region: number };
@@ -52,7 +53,8 @@ function Scene({
   at: number;
 }) {
   const [scale, setScale] = useState(1);
-  const [fit, setFit] = useState(false);
+  const [fit, setFit] = useState<"focus" | "party" | "route">("focus");
+  const [route, setRoute] = useState<RoutePreview | null>(null);
   const [hidden, setHidden] = useState<number[]>([]);
   const session = useSession();
   const cache = useQueryClient();
@@ -93,8 +95,13 @@ function Scene({
     const a = camp(m);
     return a ? [{ ...a, id: m.id, name: m.name }] : [];
   });
-  const anchors: Point[] = fit && visible.length ? [...visible] : [focus];
-  if (fit && rings) {
+  const anchors: Point[] =
+    fit === "route" && route
+      ? route.legs.flat()
+      : fit === "party" && visible.length
+        ? [...visible]
+        : [focus];
+  if (fit === "party" && rings) {
     for (const a of areas)
       anchors.push(
         { x: a.x - a.r, y: a.y - a.r },
@@ -130,8 +137,8 @@ function Scene({
       (_, i) => (Math.ceil(start / tick) + i) * tick,
     ).filter((v) => v <= end);
   const plotLayers = frame.data?.layers;
-  function center(all: boolean) {
-    setFit(all);
+  function center(target: "focus" | "party" | "route") {
+    setFit(target);
     setScale(1);
     setOffset({ x: 0, y: 0 });
   }
@@ -156,14 +163,14 @@ function Scene({
           </p>
         </div>
         <div className="actions">
-          <Button variant="outline" onClick={() => center(false)}>
+          <Button variant="outline" onClick={() => center("focus")}>
             Recenter
           </Button>
           <Button
             variant="outline"
             onClick={() => {
               setHidden([]);
-              center(true);
+              center("party");
             }}
           >
             Show all
@@ -225,6 +232,31 @@ function Scene({
                   </title>
                 </circle>
               ))}
+            {route?.legs.map((leg) => (
+              <g
+                key={leg[0].line}
+                className="map-route"
+                aria-label={`Route leg from line ${leg[0].line}`}
+              >
+                <polyline
+                  points={leg
+                    .map((p) => `${projectX(p.x)},${projectY(p.y)}`)
+                    .join(" ")}
+                />
+                {leg.map((p) => (
+                  <circle
+                    key={p.line}
+                    cx={projectX(p.x)}
+                    cy={projectY(p.y)}
+                    r="3"
+                  >
+                    <title>
+                      Line {p.line} · {p.x.toFixed(1)}, {p.y.toFixed(1)}
+                    </title>
+                  </circle>
+                ))}
+              </g>
+            ))}
             {visibleLayers.flatMap((kind) =>
               (plotLayers?.[kind] ?? [])
                 .filter((m) => m.region === focus.region)
@@ -384,6 +416,14 @@ function Scene({
           Center {cx.toFixed(1)}, {cy.toFixed(1)} · Grid {tick} units
         </span>
       </div>
+      <RouteScript
+        character={focus.id}
+        onPreview={(next) => {
+          setRoute(next);
+          if (next || fit === "route") center(next ? "route" : "focus");
+        }}
+        onFit={() => center("route")}
+      />
       <div className="table-scroll">
         <table>
           <thead>

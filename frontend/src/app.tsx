@@ -1,7 +1,6 @@
 import { Alerts } from "./alerts";
 import { DashboardLock } from "./dashboard-lock";
 import { Notifications, NotificationLink } from "./reminders";
-import { WorldMap } from "./map";
 import { Overlay, StreamSource } from "./overlay";
 import { Schedules } from "./schedules";
 import { Notes } from "./notes";
@@ -172,6 +171,7 @@ const notes = createRoute({
   path: "/notes",
   component: () => <Notes csrf={useSession().data?.csrf_token ?? ""} />,
 });
+const WorldMap = lazyRouteComponent(() => import("./map"), "WorldMap");
 const mapRoute = createRoute({
   getParentRoute: () => root,
   path: "/map",

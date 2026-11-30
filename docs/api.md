@@ -127,6 +127,10 @@ The roster, individual character response and roster WebSocket carry the charact
 
 `GET /api/characters/{id}/nearby` returns `at` and `layers` to an owner or current friend grantee. Both are null when no frame matches the character’s latest report. These sightings are excluded from anonymous profiles and the fleet WebSocket.
 
+`POST /api/characters/{id}/routes/preview` takes `{"script":"walk,0,0,0\nwait,5000\nwalk,30,40,0"}` with session and CSRF. Owners and current read or play grantees can preview, including on a locked dashboard. The server parses the submitted text in memory. It returns ordered `legs` of `{line,x,y,z}` waypoints, planar `distance`, `wait_ms`, `teleports`, `estimated_seconds` and one-based `skipped_lines`. A teleport starts a new leg. The estimate uses five units per second, the supplied wait milliseconds, and fifteen seconds per teleport. The example covers 50 units in an estimated 15 seconds. Copy and download use the exact text submitted.
+
+Walk lines accept world `x,y,z` or section `rx,ry,local_x,local_y,z`. Section bytes and local tenths map into world coordinates with 192-unit sections and origin (135,92). Unknown directives are identified by line number. Malformed walk, wait or teleport lines, scripts with no waypoint, and inputs exceeding 64 KiB or 1,024 lines return 400. The map displays the supplied steps and breaks the path at each teleport. Preview leaves character position, settings, command queues and native phBot files untouched.
+
 `GET /api/map/preferences` returns the current player's supported `layers` and their `hidden` subset. All layers initially show. Use `PUT /api/map/preferences/{layer}` with CSRF and `{"visible":false}` or `{"visible":true}` to change one layer. The response gives the updated preferences. Independent layer edits can run concurrently and duplicate requests are idempotent. Layer IDs are `characters`, `names`, `training_radius`, `monsters`, `npcs` and `drops`. The world map, character map and embedded live panel share these presentation settings. Server-side character access still determines which sightings can be read.
 
 

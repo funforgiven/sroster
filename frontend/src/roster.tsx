@@ -1,5 +1,7 @@
 import { lazy, Suspense } from "react";
-import { WorldMap } from "./map";
+const WorldMap = lazy(() =>
+  import("./map").then(({ WorldMap }) => ({ default: WorldMap })),
+);
 const CharacterStall = lazy(() =>
   import("./market").then((m) => ({ default: m.CharacterStall })),
 );
@@ -76,7 +78,9 @@ export function PartyView({ csrf }: { csrf: string }) {
             ),
             live: (
               <section className="roster-live-panel" aria-label="Live panel">
-                <WorldMap embedded />
+                <Suspense fallback={<p role="status">Loading map…</p>}>
+                  <WorldMap embedded />
+                </Suspense>
               </section>
             ),
             console: (
