@@ -95,6 +95,7 @@ EVENT_TYPES = {
     6: "drop", 7: "death", 8: "alchemy", 9: "gm",
 }
 MAP_EVENT_TYPES = {"death", "drop", "rare_drop"}
+MESSAGE_ARRIVAL_TYPES = {2: "private_message", 3: "gm_message"}
 session_event_scope = None
 session_events = {}
 item_models = {}
@@ -1808,6 +1809,34 @@ def handle_chat(t, player, msg):
         chat_capture.capture(t, player, msg)
     except Exception:
         # Callback failures never include the native message or the key in logs.
+        pass
+    if type(t) is int and t in MESSAGE_ARRIVAL_TYPES and isinstance(msg, str) and msg.strip():
+        record_message_arrival(t, player)
+
+
+def message_arrivals_enabled(config, me):
+    if not matches(config.get("message_alert_characters"), me):
+        return False
+    locale = me.get("locale")
+    return (locale if type(locale) is int else optional_read("get_locale")) == VSRO
+
+
+def record_message_arrival(native_type, player):
+    if game_loading:
+        return
+    try:
+        config = read_config()
+        me = get_character_data() or {}
+        if (not config or not me.get("server") or not valid_label(me.get("name"))
+                or not selected(config, me) or not message_arrivals_enabled(config, me)):
+            return
+        if isinstance(player, str) and player.strip().casefold() == me["name"].casefold():
+            return
+        scope = event_scope(config, me["server"], me["name"], me.get("account_id"))
+        event = connection_event(MESSAGE_ARRIVAL_TYPES[native_type])
+        event["message_session"] = game_session_id(game_epoch)
+        buffer_event(scope, event)
+    except (OSError, ValueError, TypeError, KeyError):
         return
 
 
@@ -1984,7 +2013,8 @@ def deliver_events(config, target, report_at, batch):
 def publish_events(config, report=None, target=None):
     now = int(time.time())
     with event_lock:
-        entries = [entry for entry in event_buffer if now-86400 <= entry[1]["at"] <= now+75]
+        entries = [entry for entry in event_buffer
+                   if now - (600 if "message_session" in entry[1] else 86400) <= entry[1]["at"] <= now + 75]
         event_buffer.clear()
         event_buffer.extend(entries)
     if not entries:
@@ -3477,6 +3507,7 @@ def event_loop():
                     payload = collect(me, containers, nearby, native_area=native_area, social=social, mastery_config=active_config)
                     observe_game_frame(active_config, payload)
                     chat_capture.advertise_send(active_config, me, payload)
+                    payload["message_alerts"] = message_arrivals_enabled(active_config, me)
                     payload["bot_controls"] = matches(active_config.get("command_characters"), me)
                     payload["radius_controls"] = radius_enabled(active_config, me)
                     payload["return_controls"] = action_enabled(active_config, me, "return_to_town")

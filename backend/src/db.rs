@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 41;
+const SCHEMA_VERSION: i64 = 42;
 
 #[derive(Clone)]
 pub struct App {
@@ -64,6 +64,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('character_events') WHERE name='private_owner'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE character_events ADD COLUMN private_owner INTEGER REFERENCES sroster_player(id) ON DELETE CASCADE")?;
+    }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('drop_items') WHERE name='facts'")?.exists([])? {
         tx.execute_batch("ALTER TABLE drop_items ADD COLUMN facts TEXT CHECK(facts IS NULL OR json_valid(facts))")?;
     }
@@ -191,6 +194,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_41_leaves_existing_game_events_in_their_original_visibility_scope() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let old = include_str!("schema.sql").replace(
+            "    private_owner INTEGER REFERENCES sroster_player(id) ON DELETE CASCADE,\n", "",
+        );
+        db.execute_batch(&old).unwrap();
+        db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,30,'{}','[]');
+            INSERT INTO character_events(id,character,event_key,at,kind) VALUES(1,1,'drop',30,'drop');
+            PRAGMA user_version=41;").unwrap();
+        initialize(&mut db).unwrap();
+        let event = db.query_row("SELECT kind,private_owner FROM character_events WHERE id=1", [],
+            |row| Ok((row.get::<_,String>(0)?,row.get::<_,Option<i64>>(1)?))).unwrap();
+        assert_eq!(event, ("drop".to_owned(), None));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_40_keeps_alert_choices_and_starts_with_an_empty_watch_list() {

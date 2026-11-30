@@ -73,8 +73,10 @@ pub async fn create(
         }
         tx.execute(
             "INSERT INTO history_mark_existing(mark,event) SELECT t.mark,e.id FROM history_mark_targets t
-             JOIN character_events e ON e.character=t.character AND e.account IS t.account WHERE t.mark=?1 AND e.at>=?2",
-            params![id, at],
+             JOIN character_events e ON e.character=t.character AND e.account IS t.account
+             JOIN sroster_character c ON c.id=t.character
+             WHERE t.mark=?1 AND e.at>=?2 AND (e.private_owner IS NULL OR (e.private_owner=?3 AND c.owner_id=?3))",
+            params![id, at, viewer],
         )?;
         tx.commit()?;
         Ok((StatusCode::CREATED,Json(json!({"id":id,"name":name,"at":at}))))

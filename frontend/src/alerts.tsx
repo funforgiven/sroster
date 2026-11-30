@@ -47,6 +47,7 @@ const names: Record<string, string> = {
   attack: "Attacked by a player",
   gm: "GM nearby",
   gm_message: "GM message",
+  private_message: "Private message",
   reminder: "Reminders",
   unique: "Unique spawned",
   alchemy: "Alchemy finished",
@@ -61,7 +62,7 @@ const names: Record<string, string> = {
 };
 const triggerGroups = [
   ["Botting stopped", ["offline", "game_disconnect", "back_in_game", "observed_bot_stop", "no_progress", "death", "repeated_deaths", "transport_death"]],
-  ["People around you", ["gm", "attack", "hunter", "thief"]],
+  ["People around you", ["gm", "gm_message", "private_message", "attack", "hunter", "thief"]],
   ["Progress and loot", ["level_up", "unique", "alchemy"]],
   ["Drops", ["rare_drop", "drop_weapons", "drop_armor", "drop_shields", "drop_accessories", "drop"]],
 ] as const;
@@ -247,6 +248,9 @@ export function Alerts({ csrf }: { csrf: string }) {
                   {names[kind]}
                 </label>
               ))}
+              {title === "People around you" && (prefs.kinds.includes("gm_message") || prefs.kinds.includes("private_message")) && (
+                <p>Message alerts need publisher opt-in. They show the arrival type and time to the character owner.</p>
+              )}
               {title === "Botting stopped" && prefs.kinds.includes("no_progress") && (
                 <label>
                   No progress after{" "}

@@ -4,7 +4,8 @@ pub(super) const SCOPE: &str = "WITH owned AS (
     SELECT id,account_id,installation_id,reported_at FROM sroster_character WHERE owner_id=?1
 ), accounts AS (SELECT id FROM sroster_gameaccount WHERE owner_id=?1),
 events AS (SELECT e.id FROM character_events e JOIN owned c ON c.id=e.character
-           WHERE e.kind!='no_progress' AND (e.account IS NULL OR e.account IN accounts))";
+           WHERE e.kind!='no_progress' AND (e.account IS NULL OR e.account IN accounts)
+             AND (e.private_owner IS NULL OR (e.private_owner=?1 AND e.account IS c.account_id)))";
 
 pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("profile", "SELECT p.issuer,p.subject,p.display_name,n.nickname,EXISTS(SELECT 1 FROM dashboard_pins d WHERE d.player=p.id) AS dashboard_pin_enabled

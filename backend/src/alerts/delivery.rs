@@ -1,5 +1,5 @@
 use super::{ITEM_WATCH, normalized_term, preferences, quiet};
-use crate::{db::Result, roster::VISIBLE};
+use crate::{db::Result, history::EVENT_PRIVACY, roster::VISIBLE};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub(super) struct Source {
@@ -44,7 +44,7 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
             }
             let sql = format!("SELECT c.id,c.name,c.server,e.amount,e.label FROM character_events e
                 JOIN sroster_character c ON c.id=e.character
-                WHERE e.id=?2 AND (c.owner_id=?1 OR (?3 AND e.account IS c.account_id AND {VISIBLE}))
+                WHERE e.id=?2 AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR (?3 AND e.account IS c.account_id AND {VISIBLE}))
                 AND (e.kind!='no_progress' OR (e.account IS c.account_id
                     AND unixepoch(c.received_at)>=unixepoch()-90
                     AND EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
@@ -87,6 +87,8 @@ pub(super) fn label(kind: &str) -> &str {
         "transport_death" => "Pet or transport died",
         "attack" => "Attacked by a player",
         "gm" => "GM nearby",
+        "gm_message" => "GM message received",
+        "private_message" => "Private message received",
         "unique" => "Unique spawned",
         "alchemy" => "Alchemy finished",
         "rare_drop" => "Rare equipment drop",

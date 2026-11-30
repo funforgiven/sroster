@@ -18,6 +18,7 @@ use std::collections::HashSet;
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    history::EVENT_PRIVACY,
     roster::VISIBLE,
 };
 
@@ -35,6 +36,8 @@ const KINDS: &[&str] = &[
     "transport_death",
     "attack",
     "gm",
+    "gm_message",
+    "private_message",
     "unique",
     "alchemy",
     "rare_drop",
@@ -216,13 +219,14 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
 }
 
 const EVENT_RECIPIENTS: &str = "WITH source AS (
-        SELECT e.id,e.at,e.account,e.kind,c.id AS character,c.owner_id,c.account_id FROM character_events e
+        SELECT e.id,e.at,e.account,e.kind,e.private_owner,c.id AS character,c.owner_id,c.account_id FROM character_events e
         JOIN sroster_character c ON c.id=e.character WHERE e.id=?1
     ), recipients AS (
         SELECT s.owner_id AS recipient FROM source s WHERE s.kind!='no_progress'
+          AND (s.private_owner IS NULL OR (s.private_owner=s.owner_id AND s.account IS s.account_id))
         UNION SELECT g.grantee_id FROM source s JOIN active_character_grants g ON g.character_id=s.character
           JOIN alert_preferences p ON p.player=g.grantee_id AND p.shared=1
-          WHERE s.kind!='no_progress' AND s.account IS s.account_id
+          WHERE s.kind!='no_progress' AND s.private_owner IS NULL AND s.account IS s.account_id
         UNION SELECT n.recipient FROM source s JOIN alert_no_progress_notices n ON n.event=s.id
           WHERE s.kind='no_progress'
     )";
@@ -247,7 +251,7 @@ fn deliver(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -
 
 fn visible() -> String {
     format!(
-        "a.recipient=?1 AND (a.event IS NULL OR ({VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id)))"
+        "a.recipient=?1 AND (a.event IS NULL OR ({VISIBLE} AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR e.account IS c.account_id)))"
     )
 }
 const SOURCES: &str = "FROM gameplay_alerts a LEFT JOIN character_events e ON e.id=a.event LEFT JOIN sroster_character c ON c.id=e.character";

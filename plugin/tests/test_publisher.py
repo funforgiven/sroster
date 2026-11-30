@@ -234,6 +234,35 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(chat.report)
             self.assertFalse(chat.packets)
 
+    def test_message_arrivals_are_opted_in_game_scoped_and_metadata_only(self):
+        plugin = self.plugin
+        me = plugin.get_character_data.return_value
+        me["locale"] = 22
+        plugin.handle_chat(2, "OtherName", "private text")
+        self.assertFalse(plugin.event_buffer)
+        config = dict(self.config, message_alert_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        plugin.handle_chat(4, "OtherName", "party text")
+        plugin.handle_chat(2, "blade", "echoed text")
+        plugin.handle_chat(3, None, " ")
+        me["locale"] = 18
+        plugin.handle_chat(3, None, "unqualified channel")
+        self.assertFalse(plugin.event_buffer)
+        me["locale"] = 22
+        plugin.handle_chat(2, "OtherName", "private text")
+        plugin.handle_chat(3, "GmName", "gm text")
+        report = plugin.collect(me)
+        with patch.object(plugin, "post") as post:
+            plugin.publish_events(config, report)
+            batch = post.call_args.args[1]
+        self.assertEqual([event["kind"] for event in batch["events"]], ["private_message", "gm_message"])
+        for event in batch["events"]:
+            self.assertEqual(set(event), {"id", "kind", "at", "message_session"})
+            self.assertEqual(event["message_session"], report["game_session"])
+        for value in ("OtherName", "GmName", "private text", "gm text"):
+            self.assertNotIn(value, repr(batch))
+        self.assertFalse(plugin.chat_capture.packets)
+
     def test_chat_requires_opt_in_and_a_working_crypto_provider(self):
         config, _, _, report = self.chat_opt_in()
         chat = self.plugin.chat_capture

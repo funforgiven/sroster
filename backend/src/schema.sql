@@ -198,6 +198,7 @@ CREATE TABLE IF NOT EXISTS character_events (
     label TEXT,
     amount INTEGER,
     previous INTEGER,
+    private_owner INTEGER REFERENCES sroster_player(id) ON DELETE CASCADE,
     UNIQUE(character,event_key)
 );
 CREATE INDEX IF NOT EXISTS events_by_time ON character_events(at DESC,id DESC);

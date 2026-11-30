@@ -16,6 +16,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+pub(crate) const EVENT_PRIVACY: &str = "(e.private_owner IS NULL OR (
+    e.private_owner=?1 AND c.owner_id=?1 AND e.account IS c.account_id))";
+
+fn message_arrival(kind: &str) -> bool {
+    matches!(kind, "private_message" | "gm_message")
+}
+
 pub fn record_report(
     db: &Connection,
     target: i64,
@@ -123,6 +130,7 @@ struct Event {
     drop_item: Option<DropItem>,
     alchemy_attempt: Option<AlchemyAttempt>,
     position: Option<crate::map::events::Position>,
+    message_session: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -172,6 +180,8 @@ const PLUGIN_EVENTS: &[&str] = &[
     "rare_drop",
     "alchemy",
     "alchemy_attempt",
+    "private_message",
+    "gm_message",
 ];
 const SERVER_EVENTS: &[&str] = &[
     "offline",
@@ -199,6 +209,10 @@ pub async fn ingest(
     if batch.events.len() > 128
         || batch.events.iter().any(|e| {
             !PLUGIN_EVENTS.contains(&e.kind.as_str())
+                || message_arrival(&e.kind) != e.message_session.is_some()
+                || e.message_session.as_deref().is_some_and(|session| {
+                    !crate::social::valid_session(session) || e.label.is_some() || e.amount.is_some()
+                })
                 || (matches!(e.kind.as_str(), "game_disconnect" | "back_in_game")
                     && (e.label.is_some() || e.amount.is_some()))
                 || e.drop_item.as_ref().is_some_and(|item| {
@@ -244,9 +258,24 @@ pub async fn ingest(
             if admitted_at.is_some_and(|start| e.at < start) {
                 continue;
             }
+            let private_owner: Option<i64> = if let Some(session) = e.message_session.as_deref() {
+                if e.at < now - 600 {
+                    continue;
+                }
+                let owner = tx.query_row(
+                    "SELECT c.owner_id FROM sroster_character c JOIN social_frames f ON f.character=c.id
+                     WHERE c.id=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
+                       AND json_extract(c.latest,'$.message_alerts')=1",
+                    params![target, installation, account, session], |r| r.get(0),
+                ).optional()?;
+                let Some(owner) = owner else { continue; };
+                Some(owner)
+            } else {
+                None
+            };
             let inserted = tx.execute(
-                "INSERT INTO character_events(character,account,event_key,at,kind,label,amount)
-                VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING",
+                "INSERT INTO character_events(character,account,event_key,at,kind,label,amount,private_owner)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(character,event_key) DO NOTHING",
                 params![
                     target,
                     account,
@@ -254,7 +283,8 @@ pub async fn ingest(
                     e.at,
                     e.kind,
                     e.label,
-                    e.amount
+                    e.amount,
+                    private_owner
                 ],
             )?;
             if inserted == 1 {
@@ -330,6 +360,7 @@ pub async fn list(
         && kind != "equipment_drops"
         && kind != "connection"
         && kind != "levels"
+        && kind != "messages"
         && !PLUGIN_EVENTS.contains(&kind)
         && !SERVER_EVENTS.contains(&kind)
     {
@@ -363,10 +394,11 @@ pub async fn list(
     let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         LEFT JOIN alchemy_attempts a ON a.event=e.id
-        WHERE {VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
+        WHERE {VISIBLE} AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
         AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
         AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop'))
         OR (?6='alchemy' AND e.kind='alchemy_attempt')
+        OR (?6='messages' AND e.kind IN ('private_message','gm_message'))
         OR (?6='equipment_drops' AND d.source='equipment') OR (?6='levels' AND e.kind IN ('level_up','job_level_up')) OR (?6='connection' AND e.kind IN
         ('first_report','reconnected','offline','game_disconnect','back_in_game','observed_bot_stop','bot_start','bot_stop')))
         AND (?8 IS NULL OR d.category=?8)

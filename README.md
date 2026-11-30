@@ -92,6 +92,8 @@ To enable outgoing chat for a paired character, add a `send_channels` list to it
 
 In the unlocked chat view, choose an available channel and enter the message. Private messages and notes also need a recipient. Global sends require a separate confirmation. **Recent sends** shows whether phBot accepted a send. **Retry same send** reuses the sealed request after a lost response. A send that reached phBot without an acknowledgement stays unconfirmed.
 
+To record owner-only message arrivals on vSRO, add the telemetry-selected character to `message_alert_characters` in `Config/Sroster.json`. Use the same `server` and `name` fields as the telemetry list. This records the event type and time for the owner’s Messages history. The GM message and Private message switches in Alerts control notification delivery separately. Message text and sender names stay in the encrypted chat path, which has its own pairing. [Message arrival contract](docs/api.md#message-arrivals)
+
 ### Rotate a publisher credential
 
 On **Installations**, choose **Rotate credential** for the PC. Replace its private token file with the one-time replacement. The first fresh report activates it for the same installation, invalidates the previous credential and updates **Last rotated**. If the replacement was lost before installation, choose **Cancel rotation** and issue a new one. A pending replacement expires after 15 minutes.

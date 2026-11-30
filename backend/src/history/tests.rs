@@ -2,6 +2,87 @@ use crate::{db::App, history::record_report, telemetry::Previous};
 use serde_json::json;
 
 #[tokio::test]
+async fn message_arrivals_require_the_current_publisher_session_and_stay_owner_only() {
+    use crate::{auth, router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::Request};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let token = format!("sroster_{}", auth::random());
+    let (owner_hash, credential) = (auth::digest(&owner), auth::digest(&token));
+    let at = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [credential])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_hash])?;
+        db.execute_batch("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES
+            (1,1,1,1,'[\"gm_message\",\"private_message\"]'),(2,1,1,1,'[\"gm_message\",\"private_message\"]');
+            INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(1,1,1,X'00'),(2,1,1,X'00');
+            INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+            VALUES('one',1,'e1','b1','s1',X'01','vapid','Owner',unixepoch()),
+                  ('two',2,'e2','b2','s2',X'01','vapid','Friend',unixepoch());")?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let post = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json").body(Body::from(body.to_string())).unwrap())
+            .await.unwrap().status()
+    };
+    let read = async |path: &str, viewer: &str| {
+        let response = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 20000).await.unwrap()).unwrap()
+    };
+    let session = "a".repeat(32);
+    let changed = "b".repeat(32);
+    let report = |time, enabled, game: &str| json!({"server":"Legion","name":"Blade","at":time,
+        "version":1,"level":114,"game_session":game,"message_alerts":enabled});
+    let envelope = |time, events| json!({"server":"Legion","name":"Blade","at":time,"events":events});
+    let arrival = |kind: &str, game: &str| json!({"id":uuid::Uuid::new_v4(),"at":at,"kind":kind,"message_session":game});
+
+    assert_eq!(post("/v1/report", report(at, false, &session)).await, 204);
+    assert_eq!(post("/v1/events", envelope(at, json!([arrival("private_message", &session)]))).await, 204);
+    assert_eq!(read("/api/history?kind=messages", &owner).await["events"], json!([]));
+    assert_eq!(post("/v1/report", report(at + 1, true, &session)).await, 204);
+    let mut invalid = arrival("private_message", &session);
+    invalid["label"] = json!("must never become a stored message");
+    assert_eq!(post("/v1/events", envelope(at + 1, json!([invalid]))).await, 400);
+    let accepted = envelope(at + 1, json!([arrival("private_message", &session), arrival("gm_message", &session)]));
+    assert_eq!(post("/v1/events", accepted.clone()).await, 204);
+    assert_eq!(post("/v1/events", accepted).await, 204);
+    assert_eq!(post("/v1/report", report(at + 2, true, &changed)).await, 204);
+    assert_eq!(post("/v1/events", envelope(at + 2, json!([arrival("gm_message", &session)]))).await, 204);
+
+    let history = read("/api/history?kind=messages", &owner).await;
+    let messages = history["events"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert!(messages.iter().all(|e| e["label"].is_null() && e["amount"].is_null() && e.get("message_session").is_none()));
+    assert_eq!(read("/api/history?kind=messages", &friend).await["events"], json!([]));
+    let console = read("/api/console?source=events&character=1", &owner).await;
+    assert!(console["events"].as_array().unwrap().iter().all(|e|
+        e["kind"] != "private_message" && e["kind"] != "gm_message"));
+    assert_eq!(read("/api/alerts", &owner).await["unread"], 2);
+    assert_eq!(read("/api/alerts", &friend).await["unread"], 0);
+    app.db(|db| {
+        assert_eq!(db.query_row("SELECT count(*) FROM discord_alert_deliveries WHERE recipient=1", [], |r| r.get::<_,i64>(0))?, 2);
+        assert_eq!(db.query_row("SELECT count(*) FROM discord_alert_deliveries WHERE recipient=2", [], |r| r.get::<_,i64>(0))?, 0);
+        assert_eq!(db.query_row("SELECT count(*) FROM push_alert_deliveries WHERE device='one'", [], |r| r.get::<_,i64>(0))?, 2);
+        assert_eq!(db.query_row("SELECT count(*) FROM push_alert_deliveries WHERE device='two'", [], |r| r.get::<_,i64>(0))?, 0);
+        db.execute_batch("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(15,'Legion',15,1);
+            UPDATE sroster_character SET account_id=15 WHERE id=1;")?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("/api/history?kind=messages", &owner).await["events"], json!([]));
+    assert_eq!(read("/api/alerts", &owner).await["unread"], 0);
+}
+
+#[tokio::test]
 async fn disconnect_retries_use_the_exact_last_report_without_refreshing_presence() {
     use crate::{auth, router, tests::fixture};
     use axum::{body::Body, http::Request};
