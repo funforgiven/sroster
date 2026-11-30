@@ -60,9 +60,12 @@ The file includes the player’s profile, admission and display settings, person
 
 `GET /api/account/characters` lists the signed-in player’s owned characters as `[{id,name,server,received_at}]`, including older records outside the live roster. Characters visible through friend grants are absent.
 
-`POST /api/account/characters/delete` takes `{"characters":[1,2],"confirmation":"DELETE"}`. It requires an unlocked, CSRF-protected owner session. An empty or duplicate selection returns 400. If any ID is missing or owned by another player, the whole request returns 404. Success returns 204. The transaction removes the selected characters and their active Sroster data, including history, pending commands, individual grants, public links and item pictures. Personal note text, unrelated characters, persistent installation credentials and account-wide grants remain. Overlay selections drop the deleted IDs, and bearer source links expire if the selection becomes empty.
+`POST /api/account/characters/delete` takes `{"characters":[1,2],"confirmation":"DELETE","mode":"delete"}`. It requires an unlocked, CSRF-protected owner session. An empty or duplicate selection returns 400. If any ID is missing or owned by another player, the whole request returns 404. Success returns 204. The transaction removes the selected characters and their active Sroster data, including history, pending commands, individual grants, public links and item pictures. Personal note text, unrelated characters, persistent installation credentials and account-wide grants are outside the deletion scope. Overlay selections drop the deleted IDs, and bearer source links expire if the selection becomes empty.
 
-An ignored admission record keeps the deleted character from immediately reappearing. The owner can reconsider it under Installations → New characters. After reconsideration, a report newer than the deletion cutoff follows the usual admission policy and creates a fresh character ID. Events buffered before that first accepted report are discarded. Account-wide grants cover the new ID when it qualifies. A retry with already-deleted IDs returns 404 without affecting remaining records.
+- `delete` applies the current admission policy to reports from a new phBot game session. A report stamped at or before the deletion cutoff or bearing the deleted character’s last game session returns 403. A publisher report without a known session on either side uses the timestamp cutoff.
+- `delete_and_ignore` blocks reports for the character until the owner chooses Reconsider under Installations → New characters. Then a report newer than the deletion cutoff follows the current admission policy. Omitting `mode` selects `delete_and_ignore`.
+
+A character that qualifies again receives a fresh ID. Buffered events stamped before its first accepted report are discarded. Account-wide grants cover the new ID when it qualifies. A retry with already-deleted IDs returns 404.
 
 ## Quiet hours
 

@@ -28,6 +28,14 @@ async fn request(
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
+async fn publish(api: &Router, credential: &str, path: &str, body: Value) -> StatusCode {
+    api.clone().oneshot(Request::post(path)
+        .header(header::AUTHORIZATION, format!("Bearer {credential}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string())).unwrap())
+        .await.unwrap().status()
+}
+
 #[tokio::test]
 async fn removes_only_selected_owned_characters_and_requires_a_fresh_readmission() {
     let (_tmp, app, friend) = fixture().await;
@@ -124,12 +132,8 @@ async fn removes_only_selected_owned_characters_and_requires_a_fresh_readmission
            [], |row| Ok((row.get(0)?, row.get(1)?)))?)
     }).await.unwrap();
     let report = async |at: i64, level: i64| {
-        api.clone().oneshot(Request::post("/v1/report")
-            .header(header::AUTHORIZATION, format!("Bearer {credential}"))
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(json!({"version":1,"at":at,"server":"Legion",
-                "name":"Blade","level":level,"game_account_id":42}).to_string())).unwrap())
-            .await.unwrap().status()
+        publish(&api, &credential, "/v1/report", json!({"version":1,"at":at,"server":"Legion",
+            "name":"Blade","level":level,"game_account_id":42})).await
     };
     assert_eq!(report(after + 1, 96).await, StatusCode::FORBIDDEN);
     assert_eq!(request(&api, "PUT", &format!("/api/admissions/{admission}"), &owner, csrf,
@@ -143,4 +147,82 @@ async fn removes_only_selected_owned_characters_and_requires_a_fresh_readmission
     let details = request(&api, "GET", &format!("/api/characters/{id}"), &friend, "", Value::Null).await;
     assert_eq!(details.0, StatusCode::OK);
     assert_eq!(details.1["access"], "read");
+}
+
+#[tokio::test]
+async fn deletion_without_ignore_waits_for_a_new_session_and_applies_admission_policy() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let credential = format!("sroster_{}", auth::random());
+    let owner_hash = auth::digest(&owner);
+    let installation_hash = auth::digest(&credential);
+    let first_report = chrono::Utc::now().timestamp() - 20;
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_hash])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [installation_hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [first_report - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let old_session = "00112233445566778899aabbccddeeff";
+    let new_session = "ffeeddccbbaa99887766554433221100";
+    let report = async |name: &str, at: i64, session: Option<&str>| {
+        let mut body = json!({"version":1,"server":"Legion","name":name,"at":at,"level":42});
+        if let Some(session) = session { body["game_session"] = json!(session); }
+        publish(&api, &credential, "/v1/report", body).await
+    };
+    assert_eq!(report("Blade", first_report, Some(old_session)).await, StatusCode::NO_CONTENT);
+    assert_eq!(report("Legacy", first_report, None).await, StatusCode::NO_CONTENT);
+
+    let list = "/api/account/characters";
+    let remove = "/api/account/characters/delete";
+    let admissions = "/api/admissions";
+    let csrf = "fixture-csrf";
+    let (_, characters) = request(&api, "GET", list, &owner, "", Value::Null).await;
+    let ids: Vec<_> = characters.as_array().unwrap().iter().map(|row| row["id"].as_i64().unwrap()).collect();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(request(&api, "POST", remove, &friend, csrf,
+        json!({"mode":"delete","characters":ids,"confirmation":"DELETE"})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(request(&api, "POST", remove, &owner, csrf,
+        json!({"mode":"delete","characters":ids,"confirmation":"DELETE"})).await.0, StatusCode::NO_CONTENT);
+    let cutoff = app.db(|db| Ok(db.query_row(
+        "SELECT report_after FROM character_admissions WHERE name='Blade'", [], |row| row.get::<_, i64>(0),
+    )?)).await.unwrap();
+
+    assert_eq!(request(&api, "PUT", admissions, &owner, csrf, json!({"ask_first":true})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(report("Blade", cutoff + 1, Some(old_session)).await, StatusCode::FORBIDDEN);
+    assert_eq!(report("Blade", cutoff, Some(new_session)).await, StatusCode::FORBIDDEN);
+    assert_eq!(request(&api, "GET", admissions, &owner, "", Value::Null).await.1["characters"], json!([]));
+    assert_eq!(report("Blade", cutoff + 1, Some(new_session)).await, StatusCode::FORBIDDEN);
+    let (_, pending) = request(&api, "GET", admissions, &owner, "", Value::Null).await;
+    assert_eq!(pending["characters"][0]["state"], "pending");
+    let decision = format!("{admissions}/{}", pending["characters"][0]["id"].as_str().unwrap());
+    assert_eq!(request(&api, "PUT", &decision, &owner, csrf,
+        json!({"action":"approve","expected":"pending"})).await.0, StatusCode::NO_CONTENT);
+    let admitted = cutoff + 2;
+    assert_eq!(report("Blade", admitted, Some(old_session)).await, StatusCode::FORBIDDEN);
+    assert_eq!(report("Blade", admitted, Some(new_session)).await, StatusCode::NO_CONTENT);
+    assert_eq!(request(&api, "GET", "/api/characters/1", &owner, "", Value::Null).await.0, StatusCode::NOT_FOUND);
+    let (_, characters) = request(&api, "GET", list, &owner, "", Value::Null).await;
+    let blade = characters[0]["id"].as_i64().unwrap();
+    assert!(!ids.contains(&blade));
+    let buffered = uuid::Uuid::new_v4().to_string();
+    let current = uuid::Uuid::new_v4().to_string();
+    assert_eq!(publish(&api, &credential, "/v1/events", json!({"server":"Legion","name":"Blade","at":admitted,
+        "events":[{"id":buffered,"at":cutoff,"kind":"death"},{"id":current,"at":admitted,"kind":"death"}]})).await,
+        StatusCode::NO_CONTENT);
+    app.db(move |db| {
+        assert!(!db.prepare("SELECT 1 FROM character_events WHERE character=?1 AND event_key=?2")?.exists(rusqlite::params![blade, buffered])?);
+        assert!(db.prepare("SELECT 1 FROM character_events WHERE character=?1 AND event_key=?2")?.exists(rusqlite::params![blade, current])?);
+        Ok(())
+    }).await.unwrap();
+
+    assert_eq!(request(&api, "PUT", admissions, &owner, csrf, json!({"ask_first":false})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(report("Legacy", first_report, None).await, StatusCode::FORBIDDEN);
+    assert_eq!(report("Legacy", cutoff + 1, None).await, StatusCode::NO_CONTENT);
+    assert_eq!(request(&api, "POST", remove, &owner, csrf,
+        json!({"mode":"delete_and_ignore","characters":[blade],"confirmation":"DELETE"})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(report("Blade", cutoff + 15, Some(old_session)).await, StatusCode::FORBIDDEN);
+    let (_, decisions) = request(&api, "GET", admissions, &owner, "", Value::Null).await;
+    assert_eq!(decisions["characters"][0]["state"], "ignored");
 }

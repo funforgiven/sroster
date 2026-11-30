@@ -22,6 +22,14 @@ fn ask_first(db: &Connection, owner: i64) -> Result<bool> {
     )?)
 }
 
+struct PriorAdmission {
+    id: String,
+    state: String,
+    same_source: bool,
+    report_after: Option<i64>,
+    deleted_game_session: Option<String>,
+}
+
 // Called before storing any character measurements or linking a Silkroad account.
 pub fn check_new(
     db: &Connection,
@@ -30,10 +38,10 @@ pub fn check_new(
     now: i64,
 ) -> Result<Option<&'static str>> {
     let owner = publisher.owner;
-    let prior: Option<(String, String, bool, Option<i64>)> = db
+    let prior = db
         .query_row(
-            "SELECT id,state,installation=?4 AND game_account IS ?5,report_after FROM character_admissions
-         WHERE owner=?1 AND server=?2 AND name=?3",
+            "SELECT id,state,installation=?4 AND game_account IS ?5,report_after,deleted_game_session
+             FROM character_admissions WHERE owner=?1 AND server=?2 AND name=?3",
             params![
                 owner,
                 report.server,
@@ -41,32 +49,43 @@ pub fn check_new(
                 publisher.id,
                 report.game_account_id
             ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok(PriorAdmission {
+                id: row.get(0)?,
+                state: row.get(1)?,
+                same_source: row.get(2)?,
+                report_after: row.get(3)?,
+                deleted_game_session: row.get(4)?,
+            }),
         )
         .optional()?;
+    if let Some(previous) = &prior {
+        if previous.state == "ignored" {
+            return Ok(Some("The owner has ignored this character."));
+        }
+        if previous.report_after.is_some_and(|cutoff| report.at <= cutoff) {
+            return Ok(Some("Publish a new report after the character was deleted."));
+        }
+        // Publishers without a session identifier still use the timestamp cutoff.
+        if let Some(session) = previous.deleted_game_session.as_deref()
+            && report.measurements.get("game_session").and_then(Value::as_str) == Some(session)
+        {
+            return Ok(Some("The character can report again in a new game session."));
+        }
+    }
     if prior
         .as_ref()
-        .is_some_and(|(_, state, _, _)| state == "ignored")
-    {
-        return Ok(Some("The owner has ignored this character."));
-    }
-    if prior.as_ref().and_then(|(_, _, _, cutoff)| *cutoff).is_some_and(|cutoff| report.at <= cutoff) {
-        return Ok(Some("Publish a new report after the character was deleted."));
-    }
-    if prior
-        .as_ref()
-        .is_some_and(|(_, state, same, _)| state == "approved" && *same)
+        .is_some_and(|entry| entry.state == "approved" && entry.same_source)
         || !ask_first(db, owner)?
     {
-        if let Some((id, ..)) = prior {
+        if let Some(entry) = prior {
             db.execute(
-                "UPDATE character_admissions SET state='admitted',admitted_at=?2 WHERE id=?1",
-                params![id, report.at],
+                "UPDATE character_admissions SET state='admitted',admitted_at=?2,deleted_game_session=NULL WHERE id=?1",
+                params![entry.id, report.at],
             )?;
         }
         return Ok(None);
     }
-    if !prior.is_some_and(|(_, state, same, _)| state == "pending" && same) {
+    if !prior.is_some_and(|entry| entry.state == "pending" && entry.same_source) {
         // A different source needs its own decision. Old open forms cannot approve it.
         db.execute("INSERT INTO character_admissions(id,owner,server,name,installation,game_account,state,first_seen)
             VALUES(?1,?2,?3,?4,?5,?6,'pending',?7) ON CONFLICT(owner,server,name) DO UPDATE SET
@@ -77,16 +96,19 @@ pub fn check_new(
     Ok(Some("The character is waiting for the owner's approval."))
 }
 
-pub(crate) fn ignore_deleted(db: &Connection, owner: i64, character: i64) -> Result<()> {
+pub(crate) fn record_deletion(db: &Connection, owner: i64, character: i64, ignore: bool) -> Result<()> {
+    let state = if ignore { "ignored" } else { "reconsidered" };
     db.execute(
-        "INSERT INTO character_admissions(id,owner,server,name,installation,game_account,state,first_seen,report_after)
-         SELECT ?1,c.owner_id,c.server,c.name,c.installation_id,a.number,'ignored',unixepoch(),max(c.reported_at,unixepoch())
+        "INSERT INTO character_admissions(id,owner,server,name,installation,game_account,state,first_seen,report_after,deleted_game_session)
+         SELECT ?1,c.owner_id,c.server,c.name,c.installation_id,a.number,?4,unixepoch(),max(c.reported_at,unixepoch()),
+            CASE WHEN ?4='reconsidered' THEN f.session END
          FROM sroster_character c LEFT JOIN sroster_gameaccount a ON a.id=c.account_id
+         LEFT JOIN social_frames f ON f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id
          WHERE c.owner_id=?2 AND c.id=?3
-         ON CONFLICT(owner,server,name) DO UPDATE SET id=excluded.id,state='ignored',
+         ON CONFLICT(owner,server,name) DO UPDATE SET id=excluded.id,state=excluded.state,
             installation=excluded.installation,game_account=excluded.game_account,admitted_at=NULL,
-            report_after=excluded.report_after",
-        params![Uuid::new_v4().to_string(), owner, character],
+            report_after=excluded.report_after,deleted_game_session=excluded.deleted_game_session",
+        params![Uuid::new_v4().to_string(), owner, character, state],
     )?;
     Ok(())
 }

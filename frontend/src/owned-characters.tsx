@@ -7,6 +7,9 @@ import { api, post } from "./lib/api";
 import { useSession } from "./lib/session";
 
 type OwnedCharacter = { id: number; name: string; server: string; received_at: number };
+type DeleteMode = "delete" | "delete_and_ignore";
+type Deletion = { rows: OwnedCharacter[]; mode: DeleteMode };
+type DeleteRequest = { characters: number[]; mode: DeleteMode; confirmation: string };
 const path = "/api/account/characters";
 
 export function OwnedCharacters() {
@@ -16,9 +19,9 @@ export function OwnedCharacters() {
   const csrf = session?.csrf_token ?? "";
   const summary = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState(new Set<number>());
-  const [targets, setTargets] = useState<OwnedCharacter[]>([]);
+  const [target, setTarget] = useState<Deletion | null>(null);
   const [confirmation, setConfirmation] = useState("");
-  const [deleted, setDeleted] = useState(0);
+  const [deleted, setDeleted] = useState<{ count: number; mode: DeleteMode } | null>(null);
   const key = ["account-characters", scope];
   const list = useQuery({
     queryKey: key,
@@ -27,15 +30,15 @@ export function OwnedCharacters() {
     meta: { characterAccess: true },
   });
   const remove = useMutation({
-    mutationFn: (ids: number[]) => post<void>(`${path}/delete`, csrf, { characters: ids, confirmation }),
-    onSuccess: async (_, ids) => {
+    mutationFn: (input: DeleteRequest) => post<void>(`${path}/delete`, csrf, input),
+    onSuccess: async (_, { characters: ids, mode }) => {
       const removed = new Set(ids);
       await client.cancelQueries({ queryKey: key });
       client.setQueryData<OwnedCharacter[]>(key, (rows) => rows?.filter(({ id }) => !removed.has(id)));
       setSelected((current) => new Set([...current].filter((id) => !removed.has(id))));
-      setTargets([]);
+      setTarget(null);
       setConfirmation("");
-      setDeleted(ids.length);
+      setDeleted({ count: ids.length, mode });
       void client.resetQueries({ predicate: (query) => query.meta?.characterAccess === true });
       void client.invalidateQueries({ queryKey: ["party"] });
       void client.invalidateQueries({ queryKey: ["admissions"] });
@@ -46,12 +49,15 @@ export function OwnedCharacters() {
   const picked = rows.filter(({ id }) => selected.has(id));
   const allPicked = rows.length > 0 && picked.length === rows.length;
   const disabled = !csrf || !!session?.user?.locked || remove.isPending;
+  const ignores = target?.mode === "delete_and_ignore";
+  const action = ignores ? "Delete and ignore" : "Delete";
+  const targets = target?.rows ?? [];
 
-  function confirm(rows: OwnedCharacter[]) {
+  function confirm(rows: OwnedCharacter[], mode: DeleteMode) {
     remove.reset();
-    setDeleted(0);
+    setDeleted(null);
     setConfirmation("");
-    setTargets(rows);
+    setTarget({ rows, mode });
   }
 
   return (
@@ -59,7 +65,10 @@ export function OwnedCharacters() {
       <details>
         <summary ref={summary}>Characters{list.data && ` (${rows.length})`}</summary>
         <p>Review the characters you own, including those no longer in the recent roster.</p>
-        {deleted > 0 && <p role="status">{deleted === 1 ? "Character deleted." : `${deleted} characters deleted.`}</p>}
+        {deleted && <p role="status">
+          {deleted.count === 1 ? "Character" : `${deleted.count} characters`}
+          {deleted.mode === "delete_and_ignore" ? " deleted and ignored." : " deleted."}
+        </p>}
         {list.isPending && <p role="status">Loading owned characters…</p>}
         {list.error && <p role="alert">{list.error.message}</p>}
         {list.data && rows.length === 0 && <p>No owned characters.</p>}
@@ -74,9 +83,14 @@ export function OwnedCharacters() {
                   onChange={() => setSelected(allPicked ? new Set() : new Set(rows.map(({ id }) => id)))} />
                 Select all owned characters
               </label>
-              <Button variant="destructive" disabled={!picked.length} onClick={() => confirm(picked)}>
-                Delete selected{picked.length > 0 && ` (${picked.length})`}
-              </Button>
+              {picked.length > 0 && <>
+                <Button type="button" variant="destructive" onClick={() => confirm(picked, "delete_and_ignore")}>
+                  Delete and ignore ({picked.length})
+                </Button>
+                <Button type="button" variant="outline" onClick={() => confirm(picked, "delete")}>
+                  Delete ({picked.length})
+                </Button>
+              </>}
             </div>
             <ul className="stack">
               {rows.map((character) => (
@@ -95,8 +109,8 @@ export function OwnedCharacters() {
                   </label>
                   <Link to="/characters/$id" params={{ id: String(character.id) }}
                     aria-label={`Open ${character.name} on ${character.server}`}>Open</Link>
-                  <Button variant="outline" aria-label={`Delete ${character.name} on ${character.server}`}
-                    onClick={() => confirm([character])}>Delete</Button>
+                  <Button type="button" variant="outline" aria-label={`Delete ${character.name} on ${character.server}`}
+                    onClick={() => confirm([character], "delete")}>Delete</Button>
                 </li>
               ))}
             </ul>
@@ -104,25 +118,28 @@ export function OwnedCharacters() {
         )}
         <Link to="/installations" hash="new-characters">Manage ignored characters</Link>
       </details>
-      <Dialog.Root open={targets.length > 0} onOpenChange={(open) => {
-        if (!open && !remove.isPending) setTargets([]);
+      <Dialog.Root open={target !== null} onOpenChange={(open) => {
+        if (!open && !remove.isPending) setTarget(null);
       }}>
         <Dialog.Portal>
           <Dialog.Backdrop className="pin-backdrop" />
           <Dialog.Popup className="panel pin-dialog" finalFocus={summary}>
-            <Dialog.Title>{targets.length === 1 ? "Delete this character?" : `Delete ${targets.length} characters?`}</Dialog.Title>
+            <Dialog.Title>{action} {targets.length === 1 ? "this character" : `${targets.length} characters`}?</Dialog.Title>
             <Dialog.Description>
               This removes the selected characters and their history from Sroster and ends
-              their character links and individual grants. They can report again after
-              you reconsider them under New characters. Existing account-wide grants apply
-              if they rejoin. Earlier backups may keep copies until they expire.
+              their character links and individual grants. {ignores
+                ? "Reports are blocked until you reconsider them under New characters."
+                : "They can rejoin under your current admission policy when phBot starts a new game session."}
+              {" "}Existing account-wide grants apply if they rejoin. Earlier backups may keep copies until they expire.
             </Dialog.Description>
             <ul className="max-h-36 overflow-auto">
               {targets.map(({ id, server, name }) => <li key={id}>{server} · {name}</li>)}
             </ul>
             <form className="stack" onSubmit={(event) => {
               event.preventDefault();
-              if (!disabled && confirmation === "DELETE") remove.mutate(targets.map(({ id }) => id));
+              if (target && !disabled && confirmation === "DELETE") {
+                remove.mutate({ characters: targets.map(({ id }) => id), mode: target.mode, confirmation });
+              }
             }}>
               <label>
                 Type DELETE to confirm
@@ -136,7 +153,7 @@ export function OwnedCharacters() {
                   Cancel
                 </Dialog.Close>
                 <Button type="submit" variant="destructive" disabled={disabled || confirmation !== "DELETE"}>
-                  {remove.isPending ? "Deleting…" : "Permanently delete"}
+                  {remove.isPending ? "Deleting…" : action}
                 </Button>
               </div>
             </form>

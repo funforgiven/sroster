@@ -389,6 +389,7 @@ CREATE TABLE IF NOT EXISTS character_admissions (
     first_seen INTEGER NOT NULL,
     admitted_at INTEGER,
     report_after INTEGER,
+    deleted_game_session TEXT,
     UNIQUE(owner,server,name)
 );
 

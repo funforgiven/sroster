@@ -36,6 +36,16 @@ pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Vec
 pub struct Confirmation {
     characters: Vec<i64>,
     confirmation: String,
+    #[serde(default)]
+    mode: DeleteMode,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DeleteMode {
+    Delete,
+    #[default]
+    DeleteAndIgnore,
 }
 
 pub async fn remove(
@@ -51,6 +61,7 @@ pub async fn remove(
     if ids.is_empty() || ids.len() != input.characters.len() || ids.iter().any(|id| *id <= 0) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Select distinct characters to delete."));
     }
+    let ignore = matches!(input.mode, DeleteMode::DeleteAndIgnore);
     let selection = serde_json::json!(input.characters).to_string();
     app.db(move |db| {
         db.pragma_update(None, "secure_delete", true)?;
@@ -68,7 +79,7 @@ pub async fn remove(
             return Err(ApiError(StatusCode::NOT_FOUND, "One or more selected characters are unavailable."));
         }
         for &id in &ids {
-            admissions::ignore_deleted(&tx, owner, id)?;
+            admissions::record_deletion(&tx, owner, id, ignore)?;
         }
         // The original receiver uses NO ACTION for these relationships.
         for statement in [

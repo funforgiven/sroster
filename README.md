@@ -157,6 +157,8 @@ Open your display name in the header to set an **Account** nickname. People shar
 
 **Account → Browser sessions** shows which browsers are signed into Sroster, when they signed in and their last activity. You can sign out one other browser or all of them. An open roster in a signed-out browser returns to the sign-in screen. Use the header’s **Sign out** for your current session.
 
+Under **Account → Characters**, choose **Delete** to erase a character’s Sroster history and allow it to rejoin under your admission policy after a new phBot game session. Select characters and choose **Delete and ignore** to keep them out until you reconsider them in **Installations → New characters**. Both actions list the selected characters for confirmation. [Owned characters API](docs/api.md#owned-characters)
+
 Under **Sharing → Shared with you**, recipients can see who shared each game account or character, their access level and any expiry. Open a character directly from its grant. Whole-account grants list later characters as they join.
 
 Choose **Copy code** to give someone your invitation code. **Generate new code** retires it for future invitations and preserves already-granted access.
