@@ -17,6 +17,7 @@ use crate::{
 };
 
 pub(crate) mod conditions;
+pub(crate) mod area_map;
 pub(crate) mod flowers;
 pub(crate) mod restore;
 pub(crate) mod training;

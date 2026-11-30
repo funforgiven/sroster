@@ -363,6 +363,24 @@
 .flower-position-plot svg {
   touch-action: none;
 }
+.training-area-map {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(12rem, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+.training-area-map svg { background: var(--map-background); }
+.training-area-map .map-ring { stroke-dasharray: none; }
+.training-map-grid { stroke: var(--map-grid); }
+.training-map-pickup { fill: none; stroke: var(--lilac); stroke-dasharray: 4 5; }
+.training-map-center { fill: none; stroke: var(--mint); stroke-width: 1.5; }
+.training-map-live { fill: var(--gold); stroke: var(--map-background); }
+.training-map-sighting { fill: var(--lilac); }
+.training-map-inside { fill: var(--mint); }
+.training-map-species { display: flex; flex-wrap: wrap; gap: 0.35rem; list-style: none; padding: 0; }
+@media (max-width: 760px) {
+  .training-area-map { grid-template-columns: minmax(0, 1fr); }
+}
 .map-picking-destination {
   cursor: crosshair;
 }

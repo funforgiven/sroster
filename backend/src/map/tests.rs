@@ -7,6 +7,80 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn saved_training_map_counts_only_fresh_same_region_monsters_from_the_scoped_character() {
+    let (_temp, app, session) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
+        .body(Body::from(payload.to_string())).unwrap()).await.unwrap().status();
+    let read = async |profile: &str, area: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/characters/1/training/area-map?profile={profile}&area={area}"))
+            .header("cookie", format!("sroster_session={session}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let payload: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        (status, payload)
+    };
+    let report = |time| json!({"version":1,"server":"Legion","name":"Blade","at":time,"level":114,"profile":"Hunt",
+        "region":32775,"x":3.0,"y":6.0});
+    assert_eq!(publish("/v1/report", report(at)).await, 204);
+    let areas = json!([
+        {"name":"Circle","enabled":false,"radius_based":true,"region":32775,"x":0,"y":0,"radius":5,"pick_radius":8},
+        {"name":"Other","enabled":false,"radius_based":true,"region":32776,"x":0,"y":0,"radius":40},
+        {"name":"Unknown","enabled":false,"region":32775,"x":0,"y":0,"radius":20},
+        {"name":"Unset","enabled":false},
+    ]);
+    assert_eq!(publish("/v1/training", json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt","areas":areas})).await, 204);
+    let layers = json!({"monsters":[
+        {"name":"Wolf","level":31,"region":32775,"x":3,"y":4,"npc_id":"private-fixture"},
+        {"name":"Wolf","level":31,"region":32775,"x":6,"y":0},
+        {"name":"Wolf","level":31,"region":32776,"x":0,"y":0},
+        {"name":"Bear","region":32775,"x":0,"y":0},
+    ]});
+    assert_eq!(publish("/v1/map", json!({"server":"Legion","name":"Blade","at":at,"layers":layers})).await, 204);
+    let (status, preview) = read("Hunt", "Circle").await;
+    assert_eq!(status, 200);
+    assert_eq!(preview["center"], json!({"region":32775,"x":0.0,"y":0.0}));
+    assert_eq!(preview["pick_radius"], 8.0);
+    assert_eq!(preview["live"]["x"], 3.0);
+    assert_eq!(preview["monsters"]["nearby"], 3);
+    assert_eq!(preview["monsters"]["in_radius"], 2);
+    assert_eq!(preview["monsters"]["species"][0], json!({"name":"Wolf","level":31,"nearby":2,"in_radius":1}));
+    assert_eq!(preview["monsters"]["species"][1]["level"], Value::Null);
+    assert_eq!(preview["monsters"]["sightings"][0]["in_radius"], true);
+    assert!(!preview.to_string().contains("private-fixture"));
+
+    assert!(read("Hunt", "Other").await.1["monsters"].is_null());
+    assert!(read("Hunt", "Unknown").await.1["monsters"]["in_radius"].is_null());
+    assert!(read("Hunt", "Unset").await.1["center"].is_null());
+    assert_eq!(read("Wrong", "Circle").await.0, 404);
+    assert_eq!(read("Hunt", "Missing").await.0, 404);
+    assert_eq!(publish("/v1/report", report(at + 1)).await, 204);
+    assert!(read("Hunt", "Circle").await.1["monsters"].is_null());
+    assert_eq!(publish("/v1/map", json!({"server":"Legion","name":"Blade","at":at+1,"layers":{"monsters":[]}})).await, 204);
+    assert_eq!(read("Hunt", "Circle").await.1["monsters"]["nearby"], 0);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET received_at=datetime('now','-91 seconds') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert!(read("Hunt", "Circle").await.1["live"].is_null());
+    assert!(read("Hunt", "Circle").await.1["monsters"].is_null());
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("Hunt", "Circle").await.0, 404);
+}
+
+#[tokio::test]
 async fn routes_preview_checks_visibility_and_never_queues_gameplay() {
     let (_tmp, app, reader) = fixture().await;
     let service = router(app.clone());

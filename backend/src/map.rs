@@ -19,16 +19,30 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 #[derive(Deserialize, Serialize)]
-struct Marker {
-    name: String,
-    region: u16,
-    x: f64,
-    y: f64,
+pub(crate) struct Marker {
+    pub(crate) name: String,
+    pub(crate) region: u16,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+}
+
+impl Marker {
+    fn valid(&self) -> bool {
+        label(&self.name, 120) && self.x.abs() <= 1_000_000.0 && self.y.abs() <= 1_000_000.0
+    }
 }
 
 #[derive(Deserialize, Serialize)]
-struct Layers {
-    monsters: Option<Vec<Marker>>,
+pub(crate) struct MonsterMarker {
+    #[serde(flatten)]
+    pub(crate) position: Marker,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) level: Option<u8>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Layers {
+    pub(crate) monsters: Option<Vec<MonsterMarker>>,
     npcs: Option<Vec<Marker>>,
     drops: Option<Vec<Marker>>,
     party: Option<Vec<Marker>>,
@@ -48,8 +62,9 @@ pub async fn ingest(
     Json(frame): Json<Frame>,
 ) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
-    for layer in [
-        &frame.layers.monsters,
+    if frame.layers.monsters.as_ref().is_some_and(|monsters| {
+        monsters.len() > 128 || monsters.iter().any(|marker| !marker.position.valid() || marker.level == Some(0))
+    }) || [
         &frame.layers.npcs,
         &frame.layers.drops,
         &frame.layers.party,
@@ -57,17 +72,9 @@ pub async fn ingest(
     ]
     .into_iter()
     .flatten()
+    .any(|layer| layer.len() > 128 || layer.iter().any(|marker| !marker.valid()))
     {
-        if layer.len() > 128
-            || layer
-                .iter()
-                .any(|m| !label(&m.name, 120) || m.x.abs() > 1_000_000.0 || m.y.abs() > 1_000_000.0)
-        {
-            return Err(ApiError(
-                StatusCode::BAD_REQUEST,
-                "Invalid map observations.",
-            ));
-        }
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid map observations."));
     }
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;

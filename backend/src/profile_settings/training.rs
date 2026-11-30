@@ -54,15 +54,15 @@ pub(crate) fn has_local_script(db: &Connection, character: i64, id: &str) -> Res
 pub(super) struct SavedArea {
     pub(super) name: String,
     enabled: bool,
-    region: Option<u16>,
-    x: Option<f64>,
-    y: Option<f64>,
+    pub(super) region: Option<u16>,
+    pub(super) x: Option<f64>,
+    pub(super) y: Option<f64>,
     z: Option<f64>,
-    radius: Option<f64>,
-    pick_radius: Option<f64>,
+    pub(super) radius: Option<f64>,
+    pub(super) pick_radius: Option<f64>,
     has_script: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    radius_based: Option<bool>,
+    pub(super) radius_based: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     management: Option<Management>,
 }

@@ -44,7 +44,7 @@ import uuid
 from collections import Counter, deque, namedtuple
 from copy import deepcopy
 from datetime import date
-from functools import partial
+from functools import lru_cache, partial
 from http.client import HTTPSConnection
 from pathlib import Path
 from urllib import error, parse, request
@@ -2024,7 +2024,13 @@ def mastery_observation(config, me, native_masteries, native_skills):
     return {"disciplines": disciplines, "skills": learned, "catalog": books}
 
 
-def map_markers(objects, me, *, fallback_region=None):
+@lru_cache(maxsize=512)
+def native_monster_level(_epoch, model):
+    native = optional_read("get_monster", model)
+    return social_int(native.get("level"), 1, 255) if isinstance(native, dict) else None
+
+
+def map_markers(objects, me, *, fallback_region=None, monsters=False):
     if not isinstance(objects, dict):
         return None
     markers = []
@@ -2040,7 +2046,15 @@ def map_markers(objects, me, *, fallback_region=None):
             continue
         if not all(type(n) in (float, int) and abs(n) <= 1_000_000 for n in (x, y)):
             continue
-        markers.append({"name": name, "region": region, "x": x, "y": y})
+        marker = {"name": name, "region": region, "x": x, "y": y}
+        if monsters:
+            level = social_int(entry.get("level"), 1, 255)
+            model = social_int(entry.get("model"), 1, 2**32 - 1)
+            if level is None and model is not None:
+                level = native_monster_level(game_epoch, model)
+            if level is not None:
+                marker["level"] = level
+        markers.append(marker)
     # Keep the closest observations when the native list exceeds the wire limit.
     if len(markers) > 128 and all(type(n) in (int, float) and abs(n) <= 1_000_000 for n in (me.get("x"), me.get("y"))):
         markers.sort(key=lambda m: (m["x"] - me["x"])**2 + (m["y"] - me["y"])**2)
@@ -2270,7 +2284,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     npcs = optional_read("get_npcs") if nearby is not None else None
     npc_goods = cached_npc_goods() if isinstance(npcs, dict) else None
     if nearby is not None:
-        nearby.update(monsters=map_markers(monsters, me), npcs=map_markers(npcs, me),
+        nearby.update(monsters=map_markers(monsters, me, monsters=True), npcs=map_markers(npcs, me),
                       drops=map_markers(optional_read("get_drops"), me))
         nearby.update(map_actor_layers(me, native_party, native_players))
         merchant = gold_merchant(npcs, me, npc_goods)

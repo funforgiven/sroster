@@ -259,6 +259,12 @@ Gorgonzola had no `Scripts`, `WalkScripts` or `Config/Scripts` directory. The co
 
 In final verification, use author-owned PC-local fixtures to check the v62 upgrade, empty and populated lists, gameplay versus read-only access, separate reporter scopes, queue cancellation after disappearance, and an edit between claim and the profile save. Check the Windows parser for the offered text encodings, phBot execution after reload, clearing the link while retaining the file, and whether a later local file edit is honored by phBot on activation. Compare a local file and a library choice for the same area, then restore the original configuration.
 
+#### Selected training area map and current position — 2026-12-01
+
+In the signed-in reference, Get current’s tooltip describes moving the active area to the character or creating one there when none is active. The button’s title and the independent Show on the map control were observed without submitting a change. Sroster offers the same entry points with a reviewed position snapshot and prefilled, editable 50-unit radii for a new area. Its map reads saved geometry separately from the character’s current location and groups fresh, same-region monster sightings by name and available level. The read-only Legion game database inspected on Gorgonzola contains monster identities and levels, quest locations and region bounds. It contains no general monster spawn-coordinate table. [Reference UI inventory](FEATURES.md#character-page-layout-and-nested-controls) · [Area map contract](docs/api.md#saved-training-area-map) · [phBot monster data](https://plugins.phbot.org/phbot-api/game-data)
+
+Verify map selection without activation, circle boundaries, pickup overlap, absent and empty samples, unknown levels, stale reports, narrow layouts, and hover, keyboard and touch highlighting. Compare same-region and off-region selections, then use a disposable active and inactive camp to verify both position shortcuts and restore the originals. Polygon geometry and the spawn-based Choose monster picker still need native fixtures or an authoritative location source.
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

@@ -4,8 +4,9 @@ import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, SavedProfileSettings, useProfileSave, useSavedProfileSettings } from "./profile-settings";
-import { TrainingAreaEditor, type TrainingAreaRequest, type TrainingAreaTarget } from "./training-area-edit";
+import { reportedPosition, TrainingAreaEditor, type TrainingAreaRequest, type TrainingAreaTarget } from "./training-area-edit";
 import { ReviewAreaManagement, TrainingAreaActions, type AreaManagementTarget } from "./training-area-management";
+import { TrainingAreaMap } from "./training-area-map";
 import { TrainingConditions } from "./training-conditions";
 import { TrainingFlowers } from "./training-flowers";
 import { TrainingScript, type TrainingScriptTarget } from "./training-script";
@@ -22,6 +23,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   const [edit, setEdit] = useState<TrainingAreaTarget | null>(null);
   const [manage, setManage] = useState<AreaManagementTarget | null>(null);
   const [scriptTarget, setScriptTarget] = useState<TrainingScriptTarget | null>(null);
+  const [mapSelection, setMapSelection] = useState<TrainingScriptTarget | null>(null);
   const save = useProfileSave<TrainingAreaRequest>(id, csrf, canWrite);
   const client = useQueryClient();
   const query = useSavedProfileSettings(id, character, "training");
@@ -34,6 +36,12 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   const scriptWritable = !query.error && canWrite && character.online && profile != null
     && profile === character.profile && revision != null && revision === character.saved_training_script_revision;
   const busy = !!edit || !!manage || !!scriptTarget || save.blocked;
+  const activeArea = areas?.find((area) => area.name === character.camp);
+  const selectedArea = (mapSelection && mapSelection.profile === profile
+    ? areas?.find((area) => area.name === mapSelection.camp) : undefined) ?? activeArea ?? areas?.[0];
+  const livePosition = reportedPosition(character);
+  const canUseCurrent = !!livePosition && (activeArea?.radius_based === true
+    || (!character.camp && areas != null && areas.length < 128 && areas.every((area) => !area.enabled)));
   const managedArea = areas?.find((area) => area.name === manage?.area.name);
   const canDelete = (area: NonNullable<typeof areas>[number]) => Boolean(areas && areas.length > 1 && !area.enabled
     && character.camp !== area.name && area.management && !area.management.unresolved_reference);
@@ -52,8 +60,13 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
     ) : <>
       {sample.profile !== null && <p>{profileLabel(sample.profile)}
         {sample.at !== null && ` · Sampled ${new Date(sample.at * 1000).toLocaleString()}`}</p>}
-      {editable && areas && areas.length < 128 && <Button type="button" disabled={busy}
-        onClick={() => setEdit({ area: null, profile, revision })}>Add area</Button>}
+      {editable && areas && <div className="actions">
+        {areas.length < 128 && <Button type="button" disabled={busy}
+          onClick={() => setEdit({ area: null, profile, revision, position: livePosition })}>Add area</Button>}
+        <Button type="button" variant="outline" disabled={busy || !canUseCurrent} onClick={() => {
+          if (canUseCurrent) setEdit({ area: activeArea ?? null, profile, revision, position: livePosition });
+        }}>Get current</Button>
+      </div>}
       {areas == null ? <p>Saved training areas are unavailable from this profile.</p> : !areas.length ? (
         <p>This profile has no saved training areas.</p>
       ) : <div className="table-scroll">
@@ -63,7 +76,11 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
             <th>Radius</th><th>Pickup radius</th><th>Script</th><th>Actions</th>
           </tr></thead>
           <tbody>{areas.map((area) => <tr key={area.name}>
-            <th scope="row">{area.name}{area.name === character.camp ? " · Active" : ""}</th>
+            <th scope="row"><Button type="button" size="sm" variant={area.name === selectedArea?.name ? "secondary" : "ghost"}
+              aria-label={`Show ${area.name} on the map`}
+              aria-pressed={area.name === selectedArea?.name}
+              onClick={() => { if (profile != null) setMapSelection({ profile, camp: area.name }); }}>
+              {area.name}{area.name === character.camp ? " · Active" : ""}</Button></th>
             <td>{area.enabled ? "Enabled" : "Disabled"}</td>
             <td>{area.region ?? "—"}</td>
             <td>{[area.x, area.y, area.z].map(coordinate).join(" / ")}</td>
@@ -72,6 +89,8 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
             <td>{area.has_script == null ? "—" : area.has_script ? "Assigned" : "None"}</td>
             <td><TrainingAreaActions area={area} editable={editable} canDelete={canDelete(area)} busy={busy}
               onEdit={() => { if (editable) setEdit({ area, profile, revision }); }}
+              onCurrent={editable && area.radius_based && livePosition
+                ? () => setEdit({ area, profile, revision, position: livePosition }) : undefined}
               onManage={(operation) => { if (editable) setManage({ area, profile, revision, operation }); }}
               onScript={scriptWritable && area.has_script != null
                 ? () => setScriptTarget({ profile, camp: area.name }) : undefined} />
@@ -79,6 +98,8 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
           </tr>)}</tbody>
         </table>
       </div>}
+      {profile != null && selectedArea && <TrainingAreaMap id={id} character={character} profile={profile}
+        area={selectedArea.name} sampledAt={sample.at} />}
     </>}
     {edit && <TrainingAreaEditor id={id} character={character} csrf={csrf} target={edit}
       current={editable && edit.profile === profile && edit.revision === revision}

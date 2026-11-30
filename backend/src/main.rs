@@ -392,6 +392,7 @@ fn router(state: db::App) -> Router {
         .route("/api/characters/{id}/pick-rules", get(pick_rules::get))
         .route("/api/characters/{id}/party", get(profile_settings::party))
         .route("/api/characters/{id}/training", get(profile_settings::training_settings))
+        .route("/api/characters/{id}/training/area-map", get(profile_settings::area_map::get))
         .route("/api/characters/{id}/trace", get(profile_settings::trace))
         .route("/api/characters/{id}/auto_configure", get(profile_settings::auto_configure))
         .route("/api/characters/{id}/bot_notifications", get(profile_settings::bot_notifications))

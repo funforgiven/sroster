@@ -10,10 +10,11 @@ export type AreaManagementTarget = TrainingAreaTarget & {
   operation: AreaManagementChanges["operation"];
 };
 
-export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, onManage, onScript }: {
+export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, onManage, onScript, onCurrent }: {
   area: SavedTrainingArea; editable: boolean; canDelete: boolean; busy: boolean;
   onEdit: () => void; onManage: (operation: AreaManagementTarget["operation"]) => void;
   onScript?: () => void;
+  onCurrent?: () => void;
 }) {
   const [copy, setCopy] = useState<"copied" | "manual">();
   const coordinates = [area.region, area.x, area.y, area.z];
@@ -36,6 +37,7 @@ export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, o
         onFocus={(event) => event.currentTarget.select()} /></label>}
       {editable && area.radius_based && <Button type="button" size="sm" variant="outline" disabled={busy}
         onClick={onEdit}>Edit coordinates and radii</Button>}
+      {onCurrent && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onCurrent}>Use my position</Button>}
       {onScript && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onScript}>Change script</Button>}
       {management && <>
         <Button type="button" size="sm" variant="outline" disabled={busy || management.unresolved_reference}

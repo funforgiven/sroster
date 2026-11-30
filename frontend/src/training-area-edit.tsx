@@ -5,8 +5,8 @@ import { ApiError, api, post, type Character } from "./lib/api";
 import { profileLabel } from "./native-selection";
 import type { SavedTrainingArea } from "./profile-settings";
 
-export type TrainingAreaTarget = { area: SavedTrainingArea | null; profile: string; revision: string };
 type Position = { region: number; x: number; y: number; z: number };
+export type TrainingAreaTarget = { area: SavedTrainingArea | null; profile: string; revision: string; position?: Position };
 type GeometryChanges = {
   operation: "create" | "update";
   name: string;
@@ -45,7 +45,7 @@ function validNumber(field: NumericField, raw: string | number | null | undefine
   }
 }
 
-function reportedPosition(character: Character): Position | undefined {
+export function reportedPosition(character: Character): Position | undefined {
   if (!character.online) return;
   const [region, x, y, z] = coordinates.map((field) => {
     const measurement = character[field];
@@ -80,11 +80,12 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
   id: string; character: Character; csrf: string; target: TrainingAreaTarget; current: boolean; onClose: () => void;
 }) {
   const { area, profile, revision } = target;
+  const position = target.position ?? area;
   const [draft, setDraft] = useState<Draft>(() => ({
     name: area?.name ?? "",
-    region: String(area?.region ?? ""), x: String(area?.x ?? ""),
-    y: String(area?.y ?? ""), z: String(area?.z ?? ""),
-    radius: String(area?.radius ?? ""), pick_radius: String(area?.pick_radius ?? ""),
+    region: String(position?.region ?? ""), x: String(position?.x ?? ""),
+    y: String(position?.y ?? ""), z: String(position?.z ?? ""),
+    radius: String(area ? area.radius ?? "" : 50), pick_radius: String(area ? area.pick_radius ?? "" : 50),
   }));
   const [review, setReview] = useState(false);
   const [receipt, setReceipt] = useState<string | null>(null);
@@ -140,7 +141,7 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
       setAttempt(request);
       save.mutate(request);
     }}>
-      {!area && <label>Area name{" "}<input type="text" required maxLength={120} value={draft.name}
+      {!area && <label>Area name{" "}<input type="text" autoFocus required maxLength={120} value={draft.name}
         disabled={fieldsLocked} onChange={(event) => {
           setDraft({ ...draft, name: event.target.value });
           setReview(false);
@@ -149,7 +150,7 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
         {(Object.keys(fields) as NumericField[]).map((field) => (
           <label key={field}>{fields[field].label}{" "}<input type="number" min={fields[field].min}
             max={fields[field].max} step={field === "region" ? "1" : "any"}
-            required={!area} value={draft[field]} disabled={fieldsLocked}
+            autoFocus={area !== null && field === "region"} required={!area} value={draft[field]} disabled={fieldsLocked}
             aria-invalid={draft[field] !== "" && (!area || draft[field] !== String(area[field] ?? ""))
               && validNumber(field, draft[field]) === undefined}
             onChange={(event) => {
