@@ -26,6 +26,7 @@ mod reminders;
 mod roster;
 mod schedules;
 mod sharing;
+mod social;
 mod telemetry;
 use axum::{
     Json, Router,
@@ -346,6 +347,7 @@ fn router(state: db::App) -> Router {
             axum::routing::put(map::preferences::set),
         )
         .route("/api/characters/{id}/nearby", get(map::nearby))
+        .route("/api/characters/{id}/social", get(social::get))
         .route(
             "/api/characters/{id}/cards/{source}/{item}",
             get(item_cards::get),
@@ -396,6 +398,7 @@ fn publisher_routes() -> Router<db::App> {
             post(map::ingest).layer(axum::extract::DefaultBodyLimit::max(262144)),
         )
         .route("/v1/events", post(history::ingest))
+        .route("/v1/social", post(social::ingest).layer(axum::extract::DefaultBodyLimit::max(262144)))
         .route(
             "/v1/stall",
             post(market::ingest).layer(axum::extract::DefaultBodyLimit::max(262144)),

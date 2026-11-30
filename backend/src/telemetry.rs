@@ -395,6 +395,10 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         account_id=excluded.account_id, reported_at=excluded.reported_at,received_at=excluded.received_at,
         latest=excluded.latest,xp_samples=excluded.xp_samples RETURNING id",
         params![owner,report.server,report.name,install,account,report.at,now,measurements.to_string(),json!(samples).to_string()],|r|r.get(0))?;
+    crate::social::bind_report(
+        &tx, target, install, account, measurements["guild"].as_str(),
+        report.measurements.get("game_session").and_then(Value::as_str),
+    )?;
     crate::history::record_report(
         &tx,
         target,

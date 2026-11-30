@@ -1,0 +1,158 @@
+use std::collections::HashSet;
+
+use axum::{Json, extract::{Path, State}, http::{HeaderMap, StatusCode}};
+use rusqlite::{Connection, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE, telemetry::{ReportTarget, installation_hash, label}};
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Position { region: Option<u16>, x: f64, y: f64 }
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PartyMember {
+    name: String,
+    guild: Option<String>,
+    level: Option<u8>,
+    hp: Option<u8>,
+    mp: Option<u8>,
+    leader: Option<bool>,
+    nearby: Option<bool>,
+    position: Option<Position>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GuildMember {
+    name: String,
+    level: Option<u8>,
+    online: Option<bool>,
+    region: Option<u16>,
+    donated_gp: Option<u32>,
+    authority: Option<u32>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct UnionGuild {
+    name: String,
+    level: Option<u8>,
+    count: Option<u16>,
+    master: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct AcademyMember {
+    name: String,
+    level: Option<u8>,
+    online: Option<bool>,
+    member_type: Option<u8>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Observations {
+    party: Option<Vec<PartyMember>>,
+    guild: Option<Vec<GuildMember>>,
+    guild_union: Option<Vec<UnionGuild>>,
+    academy: Option<Vec<AcademyMember>>,
+}
+
+impl Observations {
+    fn valid(&self) -> bool {
+        valid_roster(&self.party, 32, |m| m.name.as_str(), |m| {
+            m.guild.as_deref().is_none_or(|guild| label(guild,120))
+                && m.hp.is_none_or(|hp| hp <= 10) && m.mp.is_none_or(|mp| mp <= 10)
+                && m.position.as_ref().is_none_or(|p| m.nearby == Some(true)
+                    && p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0)
+        }) && valid_roster(&self.guild, 256, |m| m.name.as_str(), |m| m.region.is_none() || m.online == Some(true))
+            && valid_roster(&self.guild_union, 64, |g| g.name.as_str(), |g| g.master.as_deref().is_none_or(|name| label(name,120)))
+            && valid_roster(&self.academy, 64, |m| m.name.as_str(), |_| true)
+    }
+}
+
+fn valid_roster<T>(
+    rows: &Option<Vec<T>>, limit: usize, name: impl Fn(&T) -> &str, fields: impl Fn(&T) -> bool,
+) -> bool {
+    let mut names = HashSet::new();
+    rows.as_ref().is_none_or(|rows| rows.len() <= limit && rows.iter().all(|row| {
+        label(name(row),120) && names.insert(name(row).to_lowercase()) && fields(row)
+    }))
+}
+
+fn valid_session(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+pub(crate) fn bind_report(
+    db: &Connection, character: i64, installation: i64, account: Option<i64>, guild: Option<&str>, session: Option<&str>,
+) -> Result<()> {
+    if let Some(session) = session.filter(|s| valid_session(s)) {
+        db.execute(
+            "INSERT INTO social_frames(character,installation,account,session,guild) VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(character) DO UPDATE SET installation=excluded.installation,account=excluded.account,
+               session=excluded.session,guild=excluded.guild,at=NULL,received=NULL,observations=NULL
+             WHERE social_frames.installation!=excluded.installation OR social_frames.account IS NOT excluded.account
+                OR social_frames.session!=excluded.session OR social_frames.guild IS NOT excluded.guild",
+            params![character,installation,account,session,guild],
+        )?;
+    } else {
+        db.execute("DELETE FROM social_frames WHERE character=?1", [character])?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct Frame {
+    #[serde(flatten)]
+    target: ReportTarget,
+    game_session: String,
+    observations: Observations,
+}
+
+pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    let hash = installation_hash(&headers)?;
+    if !valid_session(&frame.game_session) || !frame.observations.valid() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid social observations."));
+    }
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
+        let mut scope = tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account IS ?3 AND session=?4")?;
+        if !scope.exists(params![character,installation,account,frame.game_session])? {
+            return Err(ApiError(StatusCode::CONFLICT, "Social observations do not match the accepted game session."));
+        }
+        drop(scope);
+        tx.execute(
+            "UPDATE social_frames SET at=?2,received=unixepoch(),observations=?3 WHERE character=?1 AND (at IS NULL OR at<?2)",
+            params![character,frame.target.at,json!(frame.observations).to_string()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    let data = app.db(move |db| {
+        let (at, fresh, raw): (Option<i64>, bool, Option<String>) = db.query_row(
+            &format!("SELECT f.at,coalesce(f.received>=unixepoch()-90 AND unixepoch(c.received_at)>=unixepoch()-90,0),f.observations
+             FROM sroster_character c LEFT JOIN social_frames f ON f.character=c.id
+                AND f.installation=c.installation_id AND f.account IS c.account_id
+             WHERE c.id=?2 AND {VISIBLE}"),
+            params![viewer,id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+        )?;
+        let observations = raw.map(|value| serde_json::from_str::<Observations>(&value)).transpose()
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
+        Ok(json!({"at":at,"fresh":fresh,"observations":observations}))
+    }).await?;
+    Ok(Json(data))
+}
+
+#[cfg(test)]
+mod tests;

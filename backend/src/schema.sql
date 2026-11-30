@@ -407,6 +407,17 @@ CREATE TABLE IF NOT EXISTS overview_layouts (
     settings TEXT NOT NULL CHECK(json_valid(settings))
 );
 
+CREATE TABLE IF NOT EXISTS social_frames (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id),
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    session TEXT NOT NULL,
+    guild TEXT,
+    at INTEGER,
+    received INTEGER,
+    observations TEXT CHECK(observations IS NULL OR json_valid(observations))
+);
+
 CREATE TABLE IF NOT EXISTS alert_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,

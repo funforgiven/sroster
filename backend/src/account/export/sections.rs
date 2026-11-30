@@ -22,6 +22,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("guild_storage", "SELECT g.character,g.guild,g.at,g.changed_at,g.contents FROM guild_store_observations g
         JOIN owned c ON c.id=g.character AND c.installation_id=g.installation AND c.account_id IS g.account ORDER BY g.character", &["contents"]),
     ("map", "SELECT character,at,layers FROM map_frames WHERE character IN (SELECT id FROM owned) ORDER BY character", &["layers"]),
+    ("social", "SELECT f.character,f.at,f.observations FROM social_frames f JOIN owned c ON c.id=f.character
+        AND c.installation_id=f.installation AND c.account_id IS f.account WHERE f.observations IS NOT NULL ORDER BY f.character", &["observations"]),
     ("protection", "SELECT p.character,p.profile,p.at,p.settings FROM protection_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("stalls", "SELECT s.character,s.at,s.open,coalesce(p.enabled,0) AS published FROM character_stalls s

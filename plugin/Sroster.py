@@ -71,6 +71,7 @@ next_route_poll = 0
 last_route_attempt = float("-inf")
 active_config = None
 last_containers = None
+last_social = None
 observed_guild_scope = None
 event_buffer = deque(maxlen=1024)
 event_lock = threading.Lock()
@@ -332,6 +333,85 @@ def optional_read(name):
             return None
 
 
+def social_label(value):
+    if isinstance(value, str):
+        text = value.strip()
+        if 0 < len(text) <= 120 and text.isprintable():
+            return text
+    return None
+
+
+def social_int(value, minimum, maximum):
+    return value if type(value) is int and minimum <= value <= maximum else None
+
+
+def social_flag(value):
+    return bool(value) if type(value) is bool or social_int(value, 0, 1) is not None else None
+
+
+def social_region(value):
+    return value % 65536 if social_int(value, -32768, 65535) is not None else None
+
+
+def social_rows(native, maximum, project):
+    if isinstance(native, dict):
+        native = native.values()
+    elif not isinstance(native, (list, tuple)):
+        return None
+    rows = {}
+    for member in native:
+        if not isinstance(member, dict):
+            continue
+        name = social_label(member.get("name"))
+        if name is not None and name.casefold() not in rows:
+            rows[name.casefold()] = dict(project(member), name=name)
+            if len(rows) == maximum:
+                break
+    return [rows[key] for key in sorted(rows)]
+
+
+def party_member(native):
+    player = social_int(native.get("player_id"), 0, 2**32 - 1)
+    nearby = None if player is None else player > 0
+    x, y = native.get("x"), native.get("y")
+    position = None
+    if nearby and all(type(v) in (float, int) and abs(v) <= 1_000_000 for v in (x, y)):
+        position = {"region": social_region(native.get("region")), "x": x, "y": y}
+    return {
+        "guild": social_label(native.get("guild")), "level": social_int(native.get("level"), 1, 255),
+        "hp": social_int(native.get("hp_percent"), 0, 10), "mp": social_int(native.get("mp_percent"), 0, 10),
+        "leader": social_flag(native.get("leader")), "nearby": nearby, "position": position,
+    }
+
+
+def guild_member(native):
+    online = social_flag(native.get("online"))
+    return {
+        "level": social_int(native.get("level"), 1, 255), "online": online,
+        "region": social_region(native.get("region")) if online and native.get("region") != 0 else None,
+        "donated_gp": social_int(native.get("donated_gp"), 0, 2**32 - 1),
+        "authority": social_int(native.get("authority"), 0, 2**32 - 1),
+    }
+
+
+def social_snapshot(me, party):
+    joined_guild = me.get("guild") != ""
+    guild = optional_read("get_guild") if joined_guild else {}
+    union = optional_read("get_guild_union") if joined_guild else {}
+    return {
+        "party": social_rows(party, 32, party_member),
+        "guild": social_rows(guild, 256, guild_member),
+        "guild_union": social_rows(union, 64, lambda row: {
+            "level": social_int(row.get("level"), 1, 255), "count": social_int(row.get("count"), 0, 65535),
+            "master": social_label(row.get("master")),
+        }),
+        "academy": social_rows(optional_read("get_academy"), 64, lambda row: {
+            "level": social_int(row.get("level"), 1, 255), "online": social_flag(row.get("online")),
+            "member_type": social_int(row.get("type"), 0, 255),
+        }),
+    }
+
+
 def guild_container(me, native):
     global observed_guild_scope
     contents = native_container(native)
@@ -429,7 +509,7 @@ def gold_merchant(npcs, me):
 UNREAD_AREA = object()
 
 
-def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA):
+def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social=None):
     bag = get_inventory() or {}
     slots = bag.get("items") or []
     weapon = slots[6] if len(slots) > 6 else None
@@ -444,7 +524,11 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA):
         None,
     )
     area = (get_training_area() if native_area is UNREAD_AREA else native_area) or {}
-    party = {p["name"] for p in (get_party() or {}).values() if p.get("name")}
+    native_party = get_party()
+    party = {p["name"].strip() for p in native_party.values()
+             if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"].strip()} if isinstance(native_party, dict) else set()
+    if social is not None:
+        social.update(social_snapshot(me, native_party))
     data = {
         key: me.get(key)
         for key in (
@@ -597,7 +681,7 @@ def post(config, data, route="report", expected_credential=None):
     client = request.build_opener(NoRedirect(), request.HTTPSHandler(context=context))
     req = request.Request(endpoint, json.dumps(data, allow_nan=False, ensure_ascii=False).encode("utf-8"),
         headers={"Content-Type":"application/json", "Authorization":"Bearer " + token}, method="POST")
-    with client.open(req, timeout=8) as response:
+    with client.open(req, timeout=3 if route == "social" else 8) as response:
         if response.status == 204:
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next"):
@@ -1239,8 +1323,8 @@ class GoldLog:
 gold_log = GoldLog()
 
 
-def publish(config, data, containers, nearby=None, protection=None, log_source=None, training=None):
-    global last_containers, last_protection, last_confirmed_game_frame, outcome
+def publish(config, data, containers, nearby=None, protection=None, log_source=None, training=None, social=None):
+    global last_containers, last_protection, last_social, last_confirmed_game_frame, outcome
     try:
         scope = event_scope(config, data["server"], data["name"], data.get("game_account_id"))
     except (OSError, ValueError, KeyError) as exc:
@@ -1263,6 +1347,15 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     if log_source is not None and config.get("chat_characters"):
         chat_capture.accept_report(config, envelope, (scope, log_source[1]))
     publish_events(config, data, scope)
+    if social is not None:
+        snapshot = (scope, data["game_session"], data.get("guild"), social)
+        now = time.monotonic()
+        if last_social is None or last_social[0] != snapshot or now >= last_social[1]:
+            try:
+                post(config, dict(envelope, game_session=data["game_session"], observations=social), "social", scope[-1])
+                last_social = (snapshot, now + 60)
+            except (OSError, ValueError):
+                last_social = None
     if nearby is not None:
         try:
             post(config, dict(envelope, layers=nearby), "map")
@@ -1714,8 +1807,9 @@ def event_loop():
                 if me.get("name") and me.get("server") and me.get("level") and selected(active_config, me):
                     containers = {}
                     nearby = {}
+                    social = {}
                     native_area = get_training_area()
-                    payload = collect(me, containers, nearby, native_area=native_area)
+                    payload = collect(me, containers, nearby, native_area=native_area, social=social)
                     observe_game_frame(active_config, payload)
                     chat_capture.advertise_send(active_config, me, payload)
                     payload["bot_controls"] = matches(active_config.get("command_characters"), me)
@@ -1741,7 +1835,7 @@ def event_loop():
                             training = training_snapshot(profile, native_area)
                     log_source = (optional_read("get_log_dir"), game_epoch)
                     worker = threading.Thread(target=publish,
-                                              args=(active_config, payload, containers, nearby, protection, log_source, training),
+                                              args=(active_config, payload, containers, nearby, protection, log_source, training, social),
                                               daemon=True)
                     worker.start()
                 else:

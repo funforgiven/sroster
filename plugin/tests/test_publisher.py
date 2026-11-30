@@ -82,6 +82,47 @@ class PublisherTests(unittest.TestCase):
         self.plugin.joined_game()
         self.assertNotEqual(first, self.plugin.collect(self.plugin.get_character_data())["game_session"])
 
+    def test_social_snapshot_projects_native_rosters_and_omits_player_ids(self):
+        me = dict(self.plugin.get_character_data(), guild="Fixture")
+        self.plugin.get_party.return_value = {
+            1: {"name":" Blade ","level":51,"hp_percent":4,"mp_percent":11,"player_id":0,"x":0,"y":0},
+            2: {"name":"Bard","player_id":400,"region":-17,"x":60,"y":-20,"leader":True,"guild":"Fixture"},
+        }
+        observed = {}
+        with patch.object(self.plugin.phBot,"get_guild",create=True,return_value={3:{
+            "name":"Mage","level":52,"online":0,"region":24,"authority":2**32-1,"donated_gp":800}}), \
+             patch.object(self.plugin.phBot,"get_guild_union",create=True,return_value={4:{
+                 "name":"Partner","master":"Master","count":6}}), \
+             patch.object(self.plugin.phBot,"get_academy",create=True,return_value={"id":31,5:{
+                 "name":"Apprentice","type":0,"online":1,"private":"omit"}}):
+            report = self.plugin.collect(me, social=observed)
+        self.assertEqual(report["party_size"],2)
+        self.assertNotIn("social",report)
+        bard, blade = observed["party"]
+        self.assertEqual(bard["position"],{"region":65519,"x":60,"y":-20})
+        self.assertTrue(bard["leader"])
+        self.assertNotIn("player_id",bard)
+        self.assertIsNone(blade["position"])
+        self.assertEqual(blade["hp"],4)
+        self.assertIsNone(blade["mp"])
+        self.assertFalse(observed["guild"][0]["online"])
+        self.assertIsNone(observed["guild"][0]["region"])
+        self.assertEqual(observed["guild_union"][0]["master"],"Master")
+        self.assertEqual(observed["academy"],[{"name":"Apprentice","level":None,"online":True,"member_type":0}])
+
+    def test_social_upload_uses_the_accepted_report_and_refreshes_unchanged_rosters(self):
+        data = self.plugin.collect(self.plugin.get_character_data())
+        observed = {"party": [], "guild": None, "guild_union": None, "academy": None}
+        with patch.object(self.plugin,"post") as post, patch.object(self.plugin.time,"monotonic",return_value=100) as clock:
+            self.plugin.publish(self.config,data,{},social=observed)
+            self.plugin.publish(self.config,{**data,"at":data["at"]+20},{},social=observed)
+            clock.return_value = 161
+            self.plugin.publish(self.config,{**data,"at":data["at"]+60},{},social=observed)
+        social = [call.args for call in post.call_args_list if len(call.args) > 2 and call.args[2] == "social"]
+        self.assertEqual([call[1]["at"] for call in social], [data["at"],data["at"]+60])
+        self.assertEqual(social[0][1]["game_session"],data["game_session"])
+        self.assertEqual(social[0][3],hashlib.sha256(self.token.encode()).digest())
+
     def test_gold_merchant_requires_proximity_goods_and_a_continuous_location(self):
         me = dict(self.plugin.get_character_data(), region=-2, x=100, y=200)
         npcs = {
