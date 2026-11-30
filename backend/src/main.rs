@@ -3,6 +3,7 @@ mod db;
 mod installations;
 mod live;
 mod roster;
+mod sharing;
 mod telemetry;
 use axum::{
     Json, Router,
@@ -94,6 +95,17 @@ fn router(state: db::App) -> Router {
             "/api/installations/{id}/revoke",
             post(installations::revoke),
         )
+        .route(
+            "/api/grants",
+            get(sharing::list_grants).post(sharing::grant),
+        )
+        .route("/api/grants/{id}/revoke", post(sharing::revoke_grant))
+        .route(
+            "/api/characters/{id}/links",
+            get(sharing::list_links).post(sharing::issue_link),
+        )
+        .route("/api/links/{id}/revoke", post(sharing::revoke_link))
+        .route("/api/public/profile", get(sharing::public_profile))
         .merge(publisher_routes())
         .route("/api/party", get(roster::party))
         .route("/api/characters/{id}", get(roster::detail))

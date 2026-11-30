@@ -23,3 +23,15 @@ Direct integration tests open an HTTP listener and WebSocket connection, then re
 | POST | `/api/installations` | Send `{"name":"PC name"}`. Returns 201 with ID, name and a one-time bearer credential. |
 | POST | `/api/installations/{id}/revoke` | Owner only. Returns 204. Every subsequent report using that credential is rejected. |
 | POST | `/v1/report` | Installation bearer credential and an `application/json` version-1 report, at most 64 KiB. Required fields are `version`, `at` (Unix seconds), `server`, `name` and `level`. The optional numeric `game_account_id` is used internally for whole-account grants. Returns 204 for accepted or duplicate reports, 409 for an older report, 400 for invalid data or clock skew over 75 seconds, and 401 for a revoked or invalid credential. |
+
+## Sharing
+
+| Method | Route | Contract |
+| --- | --- | --- |
+| GET | `/api/grants` | Lists the owner’s possible character/account targets and existing grants. Account targets include current character names. |
+| POST | `/api/grants` | Send a provisioned recipient’s `friend_code`, `scope` (`character` or `account`), a list of numeric target IDs in `targets` and `access` (`read` or `play`). Validates all targets atomically, then creates or updates the grants. Returns 204. |
+| POST | `/api/grants/{id}/revoke` | Owner only. The next HTTP read and open roster socket recheck access. |
+| GET | `/api/characters/{id}/links` | Owner only. Lists links and available sections. Previously issued tokens are never returned. |
+| POST | `/api/characters/{id}/links` | Send a `label` and optional `sections` array. Returns 201 with ID and the one-time share URL. |
+| POST | `/api/links/{id}/revoke` | Owner only. Revocation invalidates the next anonymous read. |
+| GET | `/api/public/profile` | Anonymous request with the share fragment as a bearer token. Returns a basic `character` and only the issued `sections`. Equipment, location, inventory and activity are independent choices. Invalid and revoked links return 404. |

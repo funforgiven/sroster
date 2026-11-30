@@ -258,3 +258,142 @@ async fn publisher_identity_rotation_order_and_xp_rollover() {
         401
     );
 }
+
+#[tokio::test]
+async fn public_and_friend_shares_enforce_current_scope() {
+    use serde_json::json;
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let hash = auth::digest(&owner);
+    let friend_code = uuid::Uuid::new_v4().simple().to_string();
+    let code = friend_code.clone();
+    app.db(move|db|{
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)",[hash])?;
+        db.execute("UPDATE sroster_player SET friend_code=?1 WHERE id=2",[code])?;
+        db.execute_batch(r#"DELETE FROM sroster_friendgrant;
+            INSERT INTO sroster_gameaccount(id,number,server,owner_id) VALUES(3,77,'Legion',1);
+            UPDATE sroster_character SET account_id=3,latest='{"level":114,"weapon":"Shield","zone":"Town","chat":"private fixture","inventory":[{"slot":13,"name":"Potion","account":"private fixture"}]}' WHERE id=1;"#)?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let post_json = |url: &str, session: &str, body: Value| {
+        Request::post(url)
+            .header("cookie", format!("sroster_session={session}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let get = |url: &str, session: &str| {
+        Request::get(url)
+            .header("cookie", format!("sroster_session={session}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let grant = |kind: &str, targets: Value, access: &str| json!({"friend_code":friend_code,"scope":kind,"access":access,"targets":targets});
+    assert_eq!(
+        service
+            .clone()
+            .oneshot(post_json(
+                "/api/grants",
+                &owner,
+                grant("character", json!([1, 999]), "read")
+            ))
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        service
+            .clone()
+            .oneshot(get("/api/characters/1", &friend))
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        service
+            .clone()
+            .oneshot(post_json(
+                "/api/grants",
+                &owner,
+                grant("account", json!([3]), "play")
+            ))
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    app.db(|db|{db.execute_batch("INSERT INTO sroster_character(name,server,owner_id,installation_id,account_id,received_at,reported_at,latest,xp_samples)
+        VALUES('Future','Legion',1,1,3,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');")?;Ok(())}).await.unwrap();
+    let detail = service
+        .clone()
+        .oneshot(get("/api/characters/2", &friend))
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&to_bytes(detail.into_body(), 10000).await.unwrap())
+            .unwrap()["access"],
+        "play"
+    );
+    assert_eq!(
+        service
+            .clone()
+            .oneshot(get("/api/characters/1/links", &friend))
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let issued = service
+        .clone()
+        .oneshot(post_json(
+            "/api/characters/1/links",
+            &owner,
+            json!({"label":"Friend","sections":["inventory"]}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(issued.status(), 201);
+    let link: Value =
+        serde_json::from_slice(&to_bytes(issued.into_body(), 4096).await.unwrap()).unwrap();
+    let token = link["url"].as_str().unwrap().split_once('#').unwrap().1;
+    let profile = || {
+        Request::get("/api/public/profile")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let response = service.clone().oneshot(profile()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 10000).await.unwrap()).unwrap();
+    assert_eq!(body["sections"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        body["sections"]["inventory"],
+        json!([{"slot":13,"name":"Potion"}])
+    );
+    assert!(!body.to_string().contains("private fixture"));
+    let revoke = format!("/api/links/{}/revoke", link["id"]);
+    assert_eq!(
+        service
+            .clone()
+            .oneshot(post_json(&revoke, &friend, json!({})))
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        service
+            .clone()
+            .oneshot(post_json(&revoke, &owner, json!({})))
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert_eq!(service.oneshot(profile()).await.unwrap().status(), 404);
+}

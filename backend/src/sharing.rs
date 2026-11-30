@@ -1,0 +1,224 @@
+use crate::{
+    auth,
+    db::{ApiError, App, Result},
+    telemetry::label,
+};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode, header},
+};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+const SECTIONS: [&str; 4] = ["equipment", "location", "inventory", "activity"];
+fn missing() -> ApiError {
+    ApiError(StatusCode::NOT_FOUND, "Resource unavailable.")
+}
+
+pub async fn list_links(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let u = auth::user(&app, &headers).await?;
+    Ok(Json(app.db(move|db|{
+        db.query_row("SELECT id FROM sroster_character WHERE id=?1 AND owner_id=?2",params![id,u.id],|_|Ok(()))?;
+        let mut stm=db.prepare("SELECT id,label,sections,unixepoch(revoked_at) FROM sroster_publiclink WHERE character_id=?1 ORDER BY id")?;
+        let rows=stm.query_map([id],|r|{
+            let sections:String=r.get(2)?;
+            Ok(json!({"id":r.get::<_,i64>(0)?,"label":r.get::<_,String>(1)?,
+                "sections":serde_json::from_str::<Vec<String>>(&sections).unwrap_or_default(),"revoked_at":r.get::<_,Option<i64>>(3)?}))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!({"available_sections":SECTIONS,"links":rows}))
+    }).await?))
+}
+#[derive(Deserialize)]
+pub struct LinkRequest {
+    label: String,
+    #[serde(default)]
+    sections: BTreeSet<String>,
+}
+pub async fn issue_link(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(req): Json<LinkRequest>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let u = auth::writer(&app, &headers).await?;
+    if !label(&req.label, 80) || req.sections.iter().any(|s| !SECTIONS.contains(&s.as_str())) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Enter a name and valid link sections.",
+        ));
+    }
+    let token = auth::random();
+    let hash = auth::digest(&token);
+    let link=app.db(move|db|{
+        let inserted=db.execute("INSERT INTO sroster_publiclink (character_id,digest,label,sections,created_at)
+            SELECT id,?1,?2,?3,CURRENT_TIMESTAMP FROM sroster_character WHERE id=?4 AND owner_id=?5",
+            params![hash,req.label.trim(),json!(req.sections).to_string(),id,u.id])?;
+        if inserted==0{return Err(missing())}
+        Ok(db.last_insert_rowid())
+    }).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"id":link,"url":format!("{}/shared/#{token}",app.origin)})),
+    ))
+}
+pub async fn revoke_link(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<StatusCode> {
+    let u = auth::writer(&app, &headers).await?;
+    app.db(move|db|{
+        if db.execute("UPDATE sroster_publiclink SET revoked_at=coalesce(revoked_at,CURRENT_TIMESTAMP) WHERE id=?1
+            AND character_id IN (SELECT id FROM sroster_character WHERE owner_id=?2)",params![id,u.id])?==0{return Err(missing())}
+        Ok(())
+    }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn fields(source: &Value, names: &[&str]) -> Value {
+    let mut safe = json!({});
+    for &name in names {
+        if let Some(v) = source.get(name) {
+            safe[name] = v.clone();
+        }
+    }
+    safe
+}
+pub async fn public_profile(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let hash = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "))
+        .filter(|s| s.len() == 43 && s.is_ascii())
+        .map(auth::digest)
+        .ok_or_else(missing)?;
+    Ok(Json(app.db(move|db|{
+        let (name,server,raw,selected,age):(String,String,String,String,i64)=db.query_row("SELECT c.name,c.server,c.latest,l.sections,
+            unixepoch()-unixepoch(c.received_at) FROM sroster_publiclink l JOIN sroster_character c ON c.id=l.character_id
+            WHERE l.digest=?1 AND l.revoked_at IS NULL",[hash],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+        let source:Value=serde_json::from_str(&raw).map_err(|_|missing())?;
+        let selected:Vec<String>=serde_json::from_str(&selected).map_err(|_|missing())?;
+        let mut sections=json!({});
+        for section in selected {
+            sections[&section]=match section.as_str(){
+                "equipment"=>fields(&source,&["weapon","shield","durability"]),
+                "location"=>fields(&source,&["zone","x","y"]),
+                "activity"=>{let mut s=fields(&source,&["xp_rate","mobs"]);s["online"]=json!(age<=90);s},
+                "inventory"=>source["inventory"].as_array().map(|items|json!(items.iter().map(|i|
+                    fields(i,&["slot","name","quantity","plus","durability"])).collect::<Vec<_>>())).unwrap_or(Value::Null),
+                _=>continue,
+            };
+        }
+        Ok(json!({"character":{"name":name,"server":server,"level":source["level"],"role":source["role"]},"sections":sections}))
+    }).await?))
+}
+
+pub async fn list_grants(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let u = auth::user(&app, &headers).await?;
+    Ok(Json(app.db(move|db|{
+        let mut cs=db.prepare("SELECT id,name,server FROM sroster_character WHERE owner_id=?1 ORDER BY server,name")?;
+        let characters=cs.query_map([u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut acc=db.prepare("SELECT a.id,a.server,(SELECT json_group_array(name) FROM (SELECT name FROM sroster_character c
+            WHERE c.account_id=a.id ORDER BY name)) FROM sroster_gameaccount a WHERE a.owner_id=?1 ORDER BY a.id")?;
+        let accounts=acc.query_map([u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"server":r.get::<_,String>(1)?,
+            "characters":serde_json::from_str::<Vec<String>>(&r.get::<_,String>(2)?).unwrap_or_default()})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut gs=db.prepare("SELECT g.id,p.display_name,g.access,g.character_id,g.account_id FROM sroster_friendgrant g
+            JOIN sroster_player p ON p.id=g.grantee_id LEFT JOIN sroster_character c ON c.id=g.character_id
+            LEFT JOIN sroster_gameaccount a ON a.id=g.account_id WHERE c.owner_id=?1 OR a.owner_id=?1 ORDER BY g.id")?;
+        let grants=gs.query_map([u.id],|r|{
+            let character:Option<i64>=r.get(3)?; let account:Option<i64>=r.get(4)?;
+            Ok(json!({"id":r.get::<_,i64>(0)?,"recipient":r.get::<_,String>(1)?,"access":r.get::<_,String>(2)?,
+                "scope":if character.is_some(){"character"}else{"account"},"target":character.or(account)}))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!({"grants":grants,"characters":characters,"accounts":accounts}))
+    }).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    Account,
+    Character,
+}
+#[derive(Deserialize)]
+pub struct GrantRequest {
+    friend_code: String,
+    scope: Scope,
+    access: String,
+    targets: BTreeSet<i64>,
+}
+pub async fn grant(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(req): Json<GrantRequest>,
+) -> Result<StatusCode> {
+    let u = auth::writer(&app, &headers).await?;
+    let code = uuid::Uuid::parse_str(req.friend_code.trim())
+        .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid friend code."))?
+        .simple()
+        .to_string();
+    if !["read", "play"].contains(&req.access.as_str())
+        || req.targets.is_empty()
+        || req.targets.len() > 100
+        || req.targets.iter().any(|id| *id <= 0)
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Select valid targets and access.",
+        ));
+    }
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let friend: i64 = tx
+            .query_row(
+                "SELECT id FROM sroster_player WHERE friend_code=?1",
+                [code],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(missing)?;
+        if friend == u.id {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Choose another player."));
+        }
+        let (table, column) = match req.scope {
+            Scope::Account => ("sroster_gameaccount", "account_id"),
+            Scope::Character => ("sroster_character", "character_id"),
+        };
+        let sql = format!(
+            "INSERT INTO sroster_friendgrant(grantee_id,{column},access)
+            SELECT ?1,id,?2 FROM {table} WHERE id=?3 AND owner_id=?4
+            ON CONFLICT(grantee_id,{column}) DO UPDATE SET access=excluded.access"
+        );
+        for id in req.targets {
+            if tx.execute(&sql, params![friend, req.access, id, u.id])? == 0 {
+                return Err(missing());
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    })
+    .await?;
+    app.notify();
+    Ok(StatusCode::NO_CONTENT)
+}
+pub async fn revoke_grant(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<StatusCode> {
+    let u = auth::writer(&app, &headers).await?;
+    app.db(move|db|{
+        if db.execute("DELETE FROM sroster_friendgrant WHERE id=?1 AND (character_id IN
+            (SELECT id FROM sroster_character WHERE owner_id=?2) OR account_id IN (SELECT id FROM sroster_gameaccount WHERE owner_id=?2))",params![id,u.id])?==0{return Err(missing())}
+        Ok(())
+    }).await?;
+    app.notify();
+    Ok(StatusCode::NO_CONTENT)
+}
