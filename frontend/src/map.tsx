@@ -8,13 +8,15 @@ import { RouteScript, type RoutePreview } from "./route-preview";
 import { Gameplay } from "./gameplay";
 import type { DestinationDraft } from "./native-route";
 import { coordinates, maxStops, orderedPoints, useWaypointPlan, type Coordinates, type Placement, type WaypointDraft, type WaypointPlan } from "./lib/route-draft";
+import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 
 type Point = { x: number; y: number };
 type Marker = Point & { name: string; region: number };
 type Located = Character & Point & { region: number };
 type Layer = "monsters" | "npcs" | "drops";
 type MapLayer = Layer | "characters" | "names" | "training_radius";
-type Preferences = { layers: MapLayer[]; hidden: MapLayer[] };
+type Preferences = { layers: MapLayer[]; hidden: MapLayer[]; events?: MapEventSettings };
+type MapFit = "focus" | "party" | "route" | "waypoints" | "event";
 type Frame = {
   at: number | null;
   layers: Record<Layer, Marker[] | null> | null;
@@ -52,15 +54,18 @@ function Scene({
   at,
   draft,
   onDraft,
+  worldEvents = false,
 }: {
   focus: Located;
   members: Located[];
   at: number;
   draft: string;
   onDraft: (value: string) => void;
+  worldEvents?: boolean;
 }) {
   const [scale, setScale] = useState(1);
-  const [fit, setFit] = useState<"focus" | "party" | "route" | "waypoints">("focus");
+  const [fit, setFit] = useState<MapFit>("focus");
+  const [selectedEvent, setSelectedEvent] = useState<number>();
   const [preview, setPreview] = useState<{ route: RoutePreview; source?: WaypointPlan } | null>(null);
   const [destination, setDestination] = useState<DestinationDraft>({
     region: String(focus.region),
@@ -103,6 +108,27 @@ function Scene({
       void cache.invalidateQueries({ queryKey: preferenceKey });
     },
   });
+  const eventSettings = worldEvents ? preferences.data?.events : undefined;
+  const updateEvents = useMutation({
+    mutationFn: (change: Partial<MapEventSettings>) => api<Preferences>("/api/map/preferences/events", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": session.data?.csrf_token ?? "" },
+      body: JSON.stringify(change),
+    }),
+    onSuccess: (next) => cache.setQueryData(preferenceKey, next),
+    onSettled: () => { void cache.invalidateQueries({ queryKey: preferenceKey }); },
+  });
+  const eventFeed = useMapEvents(focus.id, focus.region, focus.server, eventSettings);
+  const eventFrame = eventSettings?.visible && !eventFeed.isError ? eventFeed.data : undefined;
+  const eventMarkers = eventFrame?.server === focus.server && eventFrame.region === focus.region
+    ? eventFrame.markers.filter((marker) => !hidden.includes(marker.character_id)
+      && marker.at >= Math.max(eventFrame.now, at) - (eventSettings?.hours ?? 1) * 3600)
+    : [];
+  const activeEvent = eventMarkers.find((marker) => marker.id === selectedEvent);
+  function centerEvent(marker: EventMarker) {
+    setSelectedEvent(marker.id);
+    center("event");
+  }
   const shown = (layer: MapLayer) => !preferences.data?.hidden.includes(layer);
   const rings = shown("training_radius");
   const labels = shown("names");
@@ -132,7 +158,7 @@ function Scene({
         ? [...points]
       : fit === "party" && visible.length
         ? [...visible]
-        : [focus];
+        : fit === "event" && activeEvent ? [activeEvent] : [focus];
   if (fit === "party" && rings) {
     for (const a of areas)
       anchors.push(
@@ -242,7 +268,7 @@ function Scene({
       (_, i) => (Math.ceil(start / tick) + i) * tick,
     ).filter((v) => v <= end);
   const plotLayers = frame.data?.layers;
-  function center(target: "focus" | "party" | "route" | "waypoints") {
+  function center(target: MapFit) {
     setFit(target);
     setScale(1);
     setOffset({ x: 0, y: 0 });
@@ -271,6 +297,9 @@ function Scene({
           <Button variant="outline" onClick={() => center("focus")}>
             Recenter
           </Button>
+          {worldEvents && <Button variant="outline" aria-pressed={eventSettings?.visible ?? false}
+            disabled={!eventSettings || updateLayer.isPending || updateEvents.isPending || !!session.data?.user?.locked}
+            onClick={() => updateEvents.mutate({ visible: !eventSettings?.visible })}>Events</Button>}
           {canCalculate && (
             <Button
               variant="outline"
@@ -469,6 +498,8 @@ function Scene({
                   )}
                 </g>
               ))}
+            <MapEventPins markers={eventMarkers} selected={activeEvent} projectX={projectX} projectY={projectY}
+              focus={picking ? null : centerEvent} />
             <g className="map-waypoints">
               {points.slice(1).map((point, i) => <line key={point.draft.id}
                 x1={projectX(points[i].x)} y1={projectY(points[i].y)} x2={projectX(point.x)} y2={projectY(point.y)}
@@ -486,6 +517,7 @@ function Scene({
             disabled={
               !preferences.data ||
               updateLayer.isPending ||
+              updateEvents.isPending ||
               !!session.data?.user?.locked
             }
           >
@@ -546,6 +578,8 @@ function Scene({
               </label>
             ))}
           </fieldset>
+          {eventSettings?.visible && <EventFilters settings={eventSettings}
+            update={updateEvents.mutate} disabled={updateEvents.isPending || updateLayer.isPending || !!session.data?.user?.locked} />}
           <fieldset>
             <legend>Characters</legend>
             {members.map((c) => (
@@ -571,6 +605,10 @@ function Scene({
         <p role="alert">{(preferences.error || updateLayer.error)?.message}</p>
       )}
       {frame.isError && <p role="alert">{frame.error.message}</p>}
+      {updateEvents.error && <p role="alert">{updateEvents.error.message}</p>}
+      {eventSettings?.visible && (eventFeed.error ? <p role="alert">{eventFeed.error.message}</p>
+        : <MapEventList markers={eventMarkers} selected={activeEvent} focus={centerEvent}
+          loading={eventFeed.isLoading} truncated={!!eventFrame?.truncated} />)}
       <div className="actions map-pan">
         {(
           [
@@ -769,6 +807,7 @@ function FleetMap({
               (c) => c.server === focus.server && c.region === focus.region,
             )}
             at={roster.data.now}
+            worldEvents={!embedded}
           />
         ) : (
           <p>

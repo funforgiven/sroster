@@ -175,6 +175,30 @@
   stroke-width: 2;
   pointer-events: none;
 }
+.map-event-pin {
+  color: var(--mint);
+  cursor: pointer;
+}
+.map-event-pin.death { color: #ffaaa1; }
+.map-event-pin.rare_drop { color: var(--gold); }
+.map-event-pin circle {
+  fill: #121e22;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.map-event-pin path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+.map-events-list ul {
+  display: grid;
+  gap: 0.4rem;
+  max-height: 20rem;
+  overflow: auto;
+  margin-block: 0.5rem;
+}
 .map-gridline line {
   stroke: #2d3e42;
   stroke-width: 0.8;
