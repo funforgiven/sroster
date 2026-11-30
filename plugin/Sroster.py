@@ -433,7 +433,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA):
     for state in ("botting", "tracing"):
         if type(me.get(state)) is bool:
             data[state] = me[state]
-    data["game_session"] = uuid.uuid5(PUBLISHER_SESSION, str(game_epoch)).hex
+    data["game_session"] = game_session_id(game_epoch)
     # Keep the native account ID in the authenticated envelope. It is never
     # part of a character view; the receiver uses it for account-scoped grants.
     if type(me.get("account_id")) is int and 0 < me["account_id"] < 2**63:
@@ -558,7 +558,7 @@ def post(config, data, route="report", expected_credential=None):
     with client.open(req, timeout=8) as response:
         if response.status == 204:
             return None
-        if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding"):
+        if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next"):
             raw = response.read(4097)
             if len(raw) <= 4096:
                 return json.loads(raw)
@@ -586,16 +586,46 @@ def event_scope(config, server, name, account):
 
 ChatReport = namedtuple("ChatReport", "config target session key_file")
 ChatPairing = namedtuple("ChatPairing", "session key_id binding cipher")
+CHAT_SEND_METHODS = {
+    "all": "All", "private": "Private", "party": "Party", "guild": "Guild",
+    "union": "Union", "stall": "Stall", "note": "Note", "global": "Global",
+}
+CHAT_TARGETED = {"private", "note"}
 
 
-def chat_key_file(config, target):
+def chat_entry(config, target):
     entries = config.get("chat_characters")
     if not isinstance(entries, list) or not selected(config, target):
         return None
-    paths = [entry.get("key_file") for entry in entries if matches([entry], target)]
-    if len(paths) == 1 and isinstance(paths[0], str) and paths[0]:
-        return CONFIG.parent / paths[0]
+    candidates = [entry for entry in entries if matches([entry], target)]
+    if len(candidates) == 1:
+        return candidates[0]
     return None
+
+
+def chat_key_file(config, target):
+    path = (chat_entry(config, target) or {}).get("key_file")
+    return CONFIG.parent / path if isinstance(path, str) and path else None
+
+
+def configured_chat_sends(config, target):
+    entry = chat_entry(config, target) or {}
+    channels = entry.get("send_channels")
+    if isinstance(channels, list):
+        return [channel for channel in CHAT_SEND_METHODS if channel in channels]
+    return []
+
+
+def native_chat_sends(config, target):
+    channels = configured_chat_sends(config, target)
+    if not channels:
+        return {}
+    try:
+        import phBotChat
+    except ImportError:
+        return {}
+    methods = {channel: getattr(phBotChat, CHAT_SEND_METHODS[channel], None) for channel in channels}
+    return {channel: send for channel, send in methods.items() if callable(send)}
 
 
 def chat_b64(value):
@@ -632,6 +662,54 @@ def chat_session():
     return None
 
 
+def game_session_id(epoch):
+    return uuid.uuid5(PUBLISHER_SESSION, str(epoch)).hex
+
+
+def read_sealed_chat(value, minimum, maximum):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        raise ValueError("Invalid sealed chat.")
+    if len(value) > (maximum * 4 + 2) // 3:
+        raise ValueError("Invalid sealed chat.")
+    raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    if not minimum <= len(raw) <= maximum or chat_b64(raw) != value:
+        raise ValueError("Invalid sealed chat.")
+    return raw
+
+
+def open_chat_send(pairing, message):
+    nonce = read_sealed_chat(message["nonce"], 12, 12)
+    ciphertext = read_sealed_chat(message["ciphertext"], 17, 1024)
+    aad = f"sroster-chat-v1\nsend\n{pairing.binding}\n{message['id']}\n{message['session']}".encode()
+    content = json.loads(pairing.cipher.decrypt(nonce, ciphertext, aad).decode("utf-8"))
+    if not isinstance(content, dict) or set(content) != {"channel", "target", "text"}:
+        raise ValueError("Invalid chat send.")
+    channel, target, text = content["channel"], content["target"], content["text"]
+    if not isinstance(channel, str) or channel not in CHAT_SEND_METHODS:
+        raise ValueError("Invalid chat channel.")
+    if channel in CHAT_TARGETED:
+        if not valid_label(target, 64) or target != target.strip():
+            raise ValueError("Invalid chat target.")
+    elif target is not None:
+        raise ValueError("Invalid chat target.")
+    if (not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 512
+            or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in text)):
+        raise ValueError("Invalid chat text.")
+    return channel, target, text
+
+
+def acknowledge_chat_send(report, message, success):
+    data = {key: report.target[key] for key in ("server", "name")}
+    data.update(binding=message["binding"], session=message["session"], success=success)
+    for _ in range(2):
+        try:
+            post(report.config, data, "chat/send/" + message["id"] + "/ack",
+                 expected_credential=report.session[0][-1])
+            return
+        except (OSError, ValueError):
+            continue
+
+
 class ChatCapture:
     def __init__(self):
         self.lock = threading.Lock()
@@ -639,6 +717,7 @@ class ChatCapture:
         self.probed = None
         self.pairing = None
         self.packets = deque(maxlen=128)
+        self.pending_send = queue.Queue(maxsize=1)
         self.worker = None
         self.next_tick = 0
 
@@ -646,6 +725,10 @@ class ChatCapture:
         self.probed = None
         self.pairing = None
         self.packets.clear()
+        try:
+            self.pending_send.get_nowait()
+        except queue.Empty:
+            pass
 
     def reset(self):
         with self.lock:
@@ -676,8 +759,10 @@ class ChatCapture:
                 self.report = None
                 self.clear_pairing()
                 return
+            send_enabled = bool(configured_chat_sends(report.config, report.target))
             if (now < self.next_tick or (self.worker and self.worker.is_alive())
-                    or (self.probed is report and not self.packets)):
+                    or (self.probed is report and not self.packets
+                        and (self.pairing is None or not send_enabled))):
                 return
             self.next_tick = now + 2
             self.worker = threading.Thread(target=self.transfer, args=(report,), daemon=True)
@@ -728,6 +813,8 @@ class ChatCapture:
             pairing = self.use_key(report, raw)
             if pairing is None:
                 return
+            if configured_chat_sends(report.config, report.target) and self.pending_send.empty():
+                self.poll_send(report, pairing)
             cutoff = int(time.time()) - 590
             with self.lock:
                 if self.report is not report or self.pairing is not pairing or chat_session() != report.session:
@@ -761,6 +848,60 @@ class ChatCapture:
             if self.report is report:
                 self.clear_pairing()
                 self.probed = report
+
+    def advertise_send(self, config, me, payload):
+        with self.lock:
+            pairing = self.pairing
+            if (pairing is None or pairing.session != chat_session()
+                    or self.report is None or self.report.config != config):
+                return
+        channels = native_chat_sends(config, me)
+        if channels:
+            payload.update(chat_send_binding=pairing.binding, chat_send_channels=list(channels))
+
+    def poll_send(self, report, pairing):
+        session = game_session_id(report.session[1])
+        response = post(report.config, {"target": report.target, "binding": pairing.binding, "session": session},
+                        "chat/send/next", expected_credential=report.session[0][-1])
+        message = response.get("message") if isinstance(response, dict) else None
+        if not isinstance(message, dict) or message.get("binding") != pairing.binding or message.get("session") != session:
+            return
+        id = message.get("id")
+        expires = message.get("expires")
+        if (not isinstance(id, str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", id)
+                or type(expires) is not int or time.time() >= expires):
+            return
+        with self.lock:
+            if self.pairing is pairing and chat_session() == report.session and self.pending_send.empty():
+                self.pending_send.put_nowait((report, pairing, message))
+
+    def dispatch_send(self):
+        try:
+            report, pairing, message = self.pending_send.get_nowait()
+        except queue.Empty:
+            return
+        with self.lock:
+            if (self.pairing is not pairing or chat_session() != report.session
+                    or time.time() >= message["expires"]):
+                return
+        try:
+            me = get_character_data() or {}
+            config = read_config()
+            if config != report.config or event_scope(config, me["server"], me["name"], me.get("account_id")) != report.session[0]:
+                return
+            raw = read_chat_key(report.key_file)
+            if raw is None or hashlib.sha256(raw).hexdigest() != pairing.key_id:
+                return
+            channel, target, text = open_chat_send(pairing, message)
+            sender = native_chat_sends(config, me).get(channel)
+            with self.lock:
+                if self.pairing is not pairing or chat_session() != report.session or time.time() >= message["expires"]:
+                    return
+            # The native message API runs once on phBot's event thread.
+            success = sender is not None and (sender(text) if target is None else sender(target, text)) is True
+        except Exception:
+            success = False
+        threading.Thread(target=acknowledge_chat_send, args=(report, message, success), daemon=True).start()
 
     def capture(self, kind, sender, message):
         with self.lock:
@@ -1500,6 +1641,7 @@ def event_loop():
         disconnect_request = None
     handle_command()
     handle_route()
+    chat_capture.dispatch_send()
     now = time.monotonic()
     if now >= next_report and not (worker and worker.is_alive()):
         next_report = now + 20
@@ -1516,6 +1658,7 @@ def event_loop():
                     native_area = get_training_area()
                     payload = collect(me, containers, nearby, native_area=native_area)
                     observe_game_frame(active_config, payload)
+                    chat_capture.advertise_send(active_config, me, payload)
                     payload["bot_controls"] = matches(active_config.get("command_characters"), me)
                     payload["radius_controls"] = radius_enabled(active_config, me)
                     payload["return_controls"] = action_enabled(active_config, me, "return_to_town")

@@ -181,6 +181,85 @@ class PublisherTests(unittest.TestCase):
         chat.tick(self.config, time.monotonic())
         self.assertIsNone(chat.report)
 
+    def test_outgoing_chat_dispatches_once_and_rechecks_live_channel_scope(self):
+        import sys
+        from uuid import uuid4
+
+        try:
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        except ImportError:
+            self.skipTest("Install optional cryptography to exercise sealed outgoing chat")
+        config, key, key_path, report = self.chat_opt_in()
+        config["chat_characters"][0]["send_channels"] = ["private", "party", "gm"]
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        chat = self.plugin.chat_capture
+        target = {field: report[field] for field in ("server", "name", "at")}
+        binding = str(uuid4())
+        session = report["game_session"]
+        chat.accept_report(config, target, self.plugin.chat_session())
+        native = ModuleType("phBotChat")
+        native.Private = MagicMock(return_value=True)
+        native.Party = MagicMock(return_value=True)
+        native.Guild = MagicMock(return_value=True)
+        native.Notice = MagicMock(return_value=True)
+        body = {"channel": "private", "target": "FixtureRecipient", "text": "Fixture message"}
+
+        def envelope(values, *, sealed_for=session):
+            id = str(uuid4())
+            nonce = os.urandom(12)
+            aad = f"sroster-chat-v1\nsend\n{binding}\n{id}\n{sealed_for}".encode()
+            sealed = AESGCM(key).encrypt(nonce, json.dumps(values).encode(), aad)
+            return {"id": id, "binding": binding, "session": session, "expires": int(time.time()) + 40,
+                    "nonce": self.plugin.chat_b64(nonce), "ciphertext": self.plugin.chat_b64(sealed)}
+
+        claimed = envelope(body)
+
+        def reply(_config, _payload, route, **_auth):
+            if route == "chat/binding":
+                return {"binding": binding}
+            if route == "chat/send/next":
+                return {"message": claimed}
+            return None
+
+        with patch.dict(sys.modules, phBotChat=native), \
+             patch.object(self.plugin, "post", side_effect=reply) as post, \
+             patch.object(self.plugin.threading, "Thread") as ack:
+            before = {}
+            chat.advertise_send(config, self.plugin.get_character_data(), before)
+            self.assertFalse(before)
+            chat.transfer(chat.report)
+            capabilities = {}
+            chat.advertise_send(config, self.plugin.get_character_data(), capabilities)
+            self.assertEqual(capabilities, {"chat_send_binding": binding, "chat_send_channels": ["private", "party"]})
+            self.assertEqual(post.call_args.args[1], {"target": target, "binding": binding, "session": session})
+            chat.dispatch_send()
+            chat.dispatch_send()
+            native.Private.assert_called_once_with("FixtureRecipient", "Fixture message")
+            args = ack.call_args.kwargs["args"]
+            self.assertIs(args[-1], True)
+            self.plugin.acknowledge_chat_send(*args)
+            self.assertEqual(post.call_args.args[1], {
+                "server": "Legion", "name": "Blade", "binding": binding, "session": session, "success": True,
+            })
+            self.assertNotIn("Fixture message", repr(post.call_args_list))
+            self.assertNotIn("FixtureRecipient", repr(post.call_args_list))
+
+            claimed = envelope({**body, "channel": "guild", "target": None})
+            chat.transfer(chat.report)
+            chat.dispatch_send()
+            self.assertIs(ack.call_args.kwargs["args"][-1], False)
+            claimed = envelope(body, sealed_for="f" * 32)
+            chat.transfer(chat.report)
+            chat.dispatch_send()
+            self.assertIs(ack.call_args.kwargs["args"][-1], False)
+            claimed = envelope(body)
+            chat.transfer(chat.report)
+            key_path.write_text("invalid key", encoding="ascii")
+            chat.dispatch_send()
+            self.assertEqual(native.Private.call_count, 1)
+            native.Guild.assert_not_called()
+            native.Notice.assert_not_called()
+
     @unittest.skipUnless(os.environ.get("SROSTER_TEST_API"), "set SROSTER_TEST_API to the built Axum binary")
     def test_native_snapshot_and_containers_reach_axum(self):
         db_path = self.root / "test.db"

@@ -334,6 +334,8 @@ The browser requests the sender's current capability separately from the inbox. 
 
 Use AES-256-GCM with a random 12-byte nonce, a 16-byte tag appended to the ciphertext and UTF-8 associated data `sroster-chat-v1\nsend\n{binding}\n{id}\n{session}`. The encrypted UTF-8 JSON body carries `{channel,target,text}`. `target` is a name for private messages and notes and null for other channels. Nonce and ciphertext use unpadded base64url. The sealed body limit is 1,024 bytes.
 
+On the publisher, a character entry may enable individual channels in `send_channels`. After confirming the pairing, the plugin advertises the enabled callable methods on its next report. It rechecks the local config, key, character and game session on the event thread, authenticates the envelope and calls the matching phBot method once. The plaintext limit is 512 UTF-8 bytes and a target is at most 64 code points. A successful acknowledgement means the native method accepted the send. [phBot chat API](https://plugins.phbot.org/chat-api)
+
 The queue expires after 60 seconds. A dispatched message with no acknowledgement becomes unconfirmed and will not be dispatched again. A queued message is cancelled if the browser session is revoked, the pairing changes or the sender's next report changes its chat capabilities or game login. The claim also checks the current dashboard lock. Receipts contain only status and timing metadata and expire after 24 hours. Snapshots omit the outgoing queue.
 
 ## Saved protection settings

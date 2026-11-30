@@ -82,6 +82,8 @@ Add a `chat_characters` array to `Config/Sroster.json` and specify exactly one e
 
 Capture begins after the character's next accepted report and successful pairing check. Open **Game chat** on the character page or **Chat** in the dashboard console. To open the same inbox in another browser, sign in as the owner and import the same key. **Remember key in this browser** saves a non-extractable key locally. **Forget browser key** removes that copy. Remove the character's config entry to pause capture, or remove the pairing to clear the retained encrypted inbox. [Chat protocol](docs/api.md#encrypted-game-chat)
 
+To enable outgoing chat for a paired character, add a `send_channels` list to its `chat_characters` entry, for example `["private", "party"]`. Capture works without a send list. The publisher only advertises channels it can call in phBot. Use a disposable pairing and consenting recipients for the final outbound checks, and verify the native behavior of global chat before opting into it.
+
 ### Rotate a publisher credential
 
 On **Installations**, choose **Rotate credential** for the PC. Replace its private token file with the one-time replacement. The first fresh report activates it for the same installation, invalidates the previous credential and updates **Last rotated**. If the replacement was lost before installation, choose **Cancel rotation** and issue a new one. A pending replacement expires after 15 minutes.
