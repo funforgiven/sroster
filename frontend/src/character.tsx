@@ -22,6 +22,9 @@ const MarkButton = lazy(() => import("./history-mark"));
 const GuildStorage = lazy(() => import("./guild-storage"));
 const GameChat = lazy(() => import("./chat"));
 const DashboardConsole = lazy(() => import("./dashboard-console"));
+const PartyRoster = lazy(() => import("./social").then((m) => ({ default: m.PartyRoster })));
+const GuildRoster = lazy(() => import("./social").then((m) => ({ default: m.GuildRoster })));
+const AcademyRoster = lazy(() => import("./social").then((m) => ({ default: m.AcademyRoster })));
 
 const vitals = {
   hp: "HP", hp_max: "Max HP", mp: "MP", mp_max: "Max MP", dead: "Dead",
@@ -185,6 +188,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   const canWrite = unlocked && access !== "read" && character.bot_controls === true;
   const active = selectedCharacterPanel(panel, owner);
   const gameplay = { id, csrf, canWrite, character };
+  const partyCount = typeof character.party_size === "number" ? character.party_size : undefined;
 
   function renderPanel() {
     switch (active) {
@@ -205,7 +209,9 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         </section>,
         supplies: <Fields title="Supplies" character={character} fields={supplies} showGold />,
         training: <Fields title="Training area" character={character} fields={training} />,
-        party: <Fields title="Party" character={character} fields={{ party_size: "Reported party size" }} />,
+        party: <Suspense fallback={<p role="status">Opening party…</p>}>
+          <PartyRoster id={id} reportedCount={partyCount} compact />
+        </Suspense>,
         stall: <Suspense fallback={<p role="status">Opening stall…</p>}>
           <CharacterStall id={character.id} csrf={csrf} canPublish={owner && unlocked} />
         </Suspense>,
@@ -232,7 +238,10 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <Gameplay {...gameplay} variant="training" />
       </>;
       case "protection": return <SavedProtection id={id} expanded />;
+      case "party": return <PartyRoster id={id} reportedCount={partyCount} />;
       case "players": return <Gameplay {...gameplay} variant="players" />;
+      case "guild": return <GuildRoster id={id} name={typeof character.guild === "string" ? character.guild : undefined} />;
+      case "academy": return <AcademyRoster id={id} />;
       case "guild-storage": return <GuildStorage character={id} />;
       case "sharing": return <>
         {unlocked && <section className="panel">
