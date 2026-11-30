@@ -25,11 +25,14 @@ SOFTWARE.
 """
 
 import json
+import hashlib
 import re
 import queue
 import ssl
 import threading
 import time
+import uuid
+from collections import deque
 from pathlib import Path
 from urllib import error, parse, request
 
@@ -61,6 +64,12 @@ pending = queue.Queue(maxsize=1)
 next_poll = 0
 active_config = None
 last_containers = None
+event_buffer = deque(maxlen=1024)
+event_lock = threading.Lock()
+EVENT_TYPES = {
+    0: "unique", 3: "transport_death", 4: "attack", 5: "rare_drop",
+    6: "drop", 7: "death", 8: "alchemy", 9: "gm",
+}
 WEAPONS = {
     "EU_SWORD": "Warrior",
     "EU_TSWORD": "Warrior",
@@ -169,6 +178,8 @@ def collect(me, containers=None):
             "gold",
         )
     }
+    if type(me.get("botting")) is bool:
+        data["botting"] = me["botting"]
     # Keep the native account ID in the authenticated envelope. It is never
     # part of a character view; the receiver uses it for account-scoped grants.
     if type(me.get("account_id")) is int and 0 < me["account_id"] < 2**63:
@@ -261,7 +272,7 @@ def matches(characters, me):
     )
 
 
-def post(config, data, route="report"):
+def post(config, data, route="report", expected_credential=None):
     endpoint = config["endpoint"]
     url = parse.urlsplit(endpoint)
     if (url.scheme != "https" or not url.hostname or url.username is not None
@@ -274,6 +285,8 @@ def post(config, data, route="report"):
     token = (CONFIG.parent / config["token_file"]).read_text(encoding="ascii").strip()
     if not re.fullmatch(r"sroster_[A-Za-z0-9_-]{43}", token):
         raise ValueError("Invalid installation credential")
+    if expected_credential is not None and hashlib.sha256(token.encode()).digest() != expected_credential:
+        raise ValueError("Installation changed")
     ca_file = config.get("ca_file")
     context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
     client = request.build_opener(NoRedirect(), request.HTTPSHandler(context=context))
@@ -302,12 +315,76 @@ def send(config, data):
         outcome = type(exc).__name__
 
 
+def event_scope(config, server, name, account):
+    credential = (CONFIG.parent / config["token_file"]).read_bytes().strip()
+    account = account if type(account) is int and 0 < account < 2**63 else None
+    return (server, name, account, config["endpoint"], hashlib.sha256(credential).digest())
+
+
+def handle_event(t, data):
+    kind = EVENT_TYPES.get(t)
+    if not kind:
+        return
+    try:
+        me = get_character_data() or {}
+        config = read_config()
+        if not config or not me.get("name") or not me.get("server") or not selected(config, me):
+            return
+        event = {"id": str(uuid.uuid4()), "at": int(time.time()), "kind": kind}
+        if kind in ("drop", "rare_drop"):
+            model = int(data)
+            if not 0 < model < 2**32:
+                return
+            event["amount"] = model
+            lookup = getattr(phBot, "get_item", None)
+            item = lookup(model) if lookup else None
+            if isinstance(item, dict):
+                data = item.get("name")
+            else:
+                data = None
+        if kind in ("unique","attack","gm","drop","rare_drop") and isinstance(data,str):
+            name = data.strip()[:120]
+            if name and name.isprintable():
+                event["label"] = name
+        scope = event_scope(config,me["server"],me["name"],me.get("account_id"))
+        with event_lock:
+            event_buffer.append((scope, event))
+    except (OSError, ValueError, TypeError, KeyError):
+        return
+
+
+def publish_events(config, report):
+    with event_lock:
+        if not event_buffer:
+            return
+    try:
+        target = event_scope(config, report["server"], report["name"], report.get("game_account_id"))
+    except (OSError, KeyError):
+        return
+    now = int(time.time())
+    with event_lock:
+        batch = [e for identity,e in event_buffer if identity==target and now-86400<=e["at"]<=now+75][:128]
+    if not batch:
+        return
+    envelope = {k: report[k] for k in ("server","name","at")}
+    try:
+        post(config, dict(envelope, events=batch), "events", expected_credential=target[-1])
+    except (OSError, ValueError):
+        return
+    delivered = {e["id"] for e in batch}
+    with event_lock:
+        kept = [(identity,e) for identity,e in event_buffer if e["id"] not in delivered and e["at"]>=now-86400]
+        event_buffer.clear()
+        event_buffer.extend(kept)
+
+
 def publish(config, data, containers):
     global last_containers
     send(config, data)
     if outcome != "sent":
         last_containers = None
         return
+    publish_events(config, data)
     identity = (data["server"], data["name"], data.get("game_account_id"), config)
     now = time.monotonic()
     prior = {}

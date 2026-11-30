@@ -183,3 +183,23 @@ class PublisherTests(unittest.TestCase):
             self.plugin.publish(self.config, report, changed)
             uploads = [call.args[1]["containers"] for call in post.call_args_list if len(call.args)==3]
             self.assertEqual(uploads, [captured, {"pickup_pet":None}, changed])
+
+    def test_native_events_retry_without_retargeting_or_collecting_chat(self):
+        with patch.object(self.plugin.phBot, "get_item", create=True, return_value={"name":"Test elixir"}):
+            self.plugin.handle_event(5,"123")
+            self.plugin.handle_event(4,"Test attacker")
+            self.plugin.handle_event(42,"ignored payload")
+        report = self.plugin.collect(self.plugin.get_character_data())
+        with patch.object(self.plugin,"post",side_effect=OSError) as post:
+            self.plugin.publish_events(self.config,{**report,"name":"Another character"})
+            post.assert_not_called()
+            self.plugin.publish_events(self.config,report)
+            first = post.call_args.args[1]["events"]
+        with patch.object(self.plugin,"post") as post:
+            self.plugin.publish_events(self.config,report)
+            self.plugin.publish_events(self.config,report)
+            post.assert_called_once()
+            self.assertEqual(post.call_args.args[1]["events"],first)
+        self.assertEqual([e["kind"] for e in first], ["rare_drop","attack"])
+        self.assertEqual(first[0]["amount"],123)
+        self.assertEqual(first[0]["label"],"Test elixir")
