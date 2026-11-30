@@ -168,6 +168,20 @@
   background: var(--table-surface);
 }
 
+.alchemy-workspace { container-type: inline-size; }
+.alchemy-gear {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(17rem, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+.alchemy-gear > * { min-inline-size: 0; }
+.alchemy-gear fieldset { min-inline-size: 0; }
+.alchemy-item-picker select { display: block; max-inline-size: 100%; }
+@container (max-width: 44rem) {
+  .alchemy-gear { grid-template-columns: minmax(0, 1fr); }
+}
+
 .layout-gallery-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));

@@ -13,7 +13,8 @@ async fn plus_jobs_follow_current_gear_and_attempts_are_scoped_and_deduplicated(
     let revision = "a".repeat(64);
     let start = "b".repeat(64);
     let report = json!({"bot_controls":true,"alchemy_plus_items":{"13":revision,"012":revision},
-        "alchemy_start_revision":start,"inventory":[{"slot":13,"name":"Blade","model":14,"plus":3}]});
+        "alchemy_start_revision":start,"inventory":[{"slot":13,"name":"Blade","model":14,"plus":3},
+            {"slot":14,"name":"Carried potion fixture","model":98,"plus":0}]});
     let latest = crate::telemetry::clean(114, report.as_object().unwrap());
     assert_eq!(latest["alchemy_plus_items"], json!({"13":revision}));
     let at: i64 = app.db(move |db| {
@@ -45,6 +46,13 @@ async fn plus_jobs_follow_current_gear_and_attempts_are_scoped_and_deduplicated(
         Ok(())
     }).await.unwrap();
     assert_eq!(queue("add_alchemy_plus", arguments(3)).await, 409);
+    let detail = read("/api/characters/1").await;
+    let detail: Value = serde_json::from_slice(&to_bytes(detail.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(detail["character"]["inventory"][1]["name"], "Carried potion fixture");
+    assert!(detail["character"]["alchemy_plus_items"].get("14").is_none());
+    let mut viewing_only = arguments(5);
+    viewing_only["slot"] = json!(14);
+    assert_eq!(queue("add_alchemy_plus", viewing_only).await, 409);
     let mut malformed = arguments(5);
     malformed["attempts"] = json!(0);
     assert_eq!(queue("add_alchemy_plus", malformed).await, 400);

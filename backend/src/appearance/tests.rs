@@ -95,11 +95,29 @@ async fn appearance_is_shared_across_own_sessions_and_isolated_from_other_player
         assert_eq!(result.0, StatusCode::OK);
         assert_eq!(result.1["locale"], locale);
     }
+    let alchemy_scope = |session: &str, csrf: &str, revision: i64, show_all: bool| {
+        send("PUT", Some(session), csrf, json!({"revision":revision,"alchemy_show_all_items":show_all}))
+    };
+    assert_eq!(alchemy_scope(&friend, "bad", 13, true).await.0, StatusCode::FORBIDDEN);
+    let shown = alchemy_scope(&friend, "fixture-csrf", 13, true).await;
+    assert_eq!(shown.0, StatusCode::OK);
+    assert_eq!(shown.1["alchemy_show_all_items"], true);
+    assert_eq!(get(Some(&second)).await.1, shown.1);
+    assert_eq!(get(Some(&owner)).await.1, initial);
+    assert_eq!(alchemy_scope(&second, "fixture-csrf", 13, false).await.0, StatusCode::CONFLICT);
+    let older = set(&second, "fixture-csrf", 14, "full", None).await;
+    assert_eq!(older.0, StatusCode::OK);
+    assert_eq!(older.1["alchemy_show_all_items"], true);
+    let hidden = alchemy_scope(&friend, "fixture-csrf", 15, false).await;
+    assert_eq!(hidden.0, StatusCode::OK);
+    assert!(hidden.1.get("alchemy_show_all_items").is_none());
+    assert_eq!(get(Some(&second)).await.1, hidden.1);
     app.db(|db| {
         db.execute("INSERT INTO dashboard_pins(player,encoded) VALUES(2,'fixture')", [])?;
         Ok(())
     }).await.unwrap();
     assert_eq!(get(Some(&second)).await.1["locale"], "en");
-    assert_eq!(theme(&second, 13, "light").await.0, StatusCode::LOCKED);
-    assert_eq!(language(&second, 13, "tr").await.0, StatusCode::LOCKED);
+    assert_eq!(theme(&second, 16, "light").await.0, StatusCode::LOCKED);
+    assert_eq!(language(&second, 16, "tr").await.0, StatusCode::LOCKED);
+    assert_eq!(alchemy_scope(&second, "fixture-csrf", 16, true).await.0, StatusCode::LOCKED);
 }

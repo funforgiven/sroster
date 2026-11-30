@@ -1,9 +1,24 @@
 import { useState } from "react";
+import { Tabs } from "@base-ui/react/tabs";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "./components/ui/button";
-import { api, post, type Character, type Item } from "./lib/api";
+import { Button, buttonVariants } from "./components/ui/button";
+import { alchemyChoices, type AlchemyChoice } from "./lib/alchemy-choices";
+import { api, post, type Character } from "./lib/api";
+import { useAppearance, useSaveAppearance } from "./lib/appearance";
 import { alchemyActions, type AlchemyAction } from "./lib/commands";
 import type { HistoryEvent } from "./lib/history-events";
+import { useSession } from "./lib/session";
+
+const gearModes = ["Plus", "Attribute", "Alchemic", "Dismantle", "Disjoint", "Upgrade", "Job Blues"] as const;
+type GearMode = (typeof gearModes)[number];
+const modeGuidance: Record<Exclude<GearMode, "Plus">, string> = {
+  Attribute: "Use phBot to apply attribute stones and change an item’s stat percentages.",
+  Alchemic: "Use phBot to apply magic stones and change an item’s magic options.",
+  Dismantle: "Dismantling destroys the selected item in exchange for materials. Review and dismantle items directly in phBot.",
+  Disjoint: "Use phBot for disjoint operations on carried items.",
+  Upgrade: "Use phBot to upgrade eligible items.",
+  "Job Blues": "Use phBot to apply magic options to job equipment.",
+};
 
 const thresholds = {
   powder_from: "Lucky powder / Proof",
@@ -19,24 +34,21 @@ type Receipt = { id: string; action: AlchemyAction; status: string };
 
 function grade(plus: number | null) { return plus == null ? "—" : `+${plus}`; }
 
-function PlusForm({ items, revisions, disabled, send }: {
-  items: Item[];
-  revisions: Record<string, string>;
+function PlusForm({ choice, disabled, send }: {
+  choice?: AlchemyChoice;
   disabled: boolean;
   send: (parameters: Request["parameters"]) => void;
 }) {
-  const [selected, setSelected] = useState("");
-  const eligible = items.filter((item) => revisions[item.slot] && typeof item.plus === "number" && item.plus < 255);
-  const choice = eligible.find((item) => `${item.slot}:${revisions[item.slot]}` === selected);
   const [enables, setEnables] = useState<Partial<Record<Threshold, boolean>>>({});
-  if (!eligible.length) return <p>No eligible carried gear in this report.</p>;
+  const nextPlus = choice?.revision && choice.item.plus !== undefined ? choice.item.plus + 1 : null;
+  const blocked = disabled || !choice?.revision;
 
   return <form className="stack" onSubmit={(event) => {
     event.preventDefault();
-    if (!choice || disabled) return;
+    if (!choice?.revision || disabled) return;
     const values = new FormData(event.currentTarget);
     send({
-      slot: choice.slot, expected_revision: revisions[choice.slot],
+      slot: choice.item.slot, expected_revision: choice.revision,
       target: Number(values.get("target")), success_ms: Number(values.get("success_ms")),
       failure_ms: Number(values.get("failure_ms")), attempts: Number(values.get("attempts")),
       skip_failure: values.has("skip_failure"), stop_destroyed: values.has("stop_destroyed"),
@@ -44,20 +56,15 @@ function PlusForm({ items, revisions, disabled, send }: {
         enables[field as Threshold] ? Number(values.get(field)) : null])),
     });
   }}>
-    <div className="actions">
-      <label>Gear <select value={choice ? selected : ""} onChange={(event) => setSelected(event.target.value)}>
-        <option value="">Choose carried gear</option>
-        {eligible.map((item) => <option key={item.slot} value={`${item.slot}:${revisions[item.slot]}`}>
-          {item.name} · {grade(item.plus ?? null)} · slot {item.slot}
-        </option>)}
-      </select></label>
-      <label key={selected}>Stop at <input name="target" type="number" required min={(choice?.plus ?? 0) + 1} max={255}
-        defaultValue={Math.min(255, (choice?.plus ?? 0) + 1)} /></label>
+    <fieldset className="actions" disabled={blocked}>
+      <legend>Plus settings</legend>
+      <label key={choice?.key}>Stop at <input name="target" type="number" required min={nextPlus ?? 1} max={255}
+        defaultValue={nextPlus ?? 0} /></label>
       <label>Success delay (ms) <input name="success_ms" type="number" required min={0} max={600000} defaultValue={2000} /></label>
       <label>Failure delay (ms) <input name="failure_ms" type="number" required min={0} max={600000} defaultValue={5000} /></label>
       <label>Attempt limit <input name="attempts" type="number" required min={1} max={10000} defaultValue={100} /></label>
-    </div>
-    <fieldset disabled={disabled}>
+    </fieldset>
+    <fieldset disabled={blocked}>
       <legend>Use from a plus level</legend>
       <div className="actions">{Object.entries(thresholds).map(([name, label]) => {
         const key = name as Threshold;
@@ -70,9 +77,9 @@ function PlusForm({ items, revisions, disabled, send }: {
       })}</div>
     </fieldset>
     <div className="actions">
-      <label><input type="checkbox" name="skip_failure" /> Move on after plus failure</label>
-      <label><input type="checkbox" name="stop_destroyed" defaultChecked /> Stop if an item is destroyed</label>
-      <Button type="submit" disabled={!choice || disabled}>Add Plus job</Button>
+      <label><input type="checkbox" name="skip_failure" disabled={blocked} /> Move on after plus failure</label>
+      <label><input type="checkbox" name="stop_destroyed" disabled={blocked} defaultChecked /> Stop if an item is destroyed</label>
+      <Button type="submit" disabled={blocked}>Add to queue</Button>
     </div>
   </form>;
 }
@@ -137,9 +144,17 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
 }) {
   const [tab, setTab] = useState<"gear" | "history">("gear");
+  const [mode, setMode] = useState<GearMode>("Plus");
+  const [selected, setSelected] = useState("");
   const [attempt, setAttempt] = useState<Request | null>(null);
   const [last, setLast] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<{ action: "start_alchemy" | "clear_alchemy_queue"; revision: string } | null>(null);
+  const session = useSession().data;
+  const appearance = useAppearance(tab === "gear");
+  const saveAppearance = useSaveAppearance();
+  const showAll = appearance.data?.alchemy_show_all_items === true;
+  const choices = alchemyChoices(character.inventory ?? [], character.alchemy_plus_items, showAll);
+  const choice = choices.find(({ key }) => key === selected);
   const client = useQueryClient();
   const path = `/api/characters/${encodeURIComponent(id)}/commands`;
   const receipts = useQuery({
@@ -156,59 +171,108 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
     },
   });
   function send(action: AlchemyAction, parameters: Request["parameters"] = {}) {
+    if (disabled) return;
     const request = { action, parameters, request_id: crypto.randomUUID() };
     setAttempt(request);
     submit.mutate(request);
   }
   const receipt = receipts.data?.commands.find((cmd) => cmd.id === last);
-  const disabled = !canWrite || !character.online || submit.isPending;
+  const disabled = !canWrite || !csrf || !character.online || submit.isPending;
   const start = character.alchemy_start_revision;
   const clear = character.alchemy_clear_revision;
   const confirming = confirmation && (confirmation.action === "start_alchemy" ? start : clear) === confirmation.revision;
+  const confirmNative = canWrite && confirmation && confirming && <div className="stack">
+    <p role="status">{confirmation.action === "start_alchemy"
+      ? `Start ${character.name}’s native queue, including jobs added in phBot? This spends materials and can destroy gear.`
+      : `Clear every alchemy job for ${character.name}, including jobs added in phBot?`}</p>
+    <div className="actions">
+      <Button variant="destructive" disabled={disabled} onClick={() => {
+        send(confirmation.action, { expected_revision: confirmation.revision });
+        setConfirmation(null);
+      }}>{confirmation.action === "start_alchemy" ? "Confirm start" : "Confirm clear"}</Button>
+      <Button variant="outline" onClick={() => setConfirmation(null)}>Cancel</Button>
+    </div>
+  </div>;
+
+  function updateItemScope(showAll: boolean) {
+    if (!appearance.data || !session?.csrf_token || session.user?.locked || saveAppearance.isPending) return;
+    saveAppearance.mutate({ update: { revision: appearance.data.revision, alchemy_show_all_items: showAll },
+      csrf: session.csrf_token, scope: session.cache_scope ?? null });
+  }
+
+  const pickerPlaceholder = character.inventory == null ? "Waiting for carried inventory"
+    : choices.length ? "Choose a carried item"
+    : showAll ? "Carried bag is empty"
+    : character.alchemy_plus_items == null ? "Plus eligibility unavailable" : "No eligible carried gear";
 
   return <div className="stack">
     <nav className="actions" aria-label="Alchemy panels">
       <Button type="button" variant={tab === "gear" ? "default" : "outline"} aria-pressed={tab === "gear"} onClick={() => setTab("gear")}>Gear</Button>
       <Button type="button" variant={tab === "history" ? "default" : "outline"} aria-pressed={tab === "history"} onClick={() => setTab("history")}>History</Button>
     </nav>
-    {tab === "history" ? <AttemptHistory id={id} /> : <>
-      <section className="panel">
-        <h2>Plus</h2>
-        {canWrite && character.alchemy_plus_items && <PlusForm items={character.inventory ?? []}
-          revisions={character.alchemy_plus_items} disabled={disabled} send={(values) => send("add_alchemy_plus", values)} />}
-        {canWrite && <div className="actions">
-          {typeof start === "string" && <Button variant="outline" disabled={disabled}
-            onClick={() => setConfirmation({ action: "start_alchemy", revision: start })}>Start alchemy</Button>}
-          {character.stop_alchemy_controls === true && <Button variant="outline" disabled={disabled}
-            onClick={() => { setConfirmation(null); send("stop_alchemy"); }}>Stop alchemy</Button>}
-          {typeof clear === "string" && <Button variant="outline" disabled={disabled}
-            onClick={() => setConfirmation({ action: "clear_alchemy_queue", revision: clear })}>Clear phBot queue</Button>}
-        </div>}
-        {canWrite && confirmation && confirming && <div className="actions">
-          <p role="status">{confirmation.action === "start_alchemy"
-            ? `Start ${character.name}’s native queue, including any jobs added in phBot? This spends materials and can destroy gear.`
-            : `Clear every alchemy job for ${character.name}, including jobs added in phBot?`}</p>
-          <Button variant="destructive" disabled={disabled} onClick={() => {
-            send(confirmation.action, { expected_revision: confirmation.revision });
-            setConfirmation(null);
-          }}>Confirm</Button>
-          <Button variant="outline" onClick={() => setConfirmation(null)}>Cancel</Button>
-        </div>}
-        {canWrite && submit.error && <><p role="alert">{submit.error.message}</p>
-          {attempt && <Button variant="outline" disabled={disabled} onClick={() => submit.mutate(attempt)}>Retry same request</Button>}</>}
-        {canWrite && receipts.error && <p role="alert">{receipts.error.message}</p>}
-        {canWrite && receipt && <p role="status">{alchemyActions[receipt.action]} · {receipt.status}</p>}
-      </section>
-      <section className="panel">
-        <h2>Sroster queue</h2>
-        {character.alchemy_running === true && <p>phBot accepted Start.</p>}
-        {character.alchemy_queue == null ? <p>Queue observations are unavailable.</p>
-          : !character.alchemy_queue.length ? <p>No jobs tracked from Sroster.</p>
-          : <ol>{character.alchemy_queue.map((job) => <li key={job.slot}>
-            {job.name} · slot {job.slot} · target {grade(job.target)}{!job.ready && " · item changed"}
-          </li>)}</ol>}
-      </section>
-      <GearSummary id={id} />
-    </>}
+    {tab === "history" ? <AttemptHistory id={id} /> : <div className="alchemy-workspace">
+      <div className="alchemy-gear">
+        <section className="panel stack" aria-label="Alchemy gear">
+          <Tabs.Root value={mode} onValueChange={setMode} className="stack">
+            <Tabs.List className="actions inventory-tabs" aria-label="Gear mode">
+              {gearModes.map((value) => <Tabs.Tab key={value} value={value}
+                className={buttonVariants({ variant: "outline" })}>{value}</Tabs.Tab>)}
+            </Tabs.List>
+            <div className="stack alchemy-item-picker">
+              <label>Item <select value={choice?.key ?? ""} disabled={choices.length === 0} onChange={(event) => setSelected(event.target.value)}>
+                <option value="">{pickerPlaceholder}</option>
+                {choices.map(({ item, key }) => <option key={item.slot} value={key}>
+                  {item.name}{item.plus ? ` ${grade(item.plus)}` : ""} · slot {item.slot}
+                </option>)}
+              </select></label>
+              <label><input type="checkbox" checked={showAll}
+                disabled={!appearance.data || !session?.csrf_token || session.user?.locked || saveAppearance.isPending}
+                onChange={(event) => updateItemScope(event.target.checked)} /> Show every item</label>
+              {(saveAppearance.error || appearance.error) && <p role="alert">{(saveAppearance.error ?? appearance.error)?.message}</p>}
+            </div>
+            <Tabs.Panel value="Plus" keepMounted>
+              {choice && !choice.revision && <p className="muted">Plus is unavailable for this item in the current report.</p>}
+              {canWrite && <div className="stack">
+                <PlusForm choice={choice} disabled={disabled} send={(values) => send("add_alchemy_plus", values)} />
+                {(typeof start === "string" || character.stop_alchemy_controls === true) && <div className="actions">
+                  {typeof start === "string" && <Button variant="outline" disabled={disabled}
+                    onClick={() => setConfirmation({ action: "start_alchemy", revision: start })}>Start alchemy</Button>}
+                  {character.stop_alchemy_controls === true && <Button variant="outline" disabled={disabled}
+                    onClick={() => { setConfirmation(null); send("stop_alchemy"); }}>Stop alchemy</Button>}
+                </div>}
+                {confirmation?.action === "start_alchemy" && confirmNative}
+              </div>}
+            </Tabs.Panel>
+            {Object.entries(modeGuidance).map(([value, guidance]) => <Tabs.Panel key={value} value={value}>
+              <p>{guidance}</p>
+            </Tabs.Panel>)}
+          </Tabs.Root>
+          {canWrite && submit.error && <><p role="alert">{submit.error.message}</p>
+            {attempt && <Button variant="outline" disabled={disabled} onClick={() => submit.mutate(attempt)}>Retry same request</Button>}</>}
+          {canWrite && receipts.error && <p role="alert">{receipts.error.message}</p>}
+          {canWrite && receipt && <p role="status">{alchemyActions[receipt.action]} · {receipt.status}</p>}
+        </section>
+        <aside className="stack" aria-label="Alchemy summary and queue">
+          <GearSummary id={id} />
+          <section className="panel stack">
+            <h2>Sroster queue</h2>
+            {character.alchemy_running === true && <p>phBot accepted Start.</p>}
+            {character.alchemy_queue == null ? <p>Queue observations are unavailable.</p>
+              : !character.alchemy_queue.length ? <p>No jobs tracked from Sroster.</p>
+              : <div className="table-scroll"><table>
+                <thead><tr><th scope="col">Type</th><th scope="col">Item</th></tr></thead>
+                <tbody>{character.alchemy_queue.map((job) => <tr key={job.slot}>
+                  <td>Plus</td><th scope="row">{job.name} · slot {job.slot} · target {grade(job.target)}{!job.ready && " · item changed"}</th>
+                </tr>)}</tbody>
+              </table></div>}
+            {canWrite && typeof clear === "string" && <div className="actions">
+              <Button variant="outline" disabled={disabled}
+                onClick={() => setConfirmation({ action: "clear_alchemy_queue", revision: clear })}>Clear queue</Button>
+            </div>}
+            {confirmation?.action === "clear_alchemy_queue" && confirmNative}
+          </section>
+        </aside>
+      </div>
+    </div>}
   </div>;
 }

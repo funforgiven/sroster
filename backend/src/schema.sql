@@ -460,7 +460,8 @@ CREATE TABLE IF NOT EXISTS appearance_preferences (
     character_page TEXT NOT NULL CHECK(character_page IN ('full','simple')),
     icon_style TEXT NOT NULL DEFAULT 'standard' CHECK(icon_style IN ('standard','soft_color','color_badge')),
     theme TEXT NOT NULL DEFAULT 'system' CHECK(theme IN ('light','dark','system')),
-    locale TEXT CHECK(locale IN ('en','tr','de','es','pt-BR'))
+    locale TEXT CHECK(locale IN ('en','tr','de','es','pt-BR')),
+    alchemy_show_all_items INTEGER NOT NULL DEFAULT 0 CHECK(alchemy_show_all_items IN (0,1))
 );
 
 CREATE TABLE IF NOT EXISTS tour_preferences (

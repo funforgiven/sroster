@@ -12,6 +12,7 @@ export type Appearance = {
   icon_style: NavigationIconStyle;
   theme: Theme;
   locale?: Locale;
+  alchemy_show_all_items?: boolean;
 };
 type Update = Pick<Appearance, "revision"> & Partial<Omit<Appearance, "revision">>;
 type Save = { update: Update; csrf: string; scope: string | null };

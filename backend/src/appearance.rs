@@ -82,6 +82,8 @@ pub struct Preferences {
     theme: Theme,
     #[serde(skip_serializing_if = "Option::is_none")]
     locale: Option<Locale>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    alchemy_show_all_items: bool,
 }
 
 #[derive(Deserialize)]
@@ -92,12 +94,13 @@ pub struct AppearanceUpdate {
     icon_style: Option<IconStyle>,
     theme: Option<Theme>,
     locale: Option<Locale>,
+    alchemy_show_all_items: Option<bool>,
 }
 
 fn load(db: &Connection, viewer: i64) -> Result<Preferences> {
     Ok(db
         .query_row(
-            "SELECT revision,character_page,icon_style,theme,locale FROM appearance_preferences WHERE player=?1",
+            "SELECT revision,character_page,icon_style,theme,locale,alchemy_show_all_items FROM appearance_preferences WHERE player=?1",
             [viewer],
             |row| {
                 let page: String = row.get(1)?;
@@ -113,6 +116,7 @@ fn load(db: &Connection, viewer: i64) -> Result<Preferences> {
                     icon_style: IconStyle::from_db(&icon_style),
                     theme: Theme::from_db(&theme),
                     locale: row.get::<_, Option<String>>(4)?.as_deref().and_then(Locale::parse),
+                    alchemy_show_all_items: row.get(5)?,
                 })
             },
         )
@@ -131,7 +135,9 @@ pub async fn save(
     Json(value): Json<AppearanceUpdate>,
 ) -> Result<Json<Preferences>> {
     let viewer = auth::writer(&app, &headers).await?.id;
-    if value.character_page.is_none() && value.icon_style.is_none() && value.theme.is_none() && value.locale.is_none() {
+    if value.character_page.is_none() && value.icon_style.is_none() && value.theme.is_none() && value.locale.is_none()
+        && value.alchemy_show_all_items.is_none()
+    {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Choose an appearance setting to update."));
     }
     let saved = app.db(move |db| {
@@ -149,16 +155,20 @@ pub async fn save(
             icon_style: value.icon_style.unwrap_or(current.icon_style),
             theme: value.theme.unwrap_or(current.theme),
             locale: value.locale.or(current.locale),
+            alchemy_show_all_items: value.alchemy_show_all_items.unwrap_or(current.alchemy_show_all_items),
         };
         let page = match next.character_page {
             CharacterPage::Full => "full",
             CharacterPage::Simple => "simple",
         };
         tx.execute(
-            "INSERT INTO appearance_preferences(player,revision,character_page,icon_style,theme,locale) VALUES(?1,?2,?3,?4,?5,?6)
+            "INSERT INTO appearance_preferences(player,revision,character_page,icon_style,theme,locale,alchemy_show_all_items)
+             VALUES(?1,?2,?3,?4,?5,?6,?7)
              ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,
-             character_page=excluded.character_page,icon_style=excluded.icon_style,theme=excluded.theme,locale=excluded.locale",
-            params![viewer, next.revision, page, next.icon_style.as_str(), next.theme.as_str(), next.locale.map(Locale::tag)],
+             character_page=excluded.character_page,icon_style=excluded.icon_style,theme=excluded.theme,locale=excluded.locale,
+             alchemy_show_all_items=excluded.alchemy_show_all_items",
+            params![viewer, next.revision, page, next.icon_style.as_str(), next.theme.as_str(), next.locale.map(Locale::tag),
+                next.alchemy_show_all_items],
         )?;
         tx.commit()?;
         Ok(next)

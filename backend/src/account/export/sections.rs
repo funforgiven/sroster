@@ -114,7 +114,9 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("roster_groups", "SELECT revision,organization FROM roster_organization WHERE player=?1", &["organization"]),
     ("alert_group_mutes", "SELECT group_id,kind FROM alert_group_mutes WHERE player=?1 ORDER BY group_id,kind", &[]),
     ("roster_columns", "SELECT revision,visible,widths FROM roster_columns WHERE player=?1", &["visible", "widths"]),
-    ("appearance_preferences", "SELECT revision,character_page,icon_style,theme,locale FROM appearance_preferences WHERE player=?1", &[]),
+    ("appearance_preferences", "SELECT revision,character_page,icon_style,theme,locale,
+        CASE alchemy_show_all_items WHEN 1 THEN 'true' ELSE 'false' END AS alchemy_show_all_items
+        FROM appearance_preferences WHERE player=?1", &["alchemy_show_all_items"]),
     ("feedback", "SELECT id,created,category,page,message,contact FROM feedback WHERE author=?1 ORDER BY created,id", &[]),
     ("tour_preferences", "SELECT generation,completed FROM tour_preferences WHERE player=?1", &["completed"]),
     ("roster_next_steps", "SELECT dismissed_at FROM roster_next_steps_dismissals WHERE player=?1", &[]),

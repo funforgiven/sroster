@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 67;
+const SCHEMA_VERSION: i64 = 68;
 
 #[derive(Clone)]
 pub struct App {
@@ -106,6 +106,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
     {
         tx.execute_batch("ALTER TABLE appearance_preferences ADD COLUMN locale TEXT
             CHECK(locale IN ('en','tr','de','es','pt-BR'))")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('appearance_preferences') WHERE name='alchemy_show_all_items'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE appearance_preferences ADD COLUMN alchemy_show_all_items INTEGER NOT NULL DEFAULT 0
+            CHECK(alchemy_show_all_items IN (0,1))")?;
     }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('progress_intervals') WHERE name='job_xp_gain'")?
@@ -235,6 +239,22 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_67_adds_alchemy_item_scope_without_changing_appearance() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE appearance_preferences DROP COLUMN alchemy_show_all_items;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO appearance_preferences(player,revision,character_page,icon_style,theme,locale)
+                VALUES(1,7,'simple','color_badge','light','tr');
+            PRAGMA user_version=67;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM appearance_preferences WHERE player=1 AND revision=7
+            AND character_page='simple' AND icon_style='color_badge' AND theme='light' AND locale='tr'
+            AND alchemy_show_all_items=0").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_66_adds_nullable_script_choices_to_existing_quest_rules() {

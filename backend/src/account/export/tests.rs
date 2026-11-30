@@ -27,8 +27,8 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
                 ('friend-feedback',2,'two','problem','Friend-only feedback entry.',1,'not_configured');
             INSERT INTO note_characters VALUES('n1',1),('n1',2);
             INSERT INTO roster_organization VALUES(1,3,'{"revision":3,"order":[2,1],"groups":[]}');
-            INSERT INTO appearance_preferences(player,revision,character_page,icon_style,theme,locale)
-                VALUES(1,3,'simple','color_badge','light','pt-BR'),(2,7,'full','soft_color','dark',NULL);
+            INSERT INTO appearance_preferences(player,revision,character_page,icon_style,theme,locale,alchemy_show_all_items)
+                VALUES(1,3,'simple','color_badge','light','pt-BR',1),(2,7,'full','soft_color','dark',NULL,0);
             INSERT INTO stream_overlays(owner,revision,session_at,session_event,settings) VALUES(1,3,0,0,'{"characters":[1,2],"corner":"top_left","hide_names":false,"split":false,"panels":true,"level_xp":true,"hp_mp":true,"drops":true,"session_totals":false}');
             INSERT INTO sroster_publiclink VALUES(1,'private-link-digest','For friends','[]',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO protection_frames(character,installation,account,profile,at,settings)
@@ -124,7 +124,7 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     assert_eq!(result["feedback"].as_array().unwrap().len(), 1);
     assert_eq!(result["feedback"][0]["id"], "owner-feedback");
     assert_eq!(result["appearance_preferences"], serde_json::json!([
-        {"revision":3,"character_page":"simple","icon_style":"color_badge","theme":"light","locale":"pt-BR"}
+        {"revision":3,"character_page":"simple","icon_style":"color_badge","theme":"light","locale":"pt-BR","alchemy_show_all_items":true}
     ]));
     let contents = std::str::from_utf8(&bytes).unwrap();
     for excluded in [
@@ -154,7 +154,7 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     assert_eq!(other["notes"][0]["title"], "Friend journal");
     assert_eq!(other["feedback"][0]["id"], "friend-feedback");
     assert_eq!(other["appearance_preferences"], serde_json::json!([
-        {"revision":7,"character_page":"full","icon_style":"soft_color","theme":"dark","locale":null}
+        {"revision":7,"character_page":"full","icon_style":"soft_color","theme":"dark","locale":null,"alchemy_show_all_items":false}
     ]));
     assert!(other["public_links"].as_array().unwrap().is_empty());
     app.db(|db| {
