@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, sync::LazyLock};
+use std::{collections::{BTreeMap, BTreeSet}, sync::LazyLock};
 
 use axum::{
     Json,
@@ -24,6 +24,20 @@ struct Field {
     unit: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     max: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    choices: Vec<Choice>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Choice {
+    value: String,
+    label: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    read_only: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 static PROTECTION: LazyLock<Vec<Field>> = LazyLock::new(|| {
@@ -36,12 +50,16 @@ static ATTACK: LazyLock<Vec<Field>> = LazyLock::new(|| {
 static TOWN: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("town-fields.json")).expect("valid town field catalog")
 });
+static PARTY: LazyLock<Vec<Field>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("party-fields.json")).expect("valid party field catalog")
+});
 
 #[derive(Clone, Copy)]
 pub(crate) enum Panel {
     Protection,
     Attack,
     Town,
+    Party,
 }
 
 impl Panel {
@@ -50,7 +68,12 @@ impl Panel {
             Self::Protection => &PROTECTION,
             Self::Attack => &ATTACK,
             Self::Town => &TOWN,
+            Self::Party => &PARTY,
         }
+    }
+
+    fn field(self, key: &str) -> Option<&'static Field> {
+        self.fields().iter().find(|field| field.key == key)
     }
 
     fn storage(self) -> (&'static str, &'static str, &'static str) {
@@ -58,6 +81,7 @@ impl Panel {
             Self::Protection => ("protection_frames", "protection_edit_revision", "protection_edit_keys"),
             Self::Attack => ("attack_frames", "attack_edit_revision", "attack_edit_keys"),
             Self::Town => ("town_frames", "town_edit_revision", "town_edit_keys"),
+            Self::Party => ("party_settings_frames", "party_edit_revision", "party_edit_keys"),
         }
     }
 
@@ -66,6 +90,7 @@ impl Panel {
             "set_protection" => Some(Self::Protection),
             "set_attack" => Some(Self::Attack),
             "set_town" => Some(Self::Town),
+            "set_party" => Some(Self::Party),
             _ => None,
         }
     }
@@ -75,6 +100,7 @@ impl Panel {
             "protection" => Some(Self::Protection),
             "attack" => Some(Self::Attack),
             "town" => Some(Self::Town),
+            "party_settings" => Some(Self::Party),
             _ => None,
         }
     }
@@ -86,7 +112,7 @@ impl Panel {
             && let Some(keys) = input.get(keys_key).and_then(Value::as_array).filter(|keys| keys.len() <= 128)
         {
             let keys: BTreeSet<_> = keys.iter().filter_map(Value::as_str)
-                .filter(|key| self.fields().iter().any(|field| field.key == *key)).collect();
+                .filter(|key| self.field(key).is_some()).collect();
             if !keys.is_empty() {
                 out.insert(revision_key.into(), json!(revision));
                 out.insert(keys_key.into(), json!(keys));
@@ -105,14 +131,17 @@ pub struct Frame {
 }
 
 pub(crate) fn valid(panel: Panel, key: &str, value: &Value) -> bool {
-    let Some(field) = panel.fields().iter().find(|f| f.key == key) else {
-        return false;
-    };
+    panel.field(key).is_some_and(|field| valid_value(field, value))
+}
+
+fn valid_value(field: &Field, value: &Value) -> bool {
     match field.unit.as_str() {
         "toggle" => value.is_boolean(),
+        "choice" => value.as_str().is_some_and(|value| field.choices.iter().any(|choice| choice.value == value)),
+        "player_name" => value.as_str().is_some_and(|name| name.is_empty() || crate::telemetry::label(name, 120)),
         "percent" => value.as_f64().is_some_and(|p| (0.0..=100.0).contains(&p)),
         "distance" => value.as_f64().zip(field.max).is_some_and(|(n, max)| n >= 0.0 && n <= max as f64),
-        "ordered_names" => value.as_array().is_some_and(|names| {
+        "ordered_names" | "invite_rules" | "player_names" => value.as_array().is_some_and(|names| {
             names.len() <= 48 && names.iter().all(|name| {
                 name.as_str().is_some_and(|name| crate::telemetry::label(name, 120))
             })
@@ -125,6 +154,21 @@ pub(crate) fn valid(panel: Panel, key: &str, value: &Value) -> bool {
             .zip(field.max)
             .is_some_and(|(v, max)| v <= max),
         _ => false,
+    }
+}
+
+fn exact_party_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn editable_value(field: &Field, value: &Value) -> bool {
+    valid_value(field, value) && match field.unit.as_str() {
+        "choice" => value.as_str().is_some_and(|value| {
+            field.choices.iter().any(|choice| choice.value == value && !choice.read_only)
+        }),
+        "player_name" => value.as_str().is_some_and(|name| name.is_empty() || exact_party_name(name)),
+        _ => true,
     }
 }
 
@@ -142,7 +186,9 @@ pub(crate) fn edit_parameters(panel: Panel, value: Value) -> Result<Value> {
     if !profile_name(&edit.profile)
         || !hex_revision(&edit.expected_revision)
         || edit.changes.is_empty()
-        || edit.changes.iter().any(|(key, value)| !valid(panel, key, value))
+        || edit.changes.iter().any(|(key, value)| {
+            !panel.field(key).is_some_and(|field| editable_value(field, value))
+        })
         || (matches!(panel, Panel::Attack) && serde_json::to_vec(&edit).map_err(|_| invalid())?.len() > 60_000)
     {
         return Err(invalid());
@@ -172,8 +218,32 @@ fn sorted_names(value: &Value) -> Option<Vec<&str>> {
     Some(names)
 }
 
+fn list_counts(value: &Value) -> Option<BTreeMap<&str, usize>> {
+    let mut counts = BTreeMap::new();
+    for entry in value.as_array()? {
+        *counts.entry(entry.as_str()?).or_insert(0) += 1;
+    }
+    Some(counts)
+}
+
+fn party_list_edit(previous: &Value, value: &Value, unit: &str) -> bool {
+    list_counts(previous).zip(list_counts(value)).is_some_and(|(previous, desired)| {
+        desired.into_iter().all(|(entry, count)| {
+            if let Some(saved) = previous.get(entry) {
+                return count <= *saved;
+            }
+            let name = if unit == "invite_rules" {
+                entry.strip_prefix('^').and_then(|rest| rest.strip_suffix('$'))
+            } else {
+                Some(entry)
+            };
+            count == 1 && name.is_some_and(exact_party_name)
+        })
+    })
+}
+
 pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64, parameters: &Value) -> Result<bool> {
-    let Some(panel @ (Panel::Attack | Panel::Town)) = Panel::for_action(action) else {
+    let Some(panel @ (Panel::Attack | Panel::Town | Panel::Party)) = Panel::for_action(action) else {
         return Ok(true);
     };
     let (table, _, _) = panel.storage();
@@ -191,9 +261,13 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
         ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved profile settings unavailable.")
     })?;
     Ok(changes.iter().any(|(key, value)| settings.get(key) != Some(value))
-        && changes.iter().all(|(key, value)| settings.get(key).is_some_and(|previous| {
-            !value.is_array() || sorted_names(previous).zip(sorted_names(value))
-                .is_some_and(|(previous, value)| previous == value)
+        && changes.iter().all(|(key, value)| settings.get(key).zip(panel.field(key)).is_some_and(|(previous, field)| {
+            match field.unit.as_str() {
+                "ordered_names" => sorted_names(previous).zip(sorted_names(value))
+                    .is_some_and(|(previous, value)| previous == value),
+                "invite_rules" | "player_names" => party_list_edit(previous, value, &field.unit),
+                _ => true,
+            }
         })))
 }
 
@@ -264,6 +338,10 @@ pub async fn town(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMa
     get(Panel::Town, app, id, headers).await
 }
 
+pub async fn party(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    get(Panel::Party, app, id, headers).await
+}
+
 pub async fn ingest_protection(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Protection, app, headers, frame).await
 }
@@ -274,6 +352,10 @@ pub async fn ingest_attack(State(app): State<App>, headers: HeaderMap, Json(fram
 
 pub async fn ingest_town(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Town, app, headers, frame).await
+}
+
+pub async fn ingest_party(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest(Panel::Party, app, headers, frame).await
 }
 
 #[cfg(test)]

@@ -7,6 +7,99 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn party_settings_require_current_grant_and_frame_and_protect_native_rules() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let queue = async |revision: &str, changes: Value| {
+        api.clone().oneshot(Request::post("/api/characters/1/commands")
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"action":"set_party","request_id":uuid::Uuid::new_v4(),"parameters":{
+                "profile":"Hunt","expected_revision":revision,"changes":changes,
+            }}).to_string())).unwrap()).await.unwrap().status()
+    };
+    let keys = ["party.accept_mode","party.AutoAcceptParty","party.InviteList","party.Party Leader Names",
+        "party.Matching Player Name"];
+    let report = |at, revision: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":"Hunt","bot_controls":true,"party_edit_revision":revision,"party_edit_keys":keys,
+    });
+    let frame = |at, revision: &str, values| json!({"server":"Legion","name":"Blade","at":at,
+        "profile":"Hunt","revision":revision,"values":values,
+    });
+    let revision = "a".repeat(64);
+    let newer = "b".repeat(64);
+    let values = json!({
+        "party.accept_mode":"conflict","party.AutoAcceptParty":false,
+        "party.InviteList":["^(Cleric|Bard)$","^Leader$"],"party.Party Leader Names":["Leader"],
+        "party.Matching Player Name":"",
+    });
+    assert_eq!(send("/v1/report", report(at, &revision)).await.status(), 204);
+    let mut secret = values.clone();
+    secret["party.Password"] = json!("fixture");
+    assert_eq!(send("/v1/party", frame(at, &revision, secret)).await.status(), 400);
+    assert_eq!(send("/v1/party", frame(at, &revision, values.clone())).await.status(), 204);
+    let reply = api.clone().oneshot(Request::get("/api/characters/1/party")
+        .header("cookie", format!("sroster_session={friend}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(reply.status(), 200);
+    let read: Value = serde_json::from_slice(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(read["values"], values);
+    let changes = json!({"party.accept_mode":"listed","party.InviteList":["^Bard$","^(Cleric|Bard)$"],
+        "party.Party Leader Names":["Bard"],"party.Matching Player Name":"Bard"});
+    assert_eq!(queue(&revision, changes.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    for change in [json!({"party.accept_mode":"unset"}), json!({"party.Matching Player Name":"Bard | Cleric"})] {
+        assert_eq!(queue(&revision, change).await, 400);
+    }
+    for change in [
+        json!({"party.InviteList":["^Bard.*$"]}),
+        json!({"party.InviteList":["^(Cleric|Bard)$","^(Cleric|Bard)$"]}),
+        json!({"party.Party Leader Names":["^Leader$"]}),
+        json!({"party.Join By Title":true}),
+        json!({"party.AutoAcceptParty":false}),
+    ] {
+        assert_eq!(queue(&revision, change).await, 409);
+    }
+    assert_eq!(queue(&revision, changes.clone()).await, 202);
+    assert_eq!(send("/v1/report", report(at + 1, &newer)).await.status(), 204);
+    assert_eq!(queue(&newer, changes.clone()).await, 409);
+    let target = json!({"server":"Legion","name":"Blade"});
+    let claim = send("/v1/commands/next", target.clone()).await;
+    let receipt: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(receipt["command"].is_null());
+    assert_eq!(send("/v1/party", frame(at + 1, &newer, values)).await.status(), 204);
+    assert_eq!(queue(&newer, changes.clone()).await, 202);
+    let claim = send("/v1/commands/next", target).await;
+    assert_eq!(claim.status(), 200);
+    let receipt: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(receipt["command"]["action"], "set_party");
+    assert_eq!(receipt["command"]["parameters"]["changes"], changes);
+    app.db(|db| {
+        assert_eq!(db.query_row("SELECT COUNT(*) FROM gameplay_commands WHERE action='set_party' AND status='cancelled'",
+            [], |r| r.get::<_, i64>(0))?, 1);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn town_commands_bind_to_the_independent_saved_profile_frame() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

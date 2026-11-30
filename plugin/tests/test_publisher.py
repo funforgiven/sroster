@@ -1012,6 +1012,55 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(worker.call_args.kwargs["args"], (config, target, stale["id"], False))
             self.assertEqual(json.loads(base.read_text())["Auto Mastery"]["Gap"], 8)
 
+    def test_party_settings_preserve_native_lists_flags_and_unrelated_values(self):
+        fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "party-fields.json"
+        catalog = json.loads(fields_path.read_text())
+        self.assertEqual(
+            {field["key"]: (field["unit"], field.get("max")) for field in catalog if field["unit"] != "choice"},
+            {f"{prefix}.{key}": rule for prefix, fields in self.plugin.PARTY_FIELDS.items()
+             for key, rule in fields.items()},
+        )
+        self.assertEqual(
+            {field["key"] for field in catalog if field["unit"] == "choice"}, self.plugin.PARTY_MODES.keys(),
+        )
+        native = {"Party": {
+            "Accept All Invites": True, "Accept Invites From List": True, "AutoAcceptParty": False,
+            "Invite All Players": False, "Invite From List": False,
+            "InviteList": ["^(Cleric|Bard)$", "^Leader$"], "Party Leader Names": ["Leader"],
+            "Matching Player Name": "", "Password": "fixture", "PartyInviteType": 3,
+        }, "Other": {"foo": 7}}
+        current = self.plugin.party_fields(native)
+        self.assertEqual(current["party.accept_mode"], "conflict")
+        self.assertEqual(current["party.invite_mode"], "unset")
+        self.assertNotIn("party.Password", current)
+        changes = {
+            "party.accept_mode": "listed", "party.invite_mode": "all",
+            "party.InviteList": ["^NewName$", "^(Cleric|Bard)$"],
+            "party.Party Leader Names": ["NewName"], "party.Matching Player Name": "NewName",
+        }
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        revision = self.plugin.party_revision(session, "Hunt", current)
+        command = {"action": "set_party", "parameters": {"profile": "Hunt", "expected_revision": revision,
+                                                        "changes": changes}}
+        desired, updated = self.plugin.prepare_profile_edit(self.config, {}, command, native)
+        self.assertEqual(desired, {**current, **changes})
+        self.assertEqual(updated["Party"], {
+            **native["Party"], "Accept All Invites": False, "Invite All Players": True,
+            "InviteList": changes["party.InviteList"], "Party Leader Names": ["NewName"],
+            "Matching Player Name": "NewName",
+        })
+        self.assertEqual(updated["Other"], native["Other"])
+        self.assertTrue(native["Party"]["Accept All Invites"])
+        for invalid in (
+            {"party.accept_mode": "conflict"}, {"party.InviteList": [".*"]},
+            {"party.InviteList": ["^(Cleric|Bard)$"] * 2}, {"party.Party Leader Names": ["^Player$"]},
+            {"party.Matching Player Name": "Player 1"}, {"party.Password": "changed"},
+        ):
+            self.assertIsNone(self.plugin.edit_party(native, current, invalid))
+        self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
+        partial = {"Party": {"Accept All Invites": True, "AutoInviteParty": False}}
+        self.assertEqual(self.plugin.party_fields(partial), {"party.AutoInviteParty": False})
+
     def test_town_settings_leave_purchase_rules_and_paths_alone(self):
         catalog_file = Path(__file__).resolve().parents[2] / "backend" / "src" / "town-fields.json"
         catalog = json.loads(catalog_file.read_text())

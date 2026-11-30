@@ -1,0 +1,15 @@
+[
+  {"section":"Options","key":"party.accept_mode","label":"Who can send accepted invitations","unit":"choice","choices":[{"value":"all","label":"Anyone"},{"value":"listed","label":"Players on the list"},{"value":"unset","label":"No preference saved","read_only":true},{"value":"conflict","label":"Both native choices enabled","read_only":true}]},
+  {"section":"Options","key":"party.invite_mode","label":"Who phBot can invite","unit":"choice","choices":[{"value":"all","label":"All nearby players"},{"value":"listed","label":"Players on the list"},{"value":"unset","label":"No preference saved","read_only":true},{"value":"conflict","label":"Both native choices enabled","read_only":true}]},
+  {"section":"Options","key":"party.AutoAcceptParty","label":"Accept incoming party invitations","unit":"toggle"},
+  {"section":"Options","key":"party.AutoInviteParty","label":"Send party invitations","unit":"toggle"},
+  {"section":"Options","key":"party.PartyAcceptNearTrainingArea","label":"Only accept invitations at the training area","unit":"toggle"},
+  {"section":"Options","key":"party.PartyAllowInvite","label":"Allow other party members to invite players","unit":"toggle"},
+  {"section":"Options","key":"party.PartyRefuseInvites","label":"Refuse invites from players outside the list","unit":"toggle"},
+  {"section":"Options","key":"party.InviteList","label":"Accept and invite list","unit":"invite_rules"},
+  {"section":"Options","key":"party.Party Leader Names","label":"Party leader list","unit":"player_names"},
+  {"section":"Matching","key":"party.AutoFormParty","label":"Automatically list the party","unit":"toggle"},
+  {"section":"Matching","key":"party.Join By Name","label":"Join matching by player name","unit":"toggle"},
+  {"section":"Matching","key":"party.Join By Title","label":"Join matching by title","unit":"toggle"},
+  {"section":"Matching","key":"party.Matching Player Name","label":"Matching player name","unit":"player_name"}
+]

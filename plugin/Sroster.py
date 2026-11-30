@@ -36,7 +36,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections import deque, namedtuple
+from collections import Counter, deque, namedtuple
 from copy import deepcopy
 from pathlib import Path
 from urllib import error, parse, request
@@ -379,12 +379,35 @@ TOWN_FIELDS = {
     },
 }
 
+PARTY_SECTIONS = {"party": "Party"}
+PARTY_FIELDS = {
+    "party": {
+        "AutoAcceptParty": ("toggle", None),
+        "AutoInviteParty": ("toggle", None),
+        "PartyAcceptNearTrainingArea": ("toggle", None),
+        "PartyAllowInvite": ("toggle", None),
+        "PartyRefuseInvites": ("toggle", None),
+        "InviteList": ("invite_rules", None),
+        "Party Leader Names": ("player_names", None),
+        "AutoFormParty": ("toggle", None),
+        "Join By Name": ("toggle", None),
+        "Join By Title": ("toggle", None),
+        "Matching Player Name": ("player_name", None),
+    },
+}
+PARTY_MODES = {
+    "party.accept_mode": ("Accept All Invites", "Accept Invites From List"),
+    "party.invite_mode": ("Invite All Players", "Invite From List"),
+}
+
 
 def valid_profile_value(value, unit, maximum):
     if unit == "toggle":
         return type(value) is bool
-    if unit == "ordered_names":
+    if unit in ("ordered_names", "invite_rules", "player_names"):
         return isinstance(value, list) and len(value) <= 48 and all(valid_label(name) for name in value)
+    if unit == "player_name":
+        return value == "" or valid_label(value)
     if unit == "distance":
         return type(value) in (int, float) and 0 <= value <= maximum
     return type(value) is int and 0 <= value <= maximum
@@ -412,6 +435,21 @@ def town_fields(profile):
     return read_profile_fields(profile, TOWN_SECTIONS, TOWN_FIELDS)
 
 
+def party_fields(profile):
+    native = profile.get("Party") if isinstance(profile, dict) else None
+    if not isinstance(native, dict):
+        return None
+    values = read_profile_fields(profile, PARTY_SECTIONS, PARTY_FIELDS) or {}
+    for key, (everyone, listed) in PARTY_MODES.items():
+        flags = native.get(everyone), native.get(listed)
+        if all(type(flag) is bool for flag in flags):
+            values[key] = {
+                (True, False): "all", (False, True): "listed",
+                (False, False): "unset", (True, True): "conflict",
+            }[flags]
+    return values or None
+
+
 def attack_revision(session, profile, values):
     return mastery_revision(session, "attack:" + profile, values)
 
@@ -420,18 +458,39 @@ def town_revision(session, profile, values):
     return mastery_revision(session, "town:" + profile, values)
 
 
-def edit_profile_fields(saved, current, changes, sections, catalog):
-    if not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys():
-        return None
-    updated = deepcopy(saved)
+def party_revision(session, profile, values):
+    return mastery_revision(session, "party:" + profile, values)
+
+
+def valid_party_list_edit(previous, desired, unit):
+    old = Counter(previous)
+    pattern = r"\^[A-Za-z0-9_]{1,64}\$" if unit == "invite_rules" else r"[A-Za-z0-9_]{1,64}"
+    return all(count <= old[name] if name in old else count == 1 and re.fullmatch(pattern, name)
+               for name, count in Counter(desired).items())
+
+
+def patch_profile_fields(updated, current, changes, sections, catalog):
     for key, value in changes.items():
         prefix, name = key.split(".", 1)
         unit, maximum = catalog[prefix][name]
         if not valid_profile_value(value, unit, maximum):
-            return None
+            return False
         if unit == "ordered_names" and sorted(value) != sorted(current[key]):
-            return None
+            return False
+        if unit in ("invite_rules", "player_names") and not valid_party_list_edit(current[key], value, unit):
+            return False
+        if unit == "player_name" and value and not re.fullmatch(r"[A-Za-z0-9_]{1,64}", value):
+            return False
         updated[sections[prefix]][name] = value
+    return True
+
+
+def edit_profile_fields(saved, current, changes, sections, catalog):
+    if not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys():
+        return None
+    updated = deepcopy(saved)
+    if not patch_profile_fields(updated, current, changes, sections, catalog):
+        return None
     result = read_profile_fields(updated, sections, catalog)
     return (result, updated) if result != current else None
 
@@ -442,6 +501,27 @@ def edit_attack(saved, current, changes):
 
 def edit_town(saved, current, changes):
     return edit_profile_fields(saved, current, changes, TOWN_SECTIONS, TOWN_FIELDS)
+
+
+def edit_party(saved, current, changes):
+    if not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys():
+        return None
+    updated = deepcopy(saved)
+    ordinary = {}
+    for key, value in changes.items():
+        mode = PARTY_MODES.get(key)
+        if mode is None:
+            ordinary[key] = value
+        elif value in ("all", "listed"):
+            everyone, listed = mode
+            updated["Party"][everyone] = value == "all"
+            updated["Party"][listed] = value == "listed"
+        else:
+            return None
+    if not patch_profile_fields(updated, current, ordinary, PARTY_SECTIONS, PARTY_FIELDS):
+        return None
+    result = party_fields(updated)
+    return (result, updated) if result != current else None
 
 
 def training_snapshot(profile, area):
@@ -1879,7 +1959,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     frames = {}
     for panel, reader, fingerprint in (("protection", protection_fields, protection_revision),
                                         ("attack", attack_fields, attack_revision),
-                                        ("town", town_fields, town_revision)):
+                                        ("town", town_fields, town_revision),
+                                        ("party", party_fields, party_revision)):
         values = reader(profile)
         revision = None
         if (values and writable_profile and data.get("bot_controls") is True
@@ -2708,11 +2789,13 @@ PROFILE_WRITES = {
     "set_protection": ("protection", "changes"),
     "set_attack": ("attack", "changes"),
     "set_town": ("town", "changes"),
+    "set_party": ("party", "changes"),
 }
 PROFILE_FIELD_WRITES = {
     "set_protection": (protection_fields, protection_revision, edit_protection),
     "set_attack": (attack_fields, attack_revision, edit_attack),
     "set_town": (town_fields, town_revision, edit_town),
+    "set_party": (party_fields, party_revision, edit_party),
 }
 
 
