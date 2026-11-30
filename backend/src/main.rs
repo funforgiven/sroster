@@ -381,6 +381,7 @@ fn router(state: db::App) -> Router {
             "/api/characters/{id}/routes/preview",
             post(map::routes::preview).layer(axum::extract::DefaultBodyLimit::max(96 * 1024)),
         )
+        .route("/api/characters/{id}/routes/draft", post(map::routes::draft))
         .route("/api/live", get(live::upgrade))
         .route(
             "/api/characters/{id}/routes/calculate",

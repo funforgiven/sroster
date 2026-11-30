@@ -69,6 +69,10 @@ async fn routes_preview_checks_visibility_and_never_queues_gameplay() {
     .await;
     assert_eq!(simple["distance"], 50.);
     assert_eq!(simple["estimated_seconds"], 15.);
+    let (_, caves) = preview(&reader, "fixture-csrf", "walk,32775,0,0,1\nwalk,-32761,30,40,0\nwalk,32776,500,600,0").await;
+    assert_eq!(caves["distance"], 50.);
+    assert_eq!(caves["legs"][0][1]["region"], 32775);
+    assert_eq!(caves["legs"][1][0]["region"], 32776);
     app.db(|db| {
         assert!(!db.prepare("SELECT 1 FROM gameplay_commands")?.exists([])?);
         db.execute("DELETE FROM sroster_friendgrant", [])?;
@@ -77,6 +81,54 @@ async fn routes_preview_checks_visibility_and_never_queues_gameplay() {
     .await
     .unwrap();
     assert_eq!(preview(&reader, "fixture-csrf", mixed).await.0, 404);
+}
+
+#[tokio::test]
+async fn waypoint_drafts_preserve_order_and_preview_training_without_mutations() {
+    let (_tmp, app, friend) = fixture().await;
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_object('region',32775,'radius',42) WHERE id=1", [])?;
+        db.execute("INSERT INTO dashboard_pins(player,encoded) VALUES(2,'test')", [])?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let send = async |body: Value, csrf: &str| {
+        let reply = service.clone().oneshot(Request::post("/api/characters/1/routes/draft")
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("content-type", "application/json")
+            .header("x-csrf-token", csrf).body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = reply.status();
+        let result: Value = serde_json::from_slice(&to_bytes(reply.into_body(), 16_000).await.unwrap()).unwrap();
+        (status, result)
+    };
+    let mut draft = json!({"region":32775,"training":{"radius":null},"points":[
+        {"x":0,"y":0,"z":0},{"x":30,"y":40,"z":1},{"x":60,"y":80,"z":9},
+    ]});
+    assert_eq!(send(draft.clone(),"wrong").await.0,403);
+    let (status, result) = send(draft.clone(),"fixture-csrf").await;
+    assert_eq!(status,200);
+    assert_eq!(result["script"], "walk,32775,0,0,0\nwalk,32775,30,40,1\nwalk,32775,60,80,9");
+    assert_eq!(result["preview"]["distance"], 100.0);
+    assert_eq!(result["preview"]["training"], json!({"x":60.0,"y":80.0,"radius":42.0}));
+    draft["points"].as_array_mut().unwrap().reverse();
+    draft["training"]["radius"] = json!(0);
+    let reverse = send(draft.clone(),"fixture-csrf").await.1;
+    assert_eq!(reverse["script"], "walk,32775,60,80,9\nwalk,32775,30,40,1\nwalk,32775,0,0,0");
+    assert_eq!(reverse["preview"]["training"], json!({"x":0.0,"y":0.0,"radius":0.0}));
+    draft["training"]["radius"] = json!(1001);
+    assert_eq!(send(draft.clone(),"fixture-csrf").await.0,400);
+    draft["training"] = Value::Null;
+    draft["region"] = json!(25000);
+    assert_eq!(send(draft.clone(),"fixture-csrf").await.0,409);
+    draft["region"] = json!(32775);
+    app.db(|db| {
+        assert!(!db.prepare("SELECT 1 FROM gameplay_commands")?.exists([])?);
+        assert!(!db.prepare("SELECT 1 FROM native_route_requests")?.exists([])?);
+        assert!(!db.prepare("SELECT 1 FROM saved_route_scripts")?.exists([])?);
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(send(draft,"fixture-csrf").await.0,404);
 }
 
 #[tokio::test]

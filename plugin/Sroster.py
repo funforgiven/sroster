@@ -1709,6 +1709,7 @@ def native_route_script(job, me):
         return "no_path", None
     if not isinstance(values, list) or len(values) > 1024:
         return "unavailable", None
+    regional_walk = walking and (region >= 0x8000 or any(isinstance(point, (tuple, list)) and len(point) == 3 for point in values))
     lines = []
     for value in values:
         if walking:
@@ -1720,7 +1721,10 @@ def native_route_script(job, me):
             if not all(type(n) in (int, float) and math.isfinite(n) and abs(n) <= 1_000_000
                        for n in (walk_x, walk_y)):
                 return "unavailable", None
-            lines.append("walk,{},{},{}".format(walk_x, walk_y, z))
+            if regional_walk:
+                lines.append("walk,{},{},{},{}".format(region, walk_x, walk_y, z))
+            else:
+                lines.append("walk,{},{},{}".format(walk_x, walk_y, z))
         else:
             if (not isinstance(value, str) or len(value) > 256 or any(ord(ch) < 32 for ch in value)
                     or value.split(",", 1)[0].strip().lower() not in ("walk", "wait", "teleport")):

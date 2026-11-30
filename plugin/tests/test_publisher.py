@@ -1310,7 +1310,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(calculate("walking", login=epoch + 1), ("unavailable", None))
             self.assertEqual(calculate("walking", region=16), ("unavailable", None))
             walk.assert_not_called()
-            self.assertEqual(calculate("walking"), ("ready", "walk,4,8,-1\nwalk,8,22,-1"))
+            self.assertEqual(calculate("walking"), ("ready", "walk,12,4,8,-1\nwalk,12,8,22,-1"))
             walk.assert_called_once_with(8, 22)
             self.assertEqual(calculate("allow_teleports", 16, elapsed=4), ("unavailable", None))
             full.assert_not_called()
