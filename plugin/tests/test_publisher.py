@@ -1067,6 +1067,49 @@ class PublisherTests(unittest.TestCase):
             self.plugin.start_bot.assert_not_called()
             self.plugin.stop_bot.assert_not_called()
 
+    def test_activity_projects_quest_flags_and_pets_from_the_same_inventory_read(self):
+        me = self.plugin.get_character_data()
+        with patch.object(self.plugin.phBot, "get_quests", create=True, return_value={
+            1044: {"name": "Primer", "npc": [34, 34, 18, "bad"], "servername": "Q_TEST",
+                   "completed": False, "objectives_completed": True, "unsafe": "omit"},
+            0: {"name": "Invalid"},
+        }) as quests, patch.object(self.plugin.phBot, "get_npcs", create=True, return_value={
+            500: {"model": 34, "name": "Quest manager"},
+        }), patch.object(self.plugin.phBot, "get_pets", create=True, return_value={
+            43182: {"type": "pick", "servername": "COS_P_TEST", "model": 30, "hp": 0, "mounted": False,
+                    "items": [None, {"name": "Elixir", "quantity": 2}]},
+            555: {"type": "fellow", "name": "Aster", "model": 10, "hp": 320, "hp_max": 450, "mounted": True},
+        }) as pets:
+            containers = {}
+            report = self.plugin.collect(me, containers, nearby={})["activity"]
+            pets.assert_called_once_with()
+            self.assertEqual(report["quests"], [{"id": 1044, "name": "Primer", "code": "Q_TEST",
+                "npcs": [{"model": 18, "name": None}, {"model": 34, "name": "Quest manager"}],
+                "objectives_completed": True, "completed": False}])
+            self.assertEqual([pet["kind"] for pet in report["pets"]], ["fellow", "pick"])
+            self.assertEqual(report["pets"][0]["hp_max"], 450)
+            self.assertIsNone(report["pets"][1]["hp"])
+            self.assertNotIn("items", report["pets"][1])
+            self.assertNotIn("43182", json.dumps(report))
+            self.assertEqual(containers["pickup_pet"]["items"], [{"slot": 1, "name": "Elixir", "quantity": 2}])
+            quests.return_value = {}
+            pets.return_value = None
+            self.assertEqual(self.plugin.collect(me, {})["activity"], {"quests": [], "pets": None})
+
+    def test_large_quest_reports_preserve_the_normal_publisher_heartbeat(self):
+        report = self.plugin.collect(self.plugin.get_character_data())
+        report["activity"] = {"quests": [{"id": i, "name": "旅" * 200, "npcs": []} for i in range(1, 129)],
+                              "pets": [{"kind": "pick"}]}
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.status = 204
+        with patch.object(self.plugin.request, "build_opener", return_value=opener):
+            self.plugin.send(self.config, report)
+        body = opener.open.call_args.args[0].data
+        self.assertLessEqual(len(body), 65536)
+        payload = json.loads(body)
+        self.assertEqual(payload["name"], report["name"])
+        self.assertEqual(payload["activity"], {"quests": None, "pets": [{"kind": "pick"}]})
+
     def test_container_snapshots_distinguish_empty_unavailable_and_changed(self):
         with patch.object(self.plugin.phBot, "get_pets", create=True, return_value={
             5: {"type":"pick", "items":[None, {"name":"Elixir","quantity":3,"secret":"private"}]}

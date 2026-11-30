@@ -1,7 +1,7 @@
 // Each query explicitly selects exportable fields. A friend grant never adds a
 // character to the exporter's owned roster, including when the grant allows play.
 pub(super) const SCOPE: &str = "WITH owned AS (
-    SELECT id,account_id,installation_id FROM sroster_character WHERE owner_id=?1
+    SELECT id,account_id,installation_id,reported_at FROM sroster_character WHERE owner_id=?1
 ), accounts AS (SELECT id FROM sroster_gameaccount WHERE owner_id=?1),
 events AS (SELECT e.id FROM character_events e JOIN owned c ON c.id=e.character
            WHERE e.kind!='no_progress' AND (e.account IS NULL OR e.account IN accounts))";
@@ -24,6 +24,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("map", "SELECT character,at,layers FROM map_frames WHERE character IN (SELECT id FROM owned) ORDER BY character", &["layers"]),
     ("social", "SELECT f.character,f.at,f.observations FROM social_frames f JOIN owned c ON c.id=f.character
         AND c.installation_id=f.installation AND c.account_id IS f.account WHERE f.observations IS NOT NULL ORDER BY f.character", &["observations"]),
+    ("activity", "SELECT f.character,f.at,f.observations FROM activity_frames f JOIN owned c ON c.id=f.character
+        AND c.reported_at=f.at ORDER BY f.character", &["observations"]),
     ("protection", "SELECT p.character,p.profile,p.at,p.settings FROM protection_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("stalls", "SELECT s.character,s.at,s.open,coalesce(p.enabled,0) AS published FROM character_stalls s

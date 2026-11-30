@@ -336,10 +336,10 @@ def optional_read(name):
             return None
 
 
-def social_label(value):
+def social_label(value, limit=120):
     if isinstance(value, str):
         text = value.strip()
-        if 0 < len(text) <= 120 and text.isprintable():
+        if 0 < len(text) <= limit and text.isprintable():
             return text
     return None
 
@@ -437,9 +437,9 @@ def guild_container(me, native):
     return contents
 
 
-def collect_containers(me, slots, storage):
-    pets = optional_read("get_pets") or {}
-    by_type = {p.get("type"): p for p in pets.values() if isinstance(p, dict)}
+def collect_containers(me, slots, storage, pets):
+    by_type = {p.get("type"): p for p in pets.values() if isinstance(p, dict)
+               and p.get("type") in ("pick", "transport")} if isinstance(pets, dict) else {}
     return {
         "equipment": container(slots[:13], min(len(slots), 13)),
         "job_pouch": native_container(optional_read("get_job_pouch")),
@@ -448,6 +448,53 @@ def collect_containers(me, slots, storage):
         "pickup_pet": native_container(by_type.get("pick")),
         "transport": native_container(by_type.get("transport")),
     }
+
+
+def quest_observations(native, nearby_npcs):
+    if not isinstance(native, dict) or len(native) > 128:
+        return None
+    nearby_npcs = nearby_npcs.values() if isinstance(nearby_npcs, dict) else ()
+    names = {npc["model"]: name for npc in nearby_npcs if isinstance(npc, dict)
+             and social_int(npc.get("model"), 1, 2**32 - 1) is not None and (name := social_label(npc.get("name")))}
+    rows = []
+    for quest_id, quest in native.items():
+        if social_int(quest_id, 1, 2**32 - 1) is None or not isinstance(quest, dict):
+            continue
+        name = social_label(quest.get("name"), 200)
+        if name is None:
+            continue
+        npcs = quest.get("npc")
+        candidates = npcs[:32] if isinstance(npcs, (list, tuple)) else ()
+        models = sorted({model for model in candidates if social_int(model, 1, 2**32 - 1) is not None})[:16]
+        rows.append({
+            "id": quest_id, "name": name, "code": social_label(quest.get("servername")),
+            "npcs": [{"model": model, "name": names.get(model)} for model in models],
+            "objectives_completed": social_flag(quest.get("objectives_completed")),
+            "completed": social_flag(quest.get("completed")),
+        })
+    return sorted(rows, key=lambda quest: quest["id"]) if rows or not native else None
+
+
+def pet_observations(native):
+    if not isinstance(native, dict) or len(native) > 16:
+        return None
+    rows = []
+    for pet in native.values():
+        if not isinstance(pet, dict):
+            continue
+        kind = pet.get("type")
+        if kind not in ("attack", "wolf", "horse", "transport", "pick", "fellow"):
+            kind = "unknown"
+        hp = social_int(pet.get("hp"), 0, 2**32 - 1)
+        hp_max = social_int(pet.get("hp_max"), 1, 2**32 - 1)
+        if (kind == "pick" and hp == 0 and hp_max is None) or (hp is not None and hp_max is not None and hp > hp_max):
+            hp = None
+        rows.append({
+            "kind": kind, "name": social_label(pet.get("name")), "code": social_label(pet.get("servername")),
+            "model": social_int(pet.get("model"), 1, 2**32 - 1), "hp": hp, "hp_max": hp_max,
+            "level": social_int(pet.get("level"), 1, 255), "mounted": social_flag(pet.get("mounted")),
+        })
+    return sorted(rows, key=lambda pet: (pet["kind"], pet["model"] or 0, pet["name"] or "")) if rows or not native else None
 
 
 def map_markers(objects, me):
@@ -593,8 +640,8 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     )
     mobs = {}
     monsters = get_monsters()
+    npcs = optional_read("get_npcs") if nearby is not None else None
     if nearby is not None:
-        npcs = optional_read("get_npcs")
         nearby.update(monsters=map_markers(monsters, me), npcs=map_markers(npcs, me),
                       drops=map_markers(optional_read("get_drops"), me))
         merchant = gold_merchant(npcs, me)
@@ -638,7 +685,10 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     if storage.get("size") and storage.get("items"):
         data["bank_gold"] = storage.get("gold")
     if containers is not None:
-        containers.update(collect_containers(me, slots, storage))
+        pets = optional_read("get_pets")
+        containers.update(collect_containers(me, slots, storage, pets))
+        data["activity"] = {"quests": quest_observations(optional_read("get_quests"), npcs),
+                            "pets": pet_observations(pets)}
     return data
 
 
@@ -664,6 +714,10 @@ def matches(characters, me):
     )
 
 
+def payload_bytes(data):
+    return json.dumps(data, allow_nan=False, ensure_ascii=False).encode("utf-8")
+
+
 def post(config, data, route="report", expected_credential=None):
     endpoint = config["endpoint"]
     url = parse.urlsplit(endpoint)
@@ -682,7 +736,13 @@ def post(config, data, route="report", expected_credential=None):
     ca_file = config.get("ca_file")
     context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
     client = request.build_opener(NoRedirect(), request.HTTPSHandler(context=context))
-    req = request.Request(endpoint, json.dumps(data, allow_nan=False, ensure_ascii=False).encode("utf-8"),
+    body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and "activity" in data:
+        # Keep the existing report limit and roster delivery even with a large quest dictionary.
+        body = payload_bytes({**data, "activity": {**data["activity"], "quests": None}})
+        if len(body) > 65536:
+            body = payload_bytes({key: value for key, value in data.items() if key != "activity"})
+    req = request.Request(endpoint, body,
         headers={"Content-Type":"application/json", "Authorization":"Bearer " + token}, method="POST")
     with client.open(req, timeout=3 if route == "social" else 8) as response:
         if response.status == 204:

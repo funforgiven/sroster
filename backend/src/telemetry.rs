@@ -434,6 +434,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         &tx, target, install, account, measurements["guild"].as_str(),
         report.measurements.get("game_session").and_then(Value::as_str),
     )?;
+    crate::activity::save(&tx, target, report.at, report.measurements.get("activity"))?;
     crate::history::record_report(
         &tx,
         target,

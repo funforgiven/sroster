@@ -1,4 +1,5 @@
 mod account;
+mod activity;
 mod appearance;
 mod admissions;
 mod alerts;
@@ -348,6 +349,7 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/characters/{id}/nearby", get(map::nearby))
         .route("/api/characters/{id}/social", get(social::get))
+        .route("/api/characters/{id}/activity", get(activity::get))
         .route(
             "/api/characters/{id}/cards/{source}/{item}",
             get(item_cards::get),

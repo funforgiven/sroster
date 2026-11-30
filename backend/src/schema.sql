@@ -418,6 +418,12 @@ CREATE TABLE IF NOT EXISTS social_frames (
     observations TEXT CHECK(observations IS NULL OR json_valid(observations))
 );
 
+CREATE TABLE IF NOT EXISTS activity_frames (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    observations TEXT NOT NULL CHECK(json_valid(observations))
+);
+
 CREATE TABLE IF NOT EXISTS alert_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,
