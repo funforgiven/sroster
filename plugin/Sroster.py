@@ -86,6 +86,8 @@ active_game_frame = None
 lost_game_scope = None
 last_confirmed_game_frame = None
 disconnect_request = None
+party_membership = None
+native_transitions = {}
 EVENT_TYPES = {
     0: "unique", 1: "hunter", 2: "thief", 3: "transport_death", 4: "attack", 5: "rare_drop",
     6: "drop", 7: "death", 8: "alchemy", 9: "gm",
@@ -1551,6 +1553,9 @@ OPTIONAL_ACTIONS = {
     "start_trace": "start_trace",
     "stop_trace": "stop_trace",
     "reverse_return": "reverse_return",
+    "leave_party": "inject_joymax",
+    "job_suit_on": "inject_joymax",
+    "job_suit_off": "inject_joymax",
 }
 
 
@@ -1636,6 +1641,186 @@ def use_reverse(config, me, cmd):
     if result is False:
         next_reverse = 0
     return result is True
+
+
+# The vSRO client uses an empty party-leave request and an inventory-slot move
+# between the job equipment slot and carried bag. Never accept packet data from HTTP.
+PARTY_LEAVE = 0x7061
+INVENTORY_MOVE = 0x7034
+JOB_SLOT = 8
+BAG_START = 13
+VSRO = 22
+JOB_ACTIONS = ("job_suit_on", "job_suit_off")
+TRANSITION_ACTIONS = ("leave_party", *JOB_ACTIONS)
+NativeTransition = namedtuple("NativeTransition", "config target command deadline session revision move")
+SuitMove = namedtuple("SuitMove", "source destination model code")
+
+
+def party_revision(me, session):
+    global party_membership
+    roster = optional_read("get_party")
+    if not isinstance(roster, dict) or not roster or len(roster) > 32:
+        party_membership = None
+        return "" if roster == {} else None
+    peers = {key for key, member in roster.items() if social_int(key, 1, 2**32 - 1) is not None
+             and isinstance(member, dict) and social_label(member.get("name")) not in (None, me["name"])}
+    if not peers:
+        party_membership = None
+        return None
+    previous_scope, previous_peers, revision = party_membership or (None, set(), "")
+    if previous_scope != session or peers.isdisjoint(previous_peers):
+        revision = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
+    party_membership = (session, peers, revision)
+    return revision
+
+
+def inventory_slots():
+    bag = optional_read("get_inventory")
+    if isinstance(bag, dict) and isinstance(bag.get("items"), list):
+        size = social_int(bag.get("size"), BAG_START, 256)
+        slots = bag["items"]
+        if size is not None and len(slots) >= size:
+            return slots[:size]
+    return []
+
+
+def item_identity(item):
+    if isinstance(item, dict) and social_int(item.get("model"), 1, 2**32 - 1) is not None:
+        code = item.get("servername")
+        if isinstance(code, str) and 0 < len(code) <= 128 and code.isascii():
+            return item["model"], code
+    return None
+
+
+def job_suit_item(item):
+    identity = item_identity(item)
+    read_model = getattr(phBot, "get_item", None)
+    if identity is None or not callable(read_model):
+        return None
+    try:
+        model = read_model(identity[0])
+    except Exception:
+        return None
+    if isinstance(model, dict) and model.get("tid1") == 1 and model.get("tid2") == 7:
+        return identity
+    return None
+
+
+def suit_in_slot(move, occupied, empty):
+    slots = inventory_slots()
+    return (len(slots) > max(occupied, empty) and slots[empty] is None
+            and item_identity(slots[occupied]) == (move.model, move.code))
+
+
+def job_suit_state(config, me):
+    if not any(action_enabled(config, me, action) for action in JOB_ACTIONS):
+        return {}, None
+    slots = inventory_slots()
+    if not slots:
+        return {}, None
+    worn = slots[JOB_SLOT]
+    if worn is not None:
+        suit = job_suit_item(worn)
+        if suit is None:
+            return {}, None
+        empty = next((i for i in range(BAG_START, len(slots)) if slots[i] is None), None)
+        move = None if empty is None else SuitMove(JOB_SLOT, empty, *suit)
+        return {"job_suit_worn": True, "job_suit_name": social_label(worn.get("name"))}, move
+    for slot in range(BAG_START, len(slots)):
+        item = slots[slot]
+        suit = job_suit_item(item)
+        if suit is not None:
+            return {"job_suit_worn": False, "job_suit_name": social_label(item.get("name"))}, SuitMove(slot, JOB_SLOT, *suit)
+    return {"job_suit_worn": False}, None
+
+
+def transition_options(config, me, session):
+    leave = action_enabled(config, me, "leave_party")
+    if not (leave or any(action_enabled(config, me, action) for action in JOB_ACTIONS)):
+        return {}, None
+    if optional_read("get_locale") != VSRO:
+        return {}, None
+    party = party_revision(me, session) if leave else None
+    fields, move = job_suit_state(config, me)
+    if party is not None:
+        fields["party_joined"] = bool(party)
+    if party and "party" not in native_transitions:
+        fields["leave_party_revision"] = party
+    if move is not None and "suit" not in native_transitions and me.get("dead") is not True:
+        action = "job_suit_off" if fields["job_suit_worn"] else "job_suit_on"
+        if action_enabled(config, me, action):
+            revision = json.dumps((game_session_id(session[1]), action, move), separators=(",", ":"))
+            fields[action + "_revision"] = hashlib.sha256(revision.encode("ascii")).hexdigest()
+    return fields, move
+
+
+def start_native_transition(config, target, me, cmd):
+    global next_report
+    action = cmd["action"]
+    if not same_game_session(config, me, cmd):
+        return False
+    session = cmd["_local_session"]
+    fields, move = transition_options(config, me, session)
+    expected = fields.get(action + "_revision")
+    if expected is None or cmd.get("parameters") != {"expected_revision": expected}:
+        return False
+    if action == "leave_party":
+        if party_revision(me, session) != expected:
+            return False
+        kind, opcode, packet, move = "party", PARTY_LEAVE, b"", None
+    else:
+        if not suit_in_slot(move, move.source, move.destination):
+            return False
+        kind, opcode = "suit", INVENTORY_MOVE
+        packet = bytes((0, move.source, move.destination, 0, 0))
+    native_transitions[kind] = NativeTransition(config, target, cmd["id"], cmd["expires"], session, expected, move)
+    next_report = time.monotonic() + 1
+    try:
+        sent = phBot.inject_joymax(opcode, packet, False)
+    except Exception:
+        return None  # Submission may have reached the game. Wait for the readback instead of retrying.
+    if sent is False:
+        del native_transitions[kind]
+        return False
+    return None
+
+
+def check_native_transitions():
+    global next_report, party_membership
+    if game_loading or not active_game_frame:
+        native_transitions.clear()
+        party_membership = None
+        return
+    session = (active_game_frame[0], game_epoch)
+    if not native_transitions and not (active_config and party_membership):
+        return
+    me = optional_read("get_character_data") or {}
+    if any(me.get(field) != value for field, value in zip(("server", "name"), session[0][:2])):
+        return
+    party = party_revision(me, session) if party_membership is not None or "party" in native_transitions else None
+    for kind, waiting in list(native_transitions.items()):
+        if waiting.session != session or time.time() >= waiting.deadline:
+            del native_transitions[kind]
+            continue
+        try:
+            if event_scope(waiting.config, me["server"], me["name"], me.get("account_id")) != session[0]:
+                del native_transitions[kind]
+                continue
+        except (OSError, ValueError):
+            continue
+        if kind == "party":
+            if party and party != waiting.revision:
+                del native_transitions[kind]
+                continue
+            confirmed = party == ""
+        else:
+            move = waiting.move
+            confirmed = suit_in_slot(move, move.destination, move.source)
+        if confirmed:
+            del native_transitions[kind]
+            next_report = time.monotonic() + 1
+            threading.Thread(target=acknowledge, args=(waiting.config, waiting.target, waiting.command, True),
+                             kwargs={"expected_credential": session[0][-1]}, daemon=True).start()
 
 
 def trace_targets(me):
@@ -1838,6 +2023,10 @@ def handle_command():
                 success = change_trace(cfg, me, cmd)
             elif cmd.get("action") == "reverse_return":
                 success = use_reverse(cfg, me, cmd)
+            elif cmd.get("action") in TRANSITION_ACTIONS:
+                success = start_native_transition(cfg, target, me, cmd)
+                if success is None:
+                    return
             elif cmd.get("parameters", {}) == {}:
                 name = cmd.get("action")
                 if action:
@@ -1864,7 +2053,7 @@ def handle_command():
     except Exception:
         success = False
     ack_options = {}
-    if cmd.get("action") == "reverse_return" and cmd.get("_local_session"):
+    if cmd.get("action") in ("reverse_return", *TRANSITION_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
     threading.Thread(target=acknowledge, args=(config, target, command_id, success),
                      kwargs=ack_options, daemon=True).start()
@@ -1876,6 +2065,7 @@ def event_loop():
     global next_route_poll, route_worker
     if disconnect_request is not None and time.time() >= disconnect_request[3]:
         disconnect_request = None
+    check_native_transitions()
     handle_command()
     handle_route()
     chat_capture.dispatch_send()
@@ -1907,6 +2097,8 @@ def event_loop():
                         choices, source = trace_targets(me)
                         payload.update(trace_targets=choices, trace_targets_source=source)
                     payload.update(reverse_options(active_config, me))
+                    transition_fields, _ = transition_options(active_config, me, (active_game_frame[0], game_epoch))
+                    payload.update(transition_fields)
                     payload["route_walk"] = route_enabled(active_config, me, "walking")
                     payload["route_teleports"] = route_enabled(active_config, me, "allow_teleports")
                     protection = None

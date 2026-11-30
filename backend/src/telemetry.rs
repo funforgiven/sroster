@@ -27,7 +27,7 @@ pub(crate) fn profile_name(name: &str) -> bool {
             && !name.ends_with([' ', '.'])
             && !name.chars().any(|ch| "<>:\"/\\|?*".contains(ch)))
 }
-pub(crate) fn training_revision(value: &str) -> bool {
+pub(crate) fn hex_revision(value: &str) -> bool {
     value.len() == 64
         && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
@@ -165,7 +165,7 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         && let Some(revision) = input
             .get("training_area_revision")
             .and_then(Value::as_str)
-            .filter(|v| training_revision(v))
+            .filter(|v| hex_revision(v))
         && let Some(names) = input
             .get("training_area_options")
             .and_then(Value::as_array)
@@ -211,6 +211,22 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
                     .filter(|name| label(name, limit) && *name == name.trim())
                     .collect::<BTreeSet<_>>();
                 out.insert(key.into(), json!(names));
+            }
+        }
+    }
+    if out.get("bot_controls").and_then(Value::as_bool) == Some(true) {
+        for field in ["leave_party_revision", "job_suit_on_revision", "job_suit_off_revision"] {
+            if let Some(revision) = input.get(field).and_then(Value::as_str).filter(|v| hex_revision(v)) {
+                out.insert(field.into(), json!(revision));
+            }
+        }
+        if let Some(joined) = input.get("party_joined").and_then(Value::as_bool) {
+            out.insert("party_joined".into(), json!(joined));
+        }
+        if let Some(worn) = input.get("job_suit_worn").and_then(Value::as_bool) {
+            out.insert("job_suit_worn".into(), json!(worn));
+            if let Some(name) = input.get("job_suit_name").and_then(Value::as_str).filter(|v| label(v, 120)) {
+                out.insert("job_suit_name".into(), json!(name));
             }
         }
     }

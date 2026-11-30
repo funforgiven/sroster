@@ -97,7 +97,7 @@ impl AreaChange {
         let invalid = || ApiError(StatusCode::BAD_REQUEST, "Choose a distinct available training area.");
         let change: Self = serde_json::from_value(parameters).map_err(|_| invalid())?;
         if !crate::telemetry::profile_name(&change.expected_profile)
-            || !crate::telemetry::training_revision(&change.revision)
+            || !crate::telemetry::hex_revision(&change.revision)
             || !crate::telemetry::label(&change.area, 120)
             || change.expected_camp.as_deref().is_some_and(|camp| {
                 !crate::telemetry::label(camp, 120) || camp == change.area.as_str()
@@ -195,7 +195,36 @@ impl ReverseReturn {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Transition {
+    expected_revision: String,
+}
+
+impl Transition {
+    fn parse(parameters: Value) -> Result<Self> {
+        let invalid = || ApiError(StatusCode::BAD_REQUEST, "Pass the current gameplay control revision.");
+        let command: Self = serde_json::from_value(parameters).map_err(|_| invalid())?;
+        if !crate::telemetry::hex_revision(&command.expected_revision) {
+            return Err(invalid());
+        }
+        Ok(command)
+    }
+}
+
+fn transition_field(action: &str) -> Option<&'static str> {
+    match action {
+        "leave_party" => Some("leave_party_revision"),
+        "job_suit_on" => Some("job_suit_on_revision"),
+        "job_suit_off" => Some("job_suit_off_revision"),
+        _ => None,
+    }
+}
+
 pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
+    if transition_field(action).is_some() {
+        return Ok(serde_json::json!(Transition::parse(value)?));
+    }
     match action {
         "set_training_radius" => Ok(serde_json::json!(RadiusChange::parse(value)?)),
         "set_training_area" => Ok(serde_json::json!(AreaChange::parse(value)?)),
@@ -217,6 +246,17 @@ pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
 pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool {
     if report["bot_controls"] != true {
         return false;
+    }
+    if let Some(field) = transition_field(action) {
+        let expected_state = match action {
+            "leave_party" => report["party_joined"] == true,
+            "job_suit_on" => report["job_suit_worn"] == false && report["dead"] != true,
+            "job_suit_off" => report["job_suit_worn"] == true && report["dead"] != true,
+            _ => false,
+        };
+        return expected_state && Transition::parse(parameters.clone()).is_ok_and(|change| {
+            report[field].as_str() == Some(change.expected_revision.as_str())
+        });
     }
     match action {
         "start_bot" | "stop_bot" => true,
@@ -245,6 +285,64 @@ mod tests {
     };
     use serde_json::{Value, json};
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn party_and_suit_transitions_recheck_scope_state_and_the_action_revision() {
+        let (_tmp, app, viewer) = fixture().await;
+        let credential = format!("sroster_{}", auth::random());
+        let digest = auth::digest(&credential);
+        let party = "a".repeat(64);
+        let worn = "b".repeat(64);
+        let initial = json!({"bot_controls":true,"party_joined":true,"leave_party_revision":party,
+            "job_suit_worn":true,"job_suit_off_revision":worn,"job_suit_on_revision":"bad"});
+        let clean = crate::telemetry::clean(50, initial.as_object().unwrap());
+        assert_eq!(clean["party_joined"], true);
+        assert!(!clean.contains_key("job_suit_on_revision"));
+        app.db(move |db| {
+            db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+            db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [json!(clean).to_string()])?;
+            Ok(())
+        }).await.unwrap();
+        let service = router(app.clone());
+        let submit = async |path: &str, data: Value| {
+            service.clone().oneshot(Request::post(path)
+                .header("cookie", format!("sroster_session={viewer}"))
+                .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+                .body(Body::from(data.to_string())).unwrap()).await.unwrap().status()
+        };
+        let claim = async || {
+            let response = service.clone().oneshot(Request::post("/v1/commands/next")
+                .header("authorization", format!("Bearer {credential}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"server":"Legion","name":"Blade"}"#)).unwrap()).await.unwrap();
+            assert_eq!(response.status(), 200);
+            serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 4096).await.unwrap())
+                .unwrap()["command"].clone()
+        };
+        let command = |action: &str, revision: &str| json!({"action":action,"request_id":uuid::Uuid::new_v4(),
+            "parameters":{"expected_revision":revision}});
+        let path = "/api/characters/1/commands";
+        assert_eq!(submit(path, command("leave_party", &party)).await, 404);
+        app.db(|db| {
+            db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(submit(path, command("leave_party", &worn)).await, 409);
+        assert_eq!(submit(path, command("job_suit_off", "bad")).await, 400);
+        assert_eq!(submit(path, command("job_suit_on", &worn)).await, 409);
+        assert_eq!(submit(path, command("leave_party", &party)).await, 202);
+        app.db(|db| {
+            db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.party_joined',json('false')) WHERE id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert!(claim().await.is_null());
+        assert_eq!(submit("/api/commands/batch", json!({"action":"job_suit_off","targets":[{
+            "character":1,"request_id":uuid::Uuid::new_v4(),"parameters":{"expected_revision":worn}
+        }]})).await, 202);
+        let dispatched = claim().await;
+        assert_eq!(dispatched["action"], "job_suit_off");
+        assert_eq!(dispatched["parameters"]["expected_revision"], worn);
+    }
 
     #[tokio::test]
     async fn trace_commands_recheck_targets_and_keep_stop_available_independently() {

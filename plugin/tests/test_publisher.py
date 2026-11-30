@@ -670,6 +670,117 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(run("place", target="Hotan"))
             self.assertEqual(native.call_count, 4)
 
+    def test_leave_party_waits_for_an_empty_native_roster_in_the_same_game(self):
+        from uuid import uuid4
+        target = {"server": "Legion", "name": "Blade"}
+        me = self.plugin.get_character_data()
+        entry = {**target, "actions": ["leave_party"]}
+        config = {**self.config, "command_characters": [entry]}
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        self.plugin.active_config = config
+        session = (scope, self.plugin.game_epoch)
+        party = self.plugin.get_party.return_value
+        party[3] = {"name": "Cleric"}
+        with patch.object(self.plugin.phBot, "get_locale", create=True, return_value=22) as locale, \
+             patch.object(self.plugin.phBot, "inject_joymax", create=True, return_value=None) as inject, \
+             patch.object(self.plugin.threading, "Thread") as worker:
+            def options():
+                return self.plugin.transition_options(config, me, session)[0]
+
+            def send(revision):
+                command = {**target, "action": "leave_party", "id": str(uuid4()), "expires": int(time.time()) + 50,
+                           "_local_session": session, "parameters": {"expected_revision": revision}}
+                self.plugin.pending.put((config, target, command))
+                self.plugin.handle_command()
+                return command["id"]
+
+            revision = options()["leave_party_revision"]
+            locale.return_value = 18
+            self.assertEqual(options(), {})
+            locale.return_value = 22
+            del party[3]
+            self.assertEqual(options()["leave_party_revision"], revision)
+            party[7] = {"name": "New"}
+            del party[2]
+            replacement = options()["leave_party_revision"]
+            self.assertNotEqual(replacement, revision)
+            send(revision)
+            inject.assert_not_called()
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+            worker.reset_mock()
+            waiting = send(replacement)
+            inject.assert_called_once_with(0x7061, b"", False)
+            self.assertNotIn("leave_party_revision", options())
+            self.plugin.get_party.return_value = None
+            self.plugin.check_native_transitions()
+            worker.assert_not_called()
+            self.plugin.get_party.return_value = {}
+            self.plugin.check_native_transitions()
+            self.plugin.check_native_transitions()
+            self.assertEqual(worker.call_count, 1)
+            self.assertEqual(worker.call_args.kwargs["args"], (config, target, waiting, True))
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+            self.assertFalse(options()["party_joined"])
+
+    def test_job_suit_uses_only_an_eligible_item_and_verifies_both_slots(self):
+        from uuid import uuid4
+        target = {"server": "Legion", "name": "Blade"}
+        me = self.plugin.get_character_data()
+        config = {**self.config, "command_characters": [{**target, "actions": ["job_suit_on", "job_suit_off"]}]}
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        session = (scope, self.plugin.game_epoch)
+        slots = self.plugin.get_inventory.return_value["items"]
+        suit = {"model": 789, "servername": "ITEM_CH_JOB_FIXTURE", "name": "Fixture suit"}
+        slots[14] = suit
+        with patch.object(self.plugin.phBot, "get_locale", create=True, return_value=22), \
+             patch.object(self.plugin.phBot, "get_item", create=True, side_effect=lambda model: {
+                 "tid1": 1, "tid2": 7 if model == suit["model"] else 6,
+             }), patch.object(self.plugin.phBot, "inject_joymax", create=True, return_value=None) as inject, \
+             patch.object(self.plugin.threading, "Thread") as worker:
+            def options():
+                return self.plugin.transition_options(config, me, session)[0]
+
+            def send(action, revision):
+                command = {**target, "action": action, "id": str(uuid4()), "expires": int(time.time()) + 50,
+                           "_local_session": session, "parameters": {"expected_revision": revision}}
+                self.plugin.pending.put((config, target, command))
+                self.plugin.handle_command()
+                return command["id"]
+
+            self.assertFalse(options()["job_suit_worn"])
+            old = options()["job_suit_on_revision"]
+            slots[14], slots[15] = None, suit
+            send("job_suit_on", old)
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+            inject.assert_not_called()
+            worker.reset_mock()
+            waiting = send("job_suit_on", options()["job_suit_on_revision"])
+            inject.assert_called_once_with(0x7034, bytes((0, 15, 8, 0, 0)), False)
+            slots[8] = suit
+            self.plugin.check_native_transitions()
+            worker.assert_not_called()
+            slots[15] = None
+            self.plugin.check_native_transitions()
+            self.assertEqual(worker.call_args.kwargs["args"], (config, target, waiting, True))
+            self.assertTrue(options()["job_suit_worn"])
+            off = options()["job_suit_off_revision"]
+            slots[14] = slots[15] = {"model": 5, "servername": "OTHER"}
+            self.assertNotIn("job_suit_off_revision", options())
+            send("job_suit_off", off)
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+            slots[15] = None
+            worker.reset_mock()
+            send("job_suit_off", options()["job_suit_off_revision"])
+            inject.assert_called_with(0x7034, bytes((0, 8, 15, 0, 0)), False)
+            self.plugin.game_epoch += 1
+            slots[8], slots[15] = None, suit
+            self.plugin.check_native_transitions()
+            worker.assert_not_called()
+
     def test_sort_requires_current_character_opt_in_and_reports_slots_after_ack(self):
         from uuid import uuid4
 

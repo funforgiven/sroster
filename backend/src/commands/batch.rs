@@ -40,6 +40,7 @@ pub async fn queue(
         batch.action.as_str(),
         "start_bot" | "stop_bot" | "return_to_town" | "disconnect"
             | "set_profile" | "set_training_area" | "start_trace" | "stop_trace" | "reverse_return"
+            | "leave_party" | "job_suit_on" | "job_suit_off"
     ) {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
