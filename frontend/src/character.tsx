@@ -26,6 +26,7 @@ const CharacterMap = lazy(() => import("./map").then((m) => ({ default: m.Charac
 const CharacterStall = lazy(() => import("./market").then((m) => ({ default: m.CharacterStall })));
 const CharacterTrade = lazy(() => import("./character-trade"));
 const CharacterTown = lazy(() => import("./character-town"));
+const CharacterParty = lazy(() => import("./character-party"));
 const CharacterAlchemy = lazy(() => import("./character-alchemy"));
 const CharacterMasteries = lazy(() => import("./character-masteries"));
 const CharacterQuests = lazy(() => import("./character-activity").then((m) => ({ default: m.CharacterQuests })));
@@ -267,10 +268,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "attack": case "protection": return <SavedProfileSettings key={`${active}:${id}:${canWrite}`}
         {...gameplay} panel={active} expanded />;
       case "town": return <CharacterTown key={`${id}:${canWrite}`} {...gameplay} />;
-      case "party": return <>
-        <PartyRoster id={id} reportedCount={partyCount} />
-        {canWrite && <Gameplay key={id} {...gameplay} variant="party" />}
-      </>;
+      case "party": return <CharacterParty key={`${id}:${canWrite}`} {...gameplay} reportedCount={partyCount} />;
       case "players": return <Gameplay {...gameplay} variant="players" />;
       case "guild": return <GuildRoster id={id} name={typeof character.guild === "string" ? character.guild : undefined} />;
       case "academy": return <AcademyRoster id={id} />;

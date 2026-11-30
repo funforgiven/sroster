@@ -4,16 +4,18 @@ import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
 import { profileLabel } from "./native-selection";
 
-type Setting = number | boolean | string[];
+type Setting = number | boolean | string | string[];
 type Draft = string | boolean | string[];
-type Panel = "protection" | "attack" | "town";
+type Panel = "protection" | "attack" | "town" | "party";
 
 type Field = {
   section: string;
   key: string;
   label: string;
-  unit: "toggle" | "percent" | "ms" | "count" | "minutes" | "integer_percent" | "distance" | "ordered_names";
+  unit: "toggle" | "percent" | "ms" | "count" | "minutes" | "integer_percent" | "distance"
+    | "ordered_names" | "invite_rules" | "player_names" | "player_name" | "choice";
   max?: number;
+  choices?: { value: string; label: string; read_only?: boolean }[];
 };
 type Profile = {
   profile: string | null;
@@ -30,12 +32,17 @@ type Update = {
 
 const unitLabel: Record<Field["unit"], string> = {
   toggle: "", percent: "%", integer_percent: "%", count: "", minutes: "min", ms: "ms",
-  distance: "units", ordered_names: "",
+  distance: "units", ordered_names: "", invite_rules: "", player_names: "", player_name: "", choice: "",
 };
+const exactPlayerName = /^[A-Za-z0-9_]{1,64}$/;
+
 function displayValue(field: Field, setting: Setting | undefined) {
   if (setting === undefined) return "Unavailable";
   if (Array.isArray(setting)) return setting.length ? setting.join(" → ") : "Empty";
   if (typeof setting === "boolean") return setting ? "On" : "Off";
+  if (typeof setting === "string") {
+    return (field.choices?.find((choice) => choice.value === setting)?.label ?? setting) || "Empty";
+  }
   return [setting.toLocaleString(), unitLabel[field.unit]].filter(Boolean).join(" ");
 }
 
@@ -44,8 +51,17 @@ function maximum(field: Field) {
 }
 
 function parseValue(field: Field, raw: Draft): Setting | undefined {
-  if (field.unit === "ordered_names") return Array.isArray(raw) ? raw : undefined;
+  if (field.unit === "ordered_names" || field.unit === "invite_rules" || field.unit === "player_names") {
+    return Array.isArray(raw) ? raw : undefined;
+  }
   if (field.unit === "toggle") return typeof raw === "boolean" ? raw : undefined;
+  if (field.unit === "choice") {
+    return typeof raw === "string" && field.choices?.some((choice) => choice.value === raw && !choice.read_only)
+      ? raw : undefined;
+  }
+  if (field.unit === "player_name") {
+    return typeof raw === "string" && (raw === "" || exactPlayerName.test(raw)) ? raw : undefined;
+  }
   if (typeof raw !== "string" || !raw.trim()) return undefined;
   const value = Number(raw);
   if (Number.isFinite(value) && value >= 0 && value <= maximum(field)
@@ -64,25 +80,44 @@ function sameSetting(first: Setting | undefined, second: Setting) {
 function OrderedSettings({ field, names, pending, onChange }: {
   field: Field; names: string[]; pending: boolean; onChange: (names: string[]) => void;
 }) {
-  if (!names.length) return "Empty";
+  const [name, setName] = useState("");
+  const membership = field.unit === "invite_rules" || field.unit === "player_names";
+  const newEntry = field.unit === "invite_rules" ? `^${name}$` : name;
+  const canAdd = !pending && names.length < 48 && exactPlayerName.test(name) && !names.includes(newEntry);
   function move(index: number, nextIndex: number) {
     const next = [...names];
     [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
     onChange(next);
   }
-  return <ol className="settings-order" aria-label={field.label}>
-    {names.map((name, index) => <li key={index}>
-      <span>{name}</span>
-      <span className="actions">
-        <Button type="button" size="sm" variant="outline" disabled={pending || index === 0}
-          aria-label={`Move ${name} at position ${index + 1} up in ${field.label}`}
-          onClick={() => move(index, index - 1)}>Up</Button>
-        <Button type="button" size="sm" variant="outline" disabled={pending || index === names.length - 1}
-          aria-label={`Move ${name} at position ${index + 1} down in ${field.label}`}
-          onClick={() => move(index, index + 1)}>Down</Button>
-      </span>
-    </li>)}
-  </ol>;
+  return <>
+    {names.length === 0 ? <span>Empty</span> : <ol className="settings-order" aria-label={field.label}>
+      {names.map((name, index) => <li key={index}>
+        <span>{name}</span>
+        <span className="actions">
+          <Button type="button" size="sm" variant="outline" disabled={pending || index === 0}
+            aria-label={`Move ${name} at position ${index + 1} up in ${field.label}`}
+            onClick={() => move(index, index - 1)}>Up</Button>
+          <Button type="button" size="sm" variant="outline" disabled={pending || index === names.length - 1}
+            aria-label={`Move ${name} at position ${index + 1} down in ${field.label}`}
+            onClick={() => move(index, index + 1)}>Down</Button>
+          {membership && <Button type="button" size="sm" variant="outline" disabled={pending}
+            aria-label={`Remove ${name} at position ${index + 1} from ${field.label}`}
+            onClick={() => onChange(names.filter((_, position) => position !== index))}>Remove</Button>}
+        </span>
+      </li>)}
+    </ol>}
+    {membership && <div className="actions">
+      <input type="text" aria-label={`Player name for ${field.label}`} placeholder="Player name"
+        maxLength={64} value={name} disabled={pending || names.length >= 48}
+        aria-invalid={name !== "" && !exactPlayerName.test(name)}
+        onChange={(event) => setName(event.target.value)} />
+      <Button type="button" size="sm" variant="outline" disabled={!canAdd} onClick={() => {
+        onChange([...names, newEntry]);
+        setName("");
+      }}>Add</Button>
+      {field.unit === "invite_rules" && <small>New entries match one exact player name.</small>}
+    </div>}
+  </>;
 }
 
 function SettingsEditor({ data, section, character, profile, pending, panel, onSave }: {
@@ -132,6 +167,17 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
                 disabled={pending} onChange={(event) => change(field.key, event.target.checked)} />
               {(raw ?? previous) === true ? "On" : "Off"}
             </label>
+          ) : field.unit === "choice" ? (
+            <select aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
+              disabled={pending} onChange={(event) => change(field.key, event.target.value)}>
+              {field.choices?.map((choice) => (
+                <option key={choice.value} value={choice.value} disabled={choice.read_only}>{choice.label}</option>
+              ))}
+            </select>
+          ) : field.unit === "player_name" ? (
+            <input type="text" aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
+              maxLength={64} disabled={pending} aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
+              onChange={(event) => change(field.key, event.target.value)} />
           ) : (
             <label className="protection-value">
               <input type="number" aria-label={unit ? `${field.label} (${unit})` : field.label}
@@ -145,7 +191,7 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
         </div>;
       })}
     </dl>
-    {invalid && <p role="alert">Enter a value in range for each edited setting.</p>}
+    {invalid && <p role="alert">Check the highlighted settings before saving.</p>}
     {review && <section className="stack" aria-label={`Review ${panel} changes`}>
       <h3>Review {panel} changes</h3>
       <p>Save to {character.name} on {character.server} and reload {profileLabel(profile)} in phBot.</p>
@@ -166,24 +212,29 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
   </>;
 }
 
-export function SavedProfileSettings({ id, character, csrf, canWrite, panel, expanded = false }: {
-  id: string; character: Character; csrf: string; canWrite: boolean; panel: Panel; expanded?: boolean;
+export function SavedProfileSettings({
+  id, character, csrf, canWrite, panel, expanded = false, section: externalSection, visible = true,
+}: {
+  id: string; character: Character; csrf: string; canWrite: boolean; panel: Panel;
+  expanded?: boolean; section?: string; visible?: boolean;
 }) {
   const [open, setOpen] = useState(expanded);
-  const [section, setSection] = useState({ attack: "Attack", protection: "Potions", town: "Options" }[panel]);
+  const [localSection, setSection] = useState({ attack: "Attack", protection: "Potions", town: "Options", party: "Options" }[panel]);
+  const section = externalSection ?? localSection;
+  const observe = visible && (open || externalSection !== undefined);
   const [last, setLast] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<Update | null>(null);
   const client = useQueryClient();
   const target = `/api/characters/${encodeURIComponent(id)}`;
   const observedRevision = character[`${panel}_edit_revision`];
   const reportedRevision = typeof observedRevision === "string" ? observedRevision : null;
-  const title = { attack: "Attack", protection: "Protection", town: "Town" }[panel];
+  const title = { attack: "Attack", protection: "Protection", town: "Town", party: "Party" }[panel];
   const query = useQuery({
     meta: { characterAccess: true },
     queryKey: [panel, id, reportedRevision],
     queryFn: () => api<Profile>(`${target}/${panel}`),
-    enabled: open,
-    refetchInterval: open ? 15000 : false,
+    enabled: observe,
+    refetchInterval: observe ? 15000 : false,
   });
   const receipts = useQuery({
     queryKey: ["commands", id], meta: { characterAccess: true }, enabled: canWrite && last !== null,
@@ -211,67 +262,49 @@ export function SavedProfileSettings({ id, character, csrf, canWrite, panel, exp
     && revision != null && revision === reportedRevision;
   const status = receipts.data?.commands.find((command) => command.id === last)?.status;
   const pending = write.isPending || (last !== null && (status === undefined || status === "queued" || status === "dispatched"));
-  return (
-    <details
-      className="panel profile-settings"
-      open={open}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-    >
-      <summary>Saved {panel} settings</summary>
-      {open &&
-        (query.error ? (
-          <p role="alert">{query.error.message}</p>
-        ) : !data ? (
-          <p role="status">Loading profile…</p>
-        ) : (
-          <>
-            <p>
-              {data.profile === null
-                ? "Active profile unavailable"
-                : data.profile || "Default profile"}
-              {data.at !== null &&
-                ` · Sampled ${new Date(data.at * 1000).toLocaleString()}`}
-            </p>
-            {data.values === null ? (
-              <p>Saved settings unavailable for this profile.</p>
-            ) : (
-              <>
-                <div className="actions" aria-label={`${title} sections`}>
-                  {[...new Set(data.fields.map((f) => f.section))].map(
-                    (name) => (
-                      <Button
-                        key={name}
-                        variant={section === name ? "default" : "outline"}
-                        aria-pressed={section === name}
-                        onClick={() => setSection(name)}
-                      >
-                        {name}
-                      </Button>
-                    ),
-                  )}
-                </div>
-                {editable ? <SettingsEditor key={revision} data={data} section={section} character={character} panel={panel}
-                  profile={profile} pending={pending || attempt !== null} onSave={(changes) => {
-                    const request: Update = { action: `set_${panel}`, request_id: crypto.randomUUID(),
-                      parameters: { profile, expected_revision: revision, changes } };
-                    setAttempt(request);
-                    write.mutate(request);
-                  }} /> : <dl>{data.fields.filter((field) => field.section === section).map((field) => (
-                    <div key={field.key}>
-                      <dt>{field.label}</dt><dd>{displayValue(field, data.values?.[field.key])}</dd>
-                    </div>
-                  ))}</dl>}
-                {canWrite && !editable && <p>Editing requires a fresh saved profile from a publisher with {title} editing enabled.</p>}
-              </>
-            )}
-            {canWrite && status && <p role="status">{title} save · {status}</p>}
-            {canWrite && receipts.error && <p role="alert">Unable to load the save receipt.</p>}
-            {canWrite && write.error && <div className="actions">
-              <p role="alert">{write.error.message}</p>
-              {attempt && <Button variant="outline" disabled={pending} onClick={() => write.mutate(attempt)}>Retry same request</Button>}
-            </div>}
-          </>
+  const content = query.error ? <p role="alert">{query.error.message}</p> : !data ? (
+    <p role="status">Loading profile…</p>
+  ) : <>
+    <p>
+      {data.profile === null ? "Active profile unavailable" : profileLabel(data.profile)}
+      {data.at !== null && ` · Sampled ${new Date(data.at * 1000).toLocaleString()}`}
+    </p>
+    {data.values === null ? <p>Saved settings unavailable for this profile.</p> : <>
+      {externalSection === undefined && <div className="actions" aria-label={`${title} sections`}>
+        {[...new Set(data.fields.map((field) => field.section))].map((name) => (
+          <Button key={name} variant={section === name ? "default" : "outline"}
+            aria-pressed={section === name} onClick={() => setSection(name)}>{name}</Button>
         ))}
+      </div>}
+      {editable ? <SettingsEditor key={revision} data={data} section={section} character={character} panel={panel}
+        profile={profile} pending={pending || attempt !== null} onSave={(changes) => {
+          const request: Update = { action: `set_${panel}`, request_id: crypto.randomUUID(),
+            parameters: { profile, expected_revision: revision, changes } };
+          setAttempt(request);
+          write.mutate(request);
+        }} /> : <dl>{data.fields.filter((field) => field.section === section).map((field) => (
+          <div key={field.key}>
+            <dt>{field.label}</dt><dd>{displayValue(field, data.values?.[field.key])}</dd>
+          </div>
+        ))}</dl>}
+      {canWrite && !editable && <p>Editing requires a fresh saved profile from a publisher with {title} editing enabled.</p>}
+    </>}
+    {canWrite && status && <p role="status">{title} save · {status}</p>}
+    {canWrite && receipts.error && <p role="alert">Unable to load the save receipt.</p>}
+    {canWrite && write.error && <div className="actions">
+      <p role="alert">{write.error.message}</p>
+      {attempt && <Button variant="outline" disabled={pending} onClick={() => write.mutate(attempt)}>Retry same request</Button>}
+    </div>}
+  </>;
+  if (externalSection !== undefined) {
+    return <div hidden={!visible}>
+      <section className="panel profile-settings" aria-label={`${title} ${section.toLowerCase()}`}>{content}</section>
+    </div>;
+  }
+  return (
+    <details className="panel profile-settings" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>Saved {panel} settings</summary>
+      {open && content}
     </details>
   );
 }

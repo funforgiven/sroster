@@ -33,6 +33,7 @@ const actionNames: Record<string, string> = {
   set_protection: "Save protection settings",
   set_attack: "Save attack settings",
   set_town: "Save town settings",
+  set_party: "Save party settings",
 };
 function message(e: Entry) {
   if (e.source === "command")
