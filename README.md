@@ -114,6 +114,8 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Bot → Training area** lists the active profile’s saved areas, including their state, coordinates, attack and pickup radii, and whether a script is assigned. Add `"training_area_edit"` to the character’s `command_characters` entry under `settings` to create disabled circular camps or edit their coordinates and radii. Use the last reported position or enter coordinates, then review the target camp and profile before saving. The Collision, Options and Script views share a separate draft enabled by `"training"`. The live area selector and live radius editor use `"training_area"` and `"training_radius"`. [Training API](docs/api.md#saved-training-areas-and-settings)
 
+**Training area → Script** can assign a compatible walk script from your saved library for the character’s server. Enable `"training_script"` under that character’s publisher `settings`. Review the script, character, active camp and profile before sending it. Keep the publisher’s `Config/SrosterTrainingScripts` folder with phBot’s profiles when migrating a PC that uses these assignments. [Script assignment API](docs/api.md#assign-a-saved-walk-script)
+
 ## Character sharing
 
 Open your display name in the header to set an **Account** nickname. People sharing characters with you see it in their grant list. Clearing the nickname restores the display name supplied by ZITADEL.

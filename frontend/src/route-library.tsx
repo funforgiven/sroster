@@ -7,6 +7,15 @@ import { useSession } from "./lib/session";
 type Entry = { id: number; name: string; created_at: number };
 type Library = { server: string; scripts: Entry[] };
 
+export function useRouteLibrary(character: number, enabled = true) {
+  return useQuery({
+    queryKey: ["route-library", character],
+    meta: { characterAccess: true },
+    queryFn: () => api<Library>(`/api/characters/${character}/routes`),
+    enabled,
+  });
+}
+
 export function RouteLibrary({
   character,
   script,
@@ -29,12 +38,7 @@ export function RouteLibrary({
   const [confirm, setConfirm] = useState(false);
   const cache = useQueryClient();
   const url = `/api/characters/${character}/routes`;
-  const library = useQuery({
-    queryKey: ["route-library", character],
-    meta: { characterAccess: true },
-    queryFn: () => api<Library>(url),
-    enabled: open,
-  });
+  const library = useRouteLibrary(character, open);
   const active = library.data?.scripts.find((s) => s.id === selected);
   const refresh = () =>
     cache.invalidateQueries({ queryKey: ["route-library"] });

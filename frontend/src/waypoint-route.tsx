@@ -66,7 +66,7 @@ export function WaypointRoute({ character, region, origin, editor, onClear, onFi
           editor.change((plan) => ({ ...plan, radius }));
         }} /></label>}
     </div>
-    {current.training && <p>Set the training area in phBot when assigning the walk script. Start the route where the town loop ends.</p>}
+    {current.training && <p>Start the route where the town loop ends. Save it to your library, then assign it to the active area under Training area → Script.</p>}
     <div className="actions">
       <Button disabled={!body || !csrf || compile.isPending || busy} onClick={() => {
         if (body) compile.mutate({ snapshot: current, body });

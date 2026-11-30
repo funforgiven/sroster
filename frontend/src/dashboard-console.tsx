@@ -36,6 +36,7 @@ const actionNames: Record<string, string> = {
   set_party: "Save party settings",
   set_training: "Save training settings",
   edit_training_area: "Save training area",
+  assign_training_script: "Assign training script",
 };
 function message(e: Entry) {
   if (e.source === "command")

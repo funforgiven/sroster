@@ -4,6 +4,7 @@ import type { Character } from "./lib/api";
 import { profileLabel } from "./native-selection";
 import { SavedProfileSettings, useSavedProfileSettings } from "./profile-settings";
 import { TrainingAreaEditor, type TrainingAreaTarget } from "./training-area-edit";
+import { TrainingScript } from "./training-script";
 
 const views = ["Training", "Collision", "Options", "Script"] as const;
 
@@ -75,5 +76,6 @@ export default function CharacterTraining({ children, ...settings }: {
     {showAreas && <><SavedTrainingAreas {...settings} />{children}</>}
     <SavedProfileSettings {...settings} panel="training"
       section={view === "Training" ? "Collision" : view} visible={!showAreas} />
+    {view === "Script" && <TrainingScript {...settings} />}
   </>;
 }
