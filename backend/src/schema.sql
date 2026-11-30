@@ -388,6 +388,7 @@ CREATE TABLE IF NOT EXISTS character_admissions (
     state TEXT NOT NULL CHECK (state IN ('pending','approved','ignored','reconsidered','admitted')),
     first_seen INTEGER NOT NULL,
     admitted_at INTEGER,
+    report_after INTEGER,
     UNIQUE(owner,server,name)
 );
 

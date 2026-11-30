@@ -30,9 +30,9 @@ pub fn check_new(
     now: i64,
 ) -> Result<Option<&'static str>> {
     let owner = publisher.owner;
-    let prior: Option<(String, String, bool)> = db
+    let prior: Option<(String, String, bool, Option<i64>)> = db
         .query_row(
-            "SELECT id,state,installation=?4 AND game_account IS ?5 FROM character_admissions
+            "SELECT id,state,installation=?4 AND game_account IS ?5,report_after FROM character_admissions
          WHERE owner=?1 AND server=?2 AND name=?3",
             params![
                 owner,
@@ -41,18 +41,21 @@ pub fn check_new(
                 publisher.id,
                 report.game_account_id
             ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
     if prior
         .as_ref()
-        .is_some_and(|(_, state, _)| state == "ignored")
+        .is_some_and(|(_, state, _, _)| state == "ignored")
     {
         return Ok(Some("The owner has ignored this character."));
     }
+    if prior.as_ref().and_then(|(_, _, _, cutoff)| *cutoff).is_some_and(|cutoff| report.at <= cutoff) {
+        return Ok(Some("Publish a new report after the character was deleted."));
+    }
     if prior
         .as_ref()
-        .is_some_and(|(_, state, same)| state == "approved" && *same)
+        .is_some_and(|(_, state, same, _)| state == "approved" && *same)
         || !ask_first(db, owner)?
     {
         if let Some((id, ..)) = prior {
@@ -63,7 +66,7 @@ pub fn check_new(
         }
         return Ok(None);
     }
-    if !prior.is_some_and(|(_, state, same)| state == "pending" && same) {
+    if !prior.is_some_and(|(_, state, same, _)| state == "pending" && same) {
         // A different source needs its own decision. Old open forms cannot approve it.
         db.execute("INSERT INTO character_admissions(id,owner,server,name,installation,game_account,state,first_seen)
             VALUES(?1,?2,?3,?4,?5,?6,'pending',?7) ON CONFLICT(owner,server,name) DO UPDATE SET
@@ -72,6 +75,20 @@ pub fn check_new(
             params![Uuid::new_v4().to_string(),owner,report.server,report.name,publisher.id,report.game_account_id,now])?;
     }
     Ok(Some("The character is waiting for the owner's approval."))
+}
+
+pub(crate) fn ignore_deleted(db: &Connection, owner: i64, character: i64) -> Result<()> {
+    db.execute(
+        "INSERT INTO character_admissions(id,owner,server,name,installation,game_account,state,first_seen,report_after)
+         SELECT ?1,c.owner_id,c.server,c.name,c.installation_id,a.number,'ignored',unixepoch(),max(c.reported_at,unixepoch())
+         FROM sroster_character c LEFT JOIN sroster_gameaccount a ON a.id=c.account_id
+         WHERE c.owner_id=?2 AND c.id=?3
+         ON CONFLICT(owner,server,name) DO UPDATE SET id=excluded.id,state='ignored',
+            installation=excluded.installation,game_account=excluded.game_account,admitted_at=NULL,
+            report_after=excluded.report_after",
+        params![Uuid::new_v4().to_string(), owner, character],
+    )?;
+    Ok(())
 }
 
 pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {

@@ -18,7 +18,7 @@ const PROOF_COOKIE: &str = "sroster_delete_proof";
 const PROOF_LIFETIME: u32 = 300;
 const ATTEMPT_LIFETIME: u32 = 600;
 
-fn live_unlocked(db: &Connection, session: &str) -> Result<(i64, String, String)> {
+pub(crate) fn live_unlocked(db: &Connection, session: &str) -> Result<(i64, String, String)> {
     let (id, issuer, subject, locked): (i64, String, String, bool) = db.query_row(
         "SELECT p.id,p.issuer,p.subject,pin.player IS NOT NULL AND u.session IS NULL
          FROM web_sessions s JOIN sroster_player p ON p.id=s.player

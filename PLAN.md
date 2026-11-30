@@ -97,6 +97,12 @@ Use the catalog to implement each screen with Sroster’s own components and vis
 
 The Sroster roster now shows Next steps above its dashboard panels once a character is visible. It links to Alerts, an authorized Overview, and the Chat keys section when an owned character is present. Schema v50 saves dismissal per player independently of page-tour progress. Verify the v49 upgrade with existing tour progress, the transition from first report, an offline roster and a roster with shared characters only. On desktop and phone, follow all three links, then dismiss by keyboard, refresh, revisit in another browser session, reset page tours and sign in as another player. Check locked-session dismissal, a lost-response retry, account export and deletion. [Next steps API](docs/api.md#roster-next-steps)
 
+#### Owned character management — 2026-12-01
+
+Account now shows every owned character, including older records, with individual and bulk deletion. The confirmation names the selected characters and requires an unlocked owner session. Schema v51 adds a deletion cutoff to admission records. Removing an entry from Sroster also makes it ignored until the owner reconsiders it. This app behavior prevents an active publisher from recreating deleted data. The reference’s deletion outcome needs a disposable comparison. Verify the v50 migration with existing decisions, a mixed-owner and stale selection, rollback on a failed bulk request, grant and public-link invalidation on open views, preservation of unrelated commands and notes, and surviving overlay sources. Exercise automatic and manual re-admission and buffered events with a matching publisher. [Owned characters API](docs/api.md#owned-characters) · [Account audit](FEATURES.md#account-sharing-and-integrations)
+
+The official phBot guide confirms that a stall sale appears in the bot log. The guide text and plugin event list do not establish a complete sale record format. Capture a disposable sale with item, buyer, quantity and exact gold amount to qualify the parser before using it for Sales, Alerts and Gold attribution. [phBot stall guide](https://guide.phbot.org/phbot/stall) · [phBot event API](https://plugins.phbot.org/phbot-api/events)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

@@ -296,6 +296,8 @@ fn router(state: db::App) -> Router {
             get(auth::deletion::status).post(auth::deletion::start),
         )
         .route("/api/account/delete", post(account::deletion::remove))
+        .route("/api/account/characters", get(account::characters::list))
+        .route("/api/account/characters/delete", post(account::characters::remove))
         .route(
             "/api/account/profile",
             get(account::profile).put(account::rename),

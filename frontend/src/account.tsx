@@ -6,6 +6,7 @@ import { api } from "./lib/api";
 import { useSession } from "./lib/session";
 import { BrowserSessions } from "./browser-sessions";
 import { AccountDeletion } from "./account-deletion";
+import { OwnedCharacters } from "./owned-characters";
 
 type Profile = { nickname: string; display_name: string };
 type Edit = { expected: string; nickname: string };
@@ -123,6 +124,7 @@ export function Account() {
         )}
       </section>
       <AccountDeletion />
+      <OwnedCharacters key={session.data?.cache_scope} />
     </>
   );
 }

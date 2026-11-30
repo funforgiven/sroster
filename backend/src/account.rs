@@ -1,3 +1,4 @@
+pub mod characters;
 pub mod deletion;
 pub mod export;
 

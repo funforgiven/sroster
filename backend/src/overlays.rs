@@ -95,6 +95,28 @@ fn decode(raw: &str) -> Result<Settings> {
     })
 }
 
+pub(crate) fn remove_characters(db: &Connection, owner: i64, deleted: &HashSet<i64>) -> Result<()> {
+    let raw: Option<String> = db.query_row(
+        "SELECT settings FROM stream_overlays WHERE owner=?1",
+        [owner],
+        |row| row.get(0),
+    ).optional()?;
+    if let Some(raw) = raw {
+        let mut settings = decode(&raw)?;
+        let count = settings.characters.len();
+        settings.characters.retain(|id| !deleted.contains(id));
+        if settings.characters.len() != count {
+            db.execute(
+                "UPDATE stream_overlays SET settings=?2,revision=revision+1,
+                 panel_digest=CASE WHEN ?3 THEN NULL ELSE panel_digest END,
+                 drops_digest=CASE WHEN ?3 THEN NULL ELSE drops_digest END WHERE owner=?1",
+                params![owner,json!(settings).to_string(),settings.characters.is_empty()],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn initial_settings() -> Settings {
     Settings {
         panels: true,

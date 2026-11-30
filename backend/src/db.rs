@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 50;
+const SCHEMA_VERSION: i64 = 51;
 
 #[derive(Clone)]
 pub struct App {
@@ -65,6 +65,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('character_admissions') WHERE name='report_after'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE character_admissions ADD COLUMN report_after INTEGER")?;
+    }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('oidc_attempts') WHERE name='feedback_entry'")?.exists([])? {
         tx.execute_batch("ALTER TABLE oidc_attempts ADD COLUMN feedback_entry TEXT;")?;
     }
@@ -206,6 +209,25 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_50_keeps_existing_admission_decisions() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE character_admissions DROP COLUMN report_after;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','secret',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO character_admissions(id,owner,server,name,installation,state,first_seen)
+                VALUES('ignored',1,'Game','Name',1,'ignored',12);
+            PRAGMA user_version=50;").unwrap();
+        initialize(&mut db).unwrap();
+        let saved: (String, i64, Option<i64>) = db.query_row(
+            "SELECT state,first_seen,report_after FROM character_admissions WHERE id='ignored'",
+            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(saved, ("ignored".into(), 12, None));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_49_adds_roster_dismissals_without_changing_tour_progress() {

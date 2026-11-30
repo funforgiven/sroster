@@ -51,8 +51,8 @@ export default function Admissions({ csrf }: { csrf: string }) {
   });
   const busy = change.isPending || !csrf || !!session.data?.user?.locked;
   return (
-    <section className="panel">
-      <h2>New characters</h2>
+    <section className="panel" id="new-characters" aria-labelledby="new-characters-heading">
+      <h2 id="new-characters-heading">New characters</h2>
       {list.data && (
         <>
           <fieldset disabled={busy}>

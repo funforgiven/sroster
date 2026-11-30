@@ -56,6 +56,14 @@ Signed-in players open Feedback from the footer. The form starts with the route 
 
 The file includes the player’s profile, admission and display settings, personal notes, scripts, schedules, sharing relationships, public-link metadata, and the gameplay records of owned characters. A friend grant allows viewing the shared character through the regular character API. The character and its telemetry belong in the owner’s archive. Login sessions contribute coarse device and time information only. The export omits passwords, PIN material, invitation codes, session handles, bearer links and installation credentials. Times in numerical fields are Unix seconds, SQLite boolean fields use 0 and 1, and generated pictures use base64 PNG.
 
+### Owned characters
+
+`GET /api/account/characters` lists the signed-in player’s owned characters as `[{id,name,server,received_at}]`, including older records outside the live roster. Characters visible through friend grants are absent.
+
+`POST /api/account/characters/delete` takes `{"characters":[1,2],"confirmation":"DELETE"}`. It requires an unlocked, CSRF-protected owner session. An empty or duplicate selection returns 400. If any ID is missing or owned by another player, the whole request returns 404. Success returns 204. The transaction removes the selected characters and their active Sroster data, including history, pending commands, individual grants, public links and item pictures. Personal note text, unrelated characters, persistent installation credentials and account-wide grants remain. Overlay selections drop the deleted IDs, and bearer source links expire if the selection becomes empty.
+
+An ignored admission record keeps the deleted character from immediately reappearing. The owner can reconsider it under Installations → New characters. After reconsideration, a report newer than the deletion cutoff follows the usual admission policy and creates a fresh character ID. Events buffered before that first accepted report are discarded. Account-wide grants cover the new ID when it qualifies. A retry with already-deleted IDs returns 404 without affecting remaining records.
+
 ## Quiet hours
 
 `GET /api/alerts/quiet-hours` returns `settings`, `available_exceptions` and the current `quiet_now` flag. `PUT` takes the settings with their last-read revision, an unlocked session and CSRF. The fields are `revision`, `enabled`, IANA `timezone`, local minute-of-day `starts` and `ends`, and an array of `exceptions`. A stale revision returns 409. The daily start is inclusive and the end exclusive. An earlier end wraps into the following morning. Events on the exception list are eligible for delivery during the quiet period.
