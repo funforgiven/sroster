@@ -5,6 +5,7 @@ mod console;
 mod containers;
 mod db;
 mod gold;
+mod guild_storage;
 mod history;
 mod installations;
 mod items;
@@ -200,6 +201,7 @@ fn router(state: db::App) -> Router {
             get(organization::layouts::get).put(organization::layouts::save),
         )
         .route("/api/history/gold", get(gold::history))
+        .route("/api/history/guild-storage", get(guild_storage::list))
         .route("/api/history/summary", get(progress::daily))
         .route("/api/console", get(console::list))
         .route("/api/history", get(history::list))

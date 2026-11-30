@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react";
+const GuildStorage = lazy(() => import("./guild-storage"));
 const GoldHistoryView = lazy(() => import("./gold-history"));
 const Statistics = lazy(() => import("./statistics"));
 const DailySummary = lazy(() =>
@@ -20,7 +21,7 @@ export function History() {
     <>
       <h1>History</h1>
       <div className="actions history-views" aria-label="History views">
-        {["Events", "Gold", "Daily summary"].map((label) => (
+        {["Events", "Guild storage", "Gold", "Daily summary"].map((label) => (
           <Button
             key={label}
             variant={view === label ? "default" : "outline"}
@@ -31,7 +32,11 @@ export function History() {
           </Button>
         ))}
       </div>
-      {view === "Gold" ? (
+      {view === "Guild storage" ? (
+        <Suspense fallback={<p role="status">Loading guild storage…</p>}>
+          <GuildStorage />
+        </Suspense>
+      ) : view === "Gold" ? (
         <Suspense fallback={<p role="status">Loading gold history…</p>}>
           <GoldHistoryView />
         </Suspense>

@@ -66,6 +66,7 @@ pending = queue.Queue(maxsize=1)
 next_poll = 0
 active_config = None
 last_containers = None
+observed_guild_scope = None
 event_buffer = deque(maxlen=1024)
 event_lock = threading.Lock()
 # phBot can clear native character data before announcing a disconnect.
@@ -264,14 +265,36 @@ def optional_read(name):
             return None
 
 
-def collect_containers(slots, storage):
+def guild_container(me, native):
+    global observed_guild_scope
+    contents = native_container(native)
+    guild = me.get("guild")
+    if contents is None or not isinstance(guild, str) or not guild.strip():
+        observed_guild_scope = None
+        return contents
+    scope = (game_epoch, me.get("server"), me.get("name"), me.get("account_id"), guild)
+    gold = native.get("gold")
+    if type(gold) is int and 0 <= gold <= 2**53 - 1:
+        contents["gold"] = gold
+    # Some clients return a sized array of empty slots before the first visit.
+    # Such an array alone cannot establish that the guild store is empty.
+    if contents["items"] or contents.get("gold", 0) > 0:
+        observed_guild_scope = scope
+    elif observed_guild_scope != scope:
+        observed_guild_scope = None
+    if observed_guild_scope == scope:
+        contents["observed"] = True
+    return contents
+
+
+def collect_containers(me, slots, storage):
     pets = optional_read("get_pets") or {}
     by_type = {p.get("type"): p for p in pets.values() if isinstance(p, dict)}
     return {
         "equipment": container(slots[:13], min(len(slots), 13)),
         "job_pouch": native_container(optional_read("get_job_pouch")),
         "storage": native_container(storage),
-        "guild": native_container(optional_read("get_guild_storage")),
+        "guild": guild_container(me, optional_read("get_guild_storage")),
         "pickup_pet": native_container(by_type.get("pick")),
         "transport": native_container(by_type.get("transport")),
     }
@@ -320,6 +343,7 @@ def collect(me, containers=None, nearby=None):
         for key in (
             "name",
             "server",
+            "guild",
             "level",
             "hp",
             "hp_max",
@@ -415,7 +439,7 @@ def collect(me, containers=None, nearby=None):
     if storage.get("size") and storage.get("items"):
         data["bank_gold"] = storage.get("gold")
     if containers is not None:
-        containers.update(collect_containers(slots, storage))
+        containers.update(collect_containers(me, slots, storage))
     return data
 
 
@@ -728,7 +752,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         except (OSError, ValueError):
             # The next report replaces this frame. Inventory can still publish.
             pass
-    identity = (data["server"], data["name"], data.get("game_account_id"), config)
+    identity = (data["server"], data["name"], data.get("game_account_id"), data.get("guild"), config)
     now = time.monotonic()
     prior = {}
     if last_containers and last_containers[0] == identity and now < last_containers[1]:

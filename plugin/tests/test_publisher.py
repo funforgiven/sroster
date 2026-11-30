@@ -373,6 +373,23 @@ class PublisherTests(unittest.TestCase):
             uploads = [call.args[1]["containers"] for call in post.call_args_list if len(call.args)==3]
             self.assertEqual(uploads, [captured, {"pickup_pet":None}, changed])
 
+    def test_guild_stock_requires_evidence_for_this_login_and_guild(self):
+        me = {**self.plugin.get_character_data(), "guild": "Birch"}
+        empty = {"size": 2, "items": [None, None], "gold": 0}
+        self.assertNotIn("observed", self.plugin.guild_container(me, empty))
+        observed = self.plugin.guild_container(me, {**empty, "gold": 30})
+        self.assertTrue(observed["observed"])
+        self.assertEqual(observed["gold"], 30)
+        self.assertTrue(self.plugin.guild_container(me, empty)["observed"])
+        self.plugin.game_epoch += 1
+        self.assertNotIn("observed", self.plugin.guild_container(me, empty))
+        stocked = {"size": 2, "items": [{"name": "Oak", "quantity": 1}, None]}
+        self.assertTrue(self.plugin.guild_container(me, stocked)["observed"])
+        self.assertNotIn("gold", self.plugin.guild_container(me, stocked))
+        self.assertNotIn("observed", self.plugin.guild_container({**me, "guild": "Oak"}, empty))
+        self.assertNotIn("observed", self.plugin.guild_container(me, empty))
+        self.assertIsNone(self.plugin.guild_container(me, None))
+
     def test_native_events_retry_without_retargeting_or_collecting_chat(self):
         with patch.object(self.plugin.phBot, "get_item", create=True, return_value={"name":"Test elixir"}):
             self.plugin.handle_event(5,"123")

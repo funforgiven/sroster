@@ -105,7 +105,7 @@ fn clean(report: &Report) -> Map<String, Value> {
         }
     }
     for key in [
-        "weapon", "shield", "zone", "camp", "role", "job_name", "job_type",
+        "weapon", "shield", "zone", "camp", "role", "job_name", "job_type", "guild",
     ] {
         if let Some(v) = input
             .get(key)

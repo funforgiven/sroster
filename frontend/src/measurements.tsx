@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Item } from "./lib/api";
+
+const GuildStorage = lazy(() => import("./guild-storage"));
 
 const numeric = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 export function display(value: unknown): string {
@@ -16,7 +18,7 @@ export function display(value: unknown): string {
     );
   return String(value);
 }
-function ItemTable({ items }: { items: Item[] }) {
+export function ItemTable({ items }: { items: Item[] }) {
   return (
     <div className="table-scroll">
       <table>
@@ -92,7 +94,14 @@ export function CharacterInventory({ id, bag }: { id: string; bag?: Item[] }) {
   if (!carried && query.isError)
     content = <p role="alert">{query.error.message}</p>;
   else if (items?.length) content = <ItemTable items={items} />;
-  else if (items) content = <p>This container is empty.</p>;
+  else if (items)
+    content = (
+      <p>
+        {kind === "guild"
+          ? "The latest publisher read contained no guild items."
+          : "This container is empty."}
+      </p>
+    );
   else if (!carried && query.isPending)
     content = <p role="status">Loading inventory…</p>;
   else
@@ -129,7 +138,13 @@ export function CharacterInventory({ id, bag }: { id: string; bag?: Item[] }) {
             ` · ${sample.contents.items.length} of ${sample.contents.size} slots occupied`}
         </p>
       )}
-      {content}
+      {kind === "guild" ? (
+        <Suspense fallback={content}>
+          <GuildStorage character={id} fallback={content} />
+        </Suspense>
+      ) : (
+        content
+      )}
     </section>
   );
 }

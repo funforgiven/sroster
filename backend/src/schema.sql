@@ -389,3 +389,21 @@ FROM character_stalls s JOIN sroster_character c ON c.id=s.character AND c.accou
 JOIN sroster_installation i ON i.id=s.installation AND i.revoked_at IS NULL
 JOIN stall_publication p ON p.character=s.character AND p.enabled=1
 WHERE s.open=1 AND s.received>=unixepoch()-90 AND s.at>=unixepoch()-90 AND unixepoch(c.received_at)>=unixepoch()-90;
+
+-- Retain the last confirmed guild storage even when phBot cannot currently read it.
+CREATE TABLE IF NOT EXISTS guild_store_observations (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id),
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    guild TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    changed_at INTEGER NOT NULL,
+    contents TEXT NOT NULL CHECK(json_valid(contents))
+);
+CREATE TRIGGER IF NOT EXISTS reset_guild_store_scope AFTER UPDATE OF owner_id,account_id,installation_id,latest ON sroster_character
+WHEN OLD.owner_id != NEW.owner_id OR OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id
+     OR json_extract(OLD.latest,'$.guild') IS NOT json_extract(NEW.latest,'$.guild')
+BEGIN
+    DELETE FROM guild_store_observations WHERE character=NEW.id;
+    DELETE FROM inventory_containers WHERE character=NEW.id AND kind='guild';
+END;

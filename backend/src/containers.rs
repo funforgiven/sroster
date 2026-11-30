@@ -37,14 +37,20 @@ struct Slot {
 
 #[derive(Serialize, Deserialize)]
 struct Container {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gold: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    observed: bool,
     size: u16,
     items: Vec<Slot>,
 }
 
 impl Container {
-    fn valid(&self) -> bool {
+    fn valid(&self, kind: &str) -> bool {
         let mut slots = BTreeSet::new();
-        self.size <= 2048
+        (kind == "guild" || (self.gold.is_none() && !self.observed))
+            && self.gold.is_none_or(|g| g <= 9_007_199_254_740_991)
+            && self.size <= 2048
             && self.items.len() <= usize::from(self.size)
             && self.items.iter().all(|item| {
                 item.slot < self.size && slots.insert(item.slot) && label(&item.name, 120)
@@ -67,7 +73,7 @@ pub async fn ingest(
     let hash = installation_hash(&headers)?;
     if report.containers.is_empty()
         || !report.containers.iter().all(|(kind, value)| {
-            KINDS.contains(&kind.as_str()) && value.as_ref().is_none_or(Container::valid)
+            KINDS.contains(&kind.as_str()) && value.as_ref().is_none_or(|c| c.valid(kind))
         })
     {
         return Err(ApiError(
@@ -79,11 +85,12 @@ pub async fn ingest(
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = report.target.resolve(&tx, &hash)?;
         for (kind, container) in report.containers {
+            let observed_guild = kind == "guild" && container.as_ref().is_some_and(|c| c.observed || !c.items.is_empty() || c.gold.is_some_and(|g| g>0));
             let contents = container.map(|mut value| {
                 value.items.sort_by_key(|item| item.slot);
                 json!(value).to_string()
             });
-            tx.execute(
+            let accepted = tx.execute(
                 "INSERT INTO inventory_containers(character,kind,installation,account,at,contents,changed_at)
                  VALUES (?1,?2,?3,?4,?5,?6,?5) ON CONFLICT(character,kind) DO UPDATE SET
                    installation=excluded.installation,account=excluded.account,at=excluded.at,contents=excluded.contents,
@@ -93,6 +100,17 @@ pub async fn ingest(
                  WHERE inventory_containers.at<excluded.at",
                 params![character,kind,installation,account,report.target.at,contents],
             )?;
+            if accepted == 1 && observed_guild {
+                tx.execute(
+                    "INSERT INTO guild_store_observations(character,installation,account,guild,at,changed_at,contents)
+                     SELECT id,installation_id,account_id,json_extract(latest,'$.guild'),?2,?2,json_remove(?3,'$.observed')
+                     FROM sroster_character WHERE id=?1 AND json_extract(latest,'$.guild') IS NOT NULL
+                     ON CONFLICT(character) DO UPDATE SET at=excluded.at,contents=excluded.contents,
+                       changed_at=CASE WHEN guild_store_observations.contents=excluded.contents
+                         THEN guild_store_observations.changed_at ELSE excluded.at END",
+                    params![character,report.target.at,contents],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(())
