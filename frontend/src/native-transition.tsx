@@ -1,0 +1,59 @@
+import { useState } from "react";
+import { Button } from "./components/ui/button";
+import type { Character } from "./lib/api";
+
+export const nativeTransitionLabels = {
+  job_suit_on: "Put on job suit",
+  job_suit_off: "Take off job suit",
+  leave_party: "Leave party",
+};
+
+export type NativeTransitionAction = keyof typeof nativeTransitionLabels;
+export type TransitionParameters = { expected_revision: string };
+export type TransitionTarget = { character: number; parameters: TransitionParameters };
+
+function alreadyInState(character: Character, action: NativeTransitionAction) {
+  if (action === "leave_party") return character.party_joined === false;
+  return character.job_suit_worn === (action === "job_suit_on");
+}
+
+export function NativeTransitionControls({ members, actions, disabled, send }: {
+  members: Character[];
+  actions: NativeTransitionAction[];
+  disabled: boolean;
+  send: (action: NativeTransitionAction, targets: TransitionTarget[]) => void;
+}) {
+  const [preview, setPreview] = useState<{ action: NativeTransitionAction; fingerprint: string } | null>(null);
+  const choices = actions.flatMap((action) => {
+    const changed = members.filter((member) => !alreadyInState(member, action));
+    const revision = `${action}_revision`;
+    if (!changed.length || changed.some((member) => member.bot_controls !== true || typeof member[revision] !== "string")) return [];
+    const targets = changed.map((member) => ({
+      character: member.id,
+      parameters: { expected_revision: String(member[revision]) },
+    }));
+    return [{ action, changed, targets, fingerprint: JSON.stringify(targets) }];
+  });
+  const current = preview && choices.find((choice) => preview.action === choice.action && preview.fingerprint === choice.fingerprint);
+  const ready = !disabled && members.every((member) => member.online);
+  if (!choices.length) return null;
+
+  return <div className="actions" aria-label="Character actions">
+    {choices.map(({ action, fingerprint }) => (
+      <Button key={action} type="button" variant="outline" disabled={!ready}
+        onClick={() => setPreview({ action, fingerprint })}>
+        {nativeTransitionLabels[action]}
+      </Button>
+    ))}
+    {current && ready && <>
+      <p role="status">
+        {nativeTransitionLabels[current.action]} for {current.changed.map((member) => member.name).join(", ")}?
+      </p>
+      <Button type="button" onClick={() => {
+        setPreview(null);
+        send(current.action, current.targets);
+      }}>Confirm</Button>
+      <Button type="button" variant="outline" onClick={() => setPreview(null)}>Cancel</Button>
+    </>}
+  </div>;
+}

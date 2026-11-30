@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type Character } from "./lib/api";
 import { kinds, describe, type HistoryEvent } from "./lib/history-events";
 import { Button } from "./components/ui/button";
+import { nativeTransitionLabels } from "./native-transition";
 const GameChat = lazy(() => import("./chat"));
 
 type Entry =
@@ -18,6 +19,7 @@ type Entry =
     };
 const actionNames: Record<string, string> = {
   ...botActions,
+  ...nativeTransitionLabels,
   sort_inventory: "Sort carried inventory",
   set_training_radius: "Set training radius",
   set_training_area: "Change training area",

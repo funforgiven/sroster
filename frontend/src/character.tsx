@@ -202,6 +202,10 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         deaths: <RecentCharacterEvents id={character.id} kind="death" />,
         controls: <section className="panel">
           <h2>Controls</h2>
+          {typeof character.job_suit_worn === "boolean" && <p>
+            {character.job_suit_worn ? "Job suit equipped" : "Job suit not equipped"}
+            {typeof character.job_suit_name === "string" && ` · ${character.job_suit_name}`}
+          </p>}
           {canWrite && <Gameplay key={id} {...gameplay} variant="overview" />}
           <div className="actions">
             <Link to="/characters/$id" params={{ id }} search={{ panel: "training" }}>Open bot controls</Link>
@@ -239,7 +243,10 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <Gameplay {...gameplay} variant="training" />
       </>;
       case "protection": return <SavedProtection id={id} expanded />;
-      case "party": return <PartyRoster id={id} reportedCount={partyCount} />;
+      case "party": return <>
+        <PartyRoster id={id} reportedCount={partyCount} />
+        {canWrite && <Gameplay key={id} {...gameplay} variant="party" />}
+      </>;
       case "players": return <Gameplay {...gameplay} variant="players" />;
       case "guild": return <GuildRoster id={id} name={typeof character.guild === "string" ? character.guild : undefined} />;
       case "academy": return <AcademyRoster id={id} />;

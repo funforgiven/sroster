@@ -16,17 +16,23 @@ import {
   type NativeSelection,
 } from "./native-selection";
 import { ReverseCommand, type ReverseParameters, type ReverseTarget } from "./reverse-command";
+import {
+  NativeTransitionControls, nativeTransitionLabels,
+  type NativeTransitionAction, type TransitionParameters, type TransitionTarget,
+} from "./native-transition";
 
-type Action = BotAction | NativeSelection | "stop_trace" | "reverse_return";
+type Action = BotAction | NativeSelection | NativeTransitionAction | "stop_trace" | "reverse_return";
 type Request = {
   action: Action;
-  targets: { character: number; request_id: string; parameters?: NativeChoiceParameters | ReverseParameters }[];
+  targets: { character: number; request_id: string;
+    parameters?: NativeChoiceParameters | ReverseParameters | TransitionParameters }[];
 };
 type Accepted = { character: number; id: string };
 type Receipt = Accepted & { action: Action; status: string };
 const receiptLabels: Record<Action, string> = {
   ...botActions,
   ...nativeSelectionLabels,
+  ...nativeTransitionLabels,
   start_bot: "Start",
   stop_bot: "Stop",
   stop_trace: "Stop trace",
@@ -87,7 +93,8 @@ export function RosterCommands({
     setAttempt(request);
     send.mutate(request);
   }
-  function queueSelection(action: NativeSelection | "reverse_return", changes: (NativeChoiceTarget | ReverseTarget)[]) {
+  function queueSelection(action: NativeSelection | NativeTransitionAction | "reverse_return",
+    changes: (NativeChoiceTarget | ReverseTarget | TransitionTarget)[]) {
     const same =
       attempt?.action === action &&
       attempt.targets.length === changes.length &&
@@ -177,6 +184,8 @@ export function RosterCommands({
       ))}
       <ReverseCommand members={members} disabled={!csrf || !enabled || send.isPending}
         send={(changes) => queueSelection("reverse_return", changes)} />
+      <NativeTransitionControls members={members} actions={["job_suit_on", "job_suit_off", "leave_party"]}
+        disabled={!csrf || !enabled || send.isPending} send={queueSelection} />
       {send.error && <p role="alert">{send.error.message}</p>}
       {receipts.error && <p role="alert">{receipts.error.message}</p>}
       {accepted.length > 0 && !receipts.data && !receipts.error && (

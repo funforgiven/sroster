@@ -16,6 +16,10 @@ import {
   type NativeSelection,
 } from "./native-selection";
 import { ReverseCommand, reverseDestination, type ReverseParameters } from "./reverse-command";
+import {
+  NativeTransitionControls, nativeTransitionLabels,
+  type NativeTransitionAction, type TransitionParameters,
+} from "./native-transition";
 
 interface Command {
   id: string;
@@ -29,6 +33,7 @@ const labels: Record<string, string> = {
   sort_inventory: "Sort carried inventory",
   stop_trace: "Stop trace",
   reverse_return: "Reverse return",
+  ...nativeTransitionLabels,
   ...nativeSelectionLabels,
 };
 function commandLabel({ action, parameters }: Command) {
@@ -136,18 +141,23 @@ export function Gameplay({
   csrf: string;
   canWrite: boolean;
   character: Character;
-  variant: "compact" | "overview" | "training" | "players";
+  variant: "compact" | "overview" | "training" | "players" | "party";
 }) {
   const compact = variant === "compact";
   const overview = variant === "overview";
   const training = variant === "training";
   const players = variant === "players";
-  const recentOnly = compact || overview;
+  const party = variant === "party";
+  const recentOnly = compact || overview || party;
   const queries = useQueryClient();
   const area = trainingArea(character);
   const [confirm, setConfirm] = useState<BotAction | null>(null);
   const [lastSent, setLastSent] = useState<string | null>(null);
-  const [reverseAttempt, setReverseAttempt] = useState<{ parameters: ReverseParameters; request_id: string } | null>(null);
+  const [nativeAttempt, setNativeAttempt] = useState<{
+    action: NativeTransitionAction | "reverse_return";
+    parameters: ReverseParameters | TransitionParameters;
+    request_id: string;
+  } | null>(null);
   const path = `/api/characters/${encodeURIComponent(id)}/commands`;
   const key = ["commands", id];
   const history = useQuery({
@@ -170,10 +180,11 @@ export function Gameplay({
     }: {
       action: string;
       request_id: string;
-      parameters?: { expected: NonNullable<typeof area>; radius: number } | NativeChoiceParameters | ReverseParameters;
+      parameters?: { expected: NonNullable<typeof area>; radius: number }
+        | NativeChoiceParameters | ReverseParameters | TransitionParameters;
     }) => post<{ id: string }>(path, csrf, { action, request_id, parameters }),
     onSuccess: (result, request) => {
-      if (request.action === "reverse_return") setReverseAttempt(null);
+      setNativeAttempt((attempt) => attempt?.request_id === request.request_id ? null : attempt);
       setLastSent(result.id);
       return queries.invalidateQueries({ queryKey: key });
     },
@@ -192,13 +203,19 @@ export function Gameplay({
   function select(action: NativeSelection, parameters: NativeChoiceParameters) {
     submit.mutate({ action, request_id: crypto.randomUUID(), parameters });
   }
+  function queueNative(action: NativeTransitionAction | "reverse_return", parameters: ReverseParameters | TransitionParameters) {
+    const retry = nativeAttempt?.action === action && JSON.stringify(nativeAttempt.parameters) === JSON.stringify(parameters);
+    const request = retry && nativeAttempt ? nativeAttempt : { action, parameters, request_id: crypto.randomUUID() };
+    setNativeAttempt(request);
+    submit.mutate(request);
+  }
   return (
     <section
-      className={compact ? "map-bot-controls" : overview ? "stack" : "panel"}
+      className={compact ? "map-bot-controls" : overview || party ? "stack" : "panel"}
       aria-label={players ? "Player tracking" : "Bot controls"}
     >
       {!recentOnly && <h2>{players ? "Nearby players" : "Bot controls"}</h2>}
-      {!players && canWrite && (
+      {!players && !party && canWrite && (
         <div className="actions">
           {actions.map((action) => (
             <Button
@@ -264,6 +281,9 @@ export function Gameplay({
         ))}
       {overview && canWrite && (
         <>
+          <NativeTransitionControls members={[character]} actions={["job_suit_on", "job_suit_off"]}
+            disabled={!csrf || submit.isPending}
+            send={(action, [change]) => { if (change) queueNative(action, change.parameters); }} />
           <NativeSelectionCommand action="set_profile" members={[character]}
             disabled={!csrf || submit.isPending}
             send={([change]) => { if (change) select("set_profile", change.parameters); }} />
@@ -271,15 +291,12 @@ export function Gameplay({
             disabled={!csrf || submit.isPending}
             send={([change]) => { if (change) select("start_trace", change.parameters); }} />
           <ReverseCommand members={[character]} disabled={!csrf || submit.isPending}
-            send={([change]) => {
-              if (!change) return;
-              const request = reverseAttempt && JSON.stringify(reverseAttempt.parameters) === JSON.stringify(change.parameters)
-                ? reverseAttempt : { parameters: change.parameters, request_id: crypto.randomUUID() };
-              setReverseAttempt(request);
-              submit.mutate({ action: "reverse_return", ...request });
-            }} />
+            send={([change]) => { if (change) queueNative("reverse_return", change.parameters); }} />
         </>
       )}
+      {party && canWrite && <NativeTransitionControls members={[character]} actions={["leave_party"]}
+        disabled={!csrf || submit.isPending}
+        send={(action, [change]) => { if (change) queueNative(action, change.parameters); }} />}
       {players && (typeof character.tracing === "boolean" ||
         Array.isArray(character.trace_targets) || character.stop_trace_controls === true) && (
         <section aria-label="Nearby players">
