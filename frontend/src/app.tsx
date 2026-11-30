@@ -1,4 +1,5 @@
 import { Notifications, NotificationLink } from "./reminders";
+import { History } from "./history";
 import { Notes } from "./notes";
 import { ItemSearch } from "./items";
 import { Friends, Installations, SharedCharacter } from "./management";
@@ -63,6 +64,7 @@ function Layout() {
               <nav aria-label="Main">
                 <Link to="/">Roster</Link>
                 <Link to="/items">Items</Link>
+                <Link to="/history">History</Link>
                 <Link to="/notes">Notes</Link>
                 <NotificationLink />
                 <Link to="/installations">Installations</Link>
@@ -153,6 +155,11 @@ const notes = createRoute({
   path: "/notes",
   component: () => <Notes csrf={useSession().data?.csrf_token ?? ""} />,
 });
+const history = createRoute({
+  getParentRoute: () => root,
+  path: "/history",
+  component: History,
+});
 const items = createRoute({
   getParentRoute: () => root,
   path: "/items",
@@ -167,6 +174,7 @@ const router = createRouter({
   routeTree: root.addChildren([
     party,
     character,
+    history,
     items,
     notes,
     notifications,
