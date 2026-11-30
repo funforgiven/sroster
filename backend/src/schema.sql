@@ -409,7 +409,8 @@ CREATE TABLE IF NOT EXISTS gold_preferences (
 CREATE TABLE IF NOT EXISTS appearance_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,
-    character_page TEXT NOT NULL CHECK(character_page IN ('full','simple'))
+    character_page TEXT NOT NULL CHECK(character_page IN ('full','simple')),
+    icon_style TEXT NOT NULL DEFAULT 'standard' CHECK(icon_style IN ('standard','soft_color','color_badge'))
 );
 
 CREATE TABLE IF NOT EXISTS overview_layouts (

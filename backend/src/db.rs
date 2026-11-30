@@ -50,7 +50,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=OFF;")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    const SCHEMA_VERSION: i64 = 29;
+    const SCHEMA_VERSION: i64 = 30;
     if version > SCHEMA_VERSION {
         return Err(ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -63,6 +63,13 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('appearance_preferences') WHERE name='icon_style'")?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE appearance_preferences ADD COLUMN icon_style TEXT NOT NULL DEFAULT 'standard'
+            CHECK(icon_style IN ('standard','soft_color','color_badge'))")?;
+    }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('progress_intervals') WHERE name='job_xp_gain'")?
         .exists([])?
@@ -162,6 +169,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_29_appearance_migration_preserves_page_and_revision() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch(
+            "DROP TABLE appearance_preferences;
+             CREATE TABLE appearance_preferences (
+                player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+                revision INTEGER NOT NULL,
+                character_page TEXT NOT NULL CHECK(character_page IN ('full','simple'))
+             );
+             INSERT INTO sroster_player VALUES(1,'issuer','user','Name','code');
+             INSERT INTO appearance_preferences VALUES(1,7,'simple');
+             PRAGMA user_version=29;",
+        ).unwrap();
+        initialize(&mut db).unwrap();
+        initialize(&mut db).unwrap();
+        let stored: (i64, String, String) = db.query_row(
+            "SELECT revision,character_page,icon_style FROM appearance_preferences WHERE player=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).unwrap();
+        assert_eq!(stored, (7, String::from("simple"), String::from("standard")));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 30);
+    }
+
+    #[test]
     fn gold_components_upgrade_preserves_existing_grouping_and_exclusions() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("schema.sql")).unwrap();
@@ -198,7 +231,7 @@ mod tests {
             [], |r| Ok((r.get(0)?, r.get(1)?)),
         ).unwrap();
         assert_eq!((xp, job), (4.0, None));
-        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 29);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 30);
     }
 
     #[test]

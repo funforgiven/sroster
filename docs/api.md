@@ -310,7 +310,7 @@ The OBS session projection also returns `xp_change` and `kills` from observed in
 
 ## Appearance preferences
 
-`GET /api/preferences/appearance` returns the signed-in player’s `revision` and `character_page` (`full` or `simple`). A new player starts at revision 0 with `full`. `PUT /api/preferences/appearance` takes those two fields, requires an unlocked session and CSRF, and returns the next revision. A stale revision returns 409. All sessions for the same player read their saved choice. A friend’s display preference applies to their own browser view of a shared character. Character and gameplay APIs continue to enforce the current grant independently of the layout. Account exports include this preference.
+`GET /api/preferences/appearance` returns the signed-in player’s `revision`, `character_page` (`full` or `simple`) and `icon_style` (`standard`, `soft_color` or `color_badge`). A new player starts at revision 0 with `full` and `standard`. The icon style applies to the main navigation and character tabs. `PUT /api/preferences/appearance` takes the current revision and character page, plus an optional icon style. An omitted or null icon style keeps the saved choice for older clients. The write requires an unlocked session and CSRF and returns the complete saved preference at the next revision. A stale revision returns 409. All sessions for the same player read their saved choices. A friend’s choices apply to their own view of a shared character. Character and gameplay APIs continue to enforce the current grant independently of the layout. Account exports include both preferences.
 
 ### Character Overview layouts
 

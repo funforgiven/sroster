@@ -6,7 +6,10 @@ use axum::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{auth, db::{ApiError, App, Result}};
+use crate::{
+    auth,
+    db::{ApiError, App, Result},
+};
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -16,23 +19,69 @@ enum CharacterPage {
     Simple,
 }
 
-#[derive(Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum IconStyle {
+    #[default]
+    Standard,
+    SoftColor,
+    ColorBadge,
+}
+
+impl IconStyle {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::SoftColor => "soft_color",
+            Self::ColorBadge => "color_badge",
+        }
+    }
+
+    fn from_db(value: &str) -> Self {
+        match value {
+            "soft_color" => Self::SoftColor,
+            "color_badge" => Self::ColorBadge,
+            _ => Self::Standard,
+        }
+    }
+}
+
+#[derive(Default, Serialize)]
 pub struct Preferences {
     revision: i64,
     character_page: CharacterPage,
+    icon_style: IconStyle,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppearanceUpdate {
+    revision: i64,
+    character_page: CharacterPage,
+    icon_style: Option<IconStyle>,
 }
 
 fn load(db: &Connection, viewer: i64) -> Result<Preferences> {
-    let saved = db.query_row(
-        "SELECT revision,character_page FROM appearance_preferences WHERE player=?1",
-        [viewer],
-        |r| Ok((r.get(0)?,r.get::<_,String>(1)?)),
-    ).optional()?;
-    Ok(saved.map_or_else(Preferences::default, |(revision, page)| Preferences {
-        revision,
-        character_page: if page == "simple" { CharacterPage::Simple } else { CharacterPage::Full },
-    }))
+    Ok(db
+        .query_row(
+            "SELECT revision,character_page,icon_style FROM appearance_preferences WHERE player=?1",
+            [viewer],
+            |row| {
+                let page: String = row.get(1)?;
+                let icon_style: String = row.get(2)?;
+                Ok(Preferences {
+                    revision: row.get(0)?,
+                    character_page: if page == "simple" {
+                        CharacterPage::Simple
+                    } else {
+                        CharacterPage::Full
+                    },
+                    icon_style: IconStyle::from_db(&icon_style),
+                })
+            },
+        )
+        .optional()?
+        .unwrap_or_default())
 }
 
 pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Preferences>> {
@@ -40,25 +89,38 @@ pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Pref
     Ok(Json(app.db(move |db| load(db, viewer)).await?))
 }
 
-pub async fn save(State(app): State<App>, headers: HeaderMap, Json(mut value): Json<Preferences>) -> Result<Json<Preferences>> {
+pub async fn save(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(value): Json<AppearanceUpdate>,
+) -> Result<Json<Preferences>> {
     let viewer = auth::writer(&app, &headers).await?.id;
     let saved = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if load(&tx, viewer)?.revision != value.revision {
-            return Err(ApiError(StatusCode::CONFLICT, "Appearance changed in another session. Reload your preferences."));
+        let current = load(&tx, viewer)?;
+        if current.revision != value.revision {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "Appearance changed in another session. Reload your preferences.",
+            ));
         }
-        value.revision += 1;
-        let page = match value.character_page {
+        let next = Preferences {
+            revision: current.revision + 1,
+            character_page: value.character_page,
+            icon_style: value.icon_style.unwrap_or(current.icon_style),
+        };
+        let page = match next.character_page {
             CharacterPage::Full => "full",
             CharacterPage::Simple => "simple",
         };
         tx.execute(
-            "INSERT INTO appearance_preferences(player,revision,character_page) VALUES(?1,?2,?3)
-             ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,character_page=excluded.character_page",
-            params![viewer, value.revision, page],
+            "INSERT INTO appearance_preferences(player,revision,character_page,icon_style) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,
+             character_page=excluded.character_page,icon_style=excluded.icon_style",
+            params![viewer, next.revision, page, next.icon_style.as_str()],
         )?;
         tx.commit()?;
-        Ok(value)
+        Ok(next)
     }).await?;
     Ok(Json(saved))
 }
