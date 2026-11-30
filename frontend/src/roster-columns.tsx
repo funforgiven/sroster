@@ -159,6 +159,7 @@ export function columnCell(key: string, m: Character, now: number) {
       return (
         <span className={m.online ? "online" : "stale"}>
           {m.online ? "Online" : "Stale"}
+          {m.online && m.tracing === true && " · Tracing"}
         </span>
       );
     case "hp":

@@ -21,13 +21,33 @@ interface Command {
   action: string;
   status: string;
   created: number;
-  parameters?: { radius?: number; profile?: string; area?: string };
+  parameters?: { radius?: number; profile?: string; area?: string; player?: string };
 }
 const labels: Record<string, string> = {
   ...botActions,
   sort_inventory: "Sort carried inventory",
+  stop_trace: "Stop trace",
   ...nativeSelectionLabels,
 };
+function commandLabel({ action, parameters }: Command) {
+  switch (action) {
+    case "set_training_radius":
+      return `Set training radius to ${parameters?.radius ?? "—"}`;
+    case "set_profile":
+      if (typeof parameters?.profile === "string") {
+        return `Change profile to ${profileLabel(parameters.profile)}`;
+      }
+      break;
+    case "set_training_area":
+      if (parameters?.area) return `Change training area to ${parameters.area}`;
+      break;
+    case "start_trace":
+      if (parameters?.player) return `Trace ${parameters.player}`;
+      break;
+  }
+  return labels[action] ?? action;
+}
+
 function trainingArea(m: Character) {
   if (
     typeof m.profile !== "string" ||
@@ -157,6 +177,9 @@ export function Gameplay({
   const receipts = history.data?.commands.filter(
     (cmd) => !compact || cmd.id === lastSent,
   );
+  function select(action: NativeSelection, parameters: NativeChoiceParameters) {
+    submit.mutate({ action, request_id: crypto.randomUUID(), parameters });
+  }
   return (
     <section
       className={compact ? "map-bot-controls" : "panel"}
@@ -216,30 +239,64 @@ export function Gameplay({
         />
       )}
       {!compact && canWrite &&
-        (Object.keys(nativeSelectionLabels) as NativeSelection[]).map((action) => (
+        (["set_profile", "set_training_area"] as const).map((action) => (
           <NativeSelectionCommand
             key={action}
             action={action}
             members={[character]}
             disabled={!csrf || submit.isPending}
             send={([change]) => {
-              if (change) submit.mutate({ action, request_id: crypto.randomUUID(), parameters: change.parameters });
+              if (change) select(action, change.parameters);
             }}
           />
         ))}
+      {!compact && (typeof character.tracing === "boolean" ||
+        Array.isArray(character.trace_targets) || character.stop_trace_controls === true) && (
+        <section aria-label="Nearby players">
+          <h3>Nearby players</h3>
+          {character.online && typeof character.tracing === "boolean" && (
+            <p>{character.tracing ? "Tracing a player" : "Trace inactive"}</p>
+          )}
+          {Array.isArray(character.trace_targets) && (
+            <p>
+              {character.trace_targets_source === "party" ? "Party members in range" : "Players in range"}{" "}
+              {character.online && character.trace_targets.length
+                ? character.trace_targets.join(", ")
+                : "—"}
+            </p>
+          )}
+          {canWrite && (
+            <div className="actions">
+              <NativeSelectionCommand
+                action="start_trace"
+                members={[character]}
+                disabled={!csrf || submit.isPending}
+                send={([change]) => {
+                  if (change) select("start_trace", change.parameters);
+                }}
+              />
+              {character.stop_trace_controls === true && (
+                <Button
+                  variant="outline"
+                  disabled={!csrf || !character.online || submit.isPending}
+                  onClick={() => submit.mutate({
+                    action: "stop_trace", request_id: crypto.randomUUID(),
+                  })}
+                >
+                  Stop trace
+                </Button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
       {submit.error && <p role="alert">{submit.error.message}</p>}
       {history.error && <p role="alert">{history.error.message}</p>}
       {receipts?.length ? (
         <ul aria-label="Recent commands">
           {receipts.map((cmd) => (
             <li key={cmd.id}>
-              {cmd.action === "set_training_radius"
-                ? `Set training radius to ${cmd.parameters?.radius ?? "—"}`
-                : cmd.action === "set_profile" && typeof cmd.parameters?.profile === "string"
-                  ? `Change profile to ${profileLabel(cmd.parameters.profile)}`
-                  : cmd.action === "set_training_area" && cmd.parameters?.area
-                    ? `Change training area to ${cmd.parameters.area}`
-                    : (labels[cmd.action] ?? cmd.action)}{" "}
+              {commandLabel(cmd)}{" "}
               · {cmd.status} ·{" "}
               {new Date(cmd.created * 1000).toLocaleTimeString()}
             </li>

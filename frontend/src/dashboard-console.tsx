@@ -20,6 +20,8 @@ const actionNames: Record<string, string> = {
   sort_inventory: "Sort carried inventory",
   set_training_radius: "Set training radius",
   set_training_area: "Change training area",
+  start_trace: "Trace",
+  stop_trace: "Stop trace",
   set_profile: "Change profile",
 };
 function message(e: Entry) {

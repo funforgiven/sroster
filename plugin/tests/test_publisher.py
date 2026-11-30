@@ -488,6 +488,65 @@ class PublisherTests(unittest.TestCase):
             self.assertTrue(dispatch({**fresh, "expected_camp": None, "revision": no_camp["training_area_revision"]}))
             self.assertEqual(native.call_count, 2)
 
+    def test_trace_uses_spawned_players_and_rechecks_visibility_at_dispatch(self):
+        from uuid import uuid4
+
+        target = {"server": "Legion", "name": "Blade"}
+        live = self.plugin.get_character_data.return_value
+        live.update(x=110, y=114, botting=True, tracing=False)
+        party = {
+            1: {"name": "Bard", "player_id": 401, "x": 112, "y": 115, "region": 12},
+            2: {"name": "Unspawned", "player_id": 0, "x": 112, "y": 114},
+            3: {"name": "Far", "player_id": 402, "x": 220, "y": 114},
+            4: {"name": "Other instance", "player_id": 403, "x": 112, "y": 114, "region": 13},
+            5: {"name": "Dead", "player_id": 404, "x": 112, "y": 114, "hp_percent": 0},
+        }
+        self.plugin.get_party.return_value = party
+        config = {**self.config, "command_characters": [{**target, "actions": ["start_trace"]}]}
+        scope = self.plugin.event_scope(config, "Legion", "Blade", 17)
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        session = (scope, self.plugin.game_epoch)
+
+        with patch.object(self.plugin.phBot, "start_trace", create=True, return_value=True) as start, \
+             patch.object(self.plugin.phBot, "stop_trace", create=True, return_value=True) as stop, \
+             patch.object(self.plugin.phBot, "get_players", create=True, return_value=None) as players, \
+             patch.object(self.plugin.threading, "Thread") as ack:
+            def dispatch(action, parameters, claimed=session):
+                self.plugin.CONFIG.write_text(json.dumps(config))
+                self.plugin.pending.put((config, target, {**target, "id": str(uuid4()), "action": action,
+                    "expires": int(time.time()) + 30, "parameters": parameters, "_local_session": claimed}))
+                self.plugin.handle_command()
+                return ack.call_args.kwargs["args"][-1]
+
+            self.assertEqual(self.plugin.trace_targets(live), (["Bard"], "party"))
+            self.assertFalse(dispatch("start_trace", {"player": "Bard"}, (scope, self.plugin.game_epoch + 1)))
+            self.assertFalse(dispatch("start_trace", {"player": "Unspawned"}))
+            party[1]["player_id"] = 0
+            self.assertFalse(dispatch("start_trace", {"player": "Bard"}))
+            party[1]["player_id"] = 401
+            live["dead"] = True
+            self.assertFalse(dispatch("start_trace", {"player": "Bard"}))
+            live["dead"] = False
+            start.assert_not_called()
+            players.return_value = {402: {"name": "Visitor", "items": ["private fixture"]},
+                                    403: {"name": "Ghost", "dead": True}}
+            self.assertEqual(self.plugin.trace_targets(live), (["Bard", "Visitor"], "nearby"))
+            self.assertTrue(dispatch("start_trace", {"player": "Visitor"}))
+            start.assert_called_once_with("Visitor")
+            live["tracing"] = True
+            report = self.plugin.collect(live)
+            self.assertIs(report["tracing"], True)
+            self.assertIs(report["botting"], True)
+            self.assertNotIn("private fixture", json.dumps(report))
+            self.plugin.stop_bot.assert_not_called()
+
+            self.assertFalse(dispatch("stop_trace", {}))
+            stop.assert_not_called()
+            config["command_characters"][0]["actions"].append("stop_trace")
+            self.assertFalse(dispatch("stop_trace", {"player": "Visitor"}))
+            self.assertTrue(dispatch("stop_trace", {}))
+            stop.assert_called_once_with()
+
     def test_native_routes_use_the_same_login_and_only_call_pathfinding(self):
         from uuid import uuid4
 

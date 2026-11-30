@@ -5,29 +5,58 @@ import type { Character } from "./lib/api";
 export const nativeSelectionLabels = {
   set_profile: "Change profile",
   set_training_area: "Change training area",
+  start_trace: "Trace",
 };
 export type NativeSelection = keyof typeof nativeSelectionLabels;
 export type NativeChoiceParameters =
   | { expected_profile: string; profile: string }
-  | { expected_profile: string; expected_camp: string | null; revision: string; area: string };
+  | { expected_profile: string; expected_camp: string | null; revision: string; area: string }
+  | { player: string };
 export type NativeChoiceTarget = { character: number; parameters: NativeChoiceParameters };
 
 export function profileLabel(profile: string) {
   return profile || "Default profile";
 }
 
+const fieldLabels: Record<NativeSelection, [field: string, label: string]> = {
+  set_profile: ["Profile", "Change selected profiles"],
+  set_training_area: ["Training area", "Change selected training areas"],
+  start_trace: ["Player", "Trace with selected characters"],
+};
+
+function names(value: Character[string]) {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string")
+    : [];
+}
+
 function choicesFor(character: Character, action: NativeSelection) {
-  if (character.bot_controls !== true || typeof character.profile !== "string") return null;
-  const selectingProfile = action === "set_profile";
-  const options = selectingProfile ? character.available_profiles : character.training_area_options;
+  const choices = new Map<string, NativeChoiceParameters | null>();
+  if (character.bot_controls !== true) return choices;
+  if (action === "start_trace") {
+    if (character.dead !== true) {
+      for (const player of names(character.trace_targets)) choices.set(player, { player });
+    }
+    return choices;
+  }
+  const profile = character.profile;
+  if (typeof profile !== "string") return choices;
+  if (action === "set_profile") {
+    for (const name of names(character.available_profiles)) {
+      choices.set(name, name === profile ? null : { expected_profile: profile, profile: name });
+    }
+    return choices;
+  }
   const revision = character.training_area_revision;
-  if (!Array.isArray(options) || (!selectingProfile && typeof revision !== "string")) return null;
-  return {
-    profile: character.profile,
-    current: selectingProfile ? character.profile : character.camp ?? null,
-    revision: typeof revision === "string" ? revision : "",
-    options: options.filter((value): value is string => typeof value === "string"),
-  };
+  const expected_camp = character.camp ?? null;
+  if (typeof revision === "string") {
+    for (const area of names(character.training_area_options)) {
+      choices.set(area, area === expected_camp ? null : {
+        expected_profile: profile, expected_camp, revision, area,
+      });
+    }
+  }
+  return choices;
 }
 
 export function NativeSelectionCommand({
@@ -42,27 +71,23 @@ export function NativeSelectionCommand({
   send: (targets: NativeChoiceTarget[]) => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
-  const entries = members.map((member) => ({ member, state: choicesFor(member, action) }));
-  const choices = entries[0]?.state?.options.filter(
+  const entries = members.map((member) => ({ member, options: choicesFor(member, action) }));
+  const choices = [...(entries[0]?.options.keys() ?? [])].filter(
     (choice) =>
-      entries.every(({ state }) => state?.options.includes(choice)) &&
-      entries.some(({ state }) => state?.current !== choice),
-  ) ?? [];
+      entries.every(({ options }) => options.has(choice)) &&
+      entries.some(({ options }) => options.get(choice) !== null),
+  );
   if (!choices.length) return null;
   const index = selected === null ? -1 : choices.indexOf(selected);
   const ready = !disabled && index >= 0 && members.every((member) => member.online);
-  const selectingProfile = action === "set_profile";
-  const label = selectingProfile ? "Profile" : "Training area";
+  const [label, groupLabel] = fieldLabels[action];
   return (
     <form className="actions" onSubmit={(event) => {
       event.preventDefault();
       if (!ready || selected === null) return;
-      send(entries.flatMap(({ member, state }) => {
-        if (!state || state.current === selected) return [];
-        const parameters = selectingProfile
-          ? { expected_profile: state.profile, profile: selected }
-          : { expected_profile: state.profile, expected_camp: state.current, revision: state.revision, area: selected };
-        return [{ character: member.id, parameters }];
+      send(entries.flatMap(({ member, options }) => {
+        const parameters = options.get(selected);
+        return parameters ? [{ character: member.id, parameters }] : [];
       }));
     }}>
       <label>
@@ -76,12 +101,12 @@ export function NativeSelectionCommand({
         >
           <option value="">Choose a {label.toLowerCase()}</option>
           {choices.map((choice, position) => (
-            <option key={choice} value={position}>{selectingProfile ? profileLabel(choice) : choice}</option>
+            <option key={choice} value={position}>{action === "set_profile" ? profileLabel(choice) : choice}</option>
           ))}
         </select>
       </label>
       <Button type="submit" variant="outline" disabled={!ready}>
-        {members.length === 1 ? nativeSelectionLabels[action] : `Change selected ${label.toLowerCase()}s`}
+        {members.length === 1 ? nativeSelectionLabels[action] : groupLabel}
       </Button>
     </form>
   );

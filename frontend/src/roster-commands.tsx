@@ -16,7 +16,7 @@ import {
   type NativeSelection,
 } from "./native-selection";
 
-type Action = BotAction | NativeSelection;
+type Action = BotAction | NativeSelection | "stop_trace";
 type Request = {
   action: Action;
   targets: { character: number; request_id: string; parameters?: NativeChoiceParameters }[];
@@ -28,6 +28,7 @@ const receiptLabels: Record<Action, string> = {
   ...nativeSelectionLabels,
   start_bot: "Start",
   stop_bot: "Stop",
+  stop_trace: "Stop trace",
 };
 
 export function RosterCommands({
@@ -70,7 +71,7 @@ export function RosterCommands({
   const withinLimit = members.length <= 100;
   const enabled =
     withinLimit && members.every((m) => m.online && m.bot_controls === true);
-  function queue(action: BotAction) {
+  function queue(action: BotAction | "stop_trace") {
     const request =
       attempt?.action === action
         ? attempt
@@ -116,6 +117,15 @@ export function RosterCommands({
         >
           Stop selected
         </Button>
+        {members.every((member) => member.stop_trace_controls === true) && (
+          <Button
+            variant="outline"
+            disabled={!csrf || !enabled || send.isPending}
+            onClick={() => queue("stop_trace")}
+          >
+            Stop trace on selected
+          </Button>
+        )}
         {(["return_to_town", "disconnect"] as const)
           .filter((action) => members.every((m) => available(action, m)))
           .map((action) => (

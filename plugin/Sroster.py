@@ -230,8 +230,8 @@ def protection_fields(profile):
     return values if any(isinstance(s, dict) for s in (potions, returns, stat_points)) else None
 
 
-def valid_area_name(name):
-    return (isinstance(name, str) and 0 < len(name) <= 120 and bool(name.strip())
+def valid_label(name, limit=120):
+    return (isinstance(name, str) and 0 < len(name) <= limit and bool(name.strip())
             and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 or 0xD800 <= ord(ch) <= 0xDFFF for ch in name))
 
 
@@ -240,7 +240,7 @@ def training_snapshot(profile, area):
         return None
     if area is None:
         return {"profile": profile, "camp": None}
-    if not isinstance(area, dict) or not valid_area_name(area.get("name")):
+    if not isinstance(area, dict) or not valid_label(area.get("name")):
         return None
     region = area.get("region")
     if type(region) is not int or not -32768 <= region <= 65535:
@@ -263,7 +263,7 @@ def training_choices(profile, snapshot):
     if not isinstance(scripts, dict) or not 1 <= len(scripts) <= 128:
         return None
     areas = {name: definition for name, definition in scripts.items()
-             if valid_area_name(name) and isinstance(definition, dict)
+             if valid_label(name) and isinstance(definition, dict)
              and type(definition.get("Enabled")) is bool}
     if not areas or (snapshot["camp"] is not None and snapshot["camp"] not in areas):
         return None
@@ -428,8 +428,9 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA):
             "kill_count",
         )
     }
-    if type(me.get("botting")) is bool:
-        data["botting"] = me["botting"]
+    for state in ("botting", "tracing"):
+        if type(me.get(state)) is bool:
+            data[state] = me[state]
     # Keep the native account ID in the authenticated envelope. It is never
     # part of a character view; the receiver uses it for account-scoped grants.
     if type(me.get("account_id")) is int and 0 < me["account_id"] < 2**63:
@@ -1018,6 +1019,8 @@ OPTIONAL_ACTIONS = {
     "return_to_town": "use_return_scroll",
     "disconnect": "disconnect",
     "sort_inventory": "sort_inventory",
+    "start_trace": "start_trace",
+    "stop_trace": "stop_trace",
 }
 
 
@@ -1026,6 +1029,65 @@ def action_enabled(config, me, action):
         matches([entry], me) and isinstance(entry.get("actions"), list) and action in entry["actions"]
         for entry in (config.get("command_characters") or [])
     )
+
+
+def trace_targets(me):
+    def target_name(player):
+        name = player.get("name") if isinstance(player, dict) else None
+        if valid_label(name, 64) and name == name.strip() and name != me["name"] and player.get("dead") is not True:
+            return name
+
+    players = optional_read("get_players")
+    names = set()
+    if isinstance(players, dict):
+        names.update(name for player_id, player in players.items()
+                     if type(player_id) is int and player_id > 0 and (name := target_name(player)))
+    source = "nearby" if names else "party"
+
+    # A positive party player ID denotes a spawn in this client. Require a
+    # current nearby position as well since party membership can be remote.
+    party = optional_read("get_party")
+    if isinstance(party, dict):
+        for player in party.values():
+            name = target_name(player)
+            if name is None or player.get("hp_percent") == 0:
+                continue
+            player_id = player.get("player_id")
+            if type(player_id) is not int or player_id <= 0:
+                continue
+            region, ours = player.get("region"), me.get("region")
+            if type(region) is int and type(ours) is int and (region & 65535) != (ours & 65535):
+                continue
+            coords = (me.get("x"), me.get("y"), player.get("x"), player.get("y"))
+            if not all(type(n) in (int, float) and -1_000_000 <= n <= 1_000_000 for n in coords):
+                continue
+            x, y, px, py = coords
+            if (px, py) != (0, 0) and math.hypot(px - x, py - y) < 75:
+                names.add(name)
+    return sorted(names)[:128], source
+
+
+def change_trace(config, me, cmd):
+    global next_report
+    action = cmd["action"]
+    if not action_enabled(config, me, action) or not same_game_session(config, me, cmd):
+        return False
+    parameters = cmd.get("parameters")
+    if action == "start_trace":
+        if not isinstance(parameters, dict) or set(parameters) != {"player"} or me.get("dead") is True:
+            return False
+        target = parameters["player"]
+        if not valid_label(target, 64) or target not in trace_targets(me)[0]:
+            return False
+        changed = phBot.start_trace(target)
+    else:
+        if parameters != {}:
+            return False
+        changed = phBot.stop_trace()
+    if changed is not True:
+        return False
+    next_report = time.monotonic() + 1
+    return True
 
 
 def valid_profile_name(name):
@@ -1108,7 +1170,7 @@ def change_training_area(config, me, cmd):
     desired = parameters["area"]
     if (snapshot is None or profile != parameters["expected_profile"]
             or snapshot["camp"] != parameters["expected_camp"] or desired == snapshot["camp"]
-            or not valid_area_name(desired)):
+            or not valid_label(desired)):
         return False
     saved = read_native_profile(optional_read("get_config_path"), profile_filename(me, profile))
     choices = training_choices(saved, snapshot)
@@ -1165,6 +1227,8 @@ def handle_command():
                 success = change_training_area(cfg, me, cmd)
             elif cmd.get("action") == "set_profile":
                 success = change_profile(cfg, me, cmd)
+            elif cmd.get("action") in ("start_trace", "stop_trace"):
+                success = change_trace(cfg, me, cmd)
             elif cmd.get("parameters", {}) == {}:
                 name = cmd.get("action")
                 if action:
@@ -1177,7 +1241,7 @@ def handle_command():
                             success = phBot.sort_inventory() is True
                         elif name == "return_to_town":
                             success = phBot.use_return_scroll() is True
-                        elif disconnect_request is None:
+                        elif name == "disconnect" and disconnect_request is None:
                             # The native call returns None. Only the scoped disconnect callback confirms it.
                             disconnect_request = (cfg, target, command_id, cmd["expires"], scope, game_epoch)
                             try:
@@ -1222,6 +1286,10 @@ def event_loop():
                     payload["return_controls"] = action_enabled(active_config, me, "return_to_town")
                     payload["disconnect_controls"] = action_enabled(active_config, me, "disconnect")
                     payload["sort_controls"] = action_enabled(active_config, me, "sort_inventory")
+                    payload["stop_trace_controls"] = action_enabled(active_config, me, "stop_trace")
+                    if action_enabled(active_config, me, "start_trace"):
+                        choices, source = trace_targets(me)
+                        payload.update(trace_targets=choices, trace_targets_source=source)
                     payload["route_walk"] = route_enabled(active_config, me, "walking")
                     payload["route_teleports"] = route_enabled(active_config, me, "allow_teleports")
                     protection = None

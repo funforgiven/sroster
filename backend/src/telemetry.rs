@@ -31,6 +31,9 @@ pub(crate) fn training_revision(value: &str) -> bool {
     value.len() == 64
         && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
+pub(crate) fn trace_player(name: &str) -> bool {
+    label(name, 64) && name == name.trim()
+}
 fn number(v: &Value) -> bool {
     v.as_f64().is_some_and(|n| n.abs() <= 1e16)
 }
@@ -147,9 +150,11 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         "return_controls",
         "disconnect_controls",
         "sort_controls",
+        "stop_trace_controls",
         "route_walk",
         "route_teleports",
         "botting",
+        "tracing",
     ] {
         if let Some(v) = input.get(key).and_then(Value::as_bool) {
             out.insert(key.into(), json!(v));
@@ -178,6 +183,20 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
             out.insert("training_area_options".into(), json!(options));
             out.insert("training_area_revision".into(), json!(revision));
         }
+    }
+    if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
+        && let Some(names) = input.get("trace_targets").and_then(Value::as_array)
+        && let Some(source @ ("nearby" | "party")) =
+            input.get("trace_targets_source").and_then(Value::as_str)
+    {
+        let targets = names
+            .iter()
+            .take(128)
+            .filter_map(Value::as_str)
+            .filter(|name| trace_player(name))
+            .collect::<BTreeSet<_>>();
+        out.insert("trace_targets".into(), json!(targets));
+        out.insert("trace_targets_source".into(), json!(source));
     }
     for key in ["buffs", "mobs"] {
         if let Some(list) = input.get(key).and_then(Value::as_array) {

@@ -1,4 +1,4 @@
-use super::{RECEIPT_STATUS, enqueue, training};
+use super::{RECEIPT_STATUS, actions, enqueue};
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -38,7 +38,8 @@ pub async fn queue(
     let actor = auth::writer(&app, &headers).await?.id;
     if !matches!(
         batch.action.as_str(),
-        "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "set_profile" | "set_training_area"
+        "start_bot" | "stop_bot" | "return_to_town" | "disconnect"
+            | "set_profile" | "set_training_area" | "start_trace" | "stop_trace"
     ) {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -62,7 +63,7 @@ pub async fn queue(
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut receipts = Vec::with_capacity(batch.targets.len());
             for target in batch.targets {
-                let parameters = training::parameters(&batch.action, target.parameters)?;
+                let parameters = actions::parameters(&batch.action, target.parameters)?;
                 let id = enqueue(
                     &tx,
                     actor,

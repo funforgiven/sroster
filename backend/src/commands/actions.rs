@@ -118,12 +118,37 @@ impl AreaChange {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Trace {
+    player: String,
+}
+
+impl Trace {
+    fn parse(parameters: Value) -> Result<Self> {
+        let invalid = || ApiError(StatusCode::BAD_REQUEST, "Choose a visible player to trace.");
+        let trace: Self = serde_json::from_value(parameters).map_err(|_| invalid())?;
+        if !crate::telemetry::trace_player(&trace.player) {
+            return Err(invalid());
+        }
+        Ok(trace)
+    }
+
+    fn matches(&self, report: &Value) -> bool {
+        report["dead"] != true
+            && report["trace_targets"].as_array().is_some_and(|targets| {
+                targets.iter().any(|target| target.as_str() == Some(self.player.as_str()))
+            })
+    }
+}
+
 pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
     match action {
         "set_training_radius" => Ok(serde_json::json!(RadiusChange::parse(value)?)),
         "set_training_area" => Ok(serde_json::json!(AreaChange::parse(value)?)),
         "set_profile" => Ok(serde_json::json!(ProfileChange::parse(value)?)),
-        "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "sort_inventory"
+        "start_trace" => Ok(serde_json::json!(Trace::parse(value)?)),
+        "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "sort_inventory" | "stop_trace"
             if value.as_object().is_some_and(|o| o.is_empty()) =>
         {
             Ok(value)
@@ -144,6 +169,8 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
         "return_to_town" => report["return_controls"] == true,
         "disconnect" => report["disconnect_controls"] == true,
         "sort_inventory" => report["sort_controls"] == true,
+        "start_trace" => Trace::parse(parameters.clone()).is_ok_and(|trace| trace.matches(report)),
+        "stop_trace" => report["stop_trace_controls"] == true,
         "set_profile" => ProfileChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report)),
         "set_training_area" => AreaChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report)),
         "set_training_radius" => {
@@ -163,6 +190,69 @@ mod tests {
     };
     use serde_json::{Value, json};
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn trace_commands_recheck_targets_and_keep_stop_available_independently() {
+        let (_tmp, app, viewer) = fixture().await;
+        let credential = format!("sroster_{}", auth::random());
+        let digest = auth::digest(&credential);
+        let measurements = json!({
+            "bot_controls":true, "botting":true, "tracing":false,
+            "trace_targets":["Bard","Bard"," Ghost","",{"name":"private fixture"}],
+            "trace_targets_source":"party", "stop_trace_controls":true,
+        });
+        let latest = crate::telemetry::clean(114, measurements.as_object().unwrap());
+        assert_eq!(latest["trace_targets"], json!(["Bard"]));
+        assert_eq!(latest["tracing"], false);
+        assert_eq!(latest["botting"], true);
+        app.db(move |db| {
+            db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+            db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [json!(latest).to_string()])?;
+            Ok(())
+        }).await.unwrap();
+        let service = router(app.clone());
+        let send = async |path: &str, data: Value| {
+            service.clone().oneshot(Request::post(path)
+                .header("cookie", format!("sroster_session={viewer}"))
+                .header("x-csrf-token", "fixture-csrf")
+                .header("content-type", "application/json")
+                .body(Body::from(data.to_string())).unwrap()).await.unwrap().status()
+        };
+        let claim = async || {
+            let response = service.clone().oneshot(Request::post("/v1/commands/next")
+                .header("authorization", format!("Bearer {credential}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"server":"Legion","name":"Blade"}).to_string())).unwrap())
+                .await.unwrap();
+            assert_eq!(response.status(), 200);
+            serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap())
+                .unwrap()["command"].clone()
+        };
+        let path = "/api/characters/1/commands";
+        let start = |player: &str| json!({"action":"start_trace","request_id":uuid::Uuid::new_v4(),
+            "parameters":{"player":player}});
+        assert_eq!(send(path, start("Bard")).await, 404);
+        app.db(|db| {
+            db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(send(path, start(" Bard")).await, 400);
+        assert_eq!(send(path, start("Ghost")).await, 409);
+        let batch = "/api/commands/batch";
+        let trace = json!({"action":"start_trace","targets":[{"character":1,"request_id":uuid::Uuid::new_v4(),
+            "parameters":{"player":"Bard"}}]});
+        assert_eq!(send(batch, trace).await, 202);
+        app.db(|db| {
+            db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.trace_targets') WHERE id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert!(claim().await.is_null());
+        assert_eq!(send(batch, json!({"action":"stop_trace","targets":[{"character":1,
+            "request_id":uuid::Uuid::new_v4()}]})).await, 202);
+        let stop = claim().await;
+        assert_eq!(stop["action"], "stop_trace");
+        assert_eq!(stop["parameters"], json!({}));
+    }
 
     #[test]
     fn training_choices_require_a_complete_report_and_omit_native_paths() {
