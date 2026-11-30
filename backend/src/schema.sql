@@ -383,6 +383,7 @@ CREATE TABLE IF NOT EXISTS progress_intervals (
     kills INTEGER,
     bot_seconds INTEGER,
     job_xp_gain INTEGER,
+    job_levels_gain REAL,
     PRIMARY KEY(character, at)
 );
 

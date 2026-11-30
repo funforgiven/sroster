@@ -120,12 +120,13 @@ async fn overview_metrics_use_only_the_current_observed_login_and_visible_accoun
     };
     assert!(read().await["values"].is_null());
     let session = "a".repeat(32);
-    report(first, Some(&session), json!({"level":114,"xp":80,"max_xp":100,"sp":100,"kill_count":10,
+    report(first, Some(&session), json!({"level":114,"xp":80,"max_xp":100,"sp":100,"kill_count":10,"gold":200,
         "job_level":1,"job_xp":90,"job_max_xp":100})).await;
-    report(first + 30, Some(&session), json!({"level":115,"xp":10,"max_xp":200,"sp":104,"kill_count":12,
+    report(first + 30, Some(&session), json!({"level":115,"xp":10,"max_xp":200,"sp":104,"kill_count":12,"gold":215,
         "job_level":2,"job_xp":5,"job_max_xp":200})).await;
     assert!(read().await["values"]["job_xp_per_hour"].is_null());
-    report(first + 60, Some(&session), json!({"level":115,"xp":30,"max_xp":200,"sp":99,"kill_count":1,
+    assert!(read().await["values"]["job_xp_percent_per_hour"].is_null());
+    report(first + 60, Some(&session), json!({"level":115,"xp":30,"max_xp":200,"sp":99,"kill_count":1,"gold":205,
         "job_level":2,"job_xp":15,"job_max_xp":200})).await;
     app.db(move |db| {
         db.execute("INSERT INTO character_events(character,account,event_key,at,kind)
@@ -133,8 +134,13 @@ async fn overview_metrics_use_only_the_current_observed_login_and_visible_accoun
                   (1,NULL,'previous-login',?1-90,'drop')", [first + 30])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(read().await["values"], json!({"xp_gained":50.0,"sp_gained":4.0,"kill_count":2,
-        "job_xp_gained":25,"job_xp_per_hour":1500.0,"loot_count":2,"rare_drops":1,"in_game_time":60}));
+    let mut response = read().await;
+    let values = response["values"].as_object_mut().unwrap();
+    for (field, expected) in [("xp_percent_gained", 35.0), ("job_xp_percent_gained", 17.5), ("job_xp_percent_per_hour", 1050.0)] {
+        assert!((values.remove(field).unwrap().as_f64().unwrap() - expected).abs() < 1e-8);
+    }
+    assert_eq!(response["values"], json!({"xp_gained":50.0,"sp_gained":4.0,"kill_count":2,
+        "job_xp_gained":25,"job_xp_per_hour":1500.0,"gold_gained":5.0,"loot_count":2,"rare_drops":1,"in_game_time":60}));
     let different = "b".repeat(32);
     report(first + 61, Some(&different), json!({"level":115,"xp":50,"max_xp":200,"sp":110,"kill_count":19,
         "job_level":2,"job_xp":45,"job_max_xp":200})).await;
@@ -142,9 +148,36 @@ async fn overview_metrics_use_only_the_current_observed_login_and_visible_accoun
     assert_eq!(rejoined["start"], first + 61);
     assert_eq!(rejoined["values"]["in_game_time"], 0);
     assert!(rejoined["values"]["xp_gained"].is_null());
+    assert!(rejoined["values"]["xp_percent_gained"].is_null());
+    assert!(rejoined["values"]["job_xp_percent_gained"].is_null());
+    assert!(rejoined["values"]["gold_gained"].is_null());
     assert_eq!(rejoined["values"]["loot_count"], 0);
     report(first + 62, None, json!({"level":115})).await;
     assert!(read().await["values"].is_null());
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
     assert_eq!(api.oneshot(request()).await.unwrap().status(), 404);
+}
+
+#[test]
+fn same_job_raw_gain_is_available_when_the_level_fraction_is_unknown() {
+    let previous = Previous { job_level: Some(2), job_type: Some("Trader".into()), job_xp: Some(5), ..Default::default() };
+    let next = json!({"job_level":2,"job_type":"Trader","job_xp":9,"job_max_xp":100});
+    let gain = super::job_progress(Some(&previous), &next).unwrap();
+    assert_eq!(gain.xp, 4);
+    assert_eq!(gain.levels, None);
+    let different_job = json!({"job_level":2,"job_type":"Hunter","job_xp":9,"job_max_xp":100});
+    assert!(super::job_progress(Some(&previous), &different_job).is_none());
+}
+
+#[test]
+fn native_experience_ratio_accepts_numeric_fractions_and_omits_invalid_values() {
+    for ratio in [json!(0), json!(0.5), json!(1.0)] {
+        let report = json!({"exp_ratio":ratio});
+        let data = crate::telemetry::clean(1, report.as_object().unwrap());
+        assert_eq!(data["exp_ratio"].as_f64(), ratio.as_f64());
+    }
+    for ratio in [json!(true), json!(-0.5), json!(101), json!("0.5"), serde_json::Value::Null] {
+        let report = json!({"exp_ratio":ratio});
+        assert!(!crate::telemetry::clean(1, report.as_object().unwrap()).contains_key("exp_ratio"));
+    }
 }

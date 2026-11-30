@@ -1223,6 +1223,9 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     for state in ("botting", "tracing", "trading"):
         if type(me.get(state)) is bool:
             data[state] = me[state]
+    exp_ratio = me.get("exp_ratio")
+    if type(exp_ratio) in (int, float) and 0 <= exp_ratio <= 100:
+        data["exp_ratio"] = exp_ratio
     data["game_session"] = game_session_id(game_epoch)
     # Keep the native account ID in the authenticated envelope. It is never
     # part of a character view; the receiver uses it for account-scoped grants.

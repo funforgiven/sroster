@@ -15,14 +15,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-pub fn record(
+pub(crate) fn record(
     db: &Connection,
     id: i64,
     account: Option<i64>,
     at: i64,
     prior: Option<&Previous>,
     values: &Value,
-    job_xp_gain: Option<i64>,
+    job_progress: Option<JobProgress>,
 ) -> Result<()> {
     let level = values["level"].as_i64().unwrap_or_default();
     let prior = prior.filter(|p| at - p.at <= 90 && at > p.at);
@@ -38,8 +38,8 @@ pub fn record(
         }
     });
     let levels_gain = prior.and_then(|p| {
-        let current = xp? / max_xp?;
-        let previous = p.xp? / p.max_xp.filter(|n| *n > 0.0)?;
+        let current = fraction(xp, max_xp)?;
+        let previous = fraction(p.xp, p.max_xp)?;
         Some((level - p.level?) as f64 + current - previous)
     });
     let sp_change = prior.and_then(|p| Some(values["sp"].as_f64()? - p.sp?));
@@ -48,12 +48,24 @@ pub fn record(
         .and_then(|p| values["kill_count"].as_i64()?.checked_sub(p.kills?))
         .filter(|n| *n >= 0);
     let bot_seconds = prior.and_then(|p| p.botting.map(|on| if on { at - p.at } else { 0 }));
-    db.execute("INSERT INTO progress_intervals(character,account,at,since,from_level,level,xp_gain,levels_gain,sp_change,gold_change,kills,bot_seconds,job_xp_gain)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",params![id,account,at,prior.map(|p|p.at),prior.and_then(|p|p.level),level,xp_gain,levels_gain,sp_change,gold_change,kills,bot_seconds,job_xp_gain])?;
+    db.execute("INSERT INTO progress_intervals(character,account,at,since,from_level,level,xp_gain,levels_gain,sp_change,gold_change,kills,bot_seconds,job_xp_gain,job_levels_gain)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",params![id,account,at,prior.map(|p|p.at),prior.and_then(|p|p.level),level,xp_gain,levels_gain,sp_change,gold_change,kills,bot_seconds,
+            job_progress.as_ref().map(|p| p.xp),job_progress.and_then(|p| p.levels)])?;
     Ok(())
 }
 
-pub(crate) fn job_gain(prior: Option<&Previous>, next: &Value) -> Option<i64> {
+pub(crate) struct JobProgress {
+    xp: i64,
+    levels: Option<f64>,
+}
+
+fn fraction(value: Option<f64>, maximum: Option<f64>) -> Option<f64> {
+    let value = value?;
+    let max = maximum.filter(|&max| max > 0.0 && (0.0..=max).contains(&value))?;
+    Some(value / max)
+}
+
+pub(crate) fn job_progress(prior: Option<&Previous>, next: &Value) -> Option<JobProgress> {
     let prior = prior?;
     let job = next["job_type"].as_str()?;
     if job.eq_ignore_ascii_case("none") || Some(job) != prior.job_type.as_deref() {
@@ -69,7 +81,11 @@ pub(crate) fn job_gain(prior: Option<&Previous>, next: &Value) -> Option<i64> {
     } else {
         return None;
     };
-    (gain >= 0).then_some(gain)
+    let levels = fraction(Some(xp as f64), next["job_max_xp"].as_f64())
+        .zip(fraction(Some(old_xp as f64), prior.job_max_xp.map(|max| max as f64)))
+        .map(|(after, before)| (level - old_level) as f64 + after - before)
+        .filter(|&levels| levels >= 0.0);
+    (gain >= 0).then_some(JobProgress { xp: gain, levels })
 }
 
 /// Project measured changes onto an hour using complete intervals from the
@@ -115,28 +131,41 @@ pub async fn overview(
             return Ok(Json(json!({"start":null,"at":at,"fresh":fresh,"values":null})));
         };
         let values = tx.query_row("WITH intervals AS (
-            SELECT at,since,xp_gain,sp_change,kills,job_xp_gain FROM progress_intervals
+            SELECT at,since,xp_gain,sp_change,kills,job_xp_gain,job_levels_gain,gold_change,
+                   CASE WHEN levels_gain BETWEEN -255 AND 255 THEN levels_gain END AS levels_gain
+            FROM progress_intervals
             WHERE character=?1 AND account IS ?2 AND at BETWEEN ?3 AND ?4
         ), boundary AS (
-            SELECT max(?3,?4-330,coalesce(max(at) FILTER(WHERE job_xp_gain IS NULL),?3)) AS at FROM intervals
+            SELECT max(?3,?4-330,coalesce(max(at) FILTER(WHERE job_xp_gain IS NULL),?3)) AS raw_at,
+                   max(?3,?4-330,coalesce(max(at) FILTER(WHERE job_levels_gain IS NULL),?3)) AS levels_at FROM intervals
         ), counts AS (
             SELECT count(*) AS drops,count(*) FILTER(WHERE kind='rare_drop') AS rare FROM character_events
             WHERE character=?1 AND account IS ?2 AND at BETWEEN ?3 AND ?4 AND kind IN ('drop','rare_drop')
         )
-        SELECT sum(max(xp_gain,0)),sum(max(sp_change,0)),sum(kills),sum(job_xp_gain),
-               sum(job_xp_gain) FILTER(WHERE since>=boundary.at),
-               sum(intervals.at-since) FILTER(WHERE since>=boundary.at AND job_xp_gain IS NOT NULL),
-               (SELECT drops FROM counts),(SELECT rare FROM counts)
+        SELECT sum(max(xp_gain,0)) AS xp, sum(max(sp_change,0)) AS sp, sum(kills) AS kills,
+               sum(job_xp_gain) AS job_xp, 100.0*sum(max(levels_gain,0)) AS xp_percent,
+               100.0*sum(job_levels_gain) AS job_percent, sum(CAST(gold_change AS REAL)) AS gold,
+               sum(job_xp_gain) FILTER(WHERE since>=boundary.raw_at) AS job_recent,
+               sum(intervals.at-since) FILTER(WHERE since>=boundary.raw_at AND job_xp_gain IS NOT NULL) AS job_seconds,
+               sum(job_levels_gain) FILTER(WHERE since>=boundary.levels_at) AS job_levels_recent,
+               sum(intervals.at-since) FILTER(WHERE since>=boundary.levels_at AND job_levels_gain IS NOT NULL) AS job_levels_seconds,
+               (SELECT drops FROM counts) AS drops, (SELECT rare FROM counts) AS rare
         FROM intervals CROSS JOIN boundary WHERE since>=?3", params![character,account,start,at], |row| {
-            let measured_job_time: Option<i64> = row.get(5)?;
-            let recent_job_xp: Option<i64> = row.get(4)?;
-            let job_rate = recent_job_xp.zip(measured_job_time).filter(|&(_, seconds)| seconds>=60)
-                .map(|(xp, seconds)| 3600.0 * xp as f64 / seconds as f64);
+            let hourly = |sample: &str, duration: &str| -> rusqlite::Result<Option<f64>> {
+                let value = row.get::<_, Option<f64>>(sample)?;
+                let seconds = row.get::<_, Option<i64>>(duration)?;
+                Ok(value.zip(seconds).filter(|&(_, seconds)| seconds >= 60)
+                    .map(|(value, seconds)| 3600.0 * value / seconds as f64))
+            };
             Ok(json!({
-                "xp_gained":row.get::<_, Option<f64>>(0)?, "sp_gained":row.get::<_, Option<f64>>(1)?,
-                "kill_count":row.get::<_, Option<i64>>(2)?, "job_xp_gained":row.get::<_, Option<i64>>(3)?,
-                "job_xp_per_hour":job_rate, "loot_count":row.get::<_, i64>(6)?,
-                "rare_drops":row.get::<_, i64>(7)?, "in_game_time":at-start,
+                "xp_gained":row.get::<_, Option<f64>>("xp")?, "sp_gained":row.get::<_, Option<f64>>("sp")?,
+                "kill_count":row.get::<_, Option<i64>>("kills")?, "job_xp_gained":row.get::<_, Option<i64>>("job_xp")?,
+                "xp_percent_gained":row.get::<_, Option<f64>>("xp_percent")?,
+                "job_xp_percent_gained":row.get::<_, Option<f64>>("job_percent")?,
+                "gold_gained":row.get::<_, Option<f64>>("gold")?,
+                "job_xp_per_hour":hourly("job_recent", "job_seconds")?,
+                "job_xp_percent_per_hour":hourly("job_levels_recent", "job_levels_seconds")?.map(|rate| rate * 100.0),
+                "loot_count":row.get::<_, i64>("drops")?, "rare_drops":row.get::<_, i64>("rare")?, "in_game_time":at-start,
             }))
         })?;
         Ok(Json(json!({"start":start,"at":at,"fresh":fresh,"values":values})))

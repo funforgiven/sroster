@@ -12,6 +12,8 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
+const SCHEMA_VERSION: i64 = 39;
+
 #[derive(Clone)]
 pub struct App {
     pub path: Arc<PathBuf>,
@@ -50,7 +52,6 @@ fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=OFF;")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    const SCHEMA_VERSION: i64 = 38;
     if version > SCHEMA_VERSION {
         return Err(ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -81,6 +82,12 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .exists([])?
     {
         tx.execute_batch("ALTER TABLE progress_intervals ADD COLUMN job_xp_gain INTEGER")?;
+    }
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('progress_intervals') WHERE name='job_levels_gain'")?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE progress_intervals ADD COLUMN job_levels_gain REAL")?;
     }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('protection_frames') WHERE name='revision'")?
@@ -180,6 +187,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_38_preserves_raw_job_progress_and_leaves_level_fractions_unavailable() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE progress_intervals DROP COLUMN job_levels_gain;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,30,'{}','[]');
+            INSERT INTO progress_intervals(character,at,since,level,job_xp_gain) VALUES(1,30,10,60,42);
+            PRAGMA user_version=38;").unwrap();
+        initialize(&mut db).unwrap();
+        let progress: (i64, Option<f64>) = db.query_row(
+            "SELECT job_xp_gain,job_levels_gain FROM progress_intervals WHERE character=1 AND at=30",
+            [], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(progress, (42, None));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
     fn version_37_adds_widths_without_resetting_column_selection_or_revision() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("schema.sql")).unwrap();
@@ -195,7 +222,7 @@ mod tests {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         ).unwrap();
         assert_eq!(saved, (7, r#"["character","status","gold"]"#.to_owned(), "{}".to_owned()));
-        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 38);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
 
     #[test]
@@ -216,7 +243,7 @@ mod tests {
         ).unwrap();
         assert_eq!(saved, (7, String::from("simple"), String::from("color_badge")));
         assert!(!db.prepare("SELECT 1 FROM tour_preferences").unwrap().exists([]).unwrap());
-        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 38);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
 
     #[test]
@@ -242,7 +269,7 @@ mod tests {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ).unwrap();
         assert_eq!(stored, (7, String::from("simple"), String::from("standard")));
-        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 38);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
 
     #[test]
@@ -282,7 +309,7 @@ mod tests {
             [], |r| Ok((r.get(0)?, r.get(1)?)),
         ).unwrap();
         assert_eq!((xp, job), (4.0, None));
-        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 38);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
 
     #[test]

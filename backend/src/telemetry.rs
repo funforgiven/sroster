@@ -90,6 +90,9 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
     {
         out.insert("pick_radius".into(), json!(radius));
     }
+    if let Some(ratio) = input.get("exp_ratio").and_then(Value::as_f64).filter(|ratio| (0.0..=100.0).contains(ratio)) {
+        out.insert("exp_ratio".into(), json!(ratio));
+    }
     for key in ["job_xp", "job_max_xp", "kill_count"] {
         if let Some(v) = input
             .get(key)
@@ -557,7 +560,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         report.at,
         previous_state.filter(|p| now - p.received <= 90),
         &measurements,
-        crate::progress::job_gain(same_run, &measurements),
+        crate::progress::job_progress(same_run, &measurements),
     )?;
     if let Some(balance) = measurements["gold"].as_i64().filter(|gold| *gold >= 0) {
         crate::gold::sample(&tx, target, account, report.at, balance)?;

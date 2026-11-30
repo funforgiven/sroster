@@ -75,6 +75,13 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(data["inventory"][0]["quantity"], 19)
         self.assertNotIn("private-fixture", req.data.decode())
 
+    def test_native_experience_ratio_preserves_zero_and_omits_invalid_values(self):
+        me = self.plugin.get_character_data.return_value
+        for ratio in (0, 0.5, 1):
+            self.assertEqual(self.plugin.collect(dict(me, exp_ratio=ratio))["exp_ratio"], ratio)
+        for ratio in (True, -1, 101, float("nan"), "0.5", None):
+            self.assertNotIn("exp_ratio", self.plugin.collect(dict(me, exp_ratio=ratio)))
+
     def test_no_progress_session_marker_changes_when_the_game_rejoins(self):
         first = self.plugin.collect(self.plugin.get_character_data())["game_session"]
         self.assertRegex(first, r"^[a-f0-9]{32}$")
