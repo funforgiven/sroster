@@ -61,7 +61,13 @@ fn initialize(db: &mut Connection) -> Result<()> {
             id,request_id,actor,target,installation,action,status,created,expires,completed FROM gameplay_commands;
             DROP TABLE gameplay_commands;")?;
     }
+    let new_gold_samples = !tx
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
+        .exists([])?;
     tx.execute_batch(include_str!("schema.sql"))?;
+    if new_gold_samples {
+        crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
+    }
     if legacy {
         tx.execute_batch("INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires,completed)
             SELECT position,id,request_id,actor,target,installation,action,status,created,expires,completed FROM old_commands;

@@ -424,3 +424,13 @@ body:has(.stream-page) {
   max-height: calc(100dvh - 2rem);
   overflow: auto;
 }
+
+.gold-chart { display: flex; position: relative; gap: 2px; height: 8rem; margin: 1rem 0 0; }
+.gold-chart::before { content: ""; position: absolute; inset: 50% 0 auto; border-top: 1px solid currentColor; opacity: .32; }
+.gold-chart-day { flex: 1; position: relative; }
+.gold-chart-day span { position: absolute; width: 100%; min-height: 1px; }
+.gold-chart-day .gain { bottom: 50%; background: #578873; }
+.gold-chart-day .spend { top: 50%; background: #b56652; }
+.gold-axis, .gold-summary { display: flex; gap: 1rem; justify-content: space-between; flex-wrap: wrap; }
+.gold-axis { margin-bottom: 1rem; font-size: .85rem; }
+.gold-summary dd { margin: .3rem 0; font-variant-numeric: tabular-nums; }

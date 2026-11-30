@@ -1,4 +1,8 @@
-import { DailySummary } from "./daily-summary";
+import { lazy, Suspense } from "react";
+const GoldHistoryView = lazy(() => import("./gold-history"));
+const DailySummary = lazy(() =>
+  import("./daily-summary").then((m) => ({ default: m.DailySummary })),
+);
 import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -70,30 +74,37 @@ function describe(e: HistoryEvent): string {
   return e.label ?? (e.amount != null ? `Model ${e.amount}` : "—");
 }
 export function History() {
-  const [daily, setDaily] = useState(false);
+  const [view, setView] = useState("Events");
   return (
     <>
       <h1>History</h1>
       <div className="actions history-views" aria-label="History views">
-        <Button
-          variant={daily ? "outline" : "default"}
-          aria-pressed={!daily}
-          onClick={() => setDaily(false)}
-        >
-          Events
-        </Button>
-        <Button
-          variant={daily ? "default" : "outline"}
-          aria-pressed={daily}
-          onClick={() => setDaily(true)}
-        >
-          Daily summary
-        </Button>
+        {["Events", "Gold", "Daily summary"].map((label) => (
+          <Button
+            key={label}
+            variant={view === label ? "default" : "outline"}
+            aria-pressed={view === label}
+            onClick={() => setView(label)}
+          >
+            {label}
+          </Button>
+        ))}
       </div>
-      {daily ? <DailySummary /> : <EventHistory />}
+      {view === "Gold" ? (
+        <Suspense fallback={<p role="status">Loading gold history…</p>}>
+          <GoldHistoryView />
+        </Suspense>
+      ) : view === "Daily summary" ? (
+        <Suspense fallback={<p role="status">Loading daily summary…</p>}>
+          <DailySummary />
+        </Suspense>
+      ) : (
+        <EventHistory />
+      )}
     </>
   );
 }
+
 function EventHistory() {
   const [range, setRange] = useState("7d");
   const [kind, setKind] = useState("all");

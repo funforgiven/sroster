@@ -327,6 +327,9 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         previous_state.filter(|p| now - p.received <= 90),
         &measurements,
     )?;
+    if let Some(balance) = measurements["gold"].as_i64().filter(|gold| *gold >= 0) {
+        crate::gold::sample(&tx, target, account, report.at, balance)?;
+    }
     crate::progress::hourly(&tx, target, account, report.at)?;
     crate::alerts::presence::report(
         &tx,

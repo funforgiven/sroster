@@ -111,7 +111,9 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | History / guild storage | The empty state explains that a character must open its guild storage in game. | Distinguish no known observation from an empty known store and record the observing character. | Observed only |
 | History / carried gold changes | The reference has a Gold tab. Sroster stores character-scoped balance changes with their prior known balances. | Reconcile the Blade’s latest before/after amounts and filter out other characters. | Observed only in reference; exercised in Sroster |
 | History / start of gold day | Gold offers a user-selected local day start, initially midnight. | Test a non-midnight boundary across two dates and a timezone transition. | Observed only |
-| History / gold totals | The reference compares end-of-day balances and reports today, yesterday, average per day and the 30-day total per character. It describes five-minute observations kept for 30 days. | Compare fixed data with a missing day and a spend or trade. | Observed only |
+| History / gold totals | The Gold tab compares daily closing balances, displays today, yesterday, average and the selected period, and describes 30 days of five-minute observations. | Compare fixed positive, negative, zero and missing days. Verify one partial day and exclude today from the completed-day average. | Exercised in Sroster for carried balances. Transfer correction remains open. |
+| History / period and day start | The reference offers 7, 14 and 30 days with a local start time to the minute. | Change all three periods and apply a 04:15 boundary. Check spring and autumn clock changes. | Period selection exercised in both dashboards. Shifted day verified in Sroster browser and Axum. |
+| History / group gold | The Gold tab describes per-group totals. | Filter to a one-character personal group and restore Every character. Revoke a grant while the character still belongs to the group. | Exercised in Sroster browser and Axum. Reference group figures need a same-period comparison. |
 | History / gold transfers | Reference help explains that moving gold into or out of storage or guild storage is excluded from net gain or loss using phBot log evidence. | Record a deposit, withdrawal and purchase separately; only the purchase reduces net gold. | Observed only |
 | History / daily summary | Browsed yesterday’s empty state and today’s populated summary. The day controls disallow future days. | Navigate between two local dates and verify per-character gold, kills, deaths, botting duration and EXP. | Exercised |
 | Schedules / target | The reference form defaults to Every character. | Verify an explicit character and every eligible owned character independently. Exclude friend-owned targets from the latter. | Observed only |
@@ -1127,10 +1129,7 @@ A disposable Sroster owner set a PIN in the browser, kept reading live data and 
 
 A disposable owner selected one hour for an account grant in React. The friend’s open roster gained the first character and a later publisher on that account. The unrelated account remained private. For the expiry check only, the harness advanced the same synthetic grant to six seconds before its deadline. Without a manual reload both characters disappeared from the open roster and the open detail reported “Resource unavailable.” Both kept their live connection. Axum also verified an unexpired individual read grant survived the end of an account gameplay grant and canceled a queued command at dispatch.
 
-
-
-
-
+The local Gold history rendered 7, 14 and 30 days for all six reporters. At a 04:15 day start, the seven-day table distinguished dates without observations from measured changes. A temporary one-character roster group showed only the Blade, and removing the group restored the ordinary roster. A disposable upgrade and restore independently recovered historical observations for all six. The Axum fixtures covered missing days, spending, a measured zero, account changes, grant revocation, sampling deduplication, retention and daylight-saving transitions. The local and reference collection windows differ, and phBot storage movements still need reconciliation before net gold can pass parity.
 
 ## Implementation milestones and dependencies
 

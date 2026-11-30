@@ -3,6 +3,7 @@ mod auth;
 mod commands;
 mod containers;
 mod db;
+mod gold;
 mod history;
 mod installations;
 mod items;
@@ -97,9 +98,17 @@ async fn main() -> anyhow::Result<()> {
 async fn clock(app: db::App) {
     let mut timer = tokio::time::interval(std::time::Duration::from_secs(5));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut next_gold_prune = 0;
     loop {
         timer.tick().await;
         let now = chrono::Utc::now().timestamp();
+        if now >= next_gold_prune {
+            if app.db(move |db| gold::prune(db, now)).await.is_ok() {
+                next_gold_prune = now + 300;
+            } else {
+                eprintln!("Gold history retention check unavailable.");
+            }
+        }
         if app
             .db(move |db| alerts::presence::tick(db, now))
             .await
@@ -183,6 +192,7 @@ fn router(state: db::App) -> Router {
             "/api/schedules/{id}",
             axum::routing::put(schedules::save).delete(schedules::remove),
         )
+        .route("/api/history/gold", get(gold::history))
         .route("/api/history/summary", get(progress::daily))
         .route("/api/history", get(history::list))
         .route("/api/items", get(items::search))

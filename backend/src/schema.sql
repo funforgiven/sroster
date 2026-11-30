@@ -303,3 +303,13 @@ CREATE VIEW IF NOT EXISTS active_friend_grants AS
     SELECT g.* FROM sroster_friendgrant g
     LEFT JOIN friend_grant_expirations e ON e.grant_id=g.id
     WHERE e.expires_at IS NULL OR e.expires_at>unixepoch();
+
+CREATE TABLE IF NOT EXISTS gold_samples (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    at INTEGER NOT NULL,
+    balance INTEGER NOT NULL CHECK(balance >= 0),
+    PRIMARY KEY(character, at)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS gold_sample_bucket ON gold_samples(character,ifnull(account,0),at/300);
+CREATE INDEX IF NOT EXISTS gold_samples_by_time ON gold_samples(at);

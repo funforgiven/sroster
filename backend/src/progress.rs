@@ -9,7 +9,7 @@ use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
 };
-use chrono::{DateTime, Days, Duration, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Days, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use rusqlite::{Connection, params};
 use serde::Deserialize;
@@ -85,8 +85,8 @@ fn day_error() -> ApiError {
     )
 }
 
-fn midnight(date: NaiveDate, tz: Tz) -> Result<i64> {
-    let start = date.and_hms_opt(0, 0, 0).ok_or_else(day_error)?;
+pub(crate) fn day_start(date: NaiveDate, time: NaiveTime, tz: Tz) -> Result<i64> {
+    let start = date.and_time(time);
     // Time-zone transitions can skip midnight or an entire civil date.
     for minute in 0..=1440 {
         let time = start
@@ -104,9 +104,10 @@ fn limits(date: NaiveDate, tz: Tz, now: DateTime<Utc>) -> Result<(i64, i64)> {
         return Err(day_error());
     }
     Ok((
-        midnight(date, tz)?,
-        midnight(
+        day_start(date, NaiveTime::MIN, tz)?,
+        day_start(
             date.checked_add_days(Days::new(1)).ok_or_else(day_error)?,
+            NaiveTime::MIN,
             tz,
         )?,
     ))
