@@ -54,6 +54,9 @@ static ATTACK: LazyLock<Vec<Field>> = LazyLock::new(|| {
 static TOWN: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("town-fields.json")).expect("valid town field catalog")
 });
+static PICK_FILTER: LazyLock<Vec<Field>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("pick-filter-fields.json")).expect("valid pick filter field catalog")
+});
 static PARTY: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("party-fields.json")).expect("valid party field catalog")
 });
@@ -75,6 +78,7 @@ pub(crate) enum Panel {
     Protection,
     Attack,
     Town,
+    PickFilter,
     Party,
     Training,
     Trace,
@@ -88,6 +92,7 @@ impl Panel {
             Self::Protection => &PROTECTION,
             Self::Attack => &ATTACK,
             Self::Town => &TOWN,
+            Self::PickFilter => &PICK_FILTER,
             Self::Party => &PARTY,
             Self::Training => &TRAINING,
             Self::Trace => &TRACE,
@@ -105,6 +110,7 @@ impl Panel {
             Self::Protection => ("protection_frames", "protection_edit_revision", "protection_edit_keys"),
             Self::Attack => ("attack_frames", "attack_edit_revision", "attack_edit_keys"),
             Self::Town => ("town_frames", "town_edit_revision", "town_edit_keys"),
+            Self::PickFilter => ("pick_filter_frames", "pick_filter_edit_revision", "pick_filter_edit_keys"),
             Self::Party => ("party_settings_frames", "party_edit_revision", "party_edit_keys"),
             Self::Training => ("training_frames", "training_edit_revision", "training_edit_keys"),
             Self::Trace => ("trace_settings_frames", "trace_edit_revision", "trace_edit_keys"),
@@ -118,6 +124,7 @@ impl Panel {
             "set_protection" => Some(Self::Protection),
             "set_attack" => Some(Self::Attack),
             "set_town" => Some(Self::Town),
+            "set_pick_filter" => Some(Self::PickFilter),
             "set_party" => Some(Self::Party),
             "set_training" => Some(Self::Training),
             "set_trace" => Some(Self::Trace),
@@ -132,6 +139,7 @@ impl Panel {
             "protection" => Some(Self::Protection),
             "attack" => Some(Self::Attack),
             "town" => Some(Self::Town),
+            "pick_filter" => Some(Self::PickFilter),
             "party_settings" => Some(Self::Party),
             "training_settings" => Some(Self::Training),
             "trace_settings" => Some(Self::Trace),
@@ -145,7 +153,8 @@ impl Panel {
         let (_, revision_key, keys_key) = self.storage();
         if out.get("profile").and_then(Value::as_str).is_some_and(profile_name)
             && let Some(revision) = input.get(revision_key).and_then(Value::as_str).filter(|v| hex_revision(v))
-            && let Some(keys) = input.get(keys_key).and_then(Value::as_array).filter(|keys| keys.len() <= 128)
+            && let Some(keys) = input.get(keys_key).and_then(Value::as_array)
+                .filter(|keys| keys.len() <= self.fields().len().max(128))
         {
             let keys: BTreeSet<_> = keys.iter().filter_map(Value::as_str)
                 .filter(|key| self.field(key).is_some()).collect();
@@ -427,6 +436,10 @@ pub async fn town(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMa
     get(Panel::Town, app, id, headers).await
 }
 
+pub async fn pick_filter(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    get(Panel::PickFilter, app, id, headers).await
+}
+
 pub async fn party(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
     get(Panel::Party, app, id, headers).await
 }
@@ -457,6 +470,10 @@ pub async fn ingest_attack(State(app): State<App>, headers: HeaderMap, Json(fram
 
 pub async fn ingest_town(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Town, app, headers, frame).await
+}
+
+pub async fn ingest_pick_filter(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest(Panel::PickFilter, app, headers, frame).await
 }
 
 pub async fn ingest_party(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {

@@ -273,6 +273,7 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
             out.insert("attack_player_list_edit".into(), json!(true));
         }
         Panel::Town.advertise(input, &mut out);
+        Panel::PickFilter.advertise(input, &mut out);
         Panel::Party.advertise(input, &mut out);
         Panel::Training.advertise(input, &mut out);
         Panel::Trace.advertise(input, &mut out);

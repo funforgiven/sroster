@@ -8,6 +8,7 @@ export const characterPanels = {
   attack: "Attack",
   protection: "Protection",
   town: "Town",
+  "pick-filter": "Pick filter",
   "auto-configure": "Auto configure",
   notifications: "Notifications",
   party: "Party",
@@ -31,7 +32,7 @@ export const characterGroups: ReadonlyArray<{
   panels: readonly CharacterPanel[];
 }> = [
   { label: "Monitor", panels: ["overview", "statistics", "map", "inventory", "chat"] },
-  { label: "Bot", panels: ["training", "attack", "protection", "town", "auto-configure", "notifications"] },
+  { label: "Bot", panels: ["training", "attack", "protection", "town", "pick-filter", "auto-configure", "notifications"] },
   { label: "Social", panels: ["party", "players", "guild", "academy", "guild-storage", "sharing"] },
   { label: "Economy", panels: ["stall", "trade", "alchemy", "masteries", "quest", "pet"] },
 ];

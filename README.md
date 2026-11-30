@@ -130,7 +130,9 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Bot → Attack** shows saved targeting, skill and buff order, party options, resurrection, healing and lure settings. Add `"attack"` to a character's `command_characters` entry under `settings` to enable editing for that character. The editor changes observed values and reorders saved lists. Confirm the profile and review the changes before saving. [Attack API](docs/api.md#saved-attack-settings)
 
-**Bot → Town** shows nearby NPC goods by name, item ID and merchant. **Options** shows available settings for town scripts, equipped-item repair and personal gold storage. Enable `"town"` in the character’s `command_characters` entry under `settings` to allow the scoped profile editor. [Town API](docs/api.md#town-settings-and-nearby-goods)
+**Bot → Town** shows nearby NPC goods by name, item ID and merchant. **Options** shows settings for skipping the town script, repairing equipped items, and storing personal and guild gold. Enable `"town"` in the character’s `command_characters` entry under `settings` to allow the scoped profile editor. [Town API](docs/api.md#town-settings-and-nearby-goods)
+
+**Bot → Pick filter** shows the active profile’s pickup, sale and storage options, separate attribute switches for sale and storage, and dismantle rules and degrees. Enable `"pick_filter"` for reviewed changes to those sections. **Store Gold** uses the same `"town"` opt-in and settings as Town. [Pick filter API](docs/api.md#saved-pick-filter-settings)
 
 **Bot → Auto configure** shows the active profile. Under `settings` in the character’s `command_characters` entry, `"profile"` enables switching to an eligible profile and `"auto_configure"` enables reviewed changes to **Auto configure before each town loop** on supported saved profiles. [Auto configure API](docs/api.md#saved-auto-configure-settings)
 

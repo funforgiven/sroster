@@ -538,11 +538,16 @@ async fn town_commands_bind_to_the_independent_saved_profile_frame() {
     };
     let town = "a".repeat(64);
     let attack = "b".repeat(64);
-    let changes = json!({"loop.Only Repair Equipped":false,"gold.GoldKeepAmount":0});
-    let values = json!({"loop.Only Repair Equipped":true,"gold.GoldKeepAmount":500});
+    let changes = json!({"loop.Only Repair Equipped":false,"gold.GoldKeepAmount":0,
+        "gold.TakeGoldStorage":true,"gold.TakeGoldGuildStorage":false,"gold.GoldStorage":1000,
+        "gold.StoreGoldGuildStorage":true,"gold.GoldGuildStorage":0});
+    let values = json!({"loop.Only Repair Equipped":true,"gold.GoldKeepAmount":500,
+        "gold.TakeGoldStorage":false,"gold.TakeGoldGuildStorage":true,"gold.GoldStorage":0,
+        "gold.StoreGoldGuildStorage":false,"gold.GoldGuildStorage":9_007_199_254_740_991_u64});
+    let keys: Vec<_> = values.as_object().unwrap().keys().collect();
     assert_eq!(publisher("/v1/report", json!({"version":1,"server":"Legion","name":"Blade",
         "at":at,"level":114,"profile":"Hunt","bot_controls":true,
-        "town_edit_revision":town,"town_edit_keys":["loop.Only Repair Equipped","gold.GoldKeepAmount"],
+        "town_edit_revision":town,"town_edit_keys":keys,
         "attack_edit_revision":attack,"attack_edit_keys":["skills.sNormal"],
     })).await.status(), 204);
     assert_eq!(publisher("/v1/town", json!({"server":"Legion","name":"Blade","at":at,
@@ -560,6 +565,8 @@ async fn town_commands_bind_to_the_independent_saved_profile_frame() {
     }).await.unwrap();
     assert_eq!(edit(&attack, changes.clone()).await, 409);
     assert_eq!(edit(&town, json!({"gold.GoldKeepAmount":9_007_199_254_740_992_u64})).await, 400);
+    assert_eq!(edit(&town, json!({"gold.GoldStorage":-1})).await, 400);
+    assert_eq!(edit(&town, json!({"gold.TakeGoldGuildStorage":1})).await, 400);
     assert_eq!(edit(&town, json!({"loop.Skip Town Script":true})).await, 409);
     assert_eq!(edit(&town, changes.clone()).await, 202);
     let claim = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
@@ -567,6 +574,78 @@ async fn town_commands_bind_to_the_independent_saved_profile_frame() {
     let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
     assert_eq!(claim["command"]["action"], "set_town");
     assert_eq!(claim["command"]["parameters"]["changes"], changes);
+}
+
+#[tokio::test]
+async fn pick_filter_advertises_the_whole_catalog_and_edits_independent_rules() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let fields = Panel::PickFilter.fields();
+    assert!(fields.len() > 128);
+    let values = Value::Object(fields.iter().map(|field| {
+        let value = if field.unit == "count" { json!(0) } else { json!(field.key == "store_blue.Int") };
+        (field.key.clone(), value)
+    }).collect());
+    let keys: Vec<_> = fields.iter().map(|field| field.key.as_str()).collect();
+    let revision = "c".repeat(64);
+    let report = |at, profile: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":profile,"bot_controls":true,"pick_filter_edit_revision":revision,"pick_filter_edit_keys":keys});
+    let frame = |values| json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt",
+        "revision":revision,"values":values});
+    assert_eq!(send("/v1/report", report(at, "Hunt")).await.status(), 204);
+    assert_eq!(send("/v1/pick_filter", frame(json!({"degree.1":false}))).await.status(), 409);
+    assert_eq!(send("/v1/pick_filter", frame(json!({"degree.21":false}))).await.status(), 400);
+    assert_eq!(send("/v1/pick_filter", frame(values.clone())).await.status(), 204);
+    let get = async || api.clone().oneshot(Request::get("/api/characters/1/pick_filter")
+        .header("cookie", format!("sroster_session={friend}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    let reply = get().await;
+    assert_eq!(reply.status(), 200);
+    let saved: Value = serde_json::from_slice(&to_bytes(reply.into_body(), 64_000).await.unwrap()).unwrap();
+    assert_eq!(saved["values"], values);
+    assert_eq!(saved["revision"], revision.as_str());
+
+    let queue = async |changes: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}"))
+        .header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"set_pick_filter","request_id":uuid::Uuid::new_v4(),
+            "parameters":{"profile":"Hunt","expected_revision":revision,"changes":changes}
+        }).to_string())).unwrap()).await.unwrap().status();
+    let changes = json!({"options.PickPet":true,"store_blue.Int":false,"sell_blue.Int":true,
+        "dismantle.Plussed Value":5,"degree.20":true});
+    assert_eq!(queue(changes.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(json!({"options.StorePlusAbove":-1})).await, 400);
+    assert_eq!(queue(json!({"dismantle.Plussed Value":2_147_483_648_u64})).await, 400);
+    assert_eq!(queue(json!({"sell_blue.Int":1})).await, 400);
+    assert_eq!(queue(changes.clone()).await, 202);
+    let target = json!({"server":"Legion","name":"Blade"});
+    let claim = send("/v1/commands/next", target.clone()).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(claim["command"]["action"], "set_pick_filter");
+    assert_eq!(claim["command"]["parameters"]["changes"], changes);
+
+    assert_eq!(queue(changes.clone()).await, 202);
+    assert_eq!(send("/v1/report", report(at + 1, "Camp")).await.status(), 204);
+    let claim = send("/v1/commands/next", target).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(claim["command"].is_null());
 }
 
 #[tokio::test]

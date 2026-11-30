@@ -36,6 +36,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("town", "SELECT p.character,p.profile,p.at,p.settings FROM town_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
+    ("pick_filter", "SELECT p.character,p.profile,p.at,p.settings FROM pick_filter_frames p
+        JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("party_settings", "SELECT p.character,p.profile,p.at,p.settings FROM party_settings_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("training_settings", "SELECT p.character,p.profile,p.at,p.settings,p.areas FROM training_frames p

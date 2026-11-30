@@ -412,8 +412,54 @@ TOWN_FIELDS = {
     "gold": {
         "GoldKeep": ("toggle", None),
         "GoldKeepAmount": ("count", 2**53 - 1),
+        "TakeGoldStorage": ("toggle", None),
+        "TakeGoldGuildStorage": ("toggle", None),
         "StoreGoldStorage": ("toggle", None),
+        "GoldStorage": ("count", 2**53 - 1),
+        "StoreGoldGuildStorage": ("toggle", None),
+        "GoldGuildStorage": ("count", 2**53 - 1),
     },
+}
+
+PICK_FILTER_SECTIONS = {
+    "options": "Pick",
+    "store_blue": ("Pick", "Blues"),
+    "sell_blue": ("Pick", "SellBlues"),
+    "dismantle": ("Pick", "Dismantle"),
+    "degree": ("Pick", "Dismantle Degree"),
+}
+PICK_BLUE_FIELDS = {name: ("toggle", None) for name in (
+    "Armor Damage", "Assimilation Prevention", "Astral", "Attack Rate", "Avatar Int", "Avatar Str",
+    "Block", "Critical", "CSMP Resist", "Damage Absorption", "Damage Increase", "Damage Reduction",
+    "Damage to HP", "Damage to MP", "Destruction Boss EXP", "Destruction Monster EXP", "Disease Resist",
+    "Dodge Fatal Damage", "Durability Decrease", "Durability Increase", "Evade Block", "Evade Critical",
+    "Fear Resist", "Fire Resist", "Frostbite Resist", "HP", "HP Increase", "HP per Kill", "HP Recovery",
+    "HP/MP Regeneration", "Ignore Monster Defense", "Immortal", "Int", "Item Reinforce", "Lightning Resist",
+    "Luck", "Luck Increase", "Max Repair", "Movement Speed", "MP", "MP Increase", "MP per Kill", "MP Recovery",
+    "Nasrun Block Rate", "Not Repairable", "Parry Ratio Increase", "Poison Resist", "Resist All",
+    "Rune Magic Damage", "Rune Max HP", "Rune Max MP", "Rune Physical Damage", "Rune Skill Cooldown",
+    "Self Party Damage Up", "Share Party Damage Up", "Sky Temple EXP", "Sleep Resist", "Steady", "Str",
+    "Stun Resist", "Weapon Reflect Damage", "Zombie Resist",
+)}
+PICK_FILTER_FIELDS = {
+    "options": {
+        **{name: ("toggle", None) for name in (
+            "PickFirst", "PickPet", "PickOtherPlayersItems", "PickPartyItems", "DontPickItems", "AllowSellingAll",
+            "OnlyPickBlue", "OnlyStoreBlue", "StorePlus", "PickFull", "PickCharacterPetFull", "PickDoNotMove",
+            "DoNotSellPlus", "OnlySellBlue", "SellBurned", "DoNotPickGreyBar",
+        )},
+        "StorePlusAbove": ("count", 2_147_483_647),
+        "DoNotSellPlusValue": ("count", 2_147_483_647),
+    },
+    "store_blue": PICK_BLUE_FIELDS,
+    "sell_blue": PICK_BLUE_FIELDS,
+    "dismantle": {
+        **{name: ("toggle", None) for name in (
+            "White", "Plussed", "Blue", "Rare", "Blacksmith", "Grocery", "Herbalist", "Storage", "Guild Storage",
+        )},
+        "Plussed Value": ("count", 2_147_483_647),
+    },
+    "degree": {str(degree): ("toggle", None) for degree in range(1, 21)},
 }
 
 TRAINING_SECTIONS = {"loop": "Loop"}
@@ -483,13 +529,23 @@ def valid_profile_value(value, unit, maximum):
     return type(value) is int and 0 <= value <= maximum
 
 
+def profile_section(profile, path):
+    if path is None:
+        return profile
+    names = (path,) if isinstance(path, str) else path
+    for name in names:
+        if not isinstance(profile, dict):
+            return None
+        profile = profile.get(name)
+    return profile
+
+
 def read_profile_fields(profile, sections, catalog):
     if not isinstance(profile, dict):
         return None
     values = {}
     for prefix, fields in catalog.items():
-        section_name = sections[prefix]
-        section = profile if section_name is None else profile.get(section_name)
+        section = profile_section(profile, sections[prefix])
         if isinstance(section, dict):
             for name, (unit, maximum) in fields.items():
                 value = section.get(name)
@@ -504,6 +560,10 @@ def attack_fields(profile):
 
 def town_fields(profile):
     return read_profile_fields(profile, TOWN_SECTIONS, TOWN_FIELDS)
+
+
+def pick_filter_fields(profile):
+    return read_profile_fields(profile, PICK_FILTER_SECTIONS, PICK_FILTER_FIELDS)
 
 
 def training_fields(profile):
@@ -550,6 +610,10 @@ def town_revision(session, profile, values):
     return mastery_revision(session, "town:" + profile, values)
 
 
+def pick_filter_revision(session, profile, values):
+    return mastery_revision(session, "pick_filter:" + profile, values)
+
+
 def party_revision(session, profile, values):
     return mastery_revision(session, "party:" + profile, values)
 
@@ -589,8 +653,9 @@ def patch_profile_fields(updated, current, changes, sections, catalog):
             return False
         if unit == "player_name" and value and not re.fullmatch(r"[A-Za-z0-9_]{1,64}", value):
             return False
-        section_name = sections[prefix]
-        section = updated if section_name is None else updated[section_name]
+        section = profile_section(updated, sections[prefix])
+        if not isinstance(section, dict):
+            return False
         section[name] = value
     return True
 
@@ -611,6 +676,10 @@ def edit_attack(saved, current, changes):
 
 def edit_town(saved, current, changes):
     return edit_profile_fields(saved, current, changes, TOWN_SECTIONS, TOWN_FIELDS)
+
+
+def edit_pick_filter(saved, current, changes):
+    return edit_profile_fields(saved, current, changes, PICK_FILTER_SECTIONS, PICK_FILTER_FIELDS)
 
 
 def edit_training(saved, current, changes):
@@ -2627,6 +2696,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     for panel, reader, fingerprint in (("protection", protection_fields, protection_revision),
                                         ("attack", attack_fields, attack_revision),
                                         ("town", town_fields, town_revision),
+                                        ("pick_filter", pick_filter_fields, pick_filter_revision),
                                         ("party", party_fields, party_revision),
                                         ("training", training_fields, training_revision),
                                         ("trace", trace_fields, trace_revision),
@@ -3459,6 +3529,7 @@ PROFILE_WRITES = {
     "set_protection": ("protection", "changes"),
     "set_attack": ("attack", "changes"),
     "set_town": ("town", "changes"),
+    "set_pick_filter": ("pick_filter", "changes"),
     "set_party": ("party", "changes"),
     "set_training": ("training", "changes"),
     "set_trace": ("trace", "changes"),
@@ -3470,6 +3541,7 @@ PROFILE_FIELD_WRITES = {
     "set_protection": (protection_fields, protection_revision, edit_protection),
     "set_attack": (attack_fields, attack_revision, edit_attack),
     "set_town": (town_fields, town_revision, edit_town),
+    "set_pick_filter": (pick_filter_fields, pick_filter_revision, edit_pick_filter),
     "set_party": (party_fields, party_revision, edit_party),
     "set_training": (training_fields, training_revision, edit_training),
     "set_trace": (trace_fields, trace_revision, edit_trace),

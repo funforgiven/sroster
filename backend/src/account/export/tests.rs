@@ -36,6 +36,8 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
             INSERT INTO bot_notification_frames(character,installation,account,profile,at,settings)
             VALUES(1,1,NULL,'Default',1,'{"notification.Chat Logging":false,"notification.Drop":1,"notification.Contents":"private-native-log"}'),
                   (2,2,NULL,'Default',1,'{"notification.Chat Logging":true}');
+            INSERT INTO pick_filter_frames(character,installation,account,profile,at,settings)
+            VALUES(1,1,NULL,'Default',1,'{"store_blue.Int":true,"sell_blue.Int":false,"options.Local":"private-native-pick"}');
             WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1500)
                 INSERT INTO character_events(character,event_key,at,kind,label) SELECT 1,'fixture-'||x,x,'rare_drop','Owned ore' FROM n;
             INSERT INTO character_events(character,event_key,at,kind,label) VALUES(2,'other',7,'rare_drop','Friend-only drop');
@@ -80,6 +82,9 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     assert_eq!(result["bot_notifications"], serde_json::json!([
         {"character":1,"profile":"Default","at":1,"settings":{"notification.Chat Logging":false}}
     ]));
+    assert_eq!(result["pick_filter"], serde_json::json!([
+        {"character":1,"profile":"Default","at":1,"settings":{"store_blue.Int":true,"sell_blue.Int":false}}
+    ]));
     assert_eq!(result["notes"][0]["body"], "Personal body");
     assert_eq!(result["events"].as_array().unwrap().len(), 1500);
     assert_eq!(result["note_characters"].as_array().unwrap().len(), 1);
@@ -115,6 +120,7 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     )
     .unwrap();
     assert_eq!(other["characters"][0]["name"], "Friend-only Blade");
+    assert!(other["pick_filter"].as_array().unwrap().is_empty());
     assert_eq!(other["bot_notifications"], serde_json::json!([
         {"character":2,"profile":"Default","at":1,"settings":{"notification.Chat Logging":true}}
     ]));

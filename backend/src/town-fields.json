@@ -3,5 +3,10 @@
   {"section":"Options","key":"loop.Only Repair Equipped","label":"Only repair equipped items","unit":"toggle"},
   {"section":"Gold storage","key":"gold.GoldKeep","label":"Keep a target amount of carried gold","unit":"toggle"},
   {"section":"Gold storage","key":"gold.GoldKeepAmount","label":"Carried gold target","unit":"count","max":9007199254740991},
-  {"section":"Gold storage","key":"gold.StoreGoldStorage","label":"Store gold in personal storage","unit":"toggle"}
+  {"section":"Gold storage","key":"gold.TakeGoldStorage","label":"Take gold from personal storage","unit":"toggle"},
+  {"section":"Gold storage","key":"gold.TakeGoldGuildStorage","label":"Take gold from guild storage","unit":"toggle"},
+  {"section":"Gold storage","key":"gold.StoreGoldStorage","label":"Store gold in personal storage","unit":"toggle"},
+  {"section":"Gold storage","key":"gold.GoldStorage","label":"Personal storage maximum (0 for no limit)","unit":"count","max":9007199254740991},
+  {"section":"Gold storage","key":"gold.StoreGoldGuildStorage","label":"Store gold in guild storage","unit":"toggle"},
+  {"section":"Gold storage","key":"gold.GoldGuildStorage","label":"Guild storage maximum (0 for no limit)","unit":"count","max":9007199254740991}
 ]

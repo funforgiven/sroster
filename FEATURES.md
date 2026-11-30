@@ -595,7 +595,7 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | CONFIG-TOWN-BUY | Town / Buy | Item search, quantity, item level, activation level, once and buy flags. | Compare exact native item IDs and duplicate names, then create and reload a test shopping rule. | Partial · private nearby NPC catalog and search written. Full town catalog, buy-rule storage and edits remain. |
 | CONFIG-TOWN-OPTIONS | Town / Options | Guild storage, full bags, script and excess-supply behavior. | Verify saved options against a test profile. | Partial · saved town script skip, equipped repair and personal gold storage written. Other options and live checks remain. |
 | CONFIG-PICK-FILTER-MAIN-AND-EZ | Pick filter / main and EZ | Name or ID search, categories, multi-select, context actions and pick/pet/sell/store flags. | Apply an action to two fixture item IDs and verify untouched rows. | Open · reference control observed. Sroster implementation or verification remains. |
-| CONFIG-PICK-FILTER-OPTIONS-STORE-GOLD-DISMANTLE | Pick filter / Options, Store Gold, Dismantle | Pet pickup, ownership filters, gold balances and item classes. | Test independent configuration storage and threshold boundaries. | Open · reference control observed. Sroster implementation or verification remains. |
+| CONFIG-PICK-FILTER-OPTIONS-STORE-GOLD-DISMANTLE | Pick filter / Options, Store Gold, Dismantle | Options has 18 general values and separate 62-attribute groups for storage and sale. Store Gold has eight values. Dismantle has 10 rules and degrees 1–20. | Verify separate settings, threshold boundaries, both gold scopes and item eligibility on a disposable profile. | Written · 172 Pick fields and eight shared gold fields. Native effects and readback remain. [Field catalog](backend/src/pick-filter-fields.json) · [Dated evidence](PLAN.md#pick-filter-options-gold-storage-and-dismantle--2026-12-01) |
 | CONFIG-CONDITIONS-LIST-BUILDER-AND-OPTIONS | Conditions / list, builder and options | All-of predicates, ordered actions and execution during scripts. | Construct a fixture condition and evaluate both outcomes. | Open · reference control observed. Sroster implementation or verification remains. |
 | CONFIG-AUTO-CONFIGURE | Auto configure | Profile selection, backup restore, per-town-loop configuration, shared locale filter, attacks and buffs only, and script buffs. | Compare two disposable profiles before and after switching. Round-trip the per-town-loop value and confirm the native reload. Restore a backup and verify other profiles are unaffected. | Partial · profile selector and Boolean per-town-loop setting written. Final native round-trip, three remaining switches and backup restore remain. [Auto configure API](docs/api.md#saved-auto-configure-settings) |
 | CONFIG-BOT-NOTIFICATIONS | Bot notifications | Per-event notifications, log visibility and local logging preferences. | Save values across all three groups on a disposable profile, verify readback, then replay events and compare native output and independent Sroster delivery. | Written · 23 mapped Boolean fields, scoped reads, opt-in profile edits and owner export. Native save and event effects remain. [Field catalog](backend/src/bot-notification-fields.json) · [Dated evidence](PLAN.md#saved-bot-notification-settings--2026-12-01) |
@@ -933,164 +933,164 @@ The saved editor projects eight verified `Loop` switches. Training displays save
 
 #### Pick filter settings
 
-Apply pick, pickup pet, sell and store flags independently. Several tab names carry nested predicates. Use exact item IDs, supported attributes and fixture ownership. Test group apply against a stable selection and commit only approved fields.
+Apply pick, pickup pet, sell and store flags independently. Several tab names carry nested predicates. Use exact item IDs, supported attributes and fixture ownership. Test group apply against a stable selection and commit only approved fields. The Dismantle view also exposes the 20 separately stored `degree.1` through `degree.20` switches. [Complete saved field catalog](backend/src/pick-filter-fields.json)
 
 | ID | Tab/group | Observed control | Acceptance fixture | Read availability |
 | --- | --- | --- | --- | --- |
-| CFG-PICK-FILTER-OPTIONS-PICK-ITEMS-FIRST | Options | Pick items first | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-USE-PICK-PET | Options | Use pick pet | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-PICK-OTHER-PLAYER-S-ITEMS | Options | Pick other player's items | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-PICK-PARTY-ITEMS | Options | Pick party items | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-DON-T-PICK-ITEMS | Options | Don't pick items | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-ALLOW-SELLING-OF-ALL-ITEM-TYPES | Options | Allow selling of all item types | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-ONLY-PICK-RARE-OR-BLUE-ITEMS | Options | Only pick rare or blue items | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-ONLY-STORE-RARE-OR-BLUE-ITEMS | Options | Only store rare or blue items | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-ONLY-STORE-ITEMS-WITH-PLUS-GT | Options | Only store items with plus >= | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-PICK-EVEN-WHEN-INVENTORY-IS-FULL | Options | Pick even when inventory is full | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-PICK-WITH-CHARACTER-IF-PET-IS-UNSUMMONED-OR-FULL | Options | Pick with character if pet is unsummoned or full | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-DO-NOT-MOVE-PET-ITEMS-EXCEPT-FOR-STORING-SELLING | Options | Do not move pet items except for storing/selling | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-DO-NOT-SELL-ITEMS-WITH-PLUS-GT | Options | Do not sell items with plus >= | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-SELECTED-BLUES | Options | Sell items with selected blues | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-BURNED-ITEMS | Options | Sell burned items | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-DO-NOT-PICK-ITEMS-ON-GREY-BAR | Options | Do not pick items on grey bar | FIXTURE-PICKUP-DECISION | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-ARMOR-DAMAGE | Options | Store items with Armor Damage | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-ARMOR-DAMAGE | Options | Sell items with Armor Damage | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-ASSIMILATION-PREVENTION | Options | Store items with Assimilation Prevention | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-ASSIMILATION-PREVENTION | Options | Sell items with Assimilation Prevention | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-ASTRAL | Options | Store items with Astral | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-ASTRAL | Options | Sell items with Astral | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-ATTACK-RATE | Options | Store items with Attack Rate | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-ATTACK-RATE | Options | Sell items with Attack Rate | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-AVATAR-INT | Options | Store items with Avatar Int | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-AVATAR-INT | Options | Sell items with Avatar Int | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-AVATAR-STR | Options | Store items with Avatar Str | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-AVATAR-STR | Options | Sell items with Avatar Str | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-BLOCK | Options | Store items with Block | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-BLOCK | Options | Sell items with Block | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-CRITICAL | Options | Store items with Critical | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-CRITICAL | Options | Sell items with Critical | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-CSMP-RESIST | Options | Store items with CSMP Resist | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-CSMP-RESIST | Options | Sell items with CSMP Resist | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DAMAGE-ABSORPTION | Options | Store items with Damage Absorption | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DAMAGE-ABSORPTION | Options | Sell items with Damage Absorption | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DAMAGE-INCREASE | Options | Store items with Damage Increase | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DAMAGE-INCREASE | Options | Sell items with Damage Increase | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DAMAGE-REDUCTION | Options | Store items with Damage Reduction | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DAMAGE-REDUCTION | Options | Sell items with Damage Reduction | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DAMAGE-TO-HP | Options | Store items with Damage to HP | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DAMAGE-TO-HP | Options | Sell items with Damage to HP | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DAMAGE-TO-MP | Options | Store items with Damage to MP | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DAMAGE-TO-MP | Options | Sell items with Damage to MP | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DESTRUCTION-BOSS-EXP | Options | Store items with Destruction Boss EXP | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DESTRUCTION-BOSS-EXP | Options | Sell items with Destruction Boss EXP | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DESTRUCTION-MONSTER-EXP | Options | Store items with Destruction Monster EXP | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DESTRUCTION-MONSTER-EXP | Options | Sell items with Destruction Monster EXP | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DISEASE-RESIST | Options | Store items with Disease Resist | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DISEASE-RESIST | Options | Sell items with Disease Resist | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DODGE-FATAL-DAMAGE | Options | Store items with Dodge Fatal Damage | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DODGE-FATAL-DAMAGE | Options | Sell items with Dodge Fatal Damage | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DURABILITY-DECREASE | Options | Store items with Durability Decrease | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DURABILITY-DECREASE | Options | Sell items with Durability Decrease | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DURABILITY-INCREASE | Options | Store items with Durability Increase | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DURABILITY-INCREASE | Options | Sell items with Durability Increase | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-EVADE-BLOCK | Options | Store items with Evade Block | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-EVADE-BLOCK | Options | Sell items with Evade Block | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-EVADE-CRITICAL | Options | Store items with Evade Critical | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-EVADE-CRITICAL | Options | Sell items with Evade Critical | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-FEAR-RESIST | Options | Store items with Fear Resist | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-FEAR-RESIST | Options | Sell items with Fear Resist | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-FIRE-RESIST | Options | Store items with Fire Resist | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-FIRE-RESIST | Options | Sell items with Fire Resist | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-FROSTBITE-RESIST | Options | Store items with Frostbite Resist | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-FROSTBITE-RESIST | Options | Sell items with Frostbite Resist | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-HP | Options | Store items with HP | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-HP | Options | Sell items with HP | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-HP-INCREASE | Options | Store items with HP Increase | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-HP-INCREASE | Options | Sell items with HP Increase | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-HP-PER-KILL | Options | Store items with HP per Kill | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-HP-PER-KILL | Options | Sell items with HP per Kill | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-HP-RECOVERY | Options | Store items with HP Recovery | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-HP-RECOVERY | Options | Sell items with HP Recovery | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-HP-MP-REGENERATION | Options | Store items with HP/MP Regeneration | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-HP-MP-REGENERATION | Options | Sell items with HP/MP Regeneration | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-IGNORE-MONSTER-DEFENSE | Options | Store items with Ignore Monster Defense | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-IGNORE-MONSTER-DEFENSE | Options | Sell items with Ignore Monster Defense | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-IMMORTAL | Options | Store items with Immortal | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-IMMORTAL | Options | Sell items with Immortal | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-INT | Options | Store items with Int | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-INT | Options | Sell items with Int | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-ITEM-REINFORCE | Options | Store items with Item Reinforce | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-ITEM-REINFORCE | Options | Sell items with Item Reinforce | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-LIGHTNING-RESIST | Options | Store items with Lightning Resist | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-LIGHTNING-RESIST | Options | Sell items with Lightning Resist | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-LUCK | Options | Store items with Luck | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-LUCK | Options | Sell items with Luck | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-LUCK-INCREASE | Options | Store items with Luck Increase | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-LUCK-INCREASE | Options | Sell items with Luck Increase | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-MAX-REPAIR | Options | Store items with Max Repair | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-MAX-REPAIR | Options | Sell items with Max Repair | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-MOVEMENT-SPEED | Options | Store items with Movement Speed | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-MOVEMENT-SPEED | Options | Sell items with Movement Speed | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-MP | Options | Store items with MP | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-MP | Options | Sell items with MP | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-MP-INCREASE | Options | Store items with MP Increase | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-MP-INCREASE | Options | Sell items with MP Increase | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-MP-PER-KILL | Options | Store items with MP per Kill | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-MP-PER-KILL | Options | Sell items with MP per Kill | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-MP-RECOVERY | Options | Store items with MP Recovery | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-MP-RECOVERY | Options | Sell items with MP Recovery | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-NASRUN-BLOCK-RATE | Options | Store items with Nasrun Block Rate | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-NASRUN-BLOCK-RATE | Options | Sell items with Nasrun Block Rate | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-NOT-REPAIRABLE | Options | Store items with Not Repairable | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-NOT-REPAIRABLE | Options | Sell items with Not Repairable | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-PARRY-RATIO-INCREASE | Options | Store items with Parry Ratio Increase | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-PARRY-RATIO-INCREASE | Options | Sell items with Parry Ratio Increase | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-POISON-RESIST | Options | Store items with Poison Resist | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-POISON-RESIST | Options | Sell items with Poison Resist | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-RESIST-ALL | Options | Store items with Resist All | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-RESIST-ALL | Options | Sell items with Resist All | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-RUNE-MAGIC-DAMAGE | Options | Store items with Rune Magic Damage | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-RUNE-MAGIC-DAMAGE | Options | Sell items with Rune Magic Damage | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-RUNE-MAX-HP | Options | Store items with Rune Max HP | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-RUNE-MAX-HP | Options | Sell items with Rune Max HP | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-RUNE-MAX-MP | Options | Store items with Rune Max MP | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-RUNE-MAX-MP | Options | Sell items with Rune Max MP | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-RUNE-PHYSICAL-DAMAGE | Options | Store items with Rune Physical Damage | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-RUNE-PHYSICAL-DAMAGE | Options | Sell items with Rune Physical Damage | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-RUNE-SKILL-COOLDOWN | Options | Store items with Rune Skill Cooldown | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-RUNE-SKILL-COOLDOWN | Options | Sell items with Rune Skill Cooldown | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-SELF-PARTY-DAMAGE-UP | Options | Store items with Self Party Damage Up | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-SELF-PARTY-DAMAGE-UP | Options | Sell items with Self Party Damage Up | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-SHARE-PARTY-DAMAGE-UP | Options | Store items with Share Party Damage Up | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-SHARE-PARTY-DAMAGE-UP | Options | Sell items with Share Party Damage Up | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-SKY-TEMPLE-EXP | Options | Store items with Sky Temple EXP | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-SKY-TEMPLE-EXP | Options | Sell items with Sky Temple EXP | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-SLEEP-RESIST | Options | Store items with Sleep Resist | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-SLEEP-RESIST | Options | Sell items with Sleep Resist | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-STEADY | Options | Store items with Steady | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-STEADY | Options | Sell items with Steady | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-STR | Options | Store items with Str | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-STR | Options | Sell items with Str | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-STUN-RESIST | Options | Store items with Stun Resist | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-STUN-RESIST | Options | Sell items with Stun Resist | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-WEAPON-REFLECT-DAMAGE | Options | Store items with Weapon Reflect Damage | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-WEAPON-REFLECT-DAMAGE | Options | Sell items with Weapon Reflect Damage | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-ZOMBIE-RESIST | Options | Store items with Zombie Resist | FIXTURE-ATTRIBUTE-STORAGE | Open mapping |
-| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-ZOMBIE-RESIST | Options | Sell items with Zombie Resist | FIXTURE-ATTRIBUTE-SALE | Open mapping |
-| CFG-PICK-FILTER-STORE-GOLD-GOLD-KEEP-AMOUNT | Store Gold | Gold keep amount | FIXTURE-STORAGE-GOLD | Open mapping |
-| CFG-PICK-FILTER-STORE-GOLD-TAKE-GOLD-FROM-STORAGE | Store Gold | Take gold from storage | FIXTURE-STORAGE-GOLD | Open mapping |
-| CFG-PICK-FILTER-STORE-GOLD-TAKE-GOLD-FROM-GUILD-STORAGE | Store Gold | Take gold from guild storage | FIXTURE-STORAGE-GOLD | Open mapping |
-| CFG-PICK-FILTER-STORE-GOLD-STORE-GOLD-IN-STORAGE-MAXIMUM-AMOUNT-0-NO-LIMIT | Store Gold | Store gold in storage (maximum amount, 0 = no limit) | FIXTURE-STORAGE-GOLD | Open mapping |
-| CFG-PICK-FILTER-STORE-GOLD-STORE-GOLD-IN-GUILD-STORAGE-MAXIMUM-AMOUNT-0-NO-LIMIT | Store Gold | Store gold in guild storage (maximum amount, 0 = no limit) | FIXTURE-STORAGE-GOLD | Open mapping |
-| CFG-PICK-FILTER-DISMANTLE-WHITE-ITEMS | Dismantle | White items | FIXTURE-DISMANTLE-DECISION | Open mapping |
-| CFG-PICK-FILTER-DISMANTLE-PLUSSED-ITEMS-LT | Dismantle | Plussed items < | FIXTURE-DISMANTLE-DECISION | Open mapping |
-| CFG-PICK-FILTER-DISMANTLE-BLUE-ITEMS | Dismantle | Blue items | FIXTURE-DISMANTLE-DECISION | Open mapping |
-| CFG-PICK-FILTER-DISMANTLE-RARE-ITEMS | Dismantle | Rare items | FIXTURE-DISMANTLE-DECISION | Open mapping |
-| CFG-PICK-FILTER-DISMANTLE-AUTO-DISMANTLE-BEFORE-BLACKSMITH | Dismantle / Auto dismantle before... | Blacksmith | FIXTURE-DISMANTLE-DECISION | Open mapping |
-| CFG-PICK-FILTER-DISMANTLE-AUTO-DISMANTLE-BEFORE-GROCERY-TRADER | Dismantle / Auto dismantle before... | Grocery trader | FIXTURE-DISMANTLE-DECISION | Open mapping |
-| CFG-PICK-FILTER-DISMANTLE-AUTO-DISMANTLE-BEFORE-HERBALIST | Dismantle / Auto dismantle before... | Herbalist | FIXTURE-DISMANTLE-DECISION | Open mapping |
-| CFG-PICK-FILTER-DISMANTLE-AUTO-DISMANTLE-BEFORE-STORAGE | Dismantle / Auto dismantle before... | Storage | FIXTURE-DISMANTLE-DECISION | Open mapping |
-| CFG-PICK-FILTER-DISMANTLE-AUTO-DISMANTLE-BEFORE-GUILD-STORAGE | Dismantle / Auto dismantle before... | Guild storage | FIXTURE-DISMANTLE-DECISION | Open mapping |
+| CFG-PICK-FILTER-OPTIONS-PICK-ITEMS-FIRST | Options | Pick items first | FIXTURE-PICKUP-DECISION | Written · `options.PickFirst` |
+| CFG-PICK-FILTER-OPTIONS-USE-PICK-PET | Options | Use pick pet | FIXTURE-PICKUP-DECISION | Written · `options.PickPet` |
+| CFG-PICK-FILTER-OPTIONS-PICK-OTHER-PLAYER-S-ITEMS | Options | Pick other player's items | FIXTURE-PICKUP-DECISION | Written · `options.PickOtherPlayersItems` |
+| CFG-PICK-FILTER-OPTIONS-PICK-PARTY-ITEMS | Options | Pick party items | FIXTURE-PICKUP-DECISION | Written · `options.PickPartyItems` |
+| CFG-PICK-FILTER-OPTIONS-DON-T-PICK-ITEMS | Options | Don't pick items | FIXTURE-PICKUP-DECISION | Written · `options.DontPickItems` |
+| CFG-PICK-FILTER-OPTIONS-ALLOW-SELLING-OF-ALL-ITEM-TYPES | Options | Allow selling of all item types | FIXTURE-PICKUP-DECISION | Written · `options.AllowSellingAll` |
+| CFG-PICK-FILTER-OPTIONS-ONLY-PICK-RARE-OR-BLUE-ITEMS | Options | Only pick rare or blue items | FIXTURE-PICKUP-DECISION | Written · `options.OnlyPickBlue` |
+| CFG-PICK-FILTER-OPTIONS-ONLY-STORE-RARE-OR-BLUE-ITEMS | Options | Only store rare or blue items | FIXTURE-PICKUP-DECISION | Written · `options.OnlyStoreBlue` |
+| CFG-PICK-FILTER-OPTIONS-ONLY-STORE-ITEMS-WITH-PLUS-GT | Options | Only store items with plus >= | FIXTURE-PICKUP-DECISION | Written · `options.StorePlus` and `options.StorePlusAbove` |
+| CFG-PICK-FILTER-OPTIONS-PICK-EVEN-WHEN-INVENTORY-IS-FULL | Options | Pick even when inventory is full | FIXTURE-PICKUP-DECISION | Written · `options.PickFull` |
+| CFG-PICK-FILTER-OPTIONS-PICK-WITH-CHARACTER-IF-PET-IS-UNSUMMONED-OR-FULL | Options | Pick with character if pet is unsummoned or full | FIXTURE-PICKUP-DECISION | Written · `options.PickCharacterPetFull` |
+| CFG-PICK-FILTER-OPTIONS-DO-NOT-MOVE-PET-ITEMS-EXCEPT-FOR-STORING-SELLING | Options | Do not move pet items except for storing/selling | FIXTURE-PICKUP-DECISION | Written · `options.PickDoNotMove` |
+| CFG-PICK-FILTER-OPTIONS-DO-NOT-SELL-ITEMS-WITH-PLUS-GT | Options | Do not sell items with plus >= | FIXTURE-PICKUP-DECISION | Written · `options.DoNotSellPlus` and `options.DoNotSellPlusValue` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-SELECTED-BLUES | Options | Sell items with selected blues | FIXTURE-PICKUP-DECISION | Written · `options.OnlySellBlue` |
+| CFG-PICK-FILTER-OPTIONS-SELL-BURNED-ITEMS | Options | Sell burned items | FIXTURE-PICKUP-DECISION | Written · `options.SellBurned` |
+| CFG-PICK-FILTER-OPTIONS-DO-NOT-PICK-ITEMS-ON-GREY-BAR | Options | Do not pick items on grey bar | FIXTURE-PICKUP-DECISION | Written · `options.DoNotPickGreyBar` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-ARMOR-DAMAGE | Options | Store items with Armor Damage | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Armor Damage` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-ARMOR-DAMAGE | Options | Sell items with Armor Damage | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Armor Damage` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-ASSIMILATION-PREVENTION | Options | Store items with Assimilation Prevention | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Assimilation Prevention` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-ASSIMILATION-PREVENTION | Options | Sell items with Assimilation Prevention | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Assimilation Prevention` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-ASTRAL | Options | Store items with Astral | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Astral` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-ASTRAL | Options | Sell items with Astral | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Astral` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-ATTACK-RATE | Options | Store items with Attack Rate | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Attack Rate` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-ATTACK-RATE | Options | Sell items with Attack Rate | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Attack Rate` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-AVATAR-INT | Options | Store items with Avatar Int | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Avatar Int` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-AVATAR-INT | Options | Sell items with Avatar Int | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Avatar Int` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-AVATAR-STR | Options | Store items with Avatar Str | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Avatar Str` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-AVATAR-STR | Options | Sell items with Avatar Str | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Avatar Str` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-BLOCK | Options | Store items with Block | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Block` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-BLOCK | Options | Sell items with Block | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Block` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-CRITICAL | Options | Store items with Critical | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Critical` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-CRITICAL | Options | Sell items with Critical | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Critical` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-CSMP-RESIST | Options | Store items with CSMP Resist | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.CSMP Resist` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-CSMP-RESIST | Options | Sell items with CSMP Resist | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.CSMP Resist` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DAMAGE-ABSORPTION | Options | Store items with Damage Absorption | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Damage Absorption` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DAMAGE-ABSORPTION | Options | Sell items with Damage Absorption | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Damage Absorption` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DAMAGE-INCREASE | Options | Store items with Damage Increase | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Damage Increase` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DAMAGE-INCREASE | Options | Sell items with Damage Increase | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Damage Increase` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DAMAGE-REDUCTION | Options | Store items with Damage Reduction | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Damage Reduction` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DAMAGE-REDUCTION | Options | Sell items with Damage Reduction | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Damage Reduction` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DAMAGE-TO-HP | Options | Store items with Damage to HP | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Damage to HP` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DAMAGE-TO-HP | Options | Sell items with Damage to HP | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Damage to HP` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DAMAGE-TO-MP | Options | Store items with Damage to MP | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Damage to MP` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DAMAGE-TO-MP | Options | Sell items with Damage to MP | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Damage to MP` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DESTRUCTION-BOSS-EXP | Options | Store items with Destruction Boss EXP | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Destruction Boss EXP` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DESTRUCTION-BOSS-EXP | Options | Sell items with Destruction Boss EXP | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Destruction Boss EXP` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DESTRUCTION-MONSTER-EXP | Options | Store items with Destruction Monster EXP | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Destruction Monster EXP` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DESTRUCTION-MONSTER-EXP | Options | Sell items with Destruction Monster EXP | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Destruction Monster EXP` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DISEASE-RESIST | Options | Store items with Disease Resist | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Disease Resist` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DISEASE-RESIST | Options | Sell items with Disease Resist | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Disease Resist` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DODGE-FATAL-DAMAGE | Options | Store items with Dodge Fatal Damage | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Dodge Fatal Damage` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DODGE-FATAL-DAMAGE | Options | Sell items with Dodge Fatal Damage | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Dodge Fatal Damage` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DURABILITY-DECREASE | Options | Store items with Durability Decrease | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Durability Decrease` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DURABILITY-DECREASE | Options | Sell items with Durability Decrease | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Durability Decrease` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-DURABILITY-INCREASE | Options | Store items with Durability Increase | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Durability Increase` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-DURABILITY-INCREASE | Options | Sell items with Durability Increase | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Durability Increase` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-EVADE-BLOCK | Options | Store items with Evade Block | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Evade Block` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-EVADE-BLOCK | Options | Sell items with Evade Block | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Evade Block` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-EVADE-CRITICAL | Options | Store items with Evade Critical | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Evade Critical` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-EVADE-CRITICAL | Options | Sell items with Evade Critical | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Evade Critical` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-FEAR-RESIST | Options | Store items with Fear Resist | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Fear Resist` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-FEAR-RESIST | Options | Sell items with Fear Resist | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Fear Resist` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-FIRE-RESIST | Options | Store items with Fire Resist | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Fire Resist` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-FIRE-RESIST | Options | Sell items with Fire Resist | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Fire Resist` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-FROSTBITE-RESIST | Options | Store items with Frostbite Resist | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Frostbite Resist` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-FROSTBITE-RESIST | Options | Sell items with Frostbite Resist | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Frostbite Resist` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-HP | Options | Store items with HP | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.HP` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-HP | Options | Sell items with HP | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.HP` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-HP-INCREASE | Options | Store items with HP Increase | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.HP Increase` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-HP-INCREASE | Options | Sell items with HP Increase | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.HP Increase` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-HP-PER-KILL | Options | Store items with HP per Kill | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.HP per Kill` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-HP-PER-KILL | Options | Sell items with HP per Kill | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.HP per Kill` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-HP-RECOVERY | Options | Store items with HP Recovery | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.HP Recovery` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-HP-RECOVERY | Options | Sell items with HP Recovery | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.HP Recovery` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-HP-MP-REGENERATION | Options | Store items with HP/MP Regeneration | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.HP/MP Regeneration` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-HP-MP-REGENERATION | Options | Sell items with HP/MP Regeneration | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.HP/MP Regeneration` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-IGNORE-MONSTER-DEFENSE | Options | Store items with Ignore Monster Defense | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Ignore Monster Defense` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-IGNORE-MONSTER-DEFENSE | Options | Sell items with Ignore Monster Defense | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Ignore Monster Defense` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-IMMORTAL | Options | Store items with Immortal | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Immortal` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-IMMORTAL | Options | Sell items with Immortal | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Immortal` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-INT | Options | Store items with Int | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Int` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-INT | Options | Sell items with Int | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Int` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-ITEM-REINFORCE | Options | Store items with Item Reinforce | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Item Reinforce` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-ITEM-REINFORCE | Options | Sell items with Item Reinforce | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Item Reinforce` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-LIGHTNING-RESIST | Options | Store items with Lightning Resist | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Lightning Resist` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-LIGHTNING-RESIST | Options | Sell items with Lightning Resist | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Lightning Resist` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-LUCK | Options | Store items with Luck | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Luck` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-LUCK | Options | Sell items with Luck | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Luck` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-LUCK-INCREASE | Options | Store items with Luck Increase | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Luck Increase` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-LUCK-INCREASE | Options | Sell items with Luck Increase | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Luck Increase` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-MAX-REPAIR | Options | Store items with Max Repair | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Max Repair` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-MAX-REPAIR | Options | Sell items with Max Repair | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Max Repair` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-MOVEMENT-SPEED | Options | Store items with Movement Speed | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Movement Speed` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-MOVEMENT-SPEED | Options | Sell items with Movement Speed | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Movement Speed` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-MP | Options | Store items with MP | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.MP` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-MP | Options | Sell items with MP | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.MP` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-MP-INCREASE | Options | Store items with MP Increase | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.MP Increase` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-MP-INCREASE | Options | Sell items with MP Increase | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.MP Increase` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-MP-PER-KILL | Options | Store items with MP per Kill | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.MP per Kill` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-MP-PER-KILL | Options | Sell items with MP per Kill | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.MP per Kill` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-MP-RECOVERY | Options | Store items with MP Recovery | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.MP Recovery` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-MP-RECOVERY | Options | Sell items with MP Recovery | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.MP Recovery` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-NASRUN-BLOCK-RATE | Options | Store items with Nasrun Block Rate | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Nasrun Block Rate` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-NASRUN-BLOCK-RATE | Options | Sell items with Nasrun Block Rate | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Nasrun Block Rate` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-NOT-REPAIRABLE | Options | Store items with Not Repairable | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Not Repairable` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-NOT-REPAIRABLE | Options | Sell items with Not Repairable | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Not Repairable` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-PARRY-RATIO-INCREASE | Options | Store items with Parry Ratio Increase | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Parry Ratio Increase` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-PARRY-RATIO-INCREASE | Options | Sell items with Parry Ratio Increase | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Parry Ratio Increase` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-POISON-RESIST | Options | Store items with Poison Resist | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Poison Resist` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-POISON-RESIST | Options | Sell items with Poison Resist | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Poison Resist` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-RESIST-ALL | Options | Store items with Resist All | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Resist All` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-RESIST-ALL | Options | Sell items with Resist All | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Resist All` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-RUNE-MAGIC-DAMAGE | Options | Store items with Rune Magic Damage | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Rune Magic Damage` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-RUNE-MAGIC-DAMAGE | Options | Sell items with Rune Magic Damage | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Rune Magic Damage` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-RUNE-MAX-HP | Options | Store items with Rune Max HP | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Rune Max HP` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-RUNE-MAX-HP | Options | Sell items with Rune Max HP | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Rune Max HP` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-RUNE-MAX-MP | Options | Store items with Rune Max MP | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Rune Max MP` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-RUNE-MAX-MP | Options | Sell items with Rune Max MP | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Rune Max MP` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-RUNE-PHYSICAL-DAMAGE | Options | Store items with Rune Physical Damage | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Rune Physical Damage` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-RUNE-PHYSICAL-DAMAGE | Options | Sell items with Rune Physical Damage | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Rune Physical Damage` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-RUNE-SKILL-COOLDOWN | Options | Store items with Rune Skill Cooldown | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Rune Skill Cooldown` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-RUNE-SKILL-COOLDOWN | Options | Sell items with Rune Skill Cooldown | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Rune Skill Cooldown` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-SELF-PARTY-DAMAGE-UP | Options | Store items with Self Party Damage Up | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Self Party Damage Up` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-SELF-PARTY-DAMAGE-UP | Options | Sell items with Self Party Damage Up | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Self Party Damage Up` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-SHARE-PARTY-DAMAGE-UP | Options | Store items with Share Party Damage Up | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Share Party Damage Up` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-SHARE-PARTY-DAMAGE-UP | Options | Sell items with Share Party Damage Up | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Share Party Damage Up` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-SKY-TEMPLE-EXP | Options | Store items with Sky Temple EXP | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Sky Temple EXP` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-SKY-TEMPLE-EXP | Options | Sell items with Sky Temple EXP | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Sky Temple EXP` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-SLEEP-RESIST | Options | Store items with Sleep Resist | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Sleep Resist` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-SLEEP-RESIST | Options | Sell items with Sleep Resist | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Sleep Resist` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-STEADY | Options | Store items with Steady | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Steady` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-STEADY | Options | Sell items with Steady | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Steady` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-STR | Options | Store items with Str | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Str` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-STR | Options | Sell items with Str | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Str` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-STUN-RESIST | Options | Store items with Stun Resist | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Stun Resist` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-STUN-RESIST | Options | Sell items with Stun Resist | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Stun Resist` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-WEAPON-REFLECT-DAMAGE | Options | Store items with Weapon Reflect Damage | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Weapon Reflect Damage` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-WEAPON-REFLECT-DAMAGE | Options | Sell items with Weapon Reflect Damage | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Weapon Reflect Damage` |
+| CFG-PICK-FILTER-OPTIONS-STORE-ITEMS-WITH-ZOMBIE-RESIST | Options | Store items with Zombie Resist | FIXTURE-ATTRIBUTE-STORAGE | Written · `store_blue.Zombie Resist` |
+| CFG-PICK-FILTER-OPTIONS-SELL-ITEMS-WITH-ZOMBIE-RESIST | Options | Sell items with Zombie Resist | FIXTURE-ATTRIBUTE-SALE | Written · `sell_blue.Zombie Resist` |
+| CFG-PICK-FILTER-STORE-GOLD-GOLD-KEEP-AMOUNT | Store Gold | Gold keep amount | FIXTURE-STORAGE-GOLD | Written · `gold.GoldKeep` and `gold.GoldKeepAmount` |
+| CFG-PICK-FILTER-STORE-GOLD-TAKE-GOLD-FROM-STORAGE | Store Gold | Take gold from storage | FIXTURE-STORAGE-GOLD | Written · `gold.TakeGoldStorage` |
+| CFG-PICK-FILTER-STORE-GOLD-TAKE-GOLD-FROM-GUILD-STORAGE | Store Gold | Take gold from guild storage | FIXTURE-STORAGE-GOLD | Written · `gold.TakeGoldGuildStorage` |
+| CFG-PICK-FILTER-STORE-GOLD-STORE-GOLD-IN-STORAGE-MAXIMUM-AMOUNT-0-NO-LIMIT | Store Gold | Store gold in storage (maximum amount, 0 = no limit) | FIXTURE-STORAGE-GOLD | Written · `gold.StoreGoldStorage` and `gold.GoldStorage` |
+| CFG-PICK-FILTER-STORE-GOLD-STORE-GOLD-IN-GUILD-STORAGE-MAXIMUM-AMOUNT-0-NO-LIMIT | Store Gold | Store gold in guild storage (maximum amount, 0 = no limit) | FIXTURE-STORAGE-GOLD | Written · `gold.StoreGoldGuildStorage` and `gold.GoldGuildStorage` |
+| CFG-PICK-FILTER-DISMANTLE-WHITE-ITEMS | Dismantle | White items | FIXTURE-DISMANTLE-DECISION | Written · `dismantle.White` |
+| CFG-PICK-FILTER-DISMANTLE-PLUSSED-ITEMS-LT | Dismantle | Plussed items < | FIXTURE-DISMANTLE-DECISION | Written · `dismantle.Plussed` and `dismantle.Plussed Value` |
+| CFG-PICK-FILTER-DISMANTLE-BLUE-ITEMS | Dismantle | Blue items | FIXTURE-DISMANTLE-DECISION | Written · `dismantle.Blue` |
+| CFG-PICK-FILTER-DISMANTLE-RARE-ITEMS | Dismantle | Rare items | FIXTURE-DISMANTLE-DECISION | Written · `dismantle.Rare` |
+| CFG-PICK-FILTER-DISMANTLE-AUTO-DISMANTLE-BEFORE-BLACKSMITH | Dismantle / Auto dismantle before... | Blacksmith | FIXTURE-DISMANTLE-DECISION | Written · `dismantle.Blacksmith` |
+| CFG-PICK-FILTER-DISMANTLE-AUTO-DISMANTLE-BEFORE-GROCERY-TRADER | Dismantle / Auto dismantle before... | Grocery trader | FIXTURE-DISMANTLE-DECISION | Written · `dismantle.Grocery` |
+| CFG-PICK-FILTER-DISMANTLE-AUTO-DISMANTLE-BEFORE-HERBALIST | Dismantle / Auto dismantle before... | Herbalist | FIXTURE-DISMANTLE-DECISION | Written · `dismantle.Herbalist` |
+| CFG-PICK-FILTER-DISMANTLE-AUTO-DISMANTLE-BEFORE-STORAGE | Dismantle / Auto dismantle before... | Storage | FIXTURE-DISMANTLE-DECISION | Written · `dismantle.Storage` |
+| CFG-PICK-FILTER-DISMANTLE-AUTO-DISMANTLE-BEFORE-GUILD-STORAGE | Dismantle / Auto dismantle before... | Guild storage | FIXTURE-DISMANTLE-DECISION | Written · `dismantle.Guild Storage` |
 
 
 #### Conditions settings

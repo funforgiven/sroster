@@ -1645,17 +1645,66 @@ class PublisherTests(unittest.TestCase):
             {f"{prefix}.{key}": rule for prefix, fields in self.plugin.TOWN_FIELDS.items()
              for key, rule in fields.items()},
         )
-        native = {"Loop": {"Skip Town Script": False, "Only Repair Equipped": True, "Script": {"Private": {}}},
-                  "GoldStorage": {"GoldKeep": True, "GoldKeepAmount": 50, "StoreGoldStorage": True, "Other": 3}}
+        native = {
+            "Loop": {"Skip Town Script": False, "Only Repair Equipped": True, "Script": {"Private": {}}},
+            "GoldStorage": {"GoldKeep": True, "GoldKeepAmount": 50, "StoreGoldStorage": True, "Other": 3,
+                            "TakeGoldStorage": False, "GoldStorage": 80, "StoreGoldGuildStorage": False,
+                            "TakeGoldGuildStorage": True, "GoldGuildStorage": 0},
+        }
         current = self.plugin.town_fields(native)
-        changes = {"loop.Skip Town Script": True, "gold.GoldKeepAmount": 0}
+        changes = {"loop.Skip Town Script": True, "gold.GoldKeepAmount": 0, "gold.TakeGoldStorage": True,
+                   "gold.GoldStorage": 0, "gold.StoreGoldGuildStorage": True, "gold.GoldGuildStorage": 100}
         desired, saved = self.plugin.edit_town(native, current, changes)
         self.assertEqual(desired, {**current, **changes})
         self.assertEqual(saved["Loop"]["Script"], native["Loop"]["Script"])
-        self.assertEqual(saved["GoldStorage"]["Other"], 3)
+        self.assertEqual(saved["GoldStorage"], {**native["GoldStorage"], "GoldKeepAmount": 0, "TakeGoldStorage": True,
+                                                "GoldStorage": 0, "StoreGoldGuildStorage": True, "GoldGuildStorage": 100})
         self.assertIsNone(self.plugin.edit_town(native, current, {"gold.GoldKeepAmount": 2**53}))
         self.assertIsNone(self.plugin.edit_town(native, current, {"gold.GoldKeepAmount": False}))
         self.assertIsNone(self.plugin.edit_town(native, current, {"loop.Script": {}}))
+
+    def test_pick_filter_changes_preserve_sibling_rules_and_unobserved_native_data(self):
+        path = Path(__file__).resolve().parents[2] / "backend" / "src" / "pick-filter-fields.json"
+        self.assertEqual(
+            {field["key"]: (field["unit"], field.get("max")) for field in json.loads(path.read_text())},
+            {f"{prefix}.{key}": rule for prefix, fields in self.plugin.PICK_FILTER_FIELDS.items()
+             for key, rule in fields.items()},
+        )
+        profile = {
+            "Pick": {
+                "PickPet": True, "StorePlusAbove": 2, "PickInterval": 250,
+                "Blues": {"Int": True, "Astral": False, "Foreign attribute": True},
+                "SellBlues": {"Int": False, "HP/MP Regeneration": True, "Astral": "unavailable"},
+                "Dismantle": {"White": False, "Plussed Value": 5, "Storage": False},
+                "Dismantle Degree": {"1": False, "20": True, "21": True},
+            },
+            "GoldStorage": {"GoldKeep": False, "GoldKeepAmount": 0},
+        }
+        current = self.plugin.pick_filter_fields(profile)
+        self.assertEqual(current, {
+            "options.PickPet": True, "options.StorePlusAbove": 2,
+            "store_blue.Int": True, "store_blue.Astral": False, "sell_blue.Int": False,
+            "sell_blue.HP/MP Regeneration": True, "dismantle.White": False, "dismantle.Plussed Value": 5,
+            "dismantle.Storage": False, "degree.1": False, "degree.20": True,
+        })
+        changes = {"options.StorePlusAbove": 0, "sell_blue.Int": True, "dismantle.White": True, "degree.20": False}
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        command = {"action": "set_pick_filter", "parameters": {
+            "profile": "Hunt", "expected_revision": self.plugin.pick_filter_revision(session, "Hunt", current),
+            "changes": changes,
+        }}
+        observed, updated = self.plugin.prepare_profile_edit(self.config, {}, command, profile)
+        self.assertEqual(observed, {**current, **changes})
+        self.assertEqual(updated["Pick"], {
+            **profile["Pick"], "StorePlusAbove": 0, "SellBlues": {**profile["Pick"]["SellBlues"], "Int": True},
+            "Dismantle": {**profile["Pick"]["Dismantle"], "White": True},
+            "Dismantle Degree": {**profile["Pick"]["Dismantle Degree"], "20": False},
+        })
+        self.assertEqual(updated["GoldStorage"], profile["GoldStorage"])
+        self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
+        for bad in ({"degree.1": 0}, {"sell_blue.Astral": True}, {"dismantle.Plussed Value": 2**31}):
+            self.assertIsNone(self.plugin.edit_pick_filter(profile, current, bad))
+        self.assertIsNone(self.plugin.pick_filter_fields({"Pick": {"Blues": ["Int"]}}))
 
     def test_attack_projection_and_edits_preserve_exact_native_order_and_profile_scope(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "attack-fields.json"
