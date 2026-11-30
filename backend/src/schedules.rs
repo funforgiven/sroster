@@ -1,0 +1,241 @@
+use crate::{
+    auth,
+    commands::PLAY,
+    db::{ApiError, App, Result},
+};
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+};
+use chrono::{DateTime, Datelike, Days, NaiveTime, TimeZone, Timelike, Utc};
+use chrono_tz::Tz;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+pub struct Edit {
+    revision: u32,
+    scope: String,
+    character: Option<i64>,
+    action: String,
+    time: String,
+    days: Vec<u8>,
+    timezone: String,
+    enabled: bool,
+}
+
+fn invalid() -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, "Invalid schedule.")
+}
+fn conflict() -> ApiError {
+    ApiError(
+        StatusCode::CONFLICT,
+        "The schedule has changed. Reload before editing.",
+    )
+}
+fn hidden() -> ApiError {
+    ApiError(StatusCode::NOT_FOUND, "Schedule unavailable.")
+}
+
+// Select the first occurrence on an ambiguous day and skip a nonexistent local minute.
+fn next_time(after: i64, minute: u32, days: u8, zone: Tz) -> Result<i64> {
+    let date = DateTime::from_timestamp(after, 0)
+        .ok_or_else(invalid)?
+        .with_timezone(&zone)
+        .date_naive();
+    for offset in 0..=14 {
+        let d = date
+            .checked_add_days(Days::new(offset))
+            .ok_or_else(invalid)?;
+        if days & (1 << d.weekday().num_days_from_monday()) == 0 {
+            continue;
+        }
+        let local = d
+            .and_hms_opt(minute / 60, minute % 60, 0)
+            .ok_or_else(invalid)?;
+        if let Some(t) = zone.from_local_datetime(&local).earliest() {
+            if t.timestamp() > after {
+                return Ok(t.timestamp());
+            }
+        }
+    }
+    Err(invalid())
+}
+
+pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = auth::user(&app, &headers).await?;
+    Ok(Json(app.db(move |db|{
+        let tx=db.transaction()?;
+        let mut targets=tx.prepare(&format!("SELECT c.id,c.name,c.server FROM sroster_character c WHERE {PLAY} ORDER BY c.server,c.name"))?;
+        let characters=targets.query_map([user.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut q=tx.prepare("SELECT id,character,action,minute,weekdays,timezone,enabled,revision,next_at,last_at,last_count
+            FROM schedules WHERE actor=?1 ORDER BY enabled DESC,next_at,id")?;
+        let rows=q.query_map([user.id],|r| {
+            let minute:u32=r.get(3)?;
+            let mask:u8=r.get(4)?;
+            let enabled:bool=r.get(6)?;
+            let target:Option<i64>=r.get(1)?;
+            // A revoked grant must not reveal the previous character or account.
+            let available = target.is_none_or(|id| characters.iter().any(|c|c["id"]==id));
+            Ok(json!({"id":r.get::<_,String>(0)?,"character":target.filter(|_|available),"all_owned":target.is_none(),
+                "available":available,"action":r.get::<_,String>(2)?,"time":format!("{:02}:{:02}",minute/60,minute%60),
+                "days":(1..=7).filter(|d|mask&(1<<(d-1))!=0).collect::<Vec<u8>>(),"timezone":r.get::<_,String>(5)?,
+                "enabled":enabled,"revision":r.get::<_,u32>(7)?,"next_at":enabled.then_some(r.get::<_,i64>(8)?),
+                "last_at":r.get::<_,Option<i64>>(9)?,"last_count":r.get::<_,Option<u32>>(10)?}))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!({"schedules":rows,"characters":characters}))
+    }).await?))
+}
+
+fn cancel_pending(db: &Connection, id: &str) -> Result<()> {
+    db.execute("UPDATE gameplay_commands SET status='cancelled', completed=unixepoch() WHERE status='queued'
+        AND id IN (SELECT command FROM schedule_commands WHERE schedule=?1)", [id])?;
+    Ok(())
+}
+
+pub async fn save(
+    State(app): State<App>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(edit): Json<Edit>,
+) -> Result<Json<Value>> {
+    let actor = auth::writer(&app, &headers).await?.id;
+    let id = id.to_string();
+    let time = NaiveTime::parse_from_str(&edit.time, "%H:%M").map_err(|_| invalid())?;
+    if !matches!(
+        (edit.scope.as_str(), edit.character),
+        ("character", Some(_)) | ("all_owned", None)
+    ) || time.format("%H:%M").to_string() != edit.time
+        || edit.days.is_empty()
+        || edit.days.len() > 7
+        || !matches!(edit.action.as_str(), "start_bot" | "stop_bot")
+    {
+        return Err(invalid());
+    }
+    let minute = time.hour() * 60 + time.minute();
+    let mut mask = 0u8;
+    for d in edit.days {
+        if !(1..=7).contains(&d) || mask & (1 << (d - 1)) != 0 {
+            return Err(invalid());
+        }
+        mask |= 1 << (d - 1);
+    }
+    let zone: Tz = edit.timezone.parse().map_err(|_| invalid())?;
+    let next = next_time(Utc::now().timestamp(), minute, mask, zone)?;
+    app.db(move|db|{
+        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let prior:Option<(i64,u32)>=tx.query_row("SELECT actor,revision FROM schedules WHERE id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        if prior.is_some_and(|(owner,_)|owner!=actor){return Err(hidden());}
+        if prior.map_or(0,|(_,r)|r)!=edit.revision{return Err(conflict());}
+        if let Some(target)=edit.character{
+            tx.query_row(&format!("SELECT id FROM sroster_character c WHERE {PLAY} AND c.id=?2"),params![actor,target],|_|Ok(()))?;
+        }
+        let revision=edit.revision.checked_add(1).ok_or_else(conflict)?;
+        cancel_pending(&tx,&id)?;
+        tx.execute("INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET character=excluded.character,
+            action=excluded.action,minute=excluded.minute,weekdays=excluded.weekdays,timezone=excluded.timezone,
+            enabled=excluded.enabled,revision=excluded.revision,next_at=excluded.next_at",
+            params![id,actor,edit.character,edit.action,minute,mask,zone.name(),edit.enabled,revision,next])?;
+        tx.commit()?;Ok(Json(json!({"revision":revision})))
+    }).await
+}
+
+#[derive(Deserialize)]
+pub struct Revision {
+    revision: u32,
+}
+
+pub async fn remove(
+    State(app): State<App>,
+    Path(id): Path<Uuid>,
+    Query(query): Query<Revision>,
+    headers: HeaderMap,
+) -> Result<StatusCode> {
+    let actor = auth::writer(&app, &headers).await?.id;
+    app.db(move |db| {
+        let id = id.to_string();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let revision: u32 = tx.query_row(
+            "SELECT revision FROM schedules WHERE id=?1 AND actor=?2",
+            params![id, actor],
+            |r| r.get(0),
+        )?;
+        if revision != query.revision {
+            return Err(conflict());
+        }
+        cancel_pending(&tx, &id)?;
+        tx.execute("DELETE FROM schedules WHERE id=?1", [id])?;
+        tx.commit()?;
+        Ok(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+struct Due {
+    id: String,
+    actor: i64,
+    character: Option<i64>,
+    action: String,
+    minute: u32,
+    days: u8,
+    zone: String,
+    at: i64,
+}
+
+pub fn tick(db: &mut Connection, now: i64) -> Result<()> {
+    if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schedules WHERE enabled=1 AND next_at<=?1)",
+        [now],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Ok(());
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let due=tx.prepare("SELECT id,actor,character,action,minute,weekdays,timezone,next_at FROM schedules WHERE enabled=1 AND next_at<=?1 ORDER BY next_at,id LIMIT 100")?
+        .query_map([now],|r|Ok(Due{id:r.get(0)?,actor:r.get(1)?,character:r.get(2)?,action:r.get(3)?,minute:r.get(4)?,days:r.get(5)?,zone:r.get(6)?,at:r.get(7)?}))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for job in due {
+        let mut count = 0;
+        if now - job.at < 60 {
+            let targets=tx.prepare(&format!("SELECT c.id,c.installation_id FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
+                WHERE {PLAY} AND ((?2 IS NULL AND c.owner_id=?1) OR c.id=?2) AND i.revoked_at IS NULL
+                AND unixepoch(c.received_at)>=?3-90 AND json_extract(c.latest,'$.bot_controls')=1"))?
+                .query_map(params![job.actor,job.character,now],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (target, installation) in targets {
+                let id = Uuid::new_v4().to_string();
+                let key = format!("schedule/{}/{}/{}", job.id, job.at, target);
+                let added=tx.execute("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+                    VALUES(?1,?2,?3,?4,?5,?6,'queued',?7,?8) ON CONFLICT(actor,request_id) DO NOTHING",
+                    params![id,key,job.actor,target,installation,job.action,now,job.at+60])?;
+                if added == 1 {
+                    tx.execute(
+                        "INSERT INTO schedule_commands(schedule,command) VALUES(?1,?2)",
+                        params![job.id, id],
+                    )?;
+                    count += 1;
+                }
+            }
+        }
+        let next = next_time(
+            now,
+            job.minute,
+            job.days,
+            job.zone.parse().map_err(|_| invalid())?,
+        )?;
+        tx.execute(
+            "UPDATE schedules SET next_at=?2,last_at=?3,last_count=?4 WHERE id=?1",
+            params![job.id, next, job.at, count],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

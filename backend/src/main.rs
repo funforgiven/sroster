@@ -10,6 +10,7 @@ mod map;
 mod notes;
 mod reminders;
 mod roster;
+mod schedules;
 mod sharing;
 mod telemetry;
 use axum::{
@@ -53,7 +54,7 @@ async fn main() -> anyhow::Result<()> {
     let state = db::App::new(db.into(), origin)
         .await
         .map_err(|_| anyhow::anyhow!("Database initialization failed"))?;
-    tokio::spawn(reminders::clock(state.clone()));
+    tokio::spawn(clock(state.clone()));
     let app = router(state.clone());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     if let Ok(address) = std::env::var("SROSTER_PUBLISHER_BIND") {
@@ -86,6 +87,21 @@ async fn main() -> anyhow::Result<()> {
         axum::serve(listener, app).await?;
     }
     Ok(())
+}
+
+async fn clock(app: db::App) {
+    let mut timer = tokio::time::interval(std::time::Duration::from_secs(5));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        timer.tick().await;
+        let now = chrono::Utc::now().timestamp();
+        if app.db(move |db| reminders::tick(db, now)).await.is_err() {
+            eprintln!("Reminder check unavailable.");
+        }
+        if app.db(move |db| schedules::tick(db, now)).await.is_err() {
+            eprintln!("Schedule check unavailable.");
+        }
+    }
 }
 
 fn router(state: db::App) -> Router {
@@ -121,6 +137,11 @@ fn router(state: db::App) -> Router {
         .route(
             "/api/notes/{id}",
             get(notes::detail).put(notes::save).delete(notes::remove),
+        )
+        .route("/api/schedules", get(schedules::list))
+        .route(
+            "/api/schedules/{id}",
+            axum::routing::put(schedules::save).delete(schedules::remove),
         )
         .route("/api/history", get(history::list))
         .route("/api/items", get(items::search))

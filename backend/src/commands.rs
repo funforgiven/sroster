@@ -12,7 +12,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const PLAY:&str="(c.owner_id=?1 OR EXISTS(SELECT 1 FROM sroster_friendgrant g WHERE g.grantee_id=?1 AND g.access='play'
+pub(crate) const PLAY:&str="(c.owner_id=?1 OR EXISTS(SELECT 1 FROM sroster_friendgrant g WHERE g.grantee_id=?1 AND g.access='play'
     AND (g.character_id=c.id OR g.account_id=c.account_id)))";
 
 #[derive(Deserialize)]

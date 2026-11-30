@@ -170,3 +170,25 @@ CREATE TABLE IF NOT EXISTS map_frames (
     at INTEGER NOT NULL,
     layers TEXT NOT NULL CHECK(json_valid(layers))
 );
+
+CREATE TABLE IF NOT EXISTS schedules (
+    id TEXT PRIMARY KEY,
+    actor INTEGER NOT NULL REFERENCES sroster_player(id),
+    character INTEGER REFERENCES sroster_character(id) ON DELETE CASCADE,
+    action TEXT NOT NULL CHECK(action IN ('start_bot','stop_bot')),
+    minute INTEGER NOT NULL CHECK(minute BETWEEN 0 AND 1439),
+    weekdays INTEGER NOT NULL CHECK(weekdays BETWEEN 1 AND 127),
+    timezone TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    next_at INTEGER NOT NULL,
+    last_at INTEGER,
+    last_count INTEGER
+);
+CREATE INDEX IF NOT EXISTS due_schedules ON schedules(next_at) WHERE enabled=1;
+CREATE INDEX IF NOT EXISTS schedules_by_actor ON schedules(actor);
+CREATE TABLE IF NOT EXISTS schedule_commands (
+    schedule TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+    command TEXT PRIMARY KEY REFERENCES gameplay_commands(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS commands_by_schedule ON schedule_commands(schedule);

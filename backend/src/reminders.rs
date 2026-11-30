@@ -11,7 +11,7 @@ use axum::{
 use rusqlite::{Connection, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, time::Duration};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -124,21 +124,6 @@ pub fn tick(db: &Connection, now: i64) -> Result<usize> {
     deliver(db,"(r.kind='time' AND r.threshold<=?1) OR (r.kind='offline' AND r.armed=1 AND EXISTS
         (SELECT 1 FROM sroster_character c WHERE c.id=r.character AND unixepoch(c.received_at)<?1-90))",[now])
 }
-pub async fn clock(app: App) {
-    let mut timer = tokio::time::interval(Duration::from_secs(5));
-    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
-        timer.tick().await;
-        if app
-            .db(|db| tick(db, chrono::Utc::now().timestamp()))
-            .await
-            .is_err()
-        {
-            eprintln!("Reminder check unavailable.");
-        }
-    }
-}
-
 pub async fn notifications(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
     let result=app.db(move|db|{
