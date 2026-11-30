@@ -1242,6 +1242,31 @@ def handle_event(t, data):
             if name and name.isprintable():
                 event["label"] = name
         scope = event_scope(config,me["server"],me["name"],me.get("account_id"))
+        if kind == "alchemy" and active_game_frame and active_game_frame[0] == scope:
+            remote_alchemy.finished(scope)
+        buffer_event(scope, event)
+    except (OSError, ValueError, TypeError, KeyError):
+        return
+
+
+def alchemy_update(slot, success, plus):
+    if game_loading or social_int(slot, BAG_START, 255) is None or social_flag(success) is None:
+        return
+    try:
+        config = read_config()
+        me = get_character_data() or {}
+        if not config or not me.get("name") or not me.get("server") or not selected(config, me):
+            return
+        scope = event_scope(config, me["server"], me["name"], me.get("account_id"))
+        if not active_game_frame or active_game_frame[0] != scope:
+            return
+        slots = inventory_slots()
+        item = slots[slot] if slot < len(slots) and isinstance(slots[slot], dict) else {}
+        result = social_int(plus, 0, 255)
+        tracked_name = remote_alchemy.attempt(scope, slot, slots, item, result)
+        event = {"id": str(uuid.uuid4()), "at": int(time.time()), "kind": "alchemy_attempt",
+                 "label": tracked_name or social_label(item.get("name")), "amount": result,
+                 "alchemy_attempt": {"slot": slot, "success": bool(success)}}
         buffer_event(scope, event)
     except (OSError, ValueError, TypeError, KeyError):
         return
@@ -1614,6 +1639,10 @@ OPTIONAL_ACTIONS = {
     "stop_trace": "stop_trace",
     "start_trade": "start_trade",
     "stop_trade": "stop_trade",
+    "add_alchemy_plus": "add_alchemy",
+    "start_alchemy": "start_alchemy",
+    "stop_alchemy": "stop_alchemy",
+    "clear_alchemy_queue": "reset_alchemy",
     "reverse_return": "reverse_return",
     "leave_party": "inject_joymax",
     "job_suit_on": "inject_joymax",
@@ -1772,6 +1801,191 @@ def suit_in_slot(move, occupied, empty):
     slots = inventory_slots()
     return (len(slots) > max(occupied, empty) and slots[empty] is None
             and item_identity(slots[occupied]) == (move.model, move.code))
+
+
+ALCHEMY_ACTIONS = ("add_alchemy_plus", "start_alchemy", "stop_alchemy", "clear_alchemy_queue")
+ALCHEMY_KEY = os.urandom(32)
+ALCHEMY_THRESHOLDS = {
+    "powder_from": "powder", "astral_from": "astral", "steady_from": "steady",
+    "immortal_from": "immortal", "lucky_from": "lucky",
+}
+AlchemyItem = namedtuple("AlchemyItem", "identity name target revision")
+
+
+def alchemy_revision(value):
+    encoded = json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    return hashlib.blake2s(encoded, key=ALCHEMY_KEY).hexdigest()
+
+
+def alchemy_item(slots, slot, epoch):
+    item = slots[slot] if BAG_START <= slot < len(slots) else None
+    identity = item_identity(item)
+    if identity is None or social_label(item.get("name")) is None:
+        return None
+    plus = social_int(item.get("plus"), 0, 255)
+    if plus is None or item.get("quantity") != 1:
+        return None
+    return alchemy_revision((game_session_id(epoch), slot, identity, item["name"], plus,
+                             social_int(item.get("durability"), 0, 2**32 - 1)))
+
+
+def plus_gear(item):
+    try:
+        model = phBot.get_item(item["model"])
+    except Exception:
+        return False
+    return isinstance(model, dict) and model.get("tid1") == 1 and model.get("tid2") in (1, 2, 3, 4, 5, 6, 9, 10, 11, 12)
+
+
+def native_plus(parameters):
+    if not isinstance(parameters, dict) or set(parameters) != {
+        "slot", "expected_revision", "target", "success_ms", "failure_ms", "attempts",
+        "skip_failure", "stop_destroyed", *ALCHEMY_THRESHOLDS,
+    }:
+        return None
+    for name, minimum, maximum in (("slot", BAG_START, 255), ("target", 1, 255),
+                                   ("success_ms", 0, 600000), ("failure_ms", 0, 600000), ("attempts", 1, 10000)):
+        if social_int(parameters[name], minimum, maximum) is None:
+            return None
+    if any(type(parameters[name]) is not bool for name in ("skip_failure", "stop_destroyed")):
+        return None
+    native = {}
+    for field, key in ALCHEMY_THRESHOLDS.items():
+        level = parameters[field]
+        if level is not None and social_int(level, 0, 255) is None:
+            return None
+        native[key] = -1 if level is None else level
+    native.update(type="plus", slot=parameters["slot"], stop=parameters["target"],
+                  success=parameters["success_ms"], failure=parameters["failure_ms"], stop_attempt=parameters["attempts"],
+                  skip_fail=int(parameters["skip_failure"]), stop_destroyed=int(parameters["stop_destroyed"]))
+    return native
+
+
+class RemoteAlchemy:
+    def __init__(self):
+        self.session = None
+        self.queue = {}
+        self.running = None
+        self.revision = 0
+
+    def bind(self, session):
+        if session != self.session:
+            self.session = session
+            self.queue.clear()
+            self.running = None
+            self.revision = 0
+
+    def tracked(self, slots):
+        return [{"slot": slot, "name": row.name, "target": row.target,
+                 "ready": row.revision == alchemy_item(slots, slot, self.session[1])}
+                for slot, row in self.queue.items()]
+
+    def start_revision(self, slots, profile):
+        if self.running is True or not valid_profile_name(profile) or not all(row["ready"] for row in self.tracked(slots)):
+            return None
+        return alchemy_revision((game_session_id(self.session[1]), "start", self.revision, profile, list(self.queue.items())))
+
+    def clear_revision(self):
+        return alchemy_revision((game_session_id(self.session[1]), "clear", self.revision))
+
+    def report(self, config, me, session):
+        self.bind(session)
+        actions = {action for action in ALCHEMY_ACTIONS if action_enabled(config, me, action)}
+        if not actions:
+            return {}
+        slots = inventory_slots()
+        report = {
+            "alchemy_queue": self.tracked(slots), "alchemy_running": self.running,
+            "stop_alchemy_controls": "stop_alchemy" in actions,
+        }
+        if "clear_alchemy_queue" in actions and self.running is not True:
+            report["alchemy_clear_revision"] = self.clear_revision()
+        if me.get("dead") is True:
+            return report
+        if "add_alchemy_plus" in actions:
+            choices = {}
+            if callable(getattr(phBot, "get_item", None)) and self.running is not True and len(self.queue) < 32:
+                for slot in range(BAG_START, len(slots)):
+                    if slot in self.queue:
+                        continue
+                    revision = alchemy_item(slots, slot, session[1])
+                    if revision is not None and plus_gear(slots[slot]):
+                        choices[str(slot)] = revision
+            report["alchemy_plus_items"] = choices
+        if "start_alchemy" in actions:
+            revision = self.start_revision(slots, get_profile())
+            if revision is not None:
+                report["alchemy_start_revision"] = revision
+        return report
+
+    def execute(self, config, me, command):
+        action = command["action"]
+        if not action_enabled(config, me, action) or not same_game_session(config, me, command):
+            return False
+        self.bind(command["_local_session"])
+        parameters = command.get("parameters")
+        if action == "add_alchemy_plus":
+            native = native_plus(parameters)
+            if native is None or self.running is True or me.get("dead") is True or len(self.queue) >= 32:
+                return False
+            slots = inventory_slots()
+            slot = native["slot"]
+            revision = alchemy_item(slots, slot, self.session[1])
+            if (slot in self.queue or revision is None or revision != parameters["expected_revision"]
+                    or native["stop"] <= slots[slot]["plus"] or not plus_gear(slots[slot])):
+                return False
+            item = slots[slot]
+            tracked = AlchemyItem(item_identity(item), social_label(item["name"]), native["stop"], revision)
+            if alchemy_item(inventory_slots(), slot, self.session[1]) != revision or phBot.add_alchemy(native) is not True:
+                return False
+            self.queue[slot] = tracked
+            self.revision += 1
+            return True
+        if action == "start_alchemy":
+            revision = self.start_revision(inventory_slots(), get_profile())
+            before = self.revision
+            if (me.get("dead") is True or revision is None or parameters != {"expected_revision": revision}
+                    or phBot.start_alchemy() is not True):
+                return False
+            if self.revision == before:
+                self.running = True
+                self.revision += 1
+            return True
+        if action == "stop_alchemy" and parameters == {} and phBot.stop_alchemy() is True:
+            self.running = False
+            self.revision += 1
+            return True
+        if (action == "clear_alchemy_queue" and self.running is not True
+                and parameters == {"expected_revision": self.clear_revision()} and phBot.reset_alchemy() is True):
+            self.queue.clear()
+            self.running = False
+            self.revision += 1
+            return True
+        return False
+
+    def finished(self, scope):
+        global next_report
+        if self.session == (scope, game_epoch):
+            self.queue.clear()
+            self.running = False
+            self.revision += 1
+            next_report = time.monotonic() + 1
+
+    def attempt(self, scope, slot, slots, item, result):
+        if self.session != (scope, game_epoch) or slot not in self.queue:
+            return None
+        pending = self.queue[slot]
+        if not item:
+            return pending.name
+        if item_identity(item) != pending.identity:
+            return None
+        revision = alchemy_item(slots, slot, game_epoch)
+        if revision is not None and result is not None and item.get("plus") == result:
+            self.queue[slot] = pending._replace(revision=revision)
+        return pending.name
+
+
+remote_alchemy = RemoteAlchemy()
 
 
 def job_suit_state(config, me):
@@ -2079,7 +2293,7 @@ def change_radius(config, me, parameters):
 
 
 def handle_command():
-    global disconnect_request
+    global disconnect_request, next_report
     try:
         config, target, cmd = pending.get_nowait()
     except queue.Empty:
@@ -2107,6 +2321,10 @@ def handle_command():
                 success = change_trace(cfg, me, cmd)
             elif cmd.get("action") in ("start_trade", "stop_trade"):
                 success = change_trade(cfg, me, cmd)
+            elif cmd.get("action") in ALCHEMY_ACTIONS:
+                success = remote_alchemy.execute(cfg, me, cmd)
+                if success:
+                    next_report = time.monotonic() + 1
             elif cmd.get("action") == "reverse_return":
                 success = use_reverse(cfg, me, cmd)
             elif cmd.get("action") in TRANSITION_ACTIONS:
@@ -2139,7 +2357,7 @@ def handle_command():
     except Exception:
         success = False
     ack_options = {}
-    if cmd.get("action") in ("reverse_return", "start_trade", "stop_trade", *TRANSITION_ACTIONS) and cmd.get("_local_session"):
+    if cmd.get("action") in ("reverse_return", "start_trade", "stop_trade", *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
     threading.Thread(target=acknowledge, args=(config, target, command_id, success),
                      kwargs=ack_options, daemon=True).start()
@@ -2185,7 +2403,9 @@ def event_loop():
                         choices, source = trace_targets(me)
                         payload.update(trace_targets=choices, trace_targets_source=source)
                     payload.update(reverse_options(active_config, me))
-                    transition_fields, _ = transition_options(active_config, me, (active_game_frame[0], game_epoch))
+                    session = (active_game_frame[0], game_epoch)
+                    payload.update(remote_alchemy.report(active_config, me, session))
+                    transition_fields, _ = transition_options(active_config, me, session)
                     payload.update(transition_fields)
                     payload["route_walk"] = route_enabled(active_config, me, "walking")
                     payload["route_teleports"] = route_enabled(active_config, me, "allow_teleports")

@@ -1,4 +1,5 @@
 mod actions;
+pub(crate) mod alchemy;
 pub mod batch;
 use crate::{
     auth,

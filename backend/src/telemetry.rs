@@ -232,6 +232,34 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
                 out.insert("job_suit_name".into(), json!(name));
             }
         }
+        if let Some(values) = input.get("alchemy_plus_items").and_then(Value::as_object) {
+            let choices = values.iter().filter(|(slot, value)| {
+                slot.parse::<u8>().is_ok_and(|n| n >= 13 && n.to_string() == slot.as_str())
+                    && value.as_str().is_some_and(hex_revision)
+            }).map(|(slot, value)| (slot.clone(), value.clone())).collect::<Map<String, Value>>();
+            out.insert("alchemy_plus_items".into(), Value::Object(choices));
+        }
+        for field in ["alchemy_start_revision", "alchemy_clear_revision"] {
+            if let Some(revision) = input.get(field).and_then(Value::as_str).filter(|v| hex_revision(v)) {
+                out.insert(field.into(), json!(revision));
+            }
+        }
+        for field in ["alchemy_running", "stop_alchemy_controls"] {
+            if let Some(value) = input.get(field).and_then(Value::as_bool) {
+                out.insert(field.into(), json!(value));
+            }
+        }
+        if let Some(rows) = input.get("alchemy_queue").and_then(Value::as_array).filter(|rows| rows.len() <= 32) {
+            let mut slots = BTreeSet::new();
+            let queue: Vec<_> = rows.iter().filter_map(|row| {
+                let slot = row["slot"].as_u64().filter(|n| (13..=255).contains(n))?;
+                let name = row["name"].as_str().filter(|name| label(name, 120))?;
+                let target = row["target"].as_u64().filter(|n| (1..=255).contains(n))?;
+                let ready = row["ready"].as_bool()?;
+                slots.insert(slot).then(|| json!({"slot":slot,"name":name,"target":target,"ready":ready}))
+            }).collect();
+            out.insert("alchemy_queue".into(), json!(queue));
+        }
     }
     for key in ["buffs", "mobs"] {
         if let Some(list) = input.get(key).and_then(Value::as_array) {

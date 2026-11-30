@@ -121,6 +121,14 @@ struct Event {
     label: Option<String>,
     amount: Option<i64>,
     drop_item: Option<DropItem>,
+    alchemy_attempt: Option<AlchemyAttempt>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AlchemyAttempt {
+    slot: u8,
+    success: bool,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +168,7 @@ const PLUGIN_EVENTS: &[&str] = &[
     "drop",
     "rare_drop",
     "alchemy",
+    "alchemy_attempt",
 ];
 const SERVER_EVENTS: &[&str] = &[
     "offline",
@@ -195,6 +204,10 @@ pub async fn ingest(
                         || !e
                             .amount
                             .is_some_and(|model| (1..=i64::from(u32::MAX)).contains(&model))
+                })
+                || (e.kind == "alchemy_attempt") != e.alchemy_attempt.is_some()
+                || e.alchemy_attempt.as_ref().is_some_and(|attempt| {
+                    attempt.slot < 13 || e.amount.is_some_and(|plus| !(0..=255).contains(&plus))
                 })
                 || e.at < now - 86400
                 || e.at > now + 75
@@ -247,6 +260,10 @@ pub async fn ingest(
                         "INSERT INTO drop_items(event,source,category) VALUES(?1,?2,?3)",
                         params![id, item.source, item.category()],
                     )?;
+                }
+                if let Some(attempt) = e.alchemy_attempt {
+                    tx.execute("INSERT INTO alchemy_attempts(event,slot,success) VALUES(?1,?2,?3)",
+                        params![id, attempt.slot, attempt.success])?;
                 }
                 crate::alerts::event(&tx, id, &e.kind)?;
             }
@@ -336,11 +353,13 @@ pub async fn list(
         }
     };
     let kind = kind.to_string();
-    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category
+    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
+        LEFT JOIN alchemy_attempts a ON a.event=e.id
         WHERE {VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
         AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
         AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop'))
+        OR (?6='alchemy' AND e.kind='alchemy_attempt')
         OR (?6='equipment_drops' AND d.source='equipment') OR (?6='levels' AND e.kind IN ('level_up','job_level_up')) OR (?6='connection' AND e.kind IN
         ('first_report','reconnected','offline','game_disconnect','back_in_game','observed_bot_stop','bot_start','bot_stop')))
         AND (?8 IS NULL OR d.category=?8)
@@ -366,10 +385,13 @@ pub async fn list(
                 && !amount.is_some_and(|n| n.to_string()==item) {continue;}
             let source:Option<String>=row.get(10)?;
             let item_type:Option<String>=row.get(11)?;
+            let attempt:Option<u8>=row.get(12)?;
+            let success:Option<bool>=row.get(13)?;
             if events.len()==50{next=last;break;}
             let id:i64=row.get(0)?;let at:i64=row.get(1)?;
             last=Some(format!("{at}.{id}"));
             events.push(json!({"id":id,"at":at,"kind":category,"label":description,"amount":amount,"drop_item":source.map(|s|json!({"source":s,"category":item_type})),
+                "alchemy_attempt":attempt.zip(success).map(|(slot,success)|json!({"slot":slot,"success":success})),
                 "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
         }
         Ok(json!({"events":events,"next":next}))

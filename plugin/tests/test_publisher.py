@@ -915,6 +915,71 @@ class PublisherTests(unittest.TestCase):
             self.assertTrue(dispatch({**fresh, "expected_camp": None, "revision": no_camp["training_area_revision"]}))
             self.assertEqual(native.call_count, 2)
 
+    def test_alchemy_queue_revalidates_item_and_tracks_only_confirmed_native_commands(self):
+        from uuid import uuid4
+        target = {"server": "Legion", "name": "Blade"}
+        me = self.plugin.get_character_data()
+        entry = {**target, "actions": list(self.plugin.ALCHEMY_ACTIONS)}
+        config = {**self.config, "command_characters": [entry]}
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
+        session = (scope, self.plugin.game_epoch)
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        slots = self.plugin.get_inventory.return_value["items"]
+        sword = {"model": 100, "servername": "ITEM_TEST_SWORD", "name": "Sword", "plus": 3, "quantity": 1}
+        slots[14] = sword
+
+        def report():
+            return self.plugin.remote_alchemy.report(config, me, session)
+
+        def run(action, parameters, local=session):
+            cmd = {**target, "action": action, "id": str(uuid4()), "expires": int(time.time()) + 50,
+                   "parameters": parameters, "_local_session": local}
+            self.plugin.pending.put((config, target, cmd))
+            self.plugin.handle_command()
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+            return worker.call_args.kwargs["args"][-1]
+
+        with patch.multiple(self.plugin.phBot, create=True,
+                get_item=MagicMock(return_value={"tid1": 1, "tid2": 6}),
+                add_alchemy=MagicMock(return_value=True), start_alchemy=MagicMock(return_value=True),
+                stop_alchemy=MagicMock(return_value=True), reset_alchemy=MagicMock(return_value=True)), \
+             patch.object(self.plugin.threading, "Thread") as worker:
+            first = report()
+            expected = {"slot": 14, "expected_revision": first["alchemy_plus_items"]["14"], "target": 5,
+                        "success_ms": 2000, "failure_ms": 5000, "attempts": 100, "powder_from": 0,
+                        "astral_from": None, "steady_from": None, "immortal_from": 4, "lucky_from": None,
+                        "skip_failure": True, "stop_destroyed": True}
+            self.assertFalse(run("add_alchemy_plus", expected, (scope, self.plugin.game_epoch + 1)))
+            slots[14] = {**sword, "plus": 4}
+            self.assertFalse(run("add_alchemy_plus", expected))
+            self.plugin.phBot.add_alchemy.assert_not_called()
+            slots[14] = sword
+            self.assertTrue(run("add_alchemy_plus", expected))
+            self.plugin.phBot.add_alchemy.assert_called_once_with({"type": "plus", "slot": 14, "stop": 5,
+                "success": 2000, "failure": 5000, "powder": 0, "astral": -1, "steady": -1, "immortal": 4,
+                "lucky": -1, "stop_attempt": 100, "skip_fail": 1, "stop_destroyed": 1})
+            self.assertFalse(run("add_alchemy_plus", expected))
+            self.assertFalse(run("clear_alchemy_queue", {"expected_revision": first["alchemy_clear_revision"]}))
+            start = {"expected_revision": report()["alchemy_start_revision"]}
+            slots[14] = None
+            self.assertFalse(report()["alchemy_queue"][0]["ready"])
+            self.assertFalse(run("start_alchemy", start))
+            slots[14] = sword
+            self.assertTrue(run("start_alchemy", start))
+            self.assertNotIn("alchemy_clear_revision", report())
+            sword["plus"] = 4
+            self.plugin.alchemy_update(14, True, 4)
+            event = self.plugin.event_buffer[-1][1]
+            self.assertEqual(event["label"], "Sword")
+            self.assertEqual(event["kind"], "alchemy_attempt")
+            self.assertEqual(event["alchemy_attempt"], {"slot": 14, "success": True})
+            self.assertTrue(report()["alchemy_queue"][0]["ready"])
+            self.assertTrue(run("stop_alchemy", {}))
+            self.assertTrue(run("clear_alchemy_queue", {"expected_revision": report()["alchemy_clear_revision"]}))
+            self.assertEqual(report()["alchemy_queue"], [])
+            self.plugin.phBot.reset_alchemy.assert_called_once_with()
+
     def test_auto_trade_rechecks_profile_and_login_and_keeps_native_state_independent(self):
         from uuid import uuid4
         target = {"server": "Legion", "name": "Blade"}

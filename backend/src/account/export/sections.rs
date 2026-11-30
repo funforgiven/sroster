@@ -37,6 +37,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         l.elapsed AS level_elapsed,d.source AS drop_source,d.category AS drop_category
         FROM character_events e LEFT JOIN character_level_times l ON l.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         WHERE e.id IN events ORDER BY e.id", &[]),
+    ("alchemy_attempts", "SELECT event,slot,success FROM alchemy_attempts WHERE event IN events ORDER BY event", &[]),
     ("gold", "SELECT character,account,at,balance FROM gold_samples WHERE character IN (SELECT id FROM owned)
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
     ("gold_pickups", "SELECT character,account,at,amount,balance FROM gold_pickups WHERE character IN (SELECT id FROM owned)

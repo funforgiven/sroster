@@ -239,6 +239,9 @@ fn transition_field(action: &str) -> Option<&'static str> {
 }
 
 pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
+    if super::alchemy::ACTIONS.contains(&action) {
+        return super::alchemy::parameters(action, value);
+    }
     if transition_field(action).is_some() {
         return Ok(serde_json::json!(Transition::parse(value)?));
     }
@@ -264,6 +267,9 @@ pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
 pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool {
     if report["bot_controls"] != true {
         return false;
+    }
+    if super::alchemy::ACTIONS.contains(&action) {
+        return super::alchemy::enabled(action, parameters, report);
     }
     if let Some(field) = transition_field(action) {
         let expected_state = match action {

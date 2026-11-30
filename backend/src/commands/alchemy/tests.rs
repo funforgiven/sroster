@@ -1,0 +1,82 @@
+use axum::{body::{Body, to_bytes}, http::Request};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use crate::{auth, router, tests::fixture};
+
+#[tokio::test]
+async fn plus_jobs_follow_current_gear_and_attempts_are_scoped_and_deduplicated() {
+    let (_tmp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let revision = "a".repeat(64);
+    let start = "b".repeat(64);
+    let report = json!({"bot_controls":true,"alchemy_plus_items":{"13":revision,"012":revision},
+        "alchemy_start_revision":start,"inventory":[{"slot":13,"name":"Blade","model":14,"plus":3}]});
+    let latest = crate::telemetry::clean(114, report.as_object().unwrap());
+    assert_eq!(latest["alchemy_plus_items"], json!({"13":revision}));
+    let at: i64 = app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [json!(latest).to_string()])?;
+        Ok(db.query_row("SELECT reported_at FROM sroster_character WHERE id=1", [], |r| r.get(0))?)
+    }).await.unwrap();
+    let service = router(app.clone());
+    let queue = async |action: &str, parameters: Value| {
+        service.clone().oneshot(Request::post("/api/characters/1/commands")
+            .header("cookie", format!("sroster_session={viewer}"))
+            .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+            .body(Body::from(json!({"action":action,"request_id":Uuid::new_v4(),"parameters":parameters}).to_string())).unwrap())
+            .await.unwrap().status()
+    };
+    let publisher = async |path: &str, payload: Value| {
+        service.clone().oneshot(Request::post(path).header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json").body(Body::from(payload.to_string())).unwrap()).await.unwrap()
+    };
+    let read = async |path: &str| {
+        service.clone().oneshot(Request::get(path).header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap()
+    };
+    let arguments = |target| json!({"slot":13,"expected_revision":revision,"target":target,
+        "success_ms":2000,"failure_ms":5000,"attempts":100,"skip_failure":false,"stop_destroyed":true});
+    assert_eq!(queue("add_alchemy_plus", arguments(5)).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue("add_alchemy_plus", arguments(3)).await, 409);
+    let mut malformed = arguments(5);
+    malformed["attempts"] = json!(0);
+    assert_eq!(queue("add_alchemy_plus", malformed).await, 400);
+    assert_eq!(queue("add_alchemy_plus", arguments(5)).await, 202);
+    assert_eq!(queue("start_alchemy", json!({"expected_revision":revision})).await, 409);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.alchemy_plus_items') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let claimed = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
+    assert_eq!(claimed.status(), 200);
+    let claimed: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 8192).await.unwrap()).unwrap();
+    assert!(claimed["command"].is_null());
+
+    let attempt = |plus, success| json!({"id":Uuid::new_v4(),"at":at,"kind":"alchemy_attempt",
+        "label":"Blade","amount":plus,"alchemy_attempt":{"slot":13,"success":success}});
+    let events = json!({"server":"Legion","name":"Blade","at":at,"events":[attempt(5,true),attempt(0,false)]});
+    for _ in 0..2 {
+        assert_eq!(publisher("/v1/events", events.clone()).await.status(), 204);
+    }
+    let history = read("/api/history?kind=alchemy&character=1").await;
+    assert_eq!(history.status(), 200);
+    let history: Value = serde_json::from_slice(&to_bytes(history.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(history["events"].as_array().unwrap().len(), 2);
+    assert_eq!(history["events"][0]["alchemy_attempt"], json!({"slot":13,"success":false}));
+    let summary = read("/api/characters/1/alchemy").await;
+    assert_eq!(summary.status(), 200);
+    let summary: Value = serde_json::from_slice(&to_bytes(summary.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(summary["items"], json!([{"name":"Blade","slot":13,"attempts":2,"best":5,"latest_plus":0}]));
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("/api/characters/1/alchemy").await.status(), 404);
+}
