@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Party } from "./lib/api";
 
+import { ReminderFields, type Reminder } from "./reminders";
+
 type Todo = { id: string; text: string; done: boolean };
 type CharacterLink = { id: number; name: string; server: string };
 type Note = {
@@ -14,6 +16,7 @@ type Note = {
   todos: Todo[];
   characters: CharacterLink[];
   updated: number;
+  reminders: Reminder[];
 };
 type Draft = Omit<Note, "characters" | "updated"> & { characters: number[] };
 
@@ -25,6 +28,7 @@ function editable(n: Note): Draft {
     body: n.body,
     done: n.done,
     todos: n.todos,
+    reminders: n.reminders,
     characters: n.characters.map((c) => c.id),
   };
 }
@@ -59,12 +63,16 @@ export function Notes({ csrf }: { csrf: string }) {
       body: "",
       done: false,
       todos: [],
+      reminders: [],
       characters: [],
     });
   }
   async function finish() {
     setDraft(null);
-    await queries.invalidateQueries({ queryKey: ["notes"] });
+    await Promise.all([
+      queries.invalidateQueries({ queryKey: ["notes"] }),
+      queries.invalidateQueries({ queryKey: ["notifications"] }),
+    ]);
   }
   function find(e: FormEvent) {
     e.preventDefault();
@@ -231,7 +239,13 @@ function Editor({
         await api<Note>(url, {
           method: "PUT",
           headers,
-          body: JSON.stringify(draft),
+          body: JSON.stringify({
+            ...draft,
+            reminders: draft.reminders.filter(
+              (r) =>
+                r.character === null || draft.characters.includes(r.character),
+            ),
+          }),
         });
     },
     onSuccess: onFinish,
@@ -354,6 +368,14 @@ function Editor({
             </label>
           ))}
         </fieldset>
+        <ReminderFields
+          value={draft.reminders.filter(
+            (r) =>
+              r.character === null || draft.characters.includes(r.character),
+          )}
+          onChange={(reminders) => setDraft({ ...draft, reminders })}
+          characters={roster.filter((c) => draft.characters.includes(c.id))}
+        />
         <label>
           <input
             type="checkbox"
