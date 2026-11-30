@@ -61,6 +61,12 @@ pub struct Settings {
     keep_drops: bool,
 }
 
+impl Settings {
+    pub(crate) fn retain_characters(&mut self, permitted: &std::collections::HashSet<i64>) {
+        self.characters.retain(|id| permitted.contains(id));
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Save {
     revision: u32,

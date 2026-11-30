@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "./components/ui/button";
+import { Button, buttonVariants } from "./components/ui/button";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
 import { BrowserSessions } from "./browser-sessions";
@@ -101,6 +101,24 @@ export function Account() {
         {save.error && <p role="alert">{save.error.message}</p>}
       </section>
       <BrowserSessions />
+      <section className="panel">
+        <h2>Your data</h2>
+        <p>
+          Download your profile, settings, notes, sharing records and owned
+          characters’ gameplay data as one JSON file.
+        </p>
+        {session.data?.user && !session.data.user.locked ? (
+          <a
+            className={buttonVariants({ variant: "outline" })}
+            href="/api/account/export"
+            download="sroster-account.json"
+          >
+            Download my data
+          </a>
+        ) : (
+          <p>Unlock your dashboard to download your data.</p>
+        )}
+      </section>
     </>
   );
 }

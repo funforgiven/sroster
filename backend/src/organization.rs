@@ -49,6 +49,13 @@ fn repeated<T: Eq + std::hash::Hash>(values: impl IntoIterator<Item = T>) -> boo
 }
 
 impl Organization {
+    pub(crate) fn retain_characters(&mut self, permitted: &HashSet<i64>) {
+        self.order.retain(|id| permitted.contains(id));
+        for group in &mut self.groups {
+            group.members.retain(|id| permitted.contains(id));
+        }
+    }
+
     fn validate(&mut self, visible: &HashSet<i64>) -> Result<()> {
         for group in &mut self.groups {
             group.name = group.name.trim().to_owned();
@@ -101,10 +108,7 @@ pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Orga
                 )
             })?;
             let visible = accessible(&tx, user.id)?;
-            org.order.retain(|id| visible.contains(id));
-            for group in &mut org.groups {
-                group.members.retain(|id| visible.contains(id));
-            }
+            org.retain_characters(&visible);
             Ok(org)
         })
         .await?,

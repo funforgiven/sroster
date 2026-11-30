@@ -39,7 +39,7 @@ pub struct Frame {
     values: Option<Map<String, Value>>,
 }
 
-fn valid(key: &str, value: &Value) -> bool {
+pub(crate) fn valid(key: &str, value: &Value) -> bool {
     let Some(field) = FIELDS.iter().find(|f| f.key == key) else {
         return false;
     };

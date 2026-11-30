@@ -237,6 +237,7 @@ fn router(state: db::App) -> Router {
             "/api/account/sessions/{id}",
             axum::routing::delete(auth::sessions::end_one),
         )
+        .route("/api/account/export", get(account::export::download))
         .route(
             "/api/account/profile",
             get(account::profile).put(account::rename),

@@ -37,10 +37,9 @@ pub struct Report {
     pub measurements: Map<String, Value>,
 }
 
-fn clean(report: &Report) -> Map<String, Value> {
-    let input = &report.measurements;
+pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
-    out.insert("level".into(), json!(report.level));
+    out.insert("level".into(), json!(level));
     for key in [
         "hp",
         "mp",
@@ -315,7 +314,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Invalid XP history."))?,
         None => Vec::new(),
     };
-    let mut measurements = clean(&report);
+    let mut measurements = clean(report.level, &report.measurements);
     experience(&mut samples, &report, &mut measurements);
     if measurements.get("botting").and_then(Value::as_bool) == Some(true) {
         let since = previous_state

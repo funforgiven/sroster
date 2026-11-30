@@ -1,0 +1,83 @@
+// Each query explicitly selects exportable fields. A friend grant never adds a
+// character to the exporter's owned roster, including when the grant allows play.
+pub(super) const SCOPE: &str = "WITH owned AS (
+    SELECT id,account_id,installation_id FROM sroster_character WHERE owner_id=?1
+), accounts AS (SELECT id FROM sroster_gameaccount WHERE owner_id=?1),
+events AS (SELECT e.id FROM character_events e JOIN owned c ON c.id=e.character
+           WHERE e.account IS NULL OR e.account IN accounts)";
+
+pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
+    ("profile", "SELECT p.issuer,p.subject,p.display_name,n.nickname,EXISTS(SELECT 1 FROM dashboard_pins d WHERE d.player=p.id) AS dashboard_pin_enabled
+        FROM sroster_player p LEFT JOIN player_nicknames n ON n.player=p.id WHERE p.id=?1", &[]),
+    ("installations", "SELECT i.id,i.name,i.created_at,i.revoked_at,r.expires AS rotation_expires,r.completed AS rotation_completed
+        FROM sroster_installation i LEFT JOIN installation_rotations r ON r.installation=i.id WHERE i.owner_id=?1 ORDER BY i.id", &[]),
+    ("game_accounts", "SELECT id,server,number FROM sroster_gameaccount WHERE owner_id=?1 ORDER BY id", &[]),
+    ("admission_preferences", "SELECT ask_first FROM admission_preferences WHERE owner=?1", &[]),
+    ("admissions", "SELECT server,name,installation,game_account,state,first_seen,admitted_at
+        FROM character_admissions WHERE owner=?1 ORDER BY first_seen,id", &[]),
+    ("characters", "SELECT id,server,name,account_id,installation_id,reported_at,received_at,latest AS measurements,xp_samples
+        FROM sroster_character WHERE owner_id=?1 ORDER BY id", &["measurements","xp_samples"]),
+    ("inventory", "SELECT i.character,i.kind,i.at,i.changed_at,i.contents FROM inventory_containers i
+        JOIN owned c ON c.id=i.character AND c.installation_id=i.installation AND c.account_id IS i.account ORDER BY i.character,i.kind", &["contents"]),
+    ("guild_storage", "SELECT g.character,g.guild,g.at,g.changed_at,g.contents FROM guild_store_observations g
+        JOIN owned c ON c.id=g.character AND c.installation_id=g.installation AND c.account_id IS g.account ORDER BY g.character", &["contents"]),
+    ("map", "SELECT character,at,layers FROM map_frames WHERE character IN (SELECT id FROM owned) ORDER BY character", &["layers"]),
+    ("protection", "SELECT p.character,p.profile,p.at,p.settings FROM protection_frames p
+        JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
+    ("stalls", "SELECT s.character,s.at,s.open,coalesce(p.enabled,0) AS published FROM character_stalls s
+        JOIN owned c ON c.id=s.character AND c.installation_id=s.installation AND c.account_id IS s.account
+        LEFT JOIN stall_publication p ON p.character=c.id ORDER BY s.character", &[]),
+    ("stall_items", "SELECT character,slot,name,category,quantity,unit_gold FROM stall_items
+        WHERE character IN (SELECT id FROM owned) ORDER BY character,slot", &[]),
+    ("events", "SELECT e.id,e.character,e.account,e.at,e.kind,e.label,e.amount,e.previous,
+        l.elapsed AS level_elapsed,d.source AS drop_source,d.category AS drop_category
+        FROM character_events e LEFT JOIN character_level_times l ON l.event=e.id LEFT JOIN drop_items d ON d.event=e.id
+        WHERE e.id IN events ORDER BY e.id", &[]),
+    ("gold", "SELECT character,account,at,balance FROM gold_samples WHERE character IN (SELECT id FROM owned)
+        AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
+    ("progress", "SELECT character,account,at,since,from_level,level,xp_gain,levels_gain,sp_change,gold_change,kills,bot_seconds
+        FROM progress_intervals WHERE character IN (SELECT id FROM owned) AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
+    ("commands", "SELECT g.id,c.id AS character,g.actor=?1 AS issued_by_me,g.action,CASE WHEN c.id IS NOT NULL THEN g.parameters END AS parameters,
+        RECEIPT_STATUS AS status,g.created,g.expires,g.completed FROM gameplay_commands g LEFT JOIN owned c ON c.id=g.target
+        WHERE g.actor=?1 OR c.id IS NOT NULL ORDER BY g.rowid", &["parameters"]),
+    ("schedules", "SELECT s.id,CASE WHEN s.character IS NULL THEN 'all_owned' ELSE 'character' END AS scope,c.id AS character,
+        s.action,s.minute,s.weekdays,s.timezone,s.enabled,s.revision,s.next_at,s.last_at,s.last_count
+        FROM schedules s LEFT JOIN owned c ON c.id=s.character WHERE s.actor=?1 ORDER BY s.id", &[]),
+    ("schedule_receipts", "SELECT sc.schedule,sc.command FROM schedule_commands sc
+        JOIN schedules s ON s.id=sc.schedule JOIN gameplay_commands g ON g.id=sc.command
+        WHERE s.actor=?1 AND g.target IN (SELECT id FROM owned) ORDER BY sc.schedule,sc.command", &[]),
+    ("notes", "SELECT id,title,body,done,todos,revision,updated FROM notes WHERE owner=?1 ORDER BY id", &["todos"]),
+    ("note_characters", "SELECT n.note,n.character FROM note_characters n JOIN notes p ON p.id=n.note
+        WHERE p.owner=?1 AND n.character IN (SELECT id FROM owned) ORDER BY n.note,n.character", &[]),
+    ("reminders", "SELECT r.note,r.id,r.kind,c.id AS character,r.threshold,r.armed,r.fired,r.read_at FROM note_reminders r
+        JOIN notes n ON n.id=r.note LEFT JOIN owned c ON c.id=r.character WHERE n.owner=?1 ORDER BY r.note,r.id", &[]),
+    ("history_marks", "SELECT id,name,at FROM history_marks WHERE author=?1 ORDER BY id", &[]),
+    ("marked_characters", "SELECT t.mark,t.character,t.last_report FROM history_mark_targets t JOIN history_marks m ON m.id=t.mark
+        WHERE m.author=?1 AND t.character IN (SELECT id FROM owned) ORDER BY t.mark,t.character", &[]),
+    ("marked_events", "SELECT t.mark,t.event FROM history_mark_existing t JOIN history_marks m ON m.id=t.mark
+        WHERE m.author=?1 AND t.event IN events ORDER BY t.mark,t.event", &[]),
+    ("routes", "SELECT id,server,name,script,created_at FROM saved_route_scripts WHERE player=?1 ORDER BY id", &[]),
+    ("roster_groups", "SELECT revision,organization FROM roster_organization WHERE player=?1", &["organization"]),
+    ("roster_columns", "SELECT revision,visible FROM roster_columns WHERE player=?1", &["visible"]),
+    ("dashboard_layout", "SELECT revision,settings FROM dashboard_layouts WHERE player=?1", &["settings"]),
+    ("hidden_map_layers", "SELECT layer FROM hidden_map_layers WHERE player=?1 ORDER BY layer", &[]),
+    ("alert_preferences", "SELECT revision,in_app,shared,kinds FROM alert_preferences WHERE player=?1", &["kinds"]),
+    ("alerts", "SELECT id,kind,at,read_at,CASE WHEN event IN events THEN event END AS event
+        FROM gameplay_alerts WHERE recipient=?1 ORDER BY id", &[]),
+    ("overlay", "SELECT revision,settings,session_at FROM stream_overlays WHERE owner=?1", &["settings"]),
+    ("overlay_previews", "SELECT kind,started FROM overlay_preview_samples WHERE owner=?1 ORDER BY kind", &[]),
+    ("outgoing_grants", "SELECT g.access,g.character_id,g.account_id,coalesce(n.nickname,p.display_name) AS friend,x.expires_at
+        FROM sroster_friendgrant g JOIN sroster_player p ON p.id=g.grantee_id LEFT JOIN player_nicknames n ON n.player=p.id
+        LEFT JOIN friend_grant_expirations x ON x.grant_id=g.id WHERE g.character_id IN (SELECT id FROM owned) OR g.account_id IN accounts ORDER BY g.id", &[]),
+    ("incoming_grants", "SELECT g.access,CASE WHEN g.account_id IS NULL THEN 'character' ELSE 'account' END AS scope,
+        coalesce(n.nickname,p.display_name) AS owner,x.expires_at FROM active_friend_grants g
+        LEFT JOIN sroster_character c ON c.id=g.character_id LEFT JOIN sroster_gameaccount a ON a.id=g.account_id
+        JOIN sroster_player p ON p.id=coalesce(c.owner_id,a.owner_id) LEFT JOIN player_nicknames n ON n.player=p.id
+        LEFT JOIN friend_grant_expirations x ON x.grant_id=g.id WHERE g.grantee_id=?1 ORDER BY g.id", &[]),
+    ("public_links", "SELECT character_id,label,sections,created_at,revoked_at FROM sroster_publiclink
+        WHERE character_id IN (SELECT id FROM owned) ORDER BY id", &["sections"]),
+    ("item_pictures", "SELECT character,item,theme,show_name,revision,expires_at,png AS png_base64
+        FROM item_picture_links WHERE owner=?1 AND character IN (SELECT id FROM owned) ORDER BY id", &["item"]),
+    ("browser_sessions", "SELECT d.device,d.started,d.last_used,s.expires FROM web_sessions s
+        JOIN browser_session_details d ON d.session=s.digest WHERE s.player=?1 AND s.expires>unixepoch() ORDER BY s.expires,d.started", &[]),
+];
