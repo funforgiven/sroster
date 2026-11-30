@@ -8,6 +8,7 @@ mod items;
 mod live;
 mod map;
 mod notes;
+mod organization;
 mod overlays;
 mod progress;
 mod reminders;
@@ -159,6 +160,10 @@ fn router(state: db::App) -> Router {
         .route("/api/history", get(history::list))
         .route("/api/items", get(items::search))
         .route("/api/party", get(roster::party))
+        .route(
+            "/api/roster/organization",
+            get(organization::get).put(organization::save),
+        )
         .route("/api/characters/{id}", get(roster::detail))
         .route("/api/characters/{id}/containers", get(containers::list))
         .route("/api/characters/{id}/nearby", get(map::nearby))

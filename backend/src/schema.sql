@@ -231,3 +231,9 @@ CREATE TABLE IF NOT EXISTS progress_intervals (
     bot_seconds INTEGER,
     PRIMARY KEY(character, at)
 );
+
+CREATE TABLE IF NOT EXISTS roster_organization (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    organization TEXT NOT NULL CHECK(json_valid(organization))
+);

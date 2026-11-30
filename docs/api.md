@@ -131,3 +131,9 @@ In stream overlay settings, the optional `job` flag defaults to false, including
 Rows include the first and last sampled levels, native EXP and SP changes, fractional levels gained, observed kills, deaths, rare equipment drops, carried-gold change and seconds botting. Counts derived from native cumulative counters skip a reset. EXP handles a single level rollover using the prior level maximum. A gap over 90 seconds starts a new baseline. The report timestamp places discrete changes within a day. Botting time uses the previous report's running state and clips an interval crossing midnight. Each row includes its progress sample count and time coverage. Older event-only days can supply deaths, drops or gold while unsampled measures remain null. Fleet totals are null when a contributing character has no known value for that measure. Storage-transfer corrections are still pending for gold.
 
 The OBS session projection also returns `xp_change` and `kills` from observed intervals beginning at or after the most recent session reset.
+
+## Personal roster organization
+
+`GET /api/roster/organization` returns the signed-in player’s `revision`, ordered character IDs in `order`, and an ordered array of `groups`. Each group has a UUID `id`, `name`, `members` (character IDs) and `collapsed`. A new user starts at revision 0 with empty arrays. Characters outside the saved order follow the roster's normal sort. A character may belong to one group. Empty groups are valid.
+
+`PUT /api/roster/organization` takes the same document and requires CSRF. The response contains the next revision. Move a character by removing its old membership and adding its new membership in the same request. Removing a group preserves all characters. Concurrent edits return 409. The API checks all referenced character IDs against the current grants and removes revoked IDs from reads. A read-only friend may organize their own roster.
