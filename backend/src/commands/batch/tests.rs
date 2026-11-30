@@ -8,6 +8,77 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 #[tokio::test]
+async fn profile_batches_validate_targets_atomically_and_cancel_a_changed_profile_at_claim() {
+    let (_tmp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}",auth::random());
+    let digest = auth::digest(&credential);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1",[digest])?;
+        db.execute_batch(r#"
+            UPDATE sroster_character SET latest='{"bot_controls":true,"profile":"Camp","available_profiles":["","Camp","Town"]}' WHERE id=1;
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+              VALUES(2,'Bard','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),
+                '{"bot_controls":true,"profile":"Desk","available_profiles":["","Desk","Town"]}','[]');
+            INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('play',2,2);
+        "#)?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let send = async |data: Value| {
+        let response = service.clone().oneshot(
+            Request::post("/api/commands/batch")
+                .header("cookie",format!("sroster_session={viewer}"))
+                .header("x-csrf-token","fixture-csrf")
+                .header("content-type","application/json")
+                .body(Body::from(data.to_string())).unwrap()
+        ).await.unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(),10000).await.unwrap();
+        (status,serde_json::from_slice::<Value>(&body).unwrap())
+    };
+    let claim = async |name: &str| {
+        let response = service.clone().oneshot(
+            Request::post("/v1/commands/next")
+                .header("authorization",format!("Bearer {credential}"))
+                .header("content-type","application/json")
+                .body(Body::from(json!({"server":"Legion","name":name}).to_string())).unwrap()
+        ).await.unwrap();
+        assert_eq!(response.status(),200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(),10000).await.unwrap()).unwrap()["command"].clone()
+    };
+    let request = |second_expected: &str| json!({"action":"set_profile","targets":[
+        {"character":1,"request_id":Uuid::new_v4(),"parameters":{"expected_profile":"Camp","profile":""}},
+        {"character":2,"request_id":Uuid::new_v4(),"parameters":{"expected_profile":second_expected,"profile":""}},
+    ]});
+    assert_eq!(send(request("Desk")).await.0,404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1",[])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(send(request("stale")).await.0,409);
+    assert!(claim("Blade").await.is_null());
+    let mut invalid = request("Desk");
+    invalid["targets"][1]["parameters"]["profile"] = json!("../outside");
+    assert_eq!(send(invalid).await.0,400);
+    let valid = request("Desk");
+    let (status, receipts) = send(valid.clone()).await;
+    assert_eq!(status,202);
+    assert_eq!(send(valid).await.1,receipts);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','Other') WHERE id=2",[])?;
+        Ok(())
+    }).await.unwrap();
+    let blade = claim("Blade").await;
+    assert_eq!(blade["action"],"set_profile");
+    assert_eq!(blade["parameters"],json!({"expected_profile":"Camp","profile":""}));
+    assert!(claim("Bard").await.is_null());
+    app.db(|db| {
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands WHERE target=2 AND status='cancelled'")?.exists([])?);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn batch_is_atomic_idempotent_and_receipts_follow_current_scopes() {
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();

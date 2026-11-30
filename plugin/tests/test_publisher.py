@@ -396,6 +396,39 @@ class PublisherTests(unittest.TestCase):
                              [(13, "Elixir", 3), (15, "HP potion", 19)])
             self.assertEqual(after["weapon"], before["weapon"])
 
+    def test_profile_commands_require_existing_local_choices_and_the_expected_live_profile(self):
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "command_characters": [{**target, "settings": ["profile"]}]}
+        active = self.root / "Legion_Blade.Camp.json"
+        for name in ("Legion_Blade.json", active.name, "Legion_Blade.Town.json", "Legion_Wizard.Other.json"):
+            (self.root / name).write_text("fixture contents are never needed")
+        self.plugin.get_profile.return_value = "Camp"
+        live = self.plugin.get_character_data()
+        scope = self.plugin.event_scope(config, "Legion", "Blade", 17)
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        cmd = {"parameters": {"expected_profile": "Camp", "profile": "Town"},
+               "_local_session": (scope, self.plugin.game_epoch)}
+        with patch.object(self.plugin.phBot, "set_profile", create=True, return_value=True) as native, \
+             patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(active)):
+            self.assertEqual(self.plugin.available_profiles(config, live, "Camp"), ["", "Camp", "Town"])
+            self.assertFalse(self.plugin.change_profile(self.config, live, cmd))
+            self.assertFalse(self.plugin.change_profile(config, live, {
+                **cmd, "_local_session": (scope, self.plugin.game_epoch + 1),
+            }))
+            self.assertFalse(self.plugin.change_profile(config, live, {
+                **cmd, "parameters": {"expected_profile": "Old", "profile": "Town"},
+            }))
+            self.assertFalse(self.plugin.change_profile(config, live, {
+                **cmd, "parameters": {"expected_profile": "Camp", "profile": "Other"},
+            }))
+            native.assert_not_called()
+            self.assertTrue(self.plugin.change_profile(config, live, cmd))
+            native.assert_called_once_with("Town")
+            self.assertTrue(self.plugin.change_profile(config, live, {
+                **cmd, "parameters": {"expected_profile": "Camp", "profile": ""},
+            }))
+            native.assert_called_with("")
+
     def test_native_routes_use_the_same_login_and_only_call_pathfinding(self):
         from uuid import uuid4
 

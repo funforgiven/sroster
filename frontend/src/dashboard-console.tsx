@@ -19,6 +19,7 @@ const actionNames: Record<string, string> = {
   ...botActions,
   sort_inventory: "Sort carried inventory",
   set_training_radius: "Set training radius",
+  set_profile: "Change profile",
 };
 function message(e: Entry) {
   if (e.source === "command")

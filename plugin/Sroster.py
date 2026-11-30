@@ -965,6 +965,72 @@ def action_enabled(config, me, action):
     )
 
 
+def valid_profile_name(name):
+    return (isinstance(name, str) and len(name) <= 120 and not name.endswith((" ", "."))
+            and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 or ch in '<>:"/\\|?*' for ch in name))
+
+
+def available_profiles(config, me, current):
+    if not callable(getattr(phBot, "set_profile", None)) or not any(
+        matches([entry], me) and isinstance(entry.get("settings"), list) and "profile" in entry["settings"]
+        for entry in (config.get("command_characters") or [])
+    ):
+        return []
+    if not valid_profile_name(current):
+        return []
+    stem = me["server"] + "_" + me["name"]
+    if not stem or any(ch in '<>:"/\\|?*' for ch in stem):
+        return []
+    native = optional_read("get_config_path")
+    if not isinstance(native, str) or not native:
+        return []
+    try:
+        root = CONFIG.parent.resolve(strict=True)
+        active = Path(native).resolve(strict=True)
+        expected = stem + ("." + current if current else "") + ".json"
+        if active.parent != root or active.name.casefold() != expected.casefold():
+            return []
+        options = {current}
+        prefix = stem + "."
+        with os.scandir(root) as entries:
+            for entry in entries:
+                name = entry.name
+                if not name.casefold().endswith(".json") or not entry.is_file(follow_symlinks=False):
+                    continue
+                if name.casefold() == (stem + ".json").casefold():
+                    options.add("")
+                elif name[:len(prefix)].casefold() == prefix.casefold():
+                    profile = name[len(prefix):-5]
+                    if profile and valid_profile_name(profile):
+                        options.add(profile)
+                if len(options) > 128:
+                    return []
+        return sorted(options)
+    except (OSError, ValueError, RuntimeError):
+        return []
+
+
+def same_game_session(config, me, cmd):
+    scope = event_scope(config, me["server"], me["name"], me.get("account_id"))
+    return active_game_frame and active_game_frame[0] == scope and cmd.get("_local_session") == (scope, game_epoch)
+
+
+def change_profile(config, me, cmd):
+    global next_report
+    parameters = cmd.get("parameters")
+    if not isinstance(parameters, dict) or set(parameters) != {"expected_profile", "profile"}:
+        return False
+    current, desired = get_profile(), parameters["profile"]
+    if (current != parameters["expected_profile"] or desired == current
+            or not same_game_session(config, me, cmd)
+            or desired not in available_profiles(config, me, current)):
+        return False
+    if phBot.set_profile(desired) is not True:
+        return False
+    next_report = time.monotonic() + 1
+    return True
+
+
 def change_radius(config, me, parameters):
     if not radius_enabled(config, me) or not isinstance(parameters, dict):
         return False
@@ -1005,6 +1071,8 @@ def handle_command():
             # phBot's native API must run on the plugin's event thread.
             if cmd.get("action") == "set_training_radius":
                 success = change_radius(cfg, me, cmd.get("parameters"))
+            elif cmd.get("action") == "set_profile":
+                success = change_profile(cfg, me, cmd)
             elif cmd.get("parameters", {}) == {}:
                 name = cmd.get("action")
                 if action:
@@ -1066,6 +1134,9 @@ def event_loop():
                     protection = None
                     if isinstance(payload.get("profile"), str):
                         profile = payload["profile"]
+                        profiles = available_profiles(active_config, me, profile)
+                        if profiles:
+                            payload["available_profiles"] = profiles
                         expected = me["server"] + "_" + me["name"] + ("." + profile if profile else "") + ".json"
                         protection = (optional_read("get_config_path"), expected)
                     log_source = (optional_read("get_log_dir"), game_epoch)

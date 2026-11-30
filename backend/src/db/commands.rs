@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 3 {
+    if version >= 5 {
         return Ok((false, false));
     }
     let commands = tx
@@ -95,15 +95,16 @@ mod tests {
 
     #[test]
     fn upgrading_keeps_queue_order_schedule_links_and_original_accounts() {
-        for version in [1, 2] {
+        for version in [1, 2, 3, 4] {
             check_command_upgrade(version);
         }
     }
 
     fn check_command_upgrade(version: i64) {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(&include_str!("../schema.sql").replace(",'sort_inventory'", ""))
-            .unwrap();
+        let schema = include_str!("../schema.sql").replace(",'set_profile'", "");
+        let schema = if version < 3 { schema.replace(",'sort_inventory'", "") } else { schema };
+        db.execute_batch(&schema).unwrap();
         db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
             INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1),(2,'Legion',14,1);
@@ -148,7 +149,7 @@ mod tests {
         );
         assert_eq!(db.query_row("SELECT s.revision FROM schedules s JOIN schedule_commands x ON x.schedule=s.id WHERE x.command='scoped'",[],|r|r.get::<_,i64>(0)).unwrap(),4);
         db.execute_batch("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
-            VALUES('next','req-3',1,1,1,'sort_inventory','queued',0,60);
+            VALUES('next','req-3',1,1,1,'set_profile','queued',0,60);
             UPDATE schedules SET action='disconnect';").unwrap();
         assert_eq!(
             db.query_row(
@@ -169,7 +170,7 @@ mod tests {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
                 .unwrap(),
-            4
+            5
         );
     }
 }

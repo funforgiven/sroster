@@ -1,4 +1,4 @@
-use super::{RECEIPT_STATUS, enqueue};
+use super::{RECEIPT_STATUS, enqueue, training};
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -19,6 +19,8 @@ use uuid::Uuid;
 struct Target {
     character: i64,
     request_id: Uuid,
+    #[serde(default = "super::empty_parameters")]
+    parameters: Value,
 }
 
 #[derive(Deserialize)]
@@ -36,7 +38,7 @@ pub async fn queue(
     let actor = auth::writer(&app, &headers).await?.id;
     if !matches!(
         batch.action.as_str(),
-        "start_bot" | "stop_bot" | "return_to_town" | "disconnect"
+        "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "set_profile"
     ) {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -59,8 +61,8 @@ pub async fn queue(
         .db(move |db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut receipts = Vec::with_capacity(batch.targets.len());
-            let parameters = json!({});
             for target in batch.targets {
+                let parameters = training::parameters(&batch.action, target.parameters)?;
                 let id = enqueue(
                     &tx,
                     actor,

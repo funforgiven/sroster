@@ -20,6 +20,13 @@ fn bad() -> ApiError {
 pub fn label(s: &str, max: usize) -> bool {
     !s.trim().is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control)
 }
+
+pub(crate) fn profile_name(name: &str) -> bool {
+    name.is_empty()
+        || (label(name, 120)
+            && !name.ends_with([' ', '.'])
+            && !name.chars().any(|ch| "<>:\"/\\|?*".contains(ch)))
+}
 fn number(v: &Value) -> bool {
     v.as_f64().is_some_and(|n| n.abs() <= 1e16)
 }
@@ -121,6 +128,13 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         .filter(|p| p.is_empty() || label(p, 120))
     {
         out.insert("profile".into(), json!(profile));
+    }
+    if let Some(profiles) = input.get("available_profiles").and_then(Value::as_array) {
+        let safe = profiles.iter().take(128).filter_map(Value::as_str)
+            .filter(|name|profile_name(name)).collect::<std::collections::BTreeSet<_>>();
+        if !safe.is_empty() {
+            out.insert("available_profiles".into(),json!(safe));
+        }
     }
     for key in [
         "dead",

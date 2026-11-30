@@ -8,11 +8,12 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post, type Character } from "./lib/api";
+import { ProfileCommand, type ProfileChange } from "./profile-command";
 
-type Action = BotAction;
+type Action = BotAction | "set_profile";
 type Request = {
   action: Action;
-  targets: { character: number; request_id: string }[];
+  targets: { character: number; request_id: string; parameters?: ProfileChange }[];
 };
 type Accepted = { character: number; id: string };
 type Receipt = Accepted & { action: Action; status: string };
@@ -57,7 +58,7 @@ export function RosterCommands({
   const withinLimit = members.length <= 100;
   const enabled =
     withinLimit && members.every((m) => m.online && m.bot_controls === true);
-  function queue(action: Action) {
+  function queue(action: BotAction) {
     const request =
       attempt?.action === action
         ? attempt
@@ -68,6 +69,22 @@ export function RosterCommands({
               request_id: crypto.randomUUID(),
             })),
           };
+    setAttempt(request);
+    send.mutate(request);
+  }
+  function queueProfiles(changes: { character: number; parameters: ProfileChange }[]) {
+    const same =
+      attempt?.action === "set_profile" &&
+      attempt.targets.length === changes.length &&
+      changes.every((change, i) => {
+        const prior = attempt.targets[i];
+        return prior.character === change.character &&
+          prior.parameters?.expected_profile === change.parameters.expected_profile &&
+          prior.parameters?.profile === change.parameters.profile;
+      });
+    const request: Request = same && attempt
+      ? attempt
+      : { action: "set_profile", targets: changes.map((change) => ({ ...change, request_id: crypto.randomUUID() })) };
     setAttempt(request);
     send.mutate(request);
   }
@@ -126,6 +143,7 @@ export function RosterCommands({
           </span>
         )}
       </div>
+      <ProfileCommand members={members} disabled={!csrf || !enabled || send.isPending} send={queueProfiles} />
       {send.error && <p role="alert">{send.error.message}</p>}
       {receipts.error && <p role="alert">{receipts.error.message}</p>}
       {accepted.length > 0 && !receipts.data && !receipts.error && (
@@ -140,7 +158,9 @@ export function RosterCommands({
                 ? "Start"
                 : receipt.action === "stop_bot"
                   ? "Stop"
-                  : botActions[receipt.action]}{" "}
+                  : receipt.action === "set_profile"
+                    ? "Change profile"
+                    : botActions[receipt.action]}{" "}
               · {receipt.status}
             </li>
           ))}

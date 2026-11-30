@@ -108,6 +108,8 @@ Set `command_characters` in `Config/Sroster.json` to an explicit array of server
 
 Add optional actions to the `actions` list in a character’s `command_characters` entry. Use `return_to_town` to spend a return scroll, `disconnect` to leave the current game session with phBot’s relog configuration intact, or `sort_inventory` to sort the carried bag. The dashboard offers each action when a fresh report advertises it. phBot acknowledges the sort before its worker finishes. Check the reported slots to see the result. Gorgonzola has all three actions disabled.
 
+Add `"profile"` to the character’s `settings` list to allow native profile selection. The publisher advertises the names of matching local profiles, including the default when present, after verifying the active character’s config path. A group selector offers profiles shared by all selected publishers.
+
 Use [plugin/update.py](plugin/update.py) with the pinned SSH configuration, Windows phBot directory and previously installed SHA-256 to stage updates. Reload the Blade first and verify its reports before reloading other instances.
 
 Set `route_characters` to an explicit array of server/name pairs to offer native route calculations. This is independent of bot controls. The dashboard can request a walking-only path within the current region or an itinerary that allows teleports. It opens the result as a map preview and script. The publisher calls phBot's pathfinding functions while the selected character is in game. [phBot Paths API](https://plugins.phbot.org/phbot-api/paths)

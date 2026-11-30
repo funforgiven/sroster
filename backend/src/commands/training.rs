@@ -55,9 +55,38 @@ impl RadiusChange {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ProfileChange {
+    expected_profile: String,
+    profile: String,
+}
+
+impl ProfileChange {
+    fn parse(parameters: Value) -> Result<Self> {
+        let invalid = || ApiError(StatusCode::BAD_REQUEST, "Choose a distinct available profile.");
+        let change: Self = serde_json::from_value(parameters).map_err(|_| invalid())?;
+        if change.expected_profile == change.profile
+            || !crate::telemetry::profile_name(&change.expected_profile)
+            || !crate::telemetry::profile_name(&change.profile)
+        {
+            return Err(invalid());
+        }
+        Ok(change)
+    }
+
+    fn matches(&self, report: &Value) -> bool {
+        report["profile"].as_str() == Some(self.expected_profile.as_str())
+            && report["available_profiles"].as_array().is_some_and(|profiles| {
+                profiles.iter().any(|value| value.as_str() == Some(self.profile.as_str()))
+            })
+    }
+}
+
 pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
     match action {
         "set_training_radius" => Ok(serde_json::json!(RadiusChange::parse(value)?)),
+        "set_profile" => Ok(serde_json::json!(ProfileChange::parse(value)?)),
         "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "sort_inventory"
             if value.as_object().is_some_and(|o| o.is_empty()) =>
         {
@@ -79,6 +108,7 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
         "return_to_town" => report["return_controls"] == true,
         "disconnect" => report["disconnect_controls"] == true,
         "sort_inventory" => report["sort_controls"] == true,
+        "set_profile" => ProfileChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report)),
         "set_training_radius" => {
             report["radius_controls"] == true
                 && RadiusChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report))
