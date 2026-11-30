@@ -2,6 +2,7 @@ import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api, post } from "./lib/api";
 import { Button } from "./components/ui/button";
+import { QuietHours } from "./quiet-hours";
 
 type Settings = {
   revision: number;
@@ -34,6 +35,8 @@ const names: Record<string, string> = {
   transport_death: "Pet or transport died",
   attack: "Attacked by a player",
   gm: "GM nearby",
+  gm_message: "GM message",
+  reminder: "Reminders",
   unique: "Unique spawned",
   alchemy: "Alchemy finished",
   rare_drop: "Rare equipment drop",
@@ -149,6 +152,7 @@ export function Alerts({ csrf }: { csrf: string }) {
           </label>
         </section>
       )}
+      <QuietHours labels={names} />
       <section>
         <h2>
           Recent alerts

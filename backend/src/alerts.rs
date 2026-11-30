@@ -1,4 +1,5 @@
 pub mod presence;
+pub mod quiet;
 use axum::{
     Json,
     extract::{Path, State},

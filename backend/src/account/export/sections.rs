@@ -65,6 +65,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("dashboard_layout", "SELECT revision,settings FROM dashboard_layouts WHERE player=?1", &["settings"]),
     ("hidden_map_layers", "SELECT layer FROM hidden_map_layers WHERE player=?1 ORDER BY layer", &[]),
     ("alert_preferences", "SELECT revision,in_app,shared,kinds FROM alert_preferences WHERE player=?1", &["kinds"]),
+    ("quiet_hours", "SELECT revision,enabled,timezone,starts,ends,exceptions FROM alert_quiet_hours WHERE player=?1", &["exceptions"]),
     ("alerts", "SELECT id,kind,at,read_at,CASE WHEN event IN events THEN event END AS event
         FROM gameplay_alerts WHERE recipient=?1 ORDER BY id", &[]),
     ("overlay", "SELECT revision,settings,session_at FROM stream_overlays WHERE owner=?1", &["settings"]),

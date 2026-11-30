@@ -310,6 +310,17 @@ CREATE TABLE IF NOT EXISTS alert_preferences (
     kinds TEXT NOT NULL CHECK(json_valid(kinds))
 );
 
+CREATE TABLE IF NOT EXISTS alert_quiet_hours (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+    timezone TEXT NOT NULL,
+    starts INTEGER NOT NULL CHECK(starts BETWEEN 0 AND 1439),
+    ends INTEGER NOT NULL CHECK(ends BETWEEN 0 AND 1439),
+    exceptions TEXT NOT NULL CHECK(json_valid(exceptions)),
+    CHECK(enabled=0 OR starts!=ends)
+);
+
 CREATE TABLE IF NOT EXISTS gameplay_alerts (
     id INTEGER PRIMARY KEY,
     recipient INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,

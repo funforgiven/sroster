@@ -205,6 +205,7 @@ fn router(state: db::App) -> Router {
             get(alerts::settings).put(alerts::save),
         )
         .route("/api/alerts", get(alerts::inbox))
+        .route("/api/alerts/quiet-hours", get(alerts::quiet::get).put(alerts::quiet::save))
         .route("/api/alerts/{id}/read", post(alerts::read))
         .route("/api/alerts/test", post(alerts::test_delivery))
         .route("/api/notifications", get(reminders::notifications))

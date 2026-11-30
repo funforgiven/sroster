@@ -25,6 +25,10 @@ Direct integration tests open an HTTP listener and WebSocket connection, then re
 
 The file includes the player’s profile, admission and display settings, personal notes, scripts, schedules, sharing relationships, public-link metadata, and the gameplay records of owned characters. A friend grant allows viewing the shared character through the regular character API. The character and its telemetry belong in the owner’s archive. Login sessions contribute coarse device and time information only. The export omits passwords, PIN material, invitation codes, session handles, bearer links and installation credentials. Times in numerical fields are Unix seconds, SQLite boolean fields use 0 and 1, and generated pictures use base64 PNG.
 
+## Quiet hours
+
+`GET /api/alerts/quiet-hours` returns `settings`, `available_exceptions` and the current `quiet_now` flag. `PUT` takes the settings with their last-read revision, an unlocked session and CSRF. The fields are `revision`, `enabled`, IANA `timezone`, local minute-of-day `starts` and `ends`, and an array of `exceptions`. A stale revision returns 409. The daily start is inclusive and the end exclusive. An earlier end wraps into the following morning. Events on the exception list are eligible for delivery during the quiet period.
+
 ## Delete a Sroster account
 
 `POST /api/account/delete/verify` starts a ZITADEL reauthentication from an unlocked, CSRF-protected browser session. It returns `authorization_url`. Navigate the same browser to that URL. The callback accepts the verified issuer and subject of the initiating session and a fresh signed authentication time. A successful callback returns to Account with an HttpOnly proof cookie that expires in five minutes. `GET /api/account/delete/verify` returns `{"verified_until":null}` or the expiry in Unix seconds for the current browser's proof. [ZITADEL OIDC endpoints](https://zitadel.com/docs/apis/openidoauth/endpoints) · [ZITADEL claims](https://zitadel.com/docs/apis/openidoauth/claims)
