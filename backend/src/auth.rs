@@ -23,6 +23,7 @@ use subtle::ConstantTimeEq;
 
 use crate::db::{ApiError, App, Result};
 pub mod dashboard_lock;
+pub mod sessions;
 
 const ISSUER: &str = "https://auth.cloud.fahrican.com";
 type Client = CoreClient<
@@ -290,14 +291,24 @@ pub struct User {
 
 pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
     let hash = digest(&read_cookie(headers, "sroster_session").ok_or_else(unauthenticated)?);
+    let device = sessions::device(headers);
     app.db(move |db| {
-        db.query_row("SELECT p.id,coalesce(n.nickname,p.display_name),p.friend_code,s.csrf,pin.player IS NOT NULL,
-            pin.player IS NOT NULL AND u.session IS NULL FROM web_sessions s JOIN sroster_player p ON p.id=s.player
+        let (user, touch) = db.query_row("SELECT p.id,coalesce(n.nickname,p.display_name),p.friend_code,s.csrf,pin.player IS NOT NULL,
+            pin.player IS NOT NULL AND u.session IS NULL,
+            d.last_used IS NULL OR d.last_used<=unixepoch()-60 OR (d.device IS NULL AND ?2 IS NOT NULL)
+            FROM web_sessions s JOIN sroster_player p ON p.id=s.player
+            JOIN browser_session_details d ON d.session=s.digest
             LEFT JOIN player_nicknames n ON n.player=p.id
             LEFT JOIN dashboard_pins pin ON pin.player=p.id LEFT JOIN dashboard_unlocks u ON u.session=s.digest
-            WHERE s.digest=?1 AND s.expires>unixepoch()",[&hash],|r| Ok(User{id:r.get(0)?,name:r.get(1)?,friend_code:r.get(2)?,csrf:r.get(3)?,
-            session:hash.clone(),pin_configured:r.get(4)?,locked:r.get(5)?}))
-            .optional()?.ok_or_else(unauthenticated)
+            WHERE s.digest=?1 AND s.expires>unixepoch()",params![hash,device],|r| Ok((User{id:r.get(0)?,name:r.get(1)?,friend_code:r.get(2)?,csrf:r.get(3)?,
+            session:hash.clone(),pin_configured:r.get(4)?,locked:r.get(5)?},r.get::<_,bool>(6)?)))
+            .optional()?.ok_or_else(unauthenticated)?;
+        if touch {
+            db.execute("UPDATE browser_session_details SET device=coalesce(device,?2),last_used=unixepoch()
+                WHERE session=?1 AND (last_used IS NULL OR last_used<=unixepoch()-60 OR (device IS NULL AND ?2 IS NOT NULL))",
+                params![hash,device])?;
+        }
+        Ok(user)
     }).await
 }
 

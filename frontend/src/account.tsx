@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
+import { BrowserSessions } from "./browser-sessions";
 
 type Profile = { nickname: string; display_name: string };
 type Edit = { expected: string; nickname: string };
@@ -99,6 +100,7 @@ export function Account() {
         {profile.error && <p role="alert">{profile.error.message}</p>}
         {save.error && <p role="alert">{save.error.message}</p>}
       </section>
+      <BrowserSessions />
     </>
   );
 }

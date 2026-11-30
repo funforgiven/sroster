@@ -85,6 +85,21 @@ CREATE TABLE IF NOT EXISTS web_sessions (
     csrf TEXT NOT NULL,
     expires INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS browser_session_details (
+    session TEXT PRIMARY KEY REFERENCES web_sessions(digest) ON DELETE CASCADE,
+    handle TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+    device TEXT,
+    started INTEGER,
+    last_used INTEGER
+);
+CREATE TRIGGER IF NOT EXISTS track_new_browser_session AFTER INSERT ON web_sessions
+BEGIN
+    INSERT INTO browser_session_details(session,started,last_used) VALUES(NEW.digest,unixepoch(),unixepoch());
+END;
+INSERT INTO browser_session_details(session)
+    SELECT digest FROM web_sessions s WHERE NOT EXISTS (
+        SELECT 1 FROM browser_session_details d WHERE d.session=s.digest
+    );
 
 CREATE TABLE IF NOT EXISTS oidc_attempts (
     digest TEXT PRIMARY KEY,

@@ -223,6 +223,15 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/public/stream", get(overlays::public))
         .route("/api/schedules", get(schedules::list))
+        .route("/api/account/sessions", get(auth::sessions::list))
+        .route(
+            "/api/account/sessions/others",
+            axum::routing::delete(auth::sessions::end_others),
+        )
+        .route(
+            "/api/account/sessions/{id}",
+            axum::routing::delete(auth::sessions::end_one),
+        )
         .route(
             "/api/account/profile",
             get(account::profile).put(account::rename),

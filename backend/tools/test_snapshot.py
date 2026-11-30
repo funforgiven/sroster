@@ -42,7 +42,7 @@ class SnapshotTest(unittest.TestCase):
             for path in (backup, restored):
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                 with closing(sqlite3.connect(path)) as db:
-                    for table in ("web_sessions", "oidc_attempts", "dashboard_unlocks"):
+                    for table in ("web_sessions", "browser_session_details", "oidc_attempts", "dashboard_unlocks"):
                         self.assertEqual(db.execute("SELECT count(*) FROM " + table).fetchone(), (0,))
                     self.assertEqual(db.execute("SELECT count(*) FROM dashboard_pins").fetchone(), (1,))
             with closing(sqlite3.connect(restored)) as db:

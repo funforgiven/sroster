@@ -19,6 +19,12 @@ Direct integration tests open an HTTP listener and WebSocket connection, then re
 
 `GET /api/account/profile` returns the player's `nickname` (empty when unset) and effective `display_name`. `PUT /api/account/profile` requires an unlocked session, CSRF and `{"nickname":"Kılıç_02","expected":""}`, where `expected` is the nickname last read. A nickname accepts 2–24 letters, digits, spaces, dots, underscores or hyphens. Leading and trailing spaces are trimmed. A repeat of the current value succeeds, conflicting edits return 409, and an empty nickname restores the provisioned ZITADEL display name. The session and a sharing owner's grant list use the effective display name.
 
+## Browser sessions
+
+`GET /api/account/sessions` lists the signed-in player's active Sroster sessions, with the current browser first. Each entry contains an opaque management `id`, a coarse browser and platform label in `device`, Unix sign-in, last-used and expiry times (`started`, `last_used`, `expires`), and `current`. Existing sessions keep working across the upgrade. Their original sign-in time is unknown. Last use advances at most once per minute after a device is recognized. The server stores the device family without its IP address or complete user-agent string.
+
+`DELETE /api/account/sessions/{id}` signs out one other browser. `DELETE /api/account/sessions/others` signs out all other browsers for that player. Both require an unlocked session and CSRF and return `{"signed_out":count}`. An unrelated or expired handle returns 404. Targeting the current session returns 409. Use `POST /auth/logout` to sign out the current browser. Revocation invalidates the local session and wakes the live-connection authorization check. Backups omit browser-session records and their management handles. [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#simultaneous-session-logons)
+
 ## Dashboard PIN
 
 All four routes require an existing ZITADEL-backed session and its CSRF token. `POST /api/session/lock/setup` takes `{"pin":"<4–8 digits>"}`, configures the optional account PIN and locks the calling session. Other existing sessions keep their access. Subsequent sign-ins start locked. `POST /api/session/lock` locks just the current session. A locked session can read, receive live updates, sign out or post its PIN to `/api/session/unlock`. Other browser writes return 423, including commands, settings, sharing and installation credentials.
