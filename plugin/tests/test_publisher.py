@@ -1624,22 +1624,42 @@ class PublisherTests(unittest.TestCase):
         rounded = self.plugin.trace_fields({"Trace": {"Distance": 0.0}})
         self.assertIs(type(rounded["trace.Distance"]), int)
 
-    def test_auto_configure_edits_only_the_top_level_boolean(self):
+    def test_auto_configure_edits_only_observed_root_and_nested_booleans(self):
         catalog = Path(__file__).resolve().parents[2] / "backend" / "src" / "auto-configure-fields.json"
-        key = json.loads(catalog.read_text())[0]["key"]
-        native = {"Auto Configure": False, "Loop": {"Skip Town Script": True}}
+        self.assertEqual(
+            {field["key"]: field["unit"] for field in json.loads(catalog.read_text())},
+            {f"{prefix}.{name}": unit for prefix, fields in self.plugin.AUTO_CONFIGURE_FIELDS.items()
+             for name, (unit, _) in fields.items()},
+        )
+        native = {
+            "Auto Configure": False, "Shared Pick Filter": False,
+            "Auto Configure Options": {"Attacks And Buffs Only": True, "Script Buffs": False, "Unknown": "keep"},
+            "Loop": {"Skip Town Script": True},
+        }
         current = self.plugin.auto_configure_fields(native)
-        self.assertEqual(current, {key: False})
+        self.assertEqual(current, {
+            "options.Auto Configure": False, "options.Shared Pick Filter": False,
+            "configure.Attacks And Buffs Only": True, "configure.Script Buffs": False,
+        })
         session = self.plugin.game_session_id(self.plugin.game_epoch)
+        changes = {"options.Auto Configure": True, "options.Shared Pick Filter": True, "configure.Script Buffs": True}
         command = {"action": "set_auto_configure", "parameters": {
             "profile": "Hunt", "expected_revision": self.plugin.auto_configure_revision(session, "Hunt", current),
-            "changes": {key: True},
+            "changes": changes,
         }}
         observed, saved = self.plugin.prepare_profile_edit(self.config, {}, command, native)
-        self.assertEqual(observed, {key: True})
-        self.assertEqual(saved, {**native, "Auto Configure": True})
+        self.assertEqual(observed, {**current, **changes})
+        self.assertEqual(saved, {
+            **native, "Auto Configure": True, "Shared Pick Filter": True,
+            "Auto Configure Options": {**native["Auto Configure Options"], "Script Buffs": True},
+        })
         self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, saved))
-        self.assertIsNone(self.plugin.edit_auto_configure(native, current, {key: 1}))
+        self.assertIsNone(self.plugin.edit_auto_configure(native, current, {"options.Shared Pick Filter": 1}))
+        legacy = {"Auto Configure": False, "Auto Configure Options": []}
+        self.assertEqual(self.plugin.auto_configure_fields(legacy), {"options.Auto Configure": False})
+        self.assertIsNone(self.plugin.edit_auto_configure(
+            legacy, self.plugin.auto_configure_fields(legacy), {"configure.Script Buffs": True}
+        ))
         for invalid in ({}, {"Auto Configure": {}}, {"Auto Configure": "false"}):
             self.assertIsNone(self.plugin.auto_configure_fields(invalid))
 

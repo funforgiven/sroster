@@ -430,7 +430,7 @@ async fn trace_options_are_scoped_to_the_active_profile_and_gameplay_grant() {
 }
 
 #[tokio::test]
-async fn auto_configure_reads_and_edits_an_observed_boolean_in_the_current_scope() {
+async fn auto_configure_reads_and_edits_observed_booleans_in_the_current_scope() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());
     let hash = auth::digest(&token);
@@ -465,24 +465,28 @@ async fn auto_configure_reads_and_edits_an_observed_boolean_in_the_current_scope
     });
     let report = |at, profile: &str| json!({
         "version":1,"server":"Legion","name":"Blade","at":at,"level":114,"profile":profile,
-        "bot_controls":true,"auto_configure_edit_revision":revision,"auto_configure_edit_keys":["options.Auto Configure"]
+        "bot_controls":true,"auto_configure_edit_revision":revision,
+        "auto_configure_edit_keys":["options.Auto Configure","options.Shared Pick Filter","configure.Script Buffs"]
     });
     assert_eq!(send("/v1/report", report(at, "Hunt")).await.status(), 204);
-    let values = json!({"options.Auto Configure":false});
-    let changes = json!({"options.Auto Configure":true});
+    let values = json!({"options.Auto Configure":false,"options.Shared Pick Filter":false,"configure.Script Buffs":false});
+    let changes = json!({"options.Auto Configure":true,"options.Shared Pick Filter":true,"configure.Script Buffs":true});
     assert_eq!(send("/v1/auto_configure", frame("Camp", values.clone())).await.status(), 409);
     assert_eq!(send("/v1/auto_configure", frame("Hunt", json!({"options.Auto Configure":0}))).await.status(), 400);
+    assert_eq!(send("/v1/auto_configure", frame("Hunt", json!({"configure.Script Buffs":"false"}))).await.status(), 400);
     assert_eq!(send("/v1/auto_configure", frame("Hunt", values.clone())).await.status(), 204);
     let response = read().await;
     assert_eq!(response.status(), 200);
     let saved: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     assert_eq!(saved["values"], values);
+    assert_eq!(saved["fields"].as_array().unwrap().len(), 4);
     assert_eq!(queue(&revision, changes.clone()).await, 404);
     app.db(|db| {
         db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
         Ok(())
     }).await.unwrap();
     assert_eq!(queue(&revision, values).await, 409);
+    assert_eq!(queue(&revision, json!({"configure.Attacks And Buffs Only":true})).await, 409);
     assert_eq!(queue(&revision, changes.clone()).await, 202);
     let claim = send("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
     let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();

@@ -136,7 +136,7 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Pick Filter** shows the saved per-item rules. Add the exact server and character name to `pick_rule_characters` in `Config/Sroster.json` to publish the catalog. Search by name, code or ID, then filter by category or enabled rule. Add `"pick_rules"` to that character’s `command_characters` settings to review and save selected item flags when the active profile uses a personal filter. The receipt confirms the database save. Check the active filter in phBot when verifying a change. [Per-item rules API](docs/api.md#saved-per-item-pick-rules)
 
-**Bot → Auto configure** shows the active profile. Under `settings` in the character’s `command_characters` entry, `"profile"` enables switching to an eligible profile and `"auto_configure"` enables reviewed changes to **Auto configure before each town loop** on supported saved profiles. [Auto configure API](docs/api.md#saved-auto-configure-settings)
+**Bot → Auto configure** shows the active profile and its four saved switches. Under `settings` in the character’s `command_characters` entry, `"profile"` enables switching to an eligible profile and `"auto_configure"` enables reviewed changes to the town-loop, shared pick filter, attack and buff, and script buff options. [Auto configure API](docs/api.md#saved-auto-configure-settings)
 
 **Bot → Training area → Conditions** shows saved level-to-area rules. Enable `"training_conditions"` for reviewed add, replace, remove and clear operations. **Bot → Conditions** shows **Execute conditions during scripts**, editable with the `"training"` opt-in. [Training conditions API](docs/api.md#saved-training-conditions)
 

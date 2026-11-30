@@ -514,8 +514,17 @@ TRACE_FIELDS = {"trace": {
     "Pick": ("toggle", None),
 }}
 
-AUTO_CONFIGURE_SECTIONS = {"options": None}
-AUTO_CONFIGURE_FIELDS = {"options": {"Auto Configure": ("toggle", None)}}
+AUTO_CONFIGURE_SECTIONS = {"options": None, "configure": "Auto Configure Options"}
+AUTO_CONFIGURE_FIELDS = {
+    "options": {
+        "Auto Configure": ("toggle", None),
+        "Shared Pick Filter": ("toggle", None),
+    },
+    "configure": {
+        "Attacks And Buffs Only": ("toggle", None),
+        "Script Buffs": ("toggle", None),
+    },
+}
 
 BOT_NOTIFICATION_SECTIONS = {"notification": "Notification"}
 BOT_NOTIFICATION_FIELDS = {

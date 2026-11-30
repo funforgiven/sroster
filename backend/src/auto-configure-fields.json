@@ -1,3 +1,6 @@
 [
-  {"section":"Options","key":"options.Auto Configure","label":"Auto configure before each town loop","unit":"toggle"}
+  {"section":"Options","key":"options.Auto Configure","label":"Auto configure before each town loop","unit":"toggle"},
+  {"section":"Options","key":"options.Shared Pick Filter","label":"Use shared pick filter (locale based)","unit":"toggle"},
+  {"section":"Options","key":"configure.Attacks And Buffs Only","label":"Only attacks and buffs","unit":"toggle"},
+  {"section":"Options","key":"configure.Script Buffs","label":"Buffs as script buffs","unit":"toggle"}
 ]
