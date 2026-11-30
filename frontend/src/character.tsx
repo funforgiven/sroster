@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import {
   Backpack, BookOpen, Bot, Building2, ChartNoAxesCombined, Coins, Crosshair,
   FlaskConical, GraduationCap, LayoutDashboard, Map, MessageCircle, Monitor,
-  Package, PawPrint, ScrollText, Share2, Shield, Store, UserRound, Users, Wallet,
+  Package, PawPrint, ScrollText, Share2, Shield, Store, Swords, UserRound, Users, Wallet,
 } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
 import { PageTour } from "./guided-tours";
@@ -17,7 +17,7 @@ import {
 import { useSession } from "./lib/session";
 import { display, CharacterInventory } from "./measurements";
 import { Gameplay } from "./gameplay";
-import { SavedProtection } from "./protection";
+import { SavedProfileSettings } from "./profile-settings";
 import { CharacterLinks, GrantForm } from "./management";
 import { OverviewLayout } from "./overview-layouts";
 import { describe, type HistoryEvent } from "./lib/history-events";
@@ -63,6 +63,7 @@ const panelIcons = {
   inventory: { icon: Backpack, tone: "gold" },
   chat: { icon: MessageCircle, tone: "lilac" },
   training: { icon: Crosshair },
+  attack: { icon: Swords },
   protection: { icon: Shield },
   party: { icon: Users, tone: "lilac" },
   players: { icon: UserRound, tone: "lilac" },
@@ -261,7 +262,8 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <Fields title="Training area" character={character} fields={training} />
         <Gameplay {...gameplay} variant="training" />
       </>;
-      case "protection": return <SavedProtection key={`${id}:${canWrite}`} {...gameplay} expanded />;
+      case "attack": case "protection": return <SavedProfileSettings key={`${active}:${id}:${canWrite}`}
+        {...gameplay} panel={active} expanded />;
       case "party": return <>
         <PartyRoster id={id} reportedCount={partyCount} />
         {canWrite && <Gameplay key={id} {...gameplay} variant="party" />}

@@ -106,6 +106,8 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Bot → Protection** displays the active profile's saved potion, socket, return, pet-return and stat allocation settings. Add `"protection"` to the character's `command_characters` entry under `settings` to offer editing for observed fields. Review changes across the sections before saving through phBot's profile handoff. The save receipt and the next saved snapshot show the result. Read access and older publishers still display the available settings. [Protection API](docs/api.md#saved-protection-settings)
 
+**Bot → Attack** shows saved targeting, skill and buff order, party options, resurrection, healing and lure settings. Add `"attack"` to a character's `command_characters` entry under `settings` to enable editing for that character. The editor changes observed values and reorders saved lists. Confirm the profile and review the changes before saving. [Attack API](docs/api.md#saved-attack-settings)
+
 ## Character sharing
 
 Open your display name in the header to set an **Account** nickname. People sharing characters with you see it in their grant list. Clearing the nickname restores the display name supplied by ZITADEL.

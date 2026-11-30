@@ -4,13 +4,15 @@ import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
 import { profileLabel } from "./native-selection";
 
-type Setting = number | boolean;
+type Setting = number | boolean | string[];
+type Draft = string | boolean | string[];
+type Panel = "protection" | "attack";
 
 type Field = {
   section: string;
   key: string;
   label: string;
-  unit: "toggle" | "percent" | "ms" | "count" | "minutes" | "integer_percent";
+  unit: "toggle" | "percent" | "ms" | "count" | "minutes" | "integer_percent" | "distance" | "ordered_names";
   max?: number;
 };
 type Profile = {
@@ -21,16 +23,18 @@ type Profile = {
   fields: Field[];
 };
 type Update = {
-  action: "set_protection";
+  action: "set_protection" | "set_attack";
   request_id: string;
   parameters: { profile: string; expected_revision: string; changes: Record<string, Setting> };
 };
 
 const unitLabel: Record<Field["unit"], string> = {
   toggle: "", percent: "%", integer_percent: "%", count: "", minutes: "min", ms: "ms",
+  distance: "units", ordered_names: "",
 };
 function displayValue(field: Field, setting: Setting | undefined) {
   if (setting === undefined) return "Unavailable";
+  if (Array.isArray(setting)) return setting.length ? setting.join(" → ") : "Empty";
   if (typeof setting === "boolean") return setting ? "On" : "Off";
   return [setting.toLocaleString(), unitLabel[field.unit]].filter(Boolean).join(" ");
 }
@@ -39,30 +43,65 @@ function maximum(field: Field) {
   return field.max ?? (field.unit === "ms" ? 600000 : 100);
 }
 
-function parseValue(field: Field, raw: string | boolean): Setting | undefined {
+function parseValue(field: Field, raw: Draft): Setting | undefined {
+  if (field.unit === "ordered_names") return Array.isArray(raw) ? raw : undefined;
   if (field.unit === "toggle") return typeof raw === "boolean" ? raw : undefined;
   if (typeof raw !== "string" || !raw.trim()) return undefined;
   const value = Number(raw);
   if (Number.isFinite(value) && value >= 0 && value <= maximum(field)
-    && (field.unit === "percent" || Number.isInteger(value))) return value;
+    && (fractional(field) || Number.isInteger(value))) return value;
 }
 
-function ProtectionEditor({ data, section, character, profile, pending, onSave }: {
+function fractional(field: Field) {
+  return field.unit === "percent" || field.unit === "distance";
+}
+
+function sameSetting(first: Setting | undefined, second: Setting) {
+  if (!Array.isArray(first) || !Array.isArray(second)) return first === second;
+  return first.length === second.length && first.every((name, i) => name === second[i]);
+}
+
+function OrderedSettings({ field, names, pending, onChange }: {
+  field: Field; names: string[]; pending: boolean; onChange: (names: string[]) => void;
+}) {
+  if (!names.length) return "Empty";
+  function move(index: number, nextIndex: number) {
+    const next = [...names];
+    [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
+    onChange(next);
+  }
+  return <ol className="settings-order" aria-label={field.label}>
+    {names.map((name, index) => <li key={index}>
+      <span>{name}</span>
+      <span className="actions">
+        <Button type="button" size="sm" variant="outline" disabled={pending || index === 0}
+          aria-label={`Move ${name} at position ${index + 1} up in ${field.label}`}
+          onClick={() => move(index, index - 1)}>Up</Button>
+        <Button type="button" size="sm" variant="outline" disabled={pending || index === names.length - 1}
+          aria-label={`Move ${name} at position ${index + 1} down in ${field.label}`}
+          onClick={() => move(index, index + 1)}>Down</Button>
+      </span>
+    </li>)}
+  </ol>;
+}
+
+function SettingsEditor({ data, section, character, profile, pending, panel, onSave }: {
   data: Profile; section: string; character: Character; profile: string; pending: boolean;
+  panel: Panel;
   onSave: (changes: Record<string, Setting>) => void;
 }) {
-  const [draft, setDraft] = useState<Record<string, string | boolean>>({});
+  const [draft, setDraft] = useState<Record<string, Draft>>({});
   const [review, setReview] = useState(false);
   const edits = data.fields.flatMap((field) => {
     const raw = draft[field.key];
     const previous = data.values?.[field.key];
     if (raw === undefined || previous === undefined) return [];
     const next = parseValue(field, raw);
-    return next === previous ? [] : [{ field, previous, next }];
+    return sameSetting(next, previous) ? [] : [{ field, previous, next }];
   });
   const invalid = edits.some(({ next }) => next === undefined);
   const ready = !pending && edits.length > 0 && !invalid;
-  function change(key: string, raw: string | boolean) {
+  function change(key: string, raw: Draft) {
     setDraft((previous) => ({ ...previous, [key]: raw }));
     setReview(false);
   }
@@ -84,7 +123,10 @@ function ProtectionEditor({ data, section, character, profile, pending, onSave }
         const unit = unitLabel[field.unit];
         return <div key={field.key}>
           <dt>{field.label}</dt>
-          <dd>{previous === undefined ? "Unavailable" : typeof previous === "boolean" ? (
+          <dd>{previous === undefined ? "Unavailable" : Array.isArray(previous) ? (
+            <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending}
+              onChange={(names) => change(field.key, names)} />
+          ) : typeof previous === "boolean" ? (
             <label className="protection-value">
               <input type="checkbox" aria-label={field.label} checked={(raw ?? previous) === true}
                 disabled={pending} onChange={(event) => change(field.key, event.target.checked)} />
@@ -93,7 +135,7 @@ function ProtectionEditor({ data, section, character, profile, pending, onSave }
           ) : (
             <label className="protection-value">
               <input type="number" aria-label={unit ? `${field.label} (${unit})` : field.label}
-                min={0} max={maximum(field)} step={field.unit === "percent" ? "any" : "1"}
+                min={0} max={maximum(field)} step={fractional(field) ? "any" : "1"}
                 aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
                 value={typeof raw === "string" ? raw : previous} disabled={pending}
                 onChange={(event) => change(field.key, event.target.value)} />
@@ -104,8 +146,8 @@ function ProtectionEditor({ data, section, character, profile, pending, onSave }
       })}
     </dl>
     {invalid && <p role="alert">Enter a value in range for each edited setting.</p>}
-    {review && <section className="stack" aria-label="Review protection changes">
-      <h3>Review protection changes</h3>
+    {review && <section className="stack" aria-label={`Review ${panel} changes`}>
+      <h3>Review {panel} changes</h3>
       <p>Save to {character.name} on {character.server} and reload {profileLabel(profile)} in phBot.</p>
       <ul>{edits.map(({ field, previous, next }) => <li key={field.key}>
         {field.section} · {field.label}: {displayValue(field, previous)} → {displayValue(field, next)}
@@ -124,20 +166,22 @@ function ProtectionEditor({ data, section, character, profile, pending, onSave }
   </>;
 }
 
-export function SavedProtection({ id, character, csrf, canWrite, expanded = false }: {
-  id: string; character: Character; csrf: string; canWrite: boolean; expanded?: boolean;
+export function SavedProfileSettings({ id, character, csrf, canWrite, panel, expanded = false }: {
+  id: string; character: Character; csrf: string; canWrite: boolean; panel: Panel; expanded?: boolean;
 }) {
   const [open, setOpen] = useState(expanded);
-  const [section, setSection] = useState("Potions");
+  const [section, setSection] = useState(panel === "attack" ? "Attack" : "Potions");
   const [last, setLast] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<Update | null>(null);
   const client = useQueryClient();
   const target = `/api/characters/${encodeURIComponent(id)}`;
-  const reportedRevision = typeof character.protection_edit_revision === "string" ? character.protection_edit_revision : null;
+  const observedRevision = character[`${panel}_edit_revision`];
+  const reportedRevision = typeof observedRevision === "string" ? observedRevision : null;
+  const title = panel === "attack" ? "Attack" : "Protection";
   const query = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["protection", id, reportedRevision],
-    queryFn: () => api<Profile>(`${target}/protection`),
+    queryKey: [panel, id, reportedRevision],
+    queryFn: () => api<Profile>(`${target}/${panel}`),
     enabled: open,
     refetchInterval: open ? 15000 : false,
   });
@@ -173,7 +217,7 @@ export function SavedProtection({ id, character, csrf, canWrite, expanded = fals
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary>Saved protection settings</summary>
+      <summary>Saved {panel} settings</summary>
       {open &&
         (query.error ? (
           <p role="alert">{query.error.message}</p>
@@ -192,7 +236,7 @@ export function SavedProtection({ id, character, csrf, canWrite, expanded = fals
               <p>Saved settings unavailable for this profile.</p>
             ) : (
               <>
-                <div className="actions" aria-label="Protection sections">
+                <div className="actions" aria-label={`${title} sections`}>
                   {[...new Set(data.fields.map((f) => f.section))].map(
                     (name) => (
                       <Button
@@ -206,9 +250,9 @@ export function SavedProtection({ id, character, csrf, canWrite, expanded = fals
                     ),
                   )}
                 </div>
-                {editable ? <ProtectionEditor key={revision} data={data} section={section} character={character}
+                {editable ? <SettingsEditor key={revision} data={data} section={section} character={character} panel={panel}
                   profile={profile} pending={pending || attempt !== null} onSave={(changes) => {
-                    const request: Update = { action: "set_protection", request_id: crypto.randomUUID(),
+                    const request: Update = { action: `set_${panel}`, request_id: crypto.randomUUID(),
                       parameters: { profile, expected_revision: revision, changes } };
                     setAttempt(request);
                     write.mutate(request);
@@ -217,10 +261,10 @@ export function SavedProtection({ id, character, csrf, canWrite, expanded = fals
                       <dt>{field.label}</dt><dd>{displayValue(field, data.values?.[field.key])}</dd>
                     </div>
                   ))}</dl>}
-                {canWrite && !editable && <p>Editing requires a fresh saved profile from a publisher with Protection editing enabled.</p>}
+                {canWrite && !editable && <p>Editing requires a fresh saved profile from a publisher with {title} editing enabled.</p>}
               </>
             )}
-            {canWrite && status && <p role="status">Protection save · {status}</p>}
+            {canWrite && status && <p role="status">{title} save · {status}</p>}
             {canWrite && receipts.error && <p role="alert">Unable to load the save receipt.</p>}
             {canWrite && write.error && <div className="actions">
               <p role="alert">{write.error.message}</p>

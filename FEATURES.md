@@ -573,12 +573,12 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | CONFIG-TRAINING-AREA-OPTIONS | Training area / Options | Movement, event objects, equipment and repair options. | Read and round-trip one reversible option per group. | Open · reference control observed. Sroster implementation or verification remains. |
 | CONFIG-TRAINING-AREA-SCRIPT | Training area / Script | Town script continuation, failure behavior, avoidance and walk delay. | Verify a harmless script setting using an isolated profile. | Open · reference control observed. Sroster implementation or verification remains. |
 | CONFIG-TRAINING-AREA-FLOWERS | Training area / Flowers | Summon setting and editor. | Save, read and restore a sample configuration. | Open · reference control observed. Sroster implementation or verification remains. |
-| CONFIG-ATTACK-ATTACK | Attack / Attack | Ordered attack list, filters, skill priority and target preferences. | Reorder fixture skills and verify the persisted order. | Open · reference control observed. Sroster implementation or verification remains. |
-| CONFIG-ATTACK-BUFFS | Attack / Buffs | Ordered buffs, attack-time buffing and spirit choices. | Verify a test buff configuration and its ordering. | Open · reference control observed. Sroster implementation or verification remains. |
-| CONFIG-ATTACK-PARTY-AND-PARTY-OPTIONS | Attack / Party and Party Options | Targeted party buffs and nearby-player rules. | Compare per-player rules and fallback behavior. | Open · reference control observed. Sroster implementation or verification remains. |
-| CONFIG-ATTACK-RESURRECT | Attack / Resurrect | Ordered skills, party selection, retry limits and name-pattern list. | Verify a saved test rule and retry bound. | Open · reference control observed. Sroster implementation or verification remains. |
-| CONFIG-ATTACK-HEALING | Attack / Healing | Party, group and self HP/MP thresholds with ordered healing skills. | Validate threshold boundaries and skill ordering against fixture data. | Open · reference control observed. Sroster implementation or verification remains. |
-| CONFIG-ATTACK-LURE | Attack / Lure | Walk/cast steps and stop conditions. | Read and save a harmless test sequence. | Open · reference control observed. Sroster implementation or verification remains. |
+| CONFIG-ATTACK-ATTACK | Attack / Attack | Ordered attack list, filters, skill priority and target preferences. | Reorder fixture skills and verify the persisted order. | Partial · mapped targeting options and ordered monster-group lists. Membership, imbue and unmapped filters remain. |
+| CONFIG-ATTACK-BUFFS | Attack / Buffs | Ordered buffs, attack-time buffing and spirit choices. | Verify a test buff configuration and its ordering. | Partial · mapped buff controls, emergency thresholds and ordered lists. Spirit and other unmapped triggers remain. |
+| CONFIG-ATTACK-PARTY-AND-PARTY-OPTIONS | Attack / Party and Party Options | Targeted party buffs and nearby-player rules. | Compare per-player rules and fallback behavior. | Partial · radius, nearby choices and saved player order. Per-skill player mappings remain. |
+| CONFIG-ATTACK-RESURRECT | Attack / Resurrect | Ordered skills, party selection, retry limits and name-pattern list. | Verify a saved test rule and retry bound. | Partial · party and acceptance toggles, distance, delay and list order. Retry count and list membership remain. |
+| CONFIG-ATTACK-HEALING | Attack / Healing | Party, group and self HP/MP thresholds with ordered healing skills. | Validate threshold boundaries and skill ordering against fixture data. | Partial · mapped healing toggles, thresholds and skill order. Group MP, skill membership and native checks remain. |
+| CONFIG-ATTACK-LURE | Attack / Lure | Walk/cast steps and stop conditions. | Read and save a harmless test sequence. | Partial · walk, cast switch and mapped stop limits. Skill choice and script workflow remain. |
 | CONFIG-PROTECTION-POTIONS-AND-SOCKETS | Protection / Potions and Sockets | HP/MP items, grains, pills, pet healing and socket stone options. | Round-trip distinct HP and MP thresholds and slot choices. Test the reviewed partial patch on the disposable Blade profile and compare the saved controls in phBot. | Written · current observed scalar fields are editable after publisher opt-in. Dependent control states and native effects remain to verify. |
 | CONFIG-PROTECTION-RETURN-AND-PET-RETURN | Protection / Return and Pet Return | Character and pet supply, status and threshold return conditions. | Test boundary values with simulated events. Check preview and native save across Return and Pet Return, including a missing field and a concurrent local edit. | Partial · observed toggles and numeric fields are editable. Clock strings, day masks, additional return conditions and live behavior remain. |
 | CONFIG-PROTECTION-BERSERK-AND-DEVIL-S-SPIRIT | Protection / Berserk and Devil’s Spirit | Trigger conditions include readiness, monster counts and types. | Check independent trigger configuration without consuming live items. | Open · reference control observed. Sroster implementation or verification remains. |
@@ -803,51 +803,53 @@ Use the existing saved-field allowlist as the first editable family. Several con
 
 Preserve order, target predicates, party rules, active buffs, resurrect/healing conditions and lure state. Keep unknown skill IDs independent from absent skills and check current weapon/profile before apply.
 
+The first Attack editor reads the active profile’s verified `Skills`, `Auto Resurrect`, `Town` and `Lure` keys. The 77-field catalog covers targeting and buff switches, ordered attack and buff groups, emergency thresholds, party buff options, resurrection, healing and lure conditions. Existing strings and duplicate occurrences are retained when reordering. Positive capability requires a matching publisher report and separate Attack opt-in. Per-skill party assignments, skill or name addition/removal, imbue, script execution settings and unmapped native options remain open. [Attack field catalog](backend/src/attack-fields.json) · [Attack API](docs/api.md#saved-attack-settings) · [Legion profile mapping](../lsro-legion/overnight_profile.py)
+
 | ID | Tab/group | Observed control | Acceptance fixture | Read availability |
 | --- | --- | --- | --- | --- |
-| CFG-ATTACK-ATTACK-CAST-SKILLS-IN-ORDER | Attack | Cast skills in order | FIXTURE-TARGET-SELECTION | Open mapping |
-| CFG-ATTACK-ATTACK-PRIORITIZE-TOP-SKILLS | Attack | Prioritize top skills | FIXTURE-TARGET-SELECTION | Open mapping |
+| CFG-ATTACK-ATTACK-CAST-SKILLS-IN-ORDER | Attack | Cast skills in order | FIXTURE-TARGET-SELECTION | Written · `Skills.CastInOrder`. |
+| CFG-ATTACK-ATTACK-PRIORITIZE-TOP-SKILLS | Attack | Prioritize top skills | FIXTURE-TARGET-SELECTION | Written · `Skills.PrioritizeTopSkills`. |
 | CFG-ATTACK-ATTACK-KILL-STEAL-MONSTERS | Attack | Kill steal monsters | FIXTURE-TARGET-SELECTION | Open mapping |
-| CFG-ATTACK-ATTACK-DON-T-ATTACK-MONSTERS | Attack | Don't attack monsters | FIXTURE-TARGET-SELECTION | Open mapping |
-| CFG-ATTACK-ATTACK-PROTECT-PARTY-MEMBERS | Attack | Protect party members | FIXTURE-TARGET-SELECTION | Open mapping |
-| CFG-ATTACK-ATTACK-ATTACK-LOWER-MONSTERS-FIRST | Attack | Attack lower monsters first | FIXTURE-TARGET-SELECTION | Open mapping |
-| CFG-ATTACK-ATTACK-SWITCH-MONSTER-AFTER-DOT | Attack | Switch monster after DOT | FIXTURE-TARGET-SELECTION | Open mapping |
+| CFG-ATTACK-ATTACK-DON-T-ATTACK-MONSTERS | Attack | Don't attack monsters | FIXTURE-TARGET-SELECTION | Written · `Skills.DontCastSkills`. |
+| CFG-ATTACK-ATTACK-PROTECT-PARTY-MEMBERS | Attack | Protect party members | FIXTURE-TARGET-SELECTION | Written · `Skills.ProtectPartyMembers`. |
+| CFG-ATTACK-ATTACK-ATTACK-LOWER-MONSTERS-FIRST | Attack | Attack lower monsters first | FIXTURE-TARGET-SELECTION | Written · `Skills.AttackLowerMonsterFirst`. |
+| CFG-ATTACK-ATTACK-SWITCH-MONSTER-AFTER-DOT | Attack | Switch monster after DOT | FIXTURE-TARGET-SELECTION | Written · `Skills.Switch After DOT` when present. |
 | CFG-ATTACK-ATTACK-IGNORE-DOT-COUNT-FOR-GIANTS | Attack | Ignore DOT count for Giants+ | FIXTURE-TARGET-SELECTION | Open mapping |
-| CFG-ATTACK-ATTACK-USE-LOWER-SKILLS-IF-SKILLS-FOR-A-SPECIFIC-MONSTER-TYPE-DO-NOT-EXIST | Attack | Use lower skills if skills for a specific monster type do not exist | FIXTURE-TARGET-SELECTION | Open mapping |
+| CFG-ATTACK-ATTACK-USE-LOWER-SKILLS-IF-SKILLS-FOR-A-SPECIFIC-MONSTER-TYPE-DO-NOT-EXIST | Attack | Use lower skills if skills for a specific monster type do not exist | FIXTURE-TARGET-SELECTION | Written · `Skills.UseLowerSkills`. |
 | CFG-ATTACK-ATTACK-SLOWER-ATTACK-MODE | Attack | Slower attack mode | FIXTURE-TARGET-SELECTION | Open mapping |
 | CFG-ATTACK-ATTACK-LAGTASTIC | Attack | Lagtastic | FIXTURE-TARGET-SELECTION | Open mapping |
 | CFG-ATTACK-ATTACK-AUTO-SELECT-NEARBY-UNIQUES-MUST-NOT-BE-BOTTING | Attack | Auto select nearby uniques (must not be botting) | FIXTURE-TARGET-SELECTION | Open mapping |
 | CFG-ATTACK-ATTACK-AUTO-SELECT-NEARBY-TITANS-MUST-NOT-BE-BOTTING | Attack | Auto select nearby titans (must not be botting) | FIXTURE-TARGET-SELECTION | Open mapping |
 | CFG-ATTACK-ATTACK-AUTO-SELECT-ATTACKABLE-PLAYERS-MUST-NOT-BE-BOTTING | Attack | Auto select attackable players (must not be botting) | FIXTURE-TARGET-SELECTION | Open mapping |
 | CFG-ATTACK-ATTACK-USE-TELEPORT-SKILLS | Attack | Use teleport skills | FIXTURE-TARGET-SELECTION | Open mapping |
-| CFG-ATTACK-BUFFS-BUFF-WHILE-ATTACKING-MONSTERS | Buffs | Buff while attacking monsters | FIXTURE-BUFF-SELECTION | Open mapping |
+| CFG-ATTACK-BUFFS-BUFF-WHILE-ATTACKING-MONSTERS | Buffs | Buff while attacking monsters | FIXTURE-BUFF-SELECTION | Written · `Skills.CastBuffsWhileAttacking`. |
 | CFG-ATTACK-BUFFS-USE-DEVIL-S-SPIRIT-ANGEL-S-SPIRIT | Buffs | Use Devil's Spirit / Angel's Spirit | FIXTURE-BUFF-SELECTION | Open mapping |
 | CFG-ATTACK-BUFFS-CAST-MIRROR-REFLECT-DAMAGE-ABSORB | Buffs | Cast Mirror Reflect / Damage absorb | FIXTURE-BUFF-SELECTION | Open mapping |
-| CFG-ATTACK-BUFFS-DO-NOT-SWITCH-WEAPONS-FOR-BUFFING | Buffs | Do not switch weapons for buffing | FIXTURE-BUFF-SELECTION | Open mapping |
+| CFG-ATTACK-BUFFS-DO-NOT-SWITCH-WEAPONS-FOR-BUFFING | Buffs | Do not switch weapons for buffing | FIXTURE-BUFF-SELECTION | Written · `Skills.DisableBuffWeaponSwitch`. |
 | CFG-ATTACK-BUFFS-RECAST-ALL-BUFFS-WHEN-ONE-BUFF-ENDS-IF-IT-REQUIRES-A-WEAPON-SWITCH | Buffs | Recast all buffs when one buff ends if it requires a weapon switch | FIXTURE-BUFF-SELECTION | Open mapping |
-| CFG-ATTACK-PARTY-OPTIONS-OPTIONS-WALK-BACK-TO-THE-CENTER-AFTER-BUFFING | Party Options / Options | Walk back to the center after buffing | FIXTURE-PARTY-BUFF | Open mapping |
-| CFG-ATTACK-PARTY-OPTIONS-OPTIONS-BUFF-ALL-NEARBY-PLAYERS | Party Options / Options | Buff all nearby players | FIXTURE-PARTY-BUFF | Open mapping |
-| CFG-ATTACK-PARTY-OPTIONS-OPTIONS-START-PARTY-BUFFING-IF-PLAYER-IS-NEARBY | Party Options / Options | Start party buffing if player is nearby | FIXTURE-PARTY-BUFF | Open mapping |
-| CFG-ATTACK-PARTY-OPTIONS-OPTIONS-STOP-PARTY-BUFFING-IF-PLAYER-IS-NEARBY | Party Options / Options | Stop party buffing if player is nearby | FIXTURE-PARTY-BUFF | Open mapping |
-| CFG-ATTACK-RESURRECT-RESURRECT-ALL-PARTY-MEMBERS | Resurrect | Resurrect all party members | FIXTURE-RESURRECTION | Open mapping |
+| CFG-ATTACK-PARTY-OPTIONS-OPTIONS-WALK-BACK-TO-THE-CENTER-AFTER-BUFFING | Party Options / Options | Walk back to the center after buffing | FIXTURE-PARTY-BUFF | Written · `Skills.PartyBuffingWalkBack`. |
+| CFG-ATTACK-PARTY-OPTIONS-OPTIONS-BUFF-ALL-NEARBY-PLAYERS | Party Options / Options | Buff all nearby players | FIXTURE-PARTY-BUFF | Written · `Skills.PartyBuffingNearby`. |
+| CFG-ATTACK-PARTY-OPTIONS-OPTIONS-START-PARTY-BUFFING-IF-PLAYER-IS-NEARBY | Party Options / Options | Start party buffing if player is nearby | FIXTURE-PARTY-BUFF | Written · `Skills.StartPartyBuffNearby`. |
+| CFG-ATTACK-PARTY-OPTIONS-OPTIONS-STOP-PARTY-BUFFING-IF-PLAYER-IS-NEARBY | Party Options / Options | Stop party buffing if player is nearby | FIXTURE-PARTY-BUFF | Written · `Skills.StopPartyBuffNearby`. |
+| CFG-ATTACK-RESURRECT-RESURRECT-ALL-PARTY-MEMBERS | Resurrect | Resurrect all party members | FIXTURE-RESURRECTION | Written · `Auto Resurrect.ResurrectAllPartyMembers`. |
 | CFG-ATTACK-RESURRECT-RESURRECT-TRY-LIMIT | Resurrect | Resurrect try limit | FIXTURE-RESURRECTION | Open mapping |
-| CFG-ATTACK-RESURRECT-ACCEPT-RES-FROM-OTHER-PLAYERS | Resurrect | Accept res from other players | FIXTURE-RESURRECTION | Open mapping |
-| CFG-ATTACK-RESURRECT-ONLY-ACCEPT-RES-FROM-PARTY | Resurrect | Only accept res from party | FIXTURE-RESURRECTION | Open mapping |
-| CFG-ATTACK-HEALING-HEAL-PARTY-MEMBER-WHEN-HP-MP-PERCENT-DROPS-BELOW | Healing | Heal party member when HP / MP % drops below | FIXTURE-HEALING | Open mapping |
-| CFG-ATTACK-HEALING-GROUP-HEAL-ALL-PARTY-MEMBERS-WHEN-AVERAGE-HP-MP-PERCENT-DROPS-BELOW | Healing | Group heal all party members when average HP / MP % drops below | FIXTURE-HEALING | Open mapping |
-| CFG-ATTACK-HEALING-HEAL-SELF-WHEN-HP-PERCENT-DROPS-BELOW | Healing | Heal self when HP % drops below | FIXTURE-HEALING | Open mapping |
-| CFG-ATTACK-LURE-WALK | Lure | Walk | FIXTURE-LURE-DECISION | Open mapping |
-| CFG-ATTACK-LURE-CAST-SKILL | Lure | Cast skill | FIXTURE-LURE-DECISION | Open mapping |
+| CFG-ATTACK-RESURRECT-ACCEPT-RES-FROM-OTHER-PLAYERS | Resurrect | Accept res from other players | FIXTURE-RESURRECTION | Written · `Town.AutoAcceptRes`. |
+| CFG-ATTACK-RESURRECT-ONLY-ACCEPT-RES-FROM-PARTY | Resurrect | Only accept res from party | FIXTURE-RESURRECTION | Written · `Town.OnlyAcceptResParty`. |
+| CFG-ATTACK-HEALING-HEAL-PARTY-MEMBER-WHEN-HP-MP-PERCENT-DROPS-BELOW | Healing | Heal party member when HP / MP % drops below | FIXTURE-HEALING | Written · `Skills.HealParty`, `HealPartyHP` and `HealPartyMP`. |
+| CFG-ATTACK-HEALING-GROUP-HEAL-ALL-PARTY-MEMBERS-WHEN-AVERAGE-HP-MP-PERCENT-DROPS-BELOW | Healing | Group heal all party members when average HP / MP % drops below | FIXTURE-HEALING | Written · `Skills.HealAllParty` and `HealAllPartyHP`. Group MP remains open. |
+| CFG-ATTACK-HEALING-HEAL-SELF-WHEN-HP-PERCENT-DROPS-BELOW | Healing | Heal self when HP % drops below | FIXTURE-HEALING | Written · `Skills.HealSelf` and `HealSelfHP`. |
+| CFG-ATTACK-LURE-WALK | Lure | Walk | FIXTURE-LURE-DECISION | Written · `Lure.LureWalk` and `LureWalkAmount`. |
+| CFG-ATTACK-LURE-CAST-SKILL | Lure | Cast skill | FIXTURE-LURE-DECISION | Written · `Lure.CastSkill`. Skill selection remains open. |
 | CFG-ATTACK-LURE-BUFF-ONLY-AFTER-LURE-SCRIPT-ENDS | Lure | Buff only after lure script ends | FIXTURE-LURE-DECISION | Open mapping |
-| CFG-ATTACK-LURE-STOP-IF-MORE-THAN | Lure | Stop if more than | FIXTURE-LURE-DECISION | Open mapping |
-| CFG-ATTACK-LURE-STOP-IF-LESS-THAN | Lure | Stop if less than | FIXTURE-LURE-DECISION | Open mapping |
-| CFG-ATTACK-LURE-STOP-IF-THERE-ARE-MORE-THAN | Lure | Stop if there are more than | FIXTURE-LURE-DECISION | Open mapping |
-| CFG-ATTACK-LURE-RANDOM-WALK | Lure | Random walk | FIXTURE-LURE-DECISION | Open mapping |
+| CFG-ATTACK-LURE-STOP-IF-MORE-THAN | Lure | Stop if more than | FIXTURE-LURE-DECISION | Written · `Lure.StopLurePartyDead` and `StopLurePartyDeadAmount`. Other counters remain open. |
+| CFG-ATTACK-LURE-STOP-IF-LESS-THAN | Lure | Stop if less than | FIXTURE-LURE-DECISION | Written · `Lure.StopLurePartyLessThan` and `StopLurePartyLessThanAmount`. |
+| CFG-ATTACK-LURE-STOP-IF-THERE-ARE-MORE-THAN | Lure | Stop if there are more than | FIXTURE-LURE-DECISION | Written · `Lure.LureStopMonsters` and `LureStopMonstersAmount`. |
+| CFG-ATTACK-LURE-RANDOM-WALK | Lure | Random walk | FIXTURE-LURE-DECISION | Written · `Lure.LureRandom`. |
 | CFG-ATTACK-LURE-WALK-TO-SPAWNS | Lure | Walk to spawns | FIXTURE-LURE-DECISION | Open mapping |
-| CFG-ATTACK-LURE-SMART-WALK | Lure | Smart walk | FIXTURE-LURE-DECISION | Open mapping |
+| CFG-ATTACK-LURE-SMART-WALK | Lure | Smart walk | FIXTURE-LURE-DECISION | Written · `Lure.LureSmart`. |
 | CFG-ATTACK-LURE-SCRIPT-USE-LURE-SCRIPT | Lure / Script | Use lure script | FIXTURE-LURE-DECISION | Open mapping |
 | CFG-ATTACK-LURE-SCRIPT-BUFF-AFTER-EACH-SCRIPT-COMMAND | Lure / Script | Buff after each script command | FIXTURE-LURE-DECISION | Open mapping |
-| CFG-ATTACK-LURE-SCRIPT-STOP-LURING-IF-PARTY-MEMBERS-ARE-NOT-NEAR-THE-TRAINING-AREA | Lure / Script | Stop luring if party members are not near the training area | FIXTURE-LURE-DECISION | Open mapping |
+| CFG-ATTACK-LURE-SCRIPT-STOP-LURING-IF-PARTY-MEMBERS-ARE-NOT-NEAR-THE-TRAINING-AREA | Lure / Script | Stop luring if party members are not near the training area | FIXTURE-LURE-DECISION | Written · `Lure.StopLurePartyMembersNotNear` and saved name order. |
 
 
 #### Town settings

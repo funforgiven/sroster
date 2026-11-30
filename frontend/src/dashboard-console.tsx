@@ -31,6 +31,7 @@ const actionNames: Record<string, string> = {
   set_profile: "Change profile",
   set_auto_mastery: "Save auto leveling",
   set_protection: "Save protection settings",
+  set_attack: "Save attack settings",
 };
 function message(e: Entry) {
   if (e.source === "command")
