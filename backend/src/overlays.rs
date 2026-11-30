@@ -11,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+pub mod samples;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,6 +66,15 @@ fn decode(raw: &str) -> Result<Settings> {
     })
 }
 
+fn initial_settings() -> Settings {
+    Settings {
+        panels: true,
+        hide_names: true,
+        level_xp: true,
+        ..Settings::default()
+    }
+}
+
 pub async fn manage(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let owner = auth::user(&app, &headers).await?.id;
     app.db(move |db|{
@@ -76,7 +86,7 @@ pub async fn manage(State(app): State<App>, headers: HeaderMap) -> Result<Json<V
             [owner],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
         let (revision,settings,active,session)=match saved {
             Some((rev,raw,active,start))=>(rev,decode(&raw)?,active,Some(start)),
-            None=>(0,Settings{panels:true,hide_names:true,level_xp:true,..Settings::default()},false,None)
+            None=>(0,initial_settings(),false,None)
         };
         Ok(Json(json!({"settings":settings,"revision":revision,"active":active,"session_at":session,"characters":characters})))
     }).await
@@ -164,10 +174,31 @@ pub async fn reset(
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn panel(settings: &Settings, display: &str, stats: &Value) -> Value {
+    let mut panel = json!({"name":display});
+    for (enabled, fields) in [
+        (settings.level_xp, &["level", "xp", "max_xp"][..]),
+        (settings.hp_mp, &["hp", "hp_max", "mp", "mp_max"][..]),
+        (settings.job, &["job_level", "job_xp", "job_max_xp"][..]),
+    ] {
+        if enabled {
+            for field in fields {
+                if stats[*field].is_number() {
+                    panel[*field] = stats[*field].clone();
+                }
+            }
+        }
+    }
+    if settings.job && !settings.hide_names && stats["job_name"].is_string() {
+        panel["job_name"] = stats["job_name"].clone();
+    }
+    panel
+}
+
 fn data(
     db: &Connection,
     owner: i64,
-    settings: Settings,
+    settings: &Settings,
     drops_only: bool,
     started: i64,
     after_event: i64,
@@ -193,23 +224,7 @@ fn data(
         };
         if !drops_only && settings.panels {
             let stats: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
-            let mut panel = json!({"name":display});
-            for (enabled, fields) in [
-                (settings.level_xp, &["level", "xp", "max_xp"][..]),
-                (settings.hp_mp, &["hp", "hp_max", "mp", "mp_max"][..]),
-                (settings.job, &["job_level", "job_xp", "job_max_xp"][..]),
-            ] {
-                if enabled {
-                    for field in fields {
-                        if stats[*field].is_number() {
-                            panel[*field] = stats[*field].clone();
-                        }
-                    }
-                }
-            }
-            if settings.job && !settings.hide_names && stats["job_name"].is_string() {
-                panel["job_name"] = stats["job_name"].clone();
-            }
+            let mut panel = panel(settings, &display, &stats);
             if settings.session_totals {
                 let (deaths,items,gold):(i64,i64,Option<i64>)=db.query_row("SELECT count(*) FILTER (WHERE kind='death'),
                     count(*) FILTER (WHERE kind IN ('drop','rare_drop')),sum(amount-previous) FILTER (WHERE kind='gold')
@@ -253,7 +268,7 @@ pub async fn public(State(app): State<App>, headers: HeaderMap) -> Result<Json<V
         Ok(Json(data(
             &tx,
             owner,
-            decode(&raw)?,
+            &decode(&raw)?,
             drops_only,
             started,
             after_event,
@@ -273,20 +288,15 @@ pub async fn preview(State(app): State<App>, headers: HeaderMap) -> Result<Json<
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let Some((raw, started, after_event)) = row else {
-            return Ok(Json(json!({"corner":"top_left","panels":[],"drops":[]})));
+        let (mut settings, started, after_event) = match row {
+            Some((raw, started, after_event)) => (decode(&raw)?, started, after_event),
+            None => (initial_settings(), 0, 0),
         };
-        let mut settings = decode(&raw)?;
         // Show the two sources together in the owner's preview.
         settings.split = false;
-        Ok(Json(data(
-            &tx,
-            owner,
-            settings,
-            false,
-            started,
-            after_event,
-        )?))
+        let mut frame = data(&tx, owner, &settings, false, started, after_event)?;
+        samples::include(&tx, owner, &settings, &mut frame)?;
+        Ok(Json(frame))
     })
     .await
 }

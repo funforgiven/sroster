@@ -277,3 +277,10 @@ CREATE TABLE IF NOT EXISTS protection_frames (
     at INTEGER NOT NULL,
     settings TEXT CHECK(settings IS NULL OR json_valid(settings))
 );
+
+CREATE TABLE IF NOT EXISTS overlay_preview_samples (
+    owner INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('characters','rare_drop','blue_drop')),
+    started INTEGER NOT NULL,
+    PRIMARY KEY(owner,kind)
+);

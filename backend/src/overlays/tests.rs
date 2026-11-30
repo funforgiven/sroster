@@ -73,16 +73,70 @@ async fn public_sources_have_independent_scopes_and_revocation() {
     .await;
     let panel = links["panel"].as_str().unwrap();
     let drops = links["drops"].as_str().unwrap();
+    for kind in ["characters", "rare_drop", "blue_drop"] {
+        let started = response(
+            api.clone()
+                .oneshot(mutate(
+                    "/api/overlay/preview/samples",
+                    &owner,
+                    json!({"kind":kind}),
+                ))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(started["expires_at"].as_i64().unwrap() > chrono::Utc::now().timestamp());
+    }
+    let preview = async |session: &str| {
+        let req = Request::get("/api/overlay/preview")
+            .header("cookie", format!("sroster_session={session}"))
+            .body(Body::empty())
+            .unwrap();
+        response(api.clone().oneshot(req).await.unwrap()).await
+    };
+    let samples = preview(&owner).await;
+    assert_eq!(samples["panels"].as_array().unwrap().len(), 3);
+    assert_eq!(samples["drops"].as_array().unwrap().len(), 3);
+    assert_eq!(samples["panels"][1]["name"], "Sample character 1");
+    assert!(samples["panels"][1].get("hp").is_none());
+    assert!(
+        samples["drops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["attributes"].is_array())
+    );
+    assert_eq!(preview(&friend).await["panels"], json!([]));
     let data = response(api.clone().oneshot(get(panel)).await.unwrap()).await;
+    assert_eq!(data["panels"].as_array().unwrap().len(), 1);
     assert_eq!(
         data["panels"][0],
         json!({"name":"Character 1","level":114,"xp":123,"job_level":4,"job_xp":15,"session":{"deaths":0,"drops":1,"carried_gold_change":null,"xp_change":null,"kills":null}})
     );
     assert_eq!(data["drops"], json!([]));
     let cards = response(api.clone().oneshot(get(drops)).await.unwrap()).await;
+    assert_eq!(cards["drops"].as_array().unwrap().len(), 1);
     assert_eq!(cards["panels"], json!([]));
     assert_eq!(cards["drops"][0]["item"], "Elixir");
     assert!(!cards.to_string().contains("Blade"));
+    app.db(|db| {
+        db.execute(
+            "UPDATE overlay_preview_samples SET started=unixepoch()-20",
+            [],
+        )?;
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM character_events", [], |r| r
+                .get::<_, i64>(0))?,
+            1
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let expired = preview(&owner).await;
+    assert_eq!(expired["panels"].as_array().unwrap().len(), 1);
+    assert_eq!(expired["drops"].as_array().unwrap().len(), 1);
+    assert!(expired["sample_expires_at"].is_null());
     assert_eq!(
         api.clone()
             .oneshot(mutate(

@@ -29,6 +29,7 @@ interface SourceLinks {
 }
 interface Panel {
   name: string;
+  sample?: boolean;
   level?: number;
   xp?: number;
   max_xp?: number;
@@ -51,7 +52,15 @@ interface Panel {
 interface Frame {
   corner: string;
   panels: Panel[];
-  drops: { name: string; item: string | null; at: number; rare: boolean }[];
+  drops: {
+    name: string;
+    item: string | null;
+    at: number;
+    rare: boolean;
+    sample?: boolean;
+    attributes?: string[];
+  }[];
+  sample_expires_at?: number | null;
 }
 const corners: Record<string, string> = {
   top_left: "Top left",
@@ -143,6 +152,9 @@ function Output({ frame }: { frame: Frame }) {
           key={i}
         >
           <strong>{d.item ?? (d.rare ? "Rare drop" : "Item drop")}</strong>
+          {d.attributes?.map((attribute) => (
+            <span key={attribute}>{attribute}</span>
+          ))}
           <span>{d.name}</span>
         </article>
       ))}
@@ -292,7 +304,18 @@ export function Overlay({ csrf }: { csrf: string }) {
   const preview = useQuery({
     queryKey: ["overlay-preview"],
     queryFn: () => api<Frame>("/api/overlay/preview"),
-    refetchInterval: 5000,
+    refetchInterval: ({ state }) => {
+      const expires = state.data?.sample_expires_at;
+      return expires
+        ? Math.max(250, Math.min(5000, expires * 1000 - Date.now()))
+        : 5000;
+    },
+  });
+  const sample = useMutation({
+    mutationFn: (kind: "characters" | "rare_drop" | "blue_drop") =>
+      post("/api/overlay/preview/samples", csrf, { kind }),
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: ["overlay-preview"] }),
   });
   type Change =
     | { kind: "save"; settings: Settings }
@@ -350,6 +373,30 @@ export function Overlay({ csrf }: { csrf: string }) {
         />
         <section className="panel overlay-preview">
           <h2>Preview</h2>
+          <div className="actions">
+            <Button
+              variant="outline"
+              disabled={sample.isPending}
+              onClick={() => sample.mutate("characters")}
+            >
+              Sample characters (20 s)
+            </Button>
+            <Button
+              variant="outline"
+              disabled={sample.isPending}
+              onClick={() => sample.mutate("rare_drop")}
+            >
+              Test rare drop
+            </Button>
+            <Button
+              variant="outline"
+              disabled={sample.isPending}
+              onClick={() => sample.mutate("blue_drop")}
+            >
+              Test drop with blues
+            </Button>
+          </div>
+          {sample.error && <p role="alert">{sample.error.message}</p>}
           {preview.isError ? (
             <p role="alert">{preview.error.message}</p>
           ) : preview.data ? (
