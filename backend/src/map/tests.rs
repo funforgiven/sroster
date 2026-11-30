@@ -98,3 +98,76 @@ async fn map_frame_belongs_to_one_matching_report_and_current_grant() {
     .unwrap();
     assert_eq!(api.oneshot(read()).await.unwrap().status(), 404);
 }
+
+#[tokio::test]
+async fn personal_map_layers_merge_independent_changes_and_require_an_unlocked_writer() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let owner_hash = auth::digest(&owner);
+    app.db(move |db| {
+        db.execute(
+            "INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)",
+            [owner_hash],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let api = router(app.clone());
+    let get = async |session: &str| {
+        let reply = api
+            .clone()
+            .oneshot(
+                Request::get("/api/map/preferences")
+                    .header("cookie", format!("sroster_session={session}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = reply.status();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+        (status, body)
+    };
+    let set = async |layer: &str, visible: bool, csrf: &str| {
+        api.clone()
+            .oneshot(
+                Request::put(format!("/api/map/preferences/{layer}"))
+                    .header("cookie", format!("sroster_session={friend}"))
+                    .header("x-csrf-token", csrf)
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"visible":visible}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+    };
+    assert_eq!(get("").await.0, 401);
+    assert_eq!(get(&friend).await.1["hidden"], json!([]));
+    assert_eq!(set("monsters", false, "bad").await, 403);
+    assert_eq!(set("unknown", false, "fixture-csrf").await, 400);
+    let (a, b) = tokio::join!(
+        set("monsters", false, "fixture-csrf"),
+        set("names", false, "fixture-csrf")
+    );
+    assert_eq!(a, 200);
+    assert_eq!(b, 200);
+    assert_eq!(set("names", false, "fixture-csrf").await, 200);
+    assert_eq!(get(&friend).await.1["hidden"], json!(["monsters", "names"]));
+    assert_eq!(get(&owner).await.1["hidden"], json!([]));
+    assert_eq!(set("monsters", true, "fixture-csrf").await, 200);
+    assert_eq!(get(&friend).await.1["hidden"], json!(["names"]));
+    app.db(|db| {
+        db.execute(
+            "INSERT INTO dashboard_pins(player,encoded) VALUES(2,'test')",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(get(&friend).await.0, 200);
+    assert_eq!(set("names", true, "fixture-csrf").await, 423);
+}

@@ -237,6 +237,11 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/characters/{id}/protection", get(protection::get))
         .route("/api/characters/{id}/containers", get(containers::list))
+        .route("/api/map/preferences", get(map::preferences::get))
+        .route(
+            "/api/map/preferences/{layer}",
+            axum::routing::put(map::preferences::set),
+        )
         .route("/api/characters/{id}/nearby", get(map::nearby))
         .route("/api/live", get(live::upgrade))
         .route(

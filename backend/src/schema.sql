@@ -413,3 +413,9 @@ CREATE TABLE IF NOT EXISTS drop_items (
     source TEXT NOT NULL,
     category TEXT
 );
+
+CREATE TABLE IF NOT EXISTS hidden_map_layers (
+    player INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    layer TEXT NOT NULL,
+    PRIMARY KEY(player,layer)
+);

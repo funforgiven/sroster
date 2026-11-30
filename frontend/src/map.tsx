@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSession } from "./lib/session";
 import { Link } from "@tanstack/react-router";
 import { api, type Character, type Party } from "./lib/api";
 import { Button } from "./components/ui/button";
@@ -8,6 +9,8 @@ type Point = { x: number; y: number };
 type Marker = Point & { name: string; region: number };
 type Located = Character & Point & { region: number };
 type Layer = "monsters" | "npcs" | "drops";
+type MapLayer = Layer | "characters" | "names" | "training_radius";
+type Preferences = { layers: MapLayer[]; hidden: MapLayer[] };
 type Frame = {
   at: number | null;
   layers: Record<Layer, Marker[] | null> | null;
@@ -50,14 +53,33 @@ function Scene({
 }) {
   const [scale, setScale] = useState(1);
   const [fit, setFit] = useState(false);
-  const [rings, setRings] = useState(true);
-  const [labels, setLabels] = useState(true);
   const [hidden, setHidden] = useState<number[]>([]);
-  const [visibleLayers, setVisibleLayers] = useState<Layer[]>([
-    "monsters",
-    "npcs",
-    "drops",
-  ]);
+  const session = useSession();
+  const cache = useQueryClient();
+  const preferenceKey = ["map-preferences"];
+  const preferences = useQuery({
+    queryKey: preferenceKey,
+    queryFn: () => api<Preferences>("/api/map/preferences"),
+  });
+  const updateLayer = useMutation({
+    mutationFn: ({ layer, visible }: { layer: MapLayer; visible: boolean }) =>
+      api<Preferences>("/api/map/preferences/" + layer, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": session.data?.csrf_token ?? "",
+        },
+        body: JSON.stringify({ visible }),
+      }),
+    onSuccess: (next) => cache.setQueryData(preferenceKey, next),
+    onSettled: () => {
+      void cache.invalidateQueries({ queryKey: preferenceKey });
+    },
+  });
+  const shown = (layer: MapLayer) => !preferences.data?.hidden.includes(layer);
+  const rings = shown("training_radius");
+  const labels = shown("names");
+  const visibleLayers = layerKeys.filter(shown);
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const frame = useQuery({
     meta: { characterAccess: true },
@@ -226,34 +248,61 @@ function Scene({
                   </g>
                 )),
             )}
-            {visible.map((m) => (
-              <g
-                key={m.id}
-                transform={`translate(${projectX(m.x)} ${projectY(m.y)})`}
-                className={m.online ? "map-character" : "map-character offline"}
-              >
-                <title>
-                  {m.name} ({m.x.toFixed(1)}, {m.y.toFixed(1)})
-                </title>
-                {m.id === focus.id && <circle r="9" className="map-focus" />}
-                <circle r="4.5" />
-                {labels && (
-                  <text x="8" y="-7">
-                    {m.name}
-                  </text>
-                )}
-              </g>
-            ))}
+            {shown("characters") &&
+              visible.map((m) => (
+                <g
+                  key={m.id}
+                  transform={`translate(${projectX(m.x)} ${projectY(m.y)})`}
+                  className={
+                    m.online ? "map-character" : "map-character offline"
+                  }
+                >
+                  <title>
+                    {m.name} ({m.x.toFixed(1)}, {m.y.toFixed(1)})
+                  </title>
+                  {m.id === focus.id && <circle r="9" className="map-focus" />}
+                  <circle r="4.5" />
+                  {labels && (
+                    <text x="8" y="-7">
+                      {m.name}
+                    </text>
+                  )}
+                </g>
+              ))}
           </svg>
         </div>
         <aside className="map-controls">
-          <fieldset>
+          <fieldset
+            disabled={
+              !preferences.data ||
+              updateLayer.isPending ||
+              !!session.data?.user?.locked
+            }
+          >
             <legend>Layers</legend>
             <label>
               <input
                 type="checkbox"
+                checked={shown("characters")}
+                onChange={(e) =>
+                  updateLayer.mutate({
+                    layer: "characters",
+                    visible: e.target.checked,
+                  })
+                }
+              />{" "}
+              Party positions
+            </label>
+            <label>
+              <input
+                type="checkbox"
                 checked={rings}
-                onChange={(e) => setRings(e.target.checked)}
+                onChange={(e) =>
+                  updateLayer.mutate({
+                    layer: "training_radius",
+                    visible: e.target.checked,
+                  })
+                }
               />{" "}
               Training radius
             </label>
@@ -261,7 +310,12 @@ function Scene({
               <input
                 type="checkbox"
                 checked={labels}
-                onChange={(e) => setLabels(e.target.checked)}
+                onChange={(e) =>
+                  updateLayer.mutate({
+                    layer: "names",
+                    visible: e.target.checked,
+                  })
+                }
               />{" "}
               Character names
             </label>
@@ -271,9 +325,7 @@ function Scene({
                   type="checkbox"
                   checked={visibleLayers.includes(k)}
                   onChange={(e) =>
-                    setVisibleLayers((v) =>
-                      e.target.checked ? [...v, k] : v.filter((t) => t !== k),
-                    )
+                    updateLayer.mutate({ layer: k, visible: e.target.checked })
                   }
                 />
                 <span className={`map-key ${k}`}>{kinds[k]}</span>
@@ -305,6 +357,9 @@ function Scene({
           </fieldset>
         </aside>
       </div>
+      {(preferences.error || updateLayer.error) && (
+        <p role="alert">{(preferences.error || updateLayer.error)?.message}</p>
+      )}
       {frame.isError && <p role="alert">{frame.error.message}</p>}
       <div className="actions map-pan">
         {(

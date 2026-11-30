@@ -1,3 +1,4 @@
+pub mod preferences;
 use crate::{
     auth,
     db::{ApiError, App, Result},

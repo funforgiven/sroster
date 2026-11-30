@@ -127,6 +127,9 @@ The roster, individual character response and roster WebSocket carry the charact
 
 `GET /api/characters/{id}/nearby` returns `at` and `layers` to an owner or current friend grantee. Both are null when no frame matches the character’s latest report. These sightings are excluded from anonymous profiles and the fleet WebSocket.
 
+`GET /api/map/preferences` returns the current player's supported `layers` and their `hidden` subset. All layers initially show. Use `PUT /api/map/preferences/{layer}` with CSRF and `{"visible":false}` or `{"visible":true}` to change one layer. The response gives the updated preferences. Independent layer edits can run concurrently and duplicate requests are idempotent. Layer IDs are `characters`, `names`, `training_radius`, `monsters`, `npcs` and `drops`. The world map, character map and embedded live panel share these presentation settings. Server-side character access still determines which sightings can be read.
+
+
 ## Recurring gameplay schedules
 
 Each occurrence checks current gameplay access, report freshness and the capability for its exact action. An all-owned schedule skips individually ineligible reporters. The schedule’s last count records how many commands it queued.
