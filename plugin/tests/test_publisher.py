@@ -119,6 +119,30 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(json.loads(latest)["inventory"], [{"slot":13,"name":"HP potion","quantity":19}])
         self.assertEqual(db.execute("SELECT count(*) FROM inventory_containers").fetchone()[0], 6)
 
+        with db:
+            db.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES(1,1,1,0,?)",
+                       [json.dumps(["game_disconnect","back_in_game","hunter","thief"])])
+        def post_events(cfg, body, route, expected_credential):
+            self.assertEqual(expected_credential, hashlib.sha256(self.token.encode()).digest())
+            req = urllib.request.Request(origin + "/v1/" + route, json.dumps(body).encode(),
+                {"Content-Type":"application/json","Authorization":"Bearer " + self.token})
+            with urllib.request.urlopen(req, timeout=3) as response:
+                self.assertEqual(response.status,204)
+        with patch.object(self.plugin, "post", side_effect=post_events):
+            self.plugin.observe_game_frame(self.config,data)
+            self.plugin.handle_event(1, "Fixture trader")
+            self.plugin.handle_event(2, "Fixture thief")
+            self.plugin.publish_events(self.config,data)
+            self.plugin.disconnected()
+            self.plugin.disconnected()
+            self.plugin.publish_events(self.config)
+            self.plugin.connected()
+            self.plugin.joined_game()
+            self.plugin.observe_game_frame(self.config,data)
+            self.plugin.publish_events(self.config,data)
+        self.assertEqual(db.execute("SELECT kind,count(*) FROM gameplay_alerts GROUP BY kind ORDER BY kind").fetchall(),
+                         [("back_in_game",1),("game_disconnect",1),("hunter",1),("thief",1)])
+
     def test_staged_enrollment_reloads_config_and_obeys_interval(self):
         with patch.object(self.plugin.threading, "Thread") as worker, patch.object(
             self.plugin.time, "monotonic", side_effect=[100, 119, 120, 141, 162]
@@ -244,6 +268,8 @@ class PublisherTests(unittest.TestCase):
         with patch.object(self.plugin.phBot, "get_item", create=True, return_value={"name":"Test elixir"}):
             self.plugin.handle_event(5,"123")
             self.plugin.handle_event(4,"Test attacker")
+            self.plugin.handle_event(1,"Fixture hunter")
+            self.plugin.handle_event(2,"Fixture thief")
             self.plugin.handle_event(42,"ignored payload")
         report = self.plugin.collect(self.plugin.get_character_data())
         with patch.object(self.plugin,"post",side_effect=OSError) as post:
@@ -256,6 +282,43 @@ class PublisherTests(unittest.TestCase):
             self.plugin.publish_events(self.config,report)
             post.assert_called_once()
             self.assertEqual(post.call_args.args[1]["events"],first)
-        self.assertEqual([e["kind"] for e in first], ["rare_drop","attack"])
+        self.assertEqual([e["kind"] for e in first], ["rare_drop","attack","hunter","thief"])
         self.assertEqual(first[0]["amount"],123)
         self.assertEqual(first[0]["label"],"Test elixir")
+
+    def test_disconnect_retries_offline_and_recovery_requires_the_same_selected_identity(self):
+        plugin = self.plugin
+        report = plugin.collect(plugin.get_character_data())
+        plugin.observe_game_frame(self.config, report)
+        plugin.get_character_data.return_value = None
+        plugin.disconnected()
+        plugin.disconnected()
+        plugin.connected()
+        plugin.disconnected()
+        with patch.object(plugin, "post", side_effect=OSError) as post:
+            plugin.publish_events({**self.config, "characters":[]})
+            post.assert_not_called()
+            plugin.publish_events(self.config)
+            first = post.call_args.args[1]
+            self.assertEqual(first["at"], report["at"])
+            self.assertEqual([e["kind"] for e in first["events"]], ["game_disconnect"])
+        with patch.object(plugin, "post") as post:
+            plugin.publish_events(self.config)
+            self.assertEqual(post.call_args.args[1], first)
+            plugin.connected()
+            plugin.joined_game()
+            plugin.publish_events(self.config)
+            post.assert_called_once()
+            plugin.observe_game_frame(self.config, report)
+            plugin.observe_game_frame(self.config, report)
+            plugin.publish_events(self.config, report)
+            self.assertEqual([e["kind"] for e in post.call_args.args[1]["events"]], ["back_in_game"])
+            plugin.disconnected()
+            plugin.connected()
+            plugin.joined_game()
+            other = {**report, "game_account_id":123}
+            plugin.observe_game_frame(self.config, other)
+            plugin.publish_events(self.config, other)
+            self.assertEqual([e["kind"] for e in post.call_args.args[1]["events"]], ["game_disconnect"])
+            self.assertEqual(post.call_count,3)
+        self.assertFalse(plugin.event_buffer)

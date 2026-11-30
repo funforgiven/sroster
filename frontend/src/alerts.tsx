@@ -22,6 +22,10 @@ type Alert = {
   amount: number | null;
 };
 const names: Record<string, string> = {
+  game_disconnect: "Disconnected from the game",
+  back_in_game: "Back in game",
+  hunter: "Hunter or trader nearby",
+  thief: "Thief nearby",
   offline: "Character offline",
   observed_bot_stop: "Bot stopped on its own",
   level_up: "Level up",

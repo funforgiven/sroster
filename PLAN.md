@@ -155,8 +155,8 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | Alerts / Push | Turn on here enrolls a device. Test is disabled until enrollment. | Enroll and remove a test device and verify per-device delivery. | Observed only |
 | Alerts / Discord | Add webhook is available. Delivery is disabled without a webhook. | Send a consenting test target a fixture alert, rotate and remove the destination. | Observed only |
 | Alerts / Offline | The bot stopped reporting. Help distinguishes this from a game disconnect. | After 90 seconds without a publisher report, send one alert and re-arm on reconnect. | Exercised in isolated Sroster fixtures |
-| Alerts / Game disconnect | phBot lost the game-server connection. | Keep the publisher running, simulate a game disconnect, and deduplicate callbacks. | Observed only |
-| Alerts / Back in game | The game connection recovered. | Distinguish successful game login from the publisher reconnecting. | Observed only |
+| Alerts / Game disconnect | phBot lost the game-server connection. | Keep the publisher running, simulate a game disconnect, and deduplicate callbacks. | Exercised in Sroster with repeated native callbacks and a delayed publisher retry |
+| Alerts / Back in game | The game connection recovered. | Distinguish successful game login from the publisher reconnecting. | Exercised in Sroster fixtures, including a different rejoining account |
 | Alerts / Uncommanded stop | Stops from SROverseer are excluded. | Compare a native stop with an acknowledged Sroster stop. | Exercised on the Blade, commanded-stop suppression passed in fixtures |
 | Alerts / No progress | While botting, no EXP, SP, gold or kills for 10, 15, 20, 30 or 60 minutes. Tracing and dead characters are excluded. The reference selected 15. | Exercise each threshold and recover on a qualifying measurement. | Observed only |
 | Alerts / Death | Died is enabled. | Deduplicate a native death event in the private inbox. | Observed only |
@@ -167,8 +167,8 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | Alerts / GM message | GM message is enabled. | Verify the arrival indicator with test message metadata and the account privacy settings. | Observed only |
 | Alerts / Private message | Private message is enabled. | Notify the intended owner without disclosing private chat to public shares. | Observed only |
 | Alerts / Player attack | Attacked by a player is enabled. | Receive the character-scoped native event. | Observed only |
-| Alerts / Nearby hunter | Hunter nearby is disabled by default. | Enable it and check a native hunter sighting. | Observed only |
-| Alerts / Nearby thief | Thief nearby is disabled by default. | Enable it and check a native thief sighting. | Observed only |
+| Alerts / Nearby hunter | Hunter nearby is disabled by default. | Enable it and check a native hunter sighting. | Exercised with a synthetic native hunter event and saved browser preference |
+| Alerts / Nearby thief | Thief nearby is disabled by default. | Enable it and check a native thief sighting. | Exercised with a synthetic native thief event |
 | Alerts / Level up | Level up is enabled. | Deliver one receipt for an accepted level increase on the correct character. | Observed only |
 | Alerts / Unique | Unique spawned is enabled. | Receive the named unique from a fixture event. | Observed only |
 | Alerts / Alchemy | Alchemy finished is disabled by default. | Turn it on, publish a completed alchemy event and check its recipient. | Observed only |
@@ -1055,6 +1055,9 @@ On 2026-11-30 two loopback browser origins and independent server-managed sessio
 On 2026-11-30 the local owner received a test alert, marked it read, disabled in-app delivery and verified the test button became unavailable. The alchemy rule survived a reload. The original event and channel defaults were restored with the test receipt read. The native event retry fixture delivered 55 distinct rare drops once each, plus one reported level gain. Other fixtures cover the three-death rule, private recipient boundaries and loss of access after revocation. Natural game events for each rule, device push and Discord remain separate checks.
 
 The owner armed a temporary Blade bot-stop note and the in-app stop rule on 2026-11-30. Stopping the Blade from SROverseer produced the next native stopped report, one gameplay alert and one note notification in Sroster. After the report arrived the Blade was restarted in SROverseer. Both dashboards showed six online and six botting. Both receipts were marked read, the temporary note removed and the owner's original rule selection restored. An isolated test also checks the 90-second offline boundary, one alert per gap, re-arming, suppression after an intentional Sroster stop and suppression for a revoked installation.
+
+On 2026-11-30 the native connection and job-sighting collector was reloaded on the Blade first and then the five telemetry-only characters. All six continued reporting, the oldest Sroster report was 20 seconds old, and SROverseer showed six botting. A disposable publisher drove duplicate disconnect callbacks, character re-entry, hunter and thief sightings through Axum and received exactly one private alert of each type. A second fixture verified a delayed disconnect against the last accepted report, unchanged roster timestamps and rejection after credential revocation. In the signed-in browser the hunter rule persisted through reload and was restored to its original setting. Natural disconnects and job sightings on Gorgonzola remain unverified. [phBot event callbacks](https://plugins.phbot.org/phbot-api/events)
+
 
 ## Implementation milestones and dependencies
 

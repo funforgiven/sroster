@@ -361,7 +361,17 @@ pub struct ReportTarget {
 impl ReportTarget {
     /// Resolve auxiliary telemetry only against the report that established its scope.
     pub fn resolve(&self, db: &Connection, hash: &str) -> Result<(i64, i64, Option<i64>)> {
-        if self.at.abs_diff(Utc::now().timestamp()) > 75
+        self.resolve_with_age(db, hash, 75)
+    }
+
+    pub fn resolve_with_age(
+        &self,
+        db: &Connection,
+        hash: &str,
+        max_age: i64,
+    ) -> Result<(i64, i64, Option<i64>)> {
+        let now = Utc::now().timestamp();
+        if !(now - max_age..=now + 75).contains(&self.at)
             || !label(&self.server, 120)
             || !label(&self.name, 120)
         {

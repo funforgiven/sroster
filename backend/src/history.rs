@@ -121,6 +121,10 @@ struct Event {
 }
 
 const PLUGIN_EVENTS: &[&str] = &[
+    "game_disconnect",
+    "back_in_game",
+    "hunter",
+    "thief",
     "death",
     "transport_death",
     "attack",
@@ -155,6 +159,8 @@ pub async fn ingest(
     if batch.events.len() > 128
         || batch.events.iter().any(|e| {
             !PLUGIN_EVENTS.contains(&e.kind.as_str())
+                || (matches!(e.kind.as_str(), "game_disconnect" | "back_in_game")
+                    && (e.label.is_some() || e.amount.is_some()))
                 || e.at < now - 86400
                 || e.at > now + 75
                 || e.label.as_deref().is_some_and(|s| !label(s, 120))
@@ -165,7 +171,16 @@ pub async fn ingest(
     }
     app.db(move |db| {
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let (target, _, account) = batch.target.resolve(&tx, &hash)?;
+        // A disconnected character cannot send a fresh roster sample. Only a
+        // disconnect may use an older timestamp, still matched to the latest
+        // report for this exact publisher and character.
+        let disconnect_only =
+            !batch.events.is_empty() && batch.events.iter().all(|e| e.kind == "game_disconnect");
+        let (target, _, account) = if disconnect_only {
+            batch.target.resolve_with_age(&tx, &hash, 86400)?
+        } else {
+            batch.target.resolve(&tx, &hash)?
+        };
         for e in batch.events {
             let inserted = tx.execute(
                 "INSERT INTO character_events(character,account,event_key,at,kind,label,amount)
@@ -259,7 +274,8 @@ pub async fn list(
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id
         WHERE {VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
         AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop'))
-        OR (?6='levels' AND e.kind IN ('level_up','job_level_up')) OR (?6='connection' AND e.kind IN ('first_report','reconnected','bot_start','bot_stop')))
+        OR (?6='levels' AND e.kind IN ('level_up','job_level_up')) OR (?6='connection' AND e.kind IN
+        ('first_report','reconnected','offline','game_disconnect','back_in_game','observed_bot_stop','bot_start','bot_stop')))
         ORDER BY e.at DESC,e.id DESC");
     let data=app.db(move|db|{
         let mut stmt=db.prepare(&sql)?;

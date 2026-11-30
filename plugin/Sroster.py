@@ -67,8 +67,14 @@ active_config = None
 last_containers = None
 event_buffer = deque(maxlen=1024)
 event_lock = threading.Lock()
+# phBot can clear native character data before announcing a disconnect.
+# These three values are owned by the native event thread.
+game_loading = False
+active_game_frame = None
+lost_game_scope = None
+last_confirmed_game_frame = None
 EVENT_TYPES = {
-    0: "unique", 3: "transport_death", 4: "attack", 5: "rare_drop",
+    0: "unique", 1: "hunter", 2: "thief", 3: "transport_death", 4: "attack", 5: "rare_drop",
     6: "drop", 7: "death", 8: "alchemy", 9: "gm",
 }
 WEAPONS = {
@@ -397,10 +403,10 @@ def post(config, data, route="report", expected_credential=None):
         raise ValueError("Unexpected publisher response")
 
 
-def send(config, data):
+def send(config, data, expected_credential=None):
     global outcome
     try:
-        post(config, data)
+        post(config, data, expected_credential=expected_credential)
         outcome = "sent"
     except error.HTTPError as exc:
         outcome = "HTTP " + str(exc.code)
@@ -416,9 +422,51 @@ def event_scope(config, server, name, account):
     return (server, name, account, config["endpoint"], hashlib.sha256(credential).digest())
 
 
+def buffer_event(scope, event, report_at=None):
+    with event_lock:
+        event_buffer.append((scope, event, report_at))
+
+
+def connection_event(kind):
+    return {"kind": kind, "at": int(time.time()), "id": str(uuid.uuid4())}
+
+
+def disconnected():
+    global active_game_frame, lost_game_scope, game_loading, next_report
+    game_loading = True
+    if active_game_frame is not None:
+        lost_game_scope, at = active_game_frame
+        active_game_frame = None
+        buffer_event(lost_game_scope, connection_event("game_disconnect"), at)
+        next_report = 0
+
+
+def connected():
+    global game_loading, active_game_frame
+    game_loading = True
+    active_game_frame = None
+
+
+def joined_game():
+    global game_loading, active_game_frame, next_report
+    # A selected character has no native data yet. Wait for its first sample.
+    active_game_frame = None
+    game_loading = False
+    next_report = 0
+
+
+def observe_game_frame(config, report):
+    global active_game_frame, lost_game_scope
+    scope = event_scope(config, report["server"], report["name"], report.get("game_account_id"))
+    active_game_frame = (scope, report["at"])
+    if lost_game_scope == scope:
+        buffer_event(scope, connection_event("back_in_game"))
+    lost_game_scope = None
+
+
 def handle_event(t, data):
     kind = EVENT_TYPES.get(t)
-    if not kind:
+    if not kind or game_loading:
         return
     try:
         me = get_character_data() or {}
@@ -437,49 +485,83 @@ def handle_event(t, data):
                 data = item.get("name")
             else:
                 data = None
-        if kind in ("unique","attack","gm","drop","rare_drop") and isinstance(data,str):
+        if kind in ("unique","attack","gm","hunter","thief","drop","rare_drop") and isinstance(data,str):
             name = data.strip()[:120]
             if name and name.isprintable():
                 event["label"] = name
         scope = event_scope(config,me["server"],me["name"],me.get("account_id"))
-        with event_lock:
-            event_buffer.append((scope, event))
+        buffer_event(scope, event)
     except (OSError, ValueError, TypeError, KeyError):
         return
 
 
-def publish_events(config, report):
-    with event_lock:
-        if not event_buffer:
-            return
-    try:
-        target = event_scope(config, report["server"], report["name"], report.get("game_account_id"))
-    except (OSError, KeyError):
-        return
-    now = int(time.time())
-    with event_lock:
-        batch = [e for identity,e in event_buffer if identity==target and now-86400<=e["at"]<=now+75][:128]
-    if not batch:
-        return
-    envelope = {k: report[k] for k in ("server","name","at")}
+def deliver_events(config, target, report_at, batch):
+    envelope = {"server": target[0], "name": target[1], "at": report_at}
     try:
         post(config, dict(envelope, events=batch), "events", expected_credential=target[-1])
+    except error.HTTPError as exc:
+        code = exc.code
+        exc.close()
+        # The last native sample can have failed to reach the API. Fall back
+        # only to a confirmed report for this exact installation and character.
+        if (code != 409 or not last_confirmed_game_frame or last_confirmed_game_frame[0] != target
+                or last_confirmed_game_frame[1] == report_at or any(e["kind"] != "game_disconnect" for e in batch)):
+            return
+        try:
+            post(config, dict(envelope, at=last_confirmed_game_frame[1], events=batch), "events", expected_credential=target[-1])
+        except (OSError, ValueError):
+            return
     except (OSError, ValueError):
         return
     delivered = {e["id"] for e in batch}
     with event_lock:
-        kept = [(identity,e) for identity,e in event_buffer if e["id"] not in delivered and e["at"]>=now-86400]
+        kept = [entry for entry in event_buffer if entry[1]["id"] not in delivered]
         event_buffer.clear()
         event_buffer.extend(kept)
 
 
+def publish_events(config, report=None, target=None):
+    now = int(time.time())
+    with event_lock:
+        entries = [entry for entry in event_buffer if now-86400 <= entry[1]["at"] <= now+75]
+        event_buffer.clear()
+        event_buffer.extend(entries)
+    if not entries:
+        return
+    if report is not None and target is None:
+        try:
+            target = event_scope(config, report["server"], report["name"], report.get("game_account_id"))
+        except (OSError, ValueError, KeyError):
+            return
+    batches = {}
+    for scope, event, anchor in entries:
+        if scope == target:
+            at = report["at"]
+        elif anchor is not None and scope[3] == config["endpoint"] and selected(config, {"server":scope[0], "name":scope[1]}):
+            # The last report still identifies the character while it is offline.
+            at = anchor
+        else:
+            continue
+        batch = batches.setdefault((scope, at), [])
+        if len(batch) < 128:
+            batch.append(event)
+    for (scope, at), batch in batches.items():
+        deliver_events(config, scope, at, batch)
+
+
 def publish(config, data, containers, nearby=None, protection=None):
-    global last_containers, last_protection
-    send(config, data)
+    global last_containers, last_protection, last_confirmed_game_frame, outcome
+    try:
+        scope = event_scope(config, data["server"], data["name"], data.get("game_account_id"))
+    except (OSError, ValueError, KeyError) as exc:
+        outcome = type(exc).__name__
+        return
+    send(config, data, scope[-1])
     if outcome != "sent":
         last_containers = None
         return
-    publish_events(config, data)
+    last_confirmed_game_frame = (scope, data["at"])
+    publish_events(config, data, scope)
     envelope = {k: data[k] for k in ("server", "name", "at")}
     if nearby is not None:
         try:
@@ -590,7 +672,7 @@ def handle_command():
         same_character = all(target[k] == cmd.get(k) == me.get(k) for k in ("server", "name"))
         actions = {"start_bot": start_bot, "stop_bot": stop_bot}
         action = actions.get(cmd.get("action"))
-        if (cfg == config and matches(cfg.get("command_characters"), me) and same_character and selected(cfg, me)
+        if (not game_loading and cfg == config and matches(cfg.get("command_characters"), me) and same_character and selected(cfg, me)
                 and type(cmd.get("expires")) is int and time.time() < cmd["expires"]):
             # phBot's native API must run on the plugin's event thread.
             if cmd.get("action") == "set_training_radius":
@@ -604,6 +686,7 @@ def handle_command():
 
 def event_loop():
     global next_report, worker, last_message, outcome, active_config, next_poll, command_worker
+    global active_game_frame, lost_game_scope
     handle_command()
     now = time.monotonic()
     if now >= next_report and not (worker and worker.is_alive()):
@@ -614,11 +697,12 @@ def event_loop():
         try:
             active_config = read_config()
             if active_config:
-                me = get_character_data() or {}
+                me = {} if game_loading else get_character_data() or {}
                 if me.get("name") and me.get("server") and me.get("level") and selected(active_config, me):
                     containers = {}
                     nearby = {}
                     payload = collect(me, containers, nearby)
+                    observe_game_frame(active_config, payload)
                     payload["bot_controls"] = matches(active_config.get("command_characters"), me)
                     payload["radius_controls"] = radius_enabled(active_config, me)
                     protection = None
@@ -628,10 +712,18 @@ def event_loop():
                         protection = (optional_read("get_config_path"), expected)
                     worker = threading.Thread(target=publish, args=(active_config, payload, containers, nearby, protection), daemon=True)
                     worker.start()
+                else:
+                    if me.get("name") and me.get("server"):
+                        active_game_frame = lost_game_scope = None
+                    with event_lock:
+                        pending_disconnect = any(anchor is not None for _, _, anchor in event_buffer)
+                    if pending_disconnect:
+                        worker = threading.Thread(target=publish_events, args=(active_config,), daemon=True)
+                        worker.start()
         except Exception as exc:
             active_config = None
             outcome = type(exc).__name__
-    if not active_config or not active_config.get("command_characters") or now < next_poll:
+    if game_loading or not active_config or not active_config.get("command_characters") or now < next_poll:
         return
     if command_worker and command_worker.is_alive():
         return

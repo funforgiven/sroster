@@ -2,6 +2,80 @@ use crate::{db::App, history::record_report, telemetry::Previous};
 use serde_json::json;
 
 #[tokio::test]
+async fn disconnect_retries_use_the_exact_last_report_without_refreshing_presence() {
+    use crate::{auth, router, tests::fixture};
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+
+    let (_tmp, app, _) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let now = chrono::Utc::now().timestamp();
+    let last = now - 300;
+    app.db(move |db| {
+        db.execute(
+            "UPDATE sroster_installation SET credential_digest=?1 WHERE id=1",
+            [hash],
+        )?;
+        db.execute(
+            "UPDATE sroster_character SET reported_at=?1,received_at=datetime(?1,'unixepoch')",
+            [last],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let service = router(app.clone());
+    let id = uuid::Uuid::new_v4();
+    let send = async |at: i64, kind: &str, label: Option<&str>| {
+        let body = json!({"server":"Legion","name":"Blade","at":at,
+            "events":[{"id":id,"at":now,"kind":kind,"label":label}]});
+        let req = Request::post("/v1/events")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        service.clone().oneshot(req).await.unwrap().status()
+    };
+    assert_eq!(send(last - 1, "game_disconnect", None).await, 409);
+    assert_eq!(send(last, "back_in_game", None).await, 400);
+    assert_eq!(send(last, "hunter", Some("Fixture trader")).await, 400);
+    assert_eq!(
+        send(last, "game_disconnect", Some("Unexpected label")).await,
+        400
+    );
+    assert_eq!(send(last, "game_disconnect", None).await, 204);
+    assert_eq!(send(last, "game_disconnect", None).await, 204);
+    app.db(move |db| {
+        assert_eq!(
+            db.query_row(
+                "SELECT unixepoch(received_at) FROM sroster_character",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            last
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM gameplay_alerts WHERE kind='game_disconnect'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            1
+        );
+        db.execute(
+            "UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(send(last, "game_disconnect", None).await, 401);
+}
+
+#[tokio::test]
 async fn adjacent_level_durations_require_uninterrupted_observations_in_the_same_progression() {
     let temp = tempfile::tempdir().unwrap();
     let app = App::new(

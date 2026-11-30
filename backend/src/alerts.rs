@@ -16,6 +16,10 @@ use crate::{
 };
 
 const KINDS: &[&str] = &[
+    "game_disconnect",
+    "back_in_game",
+    "hunter",
+    "thief",
     "offline",
     "observed_bot_stop",
     "level_up",
@@ -30,6 +34,7 @@ const KINDS: &[&str] = &[
     "drop",
 ];
 const DEFAULTS: &[&str] = &[
+    "game_disconnect",
     "offline",
     "observed_bot_stop",
     "level_up",
