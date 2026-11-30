@@ -455,7 +455,8 @@ CREATE TABLE IF NOT EXISTS alert_preferences (
     in_app INTEGER NOT NULL,
     shared INTEGER NOT NULL,
     kinds TEXT NOT NULL CHECK(json_valid(kinds)),
-    no_progress_minutes INTEGER NOT NULL DEFAULT 15 CHECK(no_progress_minutes IN (10,15,20,30,60))
+    no_progress_minutes INTEGER NOT NULL DEFAULT 15 CHECK(no_progress_minutes IN (10,15,20,30,60)),
+    watch_terms TEXT NOT NULL DEFAULT '[]' CHECK(json_type(watch_terms)='array')
 );
 
 CREATE TABLE IF NOT EXISTS alert_no_progress_episodes (

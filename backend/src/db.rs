@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 40;
+const SCHEMA_VERSION: i64 = 41;
 
 #[derive(Clone)]
 pub struct App {
@@ -124,6 +124,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
         tx.execute_batch("ALTER TABLE alert_preferences ADD COLUMN no_progress_minutes INTEGER NOT NULL DEFAULT 15
             CHECK(no_progress_minutes IN (10,15,20,30,60))")?;
     }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('alert_preferences') WHERE name='watch_terms'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE alert_preferences ADD COLUMN watch_terms TEXT NOT NULL DEFAULT '[]' CHECK(json_type(watch_terms)='array')")?;
+    }
     if new_gold_samples {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
     }
@@ -188,6 +191,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_40_keeps_alert_choices_and_starts_with_an_empty_watch_list() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE alert_preferences DROP COLUMN watch_terms;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,no_progress_minutes)
+            VALUES(1,7,0,1,'[\"rare_drop\"]',20);
+            PRAGMA user_version=40;").unwrap();
+        initialize(&mut db).unwrap();
+        let prefs: (i64, bool, bool, String, i64, String) = db.query_row(
+            "SELECT revision,in_app,shared,kinds,no_progress_minutes,watch_terms FROM alert_preferences WHERE player=1", [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+        ).unwrap();
+        assert_eq!(prefs, (7,false,true,"[\"rare_drop\"]".into(),20,"[]".into()));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_39_preserves_the_drop_source_and_category() {
@@ -345,7 +366,7 @@ mod tests {
         );
         db.execute_batch(&old).unwrap();
         db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','user','name','friend');
-            INSERT INTO alert_preferences VALUES(1,4,0,1,'[\"death\"]');
+            INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES(1,4,0,1,'[\"death\"]');
             PRAGMA user_version=7;").unwrap();
         initialize(&mut db).unwrap();
         let found = db.query_row(

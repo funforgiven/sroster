@@ -39,7 +39,14 @@ const KINDS: &[&str] = &[
     "alchemy",
     "rare_drop",
     "drop",
+    "drop_weapons",
+    "drop_armor",
+    "drop_shields",
+    "drop_accessories",
 ];
+const ITEM_WATCH: &str = "item_watch";
+const WATCH_LIMIT: usize = 100;
+const WATCH_TERM_LENGTH: usize = 120;
 const DEFAULTS: &[&str] = &[
     "game_disconnect",
     "offline",
@@ -64,12 +71,37 @@ pub struct Preferences {
     shared: bool,
     kinds: Vec<String>,
     no_progress_minutes: Option<i64>,
+    watch_terms: Option<Vec<String>>,
+}
+
+fn normalized_term(term: &str) -> String {
+    term.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+fn normalize_watch_terms(terms: Vec<String>) -> Result<Vec<String>> {
+    let invalid = || ApiError(StatusCode::BAD_REQUEST, "Use up to 100 different item watch terms of 1 to 120 characters.");
+    if terms.len() > WATCH_LIMIT {
+        return Err(invalid());
+    }
+    let mut unique = HashSet::new();
+    terms.into_iter().map(|raw| {
+        let normalized = normalized_term(&raw);
+        if raw.chars().any(char::is_control) || normalized.is_empty()
+            || normalized.chars().count() > WATCH_TERM_LENGTH || !unique.insert(normalized.clone()) {
+            return Err(invalid());
+        }
+        Ok(normalized)
+    }).collect()
+}
+
+fn parse_settings<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T> {
+    serde_json::from_str(raw).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Alert settings unavailable."))
 }
 
 fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
     let row = db
         .query_row(
-            "SELECT revision,in_app,shared,kinds,no_progress_minutes FROM alert_preferences WHERE player=?1",
+            "SELECT revision,in_app,shared,kinds,no_progress_minutes,watch_terms FROM alert_preferences WHERE player=?1",
             [player],
             |r| {
                 Ok((
@@ -78,17 +110,19 @@ fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
                     r.get::<_, bool>(2)?,
                     r.get::<_, String>(3)?,
                     r.get::<_, i64>(4)?,
+                    r.get::<_, String>(5)?,
                 ))
             },
         )
         .optional()?;
-    let Some((revision, in_app, shared, raw, minutes)) = row else {
+    let Some((revision, in_app, shared, raw, minutes, watch)) = row else {
         return Ok(Preferences {
             revision: 0,
             in_app: true,
             shared: false,
             kinds: DEFAULTS.iter().map(|s| s.to_string()).collect(),
             no_progress_minutes: Some(DEFAULT_PROGRESS_MINUTES),
+            watch_terms: Some(Vec::new()),
         });
     };
     Ok(Preferences {
@@ -96,12 +130,8 @@ fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
         in_app,
         shared,
         no_progress_minutes: Some(minutes),
-        kinds: serde_json::from_str(&raw).map_err(|_| {
-            ApiError(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Alert settings unavailable.",
-            )
-        })?,
+        kinds: parse_settings(&raw)?,
+        watch_terms: Some(parse_settings(&watch)?),
     })
 }
 
@@ -130,16 +160,19 @@ pub async fn save(
     if prefs.no_progress_minutes.is_some_and(|minutes| !PROGRESS_MINUTES.contains(&minutes)) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Choose a supported no-progress duration."));
     }
+    prefs.watch_terms = prefs.watch_terms.take().map(normalize_watch_terms).transpose()?;
     let saved=app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let previous=preferences(&tx,user.id)?;
         if previous.revision!=prefs.revision {return Err(ApiError(StatusCode::CONFLICT,"Alert settings changed in another session."));}
         prefs.revision+=1;
         prefs.no_progress_minutes = prefs.no_progress_minutes.or(previous.no_progress_minutes);
-        tx.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,no_progress_minutes) VALUES(?1,?2,?3,?4,?5,?6)
+        prefs.watch_terms = prefs.watch_terms.or(previous.watch_terms);
+        tx.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,no_progress_minutes,watch_terms) VALUES(?1,?2,?3,?4,?5,?6,?7)
             ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,in_app=excluded.in_app,shared=excluded.shared,
-                kinds=excluded.kinds,no_progress_minutes=excluded.no_progress_minutes",
-            params![user.id,prefs.revision,prefs.in_app,prefs.shared,json!(prefs.kinds).to_string(),prefs.no_progress_minutes])?;
+                kinds=excluded.kinds,no_progress_minutes=excluded.no_progress_minutes,watch_terms=excluded.watch_terms",
+            params![user.id,prefs.revision,prefs.in_app,prefs.shared,json!(prefs.kinds).to_string(),prefs.no_progress_minutes,
+                json!(prefs.watch_terms.as_deref().unwrap_or_default()).to_string()])?;
         tx.commit()?;Ok(prefs)
     }).await?;
     Ok(Json(json!({"settings":saved,"available":KINDS,"no_progress_options":PROGRESS_MINUTES})))
@@ -150,13 +183,33 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
     if !KINDS.contains(&kind) {
         return Ok(());
     }
-    deliver(db, event, kind)?;
+    deliver(db, event, kind, None)?;
+    if matches!(kind, "drop" | "rare_drop") {
+        let (category, name): (Option<String>, Option<String>) = db.query_row(
+            "SELECT d.category,e.label FROM character_events e
+             LEFT JOIN drop_items d ON d.event=e.id AND d.source='equipment' WHERE e.id=?1",
+            [event], |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let rule = match category.as_deref() {
+            Some("weapons") => Some("drop_weapons"),
+            Some("armor") => Some("drop_armor"),
+            Some("shields") => Some("drop_shields"),
+            Some("accessories") => Some("drop_accessories"),
+            _ => None,
+        };
+        if let Some(rule) = rule {
+            deliver(db, event, rule, None)?;
+        }
+        if let Some(label) = name.as_deref().map(normalized_term).filter(|label| !label.is_empty()) {
+            deliver(db, event, ITEM_WATCH, Some(&label))?;
+        }
+    }
     if kind == "death" {
         let repeated:bool=db.query_row("SELECT (SELECT count(*) FROM character_events d WHERE d.character=e.character
             AND d.account IS e.account AND d.kind='death' AND d.at BETWEEN e.at-1800 AND e.at)>=3 FROM character_events e WHERE id=?1",
             [event],|r|r.get(0))?;
         if repeated {
-            deliver(db, event, "repeated_deaths")?;
+            deliver(db, event, "repeated_deaths", None)?;
         }
     }
     Ok(())
@@ -174,17 +227,21 @@ const EVENT_RECIPIENTS: &str = "WITH source AS (
           WHERE s.kind='no_progress'
     )";
 
-fn deliver(db: &Connection, event: i64, kind: &str) -> Result<()> {
+const EVENT_RULE_MATCH: &str = "(CASE WHEN ?2='item_watch' THEN
+    EXISTS(SELECT 1 FROM json_each(p.watch_terms) WHERE type='text' AND value<>'' AND instr(?4,value)>0)
+    ELSE EXISTS(SELECT 1 FROM json_each(coalesce(p.kinds,?3)) WHERE value=?2) END)";
+
+fn deliver(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -> Result<()> {
     // Both channels use the same current character scope and explicit shared-alert opt-in.
     db.execute(&format!("{EVENT_RECIPIENTS}
     INSERT INTO gameplay_alerts(recipient,event,kind,at)
     SELECT r.recipient,s.id,?2,s.at FROM recipients r CROSS JOIN source s LEFT JOIN alert_preferences p ON p.player=r.recipient
-    WHERE coalesce(p.in_app,1)=1 AND EXISTS(SELECT 1 FROM json_each(coalesce(p.kinds,?3)) WHERE value=?2)
+    WHERE coalesce(p.in_app,1)=1 AND {EVENT_RULE_MATCH}
         AND (?2!='repeated_deaths' OR NOT EXISTS(SELECT 1 FROM gameplay_alerts a JOIN character_events d ON d.id=a.event
            WHERE a.recipient=r.recipient AND a.kind=?2 AND d.character=s.character AND d.account IS s.account AND abs(d.at-s.at)<1800))
-    ON CONFLICT(recipient,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string()])?;
-    discord::enqueue_event(db, event, kind)?;
-    push::enqueue_event(db, event, kind)?;
+    ON CONFLICT(recipient,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string(),watch_label])?;
+    discord::enqueue_event(db, event, kind, watch_label)?;
+    push::enqueue_event(db, event, kind, watch_label)?;
     Ok(())
 }
 

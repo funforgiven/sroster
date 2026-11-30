@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api, post } from "./lib/api";
@@ -6,6 +7,7 @@ import { PageTour } from "./guided-tours";
 import { QuietHours } from "./quiet-hours";
 import { DiscordAlerts } from "./discord-alerts";
 import { PushAlerts } from "./push-alerts";
+import { useSession } from "./lib/session";
 
 type Settings = {
   revision: number;
@@ -13,6 +15,7 @@ type Settings = {
   shared: boolean;
   kinds: string[];
   no_progress_minutes: number;
+  watch_terms?: string[];
 };
 type Options = { settings: Settings; available: string[]; no_progress_options: number[] };
 type Alert = {
@@ -45,14 +48,27 @@ const names: Record<string, string> = {
   unique: "Unique spawned",
   alchemy: "Alchemy finished",
   rare_drop: "Rare equipment drop",
-  drop: "Equipment drop",
+  drop: "Standard equipment drop",
+  drop_weapons: "Weapon drop",
+  drop_armor: "Armor drop",
+  drop_shields: "Shield drop",
+  drop_accessories: "Accessory drop",
+  item_watch: "Watched item drop",
   test: "Test alert",
 };
+const triggerGroups = [
+  ["Botting stopped", ["offline", "game_disconnect", "back_in_game", "observed_bot_stop", "no_progress", "death", "repeated_deaths", "transport_death"]],
+  ["People around you", ["gm", "attack", "hunter", "thief"]],
+  ["Progress and loot", ["level_up", "unique", "alchemy"]],
+  ["Drops", ["rare_drop", "drop_weapons", "drop_armor", "drop_shields", "drop_accessories", "drop"]],
+] as const;
 const settingsKey = ["alert-settings"],
   inboxKey = ["game-alerts"];
 
 export function Alerts({ csrf }: { csrf: string }) {
   const client = useQueryClient();
+  const session = useSession();
+  const [watchTerm, setWatchTerm] = useState("");
   const settings = useQuery({
     queryKey: settingsKey,
     queryFn: () => api<Options>("/api/alerts/settings"),
@@ -82,6 +98,8 @@ export function Alerts({ csrf }: { csrf: string }) {
     onSuccess: update,
   });
   const prefs = settings.data?.settings;
+  const terms = prefs?.watch_terms ?? [];
+  const disabled = !csrf || session.data?.user?.locked === true || save.isPending;
   return (
     <>
       <h1>Alerts</h1>
@@ -102,69 +120,92 @@ export function Alerts({ csrf }: { csrf: string }) {
         </p>
       )}
       {prefs && (
-        <section className="panel alert-settings">
-          <h2>In-app alerts</h2>
+        <section className="panel">
+          <h2>Where to send alerts</h2>
           <div className="actions">
             <label>
               <input
                 type="checkbox"
                 checked={prefs.in_app}
-                disabled={save.isPending}
+                disabled={disabled}
                 onChange={(e) =>
                   save.mutate({ ...prefs, in_app: e.target.checked })
                 }
               />{" "}
-              Receive in-app alerts
+              In the app
             </label>
             <Button
               variant="outline"
-              disabled={!prefs.in_app || test.isPending}
+              disabled={disabled || !prefs.in_app || test.isPending}
               onClick={() => test.mutate()}
             >
               Send test alert
             </Button>
           </div>
           {test.error && <p role="alert">{test.error.message}</p>}
-          <fieldset disabled={save.isPending}>
-            <legend>Events</legend>
-            {settings.data?.available.map((kind) => (
-              <label key={kind}>
-                <input
-                  type="checkbox"
-                  checked={prefs.kinds.includes(kind)}
-                  onChange={(e) =>
-                    save.mutate({
+        </section>
+      )}
+      <PushAlerts />
+      <DiscordAlerts />
+      {prefs && (
+        <section className="panel alert-settings">
+          <h2>What sends an alert</h2>
+          {triggerGroups.map(([title, group]) => {
+            const available = group.filter((kind) => settings.data?.available.includes(kind));
+            if (available.length === 0) return null;
+            return <fieldset key={title} disabled={disabled}>
+              <legend>{title}</legend>
+              {available.map((kind) => (
+                <label key={kind}>
+                  <input type="checkbox" checked={prefs.kinds.includes(kind)}
+                    onChange={(event) => save.mutate({
                       ...prefs,
-                      kinds: e.target.checked
+                      kinds: event.target.checked
                         ? [...prefs.kinds, kind]
-                        : prefs.kinds.filter((k) => k !== kind),
-                    })
-                  }
-                />
-                {names[kind]}
-              </label>
-            ))}
-            {prefs.kinds.includes("no_progress") && (
-              <label>
-                No progress after{" "}
-                <select
-                  value={prefs.no_progress_minutes}
-                  onChange={(e) =>
-                    save.mutate({ ...prefs, no_progress_minutes: Number(e.target.value) })
-                  }
-                >
-                  {settings.data?.no_progress_options.map((minutes) => (
-                    <option key={minutes} value={minutes}>{minutes} minutes</option>
-                  ))}
-                </select>
-              </label>
-            )}
+                        : prefs.kinds.filter((selected) => selected !== kind),
+                    })} />
+                  {names[kind]}
+                </label>
+              ))}
+              {title === "Botting stopped" && prefs.kinds.includes("no_progress") && (
+                <label>
+                  No progress after{" "}
+                  <select value={prefs.no_progress_minutes} onChange={(event) =>
+                    save.mutate({ ...prefs, no_progress_minutes: Number(event.target.value) })}>
+                    {settings.data?.no_progress_options.map((minutes) => (
+                      <option key={minutes} value={minutes}>{minutes} minutes</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </fieldset>;
+          })}
+          <fieldset className="alert-watch-list" disabled={disabled}>
+            <legend>Items on my list</legend>
+            <p>Match a term against the name of a recorded drop.</p>
+            <form className="actions" onSubmit={(event) => {
+              event.preventDefault();
+              const term = watchTerm.trim();
+              if (disabled || !term) return;
+              save.mutate({ ...prefs, watch_terms: [...terms, term] }, { onSuccess: () => setWatchTerm("") });
+            }}>
+              <label>Item name or words <input required value={watchTerm}
+                onChange={(event) => setWatchTerm(event.target.value)} /></label>
+              <Button type="submit" disabled={!watchTerm.trim()}>Add</Button>
+            </form>
+            {terms.length > 0 && <ul>{terms.map((term) => <li className="actions" key={term}>
+              <span>{term}</span>
+              <Button type="button" variant="outline" aria-label={`Remove ${term}`}
+                onClick={() => save.mutate({ ...prefs, watch_terms: terms.filter((saved) => saved !== term) })}>
+                Remove
+              </Button>
+            </li>)}</ul>}
           </fieldset>
           <label>
             <input
               type="checkbox"
               checked={prefs.shared}
-              disabled={save.isPending}
+              disabled={disabled}
               onChange={(e) =>
                 save.mutate({ ...prefs, shared: e.target.checked })
               }
@@ -174,8 +215,6 @@ export function Alerts({ csrf }: { csrf: string }) {
         </section>
       )}
       <QuietHours labels={names} />
-      <DiscordAlerts />
-      <PushAlerts />
       <section>
         <h2>
           Recent alerts

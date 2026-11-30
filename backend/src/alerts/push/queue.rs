@@ -1,5 +1,5 @@
 use super::{missing_device, unavailable};
-use super::super::{DEFAULTS, EVENT_RECIPIENTS, delivery::{self, Content, Source}};
+use super::super::{DEFAULTS, EVENT_RECIPIENTS, EVENT_RULE_MATCH, delivery::{self, Content, Source}};
 use crate::db::{ApiError, Result};
 use axum::http::StatusCode;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -8,18 +8,18 @@ use serde_json::json;
 const WINDOW: i64 = 15 * 60;
 const RETENTION: i64 = 7 * 86400;
 
-pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str) -> Result<()> {
+pub(crate) fn enqueue_event(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -> Result<()> {
     db.execute(&format!("{EVENT_RECIPIENTS}
         INSERT INTO push_alert_deliveries(device,event,kind,occurred_at,created,due)
         SELECT d.id,s.id,?2,s.at,unixepoch(),unixepoch() FROM recipients r CROSS JOIN source s
         JOIN push_devices d ON d.player=r.recipient AND (d.expires IS NULL OR d.expires>unixepoch())
         LEFT JOIN alert_preferences p ON p.player=r.recipient
-        WHERE s.at>unixepoch()-900 AND EXISTS(SELECT 1 FROM json_each(coalesce(p.kinds,?3)) WHERE value=?2)
+        WHERE s.at>unixepoch()-900 AND {EVENT_RULE_MATCH}
           AND (?2!='repeated_deaths' OR NOT EXISTS(
             SELECT 1 FROM push_alert_deliveries h JOIN character_events e ON e.id=h.event
             WHERE h.device=d.id AND h.kind=?2 AND h.state IN ('queued','sending','sent','unconfirmed')
               AND e.character=s.character AND e.account IS s.account AND abs(e.at-s.at)<1800))
-        ON CONFLICT(device,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string()])?;
+        ON CONFLICT(device,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string(),watch_label])?;
     Ok(())
 }
 

@@ -7,6 +7,84 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn drop_rules_use_typed_categories_and_private_watch_terms_on_every_channel() {
+    let (_temp, app, friend) = fixture().await;
+    let api = router(app.clone());
+    let save = async |body: Value| {
+        let response = api.clone().oneshot(Request::put("/api/alerts/settings")
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = response.status();
+        let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 16000).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let kinds = json!(["drop_weapons", "drop_armor", "drop_shields", "drop_accessories"]);
+    let request = |revision| json!({"revision":revision,"in_app":true,"shared":true,"kinds":kinds});
+    let mut duplicate = request(0);
+    duplicate["watch_terms"] = json!(["ÉBÈNE  BOW", "ébène bow"]);
+    assert_eq!(save(duplicate).await.0, 400);
+    let mut first = request(0);
+    first["watch_terms"] = json!(["  ÉBÈNE  BOW ", "bow"]);
+    let (status, prefs) = save(first).await;
+    assert_eq!(status, 200);
+    assert_eq!(prefs["settings"]["watch_terms"], json!(["ébène bow", "bow"]));
+    assert_eq!(save(request(1)).await.1["settings"]["watch_terms"], json!(["ébène bow", "bow"]));
+
+    app.db(|db| {
+        let tx = db.transaction()?;
+        tx.execute_batch("INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(2,1,1,X'00');
+          INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+          VALUES('phone',2,'endpoint','browser','session',X'01','vapid','Phone',unixepoch());")?;
+        for (key, kind, name, category) in [
+            ("first", "rare_drop", "Ébène bow", Some("weapons")),
+            ("second", "drop", "Armor", Some("armor")),
+            ("third", "drop", "Shield", Some("shields")),
+            ("fourth", "drop", "Ring", Some("accessories")),
+            ("untyped", "drop", "Ring", None),
+        ] {
+            let id: i64 = tx.query_row("INSERT INTO character_events(character,event_key,at,kind,label)
+                VALUES(1,?1,unixepoch(),?2,?3) RETURNING id", params![key,kind,name], |r| r.get(0))?;
+            if let Some(category) = category {
+                tx.execute("INSERT INTO drop_items(event,source,category) VALUES(?1,'equipment',?2)", params![id,category])?;
+            }
+            event(&tx, id, kind)?;
+            event(&tx, id, kind)?;
+        }
+        let kinds = |sql: &str| -> Result<Vec<String>> {
+            Ok(tx.prepare(sql)?.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?)
+        };
+        let expected = ["drop_accessories", "drop_armor", "drop_shields", "drop_weapons", ITEM_WATCH];
+        for sql in [
+            "SELECT kind FROM gameplay_alerts WHERE recipient=2 ORDER BY kind",
+            "SELECT kind FROM discord_alert_deliveries WHERE recipient=2 ORDER BY kind",
+            "SELECT kind FROM push_alert_deliveries WHERE device='phone' ORDER BY kind",
+        ] {
+            assert_eq!(kinds(sql)?, expected.map(str::to_owned).to_vec());
+        }
+        assert_eq!(kinds("SELECT kind FROM gameplay_alerts WHERE recipient=1")?, vec!["rare_drop".to_owned()]);
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+
+    let mut clear = request(2);
+    clear["watch_terms"] = json!([]);
+    assert_eq!(save(clear).await.0, 200);
+    app.db(|db| {
+        let id = db.query_row("SELECT id FROM character_events WHERE event_key='first'", [], |r| r.get(0))?;
+        let mut source = delivery::Source { player:2,event:Some(id),note:None,reminder:None,
+            kind:ITEM_WATCH.to_owned(),occurred_at:0 };
+        assert!(delivery::content(db, &source)?.is_none());
+        source.kind = "drop_weapons".to_owned();
+        assert!(delivery::content(db, &source)?.is_some());
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        assert!(delivery::content(db, &source)?.is_none());
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn event_alerts_require_enabled_rules_and_current_access() {
     let (_temp, app, friend) = fixture().await;
     let owner = auth::random();

@@ -1,4 +1,4 @@
-use super::{preferences, quiet};
+use super::{ITEM_WATCH, normalized_term, preferences, quiet};
 use crate::{db::Result, roster::VISIBLE};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -39,23 +39,29 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
         }
         kind => {
             let rules = preferences(db, source.player)?;
-            if !rules.kinds.iter().any(|selected| selected == kind) {
+            if kind != ITEM_WATCH && !rules.kinds.iter().any(|selected| selected == kind) {
                 return Ok(None);
             }
-            let sql = format!("SELECT c.id,c.name,c.server,e.amount FROM character_events e
+            let sql = format!("SELECT c.id,c.name,c.server,e.amount,e.label FROM character_events e
                 JOIN sroster_character c ON c.id=e.character
                 WHERE e.id=?2 AND (c.owner_id=?1 OR (?3 AND e.account IS c.account_id AND {VISIBLE}))
                 AND (e.kind!='no_progress' OR (e.account IS c.account_id
                     AND unixepoch(c.received_at)>=unixepoch()-90
                     AND EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
                     AND EXISTS(SELECT 1 FROM alert_no_progress_notices n WHERE n.event=e.id AND n.recipient=?1)))");
-            Ok(db.query_row(
+            let matched = db.query_row(
                 &sql, params![source.player,source.event,rules.shared],
-                |r| Ok(Content::Event {
+                |r| Ok((Content::Event {
                     character:r.get(0)?, name:r.get(1)?, server:r.get(2)?, kind:kind.to_owned(),
                     amount: if matches!(kind, "level_up" | "no_progress") { r.get(3)? } else { None },
-                }),
-            ).optional()?)
+                }, r.get::<_, Option<String>>(4)?)),
+            ).optional()?;
+            Ok(matched.filter(|(_, label)| {
+                kind != ITEM_WATCH || label.as_deref().map(normalized_term).is_some_and(|label| {
+                    rules.watch_terms.as_deref().unwrap_or_default().iter()
+                        .any(|term| !term.is_empty() && label.contains(term.as_str()))
+                })
+            }).map(|(content, _)| content))
         }
     }
 }
@@ -85,6 +91,11 @@ pub(super) fn label(kind: &str) -> &str {
         "alchemy" => "Alchemy finished",
         "rare_drop" => "Rare equipment drop",
         "drop" => "Equipment drop",
+        "drop_weapons" => "Weapon drop",
+        "drop_armor" => "Armor drop",
+        "drop_shields" => "Shield drop",
+        "drop_accessories" => "Accessory drop",
+        ITEM_WATCH => "Watched item drop",
         _ => "Gameplay alert",
     }
 }

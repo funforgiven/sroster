@@ -654,6 +654,8 @@ body:has(.stream-page) {
   align-items: center;
   gap: 0.4rem;
 }
+.alert-settings .alert-watch-list { display: block; }
+.alert-watch-list input, .alert-watch-list li span { min-width: 0; overflow-wrap: anywhere; }
 
 .profile-settings summary {
   cursor: pointer;
