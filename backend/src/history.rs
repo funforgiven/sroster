@@ -338,7 +338,8 @@ pub async fn list(
     let kind = kind.to_string();
     let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
-        WHERE {VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
+        WHERE {VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
+        AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
         AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop'))
         OR (?6='equipment_drops' AND d.source='equipment') OR (?6='levels' AND e.kind IN ('level_up','job_level_up')) OR (?6='connection' AND e.kind IN
         ('first_report','reconnected','offline','game_disconnect','back_in_game','observed_bot_stop','bot_start','bot_stop')))

@@ -24,8 +24,12 @@ pub(super) fn payload(content: &Content, origin: &str) -> Value {
     let message = match content {
         Content::Test => "Sroster test alert. Discord delivery is working.".to_owned(),
         Content::Reminder => format!("A Sroster reminder is due. <{origin}/notifications>"),
-        Content::Event { character, name, server, kind, level } => {
-            let measured = level.map(|level| format!(" · {level}")).unwrap_or_default();
+        Content::Event { character, name, server, kind, amount } => {
+            let measured = match (kind.as_str(), amount) {
+                ("no_progress", Some(minutes)) => format!(" for at least {minutes} min"),
+                (_, Some(level)) => format!(" · {level}"),
+                _ => String::new(),
+            };
             format!(
                 "{}{measured} · {} · {}\n<{origin}/characters/{character}>",
                 label(kind),markdown_name(name),markdown_name(server),

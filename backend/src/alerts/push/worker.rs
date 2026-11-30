@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn notification_summary_omits_character_identity_and_classifies_provider_responses() {
         let notification = payload(&Content::Event {
-            character:19,name:"Private name".into(),server:"Private server".into(),kind:"death".into(),level:None,
+            character:19,name:"Private name".into(),server:"Private server".into(),kind:"death".into(),amount:None,
         });
         assert_eq!(notification["body"],"Died");
         assert_eq!(notification["path"],"/characters/19");

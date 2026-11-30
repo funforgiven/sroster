@@ -307,8 +307,24 @@ CREATE TABLE IF NOT EXISTS alert_preferences (
     revision INTEGER NOT NULL,
     in_app INTEGER NOT NULL,
     shared INTEGER NOT NULL,
-    kinds TEXT NOT NULL CHECK(json_valid(kinds))
+    kinds TEXT NOT NULL CHECK(json_valid(kinds)),
+    no_progress_minutes INTEGER NOT NULL DEFAULT 15 CHECK(no_progress_minutes IN (10,15,20,30,60))
 );
+
+CREATE TABLE IF NOT EXISTS alert_no_progress_episodes (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    started INTEGER NOT NULL,
+    received INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alert_no_progress_notices (
+    character INTEGER NOT NULL REFERENCES alert_no_progress_episodes(character) ON DELETE CASCADE,
+    recipient INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    event INTEGER NOT NULL REFERENCES character_events(id) ON DELETE CASCADE,
+    PRIMARY KEY(character,recipient)
+);
+CREATE INDEX IF NOT EXISTS no_progress_notice_event ON alert_no_progress_notices(event,recipient);
 
 CREATE TABLE IF NOT EXISTS alert_quiet_hours (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,

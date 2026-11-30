@@ -126,6 +126,8 @@ Discord delivery is available when the backend has `SROSTER_ALERT_KEY`, a secret
 
 Set `SROSTER_PUSH_VAPID_KEY` to an unpadded base64url P-256 PKCS#8 signing key and `SROSTER_PUSH_SUBJECT` to an operator HTTPS or mailto contact URI. Device push uses the separate `SROSTER_ALERT_KEY` to encrypt subscription data. Keep the VAPID key stable for the deployment so enrolled browsers can continue receiving alerts. From a secure browser, enable push under Alerts and send a device test. On iOS, open Sroster from the Home Screen to enroll. Each browser opts in separately. Restored databases require devices to enroll again. [Apple Web Push requirements](https://developer.apple.com/documentation/usernotifications/sending-web-push-notifications-in-web-apps-and-browsers)
 
+Enable **Stuck: no progress** in Alerts and choose a wait of 10, 15, 20, 30 or 60 minutes. It uses continuous EXP, SP, carried gold and kill reports from a living, botting character with a known inactive trace state. Each selected delivery channel uses the same detection and your own threshold.
+
 ## Back up and restore the local database
 
 Use SQLite’s online backup while the API is running. Choose a private destination directory on a protected volume. The tool checks database integrity and foreign keys, strips browser sessions and pending sign-ins, and writes a new owner-readable file. The example paths below refer to a private directory you control.

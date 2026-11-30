@@ -106,7 +106,7 @@ async fn queued_shared_alerts_recheck_access_and_provider_expiry_removes_only_th
     let (_tmp, app, _) = fixture().await;
     app.db(|db| {
         let now = Utc::now().timestamp();
-        db.execute_batch("INSERT INTO alert_preferences VALUES(2,1,0,1,'[\"death\"]');
+        db.execute_batch("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES(2,1,0,1,'[\"death\"]');
           INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
             VALUES('home',2,'one','one','one',X'01','vapid','Home',unixepoch()),
                   ('phone',2,'two','two','two',X'02','vapid','Phone',unixepoch());

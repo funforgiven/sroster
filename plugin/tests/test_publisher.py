@@ -74,6 +74,13 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(data["inventory"][0]["quantity"], 19)
         self.assertNotIn("private-fixture", req.data.decode())
 
+    def test_no_progress_session_marker_changes_when_the_game_rejoins(self):
+        first = self.plugin.collect(self.plugin.get_character_data())["game_session"]
+        self.assertRegex(first, r"^[a-f0-9]{32}$")
+        self.assertEqual(first, self.plugin.collect(self.plugin.get_character_data())["game_session"])
+        self.plugin.joined_game()
+        self.assertNotEqual(first, self.plugin.collect(self.plugin.get_character_data())["game_session"])
+
     @unittest.skipUnless(os.environ.get("SROSTER_TEST_API"), "set SROSTER_TEST_API to the built Axum binary")
     def test_native_snapshot_and_containers_reach_axum(self):
         db_path = self.root / "test.db"

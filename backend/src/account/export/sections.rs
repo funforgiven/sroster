@@ -4,7 +4,7 @@ pub(super) const SCOPE: &str = "WITH owned AS (
     SELECT id,account_id,installation_id FROM sroster_character WHERE owner_id=?1
 ), accounts AS (SELECT id FROM sroster_gameaccount WHERE owner_id=?1),
 events AS (SELECT e.id FROM character_events e JOIN owned c ON c.id=e.character
-           WHERE e.account IS NULL OR e.account IN accounts)";
+           WHERE e.kind!='no_progress' AND (e.account IS NULL OR e.account IN accounts))";
 
 pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("profile", "SELECT p.issuer,p.subject,p.display_name,n.nickname,EXISTS(SELECT 1 FROM dashboard_pins d WHERE d.player=p.id) AS dashboard_pin_enabled
@@ -64,7 +64,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("roster_columns", "SELECT revision,visible FROM roster_columns WHERE player=?1", &["visible"]),
     ("dashboard_layout", "SELECT revision,settings FROM dashboard_layouts WHERE player=?1", &["settings"]),
     ("hidden_map_layers", "SELECT layer FROM hidden_map_layers WHERE player=?1 ORDER BY layer", &[]),
-    ("alert_preferences", "SELECT revision,in_app,shared,kinds FROM alert_preferences WHERE player=?1", &["kinds"]),
+    ("alert_preferences", "SELECT revision,in_app,shared,kinds,no_progress_minutes FROM alert_preferences WHERE player=?1", &["kinds"]),
     ("quiet_hours", "SELECT revision,enabled,timezone,starts,ends,exceptions FROM alert_quiet_hours WHERE player=?1", &["exceptions"]),
     ("discord_delivery", "SELECT revision,enabled,webhook IS NOT NULL AS configured FROM discord_alert_settings WHERE player=?1", &[]),
     ("discord_receipts", "SELECT CASE WHEN kind IN ('test','reminder') THEN kind ELSE 'event' END AS kind,
@@ -73,7 +73,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("push_receipts", "SELECT q.device,CASE WHEN q.kind IN ('test','reminder') THEN q.kind ELSE 'event' END AS kind,
         q.state,q.created,q.attempted_at FROM push_alert_deliveries q
         JOIN push_devices d ON d.id=q.device WHERE d.player=?1 ORDER BY q.created,q.id", &[]),
-    ("alerts", "SELECT id,kind,at,read_at,CASE WHEN event IN events THEN event END AS event
+    ("alerts", "SELECT id,kind,at,read_at,CASE WHEN event IN events THEN event END AS event,
+        CASE WHEN kind='no_progress' THEN (SELECT amount FROM character_events e WHERE e.id=gameplay_alerts.event) END AS no_progress_minutes
         FROM gameplay_alerts WHERE recipient=?1 ORDER BY id", &[]),
     ("overlay", "SELECT revision,settings,session_at FROM stream_overlays WHERE owner=?1", &["settings"]),
     ("overlay_previews", "SELECT kind,started FROM overlay_preview_samples WHERE owner=?1 ORDER BY kind", &[]),

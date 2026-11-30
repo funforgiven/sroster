@@ -130,7 +130,7 @@ fn characters_for_day(db: &Connection, viewer: i64, start: i64, end: i64) -> Res
                    count(*) FILTER(WHERE kind='rare_drop') AS rare,
                    sum(amount-previous) FILTER(WHERE kind='gold') AS gold
             FROM visible c JOIN character_events e ON e.character=c.id AND (c.owned OR e.account IS c.account_id)
-            WHERE e.at>=?2 AND e.at<?3 GROUP BY e.character
+            WHERE e.at>=?2 AND e.at<?3 AND e.kind!='no_progress' GROUP BY e.character
         )
         SELECT c.id,c.name,c.server,coalesce(s.samples,0) AS samples,s.first_at,s.last_at,
                coalesce(first.from_level,first.level) AS from_level,last.level AS to_level,

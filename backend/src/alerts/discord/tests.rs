@@ -90,7 +90,7 @@ async fn dispatch_preserves_in_app_preferences_and_rechecks_quiet_hours_and_shar
         let when = Utc::now();
         let now = when.timestamp();
         let minute = when.hour()*60 + when.minute();
-        db.execute("INSERT INTO alert_preferences VALUES(2,1,0,1,'[\"death\"]')",[])?;
+        db.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES(2,1,0,1,'[\"death\"]')",[])?;
         db.execute("INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(2,1,1,X'00')",[])?;
         db.execute(
             "INSERT INTO alert_quiet_hours VALUES(2,1,1,'UTC',?1,?2,'[]')",

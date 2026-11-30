@@ -50,8 +50,9 @@ def snapshot(source, destination, restore):
                         db.execute("DELETE FROM native_route_requests")
                     if "item_picture_links" in tables:
                         db.execute("DELETE FROM item_picture_links")
-                    if "alert_presence" in tables:
-                        db.execute("DELETE FROM alert_presence")
+                    for table in ("alert_presence", "alert_no_progress_episodes"):
+                        if table in tables:
+                            db.execute("DELETE FROM " + table)
                     if "installation_rotations" in tables:
                         db.execute("UPDATE installation_rotations SET pending_digest=NULL")
                     if "stream_overlays" in tables:

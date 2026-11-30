@@ -77,6 +77,7 @@ event_lock = threading.Lock()
 # These three values are owned by the native event thread.
 game_loading = False
 game_epoch = 0
+PUBLISHER_SESSION = uuid.uuid4()
 active_game_frame = None
 lost_game_scope = None
 last_confirmed_game_frame = None
@@ -431,6 +432,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA):
     for state in ("botting", "tracing"):
         if type(me.get(state)) is bool:
             data[state] = me[state]
+    data["game_session"] = uuid.uuid5(PUBLISHER_SESSION, str(game_epoch)).hex
     # Keep the native account ID in the authenticated envelope. It is never
     # part of a character view; the receiver uses it for account-scoped grants.
     if type(me.get("account_id")) is int and 0 < me["account_id"] < 2**63:

@@ -50,7 +50,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=OFF;")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    const SCHEMA_VERSION: i64 = 7;
+    const SCHEMA_VERSION: i64 = 8;
     if version > SCHEMA_VERSION {
         return Err(ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -76,6 +76,13 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .exists([])?
     {
         tx.execute_batch("ALTER TABLE inventory_containers ADD COLUMN changed_at INTEGER")?;
+    }
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('alert_preferences') WHERE name='no_progress_minutes'")?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE alert_preferences ADD COLUMN no_progress_minutes INTEGER NOT NULL DEFAULT 15
+            CHECK(no_progress_minutes IN (10,15,20,30,60))")?;
     }
     if new_gold_samples {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
@@ -134,6 +141,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrades_existing_alert_rules_with_the_default_wait() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let old = include_str!("schema.sql").replace(
+            ",\n    no_progress_minutes INTEGER NOT NULL DEFAULT 15 CHECK(no_progress_minutes IN (10,15,20,30,60))",
+            "",
+        );
+        db.execute_batch(&old).unwrap();
+        db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','user','name','friend');
+            INSERT INTO alert_preferences VALUES(1,4,0,1,'[\"death\"]');
+            PRAGMA user_version=7;").unwrap();
+        initialize(&mut db).unwrap();
+        let found = db.query_row(
+            "SELECT revision,in_app,shared,kinds,no_progress_minutes FROM alert_preferences WHERE player=1",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?)),
+        ).unwrap();
+        assert_eq!(found, (4, false, true, "[\"death\"]".to_string(), 15));
+    }
 
     #[test]
     fn preserves_legacy_receipts_row_order_and_schedule_links() {

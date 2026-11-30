@@ -1,6 +1,7 @@
 mod credentials;
 mod delivery;
 pub mod discord;
+pub(crate) mod no_progress;
 pub mod presence;
 pub mod push;
 pub mod quiet;
@@ -27,6 +28,7 @@ const KINDS: &[&str] = &[
     "thief",
     "offline",
     "observed_bot_stop",
+    "no_progress",
     "level_up",
     "death",
     "repeated_deaths",
@@ -51,6 +53,8 @@ const DEFAULTS: &[&str] = &[
     "unique",
     "rare_drop",
 ];
+const PROGRESS_MINUTES: &[i64] = &[10, 15, 20, 30, 60];
+const DEFAULT_PROGRESS_MINUTES: i64 = 15;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,12 +63,13 @@ pub struct Preferences {
     in_app: bool,
     shared: bool,
     kinds: Vec<String>,
+    no_progress_minutes: Option<i64>,
 }
 
 fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
     let row = db
         .query_row(
-            "SELECT revision,in_app,shared,kinds FROM alert_preferences WHERE player=?1",
+            "SELECT revision,in_app,shared,kinds,no_progress_minutes FROM alert_preferences WHERE player=?1",
             [player],
             |r| {
                 Ok((
@@ -72,22 +77,25 @@ fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
                     r.get::<_, bool>(1)?,
                     r.get::<_, bool>(2)?,
                     r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)?,
                 ))
             },
         )
         .optional()?;
-    let Some((revision, in_app, shared, raw)) = row else {
+    let Some((revision, in_app, shared, raw, minutes)) = row else {
         return Ok(Preferences {
             revision: 0,
             in_app: true,
             shared: false,
             kinds: DEFAULTS.iter().map(|s| s.to_string()).collect(),
+            no_progress_minutes: Some(DEFAULT_PROGRESS_MINUTES),
         });
     };
     Ok(Preferences {
         revision,
         in_app,
         shared,
+        no_progress_minutes: Some(minutes),
         kinds: serde_json::from_str(&raw).map_err(|_| {
             ApiError(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -100,7 +108,7 @@ fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
 pub async fn settings(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let player = auth::user(&app, &headers).await?;
     let prefs = app.db(move |db| preferences(db, player.id)).await?;
-    Ok(Json(json!({"settings":prefs,"available":KINDS})))
+    Ok(Json(json!({"settings":prefs,"available":KINDS,"no_progress_options":PROGRESS_MINUTES})))
 }
 pub async fn save(
     State(app): State<App>,
@@ -119,17 +127,22 @@ pub async fn save(
             "Unknown or duplicate alert rule.",
         ));
     }
+    if prefs.no_progress_minutes.is_some_and(|minutes| !PROGRESS_MINUTES.contains(&minutes)) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Choose a supported no-progress duration."));
+    }
     let saved=app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let previous=preferences(&tx,user.id)?;
         if previous.revision!=prefs.revision {return Err(ApiError(StatusCode::CONFLICT,"Alert settings changed in another session."));}
         prefs.revision+=1;
-        tx.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES(?1,?2,?3,?4,?5)
-            ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,in_app=excluded.in_app,shared=excluded.shared,kinds=excluded.kinds",
-            params![user.id,prefs.revision,prefs.in_app,prefs.shared,json!(prefs.kinds).to_string()])?;
+        prefs.no_progress_minutes = prefs.no_progress_minutes.or(previous.no_progress_minutes);
+        tx.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,no_progress_minutes) VALUES(?1,?2,?3,?4,?5,?6)
+            ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,in_app=excluded.in_app,shared=excluded.shared,
+                kinds=excluded.kinds,no_progress_minutes=excluded.no_progress_minutes",
+            params![user.id,prefs.revision,prefs.in_app,prefs.shared,json!(prefs.kinds).to_string(),prefs.no_progress_minutes])?;
         tx.commit()?;Ok(prefs)
     }).await?;
-    Ok(Json(json!({"settings":saved,"available":KINDS})))
+    Ok(Json(json!({"settings":saved,"available":KINDS,"no_progress_options":PROGRESS_MINUTES})))
 }
 
 /// Run inside the transaction that first accepted the source event.
@@ -150,12 +163,15 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
 }
 
 const EVENT_RECIPIENTS: &str = "WITH source AS (
-        SELECT e.id,e.at,e.account,c.id AS character,c.owner_id,c.account_id FROM character_events e
+        SELECT e.id,e.at,e.account,e.kind,c.id AS character,c.owner_id,c.account_id FROM character_events e
         JOIN sroster_character c ON c.id=e.character WHERE e.id=?1
     ), recipients AS (
-        SELECT s.owner_id AS recipient FROM source s
+        SELECT s.owner_id AS recipient FROM source s WHERE s.kind!='no_progress'
         UNION SELECT g.grantee_id FROM source s JOIN active_character_grants g ON g.character_id=s.character
-          JOIN alert_preferences p ON p.player=g.grantee_id AND p.shared=1 WHERE s.account IS s.account_id
+          JOIN alert_preferences p ON p.player=g.grantee_id AND p.shared=1
+          WHERE s.kind!='no_progress' AND s.account IS s.account_id
+        UNION SELECT n.recipient FROM source s JOIN alert_no_progress_notices n ON n.event=s.id
+          WHERE s.kind='no_progress'
     )";
 
 fn deliver(db: &Connection, event: i64, kind: &str) -> Result<()> {

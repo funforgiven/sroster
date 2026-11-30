@@ -11,8 +11,9 @@ type Settings = {
   in_app: boolean;
   shared: boolean;
   kinds: string[];
+  no_progress_minutes: number;
 };
-type Options = { settings: Settings; available: string[] };
+type Options = { settings: Settings; available: string[]; no_progress_options: number[] };
 type Alert = {
   id: number;
   kind: string;
@@ -31,6 +32,7 @@ const names: Record<string, string> = {
   thief: "Thief nearby",
   offline: "Character offline",
   observed_bot_stop: "Bot stopped on its own",
+  no_progress: "Stuck: no progress",
   level_up: "Level up",
   death: "Died",
   repeated_deaths: "Three deaths in 30 minutes",
@@ -140,6 +142,21 @@ export function Alerts({ csrf }: { csrf: string }) {
                 {names[kind]}
               </label>
             ))}
+            {prefs.kinds.includes("no_progress") && (
+              <label>
+                No progress after{" "}
+                <select
+                  value={prefs.no_progress_minutes}
+                  onChange={(e) =>
+                    save.mutate({ ...prefs, no_progress_minutes: Number(e.target.value) })
+                  }
+                >
+                  {settings.data?.no_progress_options.map((minutes) => (
+                    <option key={minutes} value={minutes}>{minutes} minutes</option>
+                  ))}
+                </select>
+              </label>
+            )}
           </fieldset>
           <label>
             <input
@@ -178,6 +195,7 @@ export function Alerts({ csrf }: { csrf: string }) {
                   {a.kind === "level_up" && a.amount !== null
                     ? ` · ${a.amount}`
                     : ""}
+                  {a.kind === "no_progress" && a.amount !== null && ` for at least ${a.amount} min`}
                 </h3>
                 {a.character && (
                   <p>

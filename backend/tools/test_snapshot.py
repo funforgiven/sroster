@@ -20,6 +20,11 @@ class SnapshotTest(unittest.TestCase):
                     INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
                     INSERT INTO sroster_character VALUES(1,'test','char',0,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
                     INSERT INTO alert_presence VALUES(1,unixepoch()+91);
+                    INSERT INTO alert_no_progress_episodes VALUES(1,'session',unixepoch()-600,unixepoch()-600);
+                    INSERT INTO character_events(id,character,event_key,at,kind,amount)
+                        VALUES(1,1,'stall',unixepoch(),'no_progress',10);
+                    INSERT INTO alert_no_progress_notices VALUES(1,1,1);
+                    INSERT INTO gameplay_alerts(recipient,event,kind,at) VALUES(1,1,'no_progress',unixepoch());
                     INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
                         VALUES('wake',1,1,'start_bot',60,3,'UTC',1,1,unixepoch()+120);
                     INSERT INTO installation_rotations VALUES(1,'pending-replacement',unixepoch()+600,NULL);
@@ -65,6 +70,12 @@ class SnapshotTest(unittest.TestCase):
                     self.assertEqual(db.execute("SELECT revision,enabled,webhook FROM discord_alert_settings").fetchone(), (2,0,None))
             with closing(sqlite3.connect(restored)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM alert_presence").fetchone(),(0,))
+                self.assertEqual(db.execute("SELECT count(*) FROM alert_no_progress_episodes").fetchone(), (0,))
+                self.assertEqual(db.execute("SELECT count(*) FROM alert_no_progress_notices").fetchone(), (0,))
+                self.assertEqual(db.execute(
+                    "SELECT a.kind,e.amount FROM gameplay_alerts a JOIN character_events e ON e.id=a.event "
+                    "WHERE a.kind='no_progress'"
+                ).fetchone(), ("no_progress", 10))
                 self.assertEqual(db.execute("SELECT count(*) FROM native_route_requests").fetchone(),(0,))
                 self.assertEqual(db.execute("SELECT count(*) FROM item_picture_links").fetchone(),(0,))
                 self.assertEqual(db.execute("SELECT pending_digest FROM installation_rotations").fetchone(),(None,))

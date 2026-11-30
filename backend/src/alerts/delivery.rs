@@ -19,7 +19,7 @@ pub(super) enum Content {
         name: String,
         server: String,
         kind: String,
-        level: Option<i64>,
+        amount: Option<i64>,
     },
 }
 
@@ -44,12 +44,16 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
             }
             let sql = format!("SELECT c.id,c.name,c.server,e.amount FROM character_events e
                 JOIN sroster_character c ON c.id=e.character
-                WHERE e.id=?2 AND (c.owner_id=?1 OR (?3 AND e.account IS c.account_id AND {VISIBLE}))");
+                WHERE e.id=?2 AND (c.owner_id=?1 OR (?3 AND e.account IS c.account_id AND {VISIBLE}))
+                AND (e.kind!='no_progress' OR (e.account IS c.account_id
+                    AND unixepoch(c.received_at)>=unixepoch()-90
+                    AND EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
+                    AND EXISTS(SELECT 1 FROM alert_no_progress_notices n WHERE n.event=e.id AND n.recipient=?1)))");
             Ok(db.query_row(
                 &sql, params![source.player,source.event,rules.shared],
                 |r| Ok(Content::Event {
                     character:r.get(0)?, name:r.get(1)?, server:r.get(2)?, kind:kind.to_owned(),
-                    level: if kind == "level_up" { r.get(3)? } else { None },
+                    amount: if matches!(kind, "level_up" | "no_progress") { r.get(3)? } else { None },
                 }),
             ).optional()?)
         }
@@ -70,6 +74,7 @@ pub(super) fn label(kind: &str) -> &str {
         "thief" => "Thief nearby",
         "offline" => "Character offline",
         "observed_bot_stop" => "Bot stopped on its own",
+        "no_progress" => "Stuck: no progress",
         "level_up" => "Level up",
         "death" => "Died",
         "repeated_deaths" => "Three deaths in 30 minutes",
