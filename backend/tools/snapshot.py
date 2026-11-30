@@ -39,7 +39,7 @@ def snapshot(source, destination, restore):
             with db:
                 for table in (
                     "web_sessions", "oidc_attempts", "oidc_deletion_attempts",
-                    "account_deletion_proofs", "discord_alert_deliveries", "push_devices", "django_session",
+                    "account_deletion_proofs", "discord_alert_deliveries", "push_devices", "chat_outbox", "django_session",
                 ):
                     if table in tables:
                         db.execute("DELETE FROM " + table)
@@ -50,7 +50,7 @@ def snapshot(source, destination, restore):
                         db.execute("DELETE FROM native_route_requests")
                     if "item_picture_links" in tables:
                         db.execute("DELETE FROM item_picture_links")
-                    for table in ("alert_presence", "alert_no_progress_episodes"):
+                    for table in ("alert_presence", "alert_no_progress_episodes", "chat_publishers"):
                         if table in tables:
                             db.execute("DELETE FROM " + table)
                     if "installation_rotations" in tables:

@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+pub(crate) mod outgoing;
+
 const RETENTION: i64 = 7 * 86400;
 const MAX_MESSAGES: i64 = 1000;
 const PAGE_SIZE: usize = 100;

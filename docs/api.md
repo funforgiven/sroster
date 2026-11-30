@@ -321,6 +321,21 @@ The phBot publisher explicitly opts in by server and character. It imports AES-G
 
 The browser generates or imports the key locally with Web Crypto. The browser can remember the non-extractable key in IndexedDB under the pairing binding. Forgetting the key affects this browser. Removing the pairing changes the server state and clears the inbox. The dashboard lock hides the decrypted view. Signed-in owners open messages and filter observed native channel numbers in the character view or dashboard console. The API and WebSocket carry ciphertext or refresh metadata only. [Web Cryptography API key storage](https://www.w3.org/TR/webcrypto/#key-storage)
 
+### Outgoing encrypted chat
+
+The browser requests the sender's current capability separately from the inbox. The publisher advertises `chat_send_channels` and its confirmed `chat_send_binding` in its accepted report, associated with the private `game_session`. Channel, target and message text are sealed together. Accepted channel names are `all`, `private`, `party`, `guild`, `union`, `stall`, `note` and `global`, where enabled by the publisher.
+
+| Method | Route | Contract |
+| --- | --- | --- |
+| GET | `/api/characters/{id}/chat/outgoing` | Owner only. Returns the current `binding`, `session`, `channels` and the latest 20 `receipts` in that binding. An unavailable sender has a null session and empty channels. Each receipt contains `id`, `status`, `created`, `expires` and nullable `finished`. |
+| POST | `/api/characters/{id}/chat/outgoing` | Owner with an unlocked session and CSRF. Submit `{id,binding,session,nonce,ciphertext}` against the current pairing and sender. `id` is a v4 UUID. The response is 202 with the same ID. An identical retry retrieves that receipt. One send may be pending per character and pairing. |
+| POST | `/v1/chat/send/next` | With the installation bearer, submit `{target:{server,name,at},binding,session}`. The response is `{message}` with the accepted sealed envelope and an `expires` timestamp, or null. Claiming checks the owner's still-unlocked browser session, current pairing and game login and removes the stored ciphertext. |
+| POST | `/v1/chat/send/{id}/ack` | With the installation bearer, submit `{server,name,binding,session,success}` to record the native result. An identical acknowledgement succeeds through the receipt's acknowledgement window. |
+
+Use AES-256-GCM with a random 12-byte nonce, a 16-byte tag appended to the ciphertext and UTF-8 associated data `sroster-chat-v1\nsend\n{binding}\n{id}\n{session}`. The encrypted UTF-8 JSON body carries `{channel,target,text}`. `target` is a name for private messages and notes and null for other channels. Nonce and ciphertext use unpadded base64url. The sealed body limit is 1,024 bytes.
+
+The queue expires after 60 seconds. A dispatched message with no acknowledgement becomes unconfirmed and will not be dispatched again. A queued message is cancelled if the browser session is revoked, the pairing changes or the sender's next report changes its chat capabilities or game login. The claim also checks the current dashboard lock. Receipts contain only status and timing metadata and expire after 24 hours. Snapshots omit the outgoing queue.
+
 ## Saved protection settings
 
 The plugin sends a separate `POST /v1/protection` for the report’s exact server, name and timestamp. The envelope adds the matching `profile` and `values`. Read the saved protection settings at `GET /api/characters/{id}/protection` with a session and current character access. The response includes the active profile, sample time, field catalog, and a map of observed values. A null map means the saved profile was unavailable. An absent key means that particular value was unavailable. Each field has a section, key, display label and unit. The 92 fields cover 32 potion, 13 socket-stone, 38 return-condition, six pet-return and three stat allocation controls. Potion and socket keys retain their original names. Return-condition and pet-return keys use the `return.` prefix, and stat allocation uses `stat.`. Older publishers omit the fields they do not collect.

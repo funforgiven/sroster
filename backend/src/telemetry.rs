@@ -445,6 +445,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
             measurements: &measurements,
         },
     )?;
+    crate::chat::outgoing::record(&tx, target, report.at, &report.measurements)?;
     crate::reminders::report(
         &tx,
         target,

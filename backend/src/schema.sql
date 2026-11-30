@@ -227,6 +227,48 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 CREATE INDEX IF NOT EXISTS chat_messages_by_character ON chat_messages(character,sequence DESC);
 CREATE INDEX IF NOT EXISTS chat_messages_by_receipt ON chat_messages(received);
 
+CREATE TABLE IF NOT EXISTS chat_publishers (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    report_at INTEGER NOT NULL,
+    game_session TEXT NOT NULL,
+    binding TEXT NOT NULL,
+    channels TEXT NOT NULL CHECK(json_valid(channels))
+);
+
+CREATE TABLE IF NOT EXISTS chat_outbox (
+    id TEXT PRIMARY KEY,
+    character INTEGER NOT NULL REFERENCES chat_pairings(character) ON DELETE CASCADE,
+    binding TEXT NOT NULL,
+    game_session TEXT NOT NULL,
+    browser_session TEXT REFERENCES web_sessions(digest) ON DELETE SET NULL,
+    nonce BLOB NOT NULL CHECK(length(nonce)=12),
+    digest TEXT NOT NULL,
+    ciphertext BLOB CHECK(length(ciphertext) BETWEEN 17 AND 1024),
+    status TEXT NOT NULL CHECK(status IN ('queued','dispatched','sent','failed','cancelled')),
+    created INTEGER NOT NULL,
+    expires INTEGER NOT NULL,
+    finished INTEGER,
+    UNIQUE(character,binding,nonce)
+);
+CREATE INDEX IF NOT EXISTS chat_outbox_by_character ON chat_outbox(character,created DESC,id DESC);
+CREATE INDEX IF NOT EXISTS chat_outbox_by_created ON chat_outbox(created);
+
+CREATE TRIGGER IF NOT EXISTS cancel_outbox_on_browser_revocation
+AFTER UPDATE OF browser_session ON chat_outbox
+WHEN NEW.browser_session IS NULL AND OLD.browser_session IS NOT NULL AND NEW.status='queued'
+BEGIN
+    UPDATE chat_outbox SET status='cancelled',ciphertext=NULL,finished=unixepoch() WHERE id=NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS clear_outbox_on_chat_pairing_change
+AFTER UPDATE OF binding ON chat_pairings WHEN OLD.binding IS NOT NEW.binding
+BEGIN
+    DELETE FROM chat_publishers WHERE character=NEW.character;
+    UPDATE chat_outbox SET status='cancelled', ciphertext=NULL, finished=unixepoch()
+        WHERE character=NEW.character AND status='queued';
+    UPDATE chat_outbox SET ciphertext=NULL WHERE character=NEW.character AND ciphertext IS NOT NULL;
+END;
+
 CREATE TRIGGER IF NOT EXISTS invalidate_chat_on_character_change
 AFTER UPDATE OF owner_id,installation_id,account_id ON sroster_character
 WHEN OLD.owner_id IS NOT NEW.owner_id OR OLD.installation_id IS NOT NEW.installation_id

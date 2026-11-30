@@ -127,6 +127,7 @@ async fn clock(app: db::App) {
                     alerts::discord::prune(db, now)?;
                     alerts::push::prune(db, now)?;
                     chat::prune(db, now)?;
+                    chat::outgoing::prune(db, now)?;
                     Ok(())
                 })
                 .await
@@ -191,6 +192,7 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/characters/{id}/chat", get(chat::inbox))
         .route("/api/characters/{id}/chat/pairing", axum::routing::put(chat::save_pairing))
+        .route("/api/characters/{id}/chat/outgoing", get(chat::outgoing::status).post(chat::outgoing::queue))
         .route("/api/links/{id}/revoke", post(sharing::revoke_link))
         .route(
             "/api/characters/{id}/picture-links",
@@ -391,6 +393,8 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/report", post(telemetry::ingest))
         .route("/v1/chat/binding", post(chat::publisher_binding))
         .route("/v1/chat/messages", post(chat::ingest))
+        .route("/v1/chat/send/next", post(chat::outgoing::next))
+        .route("/v1/chat/send/{id}/ack", post(chat::outgoing::ack))
         .route("/v1/commands/next", post(commands::next))
         .route("/v1/commands/{id}/ack", post(commands::ack))
         .route("/v1/routes/next", post(map::native::next))
