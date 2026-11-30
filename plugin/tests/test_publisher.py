@@ -1388,6 +1388,43 @@ class PublisherTests(unittest.TestCase):
             uploads = [call.args[1]["containers"] for call in post.call_args_list if len(call.args)==3]
             self.assertEqual(uploads, [captured, {"pickup_pet":None}, changed])
 
+    def test_job_goods_keep_native_pouch_and_trade_transport_units_separate(self):
+        silk = {"name": "Silk", "servername": "ITEM_ETC_TRADE_CH_01", "quantity": 24}
+        leather = {"name": "Leather", "servername": "ITEM_ETC_TRADE_WC_01", "quantity": 11}
+        feed = {"name": "Recovery kit", "servername": "ITEM_ETC_COS_HP_POTION_01", "quantity": 99}
+        me = self.plugin.get_character_data()
+        with patch.object(self.plugin.phBot, "get_job_pouch", create=True) as pouch, \
+             patch.object(self.plugin.phBot, "get_pets", create=True) as pets:
+            pouch.return_value = {"size": 3, "items": [None, {"name": "Job quest goods", "quantity": 5}, None]}
+            pets.return_value = {
+                1: {"type": "pick", "items": [silk]},
+                2: {"type": "transport", "items": [silk, None, feed]},
+                3: {"type": "transport", "items": [leather]},
+            }
+            containers = {}
+            data = self.plugin.collect(me, containers)
+            self.assertEqual(data["job_goods"], {"pouch_units": 5, "transport_units": 35})
+            self.assertEqual(containers["job_pouch"]["items"], [{"slot": 1, "name": "Job quest goods", "quantity": 5}])
+            pouch.assert_called_once_with()
+            pets.assert_called_once_with()
+
+            pouch.return_value = {"size": 3, "items": []}
+            pets.return_value = {1: {"type": "transport", "items": [{"name": "Unidentified"}]}}
+            self.assertEqual(self.plugin.collect(me, containers)["job_goods"], {"pouch_units": 0})
+            self.assertEqual(containers["job_pouch"], {"size": 3, "items": []})
+
+            pouch.return_value = {"size": 1, "items": [{"quantity": True}]}
+            pets.return_value = {1: {"type": "pick", "items": [silk]}}
+            self.assertEqual(self.plugin.collect(me, {})["job_goods"], {"transport_units": 0})
+
+            pouch.return_value = {"size": 2, "items": [{"quantity": 2**53 - 1}, {"quantity": 1}]}
+            pets.return_value = {1: {"type": "none"}}
+            self.assertNotIn("job_goods", self.plugin.collect(me, {}))
+
+            pouch.return_value = None
+            pets.return_value = None
+            self.assertNotIn("job_goods", self.plugin.collect(me, {}))
+
     def test_guild_stock_requires_evidence_for_this_login_and_guild(self):
         me = {**self.plugin.get_character_data(), "guild": "Birch"}
         empty = {"size": 2, "items": [None, None], "gold": 0}

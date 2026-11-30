@@ -340,10 +340,10 @@ def slot_item(slot, item):
     return row
 
 
-def container(slots, size):
+def container(slots, size, *, allow_empty=False):
     if not isinstance(slots, list) or type(size) is not int or not 0 < size <= 2048:
         return None
-    if not slots:
+    if not slots and not allow_empty:
         return None
     items = []
     for slot, item in enumerate(slots[:size]):
@@ -353,11 +353,11 @@ def container(slots, size):
     return {"size": size, "items": items}
 
 
-def native_container(data):
+def native_container(data, *, allow_empty=False):
     if isinstance(data, dict):
         slots = data.get("items")
         if isinstance(slots, list):
-            return container(slots, data.get("size", len(slots)))
+            return container(slots, data.get("size", len(slots)), allow_empty=allow_empty)
     return None
 
 
@@ -471,12 +471,57 @@ def guild_container(me, native):
     return contents
 
 
-def collect_containers(me, slots, storage, pets):
+PET_KINDS = ("attack", "wolf", "horse", "transport", "pick", "fellow")
+MAX_CARGO_UNITS = 2**53 - 1
+
+
+def cargo_units(native, *, trade_transport=False):
+    if not isinstance(native, dict) or not isinstance(native.get("items"), list):
+        return None
+    items = native["items"]
+    size = native.get("size", len(items) if trade_transport else None)
+    if type(size) is not int or not 0 <= len(items) <= size <= 2048:
+        return None
+    units = 0
+    for item in items:
+        if item is None:
+            continue
+        if not isinstance(item, dict):
+            return None
+        if trade_transport:
+            code = social_label(item.get("servername"))
+            if code is None:
+                return None
+            if not re.fullmatch(r"ITEM_ETC_TRADE_[A-Z]+_[0-9]+", code):
+                continue
+        quantity = social_int(item.get("quantity"), 1, MAX_CARGO_UNITS)
+        if quantity is None or units + quantity > MAX_CARGO_UNITS:
+            return None
+        units += quantity
+    return units
+
+
+def transport_goods_units(pets):
+    if not isinstance(pets, dict):
+        return None
+    total = 0
+    for pet in pets.values():
+        if not isinstance(pet, dict) or pet.get("type") not in PET_KINDS:
+            return None
+        if pet["type"] == "transport":
+            units = cargo_units(pet, trade_transport=True)
+            if units is None or total + units > MAX_CARGO_UNITS:
+                return None
+            total += units
+    return total
+
+
+def collect_containers(me, slots, storage, pets, job_pouch):
     by_type = {p.get("type"): p for p in pets.values() if isinstance(p, dict)
                and p.get("type") in ("pick", "transport")} if isinstance(pets, dict) else {}
     return {
         "equipment": container(slots[:13], min(len(slots), 13)),
-        "job_pouch": native_container(optional_read("get_job_pouch")),
+        "job_pouch": native_container(job_pouch, allow_empty=True),
         "storage": native_container(storage),
         "guild": guild_container(me, optional_read("get_guild_storage")),
         "pickup_pet": native_container(by_type.get("pick")),
@@ -517,7 +562,7 @@ def pet_observations(native):
         if not isinstance(pet, dict):
             continue
         kind = pet.get("type")
-        if kind not in ("attack", "wolf", "horse", "transport", "pick", "fellow"):
+        if kind not in PET_KINDS:
             kind = "unknown"
         hp = social_int(pet.get("hp"), 0, 2**32 - 1)
         hp_max = social_int(pet.get("hp_max"), 1, 2**32 - 1)
@@ -825,7 +870,14 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
         data["bank_gold"] = storage.get("gold")
     if containers is not None:
         pets = optional_read("get_pets")
-        containers.update(collect_containers(me, slots, storage, pets))
+        job_pouch = optional_read("get_job_pouch")
+        containers.update(collect_containers(me, slots, storage, pets, job_pouch))
+        goods = {source: count for source, count in (
+            ("pouch_units", cargo_units(job_pouch)),
+            ("transport_units", transport_goods_units(pets)),
+        ) if count is not None}
+        if goods:
+            data["job_goods"] = goods
         data["activity"] = {"quests": quest_observations(optional_read("get_quests"), npcs),
                             "pets": pet_observations(pets)}
         if mastery_config is not None:

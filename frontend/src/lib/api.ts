@@ -38,6 +38,7 @@ export interface Character {
   role?: string;
   xp_rate?: number;
   inventory?: Item[];
+  job_goods?: { pouch_units?: number; transport_units?: number };
   alchemy_plus_items?: Record<string, string>;
   alchemy_queue?: AlchemyQueueRow[];
   [field: string]: Measurement | undefined;

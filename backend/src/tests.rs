@@ -563,6 +563,91 @@ async fn commands_require_current_gameplay_scope_and_exact_publisher_target() {
 }
 
 #[tokio::test]
+async fn job_goods_are_validated_and_follow_private_roster_access() {
+    use serde_json::json;
+
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let credential_hash = auth::digest(&credential);
+    let public = auth::random();
+    let link_hash = auth::digest(&public);
+    app.db(move |db| {
+        db.execute(
+            "UPDATE sroster_installation SET credential_digest=?1 WHERE id=1",
+            [credential_hash],
+        )?;
+        db.execute(
+            r#"INSERT INTO sroster_publiclink(character_id,digest,label,sections,created_at)
+            VALUES(1,?1,'Guest','["inventory","activity"]',CURRENT_TIMESTAMP)"#,
+            [link_hash],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let api = router(app.clone());
+    let at = chrono::Utc::now().timestamp() + 1;
+    let publish = async |offset: i64, goods: Option<Value>| {
+        let mut frame = json!({"version":1,"server":"Legion","name":"Blade","level":114,"at":at+offset});
+        if let Some(goods) = goods {
+            frame["job_goods"] = goods;
+        }
+        api.clone()
+            .oneshot(
+                Request::post("/v1/report")
+                    .header("authorization", format!("Bearer {credential}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(frame.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+    };
+    let read = async |path: &str| {
+        let reply = api.clone()
+            .oneshot(Request::get(path)
+                .header("cookie", format!("sroster_session={friend}"))
+                .body(Body::empty()).unwrap())
+            .await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap()
+    };
+
+    assert_eq!(publish(0, Some(json!({"pouch_units":0,"transport_units":37,"private_item":"silk"}))).await,
+        StatusCode::NO_CONTENT);
+    let both = json!({"pouch_units":0,"transport_units":37});
+    assert_eq!(read("/api/party").await["members"][0]["job_goods"], both);
+    assert_eq!(read("/api/characters/1").await["character"]["job_goods"], both);
+
+    let shared = api.clone()
+        .oneshot(Request::get("/api/public/profile")
+            .header("authorization", format!("Bearer {public}"))
+            .body(Body::empty()).unwrap())
+        .await.unwrap();
+    assert_eq!(shared.status(), StatusCode::OK);
+    let projection: Value = serde_json::from_slice(&to_bytes(shared.into_body(), 8192).await.unwrap()).unwrap();
+    assert!(!projection.to_string().contains("job_goods"));
+
+    assert_eq!(publish(1, Some(json!({"pouch_units":-1,"transport_units":0}))).await, StatusCode::NO_CONTENT);
+    assert_eq!(read("/api/party").await["members"][0]["job_goods"], json!({"transport_units":0}));
+    assert_eq!(publish(2, None).await, StatusCode::NO_CONTENT);
+    assert!(read("/api/party").await["members"][0].get("job_goods").is_none());
+    assert_eq!(publish(3, Some(json!({"pouch_units":true,"transport_units":9_007_199_254_740_992_u64}))).await,
+        StatusCode::NO_CONTENT);
+    assert!(read("/api/party").await["members"][0].get("job_goods").is_none());
+    assert_eq!(publish(4, Some(both)).await, StatusCode::NO_CONTENT);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(read("/api/party").await["members"], json!([]));
+}
+
+#[tokio::test]
 async fn private_containers_bind_to_the_character_report_and_current_grant() {
     use serde_json::json;
     let (_temp, app, friend) = fixture().await;

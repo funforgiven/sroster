@@ -92,6 +92,21 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
             out.insert(key.into(), json!(v));
         }
     }
+    if let Some(goods) = input.get("job_goods").and_then(Value::as_object) {
+        let mut counts = Map::new();
+        for source in ["pouch_units", "transport_units"] {
+            if let Some(units) = goods
+                .get(source)
+                .and_then(Value::as_u64)
+                .filter(|units| *units <= 9_007_199_254_740_991)
+            {
+                counts.insert(source.into(), json!(units));
+            }
+        }
+        if !counts.is_empty() {
+            out.insert("job_goods".into(), Value::Object(counts));
+        }
+    }
     if let Some(level) = input
         .get("job_level")
         .and_then(Value::as_u64)

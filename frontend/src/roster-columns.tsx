@@ -27,6 +27,7 @@ const names: Record<string, string> = {
   kills_per_hour: "Kills / h",
   botting_seconds: "Botting for",
   job: "Job",
+  job_goods: "Job goods",
   inventory: "Inventory",
 };
 export const initialColumns = [
@@ -195,6 +196,17 @@ export function columnCell(key: string, m: Character, now: number) {
               ? ` · Lv ${m.job_level}`
               : "")
         : "—";
+    case "job_goods": {
+      const { pouch_units, transport_units } = m.job_goods ?? {};
+      const counts: string[] = [];
+      if (pouch_units !== undefined) {
+        counts.push(`${pouch_units.toLocaleString()} pouch`);
+      }
+      if (transport_units !== undefined) {
+        counts.push(`${transport_units.toLocaleString()} transport`);
+      }
+      return counts.join(" · ") || "—";
+    }
     default:
       return display(typeof n === "number" ? Math.round(n) : n);
   }

@@ -45,6 +45,7 @@ const AVAILABLE: &[&str] = &[
     "kills_per_hour",
     "botting_seconds",
     "job",
+    "job_goods",
     "inventory",
 ];
 
@@ -176,7 +177,7 @@ mod tests {
                 400
             );
         }
-        let columns = json!(["character", "status", "gold", "xp_percent"]);
+        let columns = json!(["character", "status", "gold", "xp_percent", "job_goods"]);
         assert_eq!(
             api.clone()
                 .oneshot(put(0, columns.clone()))
