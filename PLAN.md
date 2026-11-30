@@ -265,6 +265,12 @@ In the signed-in reference, Get current’s tooltip describes moving the active 
 
 Verify map selection without activation, circle boundaries, pickup overlap, absent and empty samples, unknown levels, stale reports, narrow layouts, and hover, keyboard and touch highlighting. Compare same-region and off-region selections, then use a disposable active and inactive camp to verify both position shortcuts and restore the originals. Polygon geometry and the spawn-based Choose monster picker still need native fixtures or an authoritative location source.
 
+#### Training row activation and pasted coordinates — 2026-12-01
+
+The existing live training-area selection is available through each supported saved row’s Enable action. Review binds the selected character, exact current camp, profile and live revision, with no command queued for the active row. The coordinate draft accepts the three forms recorded in the reference. Outdoor pairs use the same sector grid as route previews. Cave input requires a region, accepts the signed native form and shows its unsigned equivalent in the draft. Omitted height preserves the saved Z, or fills zero when the legacy row has no height. [Training area controls](docs/api.md#saved-training-area-map) · [Native training-position API](https://plugins.phbot.org/phbot-api/training-area#set_training_position)
+
+In the final pass, compare a negative outdoor sector boundary through both coordinate preview and phBot, along with signed cave IDs and an older profile with no height. Verify that preview alone creates no command, then confirm save and reread for a disposable circular camp. Compare per-row Enable with the existing selector when the current area changes during review and check that selecting a row for the map leaves the camp unchanged. Restore the original camp after the native check.
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

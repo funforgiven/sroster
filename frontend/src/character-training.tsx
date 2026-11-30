@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
-import { profileLabel } from "./native-selection";
+import { profileLabel, trainingAreaChoices, type TrainingAreaSelection } from "./native-selection";
 import { ProfileSaveFeedback, SavedProfileSettings, useProfileSave, useSavedProfileSettings } from "./profile-settings";
 import { reportedPosition, TrainingAreaEditor, type TrainingAreaRequest, type TrainingAreaTarget } from "./training-area-edit";
 import { ReviewAreaManagement, TrainingAreaActions, type AreaManagementTarget } from "./training-area-management";
@@ -12,6 +12,7 @@ import { TrainingFlowers } from "./training-flowers";
 import { TrainingScript, type TrainingScriptTarget } from "./training-script";
 
 const views = ["Training", "Conditions", "Collision", "Options", "Script", "Flowers"] as const;
+type EnableAreaRequest = { action: "set_training_area"; request_id: string; parameters: TrainingAreaSelection };
 
 function coordinate(value: number | null) {
   return value?.toLocaleString(undefined, { maximumFractionDigits: 6 }) ?? "—";
@@ -24,7 +25,8 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   const [manage, setManage] = useState<AreaManagementTarget | null>(null);
   const [scriptTarget, setScriptTarget] = useState<TrainingScriptTarget | null>(null);
   const [mapSelection, setMapSelection] = useState<TrainingScriptTarget | null>(null);
-  const save = useProfileSave<TrainingAreaRequest>(id, csrf, canWrite);
+  const [enableArea, setEnableArea] = useState<TrainingAreaSelection | null>(null);
+  const save = useProfileSave<TrainingAreaRequest | EnableAreaRequest>(id, csrf, canWrite);
   const client = useQueryClient();
   const query = useSavedProfileSettings(id, character, "training");
   const sample = query.data;
@@ -35,7 +37,12 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
     && profile === character.profile && revision != null && revision === character.training_area_edit_revision;
   const scriptWritable = !query.error && canWrite && character.online && profile != null
     && profile === character.profile && revision != null && revision === character.saved_training_script_revision;
-  const busy = !!edit || !!manage || !!scriptTarget || save.blocked;
+  const busy = !!edit || !!manage || !!scriptTarget || !!enableArea || save.blocked;
+  const activation = canWrite && !query.error && character.online && profile != null && profile === character.profile
+    ? trainingAreaChoices(character) : undefined;
+  const liveChoice = enableArea && activation?.get(enableArea.area);
+  const enableReady = !!liveChoice && !!enableArea && liveChoice.expected_profile === enableArea.expected_profile
+    && liveChoice.expected_camp === enableArea.expected_camp && liveChoice.revision === enableArea.revision && !save.blocked;
   const activeArea = areas?.find((area) => area.name === character.camp);
   const selectedArea = (mapSelection && mapSelection.profile === profile
     ? areas?.find((area) => area.name === mapSelection.camp) : undefined) ?? activeArea ?? areas?.[0];
@@ -75,27 +82,31 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
             <th>Area</th><th>Saved state</th><th>Region</th><th>X / Y / Z</th>
             <th>Radius</th><th>Pickup radius</th><th>Script</th><th>Actions</th>
           </tr></thead>
-          <tbody>{areas.map((area) => <tr key={area.name}>
-            <th scope="row"><Button type="button" size="sm" variant={area.name === selectedArea?.name ? "secondary" : "ghost"}
-              aria-label={`Show ${area.name} on the map`}
-              aria-pressed={area.name === selectedArea?.name}
-              onClick={() => { if (profile != null) setMapSelection({ profile, camp: area.name }); }}>
-              {area.name}{area.name === character.camp ? " · Active" : ""}</Button></th>
-            <td>{area.enabled ? "Enabled" : "Disabled"}</td>
-            <td>{area.region ?? "—"}</td>
-            <td>{[area.x, area.y, area.z].map(coordinate).join(" / ")}</td>
-            <td>{coordinate(area.radius)}</td>
-            <td>{coordinate(area.pick_radius)}</td>
-            <td>{area.has_script == null ? "—" : area.has_script ? "Assigned" : "None"}</td>
-            <td><TrainingAreaActions area={area} editable={editable} canDelete={canDelete(area)} busy={busy}
-              onEdit={() => { if (editable) setEdit({ area, profile, revision }); }}
-              onCurrent={editable && area.radius_based && livePosition
-                ? () => setEdit({ area, profile, revision, position: livePosition }) : undefined}
-              onManage={(operation) => { if (editable) setManage({ area, profile, revision, operation }); }}
-              onScript={scriptWritable && area.has_script != null
-                ? () => setScriptTarget({ profile, camp: area.name }) : undefined} />
-            </td>
-          </tr>)}</tbody>
+          <tbody>{areas.map((area) => {
+            const choice = activation?.get(area.name);
+            return <tr key={area.name}>
+              <th scope="row"><Button type="button" size="sm" variant={area.name === selectedArea?.name ? "secondary" : "ghost"}
+                aria-label={`Show ${area.name} on the map`}
+                aria-pressed={area.name === selectedArea?.name}
+                onClick={() => { if (profile != null) setMapSelection({ profile, camp: area.name }); }}>
+                {area.name}{area.name === character.camp ? " · Active" : ""}</Button></th>
+              <td>{area.enabled ? "Enabled" : "Disabled"}</td>
+              <td>{area.region ?? "—"}</td>
+              <td>{[area.x, area.y, area.z].map(coordinate).join(" / ")}</td>
+              <td>{coordinate(area.radius)}</td>
+              <td>{coordinate(area.pick_radius)}</td>
+              <td>{area.has_script == null ? "—" : area.has_script ? "Assigned" : "None"}</td>
+              <td><TrainingAreaActions area={area} editable={editable} canDelete={canDelete(area)} busy={busy}
+                enable={choice ? () => setEnableArea(choice) : choice}
+                onEdit={() => { if (editable) setEdit({ area, profile, revision }); }}
+                onCurrent={editable && area.radius_based && livePosition
+                  ? () => setEdit({ area, profile, revision, position: livePosition }) : undefined}
+                onManage={(operation) => { if (editable) setManage({ area, profile, revision, operation }); }}
+                onScript={scriptWritable && area.has_script != null
+                  ? () => setScriptTarget({ profile, camp: area.name }) : undefined} />
+              </td>
+            </tr>;
+          })}</tbody>
         </table>
       </div>}
       {profile != null && selectedArea && <TrainingAreaMap id={id} character={character} profile={profile}
@@ -104,6 +115,19 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
     {edit && <TrainingAreaEditor id={id} character={character} csrf={csrf} target={edit}
       current={editable && edit.profile === profile && edit.revision === revision}
       onClose={() => setEdit(null)} />}
+    {enableArea && canWrite && <section className="stack" aria-label="Review training area activation">
+      <h3>Enable {enableArea.area}</h3>
+      <p>{character.name} on {character.server} · {profileLabel(enableArea.expected_profile)}</p>
+      {!enableReady && <p role="status">The saved profile or active area changed. Choose the area again.</p>}
+      <div className="actions">
+        <Button type="button" disabled={!enableReady} onClick={() => {
+          if (!enableReady) return;
+          save.submit({ action: "set_training_area", request_id: crypto.randomUUID(), parameters: enableArea });
+          setEnableArea(null);
+        }}>Confirm enable</Button>
+        <Button type="button" variant="outline" autoFocus onClick={() => setEnableArea(null)}>Cancel</Button>
+      </div>
+    </section>}
     {canWrite && !query.error && manage && <ReviewAreaManagement target={manage} areas={areas ?? []} character={character}
       current={editable && manage.profile === profile && manage.revision === revision && !save.blocked
         && !!managedArea?.management && !managedArea.management.unresolved_reference

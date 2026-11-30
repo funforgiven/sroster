@@ -1,13 +1,16 @@
 use std::collections::BTreeSet;
 
-use axum::http::StatusCode;
+use axum::{Json, extract::{Path, State}, http::{HeaderMap, StatusCode}};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    auth,
     commands::PLAY,
-    db::{ApiError, Result},
+    db::{ApiError, App, Result},
+    map::coordinates::{coordinate, native_region, outdoor_region},
+    roster::ONLINE_SECONDS,
     telemetry::{hex_revision, label, profile_name},
 };
 
@@ -90,11 +93,71 @@ pub(super) fn valid(areas: &[SavedArea]) -> bool {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Position {
+pub(crate) struct Position {
     region: u16,
     x: f64,
     y: f64,
     z: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CoordinatePreview {
+    profile: String,
+    area: String,
+    expected_revision: String,
+    text: String,
+}
+
+fn position_from_text(input: &str, area: &SavedArea) -> Result<Position> {
+    let invalid = || ApiError(StatusCode::BAD_REQUEST, "Enter X,Y, region,X,Y, or region,X,Y,Z.");
+    let parts: Vec<_> = input.split(',').map(str::trim).collect();
+    let (region, x, y, z) = match parts.as_slice() {
+        [x, y] => (None, *x, *y, None),
+        [region, x, y] => (Some(*region), *x, *y, None),
+        [region, x, y, z] => (Some(*region), *x, *y, Some(*z)),
+        _ => return Err(invalid()),
+    };
+    let x = coordinate(x).ok_or_else(invalid)?;
+    let y = coordinate(y).ok_or_else(invalid)?;
+    let z = match z {
+        Some(value) => coordinate(value).ok_or_else(invalid)?,
+        None => area.z.unwrap_or(0.0),
+    };
+    let region = match region {
+        Some(value) => native_region(value).filter(|region| *region != 0).ok_or_else(invalid)?,
+        None if area.region.is_some_and(|region| region >= 0x8000) => {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Enter the cave region before X and Y."));
+        }
+        None => outdoor_region(x, y).ok_or(ApiError(StatusCode::BAD_REQUEST, "Coordinates are outside the outdoor region grid."))?,
+    };
+    Ok(Position { region, x, y, z })
+}
+
+pub(crate) async fn coordinate_preview(
+    State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap, Json(input): Json<CoordinatePreview>,
+) -> Result<Json<Position>> {
+    let player = auth::writer(&app, &headers).await?;
+    if !profile_name(&input.profile) || !label(&input.area, 120) || !hex_revision(&input.expected_revision)
+        || input.text.len() > 160 || input.text.contains(['\r', '\n'])
+    {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid training coordinate draft."));
+    }
+    app.db(move |db| {
+        let available: bool = db.query_row(&format!("SELECT coalesce(
+             i.revoked_at IS NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+                AND json_extract(c.latest,'$.profile')=?3 AND json_extract(c.latest,'$.training_area_edit_revision')=?4,0)
+             FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
+             WHERE c.id=?2 AND {PLAY}"),
+             params![player.id, id, input.profile, input.expected_revision], |row| row.get(0))?;
+        let area = if available {
+            saved_areas(db, id, &input.profile, &input.expected_revision)?.and_then(|areas| areas.into_iter()
+                .find(|area| area.name == input.area && area.radius_based == Some(true)))
+        } else {
+            None
+        }.ok_or(ApiError(StatusCode::CONFLICT, "A fresh matching circular training area is required."))?;
+        Ok(Json(position_from_text(&input.text, &area)?))
+    }).await
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq)]

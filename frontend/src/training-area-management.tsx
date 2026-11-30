@@ -10,20 +10,23 @@ export type AreaManagementTarget = TrainingAreaTarget & {
   operation: AreaManagementChanges["operation"];
 };
 
-export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, onManage, onScript, onCurrent }: {
+export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, onManage, onScript, onCurrent, enable }: {
   area: SavedTrainingArea; editable: boolean; canDelete: boolean; busy: boolean;
   onEdit: () => void; onManage: (operation: AreaManagementTarget["operation"]) => void;
   onScript?: () => void;
   onCurrent?: () => void;
+  enable?: (() => void) | null;
 }) {
   const [copy, setCopy] = useState<"copied" | "manual">();
   const coordinates = [area.region, area.x, area.y, area.z];
   const position = area.region && coordinates.every((part) => part != null) ? coordinates.join(",") : null;
   const management = editable ? area.management : undefined;
-  if (!position && !(editable && area.radius_based) && !management && !onScript) return null;
+  if (!position && !(editable && area.radius_based) && !management && !onScript && enable === undefined) return null;
   return <details>
     <summary aria-label={`Actions for ${area.name}`}>Actions</summary>
     <div className="stack">
+      {enable !== undefined && <Button type="button" size="sm" variant="outline" disabled={busy || !enable}
+        onClick={enable ?? undefined}>Enable</Button>}
       {position && <Button type="button" size="sm" variant="outline" onClick={async () => {
         try {
           await navigator.clipboard.writeText(position);
@@ -36,7 +39,7 @@ export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, o
       {copy === "manual" && position && <label>Coordinates{" "}<input value={position} readOnly
         onFocus={(event) => event.currentTarget.select()} /></label>}
       {editable && area.radius_based && <Button type="button" size="sm" variant="outline" disabled={busy}
-        onClick={onEdit}>Edit coordinates and radii</Button>}
+        onClick={onEdit}>Set coordinates and radii</Button>}
       {onCurrent && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onCurrent}>Use my position</Button>}
       {onScript && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onScript}>Change script</Button>}
       {management && <>

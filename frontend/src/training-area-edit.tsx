@@ -90,7 +90,21 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
   const [review, setReview] = useState(false);
   const [receipt, setReceipt] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<TrainingAreaRequest | null>(null);
+  const [coordinateText, setCoordinateText] = useState("");
   const client = useQueryClient();
+  function usePosition(position: Position) {
+    setDraft((previous) => ({ ...previous, region: String(position.region), x: String(position.x),
+      y: String(position.y), z: String(position.z) }));
+    setCoordinateText("");
+    setReview(false);
+  }
+  const preview = useMutation({
+    mutationFn: (text: string) => post<Position>(
+      `/api/characters/${encodeURIComponent(id)}/training/coordinates`, csrf,
+      { profile, area: area?.name, expected_revision: revision, text },
+    ),
+    onSuccess: usePosition,
+  });
   const save = useMutation({
     mutationFn: (request: TrainingAreaRequest) => post<{ id: string }>(
       `/api/characters/${encodeURIComponent(id)}/commands`, csrf, request,
@@ -124,12 +138,13 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
 
   const changes = changeDraft(draft, area);
   const livePosition = reportedPosition(character);
-  const fieldsLocked = save.isPending || attempt !== null;
+  const fieldsLocked = save.isPending || attempt !== null || preview.isPending;
+  const needsPreview = coordinateText.trim() !== "";
   return <section className="stack" aria-label={area ? "Edit saved training area" : "Add training area"}>
     <h3>{area ? `Edit ${area.name}` : "Add training area"}</h3>
     {receipt === null ? <form className="stack" noValidate onSubmit={(event) => {
       event.preventDefault();
-      if (!current || !changes || fieldsLocked) return;
+      if (!current || !changes || fieldsLocked || needsPreview) return;
       if (!review) {
         setReview(true);
         return;
@@ -146,11 +161,28 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
           setDraft({ ...draft, name: event.target.value });
           setReview(false);
         }} /></label>}
+      {area && <div className="stack">
+        <div className="actions">
+          <label>Paste coordinates{" "}<input autoFocus value={coordinateText} maxLength={160} disabled={fieldsLocked}
+            placeholder="X,Y or region,X,Y,Z" aria-describedby="training-coordinate-formats"
+            onChange={(event) => { setCoordinateText(event.target.value); preview.reset(); setReview(false); }}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              if (current && !fieldsLocked && coordinateText.trim()) preview.mutate(coordinateText);
+            }} /></label>
+          <Button size="sm" type="button" variant="outline" disabled={!current || fieldsLocked || !coordinateText.trim()}
+            onClick={() => preview.mutate(coordinateText)}>Preview coordinates</Button>
+        </div>
+        <p id="training-coordinate-formats">Use X,Y outdoors. Enter region,X,Y or region,X,Y,Z for an explicit region.</p>
+        {preview.error && <p role="alert">{preview.error.message}</p>}
+        {preview.isSuccess && <p role="status">Coordinates added to the draft.</p>}
+      </div>}
       <div className="actions">
         {(Object.keys(fields) as NumericField[]).map((field) => (
           <label key={field}>{fields[field].label}{" "}<input type="number" min={fields[field].min}
             max={fields[field].max} step={field === "region" ? "1" : "any"}
-            autoFocus={area !== null && field === "region"} required={!area} value={draft[field]} disabled={fieldsLocked}
+            required={!area} value={draft[field]} disabled={fieldsLocked}
             aria-invalid={draft[field] !== "" && (!area || draft[field] !== String(area[field] ?? ""))
               && validNumber(field, draft[field]) === undefined}
             onChange={(event) => {
@@ -161,12 +193,7 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
       </div>
       <div className="actions">
         <Button size="sm" type="button" variant="outline" disabled={!livePosition || fieldsLocked}
-          onClick={() => {
-            if (!livePosition) return;
-            setDraft({ ...draft, region: String(livePosition.region), x: String(livePosition.x),
-              y: String(livePosition.y), z: String(livePosition.z) });
-            setReview(false);
-          }}>Use last reported position</Button>
+          onClick={() => { if (livePosition) { preview.reset(); usePosition(livePosition); } }}>Use last reported position</Button>
       </div>
       {!current && <p role="status">Saving requires a fresh report that matches this area draft.</p>}
       {review && changes && <div className="stack">
@@ -180,7 +207,7 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
       </div>}
       {save.error && <p role="alert">{save.error.message}</p>}
       <div className="actions">
-        <Button type="submit" disabled={!current || !changes || fieldsLocked}>
+        <Button type="submit" disabled={!current || !changes || fieldsLocked || needsPreview}>
           {review ? "Confirm area save" : "Review area change"}
         </Button>
         {review && !fieldsLocked && <Button type="button" variant="outline" onClick={() => setReview(false)}>

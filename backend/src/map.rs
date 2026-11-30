@@ -1,3 +1,4 @@
+pub(crate) mod coordinates;
 pub mod events;
 pub mod native;
 pub mod preferences;

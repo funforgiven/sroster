@@ -11,6 +11,8 @@ use axum::{
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
+use super::coordinates::{coordinate, native_region, section_position};
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Script {
@@ -49,26 +51,13 @@ impl Preview {
     }
 }
 
-fn coordinate(s: &str) -> Option<f64> {
-    s.parse::<f64>().ok().filter(|n| n.abs() <= 1_000_000.)
-}
-
 fn waypoint(args: &[&str], line: usize) -> Option<Point> {
     let (x, y, z, region) = match args {
         [x, y, z] => (coordinate(x)?, coordinate(y)?, coordinate(z)?, None),
-        [region, x, y, z] => {
-            let region = region.parse::<u16>().ok().or_else(|| region.parse::<i16>().ok().map(|n| n as u16))?;
-            (coordinate(x)?, coordinate(y)?, coordinate(z)?, Some(region))
-        }
+        [region, x, y, z] => (coordinate(x)?, coordinate(y)?, coordinate(z)?, Some(native_region(region)?)),
         [rx, ry, x, y, z] => {
-            let rx = f64::from(rx.parse::<u8>().ok()?);
-            let ry = f64::from(ry.parse::<u8>().ok()?);
-            (
-                (rx - 135.) * 192. + coordinate(x)? / 10.,
-                (ry - 92.) * 192. + coordinate(y)? / 10.,
-                coordinate(z)?,
-                None,
-            )
+            let (x, y) = section_position(rx.parse().ok()?, ry.parse().ok()?, coordinate(x)?, coordinate(y)?);
+            (x, y, coordinate(z)?, None)
         }
         _ => return None,
     };

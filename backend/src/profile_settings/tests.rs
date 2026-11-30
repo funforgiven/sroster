@@ -7,6 +7,66 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn training_coordinate_previews_resolve_outdoor_and_cave_forms_without_enqueuing() {
+    let (_tmp, app, friend) = fixture().await;
+    let revision = "a".repeat(64);
+    let saved = json!([
+        {"name":"Field","enabled":true,"radius_based":true,"region":23686,"z":-6.5},
+        {"name":"Cave","enabled":false,"radius_based":true,"region":32769,"z":4.0},
+        {"name":"Old","enabled":false,"radius_based":true},
+        {"name":"Polygon","enabled":false,"region":23686},
+    ]);
+    let expected = revision.clone();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','Hunt','$.training_area_edit_revision',?1)
+            WHERE id=1", [&expected])?;
+        db.execute("INSERT INTO training_frames(character,installation,account,profile,at,areas,area_revision)
+            SELECT id,installation_id,account_id,'Hunt',reported_at,?1,?2 FROM sroster_character WHERE id=1",
+            params![saved.to_string(), expected])?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let preview = async |area: &str, text: &str, revision: &str, csrf: &str| {
+        let response = service.clone().oneshot(Request::post("/api/characters/1/training/coordinates")
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("content-type", "application/json")
+            .header("x-csrf-token", csrf)
+            .body(Body::from(json!({"profile":"Hunt","area":area,"text":text,"expected_revision":revision}).to_string()))
+            .unwrap()).await.unwrap();
+        let status = response.status();
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        (status, body)
+    };
+    let csrf = "fixture-csrf";
+    assert_eq!(preview("Field", "-192,0", &revision, csrf).await.0, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(preview("Field", "-192,0", &revision, "wrong").await.0, 403);
+    let (status, point) = preview("Field", " -192, 0 ", &revision, csrf).await;
+    assert_eq!(status, 200);
+    assert_eq!(point, json!({"region":23686,"x":-192.0,"y":0.0,"z":-6.5}));
+    assert_eq!(preview("Field", "-192.01,0", &revision, csrf).await.1["region"], 23685);
+    assert_eq!(preview("Cave", "-32767,21,22", &revision, csrf).await.1,
+        json!({"region":32769,"x":21.0,"y":22.0,"z":4.0}));
+    assert_eq!(preview("Cave", "32769,21,22,-5.75", &revision, csrf).await.1["z"], -5.75);
+    assert_eq!(preview("Old", "23686,3,4", &revision, csrf).await.1["z"], 0.0);
+    assert_eq!(preview("Cave", "21,22", &revision, csrf).await.0, 400);
+    for text in ["0,21,22", "-32769,21,22", "65536,21,22", "NaN,22", "-100000,22", "1,2\n", "1,2,3,4,5"] {
+        assert_eq!(preview("Field", text, &revision, csrf).await.0, 400);
+    }
+    assert_eq!(preview("Polygon", "21,22", &revision, csrf).await.0, 409);
+    assert_eq!(preview("Field", "21,22", &"b".repeat(64), csrf).await.0, 409);
+    app.db(|db| {
+        assert!(!db.prepare("SELECT 1 FROM gameplay_commands")?.exists([])?);
+        db.execute("UPDATE sroster_character SET received_at=datetime('now','-91 seconds') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(preview("Field", "21,22", &revision, csrf).await.0, 409);
+}
+
+#[tokio::test]
 async fn training_conditions_bind_edits_to_observed_rows_and_areas() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

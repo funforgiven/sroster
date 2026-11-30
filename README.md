@@ -158,6 +158,8 @@ The Players table shows names, levels and guilds from the current reporter’s n
 
 Select a saved area to show its center, radii and recent monster sightings. **Get current** opens a reviewed draft at the latest reported character position for the active circular area, or for a new area if none is active or marked enabled. **Use my position** opens the same draft for a specific saved circular area. [Area map API](docs/api.md#saved-training-area-map)
 
+Under a saved area’s actions, use **Enable** to review a switch to that area, or **Set coordinates and radii** to paste an outdoor pair or explicit region coordinates into a draft. Cave coordinates require the region. [Training area controls](docs/api.md#saved-training-area-map)
+
 **Economy → Quest → All** reads the quest catalog from an explicitly mapped phBot `Data` file. Add a `"quest_catalogs"` object to `Config/Sroster.json`, with the exact server name as key and the filename of its native `.db3` file as value. The publisher opens that file read-only and sends catalog rows. In **Active**, the catalog can supply NPC and monster labels for matching quest IDs and codes. [Quest catalog API](docs/api.md#quest-catalog)
 
 **Training area → Script** and **Change script** in a saved area’s actions assign a compatible walk script from your library for the character’s server. Enable `"training_script"` under that character’s publisher `settings`. Choose an active or inactive area, or choose **No script** to clear an existing assignment. Review the area, character and profile before saving. Keep `Config/SrosterTrainingScripts` when migrating an installation made with the older active-area assignment. [Script assignment API](docs/api.md#assign-a-saved-walk-script)

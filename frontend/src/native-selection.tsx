@@ -8,9 +8,10 @@ export const nativeSelectionLabels = {
   start_trace: "Trace",
 };
 export type NativeSelection = keyof typeof nativeSelectionLabels;
+export type TrainingAreaSelection = { expected_profile: string; expected_camp: string | null; revision: string; area: string };
 export type NativeChoiceParameters =
   | { expected_profile: string; profile: string }
-  | { expected_profile: string; expected_camp: string | null; revision: string; area: string }
+  | TrainingAreaSelection
   | { player: string };
 export type NativeChoiceTarget = { character: number; parameters: NativeChoiceParameters };
 
@@ -30,7 +31,21 @@ function names(value: Character[string]) {
     : [];
 }
 
-function choicesFor(character: Character, action: NativeSelection) {
+export function trainingAreaChoices(character: Character) {
+  const choices = new Map<string, TrainingAreaSelection | null>();
+  const profile = character.profile;
+  const revision = character.training_area_revision;
+  const expected_camp = character.camp ?? null;
+  if (character.bot_controls === true && typeof profile === "string" && typeof revision === "string") {
+    for (const area of names(character.training_area_options)) {
+      choices.set(area, area === expected_camp ? null : { expected_profile: profile, expected_camp, revision, area });
+    }
+  }
+  return choices;
+}
+
+function choicesFor(character: Character, action: NativeSelection): Map<string, NativeChoiceParameters | null> {
+  if (action === "set_training_area") return trainingAreaChoices(character);
   const choices = new Map<string, NativeChoiceParameters | null>();
   if (character.bot_controls !== true) return choices;
   if (action === "start_trace") {
@@ -41,20 +56,8 @@ function choicesFor(character: Character, action: NativeSelection) {
   }
   const profile = character.profile;
   if (typeof profile !== "string") return choices;
-  if (action === "set_profile") {
-    for (const name of names(character.available_profiles)) {
-      choices.set(name, name === profile ? null : { expected_profile: profile, profile: name });
-    }
-    return choices;
-  }
-  const revision = character.training_area_revision;
-  const expected_camp = character.camp ?? null;
-  if (typeof revision === "string") {
-    for (const area of names(character.training_area_options)) {
-      choices.set(area, area === expected_camp ? null : {
-        expected_profile: profile, expected_camp, revision, area,
-      });
-    }
+  for (const name of names(character.available_profiles)) {
+    choices.set(name, name === profile ? null : { expected_profile: profile, profile: name });
   }
   return choices;
 }
