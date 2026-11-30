@@ -1,9 +1,14 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import {
+  ColumnPicker,
+  useRosterColumns,
+  initialColumns,
+  columnTitle,
+  columnCell,
+} from "./roster-columns";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
-import { display } from "./measurements";
 
 type Group = {
   id: string;
@@ -19,9 +24,11 @@ function RosterTable({
   members,
   now,
   move,
+  columns,
 }: {
   members: Character[];
   now: number;
+  columns: string[];
   move?: (first: number, second: number) => void;
 }) {
   return (
@@ -29,44 +36,18 @@ function RosterTable({
       <table>
         <thead>
           <tr>
-            {[
-              "Character",
-              "Server",
-              "Status",
-              "Level",
-              "HP",
-              "XP/min",
-              "Camp",
-              "Last report",
-              ...(move ? ["Order"] : []),
-            ].map((col) => (
-              <th key={col}>{col}</th>
+            {columns.map((key) => (
+              <th key={key}>{columnTitle(key)}</th>
             ))}
+            {move && <th>Order</th>}
           </tr>
         </thead>
         <tbody>
           {members.map((m, index) => (
             <tr key={m.id}>
-              <td>
-                <Link to="/characters/$id" params={{ id: String(m.id) }}>
-                  {m.name}
-                </Link>
-              </td>
-              <td>{m.server}</td>
-              <td>
-                <span className={m.online ? "online" : "stale"}>
-                  {m.online ? "Online" : "Stale"}
-                </span>
-              </td>
-              <td>{m.level}</td>
-              <td>
-                {display(m.hp)} / {display(m.hp_max)}
-              </td>
-              <td>
-                {display(m.xp_rate == null ? null : Math.round(m.xp_rate))}
-              </td>
-              <td>{m.camp ?? "—"}</td>
-              <td>{Math.max(0, now - m.received_at)}s ago</td>
+              {columns.map((key) => (
+                <td key={key}>{columnCell(key, m, now)}</td>
+              ))}
               {move && (
                 <td className="move-controls">
                   {[-1, 1].map((step) => {
@@ -169,6 +150,8 @@ export function OrganizedRoster({
   csrf: string;
 }) {
   const queries = useQueryClient();
+  const controls = useRosterColumns(csrf);
+  const columns = controls.query.data?.visible ?? initialColumns;
   const current = useQuery({
     queryKey,
     queryFn: () => api<Organization>(path),
@@ -197,7 +180,7 @@ export function OrganizedRoster({
     return (
       <>
         {current.error && <p role="alert">{current.error.message}</p>}
-        <RosterTable members={members} now={now} />
+        <RosterTable columns={columns} members={members} now={now} />
       </>
     );
   const rank = new Map(org.order.map((id, i) => [id, i]));
@@ -270,6 +253,7 @@ export function OrganizedRoster({
           </Button>
         )}
       </div>
+      <ColumnPicker controls={controls} />
       {store.error && (
         <p role="alert">
           {store.error.message}{" "}
@@ -368,6 +352,7 @@ export function OrganizedRoster({
             {!group.collapsed &&
               (rows.length ? (
                 <RosterTable
+                  columns={columns}
                   members={rows}
                   now={now}
                   move={canMove ? move : undefined}
@@ -382,6 +367,7 @@ export function OrganizedRoster({
         <>
           {org.groups.length > 0 && <h2>Ungrouped</h2>}
           <RosterTable
+            columns={columns}
             members={ungrouped}
             now={now}
             move={canMove ? move : undefined}

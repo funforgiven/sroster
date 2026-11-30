@@ -56,25 +56,25 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | Group actions / Mark all now | Available on the temporary one-character group. | Verify the mark all now behavior against an isolated group and current per-character access. | Observed only |
 | Group actions / Share group | Available on the temporary one-character group. | Verify the share group behavior against an isolated group and current per-character access. | Observed only |
 | Group actions / Alerts | Available on the temporary one-character group. | Verify the alerts behavior against an isolated group and current per-character access. | Observed only |
-| Roster / Zone column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
-| Roster / Status column | Status was checked and could not be disabled. | Keep status visible across layouts. | Observed only |
-| Roster / HP, MP and EXP column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
-| Roster / EXP per hour column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
-| Roster / EXP % column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
-| Roster / Level up in column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
-| Roster / Gold column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
-| Roster / Gold / h column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Zone column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
+| Roster / Status column | Status was checked and could not be disabled. | Keep status visible across layouts. | Observed in reference, exercised in Sroster |
+| Roster / HP, MP and EXP column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
+| Roster / EXP per hour column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
+| Roster / EXP % column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Exercised in reference and Sroster |
+| Roster / Level up in column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
+| Roster / Gold column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
+| Roster / Gold / h column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
 | Roster / Premium column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
-| Roster / SP per hour column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
-| Roster / Kills column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
-| Roster / Kills / h column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / SP per hour column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
+| Roster / Kills column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
+| Roster / Kills / h column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
 | Roster / Deaths column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
 | Roster / Ping column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
-| Roster / Botting for column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Botting for column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
 | Roster / VIP column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
-| Roster / Job column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Job column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
 | Roster / Job goods column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
-| Roster / Inventory column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Inventory column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
 | Character / Overview | Shows the live map, recent drops and deaths, profile, trace and reverse controls. | Compare the Blade's selected profile, position and latest events with its bot. | Observed only |
 | Blade / Stop bot | The server marked the command done and the character became Stopped. | Send a character-scoped stop and observe the game-side acknowledgement. | Exercised |
 | Blade / Start bot | Start completed, the game log confirmed botting, and the Stop control returned. | Resume the same character and verify the previous running state. | Exercised |
@@ -950,6 +950,10 @@ The local daily summary showed all six characters in Europe/Istanbul, an empty p
 On 2026-11-30 the owner changed the Blade’s active Overnight camp radius from 35 to 36 and back to 35 in the React character view. phBot acknowledged the changes in two seconds and one second. The reference training tab independently showed both values and retained its 30-unit pickup radius. All six reported botting with a restored 35-unit radius after the update. Only the Blade advertised command and radius permission. The SQLite upgrade preserved the four earlier command receipts and passed foreign-key checks. A separate migrated recovery copy served all six characters, 36 inventory containers and 741 history events.
 
 On 2026-11-30 the local owner grouped the Blade and Bard, moved the Blade below the Bard, and reloaded. The order and collapsed state persisted. Renaming the group, moving the Blade to a second group, and removing both groups preserved all six characters. Restoring default order cleared the custom ordering. A read-only friend can organize their personal roster. The API rejected an inaccessible character, duplicate membership and a stale revision, and removed revoked character IDs from later reads.
+
+The Blade-first pickup-radius update reported 30 units for the Blade and Warrior and 12 for the other four characters. After the fleet reload all six were botting, and all six names were still present in the separate PartyStats monitor. An end-to-end adapter test covers the empty name phBot uses for its default profile. [Native profile and training area](https://plugins.phbot.org/phbot-api/misc)
+
+On 2026-11-30 the owner enabled all thirteen additional Sroster roster columns and reloaded. The Blade showed Mirror Dimension, 29.03% EXP, a 1h 16m level estimate, 67 native kills, 34 measured kills/h and ten free slots. The 21-column table retained all six reporters. Restoring defaults returned the original eight columns. EXP % also persisted across reload in SROverseer and was returned to its initial state. Sroster’s hourly rates use measured intervals, and its uninterrupted botting clock starts at its first observed baseline. Reference Premium, VIP, Ping, Job goods and Deaths columns still need matching data and live verification.
 
 ## Implementation milestones and dependencies
 

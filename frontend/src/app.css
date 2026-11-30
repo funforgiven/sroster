@@ -367,3 +367,25 @@ body:has(.stream-page) {
 .move-controls button {
   margin-right: 0.4rem;
 }
+
+.roster-columns {
+  margin: 0.7rem 0;
+}
+.roster-columns summary {
+  color: var(--mint);
+  cursor: pointer;
+  width: fit-content;
+}
+.roster-columns fieldset {
+  margin: 0.65rem 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+}
+.roster-columns label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
