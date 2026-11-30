@@ -1,11 +1,12 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Party } from "./lib/api";
 import { display } from "./measurements";
 import { OrganizedRoster } from "./roster-organization";
+import type { MapWorkspace } from "./map";
 
-const WorldMap = lazy(() =>
-  import("./map").then(({ WorldMap }) => ({ default: WorldMap })),
+const RosterLiveMap = lazy(() =>
+  import("./map").then(({ RosterLiveMap }) => ({ default: RosterLiveMap })),
 );
 const DashboardLayout = lazy(() => import("./dashboard-layout"));
 const DashboardConsole = lazy(() => import("./dashboard-console"));
@@ -14,6 +15,7 @@ const TodayPanel = lazy(() =>
 );
 
 export function PartyView({ csrf }: { csrf: string }) {
+  const [workspace, setWorkspace] = useState<MapWorkspace>({ drafts: {} });
   const roster = useQuery({
     queryKey: ["party"],
     queryFn: () => api<Party>("/api/party"),
@@ -56,9 +58,9 @@ export function PartyView({ csrf }: { csrf: string }) {
               </section>
             ),
             live: (
-              <section className="roster-live-panel" aria-label="Live panel">
+              <section id="roster-live-panel" className="roster-live-panel" aria-label="Live panel">
                 <Suspense fallback={<p role="status">Loading map…</p>}>
-                  <WorldMap embedded />
+                  <RosterLiveMap workspace={workspace} setWorkspace={setWorkspace} />
                 </Suspense>
               </section>
             ),

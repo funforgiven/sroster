@@ -6,6 +6,7 @@ import { Button } from "./components/ui/button";
 import { FlowCardsEditor, type FlowBlock } from "./flow-cards-editor";
 import { useLayoutDevice } from "./lib/layout-device";
 import { useSession } from "./lib/session";
+import { applyLiveVisibility } from "./lib/dashboard-visibility";
 
 import {
   DashboardGrid,
@@ -25,6 +26,7 @@ type Settings = {
   revision: number;
   selected: string | null;
   defaults?: Record<Device, string | null>;
+  live_hidden?: Record<Device, boolean>;
   layouts: Layout[];
 };
 type Response = {
@@ -85,6 +87,10 @@ export default function DashboardLayout({
   const blocks = (displayLayout ?? preset).devices[screen];
   const saving = !csrf || !!session?.user?.locked || change.isPending;
   const board = (displayLayout ?? preset).grid[screen];
+  const liveHidden = settings.live_hidden ?? { computer: false, phone: false };
+  const layoutShowsLive = (board.mode === "advanced" ? board.blocks : blocks)
+    .some((block) => block.kind === "live" && block.visible);
+  const hideLive = !edit && !managing && liveHidden[viewport];
   const displayPanels = panels ?? previewPanels;
   function save(part: Partial<Settings>, anchor?: Kind, after?: () => void) {
     if (!saving)
@@ -186,6 +192,17 @@ export default function DashboardLayout({
           New layout
         </Button>
         {!managing && <Link to="/preferences" search={{ section: "appearance" }} hash="dashboard-layouts">Manage dashboard layouts</Link>}
+        {!managing && !edit && (layoutShowsLive ? (
+          <Button
+            variant="outline"
+            disabled={saving}
+            aria-expanded={!hideLive}
+            aria-controls={hideLive ? undefined : "roster-live-panel"}
+            onClick={() => save({ live_hidden: { ...liveHidden, [viewport]: !hideLive } })}
+          >
+            {hideLive ? "Show live panel" : "Hide live panel"}
+          </Button>
+        ) : <span>Live panel hidden by this layout</span>)}
       </div>
       {(change.error || query.error) && (
         <p role="alert">
@@ -339,7 +356,7 @@ export default function DashboardLayout({
       {(!managing || edit) && (board.mode === "advanced" ? (
         <DashboardGrid
           key={(displayLayout?.id ?? "preset") + screen}
-          board={board}
+          board={hideLive ? { ...board, blocks: applyLiveVisibility(board.blocks, true) } : board}
           panels={displayPanels}
           edit={edit}
           saving={saving}
@@ -355,7 +372,7 @@ export default function DashboardLayout({
           role="region"
           aria-label={edit ? "Dashboard preview" : "Dashboard"}
         >
-          {blocks
+          {applyLiveVisibility(blocks, hideLive)
             .filter((b) => b.visible)
             .map((b) => (
               <div

@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from "react";
+import { useState, type Dispatch, type MouseEvent, type SetStateAction } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "./lib/session";
 import { Link } from "@tanstack/react-router";
@@ -564,16 +564,34 @@ export function CharacterMap({ member, draft, onDraft }: {
   );
 }
 
-export function WorldMap({
-  character,
+export type MapWorkspace = {
+  selected?: number;
+  drafts: Record<number, string>;
+};
+
+type MapWorkspaceProps = {
+  workspace: MapWorkspace;
+  setWorkspace: Dispatch<SetStateAction<MapWorkspace>>;
+};
+
+export function WorldMap({ character }: { character?: number }) {
+  const [workspace, setWorkspace] = useState<MapWorkspace>({ selected: character, drafts: {} });
+  return <FleetMap workspace={workspace} setWorkspace={setWorkspace} />;
+}
+
+export function RosterLiveMap(props: MapWorkspaceProps) {
+  return <FleetMap {...props} embedded />;
+}
+
+function FleetMap({
+  workspace,
+  setWorkspace,
   embedded = false,
-}: {
-  character?: number;
+}: MapWorkspaceProps & {
   embedded?: boolean;
 }) {
   const session = useSession();
-  const [selected, setSelected] = useState(character);
-  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const { selected, drafts } = workspace;
   const roster = useQuery({
     queryKey: ["party"],
     queryFn: () => api<Party>("/api/party"),
@@ -592,7 +610,10 @@ export function WorldMap({
           {embedded ? "Character in the live panel" : "Focus character"}{" "}
           <select
             value={focus?.id ?? ""}
-            onChange={(e) => setSelected(Number(e.target.value))}
+            onChange={(event) => {
+              const value = event.target.value;
+              setWorkspace((previous) => ({ ...previous, selected: value ? Number(value) : undefined }));
+            }}
           >
             {!focus && <option value="">Choose a character</option>}
             {positions.map((c) => (
@@ -628,7 +649,7 @@ export function WorldMap({
             focus={focus}
             draft={drafts[focus.id] ?? ""}
             onDraft={(value) =>
-              setDrafts((previous) => ({ ...previous, [focus.id]: value }))
+              setWorkspace((previous) => ({ ...previous, drafts: { ...previous.drafts, [focus.id]: value } }))
             }
             members={positions.filter(
               (c) => c.server === focus.server && c.region === focus.region,

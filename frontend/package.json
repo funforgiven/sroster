@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test:chat": "node --test tests/chat-crypto.test.mts",
-    "test:character-navigation": "node --test tests/character-navigation.test.mts tests/overview-layouts.test.mts",
+    "test:character-navigation": "node --test tests/character-navigation.test.mts tests/overview-layouts.test.mts tests/dashboard-visibility.test.mts",
     "preview": "vite preview"
   },
   "dependencies": {
