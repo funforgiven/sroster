@@ -1,0 +1,148 @@
+use super::*;
+use crate::{router, tests::fixture};
+use axum::{
+    body::{Body, to_bytes},
+    http::Request,
+};
+use tower::ServiceExt;
+
+async fn request(
+    api: &axum::Router,
+    token: &str,
+    csrf: &str,
+    edit: Option<Value>,
+) -> (StatusCode, Value) {
+    let path = "/api/roster/layouts";
+    let request = match edit {
+        Some(body) => Request::put(path)
+            .header("cookie", format!("sroster_session={token}"))
+            .header("x-csrf-token", csrf)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+        None => Request::get(path)
+            .header("cookie", format!("sroster_session={token}"))
+            .body(Body::empty())
+            .unwrap(),
+    };
+    let reply = api.clone().oneshot(request).await.unwrap();
+    let status = reply.status();
+    let body = serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 65536).await.unwrap())
+        .unwrap();
+    (status, body)
+}
+
+#[tokio::test]
+async fn layouts_are_private_and_device_specific_with_an_immutable_preset() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let hash = auth::digest(&owner);
+    app.db(move |db| {
+        db.execute(
+            "INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)",
+            [hash],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let api = router(app);
+    let call = async |token: &str, edit| request(&api, token, "fixture-csrf", edit).await;
+    let (_, initial) = call(&friend, None).await;
+    let preset = initial["preset"].clone();
+    let id = Uuid::new_v4();
+    let mut layout = preset.clone();
+    layout["id"] = json!(id);
+    layout["name"] = json!("Field");
+    layout["devices"]["phone"][0]["visible"] = json!(false);
+    let mut settings = json!({"revision":0,"selected":id,"layouts":[layout]});
+    for bad in ["width", "kind"] {
+        let mut invalid = settings.clone();
+        invalid["layouts"][0]["devices"]["computer"][0][bad] = if bad == "kind" {
+            json!("console")
+        } else {
+            json!(3)
+        };
+        assert_eq!(call(&friend, Some(invalid)).await.0, 400);
+    }
+    let (status, saved) = call(&friend, Some(settings.clone())).await;
+    assert_eq!(status, 200);
+    assert_eq!(saved["preset"], preset);
+    assert_eq!(
+        saved["settings"]["layouts"][0]["devices"]["computer"][0]["visible"],
+        true
+    );
+    assert_eq!(
+        saved["settings"]["layouts"][0]["devices"]["phone"][0]["visible"],
+        false
+    );
+    assert_eq!(call(&friend, Some(settings.clone())).await.0, 409);
+    assert_eq!(call(&owner, None).await.1, initial);
+    settings["layouts"] = json!([]);
+    settings["revision"] = json!(1);
+    assert_eq!(call(&friend, Some(settings.clone())).await.0, 400);
+    settings["selected"] = Value::Null;
+    assert_eq!(call(&friend, Some(settings)).await.0, 200);
+    assert_eq!(call(&friend, None).await.1["preset"], preset);
+}
+
+#[tokio::test]
+async fn grid_placement_settles_collisions_and_preserves_older_clients() {
+    let (_tmp, app, session) = fixture().await;
+    let api = router(app);
+    let call = async |edit| request(&api, &session, "fixture-csrf", edit).await;
+    let (_, initial) = call(None).await;
+    let id = Uuid::new_v4();
+    let mut layout = initial["preset"].clone();
+    layout["id"] = json!(id);
+    layout["name"] = json!("Custom");
+    // First create a layout from a client that predates grid support.
+    layout.as_object_mut().unwrap().remove("grid");
+    let old = json!({"revision":0,"selected":id,"layouts":[layout]});
+    assert_eq!(
+        request(&api, &session, "incorrect", Some(old.clone()))
+            .await
+            .0,
+        403
+    );
+    assert_eq!(request(&api, "", "", None).await.0, 401);
+    let (status, created) = call(Some(old)).await;
+    assert_eq!(status, 200);
+    let mut edit = created["settings"].clone();
+    let phone = edit["layouts"][0]["grid"]["phone"].clone();
+    let board = &mut edit["layouts"][0]["grid"]["computer"];
+    board["mode"] = json!("advanced");
+    board["blocks"][0]["y"] = json!(4);
+    board["blocks"][0]["width"] = json!(9);
+    board["blocks"][0]["height"] = json!(5);
+    assert_eq!(call(Some(edit.clone())).await.0, 400);
+    edit["placement"] = json!({"layout":id,"device":"computer","kind":"today"});
+    let (status, saved) = call(Some(edit.clone())).await;
+    assert_eq!(status, 200);
+    let grid = &saved["settings"]["layouts"][0]["grid"];
+    assert_eq!(grid["phone"], phone);
+    let cells = &grid["computer"]["blocks"];
+    assert_eq!(
+        (cells[0]["x"].as_i64(), cells[0]["y"].as_i64()),
+        (Some(0), Some(4))
+    );
+    assert_eq!(cells[1]["y"], 9);
+    assert_eq!(cells[2]["y"], 9);
+    assert_eq!(cells[3]["y"], 27);
+    assert!(saved["settings"].get("placement").is_none());
+    assert_eq!(call(Some(edit)).await.0, 409);
+    let mut legacy = saved["settings"].clone();
+    legacy["layouts"][0].as_object_mut().unwrap().remove("grid");
+    legacy["layouts"][0]["name"] = json!("Old client rename");
+    let (status, renamed) = call(Some(legacy)).await;
+    assert_eq!(status, 200);
+    assert_eq!(renamed["settings"]["layouts"][0]["grid"], *grid);
+
+    let mut limits = renamed["settings"].clone();
+    limits["placement"] = json!({"layout":id,"device":"computer","kind":"today"});
+    limits["layouts"][0]["grid"]["computer"]["blocks"][0]["height"] = json!(508);
+    assert_eq!(call(Some(limits.clone())).await.0, 400);
+    limits["layouts"][0]["grid"]["computer"]["blocks"][0]["x"] = json!(65535);
+    assert_eq!(call(Some(limits)).await.0, 400);
+    assert_eq!(call(None).await.1["settings"], renamed["settings"]);
+}

@@ -3,17 +3,20 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./lib/api";
 import { Button } from "./components/ui/button";
 
-const titles = {
-  today: "Today",
-  characters: "Characters",
-  live: "Live panel",
-  console: "Console",
-};
-type Kind = keyof typeof titles;
-type Device = "computer" | "phone";
+import {
+  DashboardGrid,
+  GridControls,
+  titles,
+  type Kind,
+  type Device,
+  type Grids,
+  type Board,
+  type Mode,
+} from "./dashboard-grid";
+
 type Block = { kind: Kind; width: 1 | 2; visible: boolean };
 type Devices = Record<Device, Block[]>;
-type Layout = { id: string; name: string; devices: Devices };
+type Layout = { id: string; name: string; devices: Devices; grid: Grids };
 type Settings = {
   revision: number;
   selected: string | null;
@@ -21,7 +24,7 @@ type Settings = {
 };
 type Response = {
   settings: Settings;
-  preset: { name: string; devices: Devices };
+  preset: { name: string; devices: Devices; grid: Grids };
 };
 const key = ["dashboard-layouts"];
 const path = "/api/roster/layouts";
@@ -136,7 +139,11 @@ export default function DashboardLayout({
   const [remove, setRemove] = useState(false);
   const isPhone = useSyncExternalStore(watchPhone, () => phone.matches);
   const change = useMutation({
-    mutationFn: (settings: Settings) =>
+    mutationFn: (
+      settings: Settings & {
+        placement?: { layout: string; device: Device; kind: Kind };
+      },
+    ) =>
       api<Response>(path, {
         method: "PUT",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
@@ -151,16 +158,31 @@ export default function DashboardLayout({
   const screen: Device = edit ? device : isPhone ? "phone" : "computer";
   const blocks = (current ?? preset).devices[screen];
   const saving = change.isPending;
-  function save(part: Partial<Settings>) {
-    if (!saving) change.mutate({ ...settings, ...part });
-  }
-  function update(part: Partial<Layout>) {
-    if (current)
-      save({
-        layouts: settings.layouts.map((l) =>
-          l.id === current.id ? { ...l, ...part } : l,
-        ),
+  const board = (current ?? preset).grid[screen];
+  function save(part: Partial<Settings>, anchor?: Kind) {
+    if (!saving)
+      change.mutate({
+        ...settings,
+        ...part,
+        placement:
+          current && anchor
+            ? { layout: current.id, device: screen, kind: anchor }
+            : undefined,
       });
+  }
+  function update(part: Partial<Layout>, anchor?: Kind) {
+    if (current)
+      save(
+        {
+          layouts: settings.layouts.map((l) =>
+            l.id === current.id ? { ...l, ...part } : l,
+          ),
+        },
+        anchor,
+      );
+  }
+  function updateBoard(next: Board, anchor?: Kind) {
+    if (current) update({ grid: { ...current.grid, [screen]: next } }, anchor);
   }
   function create(copy: boolean) {
     let name =
@@ -176,6 +198,7 @@ export default function DashboardLayout({
       id: crypto.randomUUID(),
       name,
       devices: copy && current ? current.devices : preset.devices,
+      grid: copy && current ? current.grid : preset.grid,
     };
     save({ selected: layout.id, layouts: [...settings.layouts, layout] });
     setRemove(false);
@@ -291,24 +314,53 @@ export default function DashboardLayout({
               </Button>
             ))}
           </div>
-          <MoveBlocks
-            blocks={blocks}
-            saving={saving}
-            update={(next) =>
-              update({ devices: { ...current.devices, [device]: next } })
-            }
-          />
+          <div role="group" aria-label="Layout mode" className="actions">
+            {(["simple", "advanced"] as Mode[]).map((mode) => (
+              <Button
+                key={mode}
+                variant={board.mode === mode ? "default" : "outline"}
+                disabled={saving}
+                aria-pressed={board.mode === mode}
+                onClick={() => updateBoard({ ...board, mode })}
+              >
+                {mode === "simple" ? "Simple" : "Advanced"}
+              </Button>
+            ))}
+          </div>
+          {board.mode === "advanced" ? (
+            <>
+              <p>
+                Drag a block by its title to move it, or its lower corner to
+                resize it. You can also enter its position below.
+              </p>
+              <GridControls
+                board={board}
+                saving={saving}
+                update={updateBoard}
+              />
+            </>
+          ) : (
+            <MoveBlocks
+              blocks={blocks}
+              saving={saving}
+              update={(next) =>
+                update({ devices: { ...current.devices, [device]: next } })
+              }
+            />
+          )}
           <div className="actions">
             <Button
               variant="outline"
               disabled={saving}
               onClick={() =>
-                update({
-                  devices: {
-                    ...current.devices,
-                    [device]: preset.devices[device],
-                  },
-                })
+                board.mode === "advanced"
+                  ? updateBoard({ ...preset.grid[device], mode: "advanced" })
+                  : update({
+                      devices: {
+                        ...current.devices,
+                        [device]: preset.devices[device],
+                      },
+                    })
               }
             >
               Restore device defaults
@@ -346,26 +398,38 @@ export default function DashboardLayout({
           </div>
         </section>
       )}
-      <div
-        className={
-          "dashboard-grid" +
-          (edit && device === "phone" ? " phone-preview" : "")
-        }
-        role="region"
-        aria-label={edit ? "Dashboard preview" : "Dashboard"}
-      >
-        {blocks
-          .filter((b) => b.visible)
-          .map((b) => (
-            <div
-              key={b.kind}
-              data-block={b.kind}
-              className={"dashboard-block width-" + b.width}
-            >
-              {panels[b.kind]}
-            </div>
-          ))}
-      </div>
+      {board.mode === "advanced" ? (
+        <DashboardGrid
+          key={(current?.id ?? "preset") + screen}
+          board={board}
+          panels={panels}
+          edit={edit}
+          saving={saving}
+          phone={edit && device === "phone"}
+          update={updateBoard}
+        />
+      ) : (
+        <div
+          className={
+            "dashboard-grid" +
+            (edit && device === "phone" ? " phone-preview" : "")
+          }
+          role="region"
+          aria-label={edit ? "Dashboard preview" : "Dashboard"}
+        >
+          {blocks
+            .filter((b) => b.visible)
+            .map((b) => (
+              <div
+                key={b.kind}
+                data-block={b.kind}
+                className={"dashboard-block width-" + b.width}
+              >
+                {panels[b.kind]}
+              </div>
+            ))}
+        </div>
+      )}
     </>
   );
 }

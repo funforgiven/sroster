@@ -451,3 +451,15 @@ body:has(.stream-page) {
 .dashboard-block .panel, .dashboard-block .roster-live-panel { margin-block: 0; }
 .dashboard-grid.phone-preview { max-width: 420px; }
 @container (max-width: 620px) { .dashboard-block .map-grid {grid-template-columns: minmax(0,1fr);} }
+
+.grid-controls, .grid-position { display: flex; gap: .75rem; align-items: end; flex-wrap: wrap; }
+.grid-position label { display: grid; gap: .2rem; }
+.grid-position input { width: 5rem; }
+.advanced-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 24px; gap: 16px; align-items: stretch; }
+.advanced-grid.editing { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--soft) 8%, transparent) 0 calc(100% / 12 - 12px), transparent calc(100% / 12 - 12px) calc(100% / 12)); }
+.grid-panel { position: relative; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.grid-handle { display: flex; justify-content: space-between; align-items: center; padding: .4rem .65rem; background: var(--panel); border: 1px solid var(--line); cursor: grab; }
+.grid-handle, .grid-resize { touch-action: none; user-select: none; }
+.grid-content { overflow: auto; flex: 1; min-height: 0; }
+.grid-resize { position: absolute; bottom: 0; right: 0; padding: 0 .2rem; background: var(--panel); cursor: nwse-resize; }
+.grid-ghost { z-index: 1; border: 2px dashed currentColor; background: color-mix(in srgb, var(--soft) 16%, transparent); pointer-events: none; }

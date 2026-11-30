@@ -1,3 +1,5 @@
+mod grid;
+
 use super::repeated;
 use crate::{
     auth,
@@ -9,12 +11,13 @@ use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
 };
+use grid::{Grids, Placement};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Kind {
     Today,
@@ -66,6 +69,8 @@ struct Layout {
     id: Uuid,
     name: String,
     devices: Devices,
+    #[serde(default)]
+    grid: Option<Grids>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -74,6 +79,8 @@ pub struct Settings {
     revision: u32,
     selected: Option<Uuid>,
     layouts: Vec<Layout>,
+    #[serde(default, skip_serializing)]
+    placement: Option<Placement>,
 }
 
 fn invalid() -> ApiError {
@@ -84,8 +91,12 @@ fn invalid() -> ApiError {
 }
 
 impl Settings {
-    fn validate(&mut self) -> Result<()> {
-        if repeated(self.layouts.iter().map(|l| l.id))
+    fn validate(&mut self, old: &Self) -> Result<()> {
+        if self
+            .placement
+            .as_ref()
+            .is_some_and(|p| !self.layouts.iter().any(|l| l.id == p.layout))
+            || repeated(self.layouts.iter().map(|l| l.id))
             || self
                 .selected
                 .is_some_and(|id| !self.layouts.iter().any(|l| l.id == id))
@@ -97,6 +108,14 @@ impl Settings {
             if !label(&layout.name, 80) {
                 return Err(invalid());
             }
+            let grid = layout.grid.get_or_insert_with(|| {
+                old.layouts
+                    .iter()
+                    .find(|l| l.id == layout.id)
+                    .and_then(|l| l.grid.clone())
+                    .unwrap_or_default()
+            });
+            grid.validate(self.placement.as_ref().filter(|p| p.layout == layout.id))?;
             for blocks in [&layout.devices.computer, &layout.devices.phone] {
                 if blocks.len() != 4
                     || repeated(blocks.iter().map(|b| b.kind))
@@ -109,32 +128,38 @@ impl Settings {
         Ok(())
     }
     fn response(&self) -> Json<Value> {
-        Json(json!({"settings":self,"preset":{"name":"As it comes","devices":Devices::default()}}))
+        Json(
+            json!({"settings":self,"preset":{"name":"As it comes","devices":Devices::default(),"grid":Grids::default()}}),
+        )
     }
+}
+
+fn read(db: &rusqlite::Connection, player: i64) -> Result<Settings> {
+    let stored: Option<String> = db
+        .query_row(
+            "SELECT settings FROM dashboard_layouts WHERE player=?1",
+            [player],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(stored) = stored else {
+        return Ok(Settings::default());
+    };
+    let mut settings: Settings = serde_json::from_str(&stored).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Layout settings unavailable.",
+        )
+    })?;
+    for layout in &mut settings.layouts {
+        layout.grid.get_or_insert_with(Grids::default);
+    }
+    Ok(settings)
 }
 
 pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let player = auth::user(&app, &headers).await?.id;
-    app.db(move |db| {
-        let stored: Option<String> = db
-            .query_row(
-                "SELECT settings FROM dashboard_layouts WHERE player=?1",
-                [player],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let settings: Settings = match stored {
-            Some(raw) => serde_json::from_str(&raw).map_err(|_| {
-                ApiError(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Layout settings unavailable.",
-                )
-            })?,
-            None => Settings::default(),
-        };
-        Ok(settings.response())
-    })
-    .await
+    app.db(move |db| Ok(read(db, player)?.response())).await
 }
 
 pub async fn save(
@@ -143,21 +168,17 @@ pub async fn save(
     Json(mut edit): Json<Settings>,
 ) -> Result<Json<Value>> {
     let player = auth::writer(&app, &headers).await?.id;
-    edit.validate()?;
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let revision: u32 = tx.query_row(
-            "SELECT revision FROM dashboard_layouts WHERE player=?1",
-            [player],
-            |row| row.get(0),
-        ).optional()?.unwrap_or(0);
-        if revision != edit.revision {
+        let old = read(&tx, player)?;
+        if old.revision != edit.revision {
             return Err(ApiError(
                 StatusCode::CONFLICT,
                 "Layouts changed in another session. Reload the latest layouts.",
             ));
         }
-        edit.revision = revision.checked_add(1).ok_or_else(invalid)?;
+        edit.validate(&old)?;
+        edit.revision = old.revision.checked_add(1).ok_or_else(invalid)?;
         tx.execute(
             "INSERT INTO dashboard_layouts(player,revision,settings) VALUES(?1,?2,?3)
             ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,settings=excluded.settings",
@@ -170,86 +191,4 @@ pub async fn save(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{router, tests::fixture};
-    use axum::{
-        body::{Body, to_bytes},
-        http::Request,
-    };
-    use tower::ServiceExt;
-
-    #[tokio::test]
-    async fn layouts_are_private_and_device_specific_with_an_immutable_preset() {
-        let (_tmp, app, friend) = fixture().await;
-        let owner = auth::random();
-        let hash = auth::digest(&owner);
-        app.db(move |db| {
-            db.execute(
-                "INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)",
-                [hash],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-        let api = router(app);
-        let call = async |token: &str, edit: Option<Value>| {
-            let path = "/api/roster/layouts";
-            let request = match edit {
-                Some(body) => Request::put(path)
-                    .header("cookie", format!("sroster_session={token}"))
-                    .header("x-csrf-token", "fixture-csrf")
-                    .header("content-type", "application/json")
-                    .body(Body::from(body.to_string()))
-                    .unwrap(),
-                None => Request::get(path)
-                    .header("cookie", format!("sroster_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            };
-            let reply = api.clone().oneshot(request).await.unwrap();
-            let status = reply.status();
-            let body =
-                serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 65536).await.unwrap())
-                    .unwrap();
-            (status, body)
-        };
-        let (_, initial) = call(&friend, None).await;
-        let preset = initial["preset"].clone();
-        let id = Uuid::new_v4();
-        let mut layout = preset.clone();
-        layout["id"] = json!(id);
-        layout["name"] = json!("Field");
-        layout["devices"]["phone"][0]["visible"] = json!(false);
-        let mut settings = json!({"revision":0,"selected":id,"layouts":[layout]});
-        for bad in ["width", "kind"] {
-            let mut invalid = settings.clone();
-            invalid["layouts"][0]["devices"]["computer"][0][bad] = if bad == "kind" {
-                json!("console")
-            } else {
-                json!(3)
-            };
-            assert_eq!(call(&friend, Some(invalid)).await.0, 400);
-        }
-        let (status, saved) = call(&friend, Some(settings.clone())).await;
-        assert_eq!(status, 200);
-        assert_eq!(saved["preset"], preset);
-        assert_eq!(
-            saved["settings"]["layouts"][0]["devices"]["computer"][0]["visible"],
-            true
-        );
-        assert_eq!(
-            saved["settings"]["layouts"][0]["devices"]["phone"][0]["visible"],
-            false
-        );
-        assert_eq!(call(&friend, Some(settings.clone())).await.0, 409);
-        assert_eq!(call(&owner, None).await.1, initial);
-        settings["layouts"] = json!([]);
-        settings["revision"] = json!(1);
-        assert_eq!(call(&friend, Some(settings.clone())).await.0, 400);
-        settings["selected"] = Value::Null;
-        assert_eq!(call(&friend, Some(settings)).await.0, 200);
-        assert_eq!(call(&friend, None).await.1["preset"], preset);
-    }
-}
+mod tests;

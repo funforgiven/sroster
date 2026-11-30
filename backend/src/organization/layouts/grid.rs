@@ -1,0 +1,166 @@
+use super::{Kind, invalid, repeated};
+use crate::db::Result;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+const COLUMNS: u16 = 12;
+const MAX_ROWS: u16 = 512;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Device {
+    Computer,
+    Phone,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Mode {
+    Simple,
+    Advanced,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cell {
+    kind: Kind,
+    x: u16,
+    y: u16,
+    width: u16,
+    height: u16,
+    visible: bool,
+}
+
+impl Cell {
+    fn fits(self) -> bool {
+        self.width > 0
+            && self.height > 0
+            && self
+                .x
+                .checked_add(self.width)
+                .is_some_and(|end| end <= COLUMNS)
+            && self
+                .y
+                .checked_add(self.height)
+                .is_some_and(|end| end <= MAX_ROWS)
+    }
+
+    // Both cells passed the size and overflow checks before this comparison.
+    fn overlaps(self, other: Self) -> bool {
+        self.x < other.x + other.width
+            && other.x < self.x + self.width
+            && self.y < other.y + other.height
+            && other.y < self.y + self.height
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Board {
+    mode: Mode,
+    blocks: Vec<Cell>,
+}
+
+impl Board {
+    fn new(device: Device) -> Self {
+        use Kind::*;
+        let geometry = match device {
+            Device::Computer => [
+                (Today, 0, 0, 12, 4),
+                (Characters, 0, 4, 8, 16),
+                (Live, 8, 4, 4, 18),
+                (Console, 0, 22, 12, 12),
+            ],
+            Device::Phone => [
+                (Today, 0, 0, 12, 4),
+                (Characters, 0, 4, 12, 16),
+                (Live, 0, 20, 12, 18),
+                (Console, 0, 38, 12, 12),
+            ],
+        };
+        Self {
+            mode: Mode::Simple,
+            blocks: geometry
+                .into_iter()
+                .map(|(kind, x, y, width, height)| Cell {
+                    kind,
+                    x,
+                    y,
+                    width,
+                    height,
+                    visible: true,
+                })
+                .collect(),
+        }
+    }
+
+    fn settle(&mut self, anchor: Option<Kind>) -> Result<()> {
+        if self.blocks.len() != 4
+            || repeated(self.blocks.iter().map(|b| b.kind))
+            || self.blocks.iter().any(|b| !b.fits())
+        {
+            return Err(invalid());
+        }
+        let mut visible: Vec<_> = self.blocks.iter_mut().filter(|b| b.visible).collect();
+        if anchor.is_some_and(|kind| !visible.iter().any(|b| b.kind == kind)) {
+            return Err(invalid());
+        }
+        visible.sort_by_key(|b| (Some(b.kind) != anchor, b.y, b.x, b.kind));
+        let mut placed: Vec<Cell> = Vec::with_capacity(visible.len());
+        for cell in visible {
+            while let Some(bottom) = placed
+                .iter()
+                .filter(|other| cell.overlaps(**other))
+                .map(|other| other.y + other.height)
+                .max()
+            {
+                if anchor.is_none() {
+                    return Err(invalid());
+                }
+                cell.y = bottom;
+                if !cell.fits() {
+                    return Err(invalid());
+                }
+            }
+            placed.push(*cell);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Grids {
+    computer: Board,
+    phone: Board,
+}
+
+impl Default for Grids {
+    fn default() -> Self {
+        Self {
+            computer: Board::new(Device::Computer),
+            phone: Board::new(Device::Phone),
+        }
+    }
+}
+
+impl Grids {
+    pub(super) fn validate(&mut self, placement: Option<&Placement>) -> Result<()> {
+        for (device, board) in [
+            (Device::Computer, &mut self.computer),
+            (Device::Phone, &mut self.phone),
+        ] {
+            let anchor = placement.filter(|p| p.device == device).map(|p| p.kind);
+            board.settle(anchor)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Placement {
+    pub(super) layout: Uuid,
+    device: Device,
+    kind: Kind,
+}
