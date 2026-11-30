@@ -188,7 +188,7 @@ async fn publisher_identity_rotation_order_and_xp_rollover() {
     let send = |time: i64, level: i64, xp: i64| {
         Request::post("/v1/report").header("authorization",format!("Bearer {credential}"))
         .header("content-type","application/json").body(Body::from(json!({"at":time,"level":level,"xp":xp,"max_xp":100,
-        "version":1,"server":"Legion","name":"Pilot","game_account_id":991,"hidden":"private fixture",
+        "version":1,"server":"Legion","name":"Pilot","game_account_id":991,"botting":true,"hidden":"private fixture",
         "inventory":[{"slot":13,"name":"Potion","quantity":1,"account":"private fixture"}]}).to_string())).unwrap()
     };
     assert_eq!(
@@ -238,6 +238,23 @@ async fn publisher_identity_rotation_order_and_xp_rollover() {
         .find(|m| m["name"] == "Pilot")
         .unwrap();
     assert_eq!(pilot["xp_rate"], 35.0);
+    assert_eq!(pilot["xp_per_hour"], 2100.0);
+    assert_eq!(pilot["xp_percent"], 15.0);
+    assert_eq!(pilot["level_eta_seconds"], 146.0);
+    assert_eq!(pilot["botting_seconds"], 60);
+    let stale = app
+        .db(move |db| super::roster::snapshot(db, 2, at + 170))
+        .await
+        .unwrap();
+    assert!(
+        stale["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "Pilot")
+            .unwrap()["level_eta_seconds"]
+            .is_null()
+    );
     assert!(!pilot.to_string().contains("private fixture"));
     assert!(pilot.get("game_account_id").is_none());
     let revoke = Request::post(format!("/api/installations/{id}/revoke"))

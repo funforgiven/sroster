@@ -67,3 +67,21 @@ async fn daily_totals_handle_rollover_counter_reset_incomplete_history_and_revoc
         401
     );
 }
+
+#[tokio::test]
+async fn hourly_rates_require_observed_time_and_reset_after_gaps() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db|{
+        db.execute_batch("INSERT INTO progress_intervals(character,at,since,level,gold_change,sp_change,kills) VALUES
+            (1,100,NULL,100,NULL,NULL,NULL),(1,130,100,100,12,-2,0),(1,160,130,100,8,0,1),
+            (1,350,NULL,100,NULL,NULL,NULL),(1,370,350,100,5,8,0)")?;
+        let field = |name:&str|db.query_row("SELECT json_extract(latest,?1) FROM sroster_character WHERE id=1",[name],|r|r.get::<_,Option<f64>>(0));
+        super::hourly(db,1,None,130)?;
+        assert_eq!(field("$.gold_per_hour")?,None);
+        super::hourly(db,1,None,160)?;
+        assert_eq!(field("$.gold_per_hour")?,Some(1200.0));assert_eq!(field("$.sp_per_hour")?,Some(-120.0));assert_eq!(field("$.kills_per_hour")?,Some(60.0));
+        super::hourly(db,1,None,370)?;
+        assert_eq!(field("$.kills_per_hour")?,None);
+        Ok(())
+    }).await.unwrap();
+}

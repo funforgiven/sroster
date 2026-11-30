@@ -29,6 +29,19 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     record["server"] = json!(row.get::<_, String>(2)?);
     record["received_at"] = json!(seen);
     record["online"] = json!(now - seen <= 90);
+    let xp = record["xp"].as_f64();
+    let max_xp = record["max_xp"].as_f64().filter(|n| *n > 0.0);
+    if let Some((xp, max)) = xp.zip(max_xp).filter(|(xp, max)| *xp >= 0.0 && xp <= max) {
+        record["xp_percent"] = json!(100.0 * xp / max);
+        if record["online"] == true
+            && let Some(rate) = record["xp_rate"].as_f64().filter(|n| *n > 0.0)
+        {
+            record["level_eta_seconds"] = json!(((max - xp) * 60.0 / rate).ceil());
+        }
+    }
+    if let Some(rate) = record["xp_rate"].as_f64() {
+        record["xp_per_hour"] = json!(rate * 60.0);
+    }
     Ok(record)
 }
 

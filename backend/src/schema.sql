@@ -237,3 +237,9 @@ CREATE TABLE IF NOT EXISTS roster_organization (
     revision INTEGER NOT NULL,
     organization TEXT NOT NULL CHECK(json_valid(organization))
 );
+
+CREATE TABLE IF NOT EXISTS roster_columns (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    visible TEXT NOT NULL CHECK(json_valid(visible))
+);

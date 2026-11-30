@@ -52,6 +52,26 @@ pub fn record(
     Ok(())
 }
 
+/// Project measured changes onto an hour using complete intervals from the
+/// current reporting run. Each metric needs at least a minute of observations.
+pub fn hourly(db: &Connection, id: i64, account: Option<i64>, at: i64) -> Result<()> {
+    db.execute("WITH recent AS (
+        SELECT at-since AS seconds,gold_change,sp_change,kills FROM progress_intervals
+        WHERE character=?1 AND account IS ?2 AND at<=?3 AND since>=max(?3-330,
+            coalesce((SELECT max(at) FROM progress_intervals WHERE character=?1 AND at BETWEEN ?3-330 AND ?3 AND since IS NULL),?3-330))
+    ), measured AS (
+        SELECT sum(seconds) FILTER(WHERE gold_change IS NOT NULL) AS gold_secs, sum(gold_change) AS gold,
+               sum(seconds) FILTER(WHERE sp_change IS NOT NULL) AS sp_secs, sum(sp_change) AS sp,
+               sum(seconds) FILTER(WHERE kills IS NOT NULL) AS kill_secs, sum(kills) AS kills FROM recent
+    )
+    UPDATE sroster_character SET latest=json_patch(latest,(SELECT json_object(
+        'gold_per_hour',CASE WHEN gold_secs>=60 THEN 3600.0*gold/gold_secs END,
+        'sp_per_hour',CASE WHEN sp_secs>=60 THEN 3600.0*sp/sp_secs END,
+        'kills_per_hour',CASE WHEN kill_secs>=60 THEN 3600.0*kills/kill_secs END) FROM measured)) WHERE id=?1",
+        params![id,account,at])?;
+    Ok(())
+}
+
 #[derive(Deserialize)]
 pub struct Day {
     date: NaiveDate,

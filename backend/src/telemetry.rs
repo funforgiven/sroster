@@ -228,6 +228,7 @@ pub struct Previous {
     pub xp_samples: String,
     pub dead: Option<bool>,
     pub botting: Option<bool>,
+    pub botting_since: Option<i64>,
     pub level: Option<i64>,
     pub gold: Option<i64>,
     pub job_level: Option<i64>,
@@ -258,7 +259,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
             let raw:String=r.get(4)?;
             let latest:Value=serde_json::from_str(&raw).map_err(|e|rusqlite::Error::FromSqlConversionFailure(4,rusqlite::types::Type::Text,Box::new(e)))?;
             Ok(Previous{at:r.get(0)?,received:r.get(1)?,xp_samples:r.get(2)?,account:r.get(3)?,
-                dead:latest["dead"].as_bool(),botting:latest["botting"].as_bool(),
+                dead:latest["dead"].as_bool(),botting:latest["botting"].as_bool(),botting_since:latest["botting_since"].as_i64(),
                 level:latest["level"].as_i64(),gold:latest["gold"].as_i64(),
                 job_level:latest["job_level"].as_i64(),job_type:latest["job_type"].as_str().map(str::to_owned),
                 xp:latest["xp"].as_f64(),max_xp:latest["max_xp"].as_f64(),
@@ -294,6 +295,13 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     };
     let mut measurements = clean(&report);
     experience(&mut samples, &report, &mut measurements);
+    if measurements.get("botting").and_then(Value::as_bool) == Some(true) {
+        let since = previous_state
+            .filter(|p| p.botting == Some(true) && now - p.received <= 90 && report.at - p.at <= 90)
+            .map_or(report.at, |p| p.botting_since.unwrap_or(p.at));
+        measurements.insert("botting_since".into(), json!(since));
+        measurements.insert("botting_seconds".into(), json!(report.at - since));
+    }
     let measurements = Value::Object(measurements);
     let target:i64=tx.query_row("INSERT INTO sroster_character (owner_id,server,name,installation_id,account_id,reported_at,received_at,latest,xp_samples)
         VALUES (?1,?2,?3,?4,?5,?6,datetime(?7,'unixepoch'),?8,?9)
@@ -318,6 +326,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         previous_state.filter(|p| now - p.received <= 90),
         &measurements,
     )?;
+    crate::progress::hourly(&tx, target, account, report.at)?;
     crate::reminders::report(
         &tx,
         target,

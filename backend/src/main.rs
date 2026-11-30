@@ -161,6 +161,10 @@ fn router(state: db::App) -> Router {
         .route("/api/items", get(items::search))
         .route("/api/party", get(roster::party))
         .route(
+            "/api/roster/columns",
+            get(organization::columns::get).put(organization::columns::save),
+        )
+        .route(
             "/api/roster/organization",
             get(organization::get).put(organization::save),
         )
