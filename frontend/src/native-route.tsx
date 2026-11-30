@@ -6,6 +6,7 @@ import { useSession } from "./lib/session";
 import type { RoutePreview } from "./route-preview";
 
 type Mode = "walking" | "allow_teleports";
+export type DestinationDraft = { region: string; x: string; y: string };
 type Calculation = {
   status: string;
   script: string | null;
@@ -31,6 +32,8 @@ export function NativeRoute({
   region,
   walking,
   teleports,
+  destination,
+  setDestination,
   previewBusy,
   onUse,
 }: {
@@ -38,6 +41,8 @@ export function NativeRoute({
   region: number;
   walking: boolean;
   teleports: boolean;
+  destination: DestinationDraft;
+  setDestination: (destination: DestinationDraft) => void;
   previewBusy: boolean;
   onUse: (script: string, preview: RoutePreview) => void;
 }) {
@@ -68,19 +73,19 @@ export function NativeRoute({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const destination = {
-      region: mode === "walking" ? region : Number(fields.get("region")),
-      x: Number(fields.get("x")),
-      y: Number(fields.get("y")),
+    const point = {
+      region: mode === "walking" ? region : Number(destination.region),
+      x: Number(destination.x),
+      y: Number(destination.y),
       z: Number(fields.get("z")),
     };
     const fieldsMatch = (["region", "x", "y", "z"] as const).every(
-      (key) => destination[key] === attempt?.destination[key],
+      (key) => point[key] === attempt?.destination[key],
     );
     const body =
       attempt?.mode === mode && fieldsMatch
         ? attempt
-        : { request_id: crypto.randomUUID(), mode, destination };
+        : { request_id: crypto.randomUUID(), mode, destination: point };
     setAttempt(body);
     create.mutate(body);
   }
@@ -90,14 +95,47 @@ export function NativeRoute({
       <fieldset disabled={pending}>
         <label>
           Route mode
-          <select value={mode} onChange={(event) => setMode(event.target.value as Mode)}>
+          <select
+            value={mode}
+            onChange={(event) => {
+              const next = event.target.value as Mode;
+              setMode(next);
+              if (next === "walking") {
+                setDestination({ ...destination, region: String(region) });
+              }
+            }}
+          >
             {walking && <option value="walking">Walking only</option>}
             {teleports && <option value="allow_teleports">Allow teleports</option>}
           </select>
         </label>
-        {mode === "allow_teleports" && <label>Destination region <input type="number" name="region" min="0" max="65535" defaultValue={region} required /></label>}
-        <label>Destination X <input type="number" name="x" min="-1000000" max="1000000" step="any" required /></label>
-        <label>Destination Y <input type="number" name="y" min="-1000000" max="1000000" step="any" required /></label>
+        {mode === "allow_teleports" && (
+          <label>
+            Destination region
+            <input
+              type="number"
+              min="0"
+              max="65535"
+              value={destination.region}
+              onChange={(e) => setDestination({ ...destination, region: e.target.value })}
+              required
+            />
+          </label>
+        )}
+        {(["x", "y"] as const).map((axis) => (
+          <label key={axis}>
+            Destination {axis.toUpperCase()}
+            <input
+              type="number"
+              min="-1000000"
+              max="1000000"
+              step="any"
+              value={destination[axis]}
+              onChange={(e) => setDestination({ ...destination, [axis]: e.target.value })}
+              required
+            />
+          </label>
+        ))}
         <label>{mode === "walking" ? "Script waypoint height" : "Destination height"} <input type="number" name="z" min="-1000000" max="1000000" step="any" defaultValue="0" required /></label>
         <Button type="submit" disabled={!csrf || pending}>Calculate route</Button>
       </fieldset>

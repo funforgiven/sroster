@@ -47,6 +47,15 @@
   width: 100%;
   display: block;
 }
+.map-picking-destination {
+  cursor: crosshair;
+}
+.map-destination {
+  fill: #f0b960;
+  stroke: #121e22;
+  stroke-width: 2;
+  pointer-events: none;
+}
 .map-gridline line {
   stroke: #2d3e42;
   stroke-width: 0.8;

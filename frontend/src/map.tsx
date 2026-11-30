@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "./lib/session";
 import { Link } from "@tanstack/react-router";
@@ -6,6 +6,7 @@ import { api, type Character, type Party } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { RouteScript, type RoutePreview } from "./route-preview";
 import { Gameplay } from "./gameplay";
+import type { DestinationDraft } from "./native-route";
 
 type Point = { x: number; y: number };
 type Marker = Point & { name: string; region: number };
@@ -60,6 +61,14 @@ function Scene({
   const [scale, setScale] = useState(1);
   const [fit, setFit] = useState<"focus" | "party" | "route">("focus");
   const [route, setRoute] = useState<RoutePreview | null>(null);
+  const [destination, setDestination] = useState<DestinationDraft>({
+    region: String(focus.region),
+    x: "",
+    y: "",
+  });
+  const [pickingDestination, setPickingDestination] = useState(false);
+  const canCalculate =
+    focus.online && (focus.route_walk === true || focus.route_teleports === true);
   const [hidden, setHidden] = useState<number[]>([]);
   const session = useSession();
   const cache = useQueryClient();
@@ -129,6 +138,29 @@ function Scene({
     ) * scale;
   const projectX = (x: number) => 400 + (x - cx) * factor,
     projectY = (y: number) => 200 - (y - cy) * factor;
+  const hasDestination =
+    canCalculate &&
+    destination.region !== "" &&
+    Number(destination.region) === focus.region &&
+    destination.x !== "" &&
+    destination.y !== "" &&
+    Number.isFinite(Number(destination.x)) &&
+    Number.isFinite(Number(destination.y));
+  function chooseDestination(event: MouseEvent<SVGSVGElement>) {
+    if (!canCalculate || !pickingDestination) return;
+    const matrix = event.currentTarget.getScreenCTM();
+    if (!matrix) return;
+    const point = event.currentTarget.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+    const { x, y } = point.matrixTransform(matrix.inverse());
+    setDestination({
+      region: String(focus.region),
+      x: (cx + (x - 400) / factor).toFixed(2),
+      y: (cy + (200 - y) / factor).toFixed(2),
+    });
+    setPickingDestination(false);
+  }
   const step = 10 ** Math.floor(Math.log10(100 / factor));
   const tick =
     100 / factor / step >= 5
@@ -171,6 +203,15 @@ function Scene({
           <Button variant="outline" onClick={() => center("focus")}>
             Recenter
           </Button>
+          {canCalculate && (
+            <Button
+              variant="outline"
+              aria-pressed={pickingDestination}
+              onClick={() => setPickingDestination((active) => !active)}
+            >
+              Pick route destination
+            </Button>
+          )}
           <Button
             variant="outline"
             onClick={() => {
@@ -199,11 +240,20 @@ function Scene({
           </Button>
         </div>
       </div>
+      {canCalculate && pickingDestination && (
+        <p role="status">
+          Choose a point on the map, or enter coordinates in Route script.
+        </p>
+      )}
       <div className="map-grid">
         <div className="map-canvas">
           <svg
             viewBox="0 0 800 400"
             role="img"
+            className={
+              canCalculate && pickingDestination ? "map-picking-destination" : undefined
+            }
+            onClick={canCalculate && pickingDestination ? chooseDestination : undefined}
             aria-label={`Positions in region ${focus.region}, focused on ${focus.name}`}
           >
             <rect width="800" height="400" fill="#121e22" />
@@ -262,6 +312,16 @@ function Scene({
                 ))}
               </g>
             ))}
+            {hasDestination && (
+              <circle
+                className="map-destination"
+                r={6}
+                cx={projectX(Number(destination.x))}
+                cy={projectY(Number(destination.y))}
+              >
+                <title>Route destination {destination.x}, {destination.y}</title>
+              </circle>
+            )}
             {visibleLayers.flatMap((kind) =>
               (plotLayers?.[kind] ?? [])
                 .filter((m) => m.region === focus.region)
@@ -424,11 +484,13 @@ function Scene({
       <RouteScript
         character={focus.id}
         native={
-          focus.online && (focus.route_walk === true || focus.route_teleports === true)
+          canCalculate
             ? {
                 region: focus.region,
                 walking: focus.route_walk === true,
                 teleports: focus.route_teleports === true,
+                destination,
+                setDestination,
               }
             : undefined
         }

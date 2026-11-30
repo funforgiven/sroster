@@ -4,7 +4,7 @@ import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 import { useSession } from "./lib/session";
 import { RouteLibrary } from "./route-library";
-import { NativeRoute } from "./native-route";
+import { NativeRoute, type DestinationDraft } from "./native-route";
 
 type Waypoint = { line: number; x: number; y: number; z: number };
 export type RoutePreview = {
@@ -29,7 +29,13 @@ export function RouteScript({
   setScript: (value: string) => void;
   onPreview: (route: RoutePreview | null) => void;
   onFit: () => void;
-  native?: { region: number; walking: boolean; teleports: boolean };
+  native?: {
+    region: number;
+    walking: boolean;
+    teleports: boolean;
+    destination: DestinationDraft;
+    setDestination: (destination: DestinationDraft) => void;
+  };
 }) {
   const session = useSession();
   const [copyStatus, setCopyStatus] = useState("");
@@ -84,7 +90,7 @@ export function RouteScript({
       <summary>Route script</summary>
       {native && (
         <NativeRoute
-          key={JSON.stringify(native)}
+          key={`${native.region}/${native.walking}/${native.teleports}`}
           {...native}
           character={character}
           previewBusy={preview.isPending}
