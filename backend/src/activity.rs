@@ -51,6 +51,47 @@ struct Observation {
     pets: Option<Vec<Pet>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mastery: Option<Mastery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    town_shops: Option<TownShops>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TownShops {
+    shops: Vec<NpcShop>,
+    limited: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NpcShop {
+    model: NonZeroU32,
+    name: String,
+    items: Vec<NpcGood>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NpcGood {
+    page: u16,
+    slot: u16,
+    model: NonZeroU32,
+    name: String,
+}
+
+impl TownShops {
+    fn valid(&self) -> bool {
+        let mut models = HashSet::new();
+        self.shops.len() <= 8
+            && self.shops.iter().map(|shop| shop.items.len()).sum::<usize>() <= 96
+            && self.shops.iter().all(|shop| {
+                let mut positions = HashSet::new();
+                models.insert(shop.model) && label(&shop.name, 120) && !shop.items.is_empty()
+                    && shop.items.iter().all(|item| {
+                        positions.insert((item.page, item.slot)) && label(&item.name, 120)
+                    })
+            })
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -134,6 +175,7 @@ impl Observation {
             optional_label(&pet.name) && optional_label(&pet.code) && pet.level != Some(0)
                 && pet.hp.zip(pet.hp_max).is_none_or(|(hp, max)| hp <= max.get())
         })) && self.mastery.as_ref().is_none_or(Mastery::valid)
+            && self.town_shops.as_ref().is_none_or(TownShops::valid)
     }
 }
 

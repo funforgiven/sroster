@@ -42,13 +42,18 @@ async fn private_activity_follows_the_accepted_character_report_and_current_gran
         "server":"Legion","name":"Blade","game_account_id":17,"activity":{
             "quests":[{"id":1044,"name":"Primer","npcs":[{"model":278,"name":"Manager"}],
                 "objectives_completed":true,"completed":false}],
-            "pets":[{"kind":"pick","model":7493,"mounted":false}]
+            "pets":[{"kind":"pick","model":7493,"mounted":false}],
+            "town_shops":{"limited":false,"shops":[{"model":2005,"name":"Herbalist","items":[
+                {"page":0,"slot":1,"model":132,"name":"Potion"},
+                {"page":1,"slot":1,"model":132,"name":"Potion"}
+            ]}]}
         }});
     assert_eq!(publish(report.clone()).await, 204);
     let first = snapshot().await;
     assert_eq!(first["fresh"], true);
     assert_eq!(first["observations"]["quests"][0]["npcs"][0]["name"], "Manager");
     assert_eq!(first["observations"]["pets"][0]["model"], 7493);
+    assert_eq!(first["observations"]["town_shops"], report["activity"]["town_shops"]);
     let detail = get("/api/characters/1", Some(&viewer)).await;
     let detail: Value = serde_json::from_slice(&to_bytes(detail.into_body(), 65536).await.unwrap()).unwrap();
     assert!(detail["character"].get("activity").is_none());
@@ -61,7 +66,7 @@ async fn private_activity_follows_the_accepted_character_report_and_current_gran
     assert_eq!(exported(&owner).await["activity"][0]["observations"], first["observations"]);
 
     let at = report["at"].as_i64().unwrap();
-    report["activity"] = json!({"quests":[],"pets":null});
+    report["activity"] = json!({"quests":[],"pets":null,"town_shops":{"shops":[],"limited":false}});
     assert_eq!(publish(report.clone()).await, 204);
     assert_eq!(snapshot().await, first);
     report["at"] = json!(at + 1);
@@ -78,8 +83,14 @@ async fn private_activity_follows_the_accepted_character_report_and_current_gran
     assert_eq!(publish(report.clone()).await, 204);
     assert!(snapshot().await["observations"].is_null());
     report["at"] = json!(at + 3);
-    report["activity"] = json!({"quests":[],"pets":[]});
+    report["activity"] = json!({"quests":[],"pets":[],"town_shops":{"limited":false,
+        "shops":[{"model":2005,"name":"Herbalist","items":[
+            {"page":0,"slot":1,"model":132,"name":"Potion"},
+            {"page":0,"slot":1,"model":133,"name":"Potion"}
+        ]}]
+    }});
     assert_eq!(publish(report.clone()).await, 204);
+    assert!(snapshot().await["observations"].is_null());
     report["at"] = json!(at + 4);
     report["game_account_id"] = json!(18);
     report.as_object_mut().unwrap().remove("activity");

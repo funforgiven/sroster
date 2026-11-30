@@ -33,11 +33,15 @@ static PROTECTION: LazyLock<Vec<Field>> = LazyLock::new(|| {
 static ATTACK: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("attack-fields.json")).expect("valid attack field catalog")
 });
+static TOWN: LazyLock<Vec<Field>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("town-fields.json")).expect("valid town field catalog")
+});
 
 #[derive(Clone, Copy)]
 pub(crate) enum Panel {
     Protection,
     Attack,
+    Town,
 }
 
 impl Panel {
@@ -45,6 +49,7 @@ impl Panel {
         match self {
             Self::Protection => &PROTECTION,
             Self::Attack => &ATTACK,
+            Self::Town => &TOWN,
         }
     }
 
@@ -52,6 +57,7 @@ impl Panel {
         match self {
             Self::Protection => ("protection_frames", "protection_edit_revision", "protection_edit_keys"),
             Self::Attack => ("attack_frames", "attack_edit_revision", "attack_edit_keys"),
+            Self::Town => ("town_frames", "town_edit_revision", "town_edit_keys"),
         }
     }
 
@@ -59,6 +65,16 @@ impl Panel {
         match action {
             "set_protection" => Some(Self::Protection),
             "set_attack" => Some(Self::Attack),
+            "set_town" => Some(Self::Town),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn for_export(section: &str) -> Option<Self> {
+        match section {
+            "protection" => Some(Self::Protection),
+            "attack" => Some(Self::Attack),
+            "town" => Some(Self::Town),
             _ => None,
         }
     }
@@ -156,11 +172,15 @@ fn sorted_names(value: &Value) -> Option<Vec<&str>> {
     Some(names)
 }
 
-pub(crate) fn matches_attack_frame(db: &Connection, character: i64, parameters: &Value) -> Result<bool> {
+pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64, parameters: &Value) -> Result<bool> {
+    let Some(panel @ (Panel::Attack | Panel::Town)) = Panel::for_action(action) else {
+        return Ok(true);
+    };
+    let (table, _, _) = panel.storage();
     let settings = db.query_row(
-        "SELECT f.settings FROM attack_frames f JOIN sroster_character c ON c.id=f.character
+        &format!("SELECT f.settings FROM {table} f JOIN sroster_character c ON c.id=f.character
          AND c.installation_id=f.installation AND c.account_id IS f.account
-         WHERE c.id=?1 AND f.revision=?2 AND f.profile=?3",
+         WHERE c.id=?1 AND f.revision=?2 AND f.profile=?3"),
         params![character, parameters["expected_revision"].as_str(), parameters["profile"].as_str()],
         |row| row.get::<_, Option<String>>(0),
     ).optional()?.flatten();
@@ -168,7 +188,7 @@ pub(crate) fn matches_attack_frame(db: &Connection, character: i64, parameters: 
         return Ok(false);
     };
     let settings: Map<String, Value> = serde_json::from_str(settings).map_err(|_| {
-        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved attack settings unavailable.")
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved profile settings unavailable.")
     })?;
     Ok(changes.iter().any(|(key, value)| settings.get(key) != Some(value))
         && changes.iter().all(|(key, value)| settings.get(key).is_some_and(|previous| {
@@ -240,12 +260,20 @@ pub async fn attack(State(app): State<App>, Path(id): Path<i64>, headers: Header
     get(Panel::Attack, app, id, headers).await
 }
 
+pub async fn town(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    get(Panel::Town, app, id, headers).await
+}
+
 pub async fn ingest_protection(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Protection, app, headers, frame).await
 }
 
 pub async fn ingest_attack(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Attack, app, headers, frame).await
+}
+
+pub async fn ingest_town(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest(Panel::Town, app, headers, frame).await
 }
 
 #[cfg(test)]

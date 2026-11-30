@@ -366,7 +366,21 @@ ATTACK_FIELDS = {
 }
 
 
-def valid_attack_value(value, unit, maximum):
+TOWN_SECTIONS = {"loop": "Loop", "gold": "GoldStorage"}
+TOWN_FIELDS = {
+    "loop": {
+        "Skip Town Script": ("toggle", None),
+        "Only Repair Equipped": ("toggle", None),
+    },
+    "gold": {
+        "GoldKeep": ("toggle", None),
+        "GoldKeepAmount": ("count", 2**53 - 1),
+        "StoreGoldStorage": ("toggle", None),
+    },
+}
+
+
+def valid_profile_value(value, unit, maximum):
     if unit == "toggle":
         return type(value) is bool
     if unit == "ordered_names":
@@ -376,38 +390,58 @@ def valid_attack_value(value, unit, maximum):
     return type(value) is int and 0 <= value <= maximum
 
 
-def attack_fields(profile):
+def read_profile_fields(profile, sections, catalog):
     if not isinstance(profile, dict):
         return None
     values = {}
-    for prefix, fields in ATTACK_FIELDS.items():
-        section = profile.get(ATTACK_SECTIONS[prefix])
+    for prefix, fields in catalog.items():
+        section = profile.get(sections[prefix])
         if isinstance(section, dict):
             for name, (unit, maximum) in fields.items():
                 value = section.get(name)
-                if valid_attack_value(value, unit, maximum):
+                if valid_profile_value(value, unit, maximum):
                     values[prefix + "." + name] = value
     return values or None
+
+
+def attack_fields(profile):
+    return read_profile_fields(profile, ATTACK_SECTIONS, ATTACK_FIELDS)
+
+
+def town_fields(profile):
+    return read_profile_fields(profile, TOWN_SECTIONS, TOWN_FIELDS)
 
 
 def attack_revision(session, profile, values):
     return mastery_revision(session, "attack:" + profile, values)
 
 
-def edit_attack(saved, current, changes):
+def town_revision(session, profile, values):
+    return mastery_revision(session, "town:" + profile, values)
+
+
+def edit_profile_fields(saved, current, changes, sections, catalog):
     if not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys():
         return None
     updated = deepcopy(saved)
     for key, value in changes.items():
         prefix, name = key.split(".", 1)
-        unit, maximum = ATTACK_FIELDS[prefix][name]
-        if not valid_attack_value(value, unit, maximum):
+        unit, maximum = catalog[prefix][name]
+        if not valid_profile_value(value, unit, maximum):
             return None
         if unit == "ordered_names" and sorted(value) != sorted(current[key]):
             return None
-        updated[ATTACK_SECTIONS[prefix]][name] = value
-    result = attack_fields(updated)
+        updated[sections[prefix]][name] = value
+    result = read_profile_fields(updated, sections, catalog)
     return (result, updated) if result != current else None
+
+
+def edit_attack(saved, current, changes):
+    return edit_profile_fields(saved, current, changes, ATTACK_SECTIONS, ATTACK_FIELDS)
+
+
+def edit_town(saved, current, changes):
+    return edit_profile_fields(saved, current, changes, TOWN_SECTIONS, TOWN_FIELDS)
 
 
 def training_snapshot(profile, area):
@@ -836,13 +870,9 @@ def map_markers(objects, me):
     return markers[:128]
 
 
-def gold_merchant(npcs, me):
-    """Identify a nearby merchant for a balance estimate from successive reports."""
+def nearby_npc_distances(npcs, me):
     region, x, y = (me.get(key) for key in ("region", "x", "y"))
-    goods = getattr(phBot, "get_npc_goods", None)
-    if (not isinstance(npcs, dict) or not callable(goods)
-            or type(region) is not int or not -32768 <= region <= 65535
-            or any(me.get(state) is True for state in ("trading", "exchanging"))
+    if (not isinstance(npcs, dict) or type(region) is not int or not -32768 <= region <= 65535
             or not all(type(n) in (int, float) and abs(n) <= 1_000_000 for n in (x, y))):
         return None
     region %= 65536
@@ -856,20 +886,86 @@ def gold_merchant(npcs, me):
                 or not all(type(n) in (int, float) and abs(n) <= 1_000_000 for n in (nx, ny))):
             continue
         distance = (nx - x)**2 + (ny - y)**2
-        if distance <= 24**2:
-            candidates.append((distance, npc_id, model))
-    for _, npc_id, model in sorted(candidates)[:6]:
-        try:
-            pages = goods(model)
-        except Exception:
-            continue
+        candidates.append((distance, npc_id, model))
+    return sorted(candidates)
+
+
+def cached_npc_goods():
+    native = getattr(phBot, "get_npc_goods", None)
+    if not callable(native):
+        return None
+    cache = {}
+
+    def read(model):
+        if model not in cache:
+            try:
+                cache[model] = native(model)
+            except Exception:
+                cache[model] = None
+        return cache[model]
+
+    return read
+
+
+def gold_merchant(npcs, me, goods=None):
+    """Identify a nearby merchant for a balance estimate from successive reports."""
+    if any(me.get(state) is True for state in ("trading", "exchanging")):
+        return None
+    goods = goods or cached_npc_goods()
+    candidates = nearby_npc_distances(npcs, me)
+    if goods is None or candidates is None:
+        return None
+    for distance, npc_id, model in candidates[:6]:
+        if distance > 24**2:
+            break
+        pages = goods(model)
         if isinstance(pages, dict) and any(
             isinstance(item, dict) and type(item.get("model")) is int and item["model"] > 0
             for page in pages.values() if isinstance(page, dict)
             for item in page.values()
         ):
-            tag = f"{game_session_id(game_epoch)}:{gold_location_epoch}:{region}:{npc_id}:{model}"
+            tag = f"{game_session_id(game_epoch)}:{gold_location_epoch}:{me['region'] % 65536}:{npc_id}:{model}"
             return hashlib.sha256(tag.encode("ascii")).hexdigest()[:32]
+
+
+def shop_items(pages):
+    if not isinstance(pages, dict):
+        return
+    for page in sorted(index for index in pages if social_int(index, 0, 65535) is not None):
+        slots = pages[page]
+        if not isinstance(slots, dict):
+            continue
+        for slot in sorted(index for index in slots if social_int(index, 0, 65535) is not None):
+            item = slots[slot]
+            if isinstance(item, dict):
+                model = social_int(item.get("model"), 1, 2**32 - 1)
+                name = social_label(item.get("name"))
+                if model is not None and name is not None:
+                    yield {"page": page, "slot": slot, "model": model, "name": name}
+
+
+def town_shops(npcs, me, goods):
+    candidates = nearby_npc_distances(npcs, me)
+    if goods is None or candidates is None:
+        return None
+    merchants = {}
+    for _, npc_id, model in candidates:
+        name = social_label(npcs[npc_id].get("name"))
+        if name is not None:
+            merchants.setdefault(model, name)
+    limited = len(merchants) > 8
+    shops, remaining = [], 96
+    for model, name in list(merchants.items())[:8]:
+        stock = []
+        for item in shop_items(goods(model)):
+            if remaining == 0:
+                limited = True
+                break
+            stock.append(item)
+            remaining -= 1
+        if stock:
+            shops.append({"model": model, "name": name, "items": stock})
+    return {"shops": shops, "limited": limited}
     return None
 
 
@@ -959,10 +1055,11 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     mobs = {}
     monsters = get_monsters()
     npcs = optional_read("get_npcs") if nearby is not None else None
+    npc_goods = cached_npc_goods() if isinstance(npcs, dict) else None
     if nearby is not None:
         nearby.update(monsters=map_markers(monsters, me), npcs=map_markers(npcs, me),
                       drops=map_markers(optional_read("get_drops"), me))
-        merchant = gold_merchant(npcs, me)
+        merchant = gold_merchant(npcs, me, npc_goods)
         if merchant is not None:
             data["gold_merchant"] = merchant
     for mob in (monsters or {}).values():
@@ -1014,6 +1111,9 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
             data["job_goods"] = goods
         data["activity"] = {"quests": quest_observations(optional_read("get_quests"), npcs),
                             "pets": pet_observations(pets)}
+        shops = town_shops(npcs, me, npc_goods)
+        if shops is not None:
+            data["activity"]["town_shops"] = shops
         if mastery_config is not None:
             data["activity"]["mastery"] = mastery_observation(mastery_config, me, native_masteries, optional_read("get_skills"))
     return data
@@ -1069,6 +1169,9 @@ def post(config, data, route="report", expected_credential=None):
         activity = {**data["activity"]}
         if isinstance(activity.get("mastery"), dict):
             activity["mastery"] = {**activity["mastery"], "catalog": None}
+            body = payload_bytes({**data, "activity": activity})
+        if len(body) > 65536 and "town_shops" in activity:
+            activity.pop("town_shops")
             body = payload_bytes({**data, "activity": activity})
         if len(body) > 65536:
             body = payload_bytes({**data, "activity": {**activity, "quests": None}})
@@ -1775,7 +1878,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             mastery["edit_revision"] = data["mastery_edit_revision"] = revision
     frames = {}
     for panel, reader, fingerprint in (("protection", protection_fields, protection_revision),
-                                        ("attack", attack_fields, attack_revision)):
+                                        ("attack", attack_fields, attack_revision),
+                                        ("town", town_fields, town_revision)):
         values = reader(profile)
         revision = None
         if (values and writable_profile and data.get("bot_controls") is True
@@ -1817,7 +1921,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         for panel, (values, revision) in frames.items():
             sample = (identity, data.get("game_session"), active_profile, values, revision, scope[-1])
             prior_frame = last_profile_settings.get(panel)
-            if panel == "attack" and values is None and prior_frame is None:
+            if panel != "protection" and values is None and prior_frame is None:
                 continue
             if prior_frame is None or sample != prior_frame[0] or now >= prior_frame[1]:
                 try:
@@ -2603,10 +2707,12 @@ PROFILE_WRITES = {
     "set_auto_mastery": ("auto_mastery", "settings"),
     "set_protection": ("protection", "changes"),
     "set_attack": ("attack", "changes"),
+    "set_town": ("town", "changes"),
 }
 PROFILE_FIELD_WRITES = {
     "set_protection": (protection_fields, protection_revision, edit_protection),
     "set_attack": (attack_fields, attack_revision, edit_attack),
+    "set_town": (town_fields, town_revision, edit_town),
 }
 
 

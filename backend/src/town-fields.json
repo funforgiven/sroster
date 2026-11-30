@@ -1,0 +1,7 @@
+[
+  {"section":"Options","key":"loop.Skip Town Script","label":"Skip the town script entirely","unit":"toggle"},
+  {"section":"Options","key":"loop.Only Repair Equipped","label":"Only repair equipped items","unit":"toggle"},
+  {"section":"Gold storage","key":"gold.GoldKeep","label":"Keep a target amount of carried gold","unit":"toggle"},
+  {"section":"Gold storage","key":"gold.GoldKeepAmount","label":"Carried gold target","unit":"count","max":9007199254740991},
+  {"section":"Gold storage","key":"gold.StoreGoldStorage","label":"Store gold in personal storage","unit":"toggle"}
+]

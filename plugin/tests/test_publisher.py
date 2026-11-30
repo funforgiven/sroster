@@ -1012,6 +1012,26 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(worker.call_args.kwargs["args"], (config, target, stale["id"], False))
             self.assertEqual(json.loads(base.read_text())["Auto Mastery"]["Gap"], 8)
 
+    def test_town_settings_leave_purchase_rules_and_paths_alone(self):
+        catalog_file = Path(__file__).resolve().parents[2] / "backend" / "src" / "town-fields.json"
+        catalog = json.loads(catalog_file.read_text())
+        self.assertEqual(
+            {field["key"]: (field["unit"], field.get("max")) for field in catalog},
+            {f"{prefix}.{key}": rule for prefix, fields in self.plugin.TOWN_FIELDS.items()
+             for key, rule in fields.items()},
+        )
+        native = {"Loop": {"Skip Town Script": False, "Only Repair Equipped": True, "Script": {"Private": {}}},
+                  "GoldStorage": {"GoldKeep": True, "GoldKeepAmount": 50, "StoreGoldStorage": True, "Other": 3}}
+        current = self.plugin.town_fields(native)
+        changes = {"loop.Skip Town Script": True, "gold.GoldKeepAmount": 0}
+        desired, saved = self.plugin.edit_town(native, current, changes)
+        self.assertEqual(desired, {**current, **changes})
+        self.assertEqual(saved["Loop"]["Script"], native["Loop"]["Script"])
+        self.assertEqual(saved["GoldStorage"]["Other"], 3)
+        self.assertIsNone(self.plugin.edit_town(native, current, {"gold.GoldKeepAmount": 2**53}))
+        self.assertIsNone(self.plugin.edit_town(native, current, {"gold.GoldKeepAmount": False}))
+        self.assertIsNone(self.plugin.edit_town(native, current, {"loop.Script": {}}))
+
     def test_attack_projection_and_edits_preserve_exact_native_order_and_profile_scope(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "attack-fields.json"
         catalog = json.loads(fields_path.read_text())
@@ -1360,6 +1380,32 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(calculate("walking"), ("unavailable", None))
             self.plugin.start_bot.assert_not_called()
             self.plugin.stop_bot.assert_not_called()
+
+    def test_report_reads_nearby_shop_stock_once_per_model_and_preserves_native_slots(self):
+        me = self.plugin.get_character_data()
+        me.update(region=12, x=20, y=30)
+        npcs = {
+            301: {"name": "Herbalist", "model": 13, "region": 12, "x": 23, "y": 30},
+            300: {"name": "Herbalist", "model": 13, "region": 12, "x": 21, "y": 30},
+            302: {"name": "Wrong region", "model": 28, "region": 13, "x": 20, "y": 30},
+        }
+        goods = {1: {5: {"model": 132, "name": "Potion", "other": "omit"}},
+                 0: {2: {"model": 132, "name": "Potion"}, 3: {"model": 0, "name": "Unknown"}}}
+        with patch.object(self.plugin.phBot, "get_npcs", create=True, return_value=npcs), \
+             patch.object(self.plugin.phBot, "get_npc_goods", create=True, return_value=goods) as read:
+            report = self.plugin.collect(me, {}, nearby={})
+            read.assert_called_once_with(13)
+            self.assertIn("gold_merchant", report)
+            self.assertEqual(report["activity"]["town_shops"], {"limited": False, "shops": [
+                {"model": 13, "name": "Herbalist", "items": [{"page": 0, "slot": 2, "model": 132, "name": "Potion"},
+                    {"page": 1, "slot": 5, "model": 132, "name": "Potion"}]}
+            ]})
+        stock = self.plugin.town_shops(npcs, me, lambda model: {0: {
+            i: {"name": "Potion", "model": 132} for i in range(120)
+        }})
+        self.assertTrue(stock["limited"])
+        self.assertEqual(len(stock["shops"][0]["items"]), 96)
+        self.assertIsNone(self.plugin.town_shops(None, me, lambda model: goods))
 
     def test_activity_projects_quest_flags_and_pets_from_the_same_inventory_read(self):
         me = self.plugin.get_character_data()

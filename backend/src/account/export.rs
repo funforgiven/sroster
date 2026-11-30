@@ -73,8 +73,7 @@ fn format_row(
             }
             row.insert("measurements".into(), Value::Object(safe));
         }
-    } else if matches!(section, "protection" | "attack") {
-        let panel = if section == "protection" { Panel::Protection } else { Panel::Attack };
+    } else if let Some(panel) = Panel::for_export(section) {
         if let Some(Value::Object(mut settings)) = row.remove("settings") {
             settings.retain(|key, value| profile_settings::valid(panel, key, value));
             row.insert("settings".into(), Value::Object(settings));

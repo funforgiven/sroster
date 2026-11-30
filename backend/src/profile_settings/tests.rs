@@ -7,6 +7,66 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn town_commands_bind_to_the_independent_saved_profile_frame() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 1;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publisher = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let edit = async |revision: &str, changes: Value| {
+        api.clone().oneshot(Request::post("/api/characters/1/commands")
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"action":"set_town","request_id":uuid::Uuid::new_v4(),"parameters":{
+                "profile":"Hunt","expected_revision":revision,"changes":changes,
+            }}).to_string())).unwrap()).await.unwrap().status()
+    };
+    let town = "a".repeat(64);
+    let attack = "b".repeat(64);
+    let changes = json!({"loop.Only Repair Equipped":false,"gold.GoldKeepAmount":0});
+    let values = json!({"loop.Only Repair Equipped":true,"gold.GoldKeepAmount":500});
+    assert_eq!(publisher("/v1/report", json!({"version":1,"server":"Legion","name":"Blade",
+        "at":at,"level":114,"profile":"Hunt","bot_controls":true,
+        "town_edit_revision":town,"town_edit_keys":["loop.Only Repair Equipped","gold.GoldKeepAmount"],
+        "attack_edit_revision":attack,"attack_edit_keys":["skills.sNormal"],
+    })).await.status(), 204);
+    assert_eq!(publisher("/v1/town", json!({"server":"Legion","name":"Blade","at":at,
+        "profile":"Hunt","revision":town,"values":values})).await.status(), 204);
+    let reply = api.clone().oneshot(Request::get("/api/characters/1/town")
+        .header("cookie", format!("sroster_session={friend}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(reply.status(), 200);
+    let frame: Value = serde_json::from_slice(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(frame["values"], values);
+    assert_eq!(edit(&town, changes.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(edit(&attack, changes.clone()).await, 409);
+    assert_eq!(edit(&town, json!({"gold.GoldKeepAmount":9_007_199_254_740_992_u64})).await, 400);
+    assert_eq!(edit(&town, json!({"loop.Skip Town Script":true})).await, 409);
+    assert_eq!(edit(&town, changes.clone()).await, 202);
+    let claim = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
+    assert_eq!(claim.status(), 200);
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(claim["command"]["action"], "set_town");
+    assert_eq!(claim["command"]["parameters"]["changes"], changes);
+}
+
+#[tokio::test]
 async fn attack_uses_its_own_saved_frame_and_preserves_exact_list_entries() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

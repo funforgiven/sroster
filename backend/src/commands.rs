@@ -114,7 +114,7 @@ fn enqueue(
         return Err(ApiError(StatusCode::CONFLICT, "Request ID already used."));
     }
     if age > 90 || !active || !actions::enabled(action, parameters, &latest)
-        || (action == "set_attack" && !crate::profile_settings::matches_attack_frame(db, character, parameters)?)
+        || !crate::profile_settings::matches_saved_frame(db, action, character, parameters)?
     {
         return Err(ApiError(
             StatusCode::CONFLICT,
@@ -174,7 +174,7 @@ pub async fn next(
                 AND EXISTS(SELECT 1 FROM command_accounts a WHERE a.command=?3 AND a.account IS c.account_id)"),
                 params![actor,id,cmd],|r|stored_json(r.get(0)?)).optional()?;
             if !latest.is_some_and(|report|actions::enabled(&action,&parameters,&report))
-                || (action == "set_attack" && !crate::profile_settings::matches_attack_frame(&tx, id, &parameters)?)
+                || !crate::profile_settings::matches_saved_frame(&tx, &action, id, &parameters)?
             {
                 tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
                 continue;
