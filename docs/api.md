@@ -27,6 +27,12 @@ The News routes serve the same app-authored content to anonymous and signed-in v
 
 The list and article routes accept `locale` or use the request’s weighted `Accept-Language`. The available locales are `en`, `tr`, `de`, `es` and `pt-BR`. Regional browser preferences match by primary language. With no supported preference or no translation for a particular article, that article uses English. The response has `Content-Language` and `Vary: Accept-Language`. Each summary and article identifies the language of its own content. Article links retain an explicit locale override.
 
+## Public changelog
+
+`GET /api/public/changelog` serves curated records of website and phBot plugin development changes. Optional `kind` accepts `all`, `site` or `plugin`. The default is `all`. Optional `page` starts at 1 and each page contains up to 10 records. Records sort by timestamp from newest to oldest, then by ID for equal timestamps. An invalid kind or page zero returns 400. A page beyond the last one returns 404.
+
+The response has `locale`, `content_locale`, `entries`, `page`, `previous_page` and `next_page`. The adjacent page fields are null when that direction is unavailable. An entry includes `id`, `kind`, ISO timestamp `at`, the `build` label derived from the timestamp in its recorded offset, and `changes` as an array of English notes. Locale negotiation uses the same `locale` and weighted `Accept-Language` inputs as News. The browser translates the controls and formats the publication date in that language. The notes carry their own `content_locale`. The response uses `Content-Language: en` and is identical for anonymous and signed-in requests with the same filters and language. [Curated entries](../backend/assets/changelog.json)
+
 ## Account nickname
 
 `GET /api/account/profile` returns the player's `nickname` (empty when unset) and effective `display_name`. `PUT /api/account/profile` requires an unlocked session, CSRF and `{"nickname":"Kılıç_02","expected":""}`, where `expected` is the nickname last read. A nickname accepts 2–24 letters, digits, spaces, dots, underscores or hyphens. Leading and trailing spaces are trimmed. A repeat of the current value succeeds, conflicting edits return 409, and an empty nickname restores the provisioned ZITADEL display name. The session and a sharing owner's grant list use the effective display name.

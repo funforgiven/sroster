@@ -1,72 +1,21 @@
 use std::{collections::HashMap, sync::LazyLock};
 
 use axum::{
-    Json,
     extract::{Path, Query},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use crate::db::{ApiError, Result};
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Locale {
-    En,
-    Tr,
-    De,
-    Es,
-    #[serde(rename = "pt-BR")]
-    PtBr,
-}
-
-impl Locale {
-    fn parse(tag: &str) -> Option<Self> {
-        let language = tag.trim().split('-').next()?.to_ascii_lowercase();
-        match language.as_str() {
-            "en" => Some(Self::En),
-            "tr" => Some(Self::Tr),
-            "de" => Some(Self::De),
-            "es" => Some(Self::Es),
-            "pt" => Some(Self::PtBr),
-            _ => None,
-        }
-    }
-
-    fn header(self) -> HeaderValue {
-        HeaderValue::from_static(match self {
-            Self::En => "en",
-            Self::Tr => "tr",
-            Self::De => "de",
-            Self::Es => "es",
-            Self::PtBr => "pt-BR",
-        })
-    }
-}
+use crate::{
+    db::{ApiError, Result},
+    locale::{Locale, localized_json, requested_locale},
+};
 
 #[derive(Deserialize)]
 pub struct Language {
     locale: Option<String>,
-}
-
-fn requested_locale(headers: &HeaderMap, explicit: Option<&str>) -> Locale {
-    if let Some(tag) = explicit {
-        return Locale::parse(tag).unwrap_or(Locale::En);
-    }
-    let mut best = (Locale::En, 0.0);
-    for language in headers.get_all(header::ACCEPT_LANGUAGE).iter()
-        .filter_map(|value| value.to_str().ok()).flat_map(|value| value.split(','))
-    {
-        let (tag, qualifier) = language.split_once(';').unwrap_or((language, "q=1"));
-        let Some(locale) = Locale::parse(tag) else { continue };
-        let weight = qualifier.trim().strip_prefix("q=").and_then(|q| q.trim().parse::<f32>().ok());
-        if let Some(weight) = weight.filter(|weight| *weight > best.1 && *weight <= 1.0) {
-            best = (locale, weight);
-        }
-    }
-    best.0
 }
 
 #[derive(Deserialize)]
@@ -137,13 +86,6 @@ impl Article {
     }
 }
 
-fn localized(locale: Locale, data: impl Serialize) -> Response {
-    let mut response = Json(data).into_response();
-    response.headers_mut().insert(header::CONTENT_LANGUAGE, locale.header());
-    response.headers_mut().insert(header::VARY, HeaderValue::from_static("Accept-Language"));
-    response
-}
-
 #[derive(Serialize)]
 struct Archive<'a> {
     locale: Locale,
@@ -153,7 +95,7 @@ struct Archive<'a> {
 pub async fn list(headers: HeaderMap, Query(language): Query<Language>) -> Response {
     let locale = requested_locale(&headers, language.locale.as_deref());
     let entries = ARTICLES.iter().map(|article| article.localized(locale).0).collect();
-    localized(locale, Archive { locale, entries })
+    localized_json(locale, Archive { locale, entries })
 }
 
 pub async fn article(Path(slug): Path<String>, headers: HeaderMap, Query(language): Query<Language>) -> Result<Response> {
@@ -165,7 +107,7 @@ pub async fn article(Path(slug): Path<String>, headers: HeaderMap, Query(languag
         Some(Picture { url: format!("/api/public/news/media/{id}"), alt: &picture.alt, caption: &picture.caption,
             width: image.width, height: image.height })
     }).collect();
-    Ok(localized(summary.locale, Detail { summary, body: &text.body, pictures }))
+    Ok(localized_json(summary.locale, Detail { summary, body: &text.body, pictures }))
 }
 
 struct Illustration {

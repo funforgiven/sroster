@@ -75,7 +75,13 @@ On 2026-12-01 Sroster added the account-scoped Light, Dark and System choices an
 
 #### Public news — 2026-12-01
 
-Sroster now serves its own announcements through the signed-out home, News archive, and individual article routes. The API negotiates the five audited locale choices and falls back to English. The lead article includes two original illustrations with localized captions and numbered keyboard-operable tabs. Verify anonymous and signed-in responses, weighted browser preferences and explicit locale links, back navigation, unavailable slugs, keyboard and touch media selection, and picture rendering in both palettes during the final pass. The shell-wide language preference and separate changelog remain open. [News API](docs/api.md#public-news) · [Content and illustration source](backend/assets/news/README.md)
+Sroster now serves its own announcements through the signed-out home, News archive, and individual article routes. The API negotiates the five audited locale choices and falls back to English. The lead article includes two original illustrations with localized captions and numbered keyboard-operable tabs. Verify anonymous and signed-in responses, weighted browser preferences and explicit locale links, back navigation, unavailable slugs, keyboard and touch media selection, and picture rendering in both palettes during the final pass. The shell-wide language preference remains open. [News API](docs/api.md#public-news) · [Content and illustration source](backend/assets/news/README.md)
+
+#### Public changelog — 2026-12-01
+
+Opened the reference Changelog in the signed-in browser. Site and Plugin selected `kind=site` and `kind=plugin`. Site → Older moved to `page=2`, and selecting All returned to the first page. Entries showed the component, date, build and bulleted changes, with ten entries on the first page. The inspected Plugin list fit on one page and hid the pager. German translated the heading, filter and entry date. The first note stayed in English. Restored English and All after inspection. [SROverseer Changelog](https://sroverseer.com/changelog)
+
+Sroster now serves 19 curated development entries from Git history through a public API and a separate Changelog page. Verify the first and last pages and a one-page filter, reload and browser history, the invalid-page recovery link, language selection and original build date in another time zone, and keyboard and touch access. Repeat the public comparison alongside News. [Changelog API](docs/api.md#public-changelog) · [Curated entries](backend/assets/changelog.json)
 
 ### Initial enrollment and live connection
 

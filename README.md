@@ -30,6 +30,8 @@ Open **Layouts** to browse published Characters and Overview layouts by screen a
 
 **News** is public at `/news`. The signed-out home shows recent announcements. Articles use the browser’s preferred supported language, and `?locale=tr` or another supported locale makes a language-specific link. [News API](docs/api.md#public-news) · [Article and artwork source](backend/assets/news/README.md)
 
+**Changelog** is public at `/changelog` and lists website and phBot plugin development updates. Maintain entries in `backend/assets/changelog.json` with a stable ID, the component, the development build’s ISO timestamp and reviewed user-facing notes. The changelog is included in the Axum build. [Changelog API](docs/api.md#public-changelog) · [Curated entries](backend/assets/changelog.json)
+
 ## Browse and publish stalls
 
 Visit `/market` to search open stalls by server, item and category or compare unit prices. It works without signing in. To share a character’s sale items, its owner opens **Stall** on the character page and selects **Publish stall to market**. **Stop publishing stall** withdraws the listings. The market accepts stall reports through the publisher API. Native stall capture on Gorgonzola is still pending.

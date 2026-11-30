@@ -5,6 +5,7 @@ mod appearance;
 mod admissions;
 mod alerts;
 mod auth;
+mod changelog;
 mod chat;
 mod commands;
 mod console;
@@ -17,6 +18,7 @@ mod installations;
 mod item_cards;
 mod items;
 mod live;
+mod locale;
 mod map;
 mod market;
 mod news;
@@ -224,6 +226,7 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/public/profile", get(sharing::public_profile))
         .route("/api/public/news", get(news::list))
+        .route("/api/public/changelog", get(changelog::list))
         .route("/api/public/news/{slug}", get(news::article))
         .route("/api/public/news/media/{id}", get(news::media))
         .merge(publisher_routes())

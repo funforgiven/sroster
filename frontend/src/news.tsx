@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { buttonVariants } from "./components/ui/button";
 import { api, ApiError } from "./lib/api";
+import { type Locale, type LocaleSearch } from "./lib/locale";
 
 const copy = {
   en: { news: "News", recent: "Recent news", all: "All news", pictures: "Pictures", picture: "Picture", missing: "This article is unavailable." },
@@ -12,8 +13,6 @@ const copy = {
   es: { news: "Noticias", recent: "Noticias recientes", all: "Todas las noticias", pictures: "Imágenes", picture: "Imagen", missing: "Este artículo no está disponible." },
   "pt-BR": { news: "Notícias", recent: "Notícias recentes", all: "Todas as notícias", pictures: "Imagens", picture: "Imagem", missing: "Este artigo não está disponível." },
 };
-type Locale = keyof typeof copy;
-export type NewsSearch = { locale?: string };
 type Summary = { slug: string; published: string; locale: Locale; title: string; summary: string };
 type Picture = { url: string; alt: string; caption: string; width: number; height: number };
 type Article = Summary & { body: string[]; pictures: Picture[] };
@@ -37,7 +36,7 @@ function DateLabel({ entry }: { entry: Summary }) {
 }
 
 function NewsEntries({ entries, search, recent = false }: {
-  entries: Summary[]; search: NewsSearch; recent?: boolean;
+  entries: Summary[]; search: LocaleSearch; recent?: boolean;
 }) {
   return <ul className="news-entries">
     {entries.map((entry) => <li key={entry.slug} lang={entry.locale}>
@@ -51,11 +50,11 @@ function NewsEntries({ entries, search, recent = false }: {
   </ul>;
 }
 
-function NewsLink({ entry, search }: { entry: Summary; search: NewsSearch }) {
+function NewsLink({ entry, search }: { entry: Summary; search: LocaleSearch }) {
   return <Link to="/news/$slug" params={{ slug: entry.slug }} search={search}>{entry.title}</Link>;
 }
 
-export function NewsArchive({ search }: { search: NewsSearch }) {
+export function NewsArchive({ search }: { search: LocaleSearch }) {
   const result = useNews(search.locale);
   const locale = result.data?.locale ?? "en";
   return <section className="news-page" lang={locale}>
@@ -109,7 +108,7 @@ function NewsPictures({ article }: { article: Article }) {
   </Tabs.Root>;
 }
 
-export function NewsArticle({ slug, search }: { slug: string; search: NewsSearch }) {
+export function NewsArticle({ slug, search }: { slug: string; search: LocaleSearch }) {
   const result = useQuery({
     queryKey: ["news", search.locale, slug],
     queryFn: ({ signal }) => api<Article>(`${newsPath}/${encodeURIComponent(slug)}${querySuffix(search.locale)}`, {
