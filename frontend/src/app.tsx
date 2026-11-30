@@ -127,7 +127,7 @@ const root = createRootRoute({ component: Layout });
 const party = createRoute({
   getParentRoute: () => root,
   path: "/",
-  component: PartyView,
+  component: () => <PartyView csrf={useSession().data?.csrf_token ?? ""} />,
 });
 const character = createRoute({
   getParentRoute: () => root,

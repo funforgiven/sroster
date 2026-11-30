@@ -317,3 +317,53 @@ body:has(.stream-page) {
   font-size: 1.45rem;
   font-variant-numeric: tabular-nums;
 }
+
+.roster-actions {
+  margin-bottom: 1rem;
+}
+.roster-group {
+  margin: 1.5rem 0;
+}
+.roster-group-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-bottom: 0.5rem;
+}
+.roster-group-heading h2 {
+  margin: 0;
+}
+.roster-group-heading > span,
+.roster-editor p {
+  color: var(--soft);
+}
+.group-title {
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+}
+.roster-editor {
+  margin: 1rem 0;
+  max-width: 42rem;
+}
+.roster-editor fieldset {
+  display: flex;
+  gap: 0.65rem 1rem;
+  flex-wrap: wrap;
+  margin: 1rem 0;
+  border: 1px solid var(--line);
+}
+.roster-editor fieldset label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.move-controls {
+  white-space: nowrap;
+}
+.move-controls button {
+  margin-right: 0.4rem;
+}

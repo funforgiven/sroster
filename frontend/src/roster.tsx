@@ -1,3 +1,4 @@
+import { OrganizedRoster } from "./roster-organization";
 import { Gameplay } from "./gameplay";
 import { display, CharacterInventory } from "./measurements";
 import { CharacterLinks } from "./management";
@@ -18,7 +19,7 @@ export function Status({ online }: { online: boolean }) {
   );
 }
 
-export function PartyView() {
+export function PartyView({ csrf }: { csrf: string }) {
   const roster = useQuery({
     queryKey: ["party"],
     queryFn: () => api<Party>("/api/party"),
@@ -31,60 +32,12 @@ export function PartyView() {
     <>
       <h1>Party roster</h1>
       {members.length ? (
-        <>
-          <p className="summary">
-            {online} of {members.length} online
-            {mean_rate != null && (
-              <> · Average {display(Math.round(mean_rate))} XP/min</>
-            )}
-          </p>
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  {[
-                    "Character",
-                    "Server",
-                    "Status",
-                    "Level",
-                    "HP",
-                    "XP/min",
-                    "Camp",
-                    "Last report",
-                  ].map((col) => (
-                    <th key={col}>{col}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {members.map((m) => (
-                  <tr key={m.id}>
-                    <td>
-                      <Link to="/characters/$id" params={{ id: String(m.id) }}>
-                        {m.name}
-                      </Link>
-                    </td>
-                    <td>{m.server}</td>
-                    <td>
-                      <Status online={m.online} />
-                    </td>
-                    <td>{m.level}</td>
-                    <td>
-                      {display(m.hp)} / {display(m.hp_max)}
-                    </td>
-                    <td>
-                      {display(
-                        m.xp_rate == null ? null : Math.round(m.xp_rate),
-                      )}
-                    </td>
-                    <td>{m.camp ?? "—"}</td>
-                    <td>{Math.max(0, now - m.received_at)}s ago</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+        <p className="summary">
+          {online} of {members.length} online
+          {mean_rate != null && (
+            <> · Average {display(Math.round(mean_rate))} XP/min</>
+          )}
+        </p>
       ) : (
         <section className="panel empty">
           <h2>Waiting for character reports</h2>
@@ -94,6 +47,7 @@ export function PartyView() {
           </p>
         </section>
       )}
+      <OrganizedRoster members={members} now={now} csrf={csrf} />
     </>
   );
 }

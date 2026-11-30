@@ -35,12 +35,12 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | Entry point | Reference finding | Sroster acceptance check | Evidence |
 | --- | --- | --- | --- |
 | Characters / roster | Counts live and botting characters; select one or all rows, reorder characters, create groups, choose columns or show a live panel. A separate PIN locks changes on the open dashboard. | Show all six, move one row and verify layout after reload. | Observed only |
-| Roster / create group | Created Sroster audit with only the Blade. Selection is organized by server. The form says a character selected from another group moves here. | Save a group with one character, reload, then transfer that character to a second group. | Exercised create |
-| Roster / group summary | The temporary group showed 1 of 1 online, with independent collapsible sidebar and roster sections. | Show current scoped member/online counts. Collapse the group without losing its membership. | Observed after creation |
+| Roster / create group | Created Sroster audit with only the Blade. Selection is organized by server. The form says a character selected from another group moves here. | Save a group with one character, reload, then transfer that character to a second group. | Exercised in reference and Sroster |
+| Roster / group summary | The temporary group showed 1 of 1 online, with independent collapsible sidebar and roster sections. | Show current scoped member/online counts. Collapse the group without losing its membership. | Exercised in Sroster |
 | Roster / group selection | The group checkbox selects every character in that group. | Select a group and verify only its visible members are selected. | Observed only |
-| Roster / edit group | The actions menu offers Edit group. | Rename a group, add and remove a member, and retain the changes after reload. | Observed only |
-| Roster / delete group | Deleting the audit group requested confirmation and returned the Blade to the six-character roster. | Delete a group and preserve every member's identity, reports and grants. | Exercised |
-| Roster / movement | Each character has up and down actions. The first row disables up and the last disables down. | Move a character, reload, restore its position and confirm boundary buttons. | Observed only |
+| Roster / edit group | The actions menu offers Edit group. | Rename a group, add and remove a member, and retain the changes after reload. | Exercised in Sroster |
+| Roster / delete group | Deleting the audit group requested confirmation and returned the Blade to the six-character roster. | Delete a group and preserve every member's identity, reports and grants. | Exercised in reference and Sroster |
+| Roster / movement | Each character has up and down actions. The first row disables up and the last disables down. | Move a character, reload, restore its position and confirm boundary buttons. | Exercised in Sroster |
 | Roster / PIN lock | The Lock dialog asks for a 4–8 digit PIN entered twice. It describes read-only display until unlock for commands, phBot settings and account changes. Closed without configuring the reference account. | Test server-enforced write refusal for a locked session, throttled PIN verification and independent sessions in an isolated account. | Observed only |
 | Layout / default and editing | As it comes was the only default. Edit layout created an editable account layout named Layout 1. | Keep the initial preset available, edit and switch between named layouts. | Exercised in reference |
 | Layout / Simple | Today, Characters, Live panel and Console can be reordered, hidden or resized across two columns. | Reorder, resize and hide each block, reload, and restore defaults. | Observed only |
@@ -949,6 +949,8 @@ The local daily summary showed all six characters in Europe/Istanbul, an empty p
 
 On 2026-11-30 the owner changed the Blade’s active Overnight camp radius from 35 to 36 and back to 35 in the React character view. phBot acknowledged the changes in two seconds and one second. The reference training tab independently showed both values and retained its 30-unit pickup radius. All six reported botting with a restored 35-unit radius after the update. Only the Blade advertised command and radius permission. The SQLite upgrade preserved the four earlier command receipts and passed foreign-key checks. A separate migrated recovery copy served all six characters, 36 inventory containers and 741 history events.
 
+On 2026-11-30 the local owner grouped the Blade and Bard, moved the Blade below the Bard, and reloaded. The order and collapsed state persisted. Renaming the group, moving the Blade to a second group, and removing both groups preserved all six characters. Restoring default order cleared the custom ordering. A read-only friend can organize their personal roster. The API rejected an inaccessible character, duplicate membership and a stale revision, and removed revoked character IDs from later reads.
+
 ## Implementation milestones and dependencies
 
 A milestone closes when its Sroster API, browser and corresponding fixture or live checks pass. The reference settings register above supplies the individual native configuration controls. Its observed status records reference evidence only.
@@ -956,7 +958,7 @@ A milestone closes when its Sroster API, browser and corresponding fixture or li
 | Milestone | Depends on | Completion evidence still required |
 | --- | --- | --- |
 | Identity, installation and access | Local issuer client and receiver | Repeat the future-character account grant and open-stream revocation with independent browser sessions. The Gorgonzola rotation passed with all six. The independent second-installation case passed in Axum. |
-| Roster and private inventory | Identity and reports | Verify customizable groups, ordering and columns. Match avatar, job equipment, sorting and the remaining nonempty containers to phBot. |
+| Roster and private inventory | Identity and reports | Personal group membership, collapse and character ordering passed. Verify column choices and dashboard layouts. Match avatar, job equipment, sorting and the remaining nonempty containers to phBot. |
 | Events and progress | Character identity and ordered reports | Verify drops against a natural event, level durations, job progression, daily XP and botting time, storage observations and transfer-adjusted gold history. |
 | Gameplay and schedules | Current grants and exact publisher targeting | Exercise per-action settings, full recurrence, town and disconnect on isolated characters and keep a receipt for each outcome. |
 | Character configuration | Gameplay and a disposable profile with a known restore path | Read and round-trip every native setting listed above, including dependent thresholds, lists and ordering. Exercise native save, backup, failure and restoration. |
