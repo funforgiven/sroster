@@ -3,6 +3,7 @@ mod commands;
 mod containers;
 mod db;
 mod installations;
+mod items;
 mod live;
 mod roster;
 mod sharing;
@@ -109,6 +110,7 @@ fn router(state: db::App) -> Router {
         .route("/api/links/{id}/revoke", post(sharing::revoke_link))
         .route("/api/public/profile", get(sharing::public_profile))
         .merge(publisher_routes())
+        .route("/api/items", get(items::search))
         .route("/api/party", get(roster::party))
         .route("/api/characters/{id}", get(roster::detail))
         .route("/api/characters/{id}/containers", get(containers::list))

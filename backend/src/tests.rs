@@ -642,3 +642,70 @@ async fn private_containers_bind_to_the_character_report_and_current_grant() {
         401
     );
 }
+
+#[tokio::test]
+async fn item_search_filters_current_visibility_unicode_names_sources_and_pages() {
+    use serde_json::json;
+    let (_temp, app, friend) = fixture().await;
+    app.db(|db| {
+        let bag: Vec<_> = (13..65)
+            .map(|i| json!({"slot":i,"name":"Élixir HP","quantity":30}))
+            .collect();
+        db.execute(
+            "UPDATE sroster_character SET latest=?1 WHERE id=1",
+            [json!({"inventory":bag}).to_string()],
+        )?;
+        db.execute(
+            "INSERT INTO inventory_containers VALUES (1,'storage',1,NULL,unixepoch(),?1)",
+            [json!({"size":3,"items":[{"slot":1,"name":"Élixir MP","quantity":8}]}).to_string()],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let api = router(app.clone());
+    let get = |path: &str| {
+        Request::get(path)
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    for (query, count, next) in [
+        ("q=%C3%A9lixir", 50, Some(50)),
+        ("q=%C3%A9lixir&offset=50", 3, None),
+        ("source=storage&q=MP", 1, None),
+        ("q=absent", 0, None),
+    ] {
+        let response = api
+            .clone()
+            .oneshot(get(&format!("/api/items?{query}")))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let value: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 50000).await.unwrap()).unwrap();
+        assert_eq!(value["items"].as_array().unwrap().len(), count);
+        assert_eq!(value["next_offset"].as_u64(), next);
+        if query.starts_with("source") {
+            assert_eq!(value["items"][0]["source"], "storage");
+        }
+    }
+    assert_eq!(
+        api.clone()
+            .oneshot(get("/api/items?source=unknown"))
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let reply = api.oneshot(get("/api/items")).await.unwrap();
+    let value: Value =
+        serde_json::from_slice(&to_bytes(reply.into_body(), 2000).await.unwrap()).unwrap();
+    assert_eq!(value["items"], json!([]));
+}

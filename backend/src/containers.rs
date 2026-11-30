@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-const KINDS: &[&str] = &[
+pub(crate) const KINDS: &[&str] = &[
     "equipment",
     "job_pouch",
     "pickup_pet",
