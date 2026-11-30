@@ -146,3 +146,48 @@ async fn grid_placement_settles_collisions_and_preserves_older_clients() {
     assert_eq!(call(Some(limits)).await.0, 400);
     assert_eq!(call(None).await.1["settings"], renamed["settings"]);
 }
+
+#[tokio::test]
+async fn earlier_selections_upgrade_to_two_defaults_without_overwriting_device_choices() {
+    let (_tmp, app, session) = fixture().await;
+    let computer = Uuid::new_v4();
+    let phone = Uuid::new_v4();
+    app.db(move |db| {
+        let old = json!({"revision":7,"selected":computer,"layouts":[{
+            "id":computer,"name":"Raid","devices":Devices::default(),
+        }]});
+        db.execute("INSERT INTO dashboard_layouts(player,revision,settings) VALUES(2,7,?1)", [old.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app);
+    let call = async |edit| request(&api, &session, "fixture-csrf", edit).await;
+    let (_, before) = call(None).await;
+    assert_eq!(before["settings"]["defaults"], json!({"computer":computer,"phone":computer}));
+    assert_eq!(before["settings"]["revision"], 7);
+    let mut edit = before["settings"].clone();
+    let mut second = before["preset"].clone();
+    second["id"] = json!(phone);
+    second["name"] = json!("Travel");
+    edit["layouts"].as_array_mut().unwrap().push(second);
+    edit["defaults"]["phone"] = json!(phone);
+    let (status, independent) = call(Some(edit.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(independent["settings"]["selected"], json!(computer));
+    assert_eq!(independent["settings"]["defaults"], json!({"computer":computer,"phone":phone}));
+    assert_eq!(call(Some(edit)).await.0, StatusCode::CONFLICT);
+
+    let mut legacy = independent["settings"].clone();
+    legacy.as_object_mut().unwrap().remove("defaults");
+    legacy["layouts"][0]["name"] = json!("Raids");
+    let (status, renamed) = call(Some(legacy)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(renamed["settings"]["defaults"]["phone"], json!(phone));
+    let mut remove = renamed["settings"].clone();
+    remove["layouts"].as_array_mut().unwrap().pop();
+    assert_eq!(call(Some(remove.clone())).await.0, StatusCode::BAD_REQUEST);
+    remove["defaults"]["phone"] = Value::Null;
+    let (status, removed) = call(Some(remove)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(removed["settings"]["defaults"],json!({"computer":computer,"phone":null}));
+    assert_eq!(call(None).await.1, removed);
+}

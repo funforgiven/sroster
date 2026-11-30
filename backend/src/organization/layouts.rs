@@ -78,9 +78,24 @@ struct Layout {
 pub struct Settings {
     revision: u32,
     selected: Option<Uuid>,
+    #[serde(default)]
+    defaults: Option<Defaults>,
     layouts: Vec<Layout>,
     #[serde(default, skip_serializing)]
     placement: Option<Placement>,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Defaults {
+    computer: Option<Uuid>,
+    phone: Option<Uuid>,
+}
+
+impl Defaults {
+    fn shared(selected: Option<Uuid>) -> Self {
+        Self { computer: selected, phone: selected }
+    }
 }
 
 fn invalid() -> ApiError {
@@ -91,18 +106,31 @@ fn invalid() -> ApiError {
 }
 
 impl Settings {
+    fn device_defaults(&self) -> Defaults {
+        self.defaults.unwrap_or_else(|| Defaults::shared(self.selected))
+    }
+
     fn validate(&mut self, old: &Self) -> Result<()> {
+        let exists = |id| self.layouts.iter().any(|layout| layout.id == id);
+        let defaults = self.defaults.unwrap_or_else(|| {
+            if self.selected != old.selected {
+                Defaults::shared(self.selected)
+            } else {
+                let prior = old.device_defaults();
+                Defaults { computer: prior.computer, phone: prior.phone.filter(|id| exists(*id)) }
+            }
+        });
         if self
             .placement
             .as_ref()
-            .is_some_and(|p| !self.layouts.iter().any(|l| l.id == p.layout))
+            .is_some_and(|p| !exists(p.layout))
             || repeated(self.layouts.iter().map(|l| l.id))
-            || self
-                .selected
-                .is_some_and(|id| !self.layouts.iter().any(|l| l.id == id))
+            || [defaults.computer, defaults.phone].into_iter().flatten().any(|id| !exists(id))
         {
             return Err(invalid());
         }
+        self.selected = defaults.computer;
+        self.defaults = Some(defaults);
         for layout in &mut self.layouts {
             layout.name = layout.name.trim().to_string();
             if !label(&layout.name, 80) {
@@ -143,7 +171,7 @@ fn read(db: &rusqlite::Connection, player: i64) -> Result<Settings> {
         )
         .optional()?;
     let Some(stored) = stored else {
-        return Ok(Settings::default());
+        return Ok(Settings { defaults: Some(Defaults::default()), ..Settings::default() });
     };
     let mut settings: Settings = serde_json::from_str(&stored).map_err(|_| {
         ApiError(
@@ -151,6 +179,9 @@ fn read(db: &rusqlite::Connection, player: i64) -> Result<Settings> {
             "Layout settings unavailable.",
         )
     })?;
+    let defaults = settings.device_defaults();
+    settings.selected = defaults.computer;
+    settings.defaults = Some(defaults);
     for layout in &mut settings.layouts {
         layout.grid.get_or_insert_with(Grids::default);
     }
