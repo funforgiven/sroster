@@ -39,6 +39,8 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
         "guild":[],"guild_union":[{"name":"Fixture guild","level":5,"count":23}],"academy":null,
         "players":{"source":"nearby","rows":[{"name":"Visitor","guild":"Fixture","level":66,
             "position":{"region":65519,"x":14,"y":-52},"gear":[{"name":"Test ring","model":1,"level":66,"degree":8,"plus":0}]}]},
+        "taxi":[{"name":"Guest","level":30,"remaining":0,"party":true,"exchanging":false},
+            {"name":"Pending","remaining":-1,"party":false}],
     });
     let side = |time, game_session: &str, values: Value| publish("/v1/social",json!({
         "server":"Legion","name":"Blade","at":time,"game_session":game_session,"observations":values,
@@ -61,6 +63,12 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     let mut invalid = observations.clone();
     invalid["players"]["rows"][0]["gear"][0]["instance_id"] = json!(17);
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::UNPROCESSABLE_ENTITY);
+    let mut invalid = observations.clone();
+    invalid["taxi"][1]["name"] = json!("guest");
+    assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
+    let mut invalid = observations.clone();
+    invalid["taxi"][0]["player_id"] = json!(114);
+    assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(send(side(at,&session,observations)).await.0,StatusCode::NO_CONTENT);
     assert_eq!(send(side(at,&session,json!({"party":[]}))).await.0,StatusCode::NO_CONTENT);
     let accepted = send(read(path)).await.1;
@@ -69,6 +77,11 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert_eq!(accepted["observations"]["academy"],Value::Null);
     assert_eq!(accepted["observations"]["players"]["source"],"nearby");
     assert_eq!(accepted["observations"]["players"]["rows"][0]["gear"][0]["plus"],0);
+    assert_eq!(accepted["observations"]["taxi"][0]["remaining"],0);
+    assert_eq!(accepted["observations"]["taxi"][1]["remaining"],-1);
+    assert_eq!(accepted["observations"]["taxi"][1]["party"],false);
+    assert!(accepted["observations"]["taxi"][1]["level"].is_null());
+    assert!(accepted["now"].as_i64().unwrap() >= accepted["received_at"].as_i64().unwrap());
     assert!(accepted.get("game_session").is_none());
     assert!(send(read("/api/characters/1")).await.1["character"].get("observations").is_none());
 
@@ -80,17 +93,21 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert_eq!(send(read(path)).await.1["observations"],Value::Null);
     assert_eq!(send(side(at+2,&session,json!({"party":[]}))).await.0,StatusCode::NO_CONTENT);
     assert!(send(read(path)).await.1["observations"]["players"].is_null());
+    assert!(send(read(path)).await.1["observations"]["taxi"].is_null());
     assert_eq!(send(base(at+3,&"c".repeat(32),"Guild B")).await.0,StatusCode::NO_CONTENT);
     assert_eq!(send(read(path)).await.1["observations"],Value::Null);
     assert_eq!(send(side(at+2,&session,json!({"party":[]}))).await.0,StatusCode::CONFLICT);
     let next_session = "c".repeat(32);
-    assert_eq!(send(side(at+3,&next_session,json!({"players":{"source":"party","rows":[]}}))).await.0,StatusCode::NO_CONTENT);
+    let new_values = json!({"players":{"source":"party","rows":[]},"taxi":[]});
+    assert_eq!(send(side(at+3,&next_session,new_values)).await.0,StatusCode::NO_CONTENT);
     assert_eq!(send(read(path)).await.1["observations"]["players"]["rows"],json!([]));
+    assert_eq!(send(read(path)).await.1["observations"]["taxi"],json!([]));
     app.db(|db| {
         db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
         Ok(())
     }).await.unwrap();
     assert!(send(read(path)).await.1["observations"]["players"].is_null());
+    assert!(send(read(path)).await.1["observations"]["taxi"].is_null());
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant",[])?; Ok(()) }).await.unwrap();
     assert_eq!(send(read(path)).await.0,StatusCode::NOT_FOUND);
 }

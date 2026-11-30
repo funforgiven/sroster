@@ -26,7 +26,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("map", "SELECT character,at,layers FROM map_frames WHERE character IN (SELECT id FROM owned) ORDER BY character", &["layers"]),
     ("social", "SELECT f.character,f.at,CASE WHEN EXISTS(SELECT 1 FROM sroster_installation i
         WHERE i.id=f.installation AND i.revoked_at IS NULL) THEN f.observations
-        ELSE json_remove(f.observations,'$.players') END AS observations FROM social_frames f JOIN owned c ON c.id=f.character
+        ELSE json_remove(f.observations,'$.players','$.taxi') END AS observations FROM social_frames f JOIN owned c ON c.id=f.character
         AND c.installation_id=f.installation AND c.account_id IS f.account WHERE f.observations IS NOT NULL ORDER BY f.character", &["observations"]),
     ("activity", "SELECT f.character,f.at,f.observations FROM activity_frames f JOIN owned c ON c.id=f.character
         AND c.reported_at=f.at ORDER BY f.character", &["observations"]),

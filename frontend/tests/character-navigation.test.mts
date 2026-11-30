@@ -10,6 +10,19 @@ import {
   simplePanels,
 } from "../src/lib/character-panels.ts";
 import { nextMemberList, partyMemberActions, type PartyMemberAction } from "../src/lib/party-member-lists.ts";
+import { taxiObservationAge, taxiTimeLabel } from "../src/lib/taxi-time.ts";
+
+test("taxi time keeps native expiry distinct from an elapsed browser estimate", () => {
+  assert.equal(taxiObservationAge(90, 100, 1.9), 11);
+  assert.equal(taxiObservationAge(100, 99, -1), 0);
+  assert.equal(taxiObservationAge(null, 100, 0), null);
+  assert.equal(taxiTimeLabel(null, 18), "—");
+  assert.equal(taxiTimeLabel(-1, 2), "Elapsed at observation");
+  assert.equal(taxiTimeLabel(0, null), "Elapsed at observation");
+  assert.equal(taxiTimeLabel(8, 8), "Time elapsed (estimate)");
+  assert.equal(taxiTimeLabel(62, 1), "1m 1s");
+  assert.equal(taxiTimeLabel(3601, null), "1h 0m 1s");
+});
 
 test("party member shortcuts preserve existing rules and operate on one named list", () => {
   const action = (id: PartyMemberAction["id"]) => partyMemberActions.find((entry) => entry.id === id)!;

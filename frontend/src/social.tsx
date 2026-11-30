@@ -1,8 +1,9 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
+import { taxiObservationAge, taxiTimeLabel } from "./lib/taxi-time";
 import { display } from "./measurements";
 
 type Member = { name: string; level: number | null };
@@ -20,8 +21,11 @@ type UnionGuild = Member & { count: number | null; master: string | null };
 type AcademyMember = Member & { online: boolean | null; member_type: number | null };
 type PlayerGear = Member & { model: number | null; degree: number | null; plus: number | null };
 type NearbyPlayer = Member & { guild: string | null; position: Position | null; gear: PlayerGear[] | null };
+type TaxiPassenger = Member & { remaining: number | null; party: boolean | null; exchanging: boolean | null; dead: boolean | null };
 type SocialFrame = {
   at: number | null;
+  received_at: number | null;
+  now: number;
   fresh: boolean;
   observations: {
     party: PartyMember[] | null;
@@ -29,6 +33,7 @@ type SocialFrame = {
     guild_union: UnionGuild[] | null;
     academy: AcademyMember[] | null;
     players?: { source: "nearby" | "party"; rows: NearbyPlayer[] } | null;
+    taxi?: TaxiPassenger[] | null;
   } | null;
 };
 
@@ -209,6 +214,46 @@ export function GuildRoster({ id, name }: { id: string; name?: string }) {
       ]} />
     ))}
     <Link to="/characters/$id" params={{ id }} search={{ panel: "guild-storage" }}>Open guild storage</Link>
+  </section>;
+}
+
+export function TaxiRoster({ id }: { id: string }) {
+  const result = useSocial(id);
+  const frame = result.data;
+  const rows = frame?.observations?.taxi;
+  const [tick, setTick] = useState(Date.now);
+  const age = frame
+    ? taxiObservationAge(frame.received_at, frame.now, (tick - result.dataUpdatedAt) / 1000)
+    : null;
+  const live = frame?.fresh === true && age !== null && age <= 90;
+  const counting = live && rows?.some((row) => row.party === true && row.exchanging === false
+    && (row.remaining ?? 0) > 0) === true;
+  useEffect(() => {
+    if (!counting) return;
+    const timer = window.setInterval(() => setTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [counting]);
+
+  return <section className="panel">
+    <h2>Taxi passengers</h2>
+    <SocialStatus result={result} />
+    {!result.error && frame?.at != null && (
+      rows == null ? <p>Taxi observations are unavailable from this publisher.</p>
+      : rows.length === 0 ? <p>No taxi passengers reported.</p>
+      : <RosterTable rows={rows} nameLabel="Passenger" columns={[
+        { label: "Level", value: (row) => display(row.level) },
+        { label: "Remaining", value: (row) => {
+          const elapsed = live && row.party === true && row.exchanging === false
+            && row.remaining !== null && row.remaining > 0 ? age : null;
+          return <span title={elapsed === null ? "Last reported time remaining" : "Estimated from the last observation"}>
+            {taxiTimeLabel(row.remaining, elapsed)}{elapsed !== null && (row.remaining ?? 0) > elapsed && " · est."}
+          </span>;
+        } },
+        { label: "Party", value: (row) => row.party == null ? "—" : row.party ? "In party" : "Outside party" },
+        { label: "Exchange", value: (row) => row.exchanging == null ? "—" : row.exchanging ? "Exchanging" : "Idle" },
+        { label: "Status", value: (row) => row.dead == null ? "—" : row.dead ? "Dead" : "Alive" },
+      ]} />
+    )}
   </section>;
 }
 

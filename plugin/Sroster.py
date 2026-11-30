@@ -941,6 +941,21 @@ def players_observation(me, party):
     return None
 
 
+def taxi_passengers(native):
+    if not isinstance(native, dict):
+        return None
+    rows = [dict(row, name=name) for name, row in native.items()
+            if social_label(name) is not None and isinstance(row, dict)]
+    if native and not rows:
+        return None
+    return social_rows(rows, 64, lambda row: {
+        "level": social_int(row.get("level"), 1, 255),
+        "remaining": social_int(row.get("remaining"), -(2**31), 2**31 - 1),
+        "party": social_flag(row.get("party")), "exchanging": social_flag(row.get("exchanging")),
+        "dead": social_flag(row.get("dead")),
+    })
+
+
 def social_snapshot(me, party):
     joined_guild = me.get("guild") != ""
     guild = optional_read("get_guild") if joined_guild else {}
@@ -957,6 +972,7 @@ def social_snapshot(me, party):
             "member_type": social_int(row.get("type"), 0, 255),
         }),
         "players": players_observation(me, party),
+        "taxi": taxi_passengers(optional_read("get_taxi")),
     }
 
 

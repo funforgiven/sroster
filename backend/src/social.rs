@@ -53,6 +53,17 @@ struct AcademyMember {
     member_type: Option<u8>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TaxiPassenger {
+    name: String,
+    level: Option<u8>,
+    remaining: Option<i32>,
+    party: Option<bool>,
+    exchanging: Option<bool>,
+    dead: Option<bool>,
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum PlayerSource { Nearby, Party }
@@ -107,6 +118,7 @@ struct Observations {
     guild_union: Option<Vec<UnionGuild>>,
     academy: Option<Vec<AcademyMember>>,
     players: Option<Players>,
+    taxi: Option<Vec<TaxiPassenger>>,
 }
 
 impl Observations {
@@ -120,6 +132,7 @@ impl Observations {
             && valid_roster(&self.guild_union, 64, |g| g.name.as_str(), |g| g.master.as_deref().is_none_or(|name| label(name,120)))
             && valid_roster(&self.academy, 64, |m| m.name.as_str(), |_| true)
             && self.players.as_ref().is_none_or(Players::valid)
+            && valid_roster(&self.taxi, 64, |m| m.name.as_str(), |m| m.level != Some(0))
     }
 }
 
@@ -188,20 +201,22 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     let data = app.db(move |db| {
-        let (at, fresh, raw, active): (Option<i64>, bool, Option<String>, bool) = db.query_row(
+        let (at, fresh, raw, active, received_at, now): (Option<i64>, bool, Option<String>, bool, Option<i64>, i64) = db.query_row(
             &format!("SELECT f.at,coalesce(f.received>=unixepoch()-90 AND unixepoch(c.received_at)>=unixepoch()-90,0),f.observations,
-                EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
+                EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL),
+                f.received,unixepoch()
              FROM sroster_character c LEFT JOIN social_frames f ON f.character=c.id
                 AND f.installation=c.installation_id AND f.account IS c.account_id
              WHERE c.id=?2 AND {VISIBLE}"),
-            params![viewer,id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+            params![viewer,id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)),
         )?;
         let mut observations = raw.map(|value| serde_json::from_str::<Observations>(&value)).transpose()
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
         if !active && let Some(frame) = observations.as_mut() {
             frame.players = None;
+            frame.taxi = None;
         }
-        Ok(json!({"at":at,"fresh":fresh,"observations":observations}))
+        Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh,"observations":observations}))
     }).await?;
     Ok(Json(data))
 }

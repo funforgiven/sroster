@@ -157,6 +157,23 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(self.plugin.players_observation(me, {}), {"source": "nearby", "rows": []})
             self.assertEqual(self.plugin.players_observation(me, party)["source"], "party")
 
+    def test_taxi_projection_uses_passenger_names_and_keeps_optional_states(self):
+        native = {
+            "Guest": {"remaining": 0, "party": True, "exchanging": False, "level": 50,
+                      "dead": False, "player_id": 10, "party_id": 5, "x": 100, "y": 100},
+            "Waiting": {"name": "NotTheKey", "remaining": -1, "party": False, "exchanging": True},
+        }
+        expected = [
+            {"name": "Guest", "remaining": 0, "party": True, "exchanging": False, "level": 50, "dead": False},
+            {"name": "Waiting", "remaining": -1, "party": False, "exchanging": True, "level": None, "dead": None},
+        ]
+        self.assertEqual(self.plugin.taxi_passengers(native), expected)
+        self.assertEqual(self.plugin.taxi_passengers({}), [])
+        self.assertIsNone(self.plugin.taxi_passengers(None))
+        self.assertIsNone(self.plugin.taxi_passengers({"invalid": 1}))
+        with patch.object(self.plugin.phBot, "get_taxi", create=True, return_value=native):
+            self.assertEqual(self.plugin.social_snapshot({"name": "Blade", "guild": ""}, {})["taxi"], expected)
+
     def test_social_upload_uses_the_accepted_report_and_refreshes_unchanged_rosters(self):
         data = self.plugin.collect(self.plugin.get_character_data())
         observed = {"party": [], "guild": None, "guild_union": None, "academy": None}

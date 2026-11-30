@@ -120,6 +120,8 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 On a fresh Party roster, open **Lists** beside a member to review the exact invite, leader, resurrection or protect list change. Invite and leader shortcuts use the `"party"` opt-in. Resurrection and protect shortcuts use `"attack"` and a publisher that supports member-list edits. [Party member lists API](docs/api.md#party-member-list-shortcuts)
 
+**Social → Party → Taxi** shows passenger time remaining, party membership and exchange status from the publisher’s private social observation. Fresh in-party observations can show an estimate that counts down between reports. Older publishers and unsupported reads display an unavailable state. [Taxi API](docs/api.md#taxi-observations)
+
 **Social → Players → Trace options** shows how the active phBot profile handles movement distance, monsters, buffs and pickups during a trace. Enable `"trace"` in the character’s `command_characters` entry under `settings` for reviewed edits. The live Start trace and Stop trace controls use their own permissions and target checks. [Trace settings API](docs/api.md#saved-trace-settings)
 
 The Players table shows names, levels and guilds from the current reporter’s nearby observations. Opening a name shows available coordinates and gear. On phBot builds without the general Players read, the table labels observations of nearby party members. [Players API](docs/api.md#nearby-players)
