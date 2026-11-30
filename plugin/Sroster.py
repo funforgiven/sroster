@@ -391,6 +391,17 @@ TRAINING_FIELDS = {
     )},
 }
 
+TRACE_SECTIONS = {"trace": "Trace"}
+TRACE_FIELDS = {"trace": {
+    "Attack Monsters": ("toggle", None),
+    "Attack Monsters All": ("toggle", None),
+    "Game": ("toggle", None),
+    "Distance": ("distance", 1000),
+    "Buffs": ("toggle", None),
+    "Party Buffs": ("toggle", None),
+    "Pick": ("toggle", None),
+}}
+
 PARTY_SECTIONS = {"party": "Party"}
 PARTY_FIELDS = {
     "party": {
@@ -451,6 +462,15 @@ def training_fields(profile):
     return read_profile_fields(profile, TRAINING_SECTIONS, TRAINING_FIELDS)
 
 
+def trace_fields(profile):
+    values = read_profile_fields(profile, TRACE_SECTIONS, TRACE_FIELDS)
+    if values is not None:
+        distance = values.get("trace.Distance")
+        if type(distance) is float and distance.is_integer():
+            values["trace.Distance"] = int(distance)
+    return values
+
+
 def party_fields(profile):
     native = profile.get("Party") if isinstance(profile, dict) else None
     if not isinstance(native, dict):
@@ -480,6 +500,10 @@ def party_revision(session, profile, values):
 
 def training_revision(session, profile, values):
     return mastery_revision(session, "training:" + profile, values)
+
+
+def trace_revision(session, profile, values):
+    return mastery_revision(session, "trace:" + profile, values)
 
 
 def valid_party_list_edit(previous, desired, unit):
@@ -525,6 +549,16 @@ def edit_town(saved, current, changes):
 
 def edit_training(saved, current, changes):
     return edit_profile_fields(saved, current, changes, TRAINING_SECTIONS, TRAINING_FIELDS)
+
+
+def edit_trace(saved, current, changes):
+    if not isinstance(changes, dict) or ("trace.Distance" in changes and type(changes["trace.Distance"]) is not int):
+        return None
+    result = edit_profile_fields(saved, current, changes, TRACE_SECTIONS, TRACE_FIELDS)
+    if result is None:
+        return None
+    _, updated = result
+    return trace_fields(updated), updated
 
 
 def edit_party(saved, current, changes):
@@ -2189,7 +2223,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                                         ("attack", attack_fields, attack_revision),
                                         ("town", town_fields, town_revision),
                                         ("party", party_fields, party_revision),
-                                        ("training", training_fields, training_revision)):
+                                        ("training", training_fields, training_revision),
+                                        ("trace", trace_fields, trace_revision)):
         values = reader(profile)
         revision = None
         if (values and writable_profile and data.get("bot_controls") is True
@@ -3021,6 +3056,7 @@ PROFILE_WRITES = {
     "set_town": ("town", "changes"),
     "set_party": ("party", "changes"),
     "set_training": ("training", "changes"),
+    "set_trace": ("trace", "changes"),
     "edit_training_area": ("training_area_edit", "changes"),
 }
 PROFILE_FIELD_WRITES = {
@@ -3029,6 +3065,7 @@ PROFILE_FIELD_WRITES = {
     "set_town": (town_fields, town_revision, edit_town),
     "set_party": (party_fields, party_revision, edit_party),
     "set_training": (training_fields, training_revision, edit_training),
+    "set_trace": (trace_fields, trace_revision, edit_trace),
     "edit_training_area": (editable_training_areas, training_area_edit_revision, edit_training_area),
 }
 

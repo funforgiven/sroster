@@ -1273,6 +1273,41 @@ class PublisherTests(unittest.TestCase):
         partial = {"Party": {"Accept All Invites": True, "AutoInviteParty": False}}
         self.assertEqual(self.plugin.party_fields(partial), {"party.AutoInviteParty": False})
 
+    def test_trace_settings_keep_target_local_and_preserve_legacy_distances(self):
+        fields_file = Path(__file__).resolve().parents[2] / "backend" / "src" / "trace-fields.json"
+        catalog = json.loads(fields_file.read_text())
+        self.assertEqual(
+            {field["key"]: (field["unit"], field.get("max")) for field in catalog},
+            {f"{prefix}.{key}": rule for prefix, fields in self.plugin.TRACE_FIELDS.items()
+             for key, rule in fields.items()},
+        )
+        native = {"Trace": {
+            "Attack Monsters": False, "Attack Monsters All": False, "Game": True, "Distance": 12.5,
+            "Buffs": True, "Party Buffs": False, "Pick": True, "Name": "FixtureTarget",
+        }, "Other": {"foo": 7}}
+        current = self.plugin.trace_fields(native)
+        self.assertEqual(len(current), 7)
+        self.assertEqual(current["trace.Distance"], 12.5)
+        self.assertNotIn("trace.Name", current)
+        changes = {"trace.Distance": 1000, "trace.Party Buffs": True}
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        revision = self.plugin.trace_revision(session, "Hunt", current)
+        command = {"action": "set_trace", "parameters": {
+            "profile": "Hunt", "expected_revision": revision, "changes": changes,
+        }}
+        values, updated = self.plugin.prepare_profile_edit(self.config, {}, command, native)
+        self.assertEqual(values, {**current, **changes})
+        self.assertEqual(updated, {**native, "Trace": {**native["Trace"], "Distance": 1000, "Party Buffs": True}})
+        for invalid in (
+            {"trace.Distance": 14.5}, {"trace.Distance": -1}, {"trace.Distance": 1001},
+            {"trace.Distance": True}, {"trace.Pick": 0}, {"trace.Name": "Another"},
+        ):
+            self.assertIsNone(self.plugin.edit_trace(native, current, invalid))
+        self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
+        self.assertIsNone(self.plugin.edit_trace(native, {"trace.Buffs": True}, {"trace.Distance": 5}))
+        rounded = self.plugin.trace_fields({"Trace": {"Distance": 0.0}})
+        self.assertIs(type(rounded["trace.Distance"]), int)
+
     def test_town_settings_leave_purchase_rules_and_paths_alone(self):
         catalog_file = Path(__file__).resolve().parents[2] / "backend" / "src" / "town-fields.json"
         catalog = json.loads(catalog_file.read_text())

@@ -6,7 +6,7 @@ import { profileLabel } from "./native-selection";
 
 type Setting = number | boolean | string | string[];
 type Draft = string | boolean | string[];
-type Panel = "protection" | "attack" | "town" | "party" | "training";
+type Panel = "protection" | "attack" | "town" | "party" | "training" | "trace";
 
 type Field = {
   section: string;
@@ -15,6 +15,7 @@ type Field = {
   unit: "toggle" | "percent" | "ms" | "count" | "minutes" | "integer_percent" | "distance"
     | "ordered_names" | "invite_rules" | "player_names" | "player_name" | "choice";
   max?: number;
+  whole_number?: boolean;
   choices?: { value: string; label: string; read_only?: boolean }[];
 };
 export type SavedTrainingArea = {
@@ -83,7 +84,7 @@ function parseValue(field: Field, raw: Draft): Setting | undefined {
 }
 
 function fractional(field: Field) {
-  return field.unit === "percent" || field.unit === "distance";
+  return !field.whole_number && (field.unit === "percent" || field.unit === "distance");
 }
 
 function sameSetting(first: Setting | undefined, second: Setting) {
@@ -250,7 +251,7 @@ export function SavedProfileSettings({
 }) {
   const [open, setOpen] = useState(expanded);
   const [localSection, setSection] = useState({
-    attack: "Attack", protection: "Potions", town: "Options", party: "Options", training: "Collision",
+    attack: "Attack", protection: "Potions", town: "Options", party: "Options", training: "Collision", trace: "Options",
   }[panel]);
   const section = externalSection ?? localSection;
   const observe = visible && (open || externalSection !== undefined);
@@ -259,7 +260,7 @@ export function SavedProfileSettings({
   const client = useQueryClient();
   const target = `/api/characters/${encodeURIComponent(id)}`;
   const reportedRevision = reportedSettingsRevision(panel, character);
-  const title = { attack: "Attack", protection: "Protection", town: "Town", party: "Party", training: "Training" }[panel];
+  const title = { attack: "Attack", protection: "Protection", town: "Town", party: "Party", training: "Training", trace: "Trace" }[panel];
   const query = useSavedProfileSettings(id, character, panel, observe);
   const receipts = useQuery({
     queryKey: ["commands", id], meta: { characterAccess: true }, enabled: canWrite && last !== null,

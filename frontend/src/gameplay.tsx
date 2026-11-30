@@ -35,6 +35,7 @@ const labels: Record<string, string> = {
   ...tradeActions,
   sort_inventory: "Sort carried inventory",
   stop_trace: "Stop trace",
+  set_trace: "Save trace settings",
   reverse_return: "Reverse return",
   ...nativeTransitionLabels,
   ...nativeSelectionLabels,

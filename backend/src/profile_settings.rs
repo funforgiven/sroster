@@ -28,6 +28,8 @@ struct Field {
     max: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     choices: Vec<Choice>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    whole_number: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -58,6 +60,9 @@ static PARTY: LazyLock<Vec<Field>> = LazyLock::new(|| {
 static TRAINING: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("training-fields.json")).expect("valid training field catalog")
 });
+static TRACE: LazyLock<Vec<Field>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("trace-fields.json")).expect("valid trace field catalog")
+});
 
 #[derive(Clone, Copy)]
 pub(crate) enum Panel {
@@ -66,6 +71,7 @@ pub(crate) enum Panel {
     Town,
     Party,
     Training,
+    Trace,
 }
 
 impl Panel {
@@ -76,6 +82,7 @@ impl Panel {
             Self::Town => &TOWN,
             Self::Party => &PARTY,
             Self::Training => &TRAINING,
+            Self::Trace => &TRACE,
         }
     }
 
@@ -90,6 +97,7 @@ impl Panel {
             Self::Town => ("town_frames", "town_edit_revision", "town_edit_keys"),
             Self::Party => ("party_settings_frames", "party_edit_revision", "party_edit_keys"),
             Self::Training => ("training_frames", "training_edit_revision", "training_edit_keys"),
+            Self::Trace => ("trace_settings_frames", "trace_edit_revision", "trace_edit_keys"),
         }
     }
 
@@ -100,6 +108,7 @@ impl Panel {
             "set_town" => Some(Self::Town),
             "set_party" => Some(Self::Party),
             "set_training" => Some(Self::Training),
+            "set_trace" => Some(Self::Trace),
             _ => None,
         }
     }
@@ -111,6 +120,7 @@ impl Panel {
             "town" => Some(Self::Town),
             "party_settings" => Some(Self::Party),
             "training_settings" => Some(Self::Training),
+            "trace_settings" => Some(Self::Trace),
             _ => None,
         }
     }
@@ -175,7 +185,7 @@ fn exact_party_name(name: &str) -> bool {
 }
 
 fn editable_value(field: &Field, value: &Value) -> bool {
-    valid_value(field, value) && match field.unit.as_str() {
+    valid_value(field, value) && (!field.whole_number || value.as_u64().is_some()) && match field.unit.as_str() {
         "choice" => value.as_str().is_some_and(|value| {
             field.choices.iter().any(|choice| choice.value == value && !choice.read_only)
         }),
@@ -258,7 +268,7 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
     if action == training::EDIT_ACTION {
         return training::matches_saved_edit(db, character, parameters);
     }
-    let Some(panel @ (Panel::Attack | Panel::Town | Panel::Party | Panel::Training)) = Panel::for_action(action) else {
+    let Some(panel) = Panel::for_action(action).filter(|panel| !matches!(*panel, Panel::Protection)) else {
         return Ok(true);
     };
     let (table, _, _) = panel.storage();
@@ -393,6 +403,10 @@ pub async fn training_settings(State(app): State<App>, Path(id): Path<i64>, head
     get(Panel::Training, app, id, headers).await
 }
 
+pub async fn trace(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    get(Panel::Trace, app, id, headers).await
+}
+
 pub async fn ingest_protection(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Protection, app, headers, frame).await
 }
@@ -411,6 +425,10 @@ pub async fn ingest_party(State(app): State<App>, headers: HeaderMap, Json(frame
 
 pub async fn ingest_training(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Training, app, headers, frame).await
+}
+
+pub async fn ingest_trace(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest(Panel::Trace, app, headers, frame).await
 }
 
 #[cfg(test)]

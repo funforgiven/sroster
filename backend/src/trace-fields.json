@@ -1,0 +1,9 @@
+[
+  {"section":"Options","key":"trace.Attack Monsters","label":"Attack monsters (uses training radius)","unit":"toggle"},
+  {"section":"Options","key":"trace.Attack Monsters All","label":"Kill all monsters before tracing","unit":"toggle"},
+  {"section":"Options","key":"trace.Game","label":"Game trace","unit":"toggle"},
+  {"section":"Options","key":"trace.Distance","label":"Distance","unit":"distance","max":1000,"whole_number":true},
+  {"section":"Options","key":"trace.Buffs","label":"Buffs","unit":"toggle"},
+  {"section":"Options","key":"trace.Party Buffs","label":"Party buffs","unit":"toggle"},
+  {"section":"Options","key":"trace.Pick","label":"Pick items","unit":"toggle"}
+]

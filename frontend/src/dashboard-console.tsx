@@ -45,6 +45,7 @@ const actionNames: Record<string, string> = {
   set_town: "Save town settings",
   set_party: "Save party settings",
   set_training: "Save training settings",
+  set_trace: "Save trace settings",
   edit_training_area: "Save training area",
   assign_training_script: "Assign training script",
 };

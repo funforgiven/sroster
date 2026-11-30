@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 37 {
+    if version >= 45 {
         return Ok((false, false));
     }
     let commands = tx
@@ -95,14 +95,15 @@ mod tests {
 
     #[test]
     fn upgrading_keeps_queue_order_schedule_links_and_original_accounts() {
-        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35, 36] {
+        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35, 36, 37, 44] {
             check_command_upgrade(version);
         }
     }
 
     fn check_command_upgrade(version: i64) {
         let mut db = Connection::open_in_memory().unwrap();
-        let schema = include_str!("../schema.sql").replace(",'assign_training_script'", "");
+        let schema = include_str!("../schema.sql").replace(",'set_trace'", "");
+        let schema = if version < 37 { schema.replace(",'assign_training_script'", "") } else { schema };
         let schema = if version < 36 { schema.replace(",'edit_training_area'", "") } else { schema };
         let schema = if version < 35 { schema.replace(",'set_training'", "") } else { schema };
         let schema = if version < 34 { schema.replace(",'set_party'", "") } else { schema };
@@ -188,6 +189,15 @@ mod tests {
                 VALUES('previous-training-area','req-30',1,1,1,'edit_training_area','done',0,60);
                 INSERT INTO training_frames VALUES(1,1,2,'Hunt',1,'{}',NULL,'[]','revision');").unwrap();
         }
+        if version >= 37 {
+            db.execute_batch("INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(150,'prior-script','req-31',1,1,1,'assign_training_script','dispatched',0,60);").unwrap();
+        }
+        if version == 44 {
+            db.execute_batch("DROP TABLE trace_settings_frames;
+                INSERT INTO native_console_log(character,owner,installation,account,at,category,kind,x,y)
+                VALUES(1,1,1,2,1,'walking','walk',10,11);").unwrap();
+        }
         initialize(&mut db).unwrap();
         if version == 32 {
             let (status, account): (String, i64) = db.query_row(
@@ -229,6 +239,16 @@ mod tests {
             ).unwrap();
             assert_eq!(prior, (String::from("done"), 2, String::from("revision")));
             assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), crate::db::SCHEMA_VERSION);
+        }
+        if version >= 37 {
+            let prior = db.query_row("SELECT rowid,action,status FROM gameplay_commands WHERE id='prior-script'",
+                [], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).unwrap();
+            assert_eq!(prior, (150, "assign_training_script".into(), "dispatched".into()));
+        }
+        if version == 44 {
+            assert_eq!(db.query_row("SELECT x FROM native_console_log WHERE character=1", [],
+                |r| r.get::<_, i64>(0)).unwrap(), 10);
+            assert!(!db.prepare("SELECT 1 FROM trace_settings_frames").unwrap().exists([]).unwrap());
         }
         assert_eq!(
             db.query_row(
@@ -288,6 +308,8 @@ mod tests {
             VALUES('training-area-edit','req-27',1,1,1,'edit_training_area','queued',0,60);
             INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
             VALUES('script-assignment','req-29',1,1,1,'assign_training_script','queued',0,60);
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('trace-options','req-32',1,1,1,'set_trace','queued',0,60);
             UPDATE schedules SET action='disconnect';").unwrap();
         if version >= 19 {
             assert_eq!(db.query_row("SELECT action FROM gameplay_commands WHERE id='previous-trace'", [], |r| r.get::<_, String>(0)).unwrap(), "stop_trace");
