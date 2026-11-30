@@ -1,8 +1,0 @@
-<section class="panel"><h2>Inventory</h2>
-    {% if inventory %}
-      <div class="table-scroll"><table><thead><tr><th>Slot</th><th>Item</th><th>Quantity</th><th>Plus</th><th>Durability</th></tr></thead>
-      <tbody>{% for item in inventory %}<tr><td>{{ item.slot }}</td><td>{{ item.name }}</td>
-        <td>{{ item.quantity|default_if_none:"—" }}</td><td>{{ item.plus|default_if_none:"—" }}</td><td>{{ item.durability|default_if_none:"—" }}</td>
-      </tr>{% endfor %}</tbody></table></div>
-    {% elif inventory_reported %}<p>Bag is empty.</p>{% else %}<p>Waiting for an inventory report.</p>{% endif %}
-  </section>

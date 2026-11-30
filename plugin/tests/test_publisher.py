@@ -1,4 +1,11 @@
 import importlib.util
+import hashlib
+import os
+import socket
+import sqlite3
+import subprocess
+import unittest
+import urllib.request
 import json
 import secrets
 import tempfile
@@ -7,14 +14,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import MagicMock, patch
 
-from django.conf import settings
-from django.test import Client, TestCase
-
-from sroster.models import Character, Installation, Player
-from sroster.roster import digest
-
-
-class PublisherTests(TestCase):
+class PublisherTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -37,7 +37,7 @@ class PublisherTests(TestCase):
         }
         for name, result in fixtures.items():
             setattr(phbot, name, MagicMock(return_value=result))
-        spec = importlib.util.spec_from_file_location("phbot_sroster", settings.BASE_DIR / "plugin/Sroster.py")
+        spec = importlib.util.spec_from_file_location("phbot_sroster", Path(__file__).resolve().parents[1] / "Sroster.py")
         self.plugin = importlib.util.module_from_spec(spec)
         with patch.dict("sys.modules", phBot=phbot):
             spec.loader.exec_module(self.plugin)
@@ -47,40 +47,71 @@ class PublisherTests(TestCase):
                        "characters": [{"server": "Legion", "name": "Blade"}]}
         self.plugin.CONFIG.write_text(json.dumps(self.config))
 
-    def test_native_report_is_accepted_by_receiver(self):
-        owner = Player.objects.create(issuer="https://example.org", subject="owner", display_name="Owner")
-        Installation.objects.create(owner=owner, credential_digest=digest(self.token), name="fixture")
+    def test_request_sends_native_fields_over_verified_https_without_redirects(self):
         report = self.plugin.collect(self.plugin.get_character_data())
         self.assertLess(abs(report["at"] - time.time()), 2)
         self.assertNotIn("account", report)
+        self.assertEqual(report["game_account_id"], 17)
         opener = MagicMock()
-        def receive(req, timeout):
-            self.assertEqual(req.full_url, self.config["endpoint"])
-            reply = Client(enforce_csrf_checks=True).post(
-                "/v1/report", req.data, content_type=req.get_header("Content-type"),
-                headers={"Authorization": req.get_header("Authorization")},
-            )
-            result = MagicMock()
-            result.__enter__.return_value.status = reply.status_code
-            return result
-        opener.open.side_effect = receive
+        opener.open.return_value.__enter__.return_value.status = 204
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
             self.plugin.send(self.config, report)
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
         self.assertTrue(https._context.check_hostname)
-        character = Character.objects.get()
-        self.assertEqual(character.account.number, 17)
-        self.assertNotIn("game_account_id", character.latest)
-        stored = character.latest
+        req = opener.open.call_args.args[0]
+        self.assertEqual(req.full_url, self.config["endpoint"])
+        self.assertEqual(req.get_header("Authorization"), "Bearer " + self.token)
+        data = json.loads(req.data)
         expected = {"role": "Blade", "weapon": "Dao +7", "xp": 20, "max_xp": 100,
                     "party_size": 2, "masteries": {"Fire": 51}, "buffs": ["Shield"],
                     "potions": {"hp": 19, "mp": 0}, "free_slots": 2, "durability": 98,
-                    "mobs": ["Wolf"], "bank_gold": 1000,
-                    "inventory": [{"slot": 13, "name": "HP potion", "quantity": 19}]}
+                    "mobs": ["Wolf"], "bank_gold": 1000}
         for field, value in expected.items():
-            self.assertEqual(stored[field], value, field)
+            self.assertEqual(data[field], value, field)
+        self.assertEqual(data["inventory"][0]["slot"], 13)
+        self.assertEqual(data["inventory"][0]["quantity"], 19)
+        self.assertNotIn("private-fixture", req.data.decode())
+
+    @unittest.skipUnless(os.environ.get("SROSTER_TEST_API"), "set SROSTER_TEST_API to the built Axum binary")
+    def test_native_snapshot_and_containers_reach_axum(self):
+        db_path = self.root / "test.db"
+        with socket.socket() as bind:
+            bind.bind(("127.0.0.1", 0))
+            port = bind.getsockname()[1]
+        env = {"PATH": os.environ.get("PATH", ""), "SROSTER_BIND": f"127.0.0.1:{port}", "SROSTER_DB": str(db_path)}
+        server = subprocess.Popen([os.environ["SROSTER_TEST_API"]], env=env, stdout=subprocess.DEVNULL)
+        def cleanup():
+            server.terminate()
+            server.wait(timeout=8)
+        self.addCleanup(cleanup)
+        origin = f"http://127.0.0.1:{port}"
+        for _ in range(100):
+            try:
+                with urllib.request.urlopen(origin + "/healthz", timeout=1): break
+            except OSError:
+                if server.poll() is not None: self.fail("Axum exited during startup")
+                time.sleep(0.03)
+        else: self.fail("Local API did not become ready")
+        db = sqlite3.connect(db_path)
+        self.addCleanup(db.close)
+        with db:
+            db.execute("INSERT INTO sroster_player (id,issuer,subject,display_name,friend_code) VALUES(1,'fixture','owner','Owner','owner')")
+            db.execute("INSERT INTO sroster_installation (name,credential_digest,created_at,owner_id) VALUES ('fixture',?,CURRENT_TIMESTAMP,1)",
+                       [hashlib.sha256(self.token.encode()).hexdigest()])
+        captures = {}
+        data = self.plugin.collect(self.plugin.get_character_data(), captures)
+        for route, body in (("report", data), ("containers", {"name":data["name"], "server":data["server"], "at":data["at"], "containers":captures})):
+            req = urllib.request.Request(origin + "/v1/" + route, json.dumps(body).encode(),
+                {"Content-Type":"application/json","Authorization":"Bearer " + self.token})
+            with urllib.request.urlopen(req, timeout=3) as response:
+                self.assertEqual(response.status,204)
+        latest, number = db.execute("SELECT c.latest,a.number FROM sroster_character c JOIN sroster_gameaccount a ON a.id=c.account_id").fetchone()
+        self.assertEqual(number,17)
+        self.assertNotIn("game_account_id",json.loads(latest))
+        self.assertEqual(json.loads(latest)["inventory"], [{"slot":13,"name":"HP potion","quantity":19}])
+        self.assertEqual(db.execute("SELECT count(*) FROM inventory_containers").fetchone()[0], 6)
 
     def test_staged_enrollment_reloads_config_and_obeys_interval(self):
         with patch.object(self.plugin.threading, "Thread") as worker, patch.object(

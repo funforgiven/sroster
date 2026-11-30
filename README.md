@@ -9,7 +9,7 @@ Sroster is a local-first development project for a free Silkroad Online dashboar
 | `frontend/` | Browser application. Vite builds React and TypeScript, TanStack Router handles navigation, TanStack Query manages server data, and shadcn/ui uses Base UI primitives. |
 | `backend/` | Rust service. Axum owns the HTTP API and WebSocket subscriptions, including identity, access checks, persistence and plugin operations. |
 | `plugin/` | phBot's Python publisher and game-side integration. |
-| `sroster/` | Initial Django implementation and regression suite, used as a reference while each workflow moves to Axum and React. |
+| `docs/` | Shared HTTP, WebSocket and publisher contracts. |
 | [AGENTS.md](AGENTS.md) | Standing product, security, development and engineering rules. |
 | [PLAN.md](PLAN.md) | Live reference audit, verified development status, migration milestones and production acceptance. |
 
@@ -21,22 +21,26 @@ From `frontend/`, run `npm ci` and `npm run dev`. Vite serves `http://localhost:
 
 ## Run the Axum API
 
-From the repository root, run `cargo run --manifest-path backend/Cargo.toml`. It listens on `127.0.0.1:8001` and opens the existing local SQLite database. Override `SROSTER_BIND`, `SROSTER_DB` or `SROSTER_ORIGIN` for other development setups. The OIDC variables below apply to both backends during migration. Axum also accepts `SROSTER_OIDC_PROJECT_ID` for the dedicated project audience that ZITADEL includes alongside the client ID. Run `cargo test --manifest-path backend/Cargo.toml` to check HTTP and WebSocket access. See the [HTTP and WebSocket contract](docs/api.md).
+From the repository root, run `cargo run --manifest-path backend/Cargo.toml`. It listens on `127.0.0.1:8001` and creates or opens the local SQLite database. Override `SROSTER_BIND`, `SROSTER_DB` or `SROSTER_ORIGIN` for other development setups. Axum also accepts `SROSTER_OIDC_PROJECT_ID` for the dedicated project audience that ZITADEL includes alongside the client ID. Run `cargo test --manifest-path backend/Cargo.toml` to check HTTP and WebSocket access. See the [HTTP and WebSocket contract](docs/api.md).
 
-## Run the Django reference locally
+## Configure sign-in
 
-Use Python 3.12 or newer and `uv`. The default development origin is `http://localhost:8000`. The Django session key belongs in the process environment. Keep the same private value between runs for persistent sessions.
+Register a confidential web client with the existing ZITADEL organization and enable authorization code flow. The exact development callback is `http://localhost:8000/auth/callback`. Provide `SROSTER_OIDC_CLIENT_ID`, `SROSTER_OIDC_CLIENT_SECRET`, `SROSTER_OIDC_PROJECT_ID` and `SROSTER_OIDC_ORG_ID` to the backend. The issuer is configured in the service. A verified sign-in from the provisioned organization creates the player's profile.
+
+## Check the components
 
 ```sh
-uv sync --locked
-export SROSTER_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
-uv run python manage.py migrate
-uv run python manage.py runserver localhost:8000
+cargo test --manifest-path backend/Cargo.toml
+npm --prefix frontend run build
+python3 -m unittest discover -s plugin/tests
 ```
 
-Register a confidential web client with the existing ZITADEL organization. Enable authorization code flow and include the requested user organization claim in the ID token. Register the exact callback `http://localhost:8000/auth/callback` for development. Supply `SROSTER_OIDC_CLIENT_ID`, `SROSTER_OIDC_CLIENT_SECRET`, and `SROSTER_OIDC_ORG_ID` in the process environment. Only a verified login from the provisioned organization creates a profile.
+For the plugin-to-API integration test, build the service and supply the path to its binary. The test starts a disposable loopback service and reports a fixture character, equipment and containers.
 
-For tests, run `uv run python manage.py test` with `SROSTER_SECRET_KEY` set. The identity tests sign local fixture ID tokens and exercise the callback without accessing ZITADEL.
+```sh
+cargo build --manifest-path backend/Cargo.toml
+SROSTER_TEST_API=backend/target/debug/sroster-api python3 -m unittest discover -s plugin/tests
+```
 
 ## Plugin reports
 

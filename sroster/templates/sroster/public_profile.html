@@ -1,8 +1,0 @@
-<p class="eyebrow">Shared character</p>
-<h1>{{ name }}</h1><p>{{ server }} · Level {{ level }}{% if role %} · {{ role }}{% endif %}</p>
-<div class="columns">
-  {% for heading, rows in groups %}
-  <section class="panel"><h2>{{ heading }}</h2><dl>{% for label, value in rows %}<div><dt>{{ label }}</dt><dd>{{ value|default_if_none:"—" }}</dd></div>{% endfor %}</dl></section>
-  {% endfor %}
-</div>
-{% if inventory_shared %}{% include "sroster/inventory.html" %}{% endif %}
