@@ -310,7 +310,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "stall": return <CharacterStall id={character.id} csrf={csrf} canPublish={owner && unlocked} />;
       case "trade": return <CharacterTrade {...gameplay} />;
       case "alchemy": return <CharacterAlchemy key={`${id}:${canWrite}`} {...gameplay} />;
-      case "quest": return <CharacterQuests key={id} id={id} />;
+      case "quest": return <CharacterQuests key={`${id}:${canWrite}`} {...gameplay} />;
       case "pet": return <CharacterPets key={`${id}:${canWrite}`} {...gameplay} />;
       case "masteries": return <CharacterMasteries key={`${id}:${canWrite}`} {...gameplay} />;
     }

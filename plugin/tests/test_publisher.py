@@ -1823,6 +1823,49 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(frame["flower_revision"], report["training_flowers_edit_revision"])
             self.assertNotIn("private", json.dumps(frame))
 
+    def test_quest_options_publish_and_preserve_other_loop_settings(self):
+        fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "quest-option-fields.json"
+        catalog = json.loads(fields_path.read_text())
+        self.assertEqual(
+            {field["key"]: (field["unit"], field.get("max")) for field in catalog},
+            {f"{prefix}.{key}": rule for prefix, fields in self.plugin.QUEST_OPTION_FIELDS.items()
+             for key, rule in fields.items()},
+        )
+        native = {"Loop": {"Higher Quests": True, "Higher Quests Level": 5, "QuestChangeTraining": False,
+                           "Quest Training Area": {"fixture-quest": "local-fixture"}, "EnableTC": True}}
+        self.plugin.get_profile.return_value = "Hunt"
+        path = self.root / "Legion_Blade.Hunt.json"
+        path.write_text(json.dumps(native))
+        config = {**self.config, "command_characters": [
+            {"server": "Legion", "name": "Blade", "settings": ["quest_options"]},
+        ]}
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report = self.plugin.collect(self.plugin.get_character_data())
+            report["bot_controls"] = True
+            self.plugin.publish(config, report, {}, protection=(str(path), path.name))
+            frame = next(call.args[1] for call in post.call_args_list
+                         if len(call.args) >= 3 and call.args[2] == "quest_options")
+        observed = self.plugin.quest_option_fields(native)
+        self.assertEqual(frame["values"], observed)
+        self.assertEqual(frame["revision"], report["quest_options_edit_revision"])
+        self.assertEqual(report["quest_options_edit_keys"], sorted(observed))
+        self.assertNotIn("local-fixture", json.dumps(frame))
+
+        changes = {"loop.Higher Quests": False, "loop.Higher Quests Level": 255, "loop.QuestChangeTraining": True}
+        command = {"action": "set_quest_options", "parameters": {
+            "profile": "Hunt", "expected_revision": frame["revision"], "changes": changes,
+        }}
+        desired, updated = self.plugin.prepare_profile_edit(config, {}, command, native)
+        self.assertEqual(desired, {**observed, **changes})
+        self.assertEqual(updated, {"Loop": {**native["Loop"], "Higher Quests": False,
+                                           "Higher Quests Level": 255, "QuestChangeTraining": True}})
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, {}, command, updated))
+        for invalid in ({"loop.Higher Quests Level": 256}, {"loop.Higher Quests Level": False},
+                        {"loop.Danger": True}, {"loop.Quest Training Area": {}}):
+            self.assertIsNone(self.plugin.edit_quest_options(native, observed, invalid))
+        self.assertEqual(self.plugin.quest_option_fields({"Loop": {"Higher Quests": False, "Higher Quests Level": 0}}),
+                         {"loop.Higher Quests": False, "loop.Higher Quests Level": 0})
+
     def test_pet_settings_publish_and_edit_active_native_sections(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "pet-fields.json"
         catalog = json.loads(fields_path.read_text())

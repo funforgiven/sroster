@@ -570,6 +570,17 @@ BOT_NOTIFICATION_FIELDS = {
     )},
 }
 
+QUEST_OPTION_SECTIONS = {"loop": "Loop"}
+QUEST_OPTION_FIELDS = {
+    "loop": {
+        **{name: ("toggle", None) for name in (
+            "Higher Quests", "SkipQuestEXPRatio", "QuestReturnWalk", "QuestWaitCompleted",
+            "QuestScriptComplete", "QuestEvent", "Danger", "QuestChangeTraining",
+        )},
+        "Higher Quests Level": ("count", 255),
+    },
+}
+
 PET_SECTIONS = {"attack": "Attack Pet", "fellow": "Fellow Pet"}
 PET_FIELDS = {
     "attack": {
@@ -717,6 +728,10 @@ def pet_fields(profile):
     return read_profile_fields(profile, PET_SECTIONS, PET_FIELDS)
 
 
+def quest_option_fields(profile):
+    return read_profile_fields(profile, QUEST_OPTION_SECTIONS, QUEST_OPTION_FIELDS)
+
+
 def party_fields(profile):
     values = read_profile_fields(profile, PARTY_SECTIONS, PARTY_FIELDS) or {}
     native = profile_section(profile, PARTY_SECTIONS["party"])
@@ -774,6 +789,10 @@ def bot_notification_revision(session, profile, values):
 
 def pet_revision(session, profile, values):
     return mastery_revision(session, "pet:" + profile, values)
+
+
+def quest_option_revision(session, profile, values):
+    return mastery_revision(session, "quest_options:" + profile, values)
 
 
 def valid_member_list_edit(previous, desired, unit):
@@ -848,6 +867,10 @@ def edit_bot_notifications(saved, current, changes):
 
 def edit_pet(saved, current, changes):
     return edit_profile_fields(saved, current, changes, PET_SECTIONS, PET_FIELDS)
+
+
+def edit_quest_options(saved, current, changes):
+    return edit_profile_fields(saved, current, changes, QUEST_OPTION_SECTIONS, QUEST_OPTION_FIELDS)
 
 
 def edit_party(saved, current, changes):
@@ -3408,7 +3431,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                                         ("trace", trace_fields, trace_revision),
                                         ("auto_configure", auto_configure_fields, auto_configure_revision),
                                         ("bot_notifications", bot_notification_fields, bot_notification_revision),
-                                        ("pet", pet_fields, pet_revision)):
+                                        ("pet", pet_fields, pet_revision),
+                                        ("quest_options", quest_option_fields, quest_option_revision)):
         values = reader(profile)
         revision = None
         if (values and writable_profile and data.get("bot_controls") is True
@@ -4337,6 +4361,7 @@ PROFILE_WRITES = {
     "set_auto_configure": ("auto_configure", "changes"),
     "set_bot_notifications": ("bot_notifications", "changes"),
     "set_pet": ("pet", "changes"),
+    "set_quest_options": ("quest_options", "changes"),
     "edit_training_area": ("training_area_edit", "changes"),
     "edit_training_condition": ("training_conditions", "changes"),
     "edit_training_flowers": ("training_flowers", "changes"),
@@ -4353,6 +4378,7 @@ PROFILE_FIELD_WRITES = {
     "set_auto_configure": (auto_configure_fields, auto_configure_revision, edit_auto_configure),
     "set_bot_notifications": (bot_notification_fields, bot_notification_revision, edit_bot_notifications),
     "set_pet": (pet_fields, pet_revision, edit_pet),
+    "set_quest_options": (quest_option_fields, quest_option_revision, edit_quest_options),
     "edit_training_area": (editable_training_areas, training_area_edit_revision, edit_training_area),
     "edit_training_condition": (training_condition_state, training_condition_revision, edit_training_condition),
     "edit_training_flowers": (training_flower_state, training_flower_revision, edit_training_flowers),

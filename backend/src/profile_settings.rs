@@ -83,6 +83,9 @@ static BOT_NOTIFICATIONS: LazyLock<Vec<Field>> = LazyLock::new(|| {
 static PET: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("pet-fields.json")).expect("valid pet field catalog")
 });
+static QUEST_OPTIONS: LazyLock<Vec<Field>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("quest-option-fields.json")).expect("valid quest options catalog")
+});
 
 #[derive(Clone, Copy)]
 pub(crate) enum Panel {
@@ -96,6 +99,7 @@ pub(crate) enum Panel {
     AutoConfigure,
     BotNotifications,
     Pet,
+    QuestOptions,
 }
 
 impl Panel {
@@ -111,6 +115,7 @@ impl Panel {
             Self::AutoConfigure => &AUTO_CONFIGURE,
             Self::BotNotifications => &BOT_NOTIFICATIONS,
             Self::Pet => &PET,
+            Self::QuestOptions => &QUEST_OPTIONS,
         }
     }
 
@@ -130,6 +135,7 @@ impl Panel {
             Self::AutoConfigure => ("auto_configure_frames", "auto_configure_edit_revision", "auto_configure_edit_keys"),
             Self::BotNotifications => ("bot_notification_frames", "bot_notifications_edit_revision", "bot_notifications_edit_keys"),
             Self::Pet => ("pet_settings_frames", "pet_edit_revision", "pet_edit_keys"),
+            Self::QuestOptions => ("quest_option_frames", "quest_options_edit_revision", "quest_options_edit_keys"),
         }
     }
 
@@ -145,6 +151,7 @@ impl Panel {
             "set_auto_configure" => Some(Self::AutoConfigure),
             "set_bot_notifications" => Some(Self::BotNotifications),
             "set_pet" => Some(Self::Pet),
+            "set_quest_options" => Some(Self::QuestOptions),
             _ => None,
         }
     }
@@ -161,6 +168,7 @@ impl Panel {
             "auto_configure" => Some(Self::AutoConfigure),
             "bot_notifications" => Some(Self::BotNotifications),
             "pet_settings" => Some(Self::Pet),
+            "quest_options" => Some(Self::QuestOptions),
             _ => None,
         }
     }
@@ -571,6 +579,10 @@ pub async fn pet(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     get(Panel::Pet, app, id, headers).await
 }
 
+pub async fn quest_options(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    get(Panel::QuestOptions, app, id, headers).await
+}
+
 pub async fn ingest_protection(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Protection, app, headers, frame).await
 }
@@ -609,6 +621,10 @@ pub async fn ingest_bot_notifications(State(app): State<App>, headers: HeaderMap
 
 pub async fn ingest_pet(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Pet, app, headers, frame).await
+}
+
+pub async fn ingest_quest_options(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest(Panel::QuestOptions, app, headers, frame).await
 }
 
 #[cfg(test)]

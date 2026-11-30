@@ -39,6 +39,9 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
             INSERT INTO pet_settings_frames(character,installation,account,profile,at,settings)
             VALUES(1,1,NULL,'Default',1,'{"attack.UseAttackPet":false,"attack.MaxGrassOfLife":1001,"fellow.Other":"private-native-pet"}'),
                   (2,2,NULL,'Default',1,'{"fellow.Use Growth Potion":true}');
+            INSERT INTO quest_option_frames(character,installation,account,profile,at,settings)
+            VALUES(1,1,NULL,'Default',1,'{"loop.Higher Quests Level":5,"loop.Danger":"true","loop.Quest Training Area":{"test":"local"}}'),
+                  (2,2,NULL,'Default',1,'{"loop.QuestEvent":true}');
             INSERT INTO pick_filter_frames(character,installation,account,profile,at,settings)
             VALUES(1,1,NULL,'Default',1,'{"store_blue.Int":true,"sell_blue.Int":false,"options.Local":"private-native-pick"}');
             UPDATE sroster_character SET latest=json_set(latest,'$.pick_rules_revision',replace(hex(zeroblob(32)),'0','a')) WHERE id=1;
@@ -93,6 +96,9 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     ]));
     assert_eq!(result["pet_settings"], serde_json::json!([
         {"character":1,"profile":"Default","at":1,"settings":{"attack.UseAttackPet":false}}
+    ]));
+    assert_eq!(result["quest_options"], serde_json::json!([
+        {"character":1,"profile":"Default","at":1,"settings":{"loop.Higher Quests Level":5}}
     ]));
     assert_eq!(result["pick_filter"], serde_json::json!([
         {"character":1,"profile":"Default","at":1,"settings":{"store_blue.Int":true,"sell_blue.Int":false}}

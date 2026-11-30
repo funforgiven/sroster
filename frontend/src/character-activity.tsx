@@ -70,15 +70,22 @@ function questState(quest: Quest) {
   return questStates[3];
 }
 
-export function CharacterQuests({ id }: { id: string }) {
-  const [view, setView] = useState<"Active" | "All">("Active");
+const questViews = ["Active", "All", "Options"] as const;
+
+export function CharacterQuests({ id, character, csrf, canWrite }: {
+  id: string; character: Character; csrf: string; canWrite: boolean;
+}) {
+  const [view, setView] = useState<(typeof questViews)[number]>("Active");
   return <div className="stack">
     <div className="actions" role="group" aria-label="Quest views">
-      {(["Active", "All"] as const).map((name) => <Button key={name} type="button"
+      {questViews.map((name) => <Button key={name} type="button"
         variant={view === name ? "default" : "outline"} aria-pressed={view === name}
         onClick={() => setView(name)}>{name}</Button>)}
     </div>
-    {view === "Active" ? <ActiveQuests id={id} /> : <AllQuests id={id} />}
+    {view === "Active" && <ActiveQuests id={id} />}
+    {view === "All" && <AllQuests id={id} />}
+    <SavedProfileSettings id={id} character={character} csrf={csrf} canWrite={canWrite} panel="quest_options"
+      section="Options" visible={view === "Options"} />
   </div>;
 }
 

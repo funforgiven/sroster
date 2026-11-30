@@ -1,0 +1,11 @@
+[
+  {"section":"Options","key":"loop.Higher Quests","label":"Retrieve quests above your level","unit":"toggle"},
+  {"section":"Options","key":"loop.Higher Quests Level","label":"Maximum levels above your character","unit":"count","max":255},
+  {"section":"Options","key":"loop.SkipQuestEXPRatio","label":"Require a 100% EXP ratio before turning in quests (iSRO)","unit":"toggle"},
+  {"section":"Options","key":"loop.QuestReturnWalk","label":"Walk back to town to turn in quests","unit":"toggle"},
+  {"section":"Options","key":"loop.QuestWaitCompleted","label":"Wait until all enabled quests are completed before turning them in","unit":"toggle"},
+  {"section":"Options","key":"loop.QuestScriptComplete","label":"Complete quests on the way to the training area","unit":"toggle"},
+  {"section":"Options","key":"loop.QuestEvent","label":"Complete event quests while in town","unit":"toggle"},
+  {"section":"Options","key":"loop.Danger","label":"Use danger mode for job trade quests","unit":"toggle"},
+  {"section":"Options","key":"loop.QuestChangeTraining","label":"Change training area when a quest completes","unit":"toggle"}
+]

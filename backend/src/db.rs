@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 64;
+const SCHEMA_VERSION: i64 = 65;
 
 #[derive(Clone)]
 pub struct App {
@@ -233,11 +233,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_64_adds_quest_options_and_preserves_pet_settings() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let schema = include_str!("schema.sql").replace(",'set_quest_options'", "");
+        db.execute_batch(&schema).unwrap();
+        db.execute_batch("DROP TABLE quest_option_frames;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO pet_settings_frames VALUES(1,1,1,'Hunt',12,'{\"attack.UseAttackPet\":true}',NULL);
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(64,'previous','request',1,1,1,'set_pet','done',1,60);
+            PRAGMA user_version=64;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands g JOIN command_accounts a ON a.command=g.id
+            WHERE g.id='previous' AND g.rowid=64 AND g.status='done' AND a.account=1")
+            .unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM pet_settings_frames WHERE character=1 AND profile='Hunt'")
+            .unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM quest_option_frames").unwrap().exists([]).unwrap());
+        db.execute("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('quest','request-quest',1,1,1,'set_quest_options','queued',2,60)", []).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
     fn version_63_adds_pet_frames_and_preserves_existing_command_accounts() {
         let mut db = Connection::open_in_memory().unwrap();
-        let schema = include_str!("schema.sql").replace(",'set_pet'", "");
+        let schema = include_str!("schema.sql").replace(",'set_quest_options'", "").replace(",'set_pet'", "");
         db.execute_batch(&schema).unwrap();
-        db.execute_batch("DROP TABLE pet_settings_frames;
+        db.execute_batch("DROP TABLE pet_settings_frames; DROP TABLE quest_option_frames;
             INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
             INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
