@@ -21,8 +21,9 @@ export const characterPanels = {
 } as const;
 
 export type CharacterPanel = keyof typeof characterPanels;
+export type CharacterSection = "Monitor" | "Bot" | "Social" | "Economy";
 export const characterGroups: ReadonlyArray<{
-  label: string;
+  label: CharacterSection;
   panels: readonly CharacterPanel[];
 }> = [
   { label: "Monitor", panels: ["overview", "statistics", "map", "inventory", "chat"] },

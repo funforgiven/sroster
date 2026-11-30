@@ -17,8 +17,14 @@ import {
 } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
+import {
+  CalendarDays, History, LayoutTemplate, Map, NotebookPen,
+  Package, Plug, Settings, Share2, ShieldAlert, Store, Tv, Users,
+} from "lucide-react";
+import { NavigationIcon } from "./components/navigation-icon";
 import { Button, buttonVariants } from "./components/ui/button";
 import { post } from "./lib/api";
+import { useAppearance } from "./lib/appearance";
 import { useSession } from "./lib/session";
 import { useLiveRoster } from "./lib/live";
 import { PartyView } from "./roster";
@@ -43,6 +49,7 @@ function DashboardLayout() {
   const galleryPage = pathname === "/layouts" || pathname.startsWith("/layouts/");
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
   const online = useLiveRoster(!!user && !publicPage);
+  const appearance = useAppearance(!!user && !publicPage);
   const [failure, setFailure] = useState("");
   async function signOut() {
     try {
@@ -65,21 +72,22 @@ function DashboardLayout() {
           </Link>
           {user && !publicPage && (
             <>
-              <nav aria-label="Main">
-                <Link to="/">Roster</Link>
-                <Link to="/map">World map</Link>
-                <Link to="/items">Items</Link>
-                <Link to="/market">Market</Link>
-                <Link to="/layouts">Layouts</Link>
-                <Link to="/history">History</Link>
-                <Link to="/schedules">Schedules</Link>
-                <Link to="/notes">Notes</Link>
-                <Link to="/alerts">Alerts</Link>
+              <nav aria-label="Main" className="main-navigation"
+                data-icon-style={appearance.data?.icon_style ?? "standard"}>
+                <Link to="/" activeOptions={{ exact: true }}><NavigationIcon icon={Users} />Roster</Link>
+                <Link to="/map"><NavigationIcon icon={Map} tone="sky" />World map</Link>
+                <Link to="/items"><NavigationIcon icon={Package} tone="gold" />Items</Link>
+                <Link to="/market"><NavigationIcon icon={Store} tone="gold" />Market</Link>
+                <Link to="/layouts"><NavigationIcon icon={LayoutTemplate} tone="lilac" />Layouts</Link>
+                <Link to="/history"><NavigationIcon icon={History} tone="sky" />History</Link>
+                <Link to="/schedules"><NavigationIcon icon={CalendarDays} tone="sky" />Schedules</Link>
+                <Link to="/notes"><NavigationIcon icon={NotebookPen} tone="lilac" />Notes</Link>
+                <Link to="/alerts"><NavigationIcon icon={ShieldAlert} tone="gold" />Alerts</Link>
                 <NotificationLink />
-                <Link to="/installations">Installations</Link>
-                <Link to="/sharing">Sharing</Link>
-                <Link to="/overlay">Stream overlay</Link>
-                <Link to="/preferences">Preferences</Link>
+                <Link to="/installations"><NavigationIcon icon={Plug} tone="sky" />Installations</Link>
+                <Link to="/sharing"><NavigationIcon icon={Share2} tone="lilac" />Sharing</Link>
+                <Link to="/overlay"><NavigationIcon icon={Tv} tone="lilac" />Stream overlay</Link>
+                <Link to="/preferences"><NavigationIcon icon={Settings} tone="sky" />Preferences</Link>
               </nav>
               <div className="user">
                 <span className={online ? "online" : "muted"}>

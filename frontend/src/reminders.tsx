@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bell } from "lucide-react";
+import { NavigationIcon } from "./components/navigation-icon";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 
@@ -193,6 +195,7 @@ export function NotificationLink() {
   const query = useNotifications();
   return (
     <Link to="/notifications">
+      <NavigationIcon icon={Bell} tone="gold" />
       Notifications{query.data?.unread ? ` (${query.data.unread})` : ""}
     </Link>
   );

@@ -1,6 +1,8 @@
 import { lazy, Suspense, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
+import { Compass } from "lucide-react";
+import { NavigationIcon } from "./components/navigation-icon";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
@@ -25,6 +27,11 @@ type GoldPreferences = Selection & {
 const path = "/api/preferences/gold";
 const queryKey = ["gold-preferences"];
 const modes = [["summed", "All summed"], ["by_group", "By group"]] as const;
+const iconStyles = [
+  ["standard", "Standard", "Gray icons."],
+  ["soft_color", "Soft color", "Full color on the active link, hover, and keyboard focus."],
+  ["color_badge", "Color badge", "A tinted square behind each icon."],
+] as const;
 
 export function Preferences() {
   const { section = "appearance" } = useSearch({ from: "/preferences" });
@@ -74,7 +81,7 @@ function AppearanceSettings() {
   const readOnly = session?.user?.locked || save.isPending;
   return (
     <section className="panel" aria-labelledby="character-page-preference">
-      <h2 id="character-page-preference">Character page</h2>
+      <h2 id="character-page-preference">Navigation appearance</h2>
       <p>Applies to your account across browsers.</p>
       {query.error && <p role="alert">{query.error.message}</p>}
       {query.isPending && <p role="status">Loading appearance…</p>}
@@ -84,7 +91,21 @@ function AppearanceSettings() {
           if (draft && !readOnly) save.mutate(draft);
         }}>
           <fieldset disabled={readOnly}>
-            <legend>Navigation</legend>
+            <legend>Navigation icons</legend>
+            {iconStyles.map(([style, label, description]) => (
+              <label key={style} className="icon-style-option" data-icon-style={style}>
+                <input type="radio" name="icon-style" checked={value.icon_style === style}
+                  onChange={() => setDraft({ ...value, icon_style: style })} />
+                <NavigationIcon icon={Compass} tone="sky" />
+                <span>
+                  <strong>{label}</strong>{" "}
+                  <small>{description}</small>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <fieldset disabled={readOnly}>
+            <legend>Character page</legend>
             <div className="stack">
               {([
                 ["full", "Full", "Show Monitor, Bot, Social and Economy groups."],
@@ -92,7 +113,7 @@ function AppearanceSettings() {
               ] as const).map(([style, label, description]) => (
                 <label key={style}>
                   <input type="radio" name="character-page" checked={value.character_page === style}
-                    onChange={() => setDraft({ revision: value.revision, character_page: style })} />{" "}
+                    onChange={() => setDraft({ ...value, character_page: style })} />{" "}
                   <strong>{label}</strong> · {description}
                 </label>
               ))}

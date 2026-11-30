@@ -95,6 +95,62 @@
   gap: 0.65rem;
   margin-block: 1rem;
 }
+.main-navigation {
+  flex: 1 1 38rem;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.65rem;
+}
+.main-navigation a, .character-navigation nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.main-navigation a {
+  min-height: 2.75rem;
+  padding-inline: 0.35rem 0.55rem;
+  border: 1px solid transparent;
+  border-radius: 0.4rem;
+}
+.main-navigation a[aria-current] {
+  border-color: var(--line);
+  background: var(--panel);
+  font-weight: 650;
+}
+.navigation-icon {
+  --navigation-accent: var(--mint);
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 1.5rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 0.3rem;
+  color: var(--soft);
+}
+.navigation-icon[data-tone="gold"] { --navigation-accent: var(--gold); }
+.navigation-icon[data-tone="sky"] { --navigation-accent: #9ac6ee; }
+.navigation-icon[data-tone="lilac"] { --navigation-accent: #d4b6ef; }
+[data-icon-style="soft_color"] .navigation-icon {
+  color: color-mix(in srgb, var(--navigation-accent) 54%, var(--soft));
+}
+[data-icon-style="soft_color"] :is(a:hover, a:focus-visible, a[aria-current], a[data-selected="true"]) .navigation-icon,
+[data-icon-style="color_badge"] .navigation-icon {
+  color: var(--navigation-accent);
+}
+[data-icon-style="color_badge"] .navigation-icon {
+  background: color-mix(in srgb, var(--navigation-accent) 18%, transparent);
+}
+.icon-style-option {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+.icon-style-option small {
+  display: block;
+  color: var(--soft);
+}
 .character-navigation nav, .preference-categories {
   flex-wrap: wrap;
   gap: 0.3rem;

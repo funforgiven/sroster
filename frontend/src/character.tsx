@@ -1,10 +1,17 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { api, type Character, type CharacterDetails } from "./lib/api";
-import { useAppearance, type CharacterPageStyle } from "./lib/appearance";
 import {
-  canOpenPanel, characterGroups, characterPanels, selectedCharacterPanel, simplePanels, type CharacterPanel,
+  Backpack, BookOpen, Bot, Building2, ChartNoAxesCombined, Coins, Crosshair,
+  FlaskConical, GraduationCap, LayoutDashboard, Map, MessageCircle, Monitor,
+  Package, PawPrint, ScrollText, Share2, Shield, Store, UserRound, Users, Wallet,
+} from "lucide-react";
+import { NavigationIcon } from "./components/navigation-icon";
+import { api, type Character, type CharacterDetails } from "./lib/api";
+import { useAppearance, type CharacterPageStyle, type NavigationIconStyle } from "./lib/appearance";
+import {
+  canOpenPanel, characterGroups, characterPanels, selectedCharacterPanel, simplePanels,
+  type CharacterPanel, type CharacterSection,
 } from "./lib/character-panels";
 import { useSession } from "./lib/session";
 import { display, CharacterInventory } from "./measurements";
@@ -40,6 +47,35 @@ const training = {
   radius: "Radius", pick_radius: "Pickup radius", party_size: "Party size", mobs: "Nearby monsters",
 };
 const supplies = { gold: "Gold", bank_gold: "Storage gold", free_slots: "Free slots", potions: "Potions", scrolls: "Scrolls" };
+
+type IconProps = ComponentProps<typeof NavigationIcon>;
+const sectionIcons = {
+  Monitor: { icon: Monitor, tone: "sky" },
+  Bot: { icon: Bot, tone: "mint" },
+  Social: { icon: Users, tone: "lilac" },
+  Economy: { icon: Wallet, tone: "gold" },
+} satisfies Record<CharacterSection, IconProps>;
+const panelIcons = {
+  overview: { icon: LayoutDashboard, tone: "sky" },
+  statistics: { icon: ChartNoAxesCombined, tone: "sky" },
+  map: { icon: Map, tone: "sky" },
+  inventory: { icon: Backpack, tone: "gold" },
+  chat: { icon: MessageCircle, tone: "lilac" },
+  training: { icon: Crosshair },
+  protection: { icon: Shield },
+  party: { icon: Users, tone: "lilac" },
+  players: { icon: UserRound, tone: "lilac" },
+  guild: { icon: Building2, tone: "lilac" },
+  academy: { icon: GraduationCap, tone: "lilac" },
+  "guild-storage": { icon: Package, tone: "gold" },
+  sharing: { icon: Share2, tone: "lilac" },
+  stall: { icon: Store, tone: "gold" },
+  trade: { icon: Coins, tone: "gold" },
+  alchemy: { icon: FlaskConical, tone: "gold" },
+  masteries: { icon: BookOpen, tone: "gold" },
+  quest: { icon: ScrollText, tone: "gold" },
+  pet: { icon: PawPrint, tone: "gold" },
+} satisfies Record<CharacterPanel, IconProps>;
 
 function RecentCharacterEvents({ id, kind }: { id: number; kind: "drops" | "death" }) {
   const drops = kind === "drops";
@@ -85,13 +121,15 @@ function PanelLinks({ id, active, panels }: { id: string; active: CharacterPanel
     <Link key={panel} to="/characters/$id" params={{ id }} search={{ panel }}
       activeOptions={{ exact: true, includeSearch: true }}
       aria-current={active === panel ? "page" : undefined}>
+      <NavigationIcon {...panelIcons[panel]} />
       {characterPanels[panel]}
     </Link>
   ));
 }
 
-function CharacterNavigation({ id, active, style, owner }: {
-  id: string; active: CharacterPanel; style: CharacterPageStyle; owner: boolean;
+function CharacterNavigation({ id, active, style, iconStyle, owner }: {
+  id: string; active: CharacterPanel; style: CharacterPageStyle;
+  iconStyle: NavigationIconStyle; owner: boolean;
 }) {
   const more = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -103,7 +141,7 @@ function CharacterNavigation({ id, active, style, owner }: {
   const groups = characterGroups.map((group) => ({ ...group, panels: group.panels.filter(allowed) }));
   if (style === "simple") {
     return (
-      <div className="character-navigation">
+      <div className="character-navigation" data-icon-style={iconStyle}>
         <nav aria-label="Character panels">
           <PanelLinks id={id} active={active} panels={simplePanels} />
         </nav>
@@ -124,13 +162,14 @@ function CharacterNavigation({ id, active, style, owner }: {
   }
   const section = groups.find((group) => group.panels.includes(active)) ?? groups[0];
   return (
-    <div className="character-navigation">
+    <div className="character-navigation" data-icon-style={iconStyle}>
       <nav className="character-sections" aria-label="Character sections">
         {groups.map((group) => (
           <Link key={group.label} to="/characters/$id" params={{ id }} search={{ panel: group.panels[0] }}
             data-selected={section.label === group.label}
             activeOptions={{ exact: true, includeSearch: true }}
             aria-current={section.label === group.label ? "location" : undefined}>
+            <NavigationIcon {...sectionIcons[group.label]} />
             {group.label}
           </Link>
         ))}
@@ -267,7 +306,9 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           {access === "read" && <span>Read-only access</span>}
         </div>
       </div>
-      <CharacterNavigation id={id} active={active} style={appearance.data?.character_page ?? "full"} owner={owner} />
+      <CharacterNavigation id={id} active={active} owner={owner}
+        style={appearance.data?.character_page ?? "full"}
+        iconStyle={appearance.data?.icon_style ?? "standard"} />
       {panel && panel !== active && <p role="status">That panel is unavailable for this character.</p>}
       <section aria-label={characterPanels[active]}>
         <Suspense fallback={<p role="status">Opening {characterPanels[active].toLowerCase()}…</p>}>
