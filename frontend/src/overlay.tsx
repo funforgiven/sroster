@@ -44,6 +44,8 @@ interface Panel {
     deaths: number;
     drops: number;
     carried_gold_change: number | null;
+    kills: number | null;
+    xp_change: number | null;
   };
 }
 interface Frame {
@@ -112,6 +114,15 @@ function Output({ frame }: { frame: Frame }) {
           <Meter label="Job EXP" value={c.job_xp} max={c.job_max_xp} />
           {c.session && (
             <div className="stream-totals">
+              {c.session.xp_change != null && (
+                <span>
+                  {c.session.xp_change.toLocaleString(undefined, {
+                    signDisplay: "exceptZero",
+                  })}{" "}
+                  EXP
+                </span>
+              )}
+              {c.session.kills != null && <span>{c.session.kills} kills</span>}
               <span>{c.session.drops} drops</span>
               <span>{c.session.deaths} deaths</span>
               {c.session.carried_gold_change !== null && (

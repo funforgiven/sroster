@@ -293,3 +293,27 @@ body:has(.stream-page) {
     grid-template-columns: 1fr;
   }
 }
+.history-views {
+  margin: 0 0 1rem;
+}
+.summary-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.7rem;
+  margin: 1rem 0;
+}
+.summary-metrics .panel {
+  margin: 0;
+}
+.summary-metrics span,
+.summary-metrics strong {
+  display: block;
+}
+.summary-metrics span {
+  color: var(--soft);
+  font-size: 0.8rem;
+}
+.summary-metrics strong {
+  font-size: 1.45rem;
+  font-variant-numeric: tabular-nums;
+}

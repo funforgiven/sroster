@@ -1,3 +1,4 @@
+import { DailySummary } from "./daily-summary";
 import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -63,6 +64,31 @@ function describe(e: HistoryEvent): string {
   return e.label ?? (e.amount != null ? `Model ${e.amount}` : "—");
 }
 export function History() {
+  const [daily, setDaily] = useState(false);
+  return (
+    <>
+      <h1>History</h1>
+      <div className="actions history-views" aria-label="History views">
+        <Button
+          variant={daily ? "outline" : "default"}
+          aria-pressed={!daily}
+          onClick={() => setDaily(false)}
+        >
+          Events
+        </Button>
+        <Button
+          variant={daily ? "default" : "outline"}
+          aria-pressed={daily}
+          onClick={() => setDaily(true)}
+        >
+          Daily summary
+        </Button>
+      </div>
+      {daily ? <DailySummary /> : <EventHistory />}
+    </>
+  );
+}
+function EventHistory() {
   const [range, setRange] = useState("7d");
   const [kind, setKind] = useState("all");
   const [character, setCharacter] = useState("");
@@ -92,7 +118,6 @@ export function History() {
   }
   return (
     <>
-      <h1>History</h1>
       <form className="panel actions" onSubmit={search}>
         <label>
           Period{" "}
