@@ -82,6 +82,30 @@ class PublisherTests(unittest.TestCase):
         self.plugin.joined_game()
         self.assertNotEqual(first, self.plugin.collect(self.plugin.get_character_data())["game_session"])
 
+    def test_gold_merchant_requires_proximity_goods_and_a_continuous_location(self):
+        me = dict(self.plugin.get_character_data(), region=-2, x=100, y=200)
+        npcs = {
+            1: {"region": 65534, "x": 101, "y": 200, "model": 10},
+            2: {"region": -2, "x": 104, "y": 200, "model": 20},
+            3: {"region": -1, "x": 100, "y": 200, "model": 30},
+            4: {"region": -2, "x": 125, "y": 200, "model": 40},
+        }
+        with patch.object(self.plugin.phBot, "get_npc_goods", create=True,
+                          side_effect=lambda model: {0: {0: {"model": 5}}} if model == 20 else {}):
+            first = self.plugin.gold_merchant(npcs, me)
+            self.assertRegex(first, r"^[a-f0-9]{32}$")
+            self.assertEqual(first, self.plugin.gold_merchant(npcs, me))
+            with patch.object(self.plugin.phBot, "get_npcs", create=True, return_value=npcs):
+                self.assertEqual(self.plugin.collect(me, nearby={})["gold_merchant"], first)
+            self.assertIsNone(self.plugin.gold_merchant(npcs, dict(me, trading=True)))
+            self.assertIsNone(self.plugin.gold_merchant(npcs, dict(me, x=200)))
+            self.assertIsNone(self.plugin.gold_merchant({k: v for k, v in npcs.items() if k != 2}, me))
+            self.plugin.teleported()
+            self.assertNotEqual(first, self.plugin.gold_merchant(npcs, me))
+            second = self.plugin.gold_merchant(npcs, me)
+            self.plugin.joined_game()
+            self.assertNotEqual(second, self.plugin.gold_merchant(npcs, me))
+
     def chat_opt_in(self):
         scope = {"server": "Legion", "name": "Blade"}
         config = {**self.config, "chat_characters": [{**scope, "key_file": "chat-fixture"}]}

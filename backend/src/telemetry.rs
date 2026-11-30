@@ -404,7 +404,8 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         previous.as_ref(),
         &measurements,
     )?;
-    if let Some(prior) = previous_state.filter(|p| p.installation == Some(install) && now - p.received <= 90) {
+    let native_prior = previous_state.filter(|p| p.installation == Some(install) && now - p.received <= 90);
+    if let Some(prior) = native_prior {
         if let Some(candidate) = report.measurements.get("storage_deposit") {
             crate::gold::confirm_deposit(&tx, target, report.at, prior, &measurements, candidate)?;
         }
@@ -412,6 +413,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
             crate::gold::record_pickup(&tx, target, report.at, prior, &measurements, evidence)?;
         }
     }
+    crate::gold::town::record(&tx, target, report.at, native_prior, &measurements, &report.measurements)?;
     crate::progress::record(
         &tx,
         target,

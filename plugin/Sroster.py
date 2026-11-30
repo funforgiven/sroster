@@ -78,6 +78,7 @@ event_lock = threading.Lock()
 # These three values are owned by the native event thread.
 game_loading = False
 game_epoch = 0
+gold_location_epoch = 0
 PUBLISHER_SESSION = uuid.uuid4()
 active_game_frame = None
 lost_game_scope = None
@@ -388,6 +389,43 @@ def map_markers(objects, me):
     return markers[:128]
 
 
+def gold_merchant(npcs, me):
+    """Identify a nearby merchant for a balance estimate from successive reports."""
+    region, x, y = (me.get(key) for key in ("region", "x", "y"))
+    goods = getattr(phBot, "get_npc_goods", None)
+    if (not isinstance(npcs, dict) or not callable(goods)
+            or type(region) is not int or not -32768 <= region <= 65535
+            or any(me.get(state) is True for state in ("trading", "exchanging"))
+            or not all(type(n) in (int, float) and abs(n) <= 1_000_000 for n in (x, y))):
+        return None
+    region %= 65536
+    candidates = []
+    for npc_id, npc in npcs.items():
+        if type(npc_id) is not int or not 0 < npc_id < 2**32 or not isinstance(npc, dict):
+            continue
+        npc_region, model, nx, ny = (npc.get(key) for key in ("region", "model", "x", "y"))
+        if (type(npc_region) is not int or not -32768 <= npc_region <= 65535 or npc_region % 65536 != region
+                or type(model) is not int or not 0 < model < 2**32
+                or not all(type(n) in (int, float) and abs(n) <= 1_000_000 for n in (nx, ny))):
+            continue
+        distance = (nx - x)**2 + (ny - y)**2
+        if distance <= 24**2:
+            candidates.append((distance, npc_id, model))
+    for _, npc_id, model in sorted(candidates)[:6]:
+        try:
+            pages = goods(model)
+        except Exception:
+            continue
+        if isinstance(pages, dict) and any(
+            isinstance(item, dict) and type(item.get("model")) is int and item["model"] > 0
+            for page in pages.values() if isinstance(page, dict)
+            for item in page.values()
+        ):
+            tag = f"{game_session_id(game_epoch)}:{gold_location_epoch}:{region}:{npc_id}:{model}"
+            return hashlib.sha256(tag.encode("ascii")).hexdigest()[:32]
+    return None
+
+
 UNREAD_AREA = object()
 
 
@@ -469,8 +507,12 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA):
     mobs = {}
     monsters = get_monsters()
     if nearby is not None:
-        nearby.update(monsters=map_markers(monsters, me), npcs=map_markers(optional_read("get_npcs"), me),
+        npcs = optional_read("get_npcs")
+        nearby.update(monsters=map_markers(monsters, me), npcs=map_markers(npcs, me),
                       drops=map_markers(optional_read("get_drops"), me))
+        merchant = gold_merchant(npcs, me)
+        if merchant is not None:
+            data["gold_merchant"] = merchant
     for mob in (monsters or {}).values():
         name = (mob.get("name") or "").strip()
         if name:
@@ -1000,6 +1042,11 @@ def joined_game():
     active_game_frame = None
     game_loading = False
     next_report = 0
+
+
+def teleported():
+    global gold_location_epoch
+    gold_location_epoch += 1
 
 
 def observe_game_frame(config, report):

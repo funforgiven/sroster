@@ -1,0 +1,76 @@
+use rusqlite::{Connection, params};
+use serde_json::{Map, Value};
+
+use crate::{db::Result, telemetry::Previous};
+
+pub(crate) fn record(
+    db: &Connection,
+    character: i64,
+    at: i64,
+    previous: Option<&Previous>,
+    values: &Value,
+    report: &Map<String, Value>,
+) -> Result<()> {
+    let Some(tag) = report.get("gold_merchant").and_then(Value::as_str).filter(|tag| {
+        tag.len() == 32 && tag.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    }) else {
+        db.execute(
+            "DELETE FROM gold_merchant_frames WHERE character=?1",
+            [character],
+        )?;
+        return Ok(());
+    };
+    if let Some(prior) = previous.filter(|p| (1..=90).contains(&(at - p.at))) {
+        let mut frame = db.prepare(
+            "SELECT 1 FROM gold_merchant_frames WHERE character=?1 AND at=?2 AND tag=?3",
+        )?;
+        if frame.exists(params![character, prior.at, tag])? {
+            estimate(db, character, at, prior, values, report)?;
+        }
+    }
+    db.execute(
+        "INSERT INTO gold_merchant_frames(character,at,tag) VALUES(?1,?2,?3)
+         ON CONFLICT(character) DO UPDATE SET at=excluded.at,tag=excluded.tag",
+        params![character, at, tag],
+    )?;
+    Ok(())
+}
+
+fn estimate(
+    db: &Connection,
+    character: i64,
+    at: i64,
+    prior: &Previous,
+    values: &Value,
+    report: &Map<String, Value>,
+) -> Result<()> {
+    let Some((before, balance)) = prior.gold.filter(|n| *n >= 0)
+        .zip(values["gold"].as_i64().filter(|n| *n >= 0)) else {
+        return Ok(());
+    };
+    let (deposit, pickup): (Option<i64>, Option<i64>) = db.query_row(
+        "SELECT (SELECT amount FROM character_events WHERE character=?1 AND account IS ?2 AND event_key=?4),
+                (SELECT amount FROM gold_pickups WHERE character=?1 AND account IS ?2 AND at=?3)",
+        params![character, prior.account, at, format!("report:{at}:storage_deposit")],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let personal_storage = values["bank_gold"].as_i64().filter(|n| *n >= 0)
+        .zip(prior.bank_gold.filter(|n| *n >= 0))
+        .map(|(after, before)| after - before);
+    if personal_storage.is_some_and(|delta| delta != deposit.unwrap_or(0))
+        || (report.contains_key("storage_deposit") && deposit.is_none())
+        || (report.contains_key("gold_pickup") && pickup.is_none())
+    {
+        return Ok(());
+    }
+    let unexplained = i128::from(balance) - i128::from(before)
+        + i128::from(deposit.unwrap_or(0)) - i128::from(pickup.unwrap_or(0));
+    if let Some(change) = i64::try_from(unexplained).ok().filter(|delta| *delta != 0) {
+        db.execute(
+            "INSERT INTO gold_town_estimates(character,account,at,change,balance) VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT DO NOTHING",
+            params![character, prior.account, at, change, balance],
+        )?;
+    }
+    Ok(())
+}

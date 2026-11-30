@@ -628,6 +628,22 @@ CREATE TABLE IF NOT EXISTS gold_pickups (
 );
 CREATE INDEX IF NOT EXISTS gold_pickups_by_time ON gold_pickups(at);
 
+CREATE TABLE IF NOT EXISTS gold_merchant_frames (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    tag TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gold_town_estimates (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    at INTEGER NOT NULL,
+    change INTEGER NOT NULL CHECK(change != 0),
+    balance INTEGER NOT NULL CHECK(balance >= 0),
+    PRIMARY KEY(character, at)
+);
+CREATE INDEX IF NOT EXISTS gold_town_estimates_by_time ON gold_town_estimates(at);
+
 CREATE TABLE IF NOT EXISTS command_accounts (
     command TEXT PRIMARY KEY REFERENCES gameplay_commands(id) ON DELETE CASCADE,
     account INTEGER REFERENCES sroster_gameaccount(id)

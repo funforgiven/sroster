@@ -25,15 +25,37 @@ pub(super) enum Aggregation {
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub(super) struct Components {
     pub picked_up: bool,
+    pub town_sales: bool,
+    pub town_spend: bool,
     pub other: bool,
 }
 
 impl Default for Components {
     fn default() -> Self {
-        Self { picked_up: true, other: true }
+        Self { picked_up: true, town_sales: true, town_spend: true, other: true }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ComponentUpdate {
+    picked_up: Option<bool>,
+    town_sales: Option<bool>,
+    town_spend: Option<bool>,
+    other: Option<bool>,
+}
+
+impl ComponentUpdate {
+    fn apply(self, saved: Components) -> Components {
+        Components {
+            picked_up: self.picked_up.unwrap_or(saved.picked_up),
+            town_sales: self.town_sales.unwrap_or(saved.town_sales),
+            town_spend: self.town_spend.unwrap_or(saved.town_spend),
+            other: self.other.unwrap_or(saved.other),
+        }
     }
 }
 
@@ -52,7 +74,7 @@ pub struct Update {
     revision: i64,
     aggregation: Aggregation,
     excluded: Vec<i64>,
-    components: Option<Components>,
+    components: Option<ComponentUpdate>,
 }
 
 pub(super) fn load(db: &Connection, viewer: i64) -> Result<Preferences> {
@@ -122,7 +144,7 @@ pub async fn save(
             revision: input.revision + 1,
             aggregation: input.aggregation,
             excluded: excluded.into_iter().collect(),
-            components: input.components.unwrap_or(previous.components),
+            components: input.components.map_or(previous.components, |values| values.apply(previous.components)),
         };
         tx.execute(
             "INSERT INTO gold_preferences(player,revision,aggregation,excluded,components) VALUES(?1,?2,?3,?4,?5)
