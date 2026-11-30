@@ -54,9 +54,9 @@ function DashboardLayout() {
   const changelogPage = pathname.replace(/\/$/, "") === "/changelog";
   const feedbackReviewPage = pathname === "/feedback/review" || pathname.startsWith("/feedback/review/");
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
-  const localNotes = ["/notes", "/notifications"].includes(pathname.replace(/\/$/, ""));
+  const localizedPage = ["/notes", "/notifications", "/account"].includes(pathname.replace(/\/$/, ""));
   const englishPage = marketPage || galleryPage || feedbackReviewPage || publicPage ||
-    (!!user && !localNotes && !newsPage && !changelogPage);
+    (!!user && !localizedPage && !newsPage && !changelogPage);
   const online = useLiveRoster(user && !publicPage ? session.data?.cache_scope ?? null : null);
   const appearance = useAppearance(!!user);
   const theme = useDashboardTheme(session.data, appearance.data);

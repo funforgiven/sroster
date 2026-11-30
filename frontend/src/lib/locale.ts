@@ -40,7 +40,11 @@ export function useLocale(explicit?: string): Locale {
 }
 
 export function copyFor<Key extends string>(messages: Record<Key, Translation>, locale: Locale) {
-  return (key: Key) => messages[key][index[locale]];
+  return (key: Key, values?: Record<string, string>) => {
+    const message = messages[key][index[locale]];
+    return values ? message.replace(/\{([a-zA-Z]+)\}/g,
+      (token, name: string) => Object.hasOwn(values, name) ? values[name] : token) : message;
+  };
 }
 
 export function useCopy<Key extends string>(messages: Record<Key, Translation>) {

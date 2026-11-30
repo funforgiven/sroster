@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Lock, LockOpen } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
+import { accountCopy } from "./lib/account-copy";
 import { post, type Session } from "./lib/api";
 import { useCopy } from "./lib/locale";
 import { shellCopy } from "./lib/shell-copy";
@@ -17,10 +18,11 @@ export function DashboardLock({
   compact?: boolean;
 }) {
   const copy = useCopy(shellCopy);
+  const t = useCopy(accountCopy);
   const [open, setOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Error | "pin_mismatch" | null>(null);
   const client = useQueryClient();
   const action = user.locked
     ? "unlock"
@@ -30,10 +32,16 @@ export function DashboardLock({
         ? "remove"
         : "lock";
   const title = {
-    unlock: "Unlock dashboard",
-    setup: "Set up dashboard lock",
-    remove: "Remove dashboard PIN",
-    lock: "Lock dashboard",
+    unlock: copy("unlock"),
+    setup: t("setupLock"),
+    remove: t("removePin"),
+    lock: copy("lock"),
+  }[action];
+  const help = {
+    setup: t("setupLockHelp"),
+    unlock: t("unlockHelp"),
+    remove: t("removePinHelp"),
+    lock: t("lockHelp"),
   }[action];
   const triggerLabel = copy(user.locked ? "unlock" : "lock");
   const LockIcon = user.locked ? LockOpen : Lock;
@@ -43,11 +51,11 @@ export function DashboardLock({
     const values = new FormData(form);
     const pin = values.get("pin");
     if (action === "setup" && pin !== values.get("repeat")) {
-      setError("Both PINs must match.");
+      setError("pin_mismatch");
       return;
     }
     setBusy(true);
-    setError("");
+    setError(null);
     try {
       const path = {
         unlock: "unlock",
@@ -65,7 +73,7 @@ export function DashboardLock({
       setOpen(false);
       setRemoving(false);
     } catch (err) {
-      setError((err as Error).message);
+      setError(err instanceof Error ? err : new Error(String(err)));
     } finally {
       setBusy(false);
     }
@@ -76,7 +84,7 @@ export function DashboardLock({
       onOpenChange={(next) => {
         if (busy) return;
         setOpen(next);
-        setError("");
+        setError(null);
         setRemoving(false);
       }}
     >
@@ -86,24 +94,13 @@ export function DashboardLock({
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="pin-backdrop" />
-        <Dialog.Popup className="panel pin-dialog" lang="en">
+        <Dialog.Popup className="panel pin-dialog">
           <Dialog.Title>{title}</Dialog.Title>
-          <Dialog.Description>
-            {
-              {
-                setup:
-                  "Choose a 4–8 digit PIN. This screen becomes read-only. New sign-ins will also need your PIN to make changes.",
-                unlock: "Enter your PIN to enable changes in this session.",
-                remove:
-                  "Confirm your PIN to remove it. Other locked sessions will be signed out.",
-                lock: "Keep the live dashboard visible in this session. Changes will require your PIN.",
-              }[action]
-            }
-          </Dialog.Description>
+          <Dialog.Description>{help}</Dialog.Description>
           <form className="stack" onSubmit={submit} key={action}>
             {action !== "lock" && (
               <label>
-                {action === "setup" ? "New PIN" : "PIN"}
+                {action === "setup" ? t("newPin") : "PIN"}
                 <input
                   name="pin"
                   required
@@ -118,7 +115,7 @@ export function DashboardLock({
             )}
             {action === "setup" && (
               <label>
-                Confirm PIN
+                {t("confirmPin")}
                 <input
                   name="repeat"
                   required
@@ -131,10 +128,12 @@ export function DashboardLock({
                 />
               </label>
             )}
-            {error && <p role="alert">{error}</p>}
+            {error && <p role="alert" lang={error === "pin_mismatch" ? undefined : "en"}>
+              {error === "pin_mismatch" ? t("pinMismatch") : error.message}
+            </p>}
             <div className="actions">
               <Button type="submit" disabled={busy}>
-                {action === "setup" ? "Create PIN and lock" : title}
+                {action === "setup" ? t("createPin") : title}
               </Button>
               {action === "lock" && (
                 <Button
@@ -143,7 +142,7 @@ export function DashboardLock({
                   disabled={busy}
                   onClick={() => setRemoving(true)}
                 >
-                  Remove PIN
+                  {t("removePin")}
                 </Button>
               )}
               <Dialog.Close
@@ -151,7 +150,7 @@ export function DashboardLock({
                   <Button variant="outline" disabled={busy} type="button" />
                 }
               >
-                Cancel
+                {t("cancel")}
               </Dialog.Close>
             </div>
           </form>

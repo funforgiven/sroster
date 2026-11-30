@@ -3,7 +3,9 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
+import { accountCopy, deletionWord } from "./lib/account-copy";
 import { api, post } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 
 type OwnedCharacter = { id: number; name: string; server: string; received_at: number };
@@ -13,6 +15,8 @@ type DeleteRequest = { characters: number[]; mode: DeleteMode; confirmation: str
 const path = "/api/account/characters";
 
 export function OwnedCharacters() {
+  const t = useCopy(accountCopy);
+  const locale = useLocale();
   const session = useSession().data;
   const client = useQueryClient();
   const scope = session?.cache_scope;
@@ -50,8 +54,11 @@ export function OwnedCharacters() {
   const allPicked = rows.length > 0 && picked.length === rows.length;
   const disabled = !csrf || !!session?.user?.locked || remove.isPending;
   const ignores = target?.mode === "delete_and_ignore";
-  const action = ignores ? "Delete and ignore" : "Delete";
+  const action = t(ignores ? "deleteAndIgnore" : "delete");
   const targets = target?.rows ?? [];
+  const question = targets.length === 1
+    ? t(ignores ? "ignoreOne" : "deleteOne")
+    : t(ignores ? "ignoreMany" : "deleteMany", { count: targets.length.toLocaleString(locale) });
 
   function confirm(rows: OwnedCharacter[], mode: DeleteMode) {
     remove.reset();
@@ -61,34 +68,33 @@ export function OwnedCharacters() {
   }
 
   return (
-    <section className="panel" aria-label="Owned characters">
+    <section className="panel" aria-label={t("characters")}>
       <details>
-        <summary ref={summary}>Characters{list.data && ` (${rows.length})`}</summary>
-        <p>Review the characters you own, including those no longer in the recent roster.</p>
+        <summary ref={summary}>{t("characters")}{list.data && ` (${rows.length.toLocaleString(locale)})`}</summary>
+        <p>{t("ownedHelp")}</p>
         {deleted && <p role="status">
-          {deleted.count === 1 ? "Character" : `${deleted.count} characters`}
-          {deleted.mode === "delete_and_ignore" ? " deleted and ignored." : " deleted."}
+          {t(deleted.mode === "delete_and_ignore" ? "ignoredCount" : "deletedCount", { count: deleted.count.toLocaleString(locale) })}
         </p>}
-        {list.isPending && <p role="status">Loading owned characters…</p>}
-        {list.error && <p role="alert">{list.error.message}</p>}
-        {list.data && rows.length === 0 && <p>No owned characters.</p>}
+        {list.isPending && <p role="status">{t("ownedLoading")}</p>}
+        {list.error && <p role="alert" lang="en">{list.error.message}</p>}
+        {list.data && rows.length === 0 && <p>{t("ownedEmpty")}</p>}
         {rows.length > 0 && (
           <fieldset disabled={disabled} className="stack">
-            <legend>Characters to delete</legend>
+            <legend>{t("forDeletion")}</legend>
             <div className="actions">
               <label>
                 <input type="checkbox" checked={allPicked} ref={(input) => {
                   if (input) input.indeterminate = picked.length > 0 && !allPicked;
                 }}
                   onChange={() => setSelected(allPicked ? new Set() : new Set(rows.map(({ id }) => id)))} />
-                Select all owned characters
+                {t("selectAll")}
               </label>
               {picked.length > 0 && <>
                 <Button type="button" variant="destructive" onClick={() => confirm(picked, "delete_and_ignore")}>
-                  Delete and ignore ({picked.length})
+                  {t("deleteAndIgnore")} ({picked.length.toLocaleString(locale)})
                 </Button>
                 <Button type="button" variant="outline" onClick={() => confirm(picked, "delete")}>
-                  Delete ({picked.length})
+                  {t("delete")} ({picked.length.toLocaleString(locale)})
                 </Button>
               </>}
             </div>
@@ -108,15 +114,16 @@ export function OwnedCharacters() {
                     {character.server} · {character.name}
                   </label>
                   <Link to="/characters/$id" params={{ id: String(character.id) }}
-                    aria-label={`Open ${character.name} on ${character.server}`}>Open</Link>
-                  <Button type="button" variant="outline" aria-label={`Delete ${character.name} on ${character.server}`}
-                    onClick={() => confirm([character], "delete")}>Delete</Button>
+                    aria-label={t("openCharacter", { name: character.name, server: character.server })}>{t("open")}</Link>
+                  <Button type="button" variant="outline"
+                    aria-label={t("deleteCharacter", { name: character.name, server: character.server })}
+                    onClick={() => confirm([character], "delete")}>{t("delete")}</Button>
                 </li>
               ))}
             </ul>
           </fieldset>
         )}
-        <Link to="/installations" hash="new-characters">Manage ignored characters</Link>
+        <Link to="/installations" hash="new-characters">{t("manageIgnored")}</Link>
       </details>
       <Dialog.Root open={target !== null} onOpenChange={(open) => {
         if (!open && !remove.isPending) setTarget(null);
@@ -124,36 +131,32 @@ export function OwnedCharacters() {
         <Dialog.Portal>
           <Dialog.Backdrop className="pin-backdrop" />
           <Dialog.Popup className="panel pin-dialog" finalFocus={summary}>
-            <Dialog.Title>{action} {targets.length === 1 ? "this character" : `${targets.length} characters`}?</Dialog.Title>
+            <Dialog.Title>{question}</Dialog.Title>
             <Dialog.Description>
-              This removes the selected characters and their history from Sroster and ends
-              their character links and individual grants. {ignores
-                ? "Reports are blocked until you reconsider them under New characters."
-                : "They can rejoin under your current admission policy when phBot starts a new game session."}
-              {" "}Existing account-wide grants apply if they rejoin. Earlier backups may keep copies until they expire.
+              {t("characterDeletion")} {t(ignores ? "characterIgnore" : "characterRejoin")} {t("characterRetention")}
             </Dialog.Description>
             <ul className="max-h-36 overflow-auto">
               {targets.map(({ id, server, name }) => <li key={id}>{server} · {name}</li>)}
             </ul>
             <form className="stack" onSubmit={(event) => {
               event.preventDefault();
-              if (target && !disabled && confirmation === "DELETE") {
+              if (target && !disabled && confirmation === deletionWord) {
                 remove.mutate({ characters: targets.map(({ id }) => id), mode: target.mode, confirmation });
               }
             }}>
               <label>
-                Type DELETE to confirm
+                {t("confirmDelete", { word: deletionWord })}
                 <input required value={confirmation} disabled={remove.isPending}
                   autoComplete="off" spellCheck={false}
                   onChange={(event) => setConfirmation(event.currentTarget.value)} />
               </label>
-              {remove.error && <p role="alert">{remove.error.message}</p>}
+              {remove.error && <p role="alert" lang="en">{remove.error.message}</p>}
               <div className="actions">
                 <Dialog.Close render={<Button type="button" variant="outline" disabled={remove.isPending} />}>
-                  Cancel
+                  {t("cancel")}
                 </Dialog.Close>
-                <Button type="submit" variant="destructive" disabled={disabled || confirmation !== "DELETE"}>
-                  {remove.isPending ? "Deleting…" : action}
+                <Button type="submit" variant="destructive" disabled={disabled || confirmation !== deletionWord}>
+                  {remove.isPending ? t("deleting") : action}
                 </Button>
               </div>
             </form>

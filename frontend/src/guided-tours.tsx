@@ -1,5 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { Button } from "./components/ui/button";
+import { accountCopy } from "./lib/account-copy";
+import { copyFor, useLocale } from "./lib/locale";
 import { useTourChange, useTours, type TourId, type TourProgress } from "./lib/tours";
 
 type Step = readonly [heading: string, guidance: string];
@@ -58,15 +60,11 @@ const tours = {
     ["Choose which characters can join", "Use the admission options to review characters before they appear in your roster."],
     ["Manage credentials and chat", "Rotate or revoke an installation credential from its row. Chat key setup is a separate opt-in under Chat keys."],
   ],
-  account: [
-    ["Manage your Sroster profile", "Set a display nickname and review your browser sessions. Appearance and page layouts are under Preferences."],
-    ["Download your account data", "Use Download my data to save your settings, notes, sharing records and owned character data as JSON."],
-  ],
   sharing: [
     ["Choose who can see or operate characters", "Use a provisioned friend’s code, select a character or account scope, and choose read or gameplay access before sending the grant."],
     ["Review and revoke access", "Review incoming and granted access on this page. Manage anonymous read-only links separately on the owned character’s Sharing panel."],
   ],
-} satisfies Record<TourId, readonly Step[]>;
+} satisfies Record<Exclude<TourId, "account">, readonly Step[]>;
 
 export function PageTour({ tour }: { tour: TourId }) {
   const context = useTours();
@@ -80,6 +78,8 @@ function TourVisit({ tour, progress, context }: {
   progress: TourProgress;
   context: ReturnType<typeof useTours>;
 }) {
+  const locale = useLocale(tour === "account" ? undefined : "en");
+  const t = copyFor(accountCopy, locale);
   const [generation] = useState(progress.generation);
   const [index, setIndex] = useState(0);
   const heading = useId();
@@ -92,13 +92,19 @@ function TourVisit({ tour, progress, context }: {
     }
   });
   if (generation !== progress.generation || progress.completed.includes(tour)) return null;
-  const steps = tours[tour];
+  const steps = tour === "account" ? [
+    [t("guideProfile"), t("guideProfileHelp")],
+    [t("guideExport"), t("guideExportHelp")],
+  ] : tours[tour];
   const [title, guidance] = steps[index];
   const last = index === steps.length - 1;
+  const step = t("guideStep", {
+    current: (index + 1).toLocaleString(locale), total: steps.length.toLocaleString(locale),
+  });
   const finish = () => change.mutate({ operation: "complete", generation, tour });
-  return <section className="panel guided-tour" ref={section} aria-labelledby={heading} lang="en">
+  return <section className="panel guided-tour" ref={section} aria-labelledby={heading} lang={locale}>
     <div aria-live="polite">
-      <p className="eyebrow">Page guide{steps.length > 1 && ` · Step ${index + 1} of ${steps.length}`}</p>
+      <p className="eyebrow">{t("pageGuide")}{steps.length > 1 && ` · ${step}`}</p>
       <h2 id={heading} ref={stepTitle} tabIndex={-1}>{title}</h2>
       <p>{guidance}</p>
     </div>
@@ -107,14 +113,16 @@ function TourVisit({ tour, progress, context }: {
         onClick={() => {
           if (index === 1) stepTitle.current?.focus({ preventScroll: true });
           setIndex((step) => Math.max(0, step - 1));
-        }}>Previous</Button>}
+        }}>{t("previous")}</Button>}
       <Button type="button" disabled={change.isPending}
         onClick={last ? finish : () => setIndex((step) => Math.min(step + 1, steps.length - 1))}>
-        {last ? "Done" : "Next"}
+        {t(last ? "done" : "next")}
       </Button>
-      {!last && <Button type="button" variant="ghost" disabled={change.isPending} onClick={finish}>Skip tour</Button>}
+      {!last && <Button type="button" variant="ghost" disabled={change.isPending} onClick={finish}>
+        {t("skipTour")}
+      </Button>}
     </div>
-    {change.error && <p role="alert">{change.error.message}</p>}
+    {change.error && <p role="alert" lang="en">{change.error.message}</p>}
   </section>;
 }
 

@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
+import { accountCopy } from "./lib/account-copy";
 import { api } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 
 interface BrowserSession {
@@ -13,9 +15,10 @@ interface BrowserSession {
 }
 const path = "/api/account/sessions";
 const key = ["browser-sessions"];
-const time = (seconds: number) => new Date(seconds * 1000).toLocaleString();
-
 export function BrowserSessions() {
+  const t = useCopy(accountCopy);
+  const locale = useLocale();
+  const time = (seconds: number) => new Date(seconds * 1000).toLocaleString(locale);
   const session = useSession();
   const client = useQueryClient();
   const list = useQuery({
@@ -35,21 +38,21 @@ export function BrowserSessions() {
     end.isPending || !session.data?.csrf_token || !!session.data.user?.locked;
   const sessions = list.data?.sessions ?? [];
   return (
-    <section className="panel" aria-label="Browser sessions">
-      <h2>Browser sessions</h2>
-      {list.isPending && <p role="status">Loading sessions…</p>}
-      {list.error && <p role="alert">{list.error.message}</p>}
-      <ul aria-label="Signed-in browsers">
+    <section className="panel" aria-label={t("sessions")}>
+      <h2>{t("sessions")}</h2>
+      {list.isPending && <p role="status">{t("loadingSessions")}</p>}
+      {list.error && <p role="alert" lang="en">{list.error.message}</p>}
+      <ul aria-label={t("signedInBrowsers")}>
         {sessions.map((s) => (
           <li className="row" key={s.id}>
             <div>
-              <strong>{s.device ?? "Unknown browser"}</strong>
-              {s.current && " · This browser"}
+              <strong lang={s.device ? "en" : undefined}>{s.device ?? t("unknownBrowser")}</strong>
+              {s.current && ` · ${t("currentBrowser")}`}
               <br />
               <small>
-                {s.started !== null && <>Signed in {time(s.started)} · </>}
-                {s.last_used !== null && <>Last used {time(s.last_used)} · </>}
-                Expires {time(s.expires)}
+                {s.started !== null && <>{t("signedInAt", { time: time(s.started) })} · </>}
+                {s.last_used !== null && <>{t("lastUsedAt", { time: time(s.last_used) })} · </>}
+                {t("expiresAt", { time: time(s.expires) })}
               </small>
             </div>
             {!s.current && (
@@ -58,7 +61,7 @@ export function BrowserSessions() {
                 disabled={disabled}
                 onClick={() => end.mutate(s.id)}
               >
-                Sign out this session
+                {t("signOutSession")}
               </Button>
             )}
           </li>
@@ -70,17 +73,17 @@ export function BrowserSessions() {
           disabled={disabled}
           onClick={() => end.mutate("others")}
         >
-          Sign out all other browsers
+          {t("signOutOthers")}
         </Button>
       )}
       {end.isSuccess && (
         <p role="status">
           {end.data.signed_out === 1
-            ? "Signed out one browser."
-            : `Signed out ${end.data.signed_out} browsers.`}
+            ? t("signedOutOne")
+            : t("signedOutMany", { count: end.data.signed_out.toLocaleString(locale) })}
         </p>
       )}
-      {end.error && <p role="alert">{end.error.message}</p>}
+      {end.error && <p role="alert" lang="en">{end.error.message}</p>}
     </section>
   );
 }

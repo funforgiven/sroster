@@ -2,8 +2,11 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
 import { PageTour } from "./guided-tours";
+import { accountCopy } from "./lib/account-copy";
 import { api } from "./lib/api";
+import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { shellCopy } from "./lib/shell-copy";
 import { BrowserSessions } from "./browser-sessions";
 import { AccountDeletion } from "./account-deletion";
 import { OwnedCharacters } from "./owned-characters";
@@ -14,6 +17,8 @@ const key = ["account-profile"];
 const path = "/api/account/profile";
 
 export function Account() {
+  const t = useCopy(accountCopy);
+  const shell = useCopy(shellCopy);
   const client = useQueryClient();
   const session = useSession();
   const profile = useQuery({
@@ -42,10 +47,10 @@ export function Account() {
     !session.data?.csrf_token || !!session.data.user?.locked || save.isPending;
   return (
     <>
-      <h1>Account</h1>
+      <h1>{shell("account")}</h1>
       <PageTour tour="account" />
       <section className="panel">
-        <h2>Nickname</h2>
+        <h2>{t("nickname")}</h2>
         {profile.data && (
           <form
             className="stack"
@@ -55,7 +60,7 @@ export function Account() {
             }}
           >
             <label>
-              Nickname{" "}
+              {t("nickname")}{" "}
               <input
                 value={draft?.nickname ?? profile.data.nickname}
                 disabled={disabled}
@@ -69,11 +74,7 @@ export function Account() {
                 }}
               />
             </label>
-            <p>
-              Friends see this name when sharing characters. Use 2–24 letters,
-              digits, spaces, dots, underscores or hyphens. Clear it to use your
-              ZITADEL display name.
-            </p>
+            <p>{t("nicknameHelp")}</p>
             <div className="actions">
               <Button
                 type="submit"
@@ -81,7 +82,7 @@ export function Account() {
                   disabled || !draft || draft.nickname === profile.data.nickname
                 }
               >
-                Save nickname
+                {t("saveNickname")}
               </Button>
               {draft && (
                 <Button
@@ -93,34 +94,31 @@ export function Account() {
                     save.reset();
                   }}
                 >
-                  Discard changes
+                  {t("discardChanges")}
                 </Button>
               )}
             </div>
           </form>
         )}
-        {save.isSuccess && <p role="status">Nickname saved.</p>}
-        {profile.isPending && <p role="status">Loading profile…</p>}
-        {profile.error && <p role="alert">{profile.error.message}</p>}
-        {save.error && <p role="alert">{save.error.message}</p>}
+        {save.isSuccess && <p role="status">{t("profileSaved")}</p>}
+        {profile.isPending && <p role="status">{t("loadingProfile")}</p>}
+        {profile.error && <p role="alert" lang="en">{profile.error.message}</p>}
+        {save.error && <p role="alert" lang="en">{save.error.message}</p>}
       </section>
       <BrowserSessions />
       <section className="panel">
-        <h2>Your data</h2>
-        <p>
-          Download your profile, settings, notes, sharing records and owned
-          characters’ gameplay data as one JSON file.
-        </p>
+        <h2>{t("yourData")}</h2>
+        <p>{t("exportHelp")}</p>
         {session.data?.user && !session.data.user.locked ? (
           <a
             className={buttonVariants({ variant: "outline" })}
             href="/api/account/export"
             download="sroster-account.json"
           >
-            Download my data
+            {t("downloadData")}
           </a>
         ) : (
-          <p>Unlock your dashboard to download your data.</p>
+          <p>{t("unlockDownload")}</p>
         )}
       </section>
       <AccountDeletion />

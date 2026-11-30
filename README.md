@@ -52,6 +52,7 @@ npm --prefix frontend run build
 npm --prefix frontend run test:chat
 npm --prefix frontend run test:character-navigation
 npm --prefix frontend run test:install
+npm --prefix frontend run test:locale
 python3 -m unittest discover -s plugin/tests
 ```
 

@@ -2,13 +2,16 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "./components/ui/button";
+import { accountCopy, deletionWord } from "./lib/account-copy";
 import { api, post } from "./lib/api";
+import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
 
 const path = "/api/account/delete";
 const verificationPath = `${path}/verify`;
 
 export function AccountDeletion() {
+  const t = useCopy(accountCopy);
   const session = useSession();
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -43,19 +46,14 @@ export function AccountDeletion() {
     new URLSearchParams(window.location.search).get("delete_verification") === "failed";
   return (
     <section className="panel">
-      <h2>Delete your Sroster account</h2>
-      <p>
-        Delete your profile, owned characters and history, notes, settings, and
-        installations. This ends all your Sroster sessions and revokes access
-        through your shares. You can sign in again with your provisioned ZITADEL
-        account to start with a new Sroster profile.
-      </p>
-      {session.data?.user?.locked && <p>Unlock your dashboard to continue.</p>}
+      <h2>{t("deleteAccountTitle")}</h2>
+      <p>{t("deleteAccountHelp")}</p>
+      {session.data?.user?.locked && <p>{t("unlockContinue")}</p>}
       {returnedUnverified && !verified && (
-        <p role="alert">ZITADEL did not verify this account. Try again with the same identity.</p>
+        <p role="alert">{t("verificationFailed")}</p>
       )}
-      {verification.error && <p role="alert">{verification.error.message}</p>}
-      {verify.error && <p role="alert">{verify.error.message}</p>}
+      {verification.error && <p role="alert" lang="en">{verification.error.message}</p>}
+      {verify.error && <p role="alert" lang="en">{verify.error.message}</p>}
       {verified ? (
         <Dialog.Root
           open={open}
@@ -66,27 +64,24 @@ export function AccountDeletion() {
             remove.reset();
           }}
         >
-          <p role="status">Identity verified. You have five minutes to confirm deletion.</p>
+          <p role="status">{t("identityVerified")}</p>
           <Dialog.Trigger render={<Button variant="destructive" />}>
-            Delete account
+            {t("deleteAccount")}
           </Dialog.Trigger>
           <Dialog.Portal>
             <Dialog.Backdrop className="pin-backdrop" />
             <Dialog.Popup className="panel pin-dialog">
-              <Dialog.Title>Delete your Sroster account?</Dialog.Title>
-              <Dialog.Description>
-                This permanently removes your active Sroster data. Earlier
-                recovery backups may contain copies until they expire.
-              </Dialog.Description>
+              <Dialog.Title>{t("deleteAccountQuestion")}</Dialog.Title>
+              <Dialog.Description>{t("accountRetention")}</Dialog.Description>
               <form
                 className="stack"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (confirm === "DELETE" && verified && !remove.isPending) remove.mutate();
+                  if (confirm === deletionWord && verified && !remove.isPending) remove.mutate();
                 }}
               >
                 <label>
-                  Type DELETE to confirm
+                  {t("confirmDelete", { word: deletionWord })}
                   <input
                     value={confirm}
                     onChange={(event) => setConfirm(event.target.value)}
@@ -96,17 +91,17 @@ export function AccountDeletion() {
                     required
                   />
                 </label>
-                {remove.error && <p role="alert">{remove.error.message}</p>}
+                {remove.error && <p role="alert" lang="en">{remove.error.message}</p>}
                 <div className="actions">
                   <Dialog.Close render={<Button type="button" variant="outline" disabled={remove.isPending} />}>
-                    Cancel
+                    {t("cancel")}
                   </Dialog.Close>
                   <Button
                     type="submit"
                     variant="destructive"
-                    disabled={confirm !== "DELETE" || remove.isPending}
+                    disabled={confirm !== deletionWord || remove.isPending}
                   >
-                    {remove.isPending ? "Deleting account…" : "Permanently delete account"}
+                    {t(remove.isPending ? "deleting" : "permanentlyDeleteAccount")}
                   </Button>
                 </div>
               </form>
@@ -115,7 +110,7 @@ export function AccountDeletion() {
         </Dialog.Root>
       ) : (
         <Button variant="outline" disabled={disabled || verify.isPending || verification.isPending} onClick={() => verify.mutate()}>
-          Verify with ZITADEL
+          {t("verifyIdentity")}
         </Button>
       )}
     </section>
