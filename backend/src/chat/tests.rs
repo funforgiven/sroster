@@ -130,3 +130,75 @@ async fn pairing_is_removed_on_scope_change_and_installation_revocation() {
         Ok(())
     }).await.unwrap();
 }
+
+#[tokio::test]
+async fn console_inbox_pages_across_current_owned_pairings_only() {
+    let (_temp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let owner_hash = auth::digest(&owner);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_hash])?;
+        db.execute_batch("INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
+            VALUES(2,'Other PC','other',CURRENT_TIMESTAMP,2),(3,'Second PC','second',CURRENT_TIMESTAMP,1);
+            INSERT INTO sroster_character (id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES (2,'Friend character','Legion',2,2,CURRENT_TIMESTAMP,unixepoch(),'{}','[]'),
+                   (3,'Bard','Legion',1,3,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+            UPDATE sroster_friendgrant SET access='play' WHERE character_id=1;")?;
+        for (character, installation) in [(1, 1), (2, 2), (3, 3)] {
+            db.execute("INSERT INTO chat_pairings VALUES(?1,?2,NULL,1,?3,?4)",
+                params![character, installation, "a".repeat(64), Uuid::new_v4().to_string()])?;
+        }
+        let shared_id = Uuid::new_v4().to_string();
+        db.execute("INSERT INTO chat_messages(character,id,at,received,nonce,ciphertext)
+            VALUES(1,?1,unixepoch(),unixepoch(),zeroblob(12),zeroblob(17)),
+                  (3,?1,unixepoch(),unixepoch(),zeroblob(12),zeroblob(17)),
+                  (2,?1,unixepoch(),unixepoch(),zeroblob(12),zeroblob(17))", [shared_id])?;
+        for value in 1..=99u8 {
+            db.execute("INSERT INTO chat_messages(character,id,at,received,nonce,ciphertext)
+                VALUES(3,?1,unixepoch(),unixepoch(),?2,zeroblob(17))", params![Uuid::new_v4().to_string(), [value; 12].to_vec()])?;
+        }
+        db.execute("INSERT INTO chat_messages(character,id,at,received,nonce,ciphertext)
+            VALUES(1,'outside retention',unixepoch(),unixepoch()-?1,?2,zeroblob(17))", params![RETENTION, vec![1u8; 12]])?;
+        Ok(())
+    }).await.unwrap();
+
+    let service = router(app.clone());
+    let list = async |session: &str, query: &str| {
+        service.clone().oneshot(Request::get(format!("/api/console/chat{query}"))
+            .header("cookie", format!("sroster_session={session}"))
+            .body(Body::empty()).unwrap()).await.unwrap()
+    };
+    assert_eq!(list("", "").await.status(), 401);
+    assert_eq!(list(&owner, "?before=0").await.status(), 400);
+    let friend_page = data(list(&friend, "").await).await;
+    assert_eq!(friend_page["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(friend_page["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(friend_page["messages"][0]["character"], 2);
+
+    let first = data(list(&owner, "").await).await;
+    assert_eq!(first["sources"].as_array().unwrap().len(), 2);
+    assert_eq!(first["messages"].as_array().unwrap().len(), PAGE_SIZE);
+    assert_eq!(first["messages"][99]["character"], 3);
+    assert_eq!(first["messages"][99]["binding"], first["sources"][1]["binding"]);
+    assert_eq!(first["next_before"], first["messages"][99]["sequence"]);
+    let next = data(list(&owner, &format!("?before={}", first["next_before"])).await).await;
+    assert_eq!(next["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(next["messages"][0]["character"], 1);
+    assert_eq!(next["messages"][0]["id"], first["messages"][99]["id"]);
+    assert_ne!(next["messages"][0]["binding"], first["messages"][99]["binding"]);
+    assert_eq!(next["next_before"], Value::Null);
+
+    app.db(|db| {
+        db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=3", [])?;
+        Ok(())
+    }).await.unwrap();
+    let revoked = data(list(&owner, "").await).await;
+    assert_eq!(revoked["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(revoked["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(revoked["messages"][0]["character"], 1);
+    app.db(|db| {
+        db.execute("INSERT INTO dashboard_pins(player,encoded) VALUES(1,'fixture')", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(list(&owner, "").await.status(), 423);
+}

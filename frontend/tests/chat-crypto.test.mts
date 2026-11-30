@@ -3,6 +3,7 @@ import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
 import { test } from "node:test";
 import { generateChatKey, importChatKey, openReceivedChat, sealChatSend } from "../src/lib/chat-crypto.ts";
 import { allChatCategories, chatCategory, matchesChatSearch } from "../src/lib/chat-categories.ts";
+import { updateConsoleInbox, type ChatSource, type ConsolePacket } from "../src/lib/console-inbox.ts";
 
 const raw = Buffer.from(Array.from({ length: 32 }, (_, i) => i));
 const token = `sroster-chat-v1.${raw.toString("base64url")}`;
@@ -26,6 +27,39 @@ test("chat search matches all words across text and sender with Unicode normaliz
   assert.ok(matchesChatSearch("appeared BOW", null, "A bow appeared"));
   assert.ok(!matchesChatSearch("unknown BOW", null, "A bow appeared"));
   assert.ok(matchesChatSearch("  ", null, "A bow appeared"));
+});
+
+const blade: ChatSource = { character: 1, server: "Legion", name: "Blade", binding,
+  key_id: "a".repeat(64), oldest_sequence: 3 };
+const bard: ChatSource = { character: 2, server: "Legion", name: "Bard", binding: "bard-binding",
+  key_id: "b".repeat(64), oldest_sequence: 1 };
+
+function observedPacket(sequence: number, source: ChatSource, received = 100): ConsolePacket {
+  return { sequence, id, at, nonce: "fixture", ciphertext: "fixture", received,
+    character: source.character, binding: source.binding };
+}
+
+test("Console history merges global sequences and drops revoked, replaced and expired packets", () => {
+  const current = observedPacket(9, blade);
+  const earlier = observedPacket(4, blade);
+  const expired = observedPacket(5, blade, 50);
+  const pruned = observedPacket(2, blade);
+  const rotated = observedPacket(7, { ...blade, binding: "superseded" });
+  const revoked = observedPacket(6, bard);
+  const previous = { head: 9, messages: [current, earlier, expired, pruned, rotated, revoked], before: 3 };
+  const latest = { sources: [blade], messages: [observedPacket(10, blade), current], next_before: 9, retained_after: 50 };
+  const visible = updateConsoleInbox(latest, previous);
+  assert.deepEqual(visible.messages.map((row) => row.sequence), [10, 9, 4]);
+  assert.equal(visible.before, 3);
+});
+
+test("Console history pages from the newest cursor after a burst replaces the entire head", () => {
+  const previous = { head: 10, messages: [observedPacket(10, blade), observedPacket(9, bard)], before: 8 };
+  const inbox = { sources: [blade, bard], messages: [observedPacket(200, blade), observedPacket(199, bard)],
+    next_before: 199, retained_after: 50 };
+  const reloaded = updateConsoleInbox(inbox, previous);
+  assert.deepEqual(reloaded.messages.map((row) => row.sequence), [200, 199]);
+  assert.equal(reloaded.before, 199);
 });
 
 test("imports the publisher format into a non-extractable key", async () => {

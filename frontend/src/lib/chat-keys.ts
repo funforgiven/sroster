@@ -57,8 +57,12 @@ export async function forgetChatKey(binding: string) {
 }
 
 export function watchChatKey(binding: string, changed: () => void) {
+  return watchChatKeys((updated) => { if (updated === binding) changed(); });
+}
+
+export function watchChatKeys(changed: (binding: string) => void) {
   if (typeof BroadcastChannel === "undefined") return;
   const channel = new BroadcastChannel(notification);
-  channel.onmessage = (event) => { if (event.data === binding) changed(); };
+  channel.onmessage = (event) => { if (typeof event.data === "string") changed(event.data); };
   return () => channel.close();
 }

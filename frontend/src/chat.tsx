@@ -3,8 +3,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ChatComposer } from "./chat-compose";
 import { ChatFilterControls, useChatDisplay } from "./chat-filters";
+import { ChatTimeline } from "./chat-timeline";
 import { api } from "./lib/api";
-import { chatCategories, chatCategory, matchesChatSearch, type ChatFilter } from "./lib/chat-categories";
+import type { ChatFilter } from "./lib/chat-categories";
 import { useSession } from "./lib/session";
 import {
   generateChatKey, importChatKey, openReceivedChat,
@@ -320,8 +321,6 @@ function ChatMessages({ binding, secret, inbox, path, refresh, filter }: {
     return () => { active = false; };
   }, [binding, packets, secret]);
   const visible = view?.packets === packets && view.secret === secret ? view : null;
-  const rows = visible?.rows.filter((row) => filter.categories.includes(chatCategory(row.type))
-    && matchesChatSearch(filter.search, row.sender, row.text)) ?? [];
   const cursor = earlier ? earlier.cursor : inbox.next_before;
   const more = cursor !== null && inbox.oldest_sequence !== null && cursor > inbox.oldest_sequence;
   async function loadMore() {
@@ -348,18 +347,7 @@ function ChatMessages({ binding, secret, inbox, path, refresh, filter }: {
     <div>
       {visible && visible.invalid > 0 && <p role="status">{visible.invalid} messages could not be authenticated.</p>}
       {!visible && packets.length > 0 ? <p role="status">Decrypting messages…</p>
-        : rows.length ? (
-          <ol className="console-entries chat-messages" aria-label="Received game chat">
-            {rows.map((row) => (
-              <li key={row.id}>
-                <time dateTime={new Date(row.at * 1000).toISOString()}>{new Date(row.at * 1000).toLocaleString()}</time>
-                <span className="muted" title={`Native channel ${row.type}`}>{chatCategories[chatCategory(row.type)]}</span>
-                {row.sender && <strong>{row.sender}</strong>}
-                <span className="chat-text">{row.text}</span>
-              </li>
-            ))}
-          </ol>
-        ) : <p>{visible?.rows.length ? "No messages match the current filters." : "No readable messages yet."}</p>}
+        : <ChatTimeline rows={visible?.rows ?? []} filter={filter} />}
       {more && <Button variant="outline" disabled={loading} onClick={() => void loadMore()}>
         {loading ? "Loading…" : "Load earlier messages"}
       </Button>}

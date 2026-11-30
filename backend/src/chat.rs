@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+pub(crate) mod console;
 pub(crate) mod outgoing;
 pub(crate) mod preferences;
 
@@ -98,6 +99,35 @@ pub struct Page {
     before: Option<i64>,
 }
 
+impl Page {
+    fn before(&self) -> Result<i64> {
+        let before = self.before.unwrap_or(i64::MAX);
+        if before <= 0 { return Err(invalid()); }
+        Ok(before)
+    }
+}
+
+#[derive(Serialize)]
+struct Envelope {
+    sequence: i64,
+    id: String,
+    at: i64,
+    nonce: String,
+    ciphertext: String,
+}
+
+impl Envelope {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            sequence: row.get(0)?,
+            id: row.get(1)?,
+            at: row.get(2)?,
+            nonce: BASE64.encode(row.get::<_, Vec<u8>>(3)?),
+            ciphertext: BASE64.encode(row.get::<_, Vec<u8>>(4)?),
+        })
+    }
+}
+
 pub async fn inbox(
     State(app): State<App>,
     Path(character): Path<i64>,
@@ -105,10 +135,7 @@ pub async fn inbox(
     Query(page): Query<Page>,
 ) -> Result<Json<Value>> {
     let owner = auth::user(&app, &headers).await?.id;
-    let before = page.before.unwrap_or(i64::MAX);
-    if before <= 0 {
-        return Err(invalid());
-    }
+    let before = page.before()?;
     Ok(Json(app.db(move |db| {
         let tx = db.transaction()?;
         let scope = owned(&tx, owner, character)?;
@@ -125,21 +152,12 @@ pub async fn inbox(
             )?;
             let mut rows = query.query_map(
                 params![character, before, cutoff, PAGE_SIZE as i64 + 1],
-                |r| {
-                    let nonce: Vec<u8> = r.get(3)?;
-                    let ciphertext: Vec<u8> = r.get(4)?;
-                    let sequence: i64 = r.get(0)?;
-                    Ok((sequence, json!({
-                        "sequence":sequence,
-                        "id":r.get::<_, String>(1)?,"at":r.get::<_, i64>(2)?,
-                        "nonce":BASE64.encode(nonce),"ciphertext":BASE64.encode(ciphertext),
-                    })))
-                },
+                Envelope::read,
             )?.collect::<rusqlite::Result<Vec<_>>>()?;
             let has_more = rows.len() > PAGE_SIZE;
             rows.truncate(PAGE_SIZE);
-            let cursor = rows.last().filter(|_| has_more).map(|(sequence, _)| *sequence);
-            (rows.into_iter().map(|(_, packet)| packet).collect::<Vec<_>>(), cursor, oldest_sequence)
+            let cursor = rows.last().filter(|_| has_more).map(|row| row.sequence);
+            (rows, cursor, oldest_sequence)
         } else {
             (Vec::new(), None, None)
         };

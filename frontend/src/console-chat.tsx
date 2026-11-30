@@ -5,6 +5,7 @@ import { matchesChatSearch } from "./lib/chat-categories";
 import { ChatFilterControls, useChatDisplay } from "./chat-filters";
 
 const GameChat = lazy(() => import("./chat"));
+const ConsoleInbox = lazy(() => import("./console-inbox"));
 
 type Announcement = {
   id: number;
@@ -65,7 +66,10 @@ export default function ConsoleChat({ members, character, reporter, onReporter }
       <Suspense fallback={<p role="status">Opening game chat…</p>}>
         <GameChat key={selected.id} character={String(selected.id)} compact filter={display.filter} />
       </Suspense>
-    ) : <p>{selected ? "Encrypted chat is available to the character owner."
-      : "Select one of your characters to open its encrypted chat."}</p>}
+    ) : character === undefined && !selected && members.some((member) => member.access === "owner") ? (
+      <Suspense fallback={<p role="status">Opening game chat…</p>}>
+        <ConsoleInbox filter={display.filter} onReporter={onReporter} />
+      </Suspense>
+    ) : <p>Encrypted chat is available to the character owner.</p>}
   </div>;
 }
