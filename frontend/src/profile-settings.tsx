@@ -52,6 +52,7 @@ type Profile = {
   fields: Field[];
   areas?: SavedTrainingArea[] | null;
   area_revision?: string | null;
+  local_scripts?: { id: string; label: string }[] | null;
   conditions?: SavedTrainingCondition[] | null;
   condition_revision?: string | null;
   flowers?: SavedTrainingFlowers | null;

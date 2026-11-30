@@ -744,6 +744,11 @@ CREATE TABLE IF NOT EXISTS training_frames (
     flower_revision TEXT
 );
 
+CREATE TABLE IF NOT EXISTS training_script_catalogs (
+    character INTEGER PRIMARY KEY REFERENCES training_frames(character) ON DELETE CASCADE,
+    choices TEXT NOT NULL CHECK(json_type(choices)='array')
+);
+
 CREATE TABLE IF NOT EXISTS trace_settings_frames (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
     installation INTEGER NOT NULL REFERENCES sroster_installation(id),

@@ -1276,6 +1276,53 @@ class PublisherTests(unittest.TestCase):
                 self.assertIsNone(self.plugin.prepare_profile_edit(config, me, command(cleared, camp, None), cleared))
                 self.assertIsNone(self.plugin.prepare_profile_edit(config, me, {**clear, "script": payload}, native))
 
+    def test_pc_training_script_choices_are_scoped_to_configured_files_and_current_content(self):
+        target = {"server": "Legion", "name": "Blade"}
+        source = self.root / "private local route.txt"
+        source.write_bytes("# fixture\r\n Walk , 40, -8, 0\r\nwait,300\r\n".encode("utf-8-sig"))
+        other = self.root / "other route.txt"
+        other.write_text("walk,1,2,3\n")
+        invalid = self.root / "invalid route.txt"
+        invalid.write_text("walk,1,2,3\nstart_bot\n")
+        config = {**self.config, "command_characters": [
+            {**target, "settings": ["training_script"], "training_script_files": {
+                "North passage": source.name, "Unsupported": invalid.name, "Gone": "missing.txt",
+            }},
+            {**target, "settings": [], "training_script_files": {"No permission": str(other)}},
+            {**target, "name": "Other", "settings": ["training_script"], "training_script_files": {"Other": str(other)}},
+        ]}
+        current = {"Enabled": False, "Path": "", "Data": ["walk,90,50,0"], "Radius": 32, "X": 90}
+        saved = {"Loop": {"Script": {"Hill": current}}}
+        base = self.root / "Legion_Blade.Hunt.json"
+        base.write_text(json.dumps(saved))
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        choices = list(self.plugin.local_training_scripts(config, target, session, "Hunt"))
+        self.assertEqual(len(choices), 1)
+        choice_id, label, path = choices[0]
+        self.assertEqual((label, path), ("North passage", source.resolve()))
+        self.assertNotEqual(list(self.plugin.local_training_scripts(config, target, session, "Elsewhere"))[0][0], choice_id)
+        revision = self.plugin.training_area_edit_revision(session, "Hunt", self.plugin.editable_training_areas(saved))
+        command = {"action": "assign_training_script", "parameters": {"scope": "saved", "profile": "Hunt", "camp": "Hill",
+                    "script_id": None, "local_script_id": choice_id, "expected_revision": revision}}
+
+        self.plugin.get_profile.return_value = "Hunt"
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report = self.plugin.collect(self.plugin.get_character_data())
+            report["bot_controls"] = True
+            self.plugin.publish(config, report, {}, protection=(str(base), base.name))
+            frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "training")
+            self.assertEqual(frame["local_scripts"], [{"id": choice_id, "label": label}])
+            self.assertNotIn(source.name, json.dumps(frame))
+            self.assertNotIn("40, -8, 0", json.dumps(frame))
+
+        _, updated = self.plugin.prepare_profile_edit(config, target, command, saved)
+        self.assertEqual(updated["Loop"]["Script"]["Hill"], {**current, "Path": str(source.resolve()), "Data": []})
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, {**target, "name": "Other"}, command, saved))
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, target, {**command, "script": "walk,1,2,3\n"}, saved))
+        source.write_text("walk,20,30,0\n")
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, target, command, saved))
+        self.assertNotEqual(list(self.plugin.local_training_scripts(config, target, session, "Hunt"))[0][0], choice_id)
+
     def test_training_area_command_rechecks_saved_definitions_current_camp_and_game_session(self):
         from uuid import uuid4
 

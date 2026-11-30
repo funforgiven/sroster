@@ -180,6 +180,7 @@ pub struct Frame {
     revision: Option<String>,
     areas: Option<Vec<training::SavedArea>>,
     area_revision: Option<String>,
+    local_scripts: Option<Vec<training::LocalScript>>,
     conditions: Option<Vec<conditions::Rule>>,
     condition_revision: Option<String>,
     flowers: Option<flowers::State>,
@@ -363,6 +364,9 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
         || frame.area_revision.as_deref().is_some_and(|revision| {
             !matches!(panel, Panel::Training) || !hex_revision(revision) || frame.areas.is_none()
         })
+        || frame.local_scripts.as_deref().is_some_and(|scripts| {
+            !matches!(panel, Panel::Training) || frame.area_revision.is_none() || !training::valid_local_scripts(scripts)
+        })
         || frame.conditions.as_deref().is_some_and(|rules| {
             !matches!(panel, Panel::Training) || !frame.areas.as_deref().is_some_and(|areas| conditions::valid(rules, areas))
         })
@@ -401,9 +405,10 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
         if matches!(panel, Panel::Training) {
             if let Some(expected) = frame.area_revision.as_ref() {
                 let advertised: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sroster_character WHERE id=?1 AND ?2 IN
-                        (json_extract(latest,'$.training_area_edit_revision'),json_extract(latest,'$.saved_training_script_revision')))",
-                    params![character, expected], |r| r.get(0),
+                    "SELECT EXISTS(SELECT 1 FROM sroster_character WHERE id=?1 AND
+                        (?2=json_extract(latest,'$.saved_training_script_revision') OR
+                         (NOT ?3 AND ?2=json_extract(latest,'$.training_area_edit_revision'))))",
+                    params![character, expected, frame.local_scripts.is_some()], |r| r.get(0),
                 )?;
                 if !advertised {
                     return Err(ApiError(StatusCode::CONFLICT,"Saved training data does not match the latest publisher revision."));
@@ -429,6 +434,12 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
             tx.execute("UPDATE training_frames SET areas=?1,area_revision=?2,conditions=?3,condition_revision=?4,
                 flowers=?5,flower_revision=?6 WHERE character=?7",
                 params![areas, frame.area_revision, conditions, frame.condition_revision, flowers, frame.flower_revision, character])?;
+            if let Some(scripts) = frame.local_scripts {
+                tx.execute("INSERT INTO training_script_catalogs(character,choices) VALUES(?1,?2)
+                    ON CONFLICT(character) DO UPDATE SET choices=excluded.choices", params![character, json!(scripts).to_string()])?;
+            } else {
+                tx.execute("DELETE FROM training_script_catalogs WHERE character=?1", [character])?;
+            }
         }
         tx.commit()?;Ok(())
     }).await?;
@@ -474,6 +485,7 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
                 .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved training areas unavailable."))?;
             result["areas"]=json!(areas);
             result["area_revision"]=json!(area_revision);
+            result["local_scripts"]=json!(training::local_scripts(db,user.id,id)?);
             let conditions=conditions.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()
                 .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved training conditions unavailable."))?;
             result["conditions"]=json!(conditions);

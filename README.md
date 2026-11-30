@@ -160,6 +160,8 @@ The Players table shows names, levels and guilds from the current reporter’s n
 
 **Training area → Script** and **Change script** in a saved area’s actions assign a compatible walk script from your library for the character’s server. Enable `"training_script"` under that character’s publisher `settings`. Choose an active or inactive area, or choose **No script** to clear an existing assignment. Review the area, character and profile before saving. Keep `Config/SrosterTrainingScripts` when migrating an installation made with the older active-area assignment. [Script assignment API](docs/api.md#assign-a-saved-walk-script)
 
+To offer files already on the phBot PC, add `"training_script_files": {"North passage": "C:/Walk Scripts/north.txt"}` to the same `command_characters` entry in `Config/Sroster.json`. A relative path starts in phBot’s `Config` directory. Compatible entries appear under **On the phBot PC** in the walk script picker. Sroster sends only the label and opaque ID to the receiver. [PC-local script contract](docs/api.md#assign-a-saved-walk-script)
+
 On the **Characters** roster, drag a column heading’s handle to resize it. Focus a handle and use the left and right arrows for keyboard adjustments. Double-click or press Enter on a handle to reset that column. **Columns → Reset column widths** resets all widths. Widths follow the signed-in player across groups and devices. [Roster API](docs/api.md#roster-columns-and-progress-estimates)
 
 ## Character sharing

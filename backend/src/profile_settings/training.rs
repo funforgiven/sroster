@@ -6,11 +6,48 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    commands::PLAY,
     db::{ApiError, Result},
     telemetry::{hex_revision, label, profile_name},
 };
 
 pub(crate) const EDIT_ACTION: &str = "edit_training_area";
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LocalScript {
+    id: String,
+    label: String,
+}
+
+pub(super) fn valid_local_scripts(scripts: &[LocalScript]) -> bool {
+    let mut ids = BTreeSet::new();
+    scripts.len() <= 64 && scripts.iter().all(|script| {
+        hex_revision(&script.id) && ids.insert(script.id.as_str())
+            && label(&script.label, 120) && script.label.trim() == script.label
+    })
+}
+
+pub(super) fn local_scripts(db: &Connection, viewer: i64, character: i64) -> Result<Option<Value>> {
+    let raw: Option<String> = db.query_row(&format!(
+        "SELECT s.choices FROM training_script_catalogs s
+         JOIN training_frames f ON f.character=s.character
+         JOIN sroster_character c ON c.id=f.character AND c.installation_id=f.installation AND c.account_id IS f.account
+         JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL
+         WHERE c.id=?2 AND {PLAY} AND f.profile=json_extract(c.latest,'$.profile')
+           AND f.area_revision=json_extract(c.latest,'$.saved_training_script_revision')
+           AND unixepoch(c.received_at)>=unixepoch()-90"),
+        params![viewer, character], |row| row.get(0),
+    ).optional()?;
+    raw.map(|raw| serde_json::from_str(&raw)).transpose().map_err(|_| {
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Local training scripts unavailable.")
+    })
+}
+
+pub(crate) fn has_local_script(db: &Connection, character: i64, id: &str) -> Result<bool> {
+    Ok(db.prepare("SELECT 1 FROM training_script_catalogs s, json_each(s.choices) choice
+        WHERE s.character=?1 AND json_extract(choice.value,'$.id')=?2")?.exists(params![character, id])?)
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

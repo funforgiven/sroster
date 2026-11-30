@@ -34,6 +34,7 @@ import re
 import queue
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import tempfile
@@ -3280,6 +3281,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         flower_revision = training_flower_revision(data["game_session"], active_profile, flower_state)
         data["training_flowers_edit_revision"] = flower_revision
     area_revision = None
+    local_scripts = None
     if areas is not None and writable_profile and data.get("bot_controls") is True:
         edit_areas = setting_enabled(config, data, "training_area_edit", "set_profile")
         edit_script = (any("has_script" in area for area in areas)
@@ -3295,6 +3297,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 data["training_area_edit_revision"] = area_revision
             if edit_script:
                 data["saved_training_script_revision"] = area_revision
+                local_scripts = [{"id": token, "label": label} for token, label, _ in
+                                 local_training_scripts(config, data, data["game_session"], active_profile)]
     mastery = data.get("activity", {}).get("mastery")
     if mastery is not None and valid_profile_name(active_profile):
         settings = saved_mastery(profile)
@@ -3366,6 +3370,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     if protection is not None:
         for panel, (values, revision) in frames.items():
             extra = {"areas": areas, "area_revision": area_revision,
+                     "local_scripts": local_scripts,
                      "conditions": conditions, "condition_revision": condition_revision,
                      "flowers": flowers, "flower_revision": flower_revision} if panel == "training" else {}
             sample = (identity, data.get("game_session"), active_profile, values, revision, extra, scope[-1])
@@ -4315,7 +4320,7 @@ def prepare_profile_edit(config, me, command, saved):
     session = game_session_id(game_epoch)
     expected = params["expected_revision"]
     if command["action"] == "assign_training_script":
-        return prepare_saved_training_script(command, saved, session)
+        return prepare_saved_training_script(config, me, command, saved, session)
     if command["action"] == "restore_profile_backup":
         if saved is None or expected != profile_restore_revision(session, profile, saved):
             return None
@@ -4352,7 +4357,12 @@ class ProfileWriter:
         if self.job or not setting_enabled(config, me, setting, "set_profile") or not same_game_session(config, me, command):
             return False
         parameters = command.get("parameters")
-        if not isinstance(parameters, dict) or set(parameters) != {"profile", "expected_revision", *arguments}:
+        required = {"profile", "expected_revision", *arguments}
+        if not isinstance(parameters, dict):
+            return False
+        if command["action"] == "assign_training_script" and "local_script_id" in parameters:
+            required.add("local_script_id")
+        if set(parameters) != required:
             return False
         profile = parameters["profile"]
         if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold():
@@ -4613,7 +4623,63 @@ def materialize_training_script(payload):
     return path
 
 
-def prepare_saved_training_script(command, saved, session):
+def read_local_training_script(filename):
+    if (not isinstance(filename, str) or not 1 <= len(filename) <= 1024 or "\0" in filename
+            or filename.startswith(("//", "\\\\"))):
+        return None
+    try:
+        path = Path(filename)
+        if path.suffix.lower() != ".txt" or (path.drive and not path.is_absolute()):
+            return None
+        path = CONFIG.parent / path
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return None
+        path = path.resolve(strict=True)
+        if str(path).startswith(("//", "\\\\")):
+            return None
+        with path.open("rb") as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= 65536:
+                return None
+            raw = source.read(65537)
+        if len(raw) > 65536:
+            return None
+        encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+        lines = []
+        for line in raw.decode(encoding).splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                operation, *args = (part.strip() for part in line.split(","))
+                lines.append(",".join([operation.lower(), *args]))
+        if training_script_bytes("\n".join(lines) + "\n") is None:
+            return None
+        return path, hashlib.sha256(raw).hexdigest()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def local_training_scripts(config, me, session, profile):
+    choices = {}
+    for entry in config.get("command_characters") or []:
+        if not matches([entry], me) or not isinstance(entry.get("settings"), list) or "training_script" not in entry["settings"]:
+            continue
+        files = entry.get("training_script_files")
+        if not isinstance(files, dict):
+            continue
+        for label, filename in files.items():
+            if len(choices) == 64:
+                break
+            if valid_label(label) and label.strip() == label:
+                choices.setdefault(label, filename)
+    for label in sorted(choices, key=str.casefold):
+        selected = read_local_training_script(choices[label])
+        if selected is not None:
+            path, digest = selected
+            token = mastery_revision(session, "local-training-script:" + profile, [label, str(path), digest])
+            yield token, label, path
+
+
+def prepare_saved_training_script(config, me, command, saved, session):
     params = command["parameters"]
     camp = params.get("camp")
     if params.get("scope") != "saved" or "script_id" not in params or not valid_label(camp):
@@ -4626,7 +4692,19 @@ def prepare_saved_training_script(command, saved, session):
     if has_script is None:
         return None
     script_id = params["script_id"]
-    if script_id is None:
+    path = ""
+    if "local_script_id" in params:
+        local_id = params["local_script_id"]
+        if (not isinstance(local_id, str) or re.fullmatch(r"[a-f0-9]{64}", local_id) is None
+                or script_id is not None or command.get("script") is not None):
+            return None
+        found = next((file for token, _, file in local_training_scripts(config, me, session, params["profile"])
+                      if token == local_id), None)
+        if found is None:
+            return None
+        path = str(found)
+        lines = []
+    elif script_id is None:
         if command.get("script") is not None or not has_script:
             return None
         lines = []
@@ -4640,7 +4718,7 @@ def prepare_saved_training_script(command, saved, session):
 
     updated = deepcopy(saved)
     area = updated["Loop"]["Script"][camp]
-    area["Path"] = ""
+    area["Path"] = path
     if lines or "Data" in area:
         area["Data"] = lines
     return editable_training_areas(updated), updated

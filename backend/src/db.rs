@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 62;
+const SCHEMA_VERSION: i64 = 63;
 
 #[derive(Clone)]
 pub struct App {
@@ -231,6 +231,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_62_adds_local_script_choices_without_replacing_training_frames() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE training_script_catalogs;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO training_frames(character,installation,profile,at,areas,area_revision)
+                VALUES(1,1,'Hunt',12,'[]','area-revision');
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES('previous','request',1,1,1,'assign_training_script','done',1,60);
+            PRAGMA user_version=62;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM training_frames WHERE character=1 AND area_revision='area-revision'")
+            .unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands WHERE id='previous' AND status='done'")
+            .unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM training_script_catalogs").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_53_adds_group_alert_mutes_without_changing_rosters_or_alert_rules() {

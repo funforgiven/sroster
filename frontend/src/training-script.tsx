@@ -11,6 +11,7 @@ export type TrainingScriptTarget = { profile: string; camp: string };
 type Assignment = TrainingScriptTarget & {
   expected_revision: string;
   script_id: number | null;
+  local_script_id?: string;
   scope?: "saved";
 };
 type Request = { action: "assign_training_script"; request_id: string; parameters: Assignment };
@@ -40,6 +41,8 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
   const eligible = canWrite && character.online && profile !== null && !!camp && revision !== null;
   const library = useRouteLibrary(character.id, eligible);
   const entry = library.error ? undefined : library.data?.scripts.find((script) => String(script.id) === selected);
+  const localChoices = saved ? sample?.local_scripts ?? [] : [];
+  const local = localChoices.find((choice) => `local:${choice.id}` === selected);
   const route = useQuery({
     queryKey: ["training-script-source", character.id, entry?.id],
     meta: { characterAccess: true },
@@ -57,14 +60,16 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
   }, [client, id, save.status]);
 
   const clear = saved && area?.has_script === true && selected === "clear";
-  const scriptId = clear ? null : entry && !route.error && route.data?.training_compatible === true ? entry.id : undefined;
+  const scriptId = clear || local ? null : entry && !route.error && route.data?.training_compatible === true ? entry.id : undefined;
   const proposed: Assignment | undefined = eligible && scriptId !== undefined ? {
     profile, camp, expected_revision: revision, script_id: scriptId, scope: saved ? "saved" : undefined,
+    local_script_id: local?.id,
   } : undefined;
   const current = review && proposed && proposed.profile === review.profile && proposed.camp === review.camp
     && proposed.expected_revision === review.expected_revision && proposed.script_id === review.script_id
-    && proposed.scope === review.scope;
+    && proposed.scope === review.scope && proposed.local_script_id === review.local_script_id;
   const confirmed = current ? review : undefined;
+  const removing = review?.script_id === null && review.local_script_id === undefined;
 
   return <section className="panel stack" aria-labelledby="training-script-heading">
     <h2 id="training-script-heading">Training walk script</h2>
@@ -83,26 +88,31 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
     </label>}
     {eligible && <>
       {saved && <p>{area?.has_script ? "A script is assigned." : "No script is assigned."}</p>}
-      {(area?.has_script === true || (library.data?.scripts.length ?? 0) > 0) && <label>Walk script{" "}
+      {(area?.has_script === true || (library.data?.scripts.length ?? 0) > 0 || localChoices.length > 0) && <label>Walk script{" "}
         <select autoFocus={!!target} value={selected} disabled={save.blocked} onChange={(event) => {
           setSelected(event.target.value);
           setReview(undefined);
         }}>
           <option value="">Choose a script</option>
           {area?.has_script === true && <option value="clear">No script</option>}
-          {library.data?.scripts.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+          {localChoices.length > 0 && <optgroup label="On the phBot PC">
+            {localChoices.map((option) => <option key={option.id} value={`local:${option.id}`}>{option.label}</option>)}
+          </optgroup>}
+          {!!library.data?.scripts.length && <optgroup label="From your library">
+            {library.data.scripts.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+          </optgroup>}
         </select>
       </label>}
       {library.error ? <p role="alert">{library.error.message}</p>
         : !library.data ? <p role="status">Loading saved scripts…</p>
-          : library.data.scripts.length === 0 && <p>
+          : library.data.scripts.length === 0 && localChoices.length === 0 && <p>
             Save a walk script from the <Link to="/characters/$id" params={{ id }} search={{ panel: "map" }}>character map</Link>.
           </p>}
       {route.error && <p role="alert">{route.error.message}</p>}
       {entry && route.data?.training_compatible === false &&
         <p role="status">This script contains commands outside the supported walk, wait and teleport format.</p>}
       {review && <p>
-        {review.script_id === null ? "Clear the walk script for" : `Assign ${entry?.name ?? "the selected script"} to`}
+        {removing ? "Clear the walk script for" : `Assign ${local?.label ?? entry?.name ?? "the selected script"} to`}
         {" "}{review.camp} on {character.name} in {profileLabel(review.profile)}.
         {!current && " The target changed. Review the current area again."}
       </p>}
@@ -112,7 +122,7 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
         <Button type="button" disabled={save.blocked} onClick={() => {
           save.submit({ action: "assign_training_script", request_id: crypto.randomUUID(), parameters: confirmed });
           setReview(undefined);
-        }}>{confirmed.script_id === null ? "Confirm removal" : "Confirm assignment"}</Button>
+        }}>{removing ? "Confirm removal" : "Confirm assignment"}</Button>
         <Button type="button" variant="outline" disabled={save.blocked} onClick={() => setReview(undefined)}>Cancel review</Button>
       </> : eligible && <Button type="button" disabled={!proposed || save.blocked} onClick={() => setReview(proposed)}>
         {clear ? "Review removal" : "Review assignment"}
