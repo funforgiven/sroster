@@ -23,6 +23,7 @@ import { useSession } from "./lib/session";
 import { useLiveRoster } from "./lib/live";
 import { PartyView } from "./roster";
 import { parseCharacterPanel, type CharacterPanel } from "./lib/character-panels";
+import { gallerySearch } from "./lib/layout-gallery";
 import "./app.css";
 
 const queries = new QueryClient({
@@ -39,6 +40,7 @@ function DashboardLayout() {
   const user = session.data?.user;
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const marketPage = pathname.replace(/\/$/, "") === "/market";
+  const galleryPage = pathname === "/layouts" || pathname.startsWith("/layouts/");
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
   const online = useLiveRoster(!!user && !publicPage);
   const [failure, setFailure] = useState("");
@@ -68,6 +70,7 @@ function DashboardLayout() {
                 <Link to="/map">World map</Link>
                 <Link to="/items">Items</Link>
                 <Link to="/market">Market</Link>
+                <Link to="/layouts">Layouts</Link>
                 <Link to="/history">History</Link>
                 <Link to="/schedules">Schedules</Link>
                 <Link to="/notes">Notes</Link>
@@ -100,7 +103,7 @@ function DashboardLayout() {
         {!publicPage && user?.locked && (
           <p role="status">Dashboard locked. Live views are read-only.</p>
         )}
-        {publicPage || marketPage ? (
+        {publicPage || marketPage || galleryPage ? (
           <Outlet />
         ) : session.isPending ? (
           <p role="status">Opening Sroster…</p>
@@ -113,6 +116,7 @@ function DashboardLayout() {
             <p className="eyebrow">Silkroad Online</p>
             <h1>Party roster</h1>
             <Link to="/market">Browse the market</Link>
+            <Link to="/layouts">Browse layouts</Link>
             <p>
               Sign in to see your characters, follow their progress, and connect
               your phBot installations.
@@ -235,6 +239,26 @@ const market = createRoute({
   path: "/market",
   component: lazyRouteComponent(() => import("./market")),
 });
+const Gallery = lazyRouteComponent(() => import("./layout-gallery"), "LayoutGallery");
+const PublishedLayout = lazyRouteComponent(() => import("./layout-gallery"), "PublishedLayout");
+const gallery = createRoute({
+  getParentRoute: () => root,
+  path: "/layouts",
+  validateSearch: gallerySearch,
+  component: () => {
+    const navigate = gallery.useNavigate();
+    return <Gallery search={gallery.useSearch()} select={(search) => void navigate({ search })} />;
+  },
+});
+const publication = createRoute({
+  getParentRoute: () => root,
+  path: "/layouts/$id",
+  validateSearch: gallerySearch,
+  component: () => {
+    const { id } = publication.useParams();
+    return <PublishedLayout key={id} id={id} search={publication.useSearch()} />;
+  },
+});
 const items = createRoute({
   getParentRoute: () => root,
   path: "/items",
@@ -264,6 +288,8 @@ const router = createRouter({
     history,
     items,
     market,
+    gallery,
+    publication,
     notes,
     alerts,
     notifications,

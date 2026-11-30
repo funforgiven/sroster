@@ -7,6 +7,8 @@ import { FlowCardsEditor, type FlowBlock } from "./flow-cards-editor";
 import { useLayoutDevice } from "./lib/layout-device";
 import { useSession } from "./lib/session";
 import { applyLiveVisibility } from "./lib/dashboard-visibility";
+import { galleryPath, useGalleryChange, type Adoptions, type RosterBoard } from "./lib/layout-gallery";
+import { ShareLayout, StopUsingLayout } from "./layout-sharing";
 
 import {
   DashboardGrid,
@@ -32,6 +34,7 @@ type Settings = {
 type Response = {
   settings: Settings;
   preset: { name: string; devices: Devices; grid: Grids };
+  adoptions?: Adoptions<RosterBoard>;
 };
 const key = ["dashboard-layouts"];
 const path = "/api/roster/layouts";
@@ -56,6 +59,7 @@ export default function DashboardLayout({
 }) {
   const { data: session } = useSession();
   const queries = useQueryClient();
+  const adoptedChoice = useGalleryChange();
   const query = useQuery({ queryKey: key, queryFn: () => api<Response>(path), refetchInterval: 30000 });
   const viewport = useLayoutDevice();
   const [editingId, setEditingId] = useState<string>();
@@ -84,9 +88,10 @@ export default function DashboardLayout({
   const edit = !!current;
   const displayLayout = current ?? active;
   const screen = edit ? device : viewport;
-  const blocks = (displayLayout ?? preset).devices[screen];
-  const saving = !csrf || !!session?.user?.locked || change.isPending;
-  const board = (displayLayout ?? preset).grid[screen];
+  const shared = edit ? null : query.data.adoptions?.[screen];
+  const blocks = shared?.board.blocks ?? (displayLayout ?? preset).devices[screen];
+  const saving = !csrf || !!session?.user?.locked || change.isPending || adoptedChoice.change.isPending;
+  const board = shared?.board.grid ?? (displayLayout ?? preset).grid[screen];
   const liveHidden = settings.live_hidden ?? { computer: false, phone: false };
   const layoutShowsLive = (board.mode === "advanced" ? board.blocks : blocks)
     .some((block) => block.kind === "live" && block.visible);
@@ -147,16 +152,23 @@ export default function DashboardLayout({
   return (
     <>
       <div className="actions layout-toolbar">
-        {(managing ? devices : [viewport]).map((target) => <label key={target}>
+        {(managing ? devices : [viewport]).map((target) => {
+          const incoming = query.data?.adoptions?.[target];
+          return <label key={target}>
           {deviceNames[target]} {managing ? "default" : "layout"}{" "}
           <select
             disabled={saving}
-            value={defaults[target] ?? ""}
+            value={incoming ? "gallery" : defaults[target] ?? ""}
             onChange={(e) => {
+              if (incoming && !e.target.value) {
+                adoptedChoice.change.mutate({ url: `${galleryPath}/${incoming.id}/use`, method: "DELETE" });
+                return;
+              }
               save({ defaults: { ...defaults, [target]: e.target.value || null } },
                 undefined, managing ? undefined : () => openEditor());
             }}
           >
+            {incoming && <option value="gallery" disabled>{incoming.title} · Gallery</option>}
             <option value="">{preset.name}</option>
             {settings.layouts.map((l) => (
               <option key={l.id} value={l.id}>
@@ -164,7 +176,9 @@ export default function DashboardLayout({
               </option>
             ))}
           </select>
-        </label>)}
+        </label>;
+        })}
+        {shared && !managing && <StopUsingLayout id={shared.id} disabled={saving} />}
         {managing && settings.layouts.length > 0 && <label>
           Edit layout{" "}
           <select value={current?.id ?? ""} onChange={(event) => openEditor(event.target.value || undefined)}>
@@ -175,7 +189,7 @@ export default function DashboardLayout({
         {!managing && !edit && (
           <Button
             variant="outline"
-            disabled={saving}
+            disabled={saving || !!shared}
             onClick={() => {
               if (!active) create();
               else openEditor(active.id);
@@ -192,6 +206,9 @@ export default function DashboardLayout({
           New layout
         </Button>
         {!managing && <Link to="/preferences" search={{ section: "appearance" }} hash="dashboard-layouts">Manage dashboard layouts</Link>}
+        <Link to="/layouts" search={{ surface: "roster" }}>Layouts gallery</Link>
+        {(!managing || edit) && <ShareLayout key={displayLayout?.id ?? "preset"}
+          source={displayLayout} surface="roster" device={screen} disabled={saving || !!shared} />}
         {!managing && !edit && (layoutShowsLive ? (
           <Button
             variant="outline"
@@ -204,13 +221,14 @@ export default function DashboardLayout({
           </Button>
         ) : <span>Live panel hidden by this layout</span>)}
       </div>
-      {(change.error || query.error) && (
+      {(change.error || query.error || adoptedChoice.change.error) && (
         <p role="alert">
-          {(change.error ?? query.error)?.message}{" "}
+          {(change.error ?? query.error ?? adoptedChoice.change.error)?.message}{" "}
           <Button
             variant="outline"
             onClick={() => {
               change.reset();
+              adoptedChoice.change.reset();
               void query.refetch();
             }}
           >
@@ -355,7 +373,7 @@ export default function DashboardLayout({
       )}
       {(!managing || edit) && (board.mode === "advanced" ? (
         <DashboardGrid
-          key={(displayLayout?.id ?? "preset") + screen}
+          key={(shared?.id ?? displayLayout?.id ?? "preset") + screen}
           board={hideLive ? { ...board, blocks: applyLiveVisibility(board.blocks, true) } : board}
           panels={displayPanels}
           edit={edit}

@@ -6,6 +6,8 @@ import { FlowCardsEditor } from "./flow-cards-editor";
 import { api, type Character } from "./lib/api";
 import { display } from "./measurements";
 import { levelDuration } from "./lib/history-events";
+import { galleryPath, useGalleryChange, type Adoptions, type OverviewBoard } from "./lib/layout-gallery";
+import { ShareLayout, StopUsingLayout } from "./layout-sharing";
 import { useSession } from "./lib/session";
 import { useLayoutDevice } from "./lib/layout-device";
 import {
@@ -15,7 +17,7 @@ import {
   type Settings, type Tile, type TileGroup, type TileKind,
 } from "./lib/overview-layouts";
 
-type Response = { settings: Settings; preset: { name: string; devices: Devices } };
+type Response = { settings: Settings; preset: { name: string; devices: Devices }; adoptions?: Adoptions<OverviewBoard> };
 const path = "/api/preferences/overview-layouts";
 const key = ["overview-layouts"];
 const asItComes = "preset";
@@ -83,6 +85,7 @@ function TilesEditor({ group, tiles, disabled, update }: {
 
 export function OverviewLayoutPreferences() {
   const { query, save, disabled } = useOverviewLayouts();
+  const adoptedChoice = useGalleryChange();
   const screen = useLayoutDevice();
   const [selected, setSelected] = useState("");
   const [device, setDevice] = useState<Device>(screen);
@@ -118,15 +121,25 @@ export function OverviewLayoutPreferences() {
   return <section id="overview-layouts" className="panel layout-editor">
     <h2>Character Overview layouts</h2>
     <div className="actions">
-      {devices.map((device) => <label key={device}>
+      {devices.map((device) => {
+        const incoming = data.adoptions?.[device];
+        return <label key={device}>
         {deviceNames[device]} default{" "}
-        <select disabled={disabled} value={settings.defaults[device] ?? asItComes}
-          onChange={(event) => save.mutate({ ...settings, defaults: {
-            ...settings.defaults, [device]: event.target.value === asItComes ? null : event.target.value,
-          } })}>
+        <select disabled={disabled || adoptedChoice.change.isPending} value={incoming ? "gallery" : settings.defaults[device] ?? asItComes}
+          onChange={(event) => {
+            const selection = event.target.value;
+            if (incoming && selection === asItComes) {
+              adoptedChoice.change.mutate({ url: `${galleryPath}/${incoming.id}/use`, method: "DELETE" });
+            } else {
+              save.mutate({ ...settings, defaults: { ...settings.defaults, [device]: selection === asItComes ? null : selection } });
+            }
+          }}>
+          {incoming && <option value="gallery" disabled>{incoming.title} · Gallery</option>}
           <Choices data={data} />
         </select>
-      </label>)}
+      </label>;
+      })}
+      <Link to="/layouts" search={{ surface: "overview" }}>Layouts gallery</Link>
     </div>
     <div className="actions">
       <Button variant="outline" disabled={disabled} onClick={() => create()}>New Overview layout</Button>
@@ -166,6 +179,7 @@ export function OverviewLayoutPreferences() {
         tiles={board.find((block) => block.kind === group)?.tiles ?? []} disabled={disabled}
         update={(tiles) => updateBoard(board.map((block) => block.kind === group ? { ...block, tiles } : block))} />)}
       <div className="actions">
+        <ShareLayout key={editing.id} source={editing} surface="overview" device={device} disabled={disabled} />
         <Button variant="outline" disabled={disabled} onClick={() => update({ ...editing,
           devices: { ...editing.devices, [device]: preset.devices[device] },
         })}>Restore this device</Button>
@@ -179,6 +193,7 @@ export function OverviewLayoutPreferences() {
       {confirm && <p>Characters using this layout revert to their account defaults.</p>}
     </>}
     {save.error && <ReloadLayouts message={save.error.message} reload={() => { save.reset(); void query.refetch(); }} />}
+    {adoptedChoice.change.error && <p role="alert">{adoptedChoice.change.error.message}</p>}
   </section>;
 }
 
@@ -214,8 +229,11 @@ export function OverviewLayout({ character, cards }: { character: Character; car
   const active = data && activeLayout(data.settings, id, device);
   const selected = data && overrideFor(data.settings, id, device);
   const defaultId = data?.settings.defaults[device];
-  const inheritedName = data?.settings.layouts.find((layout) => layout.id === defaultId)?.name ?? "As it comes";
-  const board = (data?.settings.layouts.find((layout) => layout.id === active)?.devices ?? data?.preset.devices)?.[device] ?? fallbackBoard(device);
+  const defaultAdoption = data?.adoptions?.[device];
+  const adopted = selected ? null : defaultAdoption;
+  const inheritedName = defaultAdoption?.title ?? data?.settings.layouts.find((layout) => layout.id === defaultId)?.name ?? "As it comes";
+  const personal = data?.settings.layouts.find((layout) => layout.id === active);
+  const board = adopted?.board.blocks ?? (personal?.devices ?? data?.preset.devices)?.[device] ?? fallbackBoard(device);
   const visible = board.filter((block) => block.visible);
   const measure = visible.some((block) => needsMetrics(block.kind)
     || block.tiles?.some((tile) => tile.visible && needsMetrics(tile.kind)));
@@ -257,6 +275,9 @@ export function OverviewLayout({ character, cards }: { character: Character; car
         </select>
       </label>}
       <Link to="/preferences" search={{ section: "appearance" }} hash="overview-layouts">Manage Overview layouts</Link>
+      <Link to="/layouts" search={{ surface: "overview" }}>Layouts gallery</Link>
+      {adopted && <StopUsingLayout id={adopted.id} disabled={disabled} />}
+      <ShareLayout key={personal?.id ?? "preset"} source={personal} surface="overview" device={device} disabled={disabled || !!adopted} />
     </div>
     {failure && <ReloadLayouts message={failure.message}
       reload={() => { save.reset(); void query.refetch(); }} />}
