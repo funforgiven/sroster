@@ -901,6 +901,71 @@ async fn quest_options_bind_to_the_saved_profile_and_gameplay_grant() {
 }
 
 #[tokio::test]
+async fn trade_options_expose_only_reported_fields_and_cancel_after_profile_change() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+    let values = json!({"trade.Repeat Trade Loop":false,"trade.Repeat Trade Loop Count":0,
+        "trade.Attack Radius":25,"trade.transport_mode":"stay_on"});
+    let keys: Vec<_> = values.as_object().unwrap().keys().collect();
+    let revision = "a".repeat(64);
+    assert_eq!(send("/v1/report", json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":"Hunt","bot_controls":true,"trade_options_edit_revision":revision,"trade_options_edit_keys":keys})).await.status(), 204);
+    let frame = |values| json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt","revision":revision,"values":values});
+    assert_eq!(send("/v1/trade_options", frame(json!({"trade.Loop":[]}))).await.status(), 400);
+    assert_eq!(send("/v1/trade_options", frame(values.clone())).await.status(), 204);
+    let get = async || api.clone().oneshot(Request::get("/api/characters/1/trade_options")
+        .header("cookie", format!("sroster_session={friend}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    let response = get().await;
+    assert_eq!(response.status(), 200);
+    let read: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(read["values"], values);
+    assert_eq!(read["fields"].as_array().unwrap().last().unwrap()["choices"].as_array().unwrap().len(), 3);
+    let queue = async |changes: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}"))
+        .header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"set_trade_options","request_id":uuid::Uuid::new_v4(),
+            "parameters":{"profile":"Hunt","expected_revision":revision,"changes":changes}}).to_string())).unwrap())
+        .await.unwrap().status();
+    let changes = json!({"trade.transport_mode":"remount","trade.Repeat Trade Loop Count":10000,"trade.Attack Radius":0});
+    assert_eq!(queue(changes.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(json!({"trade.transport_mode":"other"})).await, 400);
+    assert_eq!(queue(json!({"trade.Attack Radius":1001})).await, 400);
+    assert_eq!(queue(json!({"trade.Attack Thieves":true})).await, 409);
+    assert_eq!(queue(json!({"trade.transport_mode":"stay_on"})).await, 409);
+    assert_eq!(queue(changes.clone()).await, 202);
+    let target = json!({"server":"Legion","name":"Blade"});
+    let claimed = send("/v1/commands/next", target.clone()).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(claim["command"]["parameters"]["changes"], changes);
+    assert_eq!(queue(changes).await, 202);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','Another') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let claimed = send("/v1/commands/next", target).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(claim["command"].is_null());
+}
+
+#[tokio::test]
 async fn town_commands_bind_to_the_independent_saved_profile_frame() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

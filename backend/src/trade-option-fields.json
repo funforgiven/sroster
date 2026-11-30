@@ -1,0 +1,13 @@
+[
+  {"section":"Options","group":"Loop","key":"trade.Repeat Trade Loop","label":"Repeat trade loop","unit":"toggle"},
+  {"section":"Options","group":"Loop","key":"trade.Repeat Trade Loop Count","label":"Loop count","unit":"count","max":10000},
+  {"section":"Options","group":"Loop","key":"trade.Use Return Scroll","label":"Use return scroll after loop completes","unit":"toggle"},
+  {"section":"Options","group":"Loop","key":"trade.Skip Town Loop","label":"Skip town loop","unit":"toggle"},
+  {"section":"Options","group":"Transport and combat","key":"trade.Attack Thieves","label":"Attack spawned thieves","unit":"toggle"},
+  {"section":"Options","group":"Transport and combat","key":"trade.Attack Radius","label":"Attack radius","unit":"count","max":1000},
+  {"section":"Options","group":"Transport and combat","key":"trade.transport_mode","label":"Transport behavior","unit":"choice","choices":[
+    {"value":"stay_on","label":"Stay on transport"},
+    {"value":"stay_off","label":"Stay off transport"},
+    {"value":"remount","label":"Remount transport"}
+  ]}
+]

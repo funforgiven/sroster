@@ -582,6 +582,21 @@ QUEST_OPTION_FIELDS = {
     },
 }
 
+TRADE_OPTION_SECTIONS = {"trade": "Trade"}
+TRADE_OPTION_FIELDS = {"trade": {
+    **{name: ("toggle", None) for name in (
+        "Repeat Trade Loop", "Attack Thieves", "Use Return Scroll", "Skip Town Loop",
+    )},
+    "Repeat Trade Loop Count": ("count", 10000),
+    "Attack Radius": ("count", 1000),
+}}
+TRADE_TRANSPORT_FLAGS = {
+    "stay_on": "Stay On Transport",
+    "stay_off": "Stay Off Transport",
+    "remount": "Remount",
+}
+TRADE_TRANSPORT_MODE = "trade.transport_mode"
+
 PET_SECTIONS = {"attack": "Attack Pet", "fellow": "Fellow Pet"}
 PET_FIELDS = {
     "attack": {
@@ -733,6 +748,16 @@ def quest_option_fields(profile):
     return read_profile_fields(profile, QUEST_OPTION_SECTIONS, QUEST_OPTION_FIELDS)
 
 
+def trade_option_fields(profile):
+    values = read_profile_fields(profile, TRADE_OPTION_SECTIONS, TRADE_OPTION_FIELDS) or {}
+    native = profile_section(profile, "Trade")
+    if isinstance(native, dict):
+        flags = {mode: native.get(key) for mode, key in TRADE_TRANSPORT_FLAGS.items()}
+        if all(type(flag) is bool for flag in flags.values()) and sum(flags.values()) == 1:
+            values[TRADE_TRANSPORT_MODE] = next(mode for mode, flag in flags.items() if flag)
+    return values or None
+
+
 def party_fields(profile):
     values = read_profile_fields(profile, PARTY_SECTIONS, PARTY_FIELDS) or {}
     native = profile_section(profile, PARTY_SECTIONS["party"])
@@ -794,6 +819,10 @@ def pet_revision(session, profile, values):
 
 def quest_option_revision(session, profile, values):
     return mastery_revision(session, "quest_options:" + profile, values)
+
+
+def trade_option_revision(session, profile, values):
+    return mastery_revision(session, "trade_options:" + profile, values)
 
 
 def valid_member_list_edit(previous, desired, unit):
@@ -872,6 +901,22 @@ def edit_pet(saved, current, changes):
 
 def edit_quest_options(saved, current, changes):
     return edit_profile_fields(saved, current, changes, QUEST_OPTION_SECTIONS, QUEST_OPTION_FIELDS)
+
+
+def edit_trade_options(saved, current, changes):
+    if not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys():
+        return None
+    updated = deepcopy(saved)
+    ordinary = {key: value for key, value in changes.items() if key != TRADE_TRANSPORT_MODE}
+    if not patch_profile_fields(updated, current, ordinary, TRADE_OPTION_SECTIONS, TRADE_OPTION_FIELDS):
+        return None
+    if TRADE_TRANSPORT_MODE in changes:
+        mode = changes[TRADE_TRANSPORT_MODE]
+        if not isinstance(mode, str) or mode not in TRADE_TRANSPORT_FLAGS:
+            return None
+        updated["Trade"].update({key: candidate == mode for candidate, key in TRADE_TRANSPORT_FLAGS.items()})
+    result = trade_option_fields(updated)
+    return (result, updated) if result != current else None
 
 
 def edit_party(saved, current, changes):
@@ -3582,7 +3627,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                                         ("auto_configure", auto_configure_fields, auto_configure_revision),
                                         ("bot_notifications", bot_notification_fields, bot_notification_revision),
                                         ("pet", pet_fields, pet_revision),
-                                        ("quest_options", quest_option_fields, quest_option_revision)):
+                                        ("quest_options", quest_option_fields, quest_option_revision),
+                                        ("trade_options", trade_option_fields, trade_option_revision)):
         values = reader(profile)
         revision = None
         if (values and writable_profile and data.get("bot_controls") is True
@@ -4560,6 +4606,7 @@ PROFILE_WRITES = {
     "set_bot_notifications": ("bot_notifications", "changes"),
     "set_pet": ("pet", "changes"),
     "set_quest_options": ("quest_options", "changes"),
+    "set_trade_options": ("trade_options", "changes"),
     "edit_training_area": ("training_area_edit", "changes"),
     "edit_training_condition": ("training_conditions", "changes"),
     "edit_training_flowers": ("training_flowers", "changes"),
@@ -4577,6 +4624,7 @@ PROFILE_FIELD_WRITES = {
     "set_bot_notifications": (bot_notification_fields, bot_notification_revision, edit_bot_notifications),
     "set_pet": (pet_fields, pet_revision, edit_pet),
     "set_quest_options": (quest_option_fields, quest_option_revision, edit_quest_options),
+    "set_trade_options": (trade_option_fields, trade_option_revision, edit_trade_options),
     "edit_training_area": (editable_training_areas, training_area_edit_revision, edit_training_area),
     "edit_training_condition": (training_condition_state, training_condition_revision, edit_training_condition),
     "edit_training_flowers": (training_flower_state, training_flower_revision, edit_training_flowers),

@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 68;
+const SCHEMA_VERSION: i64 = 69;
 
 #[derive(Clone)]
 pub struct App {
@@ -239,6 +239,28 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_68_adds_trade_settings_and_keeps_existing_command_accounts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(&include_str!("schema.sql").replace(",'set_trade_options'", "")).unwrap();
+        db.execute_batch("DROP TABLE trade_option_frames;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(68,'previous','request',1,1,1,'edit_quest_rules','done',1,60);
+            PRAGMA user_version=68;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands g JOIN command_accounts a ON a.command=g.id
+            WHERE g.id='previous' AND g.rowid=68 AND g.status='done' AND a.account=1").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM trade_option_frames").unwrap().exists([]).unwrap());
+        db.execute("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('trade','request-trade',1,1,1,'set_trade_options','queued',2,60)", []).unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_67_adds_alchemy_item_scope_without_changing_appearance() {

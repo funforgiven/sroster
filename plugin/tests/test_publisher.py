@@ -1884,6 +1884,54 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.plugin.quest_option_fields({"Loop": {"Higher Quests": False, "Higher Quests Level": 0}}),
                          {"loop.Higher Quests": False, "loop.Higher Quests Level": 0})
 
+    def test_trade_options_publish_and_edit_one_transport_mode_without_touching_the_route(self):
+        fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "trade-option-fields.json"
+        catalog = json.loads(fields_path.read_text())
+        mode_key = self.plugin.TRADE_TRANSPORT_MODE
+        self.assertEqual({field["key"]: (field["unit"], field.get("max")) for field in catalog if field["key"] != mode_key},
+                         {f"trade.{key}": rule for key, rule in self.plugin.TRADE_OPTION_FIELDS["trade"].items()})
+        self.assertEqual([choice["value"] for choice in catalog[-1]["choices"]], list(self.plugin.TRADE_TRANSPORT_FLAGS))
+        native = {"Trade": {"Repeat Trade Loop": False, "Repeat Trade Loop Count": 0, "Attack Thieves": False,
+                            "Attack Radius": 25, "Use Return Scroll": False, "Skip Town Loop": False,
+                            "Stay On Transport": True, "Stay Off Transport": False, "Remount": False,
+                            "Loop": [{"local_only": "private-fixture"}]}, "Other": {"preserve": True}}
+        self.plugin.get_profile.return_value = "Hunt"
+        path = self.root / "Legion_Blade.Hunt.json"
+        path.write_text(json.dumps(native))
+        config = {**self.config, "command_characters": [
+            {"server": "Legion", "name": "Blade", "settings": ["trade_options"]},
+        ]}
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report = self.plugin.collect(self.plugin.get_character_data())
+            report["bot_controls"] = True
+            self.plugin.publish(config, report, {}, protection=(str(path), path.name))
+            frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "trade_options")
+        observed = self.plugin.trade_option_fields(native)
+        self.assertEqual(frame["values"], observed)
+        self.assertEqual(observed[mode_key], "stay_on")
+        self.assertEqual(report["trade_options_edit_keys"], sorted(observed))
+        self.assertEqual(frame["revision"], report["trade_options_edit_revision"])
+        self.assertNotIn("private-fixture", json.dumps(frame))
+        for mode, flag in self.plugin.TRADE_TRANSPORT_FLAGS.items():
+            changes = {mode_key: mode, "trade.Attack Radius": 0, "trade.Repeat Trade Loop Count": 10000}
+            command = {"action": "set_trade_options", "parameters": {
+                "profile": "Hunt", "expected_revision": frame["revision"], "changes": changes,
+            }}
+            desired, updated = self.plugin.prepare_profile_edit(config, {}, command, native)
+            self.assertEqual(desired, {**observed, **changes})
+            self.assertTrue(updated["Trade"][flag])
+            self.assertEqual(sum(updated["Trade"][key] for key in self.plugin.TRADE_TRANSPORT_FLAGS.values()), 1)
+            self.assertFalse(updated["Trade"]["Repeat Trade Loop"])
+            self.assertEqual(updated["Trade"]["Loop"], native["Trade"]["Loop"])
+            self.assertEqual(updated["Other"], native["Other"])
+            self.assertIsNone(self.plugin.prepare_profile_edit(config, {}, command, updated))
+        conflict = {"Trade": {**native["Trade"], "Remount": True}}
+        self.assertNotIn(mode_key, self.plugin.trade_option_fields(conflict))
+        self.assertIsNone(self.plugin.edit_trade_options(conflict, self.plugin.trade_option_fields(conflict), {mode_key: "stay_off"}))
+        for invalid in ({mode_key: "unknown"}, {mode_key: ["stay_on"]}, {"trade.Attack Radius": 1001},
+                        {"trade.Repeat Trade Loop Count": False}, {"trade.Loop": []}):
+            self.assertIsNone(self.plugin.edit_trade_options(native, observed, invalid))
+
     def test_pet_settings_publish_and_edit_active_native_sections(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "pet-fields.json"
         catalog = json.loads(fields_path.read_text())

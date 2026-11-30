@@ -1,8 +1,11 @@
-import { Button } from "./components/ui/button";
+import { useState } from "react";
+import { Tabs } from "@base-ui/react/tabs";
+import { Button, buttonVariants } from "./components/ui/button";
 import { Gameplay } from "./gameplay";
 import type { Character } from "./lib/api";
 import { display, ItemTable, useCharacterContainers } from "./measurements";
 import { profileLabel } from "./native-selection";
+import { SavedProfileSettings } from "./profile-settings";
 
 const cargoSections = [
   ["transport", "Transport cargo"],
@@ -15,14 +18,20 @@ export default function CharacterTrade({ id, character, canWrite, csrf }: {
   canWrite: boolean;
   csrf: string;
 }) {
-  const cargo = useCharacterContainers(id);
+  const [tab, setTab] = useState<"loop" | "options">("loop");
+  const cargo = useCharacterContainers(id, tab === "loop");
   const jobType = typeof character.job_type === "string" ? character.job_type : "";
   const nickname = typeof character.job_name === "string" ? character.job_name : "";
   const level = typeof character.job_level === "number" ? character.job_level : null;
   const progress = typeof character.job_xp === "number" && typeof character.job_max_xp === "number"
     ? `${display(character.job_xp)} / ${display(character.job_max_xp)} EXP`
     : null;
-  return <div className="stack">
+  return <Tabs.Root value={tab} onValueChange={setTab} className="stack">
+    <Tabs.List className="actions inventory-tabs" aria-label="Trade views">
+      <Tabs.Tab value="loop" className={buttonVariants({ variant: "outline" })}>Loop</Tabs.Tab>
+      <Tabs.Tab value="options" className={buttonVariants({ variant: "outline" })}>Options</Tabs.Tab>
+    </Tabs.List>
+    <Tabs.Panel value="loop" keepMounted><div className="stack">
     <section className="panel">
       <h2>Trade loop</h2>
       <dl>
@@ -63,5 +72,10 @@ export default function CharacterTrade({ id, character, canWrite, csrf }: {
           </section>;
         })}
     </section>
-  </div>;
+    </div></Tabs.Panel>
+    <Tabs.Panel value="options" keepMounted>
+      <SavedProfileSettings id={id} character={character} canWrite={canWrite} csrf={csrf}
+        panel="trade_options" section="Options" visible={tab === "options"} />
+    </Tabs.Panel>
+  </Tabs.Root>;
 }
