@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS inventory_containers (
     account INTEGER REFERENCES sroster_gameaccount(id),
     at INTEGER NOT NULL,
     contents TEXT CHECK (contents IS NULL OR json_valid(contents)),
+    changed_at INTEGER,
     PRIMARY KEY(character,kind)
 );
 

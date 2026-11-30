@@ -658,6 +658,45 @@ async fn private_containers_bind_to_the_character_report_and_current_grant() {
         json!([])
     );
     assert!(result["containers"]["pickup_pet"]["contents"].is_null());
+    for (delta, stock, expected_change) in [
+        (1, json!({"size":32,"items":[]}), at),
+        (
+            2,
+            json!({"size":32,"items":[{"slot":2,"name":"Potion"},{"slot":1,"name":"Arrow"}]}),
+            at + 2,
+        ),
+        (
+            3,
+            json!({"size":32,"items":[{"slot":1,"name":"Arrow"},{"slot":2,"name":"Potion"}]}),
+            at + 2,
+        ),
+    ] {
+        app.db(move |db| {
+            db.execute(
+                "UPDATE sroster_character SET reported_at=?1 WHERE id=1",
+                [at + delta],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            api.clone()
+                .oneshot(publish(at + delta, json!({"storage": stock})))
+                .await
+                .unwrap()
+                .status(),
+            204
+        );
+        let reply = api.clone().oneshot(read()).await.unwrap();
+        let result: Value =
+            serde_json::from_slice(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap();
+        assert_eq!(result["containers"]["storage"]["at"], at + delta);
+        assert_eq!(
+            result["containers"]["storage"]["changed_at"],
+            expected_change
+        );
+    }
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
         Ok(())
@@ -693,14 +732,14 @@ async fn item_search_filters_current_visibility_unicode_names_sources_and_pages(
             [json!({"inventory":bag}).to_string()],
         )?;
         db.execute(
-            "INSERT INTO inventory_containers VALUES (1,'storage',1,NULL,unixepoch(),?1)",
+            "INSERT INTO inventory_containers(character,kind,installation,account,at,contents) VALUES (1,'storage',1,NULL,unixepoch(),?1)",
             [json!({"size":3,"items":[{"slot":1,"name":"Élixir MP","quantity":8}]}).to_string()],
         )?;
-        db.execute("INSERT INTO inventory_containers VALUES(1,'pickup_pet',1,NULL,unixepoch(),?1)",
+        db.execute("INSERT INTO inventory_containers(character,kind,installation,account,at,contents) VALUES(1,'pickup_pet',1,NULL,unixepoch(),?1)",
             [json!({"size":4,"items":[{"slot":0,"name":"HP Recovery Potion","quantity":11}]}).to_string()])?;
         db.execute_batch("INSERT INTO character_stalls VALUES(1,1,NULL,unixepoch(),unixepoch(),1);
             INSERT INTO stall_items VALUES(1,7,'HP Recovery Potion','hp recovery potion','other',3,9);
-            INSERT INTO inventory_containers VALUES(1,'equipment',1,NULL,unixepoch(),
+            INSERT INTO inventory_containers(character,kind,installation,account,at,contents) VALUES(1,'equipment',1,NULL,unixepoch(),
                 '{\"items\":[{\"slot\":0,\"name\":\"Antique Ring\"}]}');")?;
         Ok(())
     })

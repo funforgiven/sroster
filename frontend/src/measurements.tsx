@@ -68,6 +68,7 @@ export const containerNames = {
 type Kind = keyof typeof containerNames;
 interface Snapshot {
   at: number;
+  changed_at?: number;
   contents: { size: number; items: Item[] } | null;
 }
 
@@ -117,6 +118,12 @@ export function CharacterInventory({ id, bag }: { id: string; bag?: Item[] }) {
       </label>
       {!carried && sample && !query.isError && (
         <p>
+          {sample.changed_at !== undefined && (
+            <>
+              Current state first observed{" "}
+              {new Date(sample.changed_at * 1000).toLocaleString()} ·{" "}
+            </>
+          )}
           Last reported {new Date(sample.at * 1000).toLocaleString()}
           {sample.contents &&
             ` · ${sample.contents.items.length} of ${sample.contents.size} slots occupied`}

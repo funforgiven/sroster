@@ -66,6 +66,12 @@ fn initialize(db: &mut Connection) -> Result<()> {
     {
         tx.execute_batch("ALTER TABLE history_mark_targets ADD COLUMN last_report INTEGER;")?;
     }
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('inventory_containers') WHERE name='changed_at'")?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE inventory_containers ADD COLUMN changed_at INTEGER")?;
+    }
     if new_gold_samples {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
     }
