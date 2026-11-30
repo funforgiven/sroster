@@ -232,6 +232,7 @@ pub struct Previous {
     pub botting_since: Option<i64>,
     pub level: Option<i64>,
     pub gold: Option<i64>,
+    pub bank_gold: Option<i64>,
     pub job_level: Option<i64>,
     pub job_type: Option<String>,
     pub xp: Option<f64>,
@@ -261,7 +262,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
             let latest:Value=serde_json::from_str(&raw).map_err(|e|rusqlite::Error::FromSqlConversionFailure(4,rusqlite::types::Type::Text,Box::new(e)))?;
             Ok(Previous{installation:r.get(5)?,at:r.get(0)?,received:r.get(1)?,xp_samples:r.get(2)?,account:r.get(3)?,
                 dead:latest["dead"].as_bool(),botting:latest["botting"].as_bool(),botting_since:latest["botting_since"].as_i64(),
-                level:latest["level"].as_i64(),gold:latest["gold"].as_i64(),
+                level:latest["level"].as_i64(),gold:latest["gold"].as_i64(),bank_gold:latest["bank_gold"].as_i64(),
                 job_level:latest["job_level"].as_i64(),job_type:latest["job_type"].as_str().map(str::to_owned),
                 xp:latest["xp"].as_f64(),max_xp:latest["max_xp"].as_f64(),
                 sp:latest["sp"].as_f64(),kills:latest["kill_count"].as_i64()})
@@ -319,6 +320,12 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         previous.as_ref(),
         &measurements,
     )?;
+    if let Some(candidate) = report.measurements.get("storage_deposit")
+        && let Some(prior) =
+            previous_state.filter(|p| p.installation == Some(install) && now - p.received <= 90)
+    {
+        crate::gold::confirm_deposit(&tx, target, report.at, prior, &measurements, candidate)?;
+    }
     crate::progress::record(
         &tx,
         target,

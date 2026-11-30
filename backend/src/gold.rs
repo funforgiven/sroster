@@ -15,6 +15,7 @@ use crate::{
     db::{ApiError, App, Result},
     progress::day_start,
     roster::VISIBLE,
+    telemetry::Previous,
 };
 
 const RETENTION: i64 = 30 * 86400;
@@ -26,6 +27,61 @@ pub fn sample(db: &Connection, id: i64, account: Option<i64>, at: i64, balance: 
         params![id, account, at, balance],
     )?;
     Ok(())
+}
+
+/// A storage log describes phBot's intent. Accept it only across two matched
+/// native snapshots where the bank gained precisely that amount and the wallet fell.
+pub fn confirm_deposit(
+    db: &Connection,
+    character: i64,
+    at: i64,
+    prior: &Previous,
+    values: &Value,
+    candidate: &Value,
+) -> Result<()> {
+    let Some(amount) = candidate["amount"]
+        .as_i64()
+        .filter(|n| (1..=10_000_000_000_000_000).contains(n))
+    else {
+        return Ok(());
+    };
+    if prior.account.is_none()
+        || candidate["from_at"].as_i64() != Some(prior.at)
+        || !(1..=90).contains(&(at - prior.at))
+    {
+        return Ok(());
+    }
+    let bank_delta = values["bank_gold"]
+        .as_i64()
+        .filter(|n| *n >= 0)
+        .zip(prior.bank_gold.filter(|n| *n >= 0))
+        .map(|(after, before)| after - before);
+    let wallet_fell = values["gold"]
+        .as_i64()
+        .zip(prior.gold)
+        .is_some_and(|(after, before)| after >= 0 && after < before);
+    if bank_delta == Some(amount) && wallet_fell {
+        db.execute(
+            "INSERT INTO character_events(character,account,event_key,at,kind,amount)
+            VALUES(?1,?2,?3,?4,'storage_deposit',?5) ON CONFLICT(character,event_key) DO NOTHING",
+            params![
+                character,
+                prior.account,
+                format!("report:{at}:storage_deposit"),
+                at,
+                amount
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+#[derive(Copy, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Basis {
+    #[default]
+    Carried,
+    Adjusted,
 }
 
 pub fn prune(db: &Connection, now: i64) -> Result<()> {
@@ -62,6 +118,8 @@ pub struct Filter {
     days: Option<usize>,
     start: Option<String>,
     group: Option<Uuid>,
+    #[serde(default)]
+    basis: Basis,
 }
 
 fn bad_filter() -> ApiError {
@@ -103,31 +161,46 @@ impl Calendar {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Balance {
+    carried: i64,
+    deposits: i128,
+}
+
 #[derive(Default, Clone)]
 struct BalanceDay {
-    first: Option<i64>,
-    last: Option<i64>,
+    first: Option<Balance>,
+    last: Option<Balance>,
     samples: usize,
 }
 
 #[derive(Default, Clone, Serialize)]
 struct DayResult {
     change: Option<i64>,
+    confirmed_deposits: Option<i64>,
     samples: usize,
     partial_baseline: bool,
 }
 
-fn differences(days: &[BalanceDay]) -> Vec<DayResult> {
+fn differences(days: &[BalanceDay], basis: Basis) -> Vec<DayResult> {
     days.windows(2)
         .map(|pair| {
             let current = &pair[1];
             let prior = pair[0].last;
             let opening = prior.or(current.first.filter(|_| current.samples > 1));
+            let interval = current.last.zip(opening);
+            let deposits = interval.map(|(end, start)| end.deposits - start.deposits);
+            let change = interval.and_then(|(end, start)| {
+                let wallet = i128::from(end.carried) - i128::from(start.carried);
+                let adjusted = match basis {
+                    Basis::Carried => wallet,
+                    Basis::Adjusted => wallet + end.deposits - start.deposits,
+                };
+                i64::try_from(adjusted).ok()
+            });
             DayResult {
-                change: current
-                    .last
-                    .zip(opening)
-                    .map(|(balance, start)| balance - start),
+                change,
+                confirmed_deposits: deposits.and_then(|n| i64::try_from(n).ok()),
                 samples: current.samples,
                 partial_baseline: current.samples > 0 && prior.is_none(),
             }
@@ -160,6 +233,7 @@ struct Character {
     name: String,
     server: String,
     days: Vec<BalanceDay>,
+    deposits: i128,
 }
 
 #[derive(Default, Clone)]
@@ -183,6 +257,7 @@ fn summarize(
     group: Option<Uuid>,
     calendar: &Calendar,
     now: i64,
+    basis: Basis,
 ) -> Result<Value> {
     let members = match group {
         None => None,
@@ -192,10 +267,18 @@ fn summarize(
             params![viewer,group.to_string()], |r|r.get::<_,String>(0))?),
     };
     let mut stmt = db.prepare(&format!(
-        "SELECT c.id,c.name,c.server,s.at,s.balance FROM sroster_character c
-         LEFT JOIN gold_samples s ON s.character=c.id AND s.account IS c.account_id AND s.at>=?2 AND s.at<?3
-         WHERE {VISIBLE} AND (?4 IS NULL OR c.id IN (SELECT value FROM json_each(?4)))
-         ORDER BY c.server,c.name,c.id,s.at"))?;
+        "WITH visible AS (
+            SELECT c.id,c.name,c.server,c.account_id FROM sroster_character c WHERE {VISIBLE}
+            AND (?4 IS NULL OR c.id IN (SELECT value FROM json_each(?4)))
+         ), observed AS (
+            SELECT s.character,s.at,s.balance,NULL AS deposit FROM visible c JOIN gold_samples s ON s.character=c.id
+            AND s.account IS c.account_id AND s.at>=?2 AND s.at<?3
+            UNION ALL
+            SELECT e.character,e.at,NULL,e.amount FROM visible c JOIN character_events e ON e.character=c.id
+            AND e.account IS c.account_id AND e.kind='storage_deposit' AND e.at>=?2 AND e.at<?3
+         )
+         SELECT c.id,c.name,c.server,o.at,o.balance,o.deposit FROM visible c LEFT JOIN observed o ON o.character=c.id
+         ORDER BY c.server,c.name,c.id,o.at,o.deposit DESC"))?;
     let mut rows = stmt.query(params![
         viewer,
         calendar.bounds[0].max(now - RETENTION),
@@ -208,6 +291,7 @@ fn summarize(
         if characters.last().is_none_or(|c| c.id != id) {
             characters.push(Character {
                 id,
+                deposits: 0,
                 name: row.get(1)?,
                 server: row.get(2)?,
                 days: vec![BalanceDay::default(); calendar.dates.len()],
@@ -215,8 +299,16 @@ fn summarize(
         }
         if let Some(at) = row.get::<_, Option<i64>>(3)? {
             let index = calendar.bounds.partition_point(|b| *b <= at) - 1;
-            let day = &mut characters.last_mut().unwrap().days[index];
-            let balance: i64 = row.get(4)?;
+            let character = characters.last_mut().unwrap();
+            if let Some(deposit) = row.get::<_, Option<i64>>(5)? {
+                character.deposits += i128::from(deposit);
+                continue;
+            }
+            let day = &mut character.days[index];
+            let balance = Balance {
+                carried: row.get(4)?,
+                deposits: character.deposits,
+            };
             day.first.get_or_insert(balance);
             day.last = Some(balance);
             day.samples += 1;
@@ -225,7 +317,7 @@ fn summarize(
     let mut rows = Vec::new();
     let mut daily = vec![FleetDay::default(); calendar.dates.len() - 1];
     for character in characters {
-        let days = differences(&character.days);
+        let days = differences(&character.days, basis);
         for (total, day) in daily.iter_mut().zip(&days) {
             if let Some(n) = day.change {
                 total.gold += i128::from(n);
@@ -240,7 +332,7 @@ fn summarize(
     let days: Vec<_> = calendar.dates[1..].iter().zip(&daily).map(|(date, day)| {
         json!({"date":date,"change":day.change(),"measured_characters":day.measured,"partial_baselines":day.partial})
     }).collect();
-    Ok(json!({"days":days,"summary":overview(&changes),"characters":rows}))
+    Ok(json!({"basis":basis,"days":days,"summary":overview(&changes),"characters":rows}))
 }
 
 pub async fn history(
@@ -260,7 +352,7 @@ pub async fn history(
     let data = app
         .db(move |db| {
             let tx = db.transaction()?;
-            summarize(&tx, viewer, f.group, &calendar, now.timestamp())
+            summarize(&tx, viewer, f.group, &calendar, now.timestamp(), f.basis)
         })
         .await?;
     Ok(Json(data))

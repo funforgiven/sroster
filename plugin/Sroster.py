@@ -27,6 +27,7 @@ SOFTWARE.
 import json
 import hashlib
 import math
+import os
 import re
 import queue
 import ssl
@@ -70,6 +71,7 @@ event_lock = threading.Lock()
 # phBot can clear native character data before announcing a disconnect.
 # These three values are owned by the native event thread.
 game_loading = False
+game_epoch = 0
 active_game_frame = None
 lost_game_scope = None
 last_confirmed_game_frame = None
@@ -497,7 +499,8 @@ def connection_event(kind):
 
 
 def disconnected():
-    global active_game_frame, lost_game_scope, game_loading, next_report
+    global active_game_frame, lost_game_scope, game_loading, next_report, game_epoch
+    game_epoch += 1
     game_loading = True
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
@@ -507,13 +510,15 @@ def disconnected():
 
 
 def connected():
-    global game_loading, active_game_frame
+    global game_loading, active_game_frame, game_epoch
+    game_epoch += 1
     game_loading = True
     active_game_frame = None
 
 
 def joined_game():
-    global game_loading, active_game_frame, next_report
+    global game_loading, active_game_frame, next_report, game_epoch
+    game_epoch += 1
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
     game_loading = False
@@ -614,13 +619,90 @@ def publish_events(config, report=None, target=None):
         deliver_events(config, scope, at, batch)
 
 
-def publish(config, data, containers, nearby=None, protection=None):
+class StorageLog:
+    """Read complete new lines from this character's native storage log."""
+    deposit = re.compile(rb"\[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] Storage: Storing \[([1-9]\d{0,15})\] gold")
+    limit = 128 * 1024
+
+    def __init__(self):
+        self.source = None
+        self.offset = 0
+        self.marker = b""
+        self.skip_fragment = False
+        self.at = 0
+
+    def checkpoint(self, stream, offset):
+        stream.seek(max(0, offset - 64))
+        return hashlib.sha256(stream.read(min(64, offset))).digest()
+
+    def read(self, directory, scope, epoch, report):
+        server, name = report["server"], report["name"]
+        at = report["at"]
+        if not directory or any(not isinstance(s, str) or not s or len(s) > 120 or
+                                not s.isprintable() or any(c in '<>:"/\\|?*' for c in s) for s in (server, name)):
+            self.source = None
+            return None
+        try:
+            root = Path(directory).resolve(strict=True)
+            if root != (CONFIG.parent.parent / "Log").resolve(strict=True):
+                self.source = None
+                return None
+            path = root / (server + "_" + name + "_Log.txt")
+            if path.resolve(strict=True) != path:
+                self.source = None
+                return None
+            with path.open("rb") as stream:
+                stat = os.fstat(stream.fileno())
+                source = (scope, epoch, path, stat.st_dev, stat.st_ino)
+                previous_at = self.at
+                self.at = at
+                if (self.source != source or not 0 < at - previous_at <= 90 or
+                        not self.offset <= stat.st_size <= self.offset + self.limit or
+                        self.marker != self.checkpoint(stream, self.offset)):
+                    # Enrollment, file replacement, overflow or reconnect starts at EOF.
+                    self.source = source
+                    self.offset = stat.st_size
+                    stream.seek(max(0, self.offset - 1))
+                    self.skip_fragment = self.offset > 0 and stream.read(1) != b"\n"
+                    self.marker = self.checkpoint(stream, self.offset)
+                    return None
+                stream.seek(self.offset)
+                chunk = stream.read(stat.st_size - self.offset)
+                consumed = chunk.rfind(b"\n") + 1
+                if not consumed:
+                    return None
+                lines = chunk[:consumed].split(b"\n")
+                self.offset += consumed
+                self.marker = self.checkpoint(stream, self.offset)
+                if self.skip_fragment:
+                    lines = lines[1:]
+                    self.skip_fragment = False
+                total = 0
+                for line in lines:
+                    match = self.deposit.fullmatch(line.rstrip(b"\r"))
+                    if match:
+                        total += int(match.group(1))
+                if 0 < total <= 10**16:
+                    return {"from_at": previous_at, "amount": total}
+        except (OSError, ValueError, TypeError, RuntimeError):
+            self.source = None
+        return None
+
+
+storage_log = StorageLog()
+
+
+def publish(config, data, containers, nearby=None, protection=None, log_source=None):
     global last_containers, last_protection, last_confirmed_game_frame, outcome
     try:
         scope = event_scope(config, data["server"], data["name"], data.get("game_account_id"))
     except (OSError, ValueError, KeyError) as exc:
         outcome = type(exc).__name__
         return
+    if log_source is not None:
+        candidate = storage_log.read(log_source[0], scope, log_source[1], data)
+        if candidate is not None:
+            data["storage_deposit"] = candidate
     send(config, data, scope[-1])
     if outcome != "sent":
         last_containers = None
@@ -775,9 +857,11 @@ def event_loop():
                         profile = payload["profile"]
                         expected = me["server"] + "_" + me["name"] + ("." + profile if profile else "") + ".json"
                         protection = (optional_read("get_config_path"), expected)
-                    worker = threading.Thread(target=publish, args=(active_config, payload, containers, nearby, protection), daemon=True)
+                    log_source = (optional_read("get_log_dir"), game_epoch)
+                    worker = threading.Thread(target=publish, args=(active_config, payload, containers, nearby, protection, log_source), daemon=True)
                     worker.start()
                 else:
+                    storage_log.source = None
                     if me.get("name") and me.get("server"):
                         active_game_frame = lost_game_scope = None
                     with event_lock:
@@ -785,7 +869,10 @@ def event_loop():
                     if pending_disconnect:
                         worker = threading.Thread(target=publish_events, args=(active_config,), daemon=True)
                         worker.start()
+            else:
+                storage_log.source = None
         except Exception as exc:
+            storage_log.source = None
             active_config = None
             outcome = type(exc).__name__
     if game_loading or not active_config or not active_config.get("command_characters") or now < next_poll:

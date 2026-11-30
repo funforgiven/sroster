@@ -143,6 +143,60 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(db.execute("SELECT kind,count(*) FROM gameplay_alerts GROUP BY kind ORDER BY kind").fetchall(),
                          [("back_in_game",1),("game_disconnect",1),("hunter",1),("thief",1)])
 
+        log_dir = self.root / "Log"
+        log_dir.mkdir()
+        native_log = log_dir / "Legion_Blade_Log.txt"
+        native_log.write_bytes(b"")
+        # Deliver through the plugin's ordinary report post with a local fixture transport.
+        def local_post(cfg, payload, route="report", expected_credential=None):
+            post_events(cfg, payload, route, expected_credential)
+        with patch.object(self.plugin, "CONFIG", self.root / "Config" / "Sroster.json"), patch.object(self.plugin, "post", side_effect=local_post):
+            self.plugin.CONFIG.parent.mkdir()
+            (self.plugin.CONFIG.parent / "credential").write_text(self.token)
+            payload = {**data, "at":data["at"]+20, "gold":1000, "bank_gold":700}
+            self.plugin.publish(self.config, payload, {}, log_source=(str(log_dir),1))
+            with native_log.open("ab") as stream:
+                stream.write(b"[12:01:00] Storage: Storing [100] gold\r\n")
+            next_report = {**payload, "at":payload["at"]+20, "gold":870,"bank_gold":800}
+            self.plugin.publish(self.config, next_report, {},log_source=(str(log_dir),1))
+            self.assertEqual(self.plugin.outcome, "sent")
+            self.assertEqual(db.execute("SELECT amount FROM character_events WHERE kind='storage_deposit'").fetchall(),[(100,)])
+            public_fields=json.loads(db.execute("SELECT latest FROM sroster_character").fetchone()[0])
+            self.assertNotIn("storage_deposit",public_fields)
+
+    def test_storage_log_follows_only_new_complete_native_deposits_for_one_game_session(self):
+        logs=self.root/"Log"
+        logs.mkdir()
+        path=logs/"Legion_Blade_Log.txt"
+        native=b"[09:25:07] Storage: Storing [75] gold"
+        path.write_bytes(native+b"\r\n"+native[:5])
+        reader=self.plugin.StorageLog()
+        def read(at,epoch=1,directory=logs,name="Blade",scope="first"):
+            return reader.read(str(directory),scope,epoch,{"at":at,"server":"Legion","name":name})
+        def append(data):
+            with path.open("ab") as f: f.write(data)
+        with patch.object(self.plugin,"CONFIG",self.root/"Config"/"Sroster.json"):
+            self.assertIsNone(read(100))
+            append(native[5:]+b"\n[09:25:07] Chat: "+native+b"\n"+native[:10])
+            self.assertIsNone(read(120))
+            append(native[10:]+b"\r\n"+native+b"\n")
+            self.assertEqual(read(140),{"from_at":120,"amount":150})
+            self.assertIsNone(read(160))
+            append(native+b"\n")
+            self.assertIsNone(read(180,epoch=2))
+            append(native+b"\n")
+            self.assertIsNone(read(200,epoch=2,scope="rotated"))
+            path.write_bytes(b"new log\n"+native+b"\n")
+            self.assertIsNone(read(220,epoch=2,scope="rotated"))
+            self.assertIsNone(read(240,directory=self.root))
+            self.assertIsNone(read(260,name="../Blade"))
+            self.assertIsNone(read(280))
+            append(b"x"*(reader.limit+1)+b"\n"+native+b"\n")
+            self.assertIsNone(read(300))
+            append(native+b"\n")
+            self.assertIsNone(read(420))
+            self.assertIsNone(read(440))
+
     def test_staged_enrollment_reloads_config_and_obeys_interval(self):
         with patch.object(self.plugin.threading, "Thread") as worker, patch.object(
             self.plugin.time, "monotonic", side_effect=[100, 119, 120, 141, 162]
@@ -158,9 +212,11 @@ class PublisherTests(unittest.TestCase):
             worker.return_value.is_alive.return_value = True
             self.plugin.event_loop()
             worker.return_value.is_alive.return_value = False
+            self.plugin.storage_log.source = "previous selection"
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
+            self.assertIsNone(self.plugin.storage_log.source)
 
     def test_saved_profile_exports_only_cataloged_gameplay_scalars_from_the_active_file(self):
         fields = json.loads((Path(__file__).resolve().parents[2]/"backend/src/protection-fields.json").read_text())

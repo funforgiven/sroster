@@ -40,7 +40,7 @@ async fn bucketed_balances_have_scoped_day_totals_and_distinguish_missing_days()
         ] {
             sample(db, 1, None, at + offset, balance)?;
         }
-        let day = summarize(db, 2, None, &cal, now.timestamp())?;
+        let day = summarize(db, 2, None, &cal, now.timestamp(), Basis::Carried)?;
         let row = &day["characters"][0];
         assert_eq!(row["days"][3]["change"], -10); // opening observed inside day
         assert_eq!(row["days"][3]["samples"], 2);
@@ -63,22 +63,22 @@ async fn bucketed_balances_have_scoped_day_totals_and_distinguish_missing_days()
             [org.to_string()],
         )?;
         assert_eq!(
-            summarize(db, 2, Some(group), &cal, now.timestamp())?["characters"]
+            summarize(db, 2, Some(group), &cal, now.timestamp(), Basis::Carried)?["characters"]
                 .as_array()
                 .unwrap()
                 .len(),
             1
         );
-        assert!(summarize(db, 1, Some(group), &cal, now.timestamp()).is_err());
+        assert!(summarize(db, 1, Some(group), &cal, now.timestamp(), Basis::Carried).is_err());
         db.execute_batch(
             "INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(3,'Legion',7,1);
                           UPDATE sroster_character SET account_id=3 WHERE id=1;",
         )?;
-        let reassigned = summarize(db, 2, None, &cal, now.timestamp())?;
+        let reassigned = summarize(db, 2, None, &cal, now.timestamp(), Basis::Carried)?;
         assert_eq!(reassigned["characters"][0]["summary"]["today"], Value::Null);
         db.execute("DELETE FROM sroster_friendgrant", [])?;
         assert!(
-            summarize(db, 2, Some(group), &cal, now.timestamp())?["characters"]
+            summarize(db, 2, Some(group), &cal, now.timestamp(), Basis::Carried)?["characters"]
                 .as_array()
                 .unwrap()
                 .is_empty()
@@ -139,4 +139,41 @@ async fn upgrades_sample_only_known_balances_and_survive_repeated_imports() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn confirmed_deposits_correct_only_wallet_changes_between_the_actual_samples() {
+    use crate::telemetry::Previous;
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let now: DateTime<Utc> = "2026-11-30T12:00:00Z".parse().unwrap();
+        let calendar = Calendar::new(now, chrono_tz::UTC, NaiveTime::MIN, 7)?;
+        let midnight = calendar.bounds[7];
+        db.execute_batch("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(3,'Legion',7,1);
+            UPDATE sroster_character SET account_id=3 WHERE id=1;")?;
+        let old=Previous{at:midnight-20,account:Some(3),gold:Some(700),bank_gold:Some(500),..Default::default()};
+        let values=json!({"gold":580,"bank_gold":600});
+        let amount=json!({"from_at":old.at,"amount":100});
+        sample(db,1,old.account,old.at,700)?;
+        for wrong in [json!({"from_at":old.at,"amount":120}),json!({"from_at":old.at-1,"amount":100})] {
+            confirm_deposit(db,1,midnight,&old,&values,&wrong)?;
+        }
+        for bad in [json!({"gold":700,"bank_gold":600}),json!({"gold":580}),json!({"gold":580,"bank_gold":599})] {
+            confirm_deposit(db,1,midnight,&old,&bad,&amount)?;
+        }
+        confirm_deposit(db,1,midnight+100,&old,&values,&amount)?;
+        let count=||db.query_row("SELECT count(*) FROM character_events WHERE kind='storage_deposit'",[],|r|r.get::<_,i64>(0));
+        assert_eq!(count()?,0);
+        for _ in 0..2 {confirm_deposit(db,1,midnight,&old,&values,&amount)?;}
+        assert_eq!(count()?,1);
+        sample(db,1,old.account,midnight,580)?;
+        // A later deposit falls beyond the last sampled closing balance.
+        db.execute("INSERT INTO character_events(character,account,at,kind,amount,event_key) VALUES(1,3,?1,'storage_deposit',250,'later')",[midnight+20])?;
+        for (basis, expected) in [(Basis::Carried,-120),(Basis::Adjusted,-20)] {
+            let result=summarize(db,2,None,&calendar,now.timestamp(),basis)?;
+            assert_eq!(result["summary"]["today"],expected);
+            assert_eq!(result["characters"][0]["days"][6]["confirmed_deposits"],100);
+        }
+        Ok(())
+    }).await.unwrap();
 }

@@ -313,3 +313,5 @@ CREATE TABLE IF NOT EXISTS gold_samples (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS gold_sample_bucket ON gold_samples(character,ifnull(account,0),at/300);
 CREATE INDEX IF NOT EXISTS gold_samples_by_time ON gold_samples(at);
+CREATE INDEX IF NOT EXISTS gold_deposits_by_character ON character_events(character,account,at)
+    WHERE kind='storage_deposit';

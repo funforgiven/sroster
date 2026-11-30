@@ -13,6 +13,7 @@ const kinds = {
   all: "All events",
   drops: "All drops",
   gold: "Gold",
+  storage_deposit: "Personal storage deposits",
   levels: "All level ups",
   level_up: "Character level ups",
   level_down: "Character level losses",
@@ -52,6 +53,8 @@ type HistoryEvent = {
   server: string;
 };
 function describe(e: HistoryEvent): string {
+  if (e.kind === "storage_deposit" && e.amount != null)
+    return e.amount.toLocaleString() + " gold deposited";
   if (e.kind === "gold" && e.amount != null)
     return e.previous == null
       ? `${e.amount.toLocaleString()} gold`

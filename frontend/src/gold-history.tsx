@@ -86,6 +86,7 @@ function GoldByDay({ days }: Pick<GoldHistory, "days">) {
 
 export default function GoldHistoryView() {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const [basis, setBasis] = useState("carried");
   const [period, setPeriod] = useState(30);
   const [group, setGroup] = useState("");
   const [start, setStart] = useState("00:00");
@@ -97,10 +98,15 @@ export default function GoldHistoryView() {
         "/api/roster/organization",
       ),
   });
-  const params = new URLSearchParams({ timezone, days: String(period), start });
+  const params = new URLSearchParams({
+    timezone,
+    days: String(period),
+    basis,
+    start,
+  });
   if (group) params.set("group", group);
   const result = useQuery({
-    queryKey: ["gold-history", timezone, period, start, group],
+    queryKey: ["gold-history", timezone, period, start, group, basis],
     queryFn: () => api<GoldHistory>("/api/history/gold?" + params),
     refetchInterval: 15000,
   });
@@ -114,6 +120,13 @@ export default function GoldHistoryView() {
   return (
     <>
       <div className="panel actions">
+        <label>
+          Gold measure{" "}
+          <select value={basis} onChange={(e) => setBasis(e.target.value)}>
+            <option value="carried">Carried gold</option>
+            <option value="adjusted">Adjust for confirmed deposits</option>
+          </select>
+        </label>
         <label>
           Period{" "}
           <select
@@ -178,7 +191,11 @@ export default function GoldHistoryView() {
       ) : (
         <>
           <section className="panel">
-            <h2>Carried gold change</h2>
+            <h2>
+              {basis === "carried"
+                ? "Carried gold change"
+                : "Deposit-adjusted gold change"}
+            </h2>
             <dl className="gold-summary">
               {fields.map(([key, label]) => (
                 <div key={key}>
@@ -188,9 +205,10 @@ export default function GoldHistoryView() {
               ))}
             </dl>
             <p>
-              Five-minute observations include money moved into and out of
-              storage. A dash means there were too few observations to measure a
-              change.
+              {basis === "carried"
+                ? "Five-minute observations include money moved into and out of storage."
+                : "Confirmed personal deposits are added back. Withdrawals, guild transfers and deposits without confirmation still affect this measure."}{" "}
+              A dash means there were too few observations to measure a change.
             </p>
           </section>
           <GoldByDay days={data.days} />
