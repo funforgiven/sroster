@@ -36,6 +36,10 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("town", "SELECT p.character,p.profile,p.at,p.settings FROM town_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
+    ("town_buy", "SELECT p.character,p.at,p.items FROM town_buy_frames p
+        JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account
+        JOIN sroster_character live ON live.id=c.id AND p.revision=json_extract(live.latest,'$.town_buy_revision')
+        JOIN sroster_installation i ON i.id=p.installation AND i.revoked_at IS NULL ORDER BY p.character", &["items"]),
     ("pick_filter", "SELECT p.character,p.profile,p.at,p.settings FROM pick_filter_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("pick_rules", "SELECT p.character,p.at,p.rules FROM pick_rule_frames p

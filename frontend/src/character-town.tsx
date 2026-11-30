@@ -3,6 +3,7 @@ import { ActivityStatus, useActivity } from "./character-activity";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
 import { SavedProfileSettings } from "./profile-settings";
+import { TownBuy } from "./town-buy";
 
 function TownGoods({ id }: { id: string }) {
   const result = useActivity(id);
@@ -56,7 +57,10 @@ export default function CharacterTown({ id, character, csrf, canWrite }: {
       <Button type="button" variant={view === "options" ? "default" : "outline"}
         aria-pressed={view === "options"} onClick={() => setView("options")}>Options</Button>
     </div>
-    {view === "buy" ? <TownGoods id={id} />
+    {view === "buy" ? <>
+        <TownBuy key={`${id}:${canWrite}`} id={id} character={character} csrf={csrf} canWrite={canWrite} />
+        <TownGoods id={id} />
+      </>
       : <SavedProfileSettings id={id} character={character} csrf={csrf} canWrite={canWrite} panel="town" expanded />}
   </>;
 }

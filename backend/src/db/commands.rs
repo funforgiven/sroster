@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 60 {
+    if version >= 61 {
         return Ok((false, false));
     }
     let commands = tx
@@ -95,14 +95,15 @@ mod tests {
 
     #[test]
     fn upgrading_keeps_queue_order_schedule_links_and_original_accounts() {
-        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35, 36, 37, 44, 46, 54, 55, 57, 58, 59] {
+        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35, 36, 37, 44, 46, 54, 55, 57, 58, 59, 60] {
             check_command_upgrade(version);
         }
     }
 
     fn check_command_upgrade(version: i64) {
         let mut db = Connection::open_in_memory().unwrap();
-        let schema = include_str!("../schema.sql").replace(",'restore_profile_backup'", "");
+        let schema = include_str!("../schema.sql").replace(",'edit_town_buy'", "");
+        let schema = if version < 60 { schema.replace(",'restore_profile_backup'", "") } else { schema };
         let schema = if version < 59 { schema.replace(",'edit_pick_rules'", "") } else { schema };
         let schema = if version < 58 { schema.replace(",'edit_training_condition'", "") } else { schema };
         let schema = if version < 56 { schema.replace(",'set_pick_filter'", "") } else { schema };
@@ -126,6 +127,7 @@ mod tests {
         let schema = if version < 5 { schema.replace(",'set_profile'", "") } else { schema };
         let schema = if version < 3 { schema.replace(",'sort_inventory'", "") } else { schema };
         db.execute_batch(&schema).unwrap();
+        db.execute_batch("DROP TABLE town_buy_frames;").unwrap();
         if version < 55 {
             db.execute_batch("DROP TABLE bot_notification_frames;").unwrap();
         }
@@ -245,6 +247,10 @@ mod tests {
         if version == 59 {
             db.execute_batch("INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
                 VALUES(165,'previous-edit-pick-rules','req-43',1,1,1,'edit_pick_rules','queued',0,60);").unwrap();
+        }
+        if version == 60 {
+            db.execute_batch("INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(166,'previous-profile-restore','req-45',1,1,1,'restore_profile_backup','dispatched',0,60);").unwrap();
         }
         initialize(&mut db).unwrap();
         if version == 32 {
@@ -405,7 +411,16 @@ mod tests {
             VALUES('edit-pick-rules','req-42',1,1,1,'edit_pick_rules','queued',0,60);
             INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
             VALUES('restore-profile','req-44',1,1,1,'restore_profile_backup','queued',0,60);
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('edit-town-buy','req-46',1,1,1,'edit_town_buy','queued',0,60);
             UPDATE schedules SET action='disconnect';").unwrap();
+        if version == 60 {
+            assert!(!db.prepare("SELECT 1 FROM town_buy_frames").unwrap().exists([]).unwrap());
+            let receipt = db.query_row("SELECT g.rowid,g.status,c.account FROM gameplay_commands g
+                JOIN command_accounts c ON c.command=g.id WHERE g.id='previous-profile-restore'", [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).unwrap();
+            assert_eq!(receipt, (166, "dispatched".to_owned(), 2));
+        }
         if version == 59 {
             let receipt = db.query_row("SELECT g.rowid,g.status,c.account FROM gameplay_commands g
                 JOIN command_accounts c ON c.command=g.id WHERE g.id='previous-edit-pick-rules'", [],

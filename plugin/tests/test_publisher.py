@@ -2004,6 +2004,94 @@ class PublisherTests(unittest.TestCase):
             self.assertNotEqual(updated["pick_rules_revision"], initial["pick_rules_revision"])
             self.assertFalse(dispatch({**params, "expected_revision": updated["pick_rules_revision"]}))
 
+    def test_town_buy_catalog_and_save_keep_other_items_and_tables_unchanged(self):
+        from uuid import uuid4
+
+        database = self.root / "Legion_Blade.db3"
+        connection = sqlite3.connect(database)
+        self.addCleanup(connection.close)
+        connection.executescript("""
+            CREATE TABLE town(id INTEGER PRIMARY KEY, item_servername TEXT, item_name TEXT,
+                enabled BOOLEAN, quantity INTEGER, from_level INTEGER, buy_once BOOLEAN, local_note TEXT);
+            CREATE TABLE pickfilter(id INTEGER PRIMARY KEY, type TEXT, level INTEGER);
+            CREATE TABLE chat(message TEXT);
+            INSERT INTO town VALUES
+                (11,'ITEM_MP_HIGH','Recovery potion',0,0,1,0,'private rule note'),
+                (12,'ITEM_HP_HIGH','Recovery potion',1,30,0,1,NULL),
+                (30,'ITEM_UNNAMED',NULL,0,1,0,NULL,NULL);
+            INSERT INTO pickfilter VALUES(11,'ITEM_MP_HIGH',80),(12,'ITEM_WRONG',81);
+            INSERT INTO chat VALUES('private contents');
+        """)
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "town_buy_characters": [target],
+                  "command_characters": [{**target, "settings": ["town_buy"]}]}
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        me = self.plugin.get_character_data()
+        self.plugin.get_profile.return_value = "Hunt"
+        scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
+        self.plugin.active_game_frame = (scope, int(time.time()))
+
+        def report(publisher=config):
+            data = self.plugin.collect(me)
+            data["bot_controls"] = True
+            post.reset_mock()
+            self.plugin.publish(publisher, data, {})
+            frames = [call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "town-buy"]
+            return data, frames
+
+        def dispatch(params, epoch=None):
+            command = {**target, "action": "edit_town_buy", "id": str(uuid4()), "expires": int(time.time()) + 50,
+                       "_local_session": (scope, self.plugin.game_epoch if epoch is None else epoch),
+                       "parameters": params}
+            self.plugin.pending.put((config, target, command))
+            self.plugin.handle_command()
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+            return worker.call_args.kwargs["args"][-1]
+
+        with patch.object(self.plugin.phBot, "get_config_path", create=True), \
+             patch.object(self.plugin, "post") as post, patch.object(self.plugin.time, "monotonic", return_value=20), \
+             patch.object(self.plugin.threading, "Thread") as worker:
+            data, frames = report(self.config)
+            self.assertNotIn("town_buy_revision", data)
+            self.assertEqual(frames, [])
+            data, frames = report()
+            self.assertTrue(data["town_buy_edit"])
+            first_revision = data["town_buy_revision"]
+            items = frames[0]["items"]
+            self.assertEqual(items, [
+                {"id": 11, "code": "ITEM_MP_HIGH", "name": "Recovery potion", "level": 80,
+                 "enabled": False, "quantity": 0, "from_level": 1, "buy_once": False},
+                {"id": 12, "code": "ITEM_HP_HIGH", "name": "Recovery potion", "level": None,
+                 "enabled": True, "quantity": 30, "from_level": 0, "buy_once": True},
+                {"id": 30, "code": "ITEM_UNNAMED", "name": None, "level": None,
+                 "enabled": False, "quantity": 1, "from_level": 0, "buy_once": None},
+            ])
+            self.assertNotIn("private", json.dumps(frames))
+            params = {"expected_revision": first_revision, "item_id": 11,
+                      "changes": {"enabled": True, "quantity": 100000, "from_level": 0, "buy_once": True}}
+            self.assertFalse(dispatch(params, epoch=self.plugin.game_epoch + 1))
+            for update in ({"item_id": True}, {"item_id": 200}, {"item_id": 30},
+                           {"changes": {"quantity": 100001}}, {"changes": {"quantity": True}},
+                           {"changes": {"enabled": 1}}, {"changes": {"from_level": -1}},
+                           {"changes": {"local_note": "break"}}, {"expected_revision": "0" * 64}):
+                self.assertFalse(dispatch({**params, **update}))
+            connection.execute("UPDATE town SET quantity=5 WHERE id=12")
+            connection.commit()
+            self.assertFalse(dispatch(params))  # Another native edit changed the catalog.
+            connection.execute("UPDATE town SET quantity=30 WHERE id=12")
+            connection.commit()
+            self.assertTrue(dispatch(params))
+            self.assertEqual(connection.execute("SELECT id,enabled,quantity,from_level,buy_once,local_note FROM town ORDER BY id")
+                             .fetchall(), [(11, 1, 100000, 0, 1, "private rule note"), (12, 1, 30, 0, 1, None),
+                                           (30, 0, 1, 0, None, None)])
+            self.assertEqual(connection.execute("SELECT message FROM chat").fetchone(), ("private contents",))
+            self.assertEqual(connection.execute("SELECT * FROM pickfilter ORDER BY id").fetchall(),
+                             [(11, "ITEM_MP_HIGH", 80), (12, "ITEM_WRONG", 81)])
+            data, frames = report()
+            self.assertNotEqual(data["town_buy_revision"], first_revision)
+            self.assertEqual(frames[0]["items"][0]["quantity"], 100000)
+            self.assertFalse(dispatch({**params, "expected_revision": data["town_buy_revision"]}))
+
     def test_attack_projection_and_edits_preserve_exact_native_order_and_profile_scope(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "attack-fields.json"
         catalog = json.loads(fields_path.read_text())
