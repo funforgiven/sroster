@@ -123,7 +123,7 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
             out.insert(key.into(), json!(region.rem_euclid(65536)));
         }
     }
-    for key in ["camp_x", "camp_y"] {
+    for key in ["camp_x", "camp_y", "z"] {
         if let Some(value) = input
             .get(key)
             .and_then(Value::as_f64)
@@ -233,6 +233,12 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         }
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true) {
+        if out.get("profile").and_then(Value::as_str).is_some_and(profile_name)
+            && let Some(revision) = input.get("training_area_edit_revision")
+                .and_then(Value::as_str).filter(|v| hex_revision(v))
+        {
+            out.insert("training_area_edit_revision".into(), json!(revision));
+        }
         if let Some(revision) = input.get("mastery_edit_revision").and_then(Value::as_str).filter(|v| hex_revision(v)) {
             out.insert("mastery_edit_revision".into(), json!(revision));
         }

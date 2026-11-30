@@ -16,7 +16,7 @@ use crate::{
     telemetry::{ReportTarget, hex_revision, installation_hash, profile_name},
 };
 
-mod training;
+pub(crate) mod training;
 
 #[derive(Serialize, Deserialize)]
 struct Field {
@@ -139,6 +139,7 @@ pub struct Frame {
     values: Option<Map<String, Value>>,
     revision: Option<String>,
     areas: Option<Vec<training::SavedArea>>,
+    area_revision: Option<String>,
 }
 
 pub(crate) fn valid(panel: Panel, key: &str, value: &Value) -> bool {
@@ -254,6 +255,9 @@ fn party_list_edit(previous: &Value, value: &Value, unit: &str) -> bool {
 }
 
 pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64, parameters: &Value) -> Result<bool> {
+    if action == training::EDIT_ACTION {
+        return training::matches_saved_edit(db, character, parameters);
+    }
     let Some(panel @ (Panel::Attack | Panel::Town | Panel::Party | Panel::Training)) = Panel::for_action(action) else {
         return Ok(true);
     };
@@ -293,6 +297,9 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
             !hex_revision(revision) || frame.values.as_ref().is_none_or(Map::is_empty)
         })
         || frame.areas.as_ref().is_some_and(|areas| !matches!(panel, Panel::Training) || !training::valid(areas))
+        || frame.area_revision.as_deref().is_some_and(|revision| {
+            !matches!(panel, Panel::Training) || !hex_revision(revision) || frame.areas.is_none()
+        })
     {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -319,8 +326,18 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
                 profile=excluded.profile,at=excluded.at,settings=excluded.settings,revision=excluded.revision"),
             params![character,installation,account,frame.profile,frame.target.at,frame.values.map(|o|Value::Object(o).to_string()),frame.revision])?;
         if matches!(panel, Panel::Training) {
+            if let Some(ref expected) = frame.area_revision {
+                let advertised: Option<String> = tx.query_row(
+                    "SELECT json_extract(latest,'$.training_area_edit_revision') FROM sroster_character WHERE id=?1",
+                    [character], |r| r.get(0),
+                )?;
+                if advertised.as_ref() != Some(expected) {
+                    return Err(ApiError(StatusCode::CONFLICT,"Saved areas do not match the latest publisher revision."));
+                }
+            }
             let areas = frame.areas.map(|areas| json!(areas).to_string());
-            tx.execute("UPDATE training_frames SET areas=?1 WHERE character=?2", params![areas, character])?;
+            tx.execute("UPDATE training_frames SET areas=?1,area_revision=?2 WHERE character=?3",
+                params![areas, frame.area_revision, character])?;
         }
         tx.commit()?;Ok(())
     }).await?;
@@ -333,18 +350,23 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
     let result=app.db(move|db|{
         let training = matches!(panel, Panel::Training);
         let areas_column = if training { "p.areas" } else { "NULL" };
+        let area_revision_column = if training {
+            "CASE WHEN p.area_revision=json_extract(c.latest,'$.training_area_edit_revision') THEN p.area_revision END"
+        } else { "NULL" };
         let sql=format!("SELECT json_extract(c.latest,'$.profile'),p.at,p.settings,
             CASE WHEN p.revision=json_extract(c.latest,'$.{revision_key}') THEN p.revision END,
-            {areas_column} FROM sroster_character c LEFT JOIN {table} p
+            {areas_column},{area_revision_column} FROM sroster_character c LEFT JOIN {table} p
             ON p.character=c.id AND p.installation=c.installation_id AND p.account IS c.account_id AND p.profile=json_extract(c.latest,'$.profile')
             WHERE {VISIBLE} AND c.id=?2");
-        let (profile,at,settings,revision,areas):(Option<String>,Option<i64>,Option<String>,Option<String>,Option<String>)=db.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+        let (profile,at,settings,revision,areas,area_revision):(Option<String>,Option<i64>,Option<String>,Option<String>,Option<String>,Option<String>)=
+            db.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
         let values:Option<Value>=settings.map(|raw|serde_json::from_str(&raw)).transpose().map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Profile settings unavailable."))?;
         let mut result=json!({"profile":profile,"at":at,"values":values,"revision":revision,"fields":panel.fields()});
         if training {
             let areas=areas.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()
                 .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved training areas unavailable."))?;
             result["areas"]=json!(areas);
+            result["area_revision"]=json!(area_revision);
         }
         Ok(result)
     }).await?;

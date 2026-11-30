@@ -571,6 +571,10 @@ def saved_training_definitions(profile):
     return loop.get("Script") if isinstance(loop, dict) else None
 
 
+def radius_training_area(source):
+    return type(source.get("Type")) is int and source["Type"] == 0 and source.get("Polygon") == []
+
+
 def saved_training_areas(profile):
     definitions = saved_training_definitions(profile)
     if not isinstance(definitions, dict) or len(definitions) > 128:
@@ -591,8 +595,58 @@ def saved_training_areas(profile):
                 area[field] = float(value)
         if isinstance(source.get("Path"), str):
             area["has_script"] = bool(source["Path"].strip())
+        if radius_training_area(source):
+            area["radius_based"] = True
         areas.append(area)
     return sorted(areas, key=lambda area: area["name"])
+
+
+def editable_training_areas(profile):
+    return saved_training_definitions(profile) if saved_training_areas(profile) is not None else None
+
+
+def training_area_edit_revision(session, profile, definitions):
+    return mastery_revision(session, "training-area-edit:" + profile, definitions)
+
+
+def edit_training_area(saved, current, changes):
+    if not isinstance(changes, dict):
+        return None
+    operation, name = changes.get("operation"), changes.get("name")
+    fields = changes.keys() - {"operation", "name"}
+    if not valid_label(name) or not fields or not fields <= {"position", "radius", "pick_radius"}:
+        return None
+    if operation == "create":
+        if (fields != {"position", "radius", "pick_radius"} or name.strip() != name
+                or len(current) >= 128 or any(existing.lower() == name.lower() for existing in current)):
+            return None
+    elif operation != "update" or name not in current or not radius_training_area(current[name]):
+        return None
+    updated = deepcopy(saved)
+    definitions = saved_training_definitions(updated)
+    if operation == "create":
+        definitions[name] = {"Enabled": False, "Type": 0, "Data": [], "Polygon": [], "Path": ""}
+    area = definitions[name]
+    for key, native in (("radius", "Radius"), ("pick_radius", "Pick Radius")):
+        if key in fields:
+            value = changes[key]
+            if type(value) not in (int, float) or not 0 <= value <= 1e16 or (key == "radius" and value == 0):
+                return None
+            area[native] = value
+    if "position" in fields:
+        position = changes["position"]
+        if not isinstance(position, dict) or position.keys() != {"region", "x", "y", "z"}:
+            return None
+        region = position["region"]
+        coords = [position[axis] for axis in ("x", "y", "z")]
+        if (type(region) is not int or not 1 <= region <= 65535
+                or any(type(value) not in (int, float) or not -1e6 <= value <= 1e6 for value in coords)):
+            return None
+        old_region = area.get("Region")
+        if type(old_region) is not int or old_region % 65536 != region:
+            area["Region"] = region
+        area["X"], area["Y"], area["Z"] = coords
+    return (definitions, updated) if definitions != current else None
 
 
 def training_choices(profile, snapshot):
@@ -1137,6 +1191,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
             "region",
             "x",
             "y",
+            "z",
             "gold",
             "job_level",
             "job_name",
@@ -1997,6 +2052,12 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         data.update(training_choices(profile, training) or {})
     active_profile = data.get("profile")
     writable_profile = valid_profile_name(active_profile) and active_profile.casefold() != PROFILE_HOLD.casefold()
+    areas = saved_training_areas(profile)
+    area_revision = None
+    if (areas is not None and writable_profile and data.get("bot_controls") is True
+            and setting_enabled(config, data, "training_area_edit", "set_profile")):
+        area_revision = training_area_edit_revision(data["game_session"], active_profile, saved_training_definitions(profile))
+        data["training_area_edit_revision"] = area_revision
     mastery = data.get("activity", {}).get("mastery")
     if mastery is not None and valid_profile_name(active_profile):
         settings = saved_mastery(profile)
@@ -2049,7 +2110,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         prior = last_containers[2]
     if protection is not None:
         for panel, (values, revision) in frames.items():
-            extra = {"areas": saved_training_areas(profile)} if panel == "training" else {}
+            extra = {"areas": areas, "area_revision": area_revision} if panel == "training" else {}
             sample = (identity, data.get("game_session"), active_profile, values, revision, extra, scope[-1])
             prior_frame = last_profile_settings.get(panel)
             if panel != "protection" and values is None and extra.get("areas") is None and prior_frame is None:
@@ -2841,6 +2902,7 @@ PROFILE_WRITES = {
     "set_town": ("town", "changes"),
     "set_party": ("party", "changes"),
     "set_training": ("training", "changes"),
+    "edit_training_area": ("training_area_edit", "changes"),
 }
 PROFILE_FIELD_WRITES = {
     "set_protection": (protection_fields, protection_revision, edit_protection),
@@ -2848,6 +2910,7 @@ PROFILE_FIELD_WRITES = {
     "set_town": (town_fields, town_revision, edit_town),
     "set_party": (party_fields, party_revision, edit_party),
     "set_training": (training_fields, training_revision, edit_training),
+    "edit_training_area": (editable_training_areas, training_area_edit_revision, edit_training_area),
 }
 
 
@@ -2910,7 +2973,7 @@ def prepare_profile_edit(config, me, command, saved):
     if field_write is not None:
         reader, fingerprint, edit = field_write
         current = reader(saved)
-        if current and expected == fingerprint(session, profile, current):
+        if current is not None and expected == fingerprint(session, profile, current):
             return edit(saved, current, params["changes"])
         return None
     current = saved_mastery(saved)

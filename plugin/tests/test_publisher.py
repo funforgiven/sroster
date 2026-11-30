@@ -1012,6 +1012,48 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(worker.call_args.kwargs["args"], (config, target, stale["id"], False))
             self.assertEqual(json.loads(base.read_text())["Auto Mastery"]["Gap"], 8)
 
+    def test_training_area_writes_bind_to_full_definitions_and_preserve_unedited_values(self):
+        native = {"Loop": {"Script": {}, "Conditions": ["fixture"]}, "Other": 4}
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+
+        def command(profile, changes):
+            revision = self.plugin.training_area_edit_revision(
+                session, "Hunt", self.plugin.editable_training_areas(profile),
+            )
+            return {"action": "edit_training_area", "parameters": {
+                "profile": "Hunt", "expected_revision": revision, "changes": changes,
+            }}
+
+        create = {"operation": "create", "name": "West", "position": {"region": 65535, "x": 4, "y": 1.5, "z": -3},
+                  "radius": 30, "pick_radius": 0}
+        desired, saved = self.plugin.prepare_profile_edit(self.config, {}, command(native, create), native)
+        self.assertEqual(desired, {"West": {"Enabled": False, "Type": 0, "Data": [], "Polygon": [], "Path": "",
+                                           "Region": 65535, "X": 4, "Y": 1.5, "Z": -3, "Radius": 30, "Pick Radius": 0}})
+        self.assertEqual(saved["Loop"]["Conditions"], ["fixture"])
+        self.assertEqual(native["Loop"]["Script"], {})
+        self.assertTrue(self.plugin.saved_training_areas(saved)[0]["radius_based"])
+        self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command(native, create), saved))
+        self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command(saved, {**create, "name": "west"}), saved))
+        west = saved["Loop"]["Script"]["West"]
+        west.update(Enabled=True, Path="C:/private/route.txt", Region=-1)
+        saved["Loop"]["Script"]["Polygon"] = {"Type": 1, "Enabled": False, "Polygon": [[1, 2]]}
+        update = {"operation": "update", "name": "West", "pick_radius": 15,
+                  "position": {"region": 65535, "x": 10, "y": 11, "z": 0}}
+        desired, edited = self.plugin.prepare_profile_edit(self.config, {}, command(saved, update), saved)
+        self.assertEqual(desired["West"], {**west, "X": 10, "Y": 11, "Z": 0, "Pick Radius": 15})
+        self.assertEqual(desired["Polygon"], saved["Loop"]["Script"]["Polygon"])
+        self.assertEqual(edited["Other"], 4)
+        pending = command(saved, update)
+        west["Path"] = "C:/private/new-route.txt"
+        self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, pending, saved))
+        for invalid in (
+            {"operation": "update", "name": "Polygon", "radius": 15},
+            {"operation": "update", "name": "West", "enabled": False},
+            {"operation": "update", "name": "West", "radius": 0},
+            {"operation": "update", "name": "West", "pick_radius": -1},
+        ):
+            self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command(saved, invalid), saved))
+
     def test_training_settings_and_saved_areas_keep_native_paths_and_conditions_local(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "training-fields.json"
         catalog = json.loads(fields_path.read_text())

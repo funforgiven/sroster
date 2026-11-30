@@ -50,7 +50,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=OFF;")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    const SCHEMA_VERSION: i64 = 35;
+    const SCHEMA_VERSION: i64 = 36;
     if version > SCHEMA_VERSION {
         return Err(ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -81,6 +81,11 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .exists([])?
     {
         tx.execute_batch("ALTER TABLE protection_frames ADD COLUMN revision TEXT")?;
+    }
+    if version == 35
+        && !tx.prepare("SELECT 1 FROM pragma_table_info('training_frames') WHERE name='area_revision'")?.exists([])?
+    {
+        tx.execute_batch("ALTER TABLE training_frames ADD COLUMN area_revision TEXT")?;
     }
     if !tx
         .prepare(
@@ -186,7 +191,7 @@ mod tests {
         ).unwrap();
         assert_eq!(saved, (7, String::from("simple"), String::from("color_badge")));
         assert!(!db.prepare("SELECT 1 FROM tour_preferences").unwrap().exists([]).unwrap());
-        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 35);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 36);
     }
 
     #[test]
@@ -212,7 +217,7 @@ mod tests {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ).unwrap();
         assert_eq!(stored, (7, String::from("simple"), String::from("standard")));
-        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 35);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 36);
     }
 
     #[test]
@@ -252,7 +257,7 @@ mod tests {
             [], |r| Ok((r.get(0)?, r.get(1)?)),
         ).unwrap();
         assert_eq!((xp, job), (4.0, None));
-        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 35);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 36);
     }
 
     #[test]
