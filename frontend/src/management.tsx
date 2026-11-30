@@ -234,8 +234,8 @@ export function Installations({ csrf }: { csrf: string }) {
           </div>
         )}
       </section>
-      <section className="panel">
-        <h2>Chat keys</h2>
+      <section className="panel" id="chat-keys" aria-labelledby="chat-key-heading">
+        <h2 id="chat-key-heading">Chat keys</h2>
         {ownedCharacters.length ? (
           <ul>
             {ownedCharacters.map((character) => (

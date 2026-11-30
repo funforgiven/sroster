@@ -362,6 +362,12 @@ The browser resolves `system` against its own current OS preference. The footer 
 
 `POST /api/preferences/tours/reset` takes `{generation}` and returns a new generation with an empty set. Changing generation prevents completion or reset requests from an old page visit from reinstating or clearing newer progress. A stale write returns 409. Both writes require CSRF and an unlocked session. The progress belongs to the viewer across their sessions, is included in their account export and has no effect on character, layout or appearance settings.
 
+### Roster next steps
+
+`GET /api/preferences/next-steps` returns `{"dismissed":false}` for a signed-in player who has yet to dismiss the roster’s Next steps card. `POST /api/preferences/next-steps/dismiss` requires CSRF and an unlocked session, takes no parameters and returns `{"dismissed":true}`. Retries keep the original dismissal time. All sessions of that player read the same state. Resetting page tours leaves this preference intact. The account export includes the saved dismissal time as Unix seconds and account deletion removes the row.
+
+The card appears when the current roster has a character. It links to Alerts and a visible character’s Overview, preferring an online character. The Chat keys shortcut requires an owned character in the current roster. The destination APIs continue to apply their own access checks. The roster’s first-report guide stays available when the roster is empty.
+
 ### Character Overview layouts
 
 `GET /api/preferences/overview-layouts` returns `settings` and the immutable `preset` named `As it comes`. `PUT /api/preferences/overview-layouts` replaces `settings` with the expected `revision` and returns the same response with the next revision. The write requires CSRF and an unlocked session. A stale revision returns 409.

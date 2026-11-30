@@ -5,6 +5,7 @@ import { PageTour } from "./guided-tours";
 import { api, type Party } from "./lib/api";
 import { display } from "./measurements";
 import { OrganizedRoster } from "./roster-organization";
+import { RosterNextSteps } from "./roster-next-steps";
 import type { MapWorkspace } from "./map";
 
 const RosterLiveMap = lazy(() =>
@@ -47,6 +48,7 @@ export function PartyView({ csrf }: { csrf: string }) {
           <Link to="/installations">Open Installations</Link>
         </section>
       )}
+      {members.length > 0 && <RosterNextSteps members={members} />}
       <Suspense fallback={<p role="status">Loading dashboard layout…</p>}>
         <DashboardLayout
           csrf={csrf}

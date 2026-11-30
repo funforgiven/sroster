@@ -466,6 +466,11 @@ CREATE TABLE IF NOT EXISTS tour_preferences (
     completed TEXT NOT NULL CHECK(json_valid(completed) AND json_type(completed)='array')
 );
 
+CREATE TABLE IF NOT EXISTS roster_next_steps_dismissals (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    dismissed_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS overview_layouts (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     settings TEXT NOT NULL CHECK(json_valid(settings))

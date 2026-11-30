@@ -24,6 +24,7 @@ mod map;
 mod market;
 mod news;
 mod notes;
+mod onboarding;
 mod organization;
 mod overlays;
 mod progress;
@@ -334,6 +335,8 @@ fn router(state: db::App) -> Router {
         .route("/api/preferences/tours", get(tours::get))
         .route("/api/preferences/tours/complete", post(tours::complete))
         .route("/api/preferences/tours/reset", post(tours::reset))
+        .route("/api/preferences/next-steps", get(onboarding::get))
+        .route("/api/preferences/next-steps/dismiss", post(onboarding::dismiss))
         .route(
             "/api/preferences/gold",
             get(gold::preferences::get).put(gold::preferences::save),

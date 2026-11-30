@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 49;
+const SCHEMA_VERSION: i64 = 50;
 
 #[derive(Clone)]
 pub struct App {
@@ -206,6 +206,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_49_adds_roster_dismissals_without_changing_tour_progress() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE roster_next_steps_dismissals;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO tour_preferences VALUES(1,4,'[\"roster\"]');
+            PRAGMA user_version=49;").unwrap();
+        initialize(&mut db).unwrap();
+        let progress: (i64, String) = db.query_row(
+            "SELECT generation,completed FROM tour_preferences WHERE player=1",
+            [], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(progress, (4, "[\"roster\"]".to_owned()));
+        assert!(!db.prepare("SELECT 1 FROM roster_next_steps_dismissals").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_48_preserves_active_sign_ins_when_adding_feedback() {

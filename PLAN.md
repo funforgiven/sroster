@@ -93,6 +93,10 @@ The main agent reopened the signed-in website and the background catalog agent i
 
 Use the catalog to implement each screen with Sroster’s own components and visual style. Save outcomes, live capability states and features that need populated data stay attached to their fixtures. This pass left account, bot, sharing and delivery settings untouched. [Remaining browser fixtures](FEATURES.md#remaining-browser-fixtures)
 
+#### Roster next steps — 2026-12-01
+
+The Sroster roster now shows Next steps above its dashboard panels once a character is visible. It links to Alerts, an authorized Overview, and the Chat keys section when an owned character is present. Schema v50 saves dismissal per player independently of page-tour progress. Verify the v49 upgrade with existing tour progress, the transition from first report, an offline roster and a roster with shared characters only. On desktop and phone, follow all three links, then dismiss by keyboard, refresh, revisit in another browser session, reset page tours and sign in as another player. Check locked-session dismissal, a lost-response retry, account export and deletion. [Next steps API](docs/api.md#roster-next-steps)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |
