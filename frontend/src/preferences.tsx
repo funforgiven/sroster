@@ -3,13 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
-import { goldAmount, todayGoldKey, useTodayGold } from "./lib/gold";
+import { goldAmount, goldComponents, todayGoldKey, useTodayGold, type GoldSelection } from "./lib/gold";
 
 type Selection = {
   revision: number;
   aggregation: "summed" | "by_group";
   excluded: number[];
-  components: { picked_up: boolean; other: boolean };
+  components: GoldSelection;
 };
 type GoldPreferences = Selection & {
   characters: { id: number; name: string; server: string }[];
@@ -18,10 +18,6 @@ type GoldPreferences = Selection & {
 const path = "/api/preferences/gold";
 const queryKey = ["gold-preferences"];
 const modes = [["summed", "All summed"], ["by_group", "By group"]] as const;
-const counts = [
-  ["picked_up", "Picked up", "Amounts from phBot’s pickup log."],
-  ["other", "Other", "Remaining balance change, including gold with no matching log entry."],
-] as const;
 
 export function Preferences() {
   const { data: session } = useSession();
@@ -88,7 +84,7 @@ export function Preferences() {
             <fieldset disabled={readOnly}>
               <legend>Count in gold totals</legend>
               <div className="stack">
-                {counts.map(([key, label, description]) => (
+                {goldComponents.map(([key, label, description]) => (
                   <div key={key}>
                     <label>
                       <input

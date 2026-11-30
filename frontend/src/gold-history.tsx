@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
-import { goldAmount as amount, type GoldComponents } from "./lib/gold";
+import { goldAmount as amount, goldComponents, type GoldComponents } from "./lib/gold";
 
 type Summary = {
   today: number | null;
@@ -27,7 +27,7 @@ const measures = {
   selected: {
     label: "Saved gold components",
     title: "Gold change",
-    description: "Uses the saved pickup and other components. Confirmed personal deposits are added back.",
+    description: "Uses the saved gold components. Confirmed personal deposits are added back.",
   },
   carried: {
     label: "Carried gold",
@@ -131,6 +131,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
     refetchInterval: 15000,
   });
   const data = result.data;
+  const today = data?.days.at(-1)?.components;
   const fields: [keyof Summary, string][] = [
     ["today", "Today so far"],
     ["yesterday", "Yesterday"],
@@ -233,11 +234,15 @@ export default function GoldHistoryView({ character }: { character?: number }) {
               {measures[basis].description}{" "}
               A dash means there were too few observations to measure a change.
             </p>
-            {basis === "selected" && data.days.at(-1)?.components && (
-              <p>
-                Today’s observed components · Picked up {amount(data.days.at(-1)?.components?.picked_up)}
-                {" · "}Other {amount(data.days.at(-1)?.components?.other)}
-              </p>
+            {basis === "selected" && today && (
+              <dl className="gold-summary" aria-label="Today’s observed components">
+                {goldComponents.map(([key, label]) => (
+                  <div key={key}>
+                    <dt>{label}</dt>
+                    <dd>{amount(today[key])}</dd>
+                  </div>
+                ))}
+              </dl>
             )}
           </section>
           <GoldByDay days={data.days} />
