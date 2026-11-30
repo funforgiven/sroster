@@ -311,7 +311,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "trade": return <CharacterTrade {...gameplay} />;
       case "alchemy": return <CharacterAlchemy key={`${id}:${canWrite}`} {...gameplay} />;
       case "quest": return <CharacterQuests key={id} id={id} />;
-      case "pet": return <CharacterPets key={id} id={id} />;
+      case "pet": return <CharacterPets key={`${id}:${canWrite}`} {...gameplay} />;
       case "masteries": return <CharacterMasteries key={`${id}:${canWrite}`} {...gameplay} />;
     }
   }

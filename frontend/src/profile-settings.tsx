@@ -6,13 +6,13 @@ import { profileLabel } from "./native-selection";
 
 type Setting = number | boolean | string | string[];
 type Draft = string | boolean | string[];
-type Panel = "protection" | "attack" | "town" | "pick_filter" | "party" | "training" | "trace" | "auto_configure" | "bot_notifications";
+type Panel = "protection" | "attack" | "town" | "pick_filter" | "party" | "training" | "trace" | "auto_configure" | "bot_notifications" | "pet";
 
 const panelTitles: Record<Panel, string> = {
   attack: "Attack", protection: "Protection", town: "Town", party: "Party",
   pick_filter: "Pick filter",
   training: "Training", trace: "Trace", auto_configure: "Auto configure",
-  bot_notifications: "Bot notifications",
+  bot_notifications: "Bot notifications", pet: "Pet",
 };
 
 type Field = {
@@ -382,7 +382,7 @@ export function SavedProfileSettings({
     attack: "Attack", protection: "Potions", town: "Options", party: "Options", training: "Collision", trace: "Options",
     pick_filter: "Options",
     auto_configure: "Options",
-    bot_notifications: "Events",
+    bot_notifications: "Events", pet: "Attack pet",
   }[panel]);
   const section = externalSection ?? localSection;
   const observe = visible && (open || externalSection !== undefined);

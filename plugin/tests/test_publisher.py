@@ -1823,6 +1823,52 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(frame["flower_revision"], report["training_flowers_edit_revision"])
             self.assertNotIn("private", json.dumps(frame))
 
+    def test_pet_settings_publish_and_edit_active_native_sections(self):
+        fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "pet-fields.json"
+        catalog = json.loads(fields_path.read_text())
+        self.assertEqual(
+            {field["key"]: (field["unit"], field.get("max")) for field in catalog},
+            {f"{prefix}.{key}": rule for prefix, fields in self.plugin.PET_FIELDS.items()
+             for key, rule in fields.items()},
+        )
+        native = {
+            "Attack Pet": {"UseAttackPet": True, "AutoReviveAttackPet": False, "MaxGrassOfLife": 3,
+                           "Attack Radius": 50, "FellowPetSPRecall": False, "Internal": "local-fixture"},
+            "Fellow Pet": {"Unique Skills": False, "Readied Skills": True, "Use Growth Potion": False},
+            "Other": {"UseAttackPet": False},
+        }
+        self.plugin.get_profile.return_value = "Hunt"
+        path = self.root / "Legion_Blade.Hunt.json"
+        path.write_text(json.dumps(native))
+        config = {**self.config, "command_characters": [{"server": "Legion", "name": "Blade", "settings": ["pet"]}]}
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report = self.plugin.collect(self.plugin.get_character_data())
+            report["bot_controls"] = True
+            self.plugin.publish(config, report, {}, protection=(str(path), path.name))
+            frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "pet")
+        observed = self.plugin.pet_fields(native)
+        self.assertEqual(frame["values"], observed)
+        self.assertEqual(frame["revision"], report["pet_edit_revision"])
+        self.assertEqual(report["pet_edit_keys"], sorted(observed))
+        self.assertNotIn("local-fixture", json.dumps(frame))
+
+        changes = {"attack.MaxGrassOfLife": 0, "attack.AutoReviveAttackPet": True, "attack.Attack Radius": 1000,
+                   "attack.FellowPetSPRecall": True, "fellow.Unique Skills": True, "fellow.Use Growth Potion": True}
+        command = {"action": "set_pet", "parameters": {"profile": "Hunt", "expected_revision": frame["revision"],
+                                                       "changes": changes}}
+        desired, updated = self.plugin.prepare_profile_edit(config, {}, command, native)
+        self.assertEqual(desired, {**observed, **changes})
+        self.assertEqual(updated, {
+            **native, "Attack Pet": {**native["Attack Pet"], "MaxGrassOfLife": 0, "AutoReviveAttackPet": True,
+                                     "Attack Radius": 1000, "FellowPetSPRecall": True},
+            "Fellow Pet": {**native["Fellow Pet"], "Unique Skills": True, "Use Growth Potion": True},
+        })
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, {}, command, updated))
+        for invalid in ({"attack.Attack Radius": 1001}, {"attack.MaxGrassOfLife": False},
+                        {"attack.AutoSummonAttackPet": True}, {"fellow.Use Growth Potion": 1}):
+            self.assertIsNone(self.plugin.edit_pet(native, observed, invalid))
+        self.assertEqual(self.plugin.pet_fields({"Fellow Pet": {"Unique Skills": True}}), {"fellow.Unique Skills": True})
+
     def test_party_settings_preserve_native_lists_flags_and_unrelated_values(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "party-fields.json"
         catalog = json.loads(fields_path.read_text())

@@ -1,0 +1,19 @@
+[
+  {"section":"Attack pet","key":"attack.UseAttackPet","label":"Use attack pet","unit":"toggle"},
+  {"section":"Attack pet","key":"attack.AttackPetDontAttack","label":"Keep the pet passive","unit":"toggle"},
+  {"section":"Attack pet","key":"attack.AutoSummonAttackPet","label":"Auto summon attack pet","unit":"toggle"},
+  {"section":"Attack pet","key":"attack.AutoSummonAttackPetTown","label":"Only summon in town","unit":"toggle"},
+  {"section":"Attack pet","key":"attack.AutoSummonAttackPetTrainingArea","label":"Only summon at the training area","unit":"toggle"},
+  {"section":"Attack pet","key":"attack.AutoReviveAttackPet","label":"Auto revive attack pet","unit":"toggle"},
+  {"section":"Attack pet","key":"attack.MaxGrassOfLife","label":"Maximum revives (0 for unlimited)","unit":"count","max":1000},
+  {"section":"Attack pet","key":"attack.AutoReviveAttackPetPotions","label":"Only revive when pet HP potions are available","unit":"toggle"},
+  {"section":"Attack pet","key":"attack.ReturnWhenAttackPetDies","label":"Return to town when the attack pet dies","unit":"toggle"},
+  {"section":"Attack pet","key":"attack.ReturnAttackPetOnlyIfNoGrassOfLife","label":"Only return when no pet revive items are available","unit":"toggle"},
+  {"section":"Attack pet","key":"attack.Protect Attack Pet","label":"Protect the attack pet","unit":"toggle"},
+  {"section":"Attack pet","key":"attack.AutoRecallStuckAttackPet","label":"Auto-recall a stuck attack pet","unit":"toggle"},
+  {"section":"Attack pet","key":"attack.Attack Radius","label":"Attack radius","unit":"count","max":1000},
+  {"section":"Fellow","key":"fellow.Unique Skills","label":"Enable fellow unique skills","unit":"toggle"},
+  {"section":"Fellow","key":"fellow.Readied Skills","label":"Enable fellow readied skills","unit":"toggle"},
+  {"section":"Fellow","key":"fellow.Use Growth Potion","label":"Use Potion of Growth","unit":"toggle"},
+  {"section":"Fellow","key":"attack.FellowPetSPRecall","label":"Use fellow pet SP recall in town","unit":"toggle"}
+]

@@ -2,8 +2,9 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
-import { api } from "./lib/api";
+import { api, type Character } from "./lib/api";
 import { display, ItemTable, useCharacterContainers } from "./measurements";
+import { SavedProfileSettings } from "./profile-settings";
 import { AllQuests, targetLabel, useQuestCatalog } from "./quest-catalog";
 
 type Quest = {
@@ -149,7 +150,11 @@ function matchingPets(pets: Pet[] | null | undefined, kinds: readonly PetKind[])
   return pets?.filter((pet) => kinds.includes(pet.kind));
 }
 
-export function CharacterPets({ id, compact = false }: { id: string; compact?: boolean }) {
+type CharacterPetsProps = { id: string; compact: true }
+  | { id: string; compact?: false; character: Character; csrf: string; canWrite: boolean };
+
+export function CharacterPets(props: CharacterPetsProps) {
+  const { id, compact } = props;
   const result = useActivity(id);
   const [selected, setSelected] = useState(0);
   const group = petGroups[selected];
@@ -158,7 +163,7 @@ export function CharacterPets({ id, compact = false }: { id: string; compact?: b
   const visible = matchingPets(pets, group.kinds);
   const sample = group.inventory && !inventory.error ? inventory.data?.containers[group.inventory] : undefined;
 
-  if (compact) return <section className="panel">
+  if (props.compact) return <section className="panel">
     <h2>Pet and transport</h2>
     <ActivityStatus result={result} />
     <dl>{petGroups.slice(0, 4).map((category) => {
@@ -171,34 +176,40 @@ export function CharacterPets({ id, compact = false }: { id: string; compact?: b
     <Link to="/characters/$id" params={{ id }} search={{ panel: "pet" }}>Open pets</Link>
   </section>;
 
-  return <section className="panel">
-    <h2>Summoned pets</h2>
-    <ActivityStatus result={result} />
-    <div className="actions" aria-label="Pet type">
-      {petGroups.map((category, index) => (index < 4 || selected === index || matchingPets(pets, category.kinds)?.length)
-        ? <Button key={category.label} type="button" variant={selected === index ? "default" : "outline"}
-          aria-pressed={selected === index} onClick={() => setSelected(index)}>{category.label}</Button> : null)}
-    </div>
-    <h3>{group.label}</h3>
-    {!result.error && result.data?.at != null && (visible == null ? <p>Pet data is unavailable for this report.</p>
-      : visible.length === 0 ? <p>No pet of this type summoned.</p>
-      : <ul>{visible.map((pet, index) => <li key={`${pet.kind}:${pet.model ?? ""}:${petName(pet)}:${index}`}>
-        {petName(pet)}{pet.level != null && ` · Level ${pet.level}`}
-        {pet.hp != null && ` · HP ${display(pet.hp)}${pet.hp_max != null ? ` / ${display(pet.hp_max)}` : ""}`}
-        {(pet.kind === "horse" || pet.kind === "transport" || pet.kind === "fellow") && pet.mounted != null
-          && (pet.mounted ? " · Mounted" : " · Dismounted")}
-      </li>)}</ul>)}
-    {group.inventory && <>
-      <h3>Inventory</h3>
-      {inventory.error ? <p role="alert">{inventory.error.message}</p>
-        : !sample ? <p>Waiting for an inventory report.</p>
-        : <>
-          <p>Last reported {new Date(sample.at * 1000).toLocaleString()}{sample.contents
-            && ` · ${sample.contents.items.length} of ${sample.contents.size} slots occupied`}</p>
-          {sample.contents == null ? <p>Inventory is unavailable in phBot.</p>
-            : sample.contents.items.length ? <ItemTable items={sample.contents.items}
-              target={{ character: Number(id), source: group.inventory }} /> : <p>Inventory is empty.</p>}
-        </>}
-    </>}
-  </section>;
+  const settingsSection = group.label === "Attack pet" || group.label === "Fellow" ? group.label : undefined;
+  return <div className="stack">
+    <section className="panel">
+      <h2>Summoned pets</h2>
+      <ActivityStatus result={result} />
+      <div className="actions" aria-label="Pet type">
+        {petGroups.map((category, index) => (index < 4 || selected === index || matchingPets(pets, category.kinds)?.length)
+          ? <Button key={category.label} type="button" variant={selected === index ? "default" : "outline"}
+            aria-pressed={selected === index} onClick={() => setSelected(index)}>{category.label}</Button> : null)}
+      </div>
+      <h3>{group.label}</h3>
+      {group.label === "Fellow" && <p>Fellow skills cast only in clientless mode.</p>}
+      {!result.error && result.data?.at != null && (visible == null ? <p>Pet data is unavailable for this report.</p>
+        : visible.length === 0 ? <p>No pet of this type summoned.</p>
+        : <ul>{visible.map((pet, index) => <li key={`${pet.kind}:${pet.model ?? ""}:${petName(pet)}:${index}`}>
+          {petName(pet)}{pet.level != null && ` · Level ${pet.level}`}
+          {pet.hp != null && ` · HP ${display(pet.hp)}${pet.hp_max != null ? ` / ${display(pet.hp_max)}` : ""}`}
+          {(pet.kind === "horse" || pet.kind === "transport" || pet.kind === "fellow") && pet.mounted != null
+            && (pet.mounted ? " · Mounted" : " · Dismounted")}
+        </li>)}</ul>)}
+      {group.inventory && <>
+        <h3>Inventory</h3>
+        {inventory.error ? <p role="alert">{inventory.error.message}</p>
+          : !sample ? <p>Waiting for an inventory report.</p>
+          : <>
+            <p>Last reported {new Date(sample.at * 1000).toLocaleString()}{sample.contents
+              && ` · ${sample.contents.items.length} of ${sample.contents.size} slots occupied`}</p>
+            {sample.contents == null ? <p>Inventory is unavailable in phBot.</p>
+              : sample.contents.items.length ? <ItemTable items={sample.contents.items}
+                target={{ character: Number(id), source: group.inventory }} /> : <p>Inventory is empty.</p>}
+          </>}
+      </>}
+    </section>
+    <SavedProfileSettings id={id} character={props.character} csrf={props.csrf} canWrite={props.canWrite} panel="pet"
+      section={settingsSection ?? "Attack pet"} visible={settingsSection !== undefined} />
+  </div>;
 }

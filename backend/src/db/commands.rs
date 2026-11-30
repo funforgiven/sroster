@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 62 {
+    if version >= 64 {
         return Ok((false, false));
     }
     let commands = tx
@@ -102,7 +102,9 @@ mod tests {
 
     fn check_command_upgrade(version: i64) {
         let mut db = Connection::open_in_memory().unwrap();
-        let schema = include_str!("../schema.sql").replace(",'edit_training_flowers'", "");
+        let schema = include_str!("../schema.sql")
+            .replace(",'set_pet'", "")
+            .replace(",'edit_training_flowers'", "");
         let schema = if version < 61 { schema.replace(",'edit_town_buy'", "") } else { schema };
         let schema = if version < 60 { schema.replace(",'restore_profile_backup'", "") } else { schema };
         let schema = if version < 59 { schema.replace(",'edit_pick_rules'", "") } else { schema };
