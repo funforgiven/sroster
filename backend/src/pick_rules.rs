@@ -1,0 +1,191 @@
+use axum::{Json, extract::{Path, Query, State}, http::{HeaderMap, StatusCode}};
+use rusqlite::{TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    auth,
+    db::{ApiError, App, Result},
+    roster::VISIBLE,
+    telemetry::{ReportTarget, hex_revision, installation_hash, label},
+};
+
+const MAX_ROWS: usize = 40_000;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    id: u32,
+    name: Option<String>,
+    code: Option<String>,
+    level: Option<u8>,
+    tid1: Option<u8>,
+    tid2: Option<u8>,
+    tid3: Option<u8>,
+    rare: Option<bool>,
+    pick: Option<bool>,
+    pet_pick: Option<bool>,
+    sell: Option<bool>,
+    store: Option<bool>,
+    store_guild: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub struct Frame {
+    #[serde(flatten)]
+    target: ReportTarget,
+    revision: String,
+    rows: Vec<Rule>,
+}
+
+pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    let hash = installation_hash(&headers)?;
+    if !hex_revision(&frame.revision) || frame.rows.len() > MAX_ROWS
+        || !frame.rows.windows(2).all(|pair| pair[0].id < pair[1].id)
+        || frame.rows.iter().any(|row| {
+            row.id == 0 || row.name.as_deref().is_some_and(|name| !label(name, 120))
+                || row.code.as_deref().is_some_and(|code| !label(code, 120))
+        })
+    {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid pick filter rows."));
+    }
+    app.db(move |db| {
+        let rows = serde_json::to_string(&frame.rows)
+            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid pick filter rows."))?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
+        let expected: Option<String> = tx.query_row(
+            "SELECT json_extract(latest,'$.pick_rules_revision') FROM sroster_character WHERE id=?1",
+            [character], |row| row.get(0),
+        )?;
+        if expected.as_deref() != Some(frame.revision.as_str()) {
+            return Err(ApiError(StatusCode::CONFLICT, "Pick filter revision changed."));
+        }
+        let written = tx.execute(
+            "INSERT INTO pick_rule_frames(character,installation,account,at,revision,rules)
+             VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(character) DO UPDATE SET
+                installation=excluded.installation,account=excluded.account,at=excluded.at,
+                revision=excluded.revision,rules=excluded.rules
+             WHERE pick_rule_frames.installation!=excluded.installation
+                OR pick_rule_frames.account IS NOT excluded.account
+                OR pick_rule_frames.revision!=excluded.revision OR pick_rule_frames.rules=excluded.rules",
+            params![character,installation,account,frame.target.at,frame.revision,rows],
+        )?;
+        if written == 0 {
+            return Err(ApiError(StatusCode::CONFLICT, "Pick filter revision already describes different rules."));
+        }
+        tx.commit()?;
+        Ok(())
+    }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Category { Weapons, Shields, Armor, Accessories, Other }
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Flag { Configured, Pick, PetPick, Sell, Store, StoreGuild }
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Sort {
+    #[default]
+    Id,
+    Name,
+    Level,
+}
+
+#[derive(Deserialize)]
+pub struct Filter {
+    q: Option<String>,
+    category: Option<Category>,
+    flag: Option<Flag>,
+    sort: Option<Sort>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+
+impl Rule {
+    fn category(&self) -> Category {
+        match (self.tid1, self.tid2) {
+            (Some(1), Some(6)) => Category::Weapons,
+            (Some(1), Some(4)) => Category::Shields,
+            (Some(1), Some(1..=3 | 9..=11)) => Category::Armor,
+            (Some(1), Some(5 | 12)) => Category::Accessories,
+            _ => Category::Other,
+        }
+    }
+
+    fn has(&self, flag: Flag) -> bool {
+        match flag {
+            Flag::Configured => [self.pick, self.pet_pick, self.sell, self.store, self.store_guild].contains(&Some(true)),
+            Flag::Pick => self.pick == Some(true),
+            Flag::PetPick => self.pet_pick == Some(true),
+            Flag::Sell => self.sell == Some(true),
+            Flag::Store => self.store == Some(true),
+            Flag::StoreGuild => self.store_guild == Some(true),
+        }
+    }
+}
+
+pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap, Query(filter): Query<Filter>) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    let term = filter.q.as_deref().unwrap_or_default().trim();
+    let limit = filter.limit.unwrap_or(50);
+    let offset = filter.offset.unwrap_or_default();
+    if term.chars().count() > 120 || term.chars().any(char::is_control)
+        || !(1..=100).contains(&limit) || offset > MAX_ROWS
+    {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid pick filter search."));
+    }
+    let numeric = !term.is_empty() && term.bytes().all(|byte| byte.is_ascii_digit());
+    let model = term.parse::<u32>().ok();
+    let term = term.to_lowercase();
+    app.db(move |db| {
+        let (expected, at, raw, fresh): (Option<String>, Option<i64>, Option<String>, bool) = db.query_row(
+            &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL
+                 THEN json_extract(c.latest,'$.pick_rules_revision') END,
+                 f.at,f.rules,unixepoch(c.received_at)>=unixepoch()-90
+             FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
+             LEFT JOIN pick_rule_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
+                 AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.pick_rules_revision')
+             WHERE c.id=?2 AND {VISIBLE}"),
+            params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
+        )?;
+        let Some(raw) = raw else {
+            let status = if expected.is_some() { "waiting" } else { "unavailable" };
+            return Ok(Json(json!({"status":status,"at":null,"fresh":false,"revision":expected,
+                "total":0,"rows":[],"next_offset":null})));
+        };
+        let mut rows: Vec<Rule> = serde_json::from_str(&raw)
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Pick filter unavailable."))?;
+        rows.retain(|row| {
+            filter.category.is_none_or(|category| row.category() == category)
+                && filter.flag.is_none_or(|flag| row.has(flag))
+                && if numeric {
+                    model == Some(row.id)
+                } else {
+                    term.is_empty() || [row.name.as_deref(), row.code.as_deref()].into_iter().flatten()
+                        .any(|value| value.to_lowercase().contains(&term))
+                }
+        });
+        match filter.sort.unwrap_or_default() {
+            Sort::Id => {}
+            Sort::Name => rows.sort_by_cached_key(|row| {
+                let name = row.name.as_deref().or(row.code.as_deref());
+                (name.is_none(), name.unwrap_or_default().to_lowercase(), row.id)
+            }),
+            Sort::Level => rows.sort_unstable_by_key(|row| (row.level.is_none(), row.level, row.id)),
+        }
+        let total = rows.len();
+        let next_offset = (offset + limit < total).then_some(offset + limit);
+        let page: Vec<_> = rows.into_iter().skip(offset).take(limit).collect();
+        Ok(Json(json!({"status":"ready","at":at,"fresh":fresh,"revision":expected,"total":total,
+            "rows":page,"next_offset":next_offset})))
+    }).await
+}
+
+#[cfg(test)]
+mod tests;

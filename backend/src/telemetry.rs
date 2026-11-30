@@ -64,6 +64,9 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
     if let Some(revision) = input.get("quest_catalog_revision").and_then(Value::as_str).filter(|revision| hex_revision(revision)) {
         out.insert("quest_catalog_revision".into(), json!(revision));
     }
+    if let Some(revision) = input.get("pick_rules_revision").and_then(Value::as_str).filter(|revision| hex_revision(revision)) {
+        out.insert("pick_rules_revision".into(), json!(revision));
+    }
     for key in [
         "hp",
         "mp",

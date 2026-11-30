@@ -134,6 +134,8 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Bot → Pick filter** shows the active profile’s pickup, sale and storage options, separate attribute switches for sale and storage, and dismantle rules and degrees. Enable `"pick_filter"` for reviewed changes to those sections. **Store Gold** uses the same `"town"` opt-in and settings as Town. [Pick filter API](docs/api.md#saved-pick-filter-settings)
 
+**Pick Filter** shows the saved per-item rules. Add the exact server and character name to `pick_rule_characters` in `Config/Sroster.json` to publish the catalog. Search by name, code or ID, then filter by category or enabled rule. [Per-item rules API](docs/api.md#saved-per-item-pick-rules)
+
 **Bot → Auto configure** shows the active profile. Under `settings` in the character’s `command_characters` entry, `"profile"` enables switching to an eligible profile and `"auto_configure"` enables reviewed changes to **Auto configure before each town loop** on supported saved profiles. [Auto configure API](docs/api.md#saved-auto-configure-settings)
 
 **Bot → Notifications** shows native event switches, log visibility and local logging options for the active profile. Add `"bot_notifications"` to the character’s `command_characters` entry under `settings` for reviewed changes. Configure Sroster’s own delivery in **Alerts**. [Bot notifications API](docs/api.md#saved-bot-notification-settings)

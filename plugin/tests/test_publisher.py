@@ -1706,6 +1706,48 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(self.plugin.edit_pick_filter(profile, current, bad))
         self.assertIsNone(self.plugin.pick_filter_fields({"Pick": {"Blues": ["Int"]}}))
 
+    def test_pick_rules_publish_only_the_opted_in_characters_item_columns(self):
+        database = self.root / "Legion_Blade.db3"
+        connection = sqlite3.connect(database)
+        self.addCleanup(connection.close)
+        connection.executescript("""
+            CREATE TABLE pickfilter(id INTEGER PRIMARY KEY, name TEXT, type TEXT, level INTEGER,
+                tid1 INTEGER, tid2 INTEGER, tid3 INTEGER, rare BOOLEAN, pick BOOLEAN, pet BOOLEAN,
+                sell BOOLEAN, store BOOLEAN, storeguild BOOLEAN, sound TEXT);
+            CREATE TABLE chat(message TEXT);
+            INSERT INTO chat VALUES('private chat fixture');
+            INSERT INTO pickfilter VALUES(18,'Fixture blade','ITEM_FIXTURE',10,1,6,0,0,1,0,NULL,1,0,'private path');
+            INSERT INTO pickfilter VALUES(22,NULL,'ITEM_OTHER',0,NULL,NULL,NULL,NULL,3,NULL,0,0,0,NULL);
+        """)
+        expected = self.plugin.read_pick_rules("Legion", "Blade")
+        self.assertEqual(expected[0], {
+            "id": 18, "name": "Fixture blade", "code": "ITEM_FIXTURE", "level": 10,
+            "tid1": 1, "tid2": 6, "tid3": 0, "rare": False, "pick": True,
+            "pet_pick": False, "sell": None, "store": True, "store_guild": False,
+        })
+        self.assertIsNone(expected[1]["pick"])
+        self.assertIsNone(self.plugin.read_pick_rules("../Legion", "Blade"))
+        self.assertIsNone(self.plugin.read_pick_rules("Legion", "Bard"))
+        with patch.object(self.plugin, "PICK_RULE_LIMIT", 1):
+            self.assertIsNone(self.plugin.read_pick_rules("Legion", "Blade"))
+
+        config = {**self.config, "pick_rule_characters": [{"server": "Legion", "name": "Blade"}]}
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.time, "monotonic", return_value=10):
+            data = self.plugin.collect(self.plugin.get_character_data())
+            self.plugin.publish(config, data, {})
+            revision = data["pick_rules_revision"]
+            frames = [call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "pick-rules"]
+            self.assertEqual(frames, [{"server": "Legion", "name": "Blade", "at": data["at"],
+                                       "revision": revision, "rows": expected}])
+            self.assertNotIn("private", json.dumps(frames))
+            post.reset_mock()
+            self.plugin.publish(config, data, {})
+            self.assertEqual(data["pick_rules_revision"], revision)
+            self.assertFalse(any(len(call.args) >= 3 and call.args[2] == "pick-rules" for call in post.call_args_list))
+            self.plugin.publish(self.config, data, {})
+            self.assertNotIn("pick_rules_revision", data)
+        self.assertEqual(connection.execute("SELECT message FROM chat").fetchone(), ("private chat fixture",))
+
     def test_attack_projection_and_edits_preserve_exact_native_order_and_profile_scope(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "attack-fields.json"
         catalog = json.loads(fields_path.read_text())

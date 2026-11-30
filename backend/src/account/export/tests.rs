@@ -38,6 +38,9 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
                   (2,2,NULL,'Default',1,'{"notification.Chat Logging":true}');
             INSERT INTO pick_filter_frames(character,installation,account,profile,at,settings)
             VALUES(1,1,NULL,'Default',1,'{"store_blue.Int":true,"sell_blue.Int":false,"options.Local":"private-native-pick"}');
+            UPDATE sroster_character SET latest=json_set(latest,'$.pick_rules_revision',replace(hex(zeroblob(32)),'0','a')) WHERE id=1;
+            INSERT INTO pick_rule_frames(character,installation,account,at,revision,rules)
+            VALUES(1,1,NULL,1,replace(hex(zeroblob(32)),'0','a'),'[{"id":17,"name":"Owned ore","pick":true}]');
             WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1500)
                 INSERT INTO character_events(character,event_key,at,kind,label) SELECT 1,'fixture-'||x,x,'rare_drop','Owned ore' FROM n;
             INSERT INTO character_events(character,event_key,at,kind,label) VALUES(2,'other',7,'rare_drop','Friend-only drop');
@@ -85,6 +88,9 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     assert_eq!(result["pick_filter"], serde_json::json!([
         {"character":1,"profile":"Default","at":1,"settings":{"store_blue.Int":true,"sell_blue.Int":false}}
     ]));
+    assert_eq!(result["pick_rules"], serde_json::json!([
+        {"character":1,"at":1,"rules":[{"id":17,"name":"Owned ore","pick":true}]}
+    ]));
     assert_eq!(result["notes"][0]["body"], "Personal body");
     assert_eq!(result["events"].as_array().unwrap().len(), 1500);
     assert_eq!(result["note_characters"].as_array().unwrap().len(), 1);
@@ -121,6 +127,7 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     .unwrap();
     assert_eq!(other["characters"][0]["name"], "Friend-only Blade");
     assert!(other["pick_filter"].as_array().unwrap().is_empty());
+    assert!(other["pick_rules"].as_array().unwrap().is_empty());
     assert_eq!(other["bot_notifications"], serde_json::json!([
         {"character":2,"profile":"Default","at":1,"settings":{"notification.Chat Logging":true}}
     ]));

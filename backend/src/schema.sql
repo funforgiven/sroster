@@ -505,6 +505,15 @@ CREATE TABLE IF NOT EXISTS quest_catalog_frames (
     quests TEXT NOT NULL CHECK(json_type(quests)='array')
 );
 
+CREATE TABLE IF NOT EXISTS pick_rule_frames (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id),
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    at INTEGER NOT NULL,
+    revision TEXT NOT NULL,
+    rules TEXT NOT NULL CHECK(json_type(rules)='array')
+);
+
 CREATE TABLE IF NOT EXISTS alchemy_attempts (
     event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
     slot INTEGER NOT NULL CHECK(slot BETWEEN 13 AND 255),

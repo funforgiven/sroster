@@ -1427,6 +1427,103 @@ def read_quest_catalog(config, server, active):
         return None
 
 
+PICK_RULE_LIMIT = 40_000
+PICK_RULE_BYTES = 8 * 1024 * 1024
+
+
+def read_pick_rules(server, name):
+    if not server or not name or not valid_profile_name(server) or not valid_profile_name(name):
+        return None
+    try:
+        import sqlite3
+    except ImportError:
+        return None
+    try:
+        root = CONFIG.parent.resolve(strict=True)
+        source = root / (server + "_" + name + ".db3")
+        if source.is_symlink() or not source.is_file() or source.resolve(strict=True).parent != root:
+            return None
+        db = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+        try:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pickfilter'").fetchone() is None:
+                return None
+            records = db.execute(
+                """SELECT id,CASE WHEN length(name)<=120 THEN name END,CASE WHEN length(type)<=120 THEN type END,
+                          level,tid1,tid2,tid3,rare,pick,pet,sell,store,storeguild
+                   FROM pickfilter ORDER BY id LIMIT ?""", (PICK_RULE_LIMIT + 1,),
+            ).fetchall()
+        finally:
+            db.close()
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        return None
+    if len(records) > PICK_RULE_LIMIT:
+        return None
+    rows = []
+    previous = 0
+    for item_id, label, code, level, tid1, tid2, tid3, rare, pick, pet, sell, store, guild in records:
+        if social_int(item_id, previous + 1, 2**32 - 1) is None:
+            return None
+        previous = item_id
+        rows.append({"id": item_id, "name": social_label(label), "code": social_label(code),
+                     "level": social_int(level, 0, 255), "tid1": social_int(tid1, 0, 255),
+                     "tid2": social_int(tid2, 0, 255), "tid3": social_int(tid3, 0, 255),
+                     "rare": social_flag(rare), "pick": social_flag(pick), "pet_pick": social_flag(pet),
+                     "sell": social_flag(sell), "store": social_flag(store), "store_guild": social_flag(guild)})
+    return rows
+
+
+class PickRulePublisher:
+    def __init__(self):
+        self.reset(None)
+
+    def reset(self, identity):
+        self.identity = identity
+        self.next_read = 0
+        self.snapshot = None
+        self.delivered = None
+
+    def observe(self, config, data, scope):
+        data.pop("pick_rules_revision", None)
+        session = data.get("game_session")
+        if not session or not matches(config.get("pick_rule_characters"), data):
+            if self.identity is not None:
+                self.reset(None)
+            return
+        identity = (scope, session)
+        if self.identity != identity:
+            self.reset(identity)
+        now = time.monotonic()
+        if now >= self.next_read:
+            self.next_read = now + 60
+            rows = read_pick_rules(data["server"], data["name"])
+            encoded = payload_bytes(rows) if rows is not None else b""
+            if encoded and len(encoded) <= PICK_RULE_BYTES - 2048:
+                revision = mastery_revision(session, "pick-rules", hashlib.sha256(encoded).hexdigest())
+                self.snapshot = revision, rows
+            else:
+                self.next_read = now + 20
+                self.snapshot = None
+                self.delivered = None
+        if self.snapshot is not None:
+            data["pick_rules_revision"] = self.snapshot[0]
+
+    def send(self, config, envelope, credential):
+        if self.snapshot is None:
+            return
+        revision, rows = self.snapshot
+        now = time.monotonic()
+        if self.delivered is not None and revision == self.delivered[0] and now < self.delivered[1]:
+            return
+        try:
+            post(config, dict(envelope, revision=revision, rows=rows), "pick-rules", credential)
+            self.delivered = revision, now + 300
+        except (OSError, ValueError):
+            self.delivered = None
+
+
+pick_rules = PickRulePublisher()
+
+
 def mastery_observation(config, me, native_masteries, native_skills):
     disciplines = None
     if isinstance(native_masteries, dict) and len(native_masteries) <= 32:
@@ -2663,6 +2760,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         evidence = gold_log.read(log_source[0], scope, log_source[1], data, console=console_log)
         if evidence is not None:
             data.update(evidence)
+    pick_rules.observe(config, data, scope)
     catalog = read_quest_catalog(config, data["server"], data.get("activity", {}).get("quests"))
     if catalog is not None:
         data["quest_catalog_revision"] = catalog[0]
@@ -2731,6 +2829,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 last_quest_catalog = (identity, now + 300)
             except (OSError, ValueError):
                 last_quest_catalog = None
+    pick_rules.send(config, envelope, scope[-1])
     if social is not None:
         snapshot = (scope, data["game_session"], data.get("guild"), social)
         now = time.monotonic()

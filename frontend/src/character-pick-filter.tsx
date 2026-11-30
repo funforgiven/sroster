@@ -1,8 +1,10 @@
 import { useState, type ComponentProps } from "react";
 import { Button } from "./components/ui/button";
+import { PickRuleTable } from "./pick-rule-table";
 import { SavedProfileSettings } from "./profile-settings";
 
 const sections = {
+  "Pick Filter": ["Items"],
   Options: ["Options", "Store attributes", "Sell attributes"],
   "Store Gold": ["Gold storage"],
   Dismantle: ["Dismantle", "Degrees"],
@@ -12,7 +14,8 @@ type Section = (typeof sections)[View][number];
 type Settings = Pick<ComponentProps<typeof SavedProfileSettings>, "id" | "character" | "csrf" | "canWrite">;
 
 export default function CharacterPickFilter(settings: Settings) {
-  const [active, setActive] = useState<{ view: View; section: Section }>({ view: "Options", section: "Options" });
+  const [active, setActive] = useState<{ view: View; section: Section }>({ view: "Pick Filter", section: "Items" });
+  const showsItems = active.view === "Pick Filter";
   const storesGold = active.view === "Store Gold";
   const choices = sections[active.view];
 
@@ -31,8 +34,9 @@ export default function CharacterPickFilter(settings: Settings) {
         </Button>
       ))}
     </div>}
-    <SavedProfileSettings {...settings} panel="pick_filter" section={storesGold ? "Options" : active.section}
-      visible={!storesGold} />
+    {showsItems && <PickRuleTable id={settings.id} revision={settings.character.pick_rules_revision} />}
+    <SavedProfileSettings {...settings} panel="pick_filter" section={storesGold || showsItems ? "Options" : active.section}
+      visible={!storesGold && !showsItems} />
     <SavedProfileSettings {...settings} panel="town" section="Gold storage" visible={storesGold} />
   </div>;
 }

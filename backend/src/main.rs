@@ -1,6 +1,7 @@
 mod account;
 mod activity;
 mod quest_catalog;
+mod pick_rules;
 mod appearance;
 mod admissions;
 mod alerts;
@@ -386,6 +387,7 @@ fn router(state: db::App) -> Router {
         .route("/api/characters/{id}/attack", get(profile_settings::attack))
         .route("/api/characters/{id}/town", get(profile_settings::town))
         .route("/api/characters/{id}/pick_filter", get(profile_settings::pick_filter))
+        .route("/api/characters/{id}/pick-rules", get(pick_rules::get))
         .route("/api/characters/{id}/party", get(profile_settings::party))
         .route("/api/characters/{id}/training", get(profile_settings::training_settings))
         .route("/api/characters/{id}/trace", get(profile_settings::trace))
@@ -467,6 +469,7 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/attack", post(profile_settings::ingest_attack).layer(axum::extract::DefaultBodyLimit::max(1_048_576)))
         .route("/v1/town", post(profile_settings::ingest_town))
         .route("/v1/pick_filter", post(profile_settings::ingest_pick_filter))
+        .route("/v1/pick-rules", post(pick_rules::ingest).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/v1/party", post(profile_settings::ingest_party))
         .route("/v1/training", post(profile_settings::ingest_training))
         .route("/v1/trace", post(profile_settings::ingest_trace))

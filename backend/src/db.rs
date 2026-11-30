@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 56;
+const SCHEMA_VERSION: i64 = 57;
 
 #[derive(Clone)]
 pub struct App {
@@ -553,6 +553,24 @@ mod tests {
                         r.get::<_,bool>(3)?,r.get::<_,bool>(4)?)),
         ).unwrap();
         assert_eq!(actual,(7,"by_group".to_string(),"[42]".to_string(),true,true));
+    }
+
+    #[test]
+    fn version_56_keeps_saved_pick_options_when_adding_item_rules() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE pick_rule_frames;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,1,'{}','[]');
+            INSERT INTO pick_filter_frames VALUES(1,1,NULL,'Hunt',1,'{\"options.PickPet\":true}',NULL);
+            PRAGMA user_version=56;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.query_row("SELECT settings FROM pick_filter_frames WHERE character=1", [], |row| row.get::<_, String>(0)).unwrap(),
+            r#"{"options.PickPet":true}"#);
+        assert!(!db.prepare("SELECT 1 FROM pick_rule_frames").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
 
     #[test]
