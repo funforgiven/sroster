@@ -689,7 +689,7 @@ def pick_filter_revision(session, profile, values):
     return mastery_revision(session, "pick_filter:" + profile, values)
 
 
-def party_revision(session, profile, values):
+def party_settings_revision(session, profile, values):
     return mastery_revision(session, "party:" + profile, values)
 
 
@@ -3325,7 +3325,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                                         ("attack", attack_fields, attack_revision),
                                         ("town", town_fields, town_revision),
                                         ("pick_filter", pick_filter_fields, pick_filter_revision),
-                                        ("party", party_fields, party_revision),
+                                        ("party", party_fields, party_settings_revision),
                                         ("training", training_fields, training_revision),
                                         ("trace", trace_fields, trace_revision),
                                         ("auto_configure", auto_configure_fields, auto_configure_revision),
@@ -4267,7 +4267,7 @@ PROFILE_FIELD_WRITES = {
     "set_attack": (attack_fields, attack_revision, edit_attack),
     "set_town": (town_fields, town_revision, edit_town),
     "set_pick_filter": (pick_filter_fields, pick_filter_revision, edit_pick_filter),
-    "set_party": (party_fields, party_revision, edit_party),
+    "set_party": (party_fields, party_settings_revision, edit_party),
     "set_training": (training_fields, training_revision, edit_training),
     "set_trace": (trace_fields, trace_revision, edit_trace),
     "set_auto_configure": (auto_configure_fields, auto_configure_revision, edit_auto_configure),

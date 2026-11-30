@@ -1850,7 +1850,7 @@ class PublisherTests(unittest.TestCase):
             "party.Party Leader Names": ["NewName"], "party.Matching Player Name": "NewName",
         }
         session = self.plugin.game_session_id(self.plugin.game_epoch)
-        revision = self.plugin.party_revision(session, "Hunt", current)
+        revision = self.plugin.party_settings_revision(session, "Hunt", current)
         command = {"action": "set_party", "parameters": {"profile": "Hunt", "expected_revision": revision,
                                                         "changes": changes}}
         desired, updated = self.plugin.prepare_profile_edit(self.config, {}, command, native)
