@@ -1,6 +1,6 @@
 mod grid;
 
-use super::repeated;
+use super::{gallery::{self, Device, Surface}, repeated};
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -12,7 +12,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use grid::{Grids, Placement};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -105,6 +105,10 @@ impl Defaults {
     fn shared(selected: Option<Uuid>) -> Self {
         Self { computer: selected, phone: selected }
     }
+
+    fn device(&self, device: Device) -> Option<Uuid> {
+        match device { Device::Computer => self.computer, Device::Phone => self.phone }
+    }
 }
 
 fn invalid() -> ApiError {
@@ -165,14 +169,23 @@ impl Settings {
         }
         Ok(())
     }
-    fn response(&self) -> Json<Value> {
-        Json(
-            json!({"settings":self,"preset":{"name":"As it comes","devices":Devices::default(),"grid":Grids::default()}}),
-        )
+    fn publication_board(&self, source: Uuid, device: Device) -> Option<Value> {
+        let layout = self.layouts.iter().find(|layout| layout.id == source)?;
+        let phone = device == Device::Phone;
+        let blocks = if phone { &layout.devices.phone } else { &layout.devices.computer };
+        let grid = layout.grid.as_ref()?.publication_board(phone);
+        Some(json!({"blocks":blocks,"grid":grid}))
+    }
+
+    fn response(&self, db: &Connection, player: i64) -> Result<Json<Value>> {
+        Ok(Json(json!({
+            "settings":self,"preset":{"name":"As it comes","devices":Devices::default(),"grid":Grids::default()},
+            "adoptions":gallery::adoptions(db,player,Surface::Roster)?,
+        })))
     }
 }
 
-fn read(db: &rusqlite::Connection, player: i64) -> Result<Settings> {
+fn read(db: &Connection, player: i64) -> Result<Settings> {
     let stored: Option<String> = db
         .query_row(
             "SELECT settings FROM dashboard_layouts WHERE player=?1",
@@ -203,9 +216,36 @@ fn read(db: &rusqlite::Connection, player: i64) -> Result<Settings> {
     Ok(settings)
 }
 
+fn store(db: &Connection, player: i64, settings: &Settings) -> Result<()> {
+    db.execute(
+        "INSERT INTO dashboard_layouts(player,revision,settings) VALUES(?1,?2,?3)
+         ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,settings=excluded.settings",
+        params![player, settings.revision, json!(settings).to_string()],
+    )?;
+    Ok(())
+}
+
+pub(super) fn publication_board(db: &Connection, player: i64, source: Uuid, device: Device) -> Result<Option<Value>> {
+    Ok(read(db, player)?.publication_board(source, device))
+}
+
+pub(super) fn clear_default(db: &Connection, player: i64, device: Device) -> Result<()> {
+    let mut settings = read(db, player)?;
+    let mut defaults = settings.device_defaults();
+    if defaults.device(device).is_none() { return Ok(()); }
+    match device { Device::Computer => defaults.computer = None, Device::Phone => defaults.phone = None }
+    settings.selected = defaults.computer;
+    settings.defaults = Some(defaults);
+    settings.revision = settings.revision.checked_add(1).ok_or_else(invalid)?;
+    store(db, player, &settings)
+}
+
 pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let player = auth::user(&app, &headers).await?.id;
-    app.db(move |db| Ok(read(db, player)?.response())).await
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        read(&tx, player)?.response(&tx, player)
+    }).await
 }
 
 pub async fn save(
@@ -225,13 +265,16 @@ pub async fn save(
         }
         edit.validate(&old)?;
         edit.revision = old.revision.checked_add(1).ok_or_else(invalid)?;
-        tx.execute(
-            "INSERT INTO dashboard_layouts(player,revision,settings) VALUES(?1,?2,?3)
-            ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,settings=excluded.settings",
-            params![player, edit.revision, json!(&edit).to_string()],
-        )?;
+        store(&tx, player, &edit)?;
+        for device in [Device::Computer, Device::Phone] {
+            if old.device_defaults().device(device) != edit.device_defaults().device(device) {
+                gallery::clear_use(&tx, player, Surface::Roster, device)?;
+            }
+        }
+        gallery::refresh_sources(&tx, player, Surface::Roster, |source, device| edit.publication_board(source, device))?;
+        let response = edit.response(&tx, player)?;
         tx.commit()?;
-        Ok(edit.response())
+        Ok(response)
     })
     .await
 }

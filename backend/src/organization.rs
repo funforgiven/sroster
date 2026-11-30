@@ -1,4 +1,5 @@
 pub mod columns;
+pub mod gallery;
 pub mod layouts;
 pub mod overviews;
 use std::collections::HashSet;

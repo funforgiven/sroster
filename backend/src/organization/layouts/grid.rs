@@ -145,6 +145,10 @@ impl Default for Grids {
 }
 
 impl Grids {
+    pub(super) fn publication_board(&self, phone: bool) -> serde_json::Value {
+        serde_json::json!(if phone { &self.phone } else { &self.computer })
+    }
+
     pub(super) fn validate(&mut self, placement: Option<&Placement>) -> Result<()> {
         for (device, board) in [
             (Device::Computer, &mut self.computer),

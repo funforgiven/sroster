@@ -695,6 +695,38 @@ CREATE TABLE IF NOT EXISTS dashboard_layouts (
     settings TEXT NOT NULL CHECK(json_valid(settings))
 );
 
+CREATE TABLE IF NOT EXISTS layout_gallery (
+    id TEXT PRIMARY KEY,
+    owner INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    surface TEXT NOT NULL CHECK(surface IN ('overview','roster')),
+    device TEXT NOT NULL CHECK(device IN ('computer','phone')),
+    source TEXT NOT NULL,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL,
+    visibility TEXT NOT NULL CHECK(visibility IN ('public','link')),
+    board TEXT NOT NULL CHECK(json_valid(board)),
+    revision INTEGER NOT NULL DEFAULT 1,
+    created INTEGER NOT NULL,
+    UNIQUE(owner,surface,device,source)
+);
+CREATE INDEX IF NOT EXISTS layout_gallery_browse ON layout_gallery(surface,visibility,created DESC,id);
+
+CREATE TABLE IF NOT EXISTS layout_gallery_likes (
+    publication TEXT NOT NULL REFERENCES layout_gallery(id) ON DELETE CASCADE,
+    player INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    PRIMARY KEY(publication,player)
+);
+CREATE INDEX IF NOT EXISTS layout_gallery_likes_by_player ON layout_gallery_likes(player);
+
+CREATE TABLE IF NOT EXISTS layout_gallery_uses (
+    player INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    surface TEXT NOT NULL CHECK(surface IN ('overview','roster')),
+    device TEXT NOT NULL CHECK(device IN ('computer','phone')),
+    publication TEXT NOT NULL REFERENCES layout_gallery(id) ON DELETE CASCADE,
+    PRIMARY KEY(player,surface,device)
+);
+CREATE INDEX IF NOT EXISTS layout_gallery_uses_by_publication ON layout_gallery_uses(publication,player);
+
 CREATE TABLE IF NOT EXISTS history_marks (
     id TEXT PRIMARY KEY,
     author INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,

@@ -79,6 +79,11 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         SELECT json_group_array(json(o.value)) FROM json_each(settings,'$.overrides') o
         WHERE json_extract(o.value,'$.character_id') IN (SELECT id FROM owned)))) AS settings
         FROM overview_layouts WHERE player=?1", &["settings"]),
+    ("layout_publications", "SELECT id,surface,device,source,title,author,visibility,board,created,revision
+        FROM layout_gallery WHERE owner=?1 ORDER BY created,id", &["board"]),
+    ("layout_likes", "SELECT publication FROM layout_gallery_likes WHERE player=?1 ORDER BY publication", &[]),
+    ("layout_adoptions", "SELECT publication,surface,device FROM layout_gallery_uses WHERE player=?1
+        ORDER BY surface,device", &[]),
     ("hidden_map_layers", "SELECT layer FROM hidden_map_layers WHERE player=?1 ORDER BY layer", &[]),
     ("alert_preferences", "SELECT revision,in_app,shared,kinds,no_progress_minutes FROM alert_preferences WHERE player=?1", &["kinds"]),
     ("quiet_hours", "SELECT revision,enabled,timezone,starts,ends,exceptions FROM alert_quiet_hours WHERE player=?1", &["exceptions"]),

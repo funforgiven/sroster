@@ -298,6 +298,13 @@ fn router(state: db::App) -> Router {
         .route("/api/history/gold", get(gold::history))
         .route("/api/history/gold/today", get(gold::today))
         .route("/api/preferences/overview-layouts", get(organization::overviews::get).put(organization::overviews::save))
+        .route("/api/layout-gallery", get(organization::gallery::browse).post(organization::gallery::publish))
+        .route("/api/layout-gallery/mine", get(organization::gallery::mine))
+        .route("/api/layout-gallery/{id}", get(organization::gallery::detail)
+            .put(organization::gallery::edit).delete(organization::gallery::withdraw))
+        .route("/api/layout-gallery/{id}/like", axum::routing::put(organization::gallery::like))
+        .route("/api/layout-gallery/{id}/use", axum::routing::put(organization::gallery::adopt)
+            .delete(organization::gallery::stop_using))
         .route(
             "/api/preferences/appearance",
             get(appearance::get).put(appearance::save),

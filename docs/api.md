@@ -338,6 +338,26 @@ Each preset and named layout also returns `grid.computer` and `grid.phone`. Each
 
 To move, resize or show an advanced block, submit its new rectangle or visibility with a top-level `placement` object containing the layout UUID in `layout`, the `device`, and the block `kind`. Axum holds that visible block in place and moves intersecting blocks down in their previous row and column order. The response contains their final positions. Without a placement, the submitted visible rectangles must already be disjoint. Invalid geometry or a collision that would exceed the board returns 400 and preserves the prior revision. Clearing a board sets all four visibility flags to false. Restoring copies that device's preset geometry. The placement instruction applies to the current write only.
 
+### Layout gallery
+
+`GET /api/layout-gallery` is public. Filter by `surface=overview|roster`, optionally `device=computer|phone`, and `sort=liked|newest|used`. The defaults are Overview, either device, and most liked. Results are `{entries, next_offset}` in pages of 24. Send the returned `next_offset` as `offset` for the next page. Ties use newest creation time and then publication ID. The list includes public publications. `GET /api/layout-gallery/{id}` also resolves a link-only publication for a visitor with its randomly generated ID. Switching visibility retains that URL. Withdrawal invalidates it.
+
+A publication includes `id`, `surface`, `device`, `title`, `author`, `visibility`, `board`, `revision`, `created` (Unix seconds), `likes`, `uses`, `mine`, `liked` and `in_use`. Counts represent current likes and active adoptions. The last three booleans are personalized for an authenticated viewer and false for a guest. The board is the selected device's `blocks`, plus `grid` for a roster layout. It contains card kinds, geometry, visibility and Overview tile choices. The public response excludes character projections, identity attributes and personal layout IDs.
+
+| Request | Behavior |
+| --- | --- |
+| `GET /api/layout-gallery/mine` | Lists the current account's publications, including each private source layout ID and current revision. |
+| `POST /api/layout-gallery` | Takes `{source, surface, device, title, author, visibility}`. The source must be an owned, named layout of the requested surface. The two visibility choices are `public` and `link`. A source may have one publication per device. |
+| `PUT /api/layout-gallery/{id}` | Takes `{revision, title, author, visibility}`. The owner can revise the labels and listing visibility. A stale revision returns 409. |
+| `DELETE /api/layout-gallery/{id}` | Withdraws an owned publication and removes its likes and adoptions. Deleting the originating personal layout has the same effect on all its publications. |
+| `PUT /api/layout-gallery/{id}/like` | Takes `{liked: true}` or `{liked: false}`. Each account can add or remove its own like idempotently. |
+| `PUT /api/layout-gallery/{id}/use` | Activates someone else's publication as this account's default for that exact surface and device. Repeating the same adoption is idempotent. |
+| `DELETE /api/layout-gallery/{id}/use` | Stops using that publication for the current account. The affected slot falls back to the preset. |
+
+Writes require a provisioned, unlocked session and CSRF. Adopting clears the matching saved default while preserving the personal board library, other device or surface selections, and explicit character overrides. Selecting a named personal default clears the active adoption for that slot. Both dashboard and Overview layout responses return `adoptions` beside `settings` and `preset`. It has `computer` and `phone` values, each null or `{id, title, board, revision}`. The browser renders the adopted board as read-only. Explicit character overrides still take precedence over an adopted Overview default. Adopted entries are absent from the editable library and cannot be used as publication sources.
+
+Saving the originating board updates a publication's board and revision in the same transaction. Adopters see its changes on the next settings refresh. The browser refreshes active layout settings and gallery previews every 30 seconds. Account exports include owned publications and the account's likes and active adoptions.
+
 ## Private social observations
 
 `POST /v1/social` accepts the installation bearer and `{server, name, at, game_session, observations}` with the exact latest accepted report. The session is the same opaque, lowercase 32-hex value sent by that publisher in `/v1/report`. The first frame for a given report wins, and identical retries succeed. Frames from an older report or a different installation, game account or session are rejected. The native collector sends changes after accepting the character report and refreshes unchanged snapshots every 60 seconds.

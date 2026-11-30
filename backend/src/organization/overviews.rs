@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{accessible, repeated};
+use super::{accessible, gallery::{self, Device, Surface}, repeated};
 use crate::{auth, db::{ApiError, App, Result}, telemetry::label};
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq, Deserialize, Serialize)]
@@ -28,13 +28,15 @@ const METRICS: [(Card, &str); 8] = [
 const NOW: &[&str] = &["hp", "hp_max", "mp", "mp_max", "dead", "xp", "max_xp", "xp_rate", "sp"];
 const PACE: &[&str] = &["xp_per_hour", "sp_per_hour", "gold_per_hour", "kills_per_hour"];
 
-#[derive(Clone, Copy, Eq, Hash, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Device { Computer, Phone }
-
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Devices<T> { computer: T, phone: T }
+
+impl<T> Devices<T> {
+    fn get(&self, device: Device) -> &T {
+        match device { Device::Computer => &self.computer, Device::Phone => &self.phone }
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -138,8 +140,10 @@ fn normalize_board(blocks: &mut Vec<Block>, device: Device) -> Result<()> {
     Ok(())
 }
 
-fn response(settings: Settings) -> Json<Value> {
-    Json(json!({"settings":settings,"preset":{"name":"As it comes","devices":preset()}}))
+fn response(db: &Connection, viewer: i64, settings: &Settings) -> Result<Json<Value>> {
+    Ok(Json(json!({"settings":settings,"preset":{"name":"As it comes","devices":preset()},
+        "adoptions":gallery::adoptions(db,viewer,Surface::Overview)?,
+    })))
 }
 
 fn load(db: &Connection, viewer: i64) -> Result<Settings> {
@@ -157,6 +161,11 @@ fn load(db: &Connection, viewer: i64) -> Result<Settings> {
 }
 
 impl Settings {
+    fn publication_board(&self, source: Uuid, device: Device) -> Option<Value> {
+        let layout = self.layouts.iter().find(|layout| layout.id == source)?;
+        Some(json!({"blocks":layout.devices.get(device)}))
+    }
+
     fn validate(&mut self) -> Result<()> {
         let references = [self.defaults.computer, self.defaults.phone].into_iter()
             .chain(self.overrides.iter().map(|pick| pick.layout)).flatten();
@@ -176,6 +185,27 @@ impl Settings {
     }
 }
 
+fn store(db: &Connection, viewer: i64, settings: &Settings) -> Result<()> {
+    db.execute(
+        "INSERT INTO overview_layouts(player,settings) VALUES(?1,?2)
+         ON CONFLICT(player) DO UPDATE SET settings=excluded.settings",
+        params![viewer,json!(settings).to_string()],
+    )?;
+    Ok(())
+}
+
+pub(super) fn publication_board(db: &Connection, viewer: i64, source: Uuid, device: Device) -> Result<Option<Value>> {
+    Ok(load(db, viewer)?.publication_board(source, device))
+}
+
+pub(super) fn clear_default(db: &Connection, viewer: i64, device: Device) -> Result<()> {
+    let mut settings = load(db, viewer)?;
+    if settings.defaults.get(device).is_none() { return Ok(()); }
+    match device { Device::Computer => settings.defaults.computer = None, Device::Phone => settings.defaults.phone = None }
+    settings.revision = settings.revision.checked_add(1).ok_or_else(invalid)?;
+    store(db, viewer, &settings)
+}
+
 pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     app.db(move |db| {
@@ -185,7 +215,7 @@ pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Valu
             let visible = accessible(&tx, viewer)?;
             settings.overrides.retain(|pick| visible.contains(&pick.character_id));
         }
-        Ok(response(settings))
+        response(&tx, viewer, &settings)
     }).await
 }
 
@@ -193,7 +223,8 @@ pub async fn save(State(app): State<App>, headers: HeaderMap, Json(mut settings)
     let viewer = auth::writer(&app, &headers).await?.id;
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if load(&tx, viewer)?.revision != settings.revision {
+        let old = load(&tx, viewer)?;
+        if old.revision != settings.revision {
             return Err(ApiError(StatusCode::CONFLICT, "Overview layouts changed in another session. Reload to edit."));
         }
         settings.validate()?;
@@ -204,13 +235,16 @@ pub async fn save(State(app): State<App>, headers: HeaderMap, Json(mut settings)
             }
         }
         settings.revision = settings.revision.checked_add(1).ok_or_else(invalid)?;
-        tx.execute(
-            "INSERT INTO overview_layouts(player,settings) VALUES(?1,?2)
-             ON CONFLICT(player) DO UPDATE SET settings=excluded.settings",
-            params![viewer,json!(&settings).to_string()],
-        )?;
+        store(&tx, viewer, &settings)?;
+        for device in [Device::Computer, Device::Phone] {
+            if old.defaults.get(device) != settings.defaults.get(device) {
+                gallery::clear_use(&tx, viewer, Surface::Overview, device)?;
+            }
+        }
+        gallery::refresh_sources(&tx, viewer, Surface::Overview, |source, device| settings.publication_board(source, device))?;
+        let response = response(&tx, viewer, &settings)?;
         tx.commit()?;
-        Ok(response(settings))
+        Ok(response)
     }).await
 }
 

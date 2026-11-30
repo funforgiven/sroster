@@ -1,0 +1,312 @@
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{layouts, overviews};
+use crate::{auth, db::{ApiError, App, Result}, telemetry::label};
+
+const PAGE_SIZE: i64 = 24;
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Surface { #[default] Overview, Roster }
+
+impl Surface {
+    fn key(self) -> &'static str {
+        match self { Self::Overview => "overview", Self::Roster => "roster" }
+    }
+
+    fn board(self, db: &Connection, owner: i64, source: Uuid, device: Device) -> Result<Option<Value>> {
+        match self {
+            Self::Overview => overviews::publication_board(db, owner, source, device),
+            Self::Roster => layouts::publication_board(db, owner, source, device),
+        }
+    }
+
+    fn clear_default(self, db: &Connection, viewer: i64, device: Device) -> Result<()> {
+        match self {
+            Self::Overview => overviews::clear_default(db, viewer, device),
+            Self::Roster => layouts::clear_default(db, viewer, device),
+        }
+    }
+
+    fn stored(value: &str) -> Self {
+        if value == "roster" { Self::Roster } else { Self::Overview }
+    }
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Device { Computer, Phone }
+
+impl Device {
+    pub(super) fn key(self) -> &'static str {
+        match self { Self::Computer => "computer", Self::Phone => "phone" }
+    }
+
+    fn stored(value: &str) -> Self {
+        if value == "phone" { Self::Phone } else { Self::Computer }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Visibility { Public, Link }
+
+impl Visibility {
+    fn key(self) -> &'static str {
+        match self { Self::Public => "public", Self::Link => "link" }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Sort { #[default] Liked, Newest, Used }
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Browse { surface: Surface, device: Option<Device>, sort: Sort, offset: u32 }
+
+impl Default for Browse {
+    fn default() -> Self {
+        Self { surface: Surface::default(), device: None, sort: Sort::default(), offset: 0 }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Publish {
+    source: Uuid,
+    surface: Surface,
+    device: Device,
+    title: String,
+    author: String,
+    visibility: Visibility,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edit { revision: i64, title: String, author: String, visibility: Visibility }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Like { liked: bool }
+
+fn hidden() -> ApiError { ApiError(StatusCode::NOT_FOUND, "Layout publication unavailable.") }
+
+fn invalid() -> ApiError { ApiError(StatusCode::BAD_REQUEST, "Use a title and a public author name of 1 to 80 characters.") }
+
+fn conflict() -> ApiError { ApiError(StatusCode::CONFLICT, "The publication changed. Reload its latest version.") }
+
+fn public_labels<'a>(title: &'a str, author: &'a str) -> Result<(&'a str, &'a str)> {
+    let (title, author) = (title.trim(), author.trim());
+    if !label(title, 80) || !label(author, 80) { return Err(invalid()); }
+    Ok((title, author))
+}
+
+fn json_column(row: &Row<'_>, name: &str) -> rusqlite::Result<Value> {
+    let raw: String = row.get(name)?;
+    serde_json::from_str(&raw).map_err(|e| rusqlite::Error::FromSqlConversionFailure(
+        row.as_ref().column_index(name).unwrap_or_default(), rusqlite::types::Type::Text, Box::new(e),
+    ))
+}
+
+// The public projection never selects source layout IDs, identity attributes or personal settings.
+const CARDS: &str = "SELECT g.id,g.surface,g.device,g.title,g.author,g.visibility,g.board,g.revision,g.created,
+    (SELECT count(*) FROM layout_gallery_likes l WHERE l.publication=g.id) AS likes,
+    (SELECT count(*) FROM layout_gallery_uses u WHERE u.publication=g.id) AS uses,
+    coalesce(g.owner=?1,0) AS mine,
+    EXISTS(SELECT 1 FROM layout_gallery_likes l WHERE l.publication=g.id AND l.player=?1) AS liked,
+    EXISTS(SELECT 1 FROM layout_gallery_uses u WHERE u.publication=g.id AND u.player=?1) AS in_use
+    FROM layout_gallery g";
+
+fn card(row: &Row<'_>) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id":row.get::<_,String>("id")?, "surface":row.get::<_,String>("surface")?,
+        "device":row.get::<_,String>("device")?, "title":row.get::<_,String>("title")?,
+        "author":row.get::<_,String>("author")?, "visibility":row.get::<_,String>("visibility")?,
+        "board":json_column(row,"board")?, "revision":row.get::<_,i64>("revision")?, "created":row.get::<_,i64>("created")?,
+        "likes":row.get::<_,i64>("likes")?, "uses":row.get::<_,i64>("uses")?, "mine":row.get::<_,bool>("mine")?,
+        "liked":row.get::<_,bool>("liked")?, "in_use":row.get::<_,bool>("in_use")?,
+    }))
+}
+
+fn read_card(db: &Connection, actor: Option<i64>, id: &str) -> Result<Json<Value>> {
+    let value = db.query_row(&format!("{CARDS} WHERE g.id=?2"), params![actor,id], card)
+        .optional()?.ok_or_else(hidden)?;
+    Ok(Json(value))
+}
+
+async fn optional_viewer(app: &App, headers: &HeaderMap) -> Result<Option<i64>> {
+    match auth::user(app, headers).await {
+        Ok(member) => Ok(Some(member.id)),
+        Err(ApiError(StatusCode::UNAUTHORIZED, _)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub async fn browse(State(app): State<App>, headers: HeaderMap, Query(filter): Query<Browse>) -> Result<Json<Value>> {
+    let viewer = optional_viewer(&app, &headers).await?;
+    let order = match filter.sort { Sort::Liked => "likes DESC,", Sort::Used => "uses DESC,", Sort::Newest => "" };
+    app.db(move |db| {
+        let mut query = db.prepare(&format!("{CARDS} WHERE g.visibility='public' AND g.surface=?2
+            AND (?3 IS NULL OR g.device=?3) ORDER BY {order} g.created DESC,g.id LIMIT ?4 OFFSET ?5"))?;
+        let mut entries = query.query_map(params![viewer, filter.surface.key(), filter.device.map(Device::key),
+            PAGE_SIZE+1, i64::from(filter.offset)], card)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let next = (entries.len() as i64 > PAGE_SIZE).then(|| u64::from(filter.offset) + PAGE_SIZE as u64);
+        entries.truncate(PAGE_SIZE as usize);
+        Ok(Json(json!({"entries":entries,"next_offset":next})))
+    }).await
+}
+
+pub async fn detail(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Json<Value>> {
+    let viewer = optional_viewer(&app, &headers).await?;
+    app.db(move |db| read_card(db, viewer, &id.to_string())).await
+}
+
+pub async fn mine(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    app.db(move |db| {
+        let mut query = db.prepare("SELECT id,source,surface,device,title,author,visibility,revision
+            FROM layout_gallery WHERE owner=?1 ORDER BY created DESC,id")?;
+        let entries = query.query_map([viewer], |row| Ok(json!({
+            "id":row.get::<_,String>(0)?, "source":row.get::<_,String>(1)?, "surface":row.get::<_,String>(2)?,
+            "device":row.get::<_,String>(3)?, "title":row.get::<_,String>(4)?, "author":row.get::<_,String>(5)?,
+            "visibility":row.get::<_,String>(6)?, "revision":row.get::<_,i64>(7)?,
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Json(json!({"entries":entries})))
+    }).await
+}
+
+pub async fn publish(State(app): State<App>, headers: HeaderMap, Json(input): Json<Publish>) -> Result<(StatusCode, Json<Value>)> {
+    let viewer = auth::writer(&app, &headers).await?.id;
+    app.db(move |db| {
+        let (title, author) = public_labels(&input.title, &input.author)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let board = input.surface.board(&tx, viewer, input.source, input.device)?.ok_or_else(hidden)?;
+        let id = Uuid::new_v4().to_string();
+        let inserted = tx.execute("INSERT INTO layout_gallery(id,owner,surface,device,source,title,author,visibility,board,created)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,unixepoch()) ON CONFLICT(owner,surface,device,source) DO NOTHING",
+            params![id,viewer,input.surface.key(),input.device.key(),input.source.to_string(),title,author,input.visibility.key(),board.to_string()])?;
+        if inserted == 0 { return Err(conflict()); }
+        let value = read_card(&tx, Some(viewer), &id)?;
+        tx.commit()?;
+        Ok((StatusCode::CREATED, value))
+    }).await
+}
+
+pub async fn edit(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap, Json(edit): Json<Edit>) -> Result<Json<Value>> {
+    let viewer = auth::writer(&app, &headers).await?.id;
+    app.db(move |db| {
+        let (title, author) = public_labels(&edit.title, &edit.author)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let id = id.to_string();
+        let revision = tx.query_row("SELECT revision FROM layout_gallery WHERE owner=?1 AND id=?2",
+            params![viewer,id], |row| row.get::<_,i64>(0)).optional()?.ok_or_else(hidden)?;
+        if revision != edit.revision { return Err(conflict()); }
+        tx.execute("UPDATE layout_gallery SET title=?2,author=?3,visibility=?4,revision=revision+1
+            WHERE id=?1 AND (title!=?2 OR author!=?3 OR visibility!=?4)", params![id,title,author,edit.visibility.key()])?;
+        let value = read_card(&tx, Some(viewer), &id)?;
+        tx.commit()?;
+        Ok(value)
+    }).await
+}
+
+pub async fn withdraw(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<StatusCode> {
+    let viewer = auth::writer(&app, &headers).await?.id;
+    app.db(move |db| {
+        let count = db.execute("DELETE FROM layout_gallery WHERE owner=?1 AND id=?2", params![viewer,id.to_string()])?;
+        if count == 0 { return Err(hidden()); }
+        Ok(StatusCode::NO_CONTENT)
+    }).await
+}
+
+pub async fn like(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap, Json(change): Json<Like>) -> Result<Json<Value>> {
+    let viewer = auth::writer(&app, &headers).await?.id;
+    app.db(move |db| {
+        let id = id.to_string();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if change.liked {
+            tx.execute("INSERT OR IGNORE INTO layout_gallery_likes(publication,player)
+                SELECT id,?2 FROM layout_gallery WHERE id=?1", params![id,viewer])?;
+        } else {
+            tx.execute("DELETE FROM layout_gallery_likes WHERE publication=?1 AND player=?2", params![id,viewer])?;
+        }
+        let value = read_card(&tx, Some(viewer), &id)?;
+        tx.commit()?;
+        Ok(value)
+    }).await
+}
+
+pub async fn adopt(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Json<Value>> {
+    let viewer = auth::writer(&app, &headers).await?.id;
+    app.db(move |db| {
+        let id = id.to_string();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (owner, surface, device) = tx.query_row("SELECT owner,surface,device FROM layout_gallery WHERE id=?1", [&id],
+            |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?)))
+            .optional()?.ok_or_else(hidden)?;
+        if owner == viewer { return Err(ApiError(StatusCode::BAD_REQUEST, "Select your own layouts from the personal editor.")); }
+        let changed = tx.execute("INSERT INTO layout_gallery_uses(player,surface,device,publication) VALUES(?1,?2,?3,?4)
+            ON CONFLICT(player,surface,device) DO UPDATE SET publication=excluded.publication
+            WHERE publication!=excluded.publication", params![viewer,surface,device,id])?;
+        if changed != 0 { Surface::stored(&surface).clear_default(&tx, viewer, Device::stored(&device))?; }
+        let value = read_card(&tx, Some(viewer), &id)?;
+        tx.commit()?;
+        Ok(value)
+    }).await
+}
+
+pub async fn stop_using(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<StatusCode> {
+    let viewer = auth::writer(&app, &headers).await?.id;
+    app.db(move |db| {
+        db.execute("DELETE FROM layout_gallery_uses WHERE player=?1 AND publication=?2", params![viewer,id.to_string()])?;
+        Ok(StatusCode::NO_CONTENT)
+    }).await
+}
+
+pub(super) fn clear_use(db: &Connection, viewer: i64, surface: Surface, device: Device) -> Result<()> {
+    db.execute("DELETE FROM layout_gallery_uses WHERE player=?1 AND surface=?2 AND device=?3",
+        params![viewer,surface.key(),device.key()])?;
+    Ok(())
+}
+
+pub(super) fn adoptions(db: &Connection, viewer: i64, surface: Surface) -> Result<Value> {
+    let mut result = json!({"computer":null,"phone":null});
+    let mut query = db.prepare("SELECT g.id,g.device,g.title,g.board,g.revision FROM layout_gallery_uses u
+        JOIN layout_gallery g ON g.id=u.publication WHERE u.player=?1 AND u.surface=?2")?;
+    let mut rows = query.query(params![viewer,surface.key()])?;
+    while let Some(row) = rows.next()? {
+        let device: String = row.get("device")?;
+        result[device.as_str()] = json!({"id":row.get::<_,String>("id")?,"title":row.get::<_,String>("title")?,
+            "board":json_column(row,"board")?,"revision":row.get::<_,i64>("revision")?});
+    }
+    Ok(result)
+}
+
+/// Follow changes to a personal layout in the same transaction that saves the original.
+pub(super) fn refresh_sources(db: &Connection, owner: i64, surface: Surface,
+    board: impl Fn(Uuid, Device) -> Option<Value>,
+) -> Result<()> {
+    let mut query = db.prepare("SELECT id,source,device FROM layout_gallery WHERE owner=?1 AND surface=?2")?;
+    let publications = query.query_map(params![owner,surface.key()], |row| Ok((
+        row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,
+    )))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, source, device) in publications {
+        if let Some(value) = Uuid::parse_str(&source).ok().and_then(|uuid| board(uuid, Device::stored(&device))) {
+            db.execute("UPDATE layout_gallery SET board=?2,revision=revision+1 WHERE id=?1 AND board!=?2", params![id,value.to_string()])?;
+        } else {
+            db.execute("DELETE FROM layout_gallery WHERE id=?1", [id])?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
