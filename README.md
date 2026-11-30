@@ -87,3 +87,14 @@ Copy the public CA certificate to phBot and reference it in the plugin configura
 Set `command_characters` in `Config/Sroster.json` to an explicit array of server/name pairs. Only listed reporters advertise bot controls, claim commands, or call the native game API. The plugin checks the current character again immediately before execution. Leave this list empty for telemetry-only characters. During live development, enable controls only for Rooftrollen, the Blade.
 
 Use [plugin/update.py](plugin/update.py) with the pinned SSH configuration, Windows phBot directory and previously installed SHA-256 to stage updates. Reload the Blade first and verify its reports before reloading other instances.
+
+## Back up and restore the local database
+
+Use SQLite’s online backup while the API is running. Choose a private destination directory on a protected volume. The tool checks database integrity and foreign keys, strips browser sessions and pending sign-ins, and writes a new owner-readable file. The example paths below refer to a private directory you control.
+
+```sh
+python3 backend/tools/snapshot.py backup sroster.sqlite3 /private/backup/sroster.sqlite3
+python3 backend/tools/snapshot.py restore /private/backup/sroster.sqlite3 /private/recovery/sroster.sqlite3
+```
+
+Start a separate API with `SROSTER_DB` pointing at the restored file, a free loopback `SROSTER_BIND`, and the LAN publisher listener unset. Check health, character and inventory counts, history, private notes and access boundaries there. Restoration cancels queued commands and leaves previously dispatched commands unconfirmed until reconciled. Verify grants, public links and installation revocations made since the snapshot before reconnecting real publishers or admitting visitors. Production backup encryption, retention and off-site retrieval belong to infra.

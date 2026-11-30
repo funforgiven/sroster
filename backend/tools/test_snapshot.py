@@ -1,0 +1,44 @@
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+
+from snapshot import snapshot
+
+
+class SnapshotTest(unittest.TestCase):
+    def test_restore_invalidates_sessions_and_pending_dispatch(self):
+        schema = Path(__file__).resolve().parents[1] / "src/schema.sql"
+        with tempfile.TemporaryDirectory() as tmp:
+            source, backup, restored = (Path(tmp) / name for name in ("live", "backup", "restored"))
+            with closing(sqlite3.connect(source)) as live:
+                live.executescript(schema.read_text())
+                live.executescript("""
+                    PRAGMA foreign_keys=ON;
+                    INSERT INTO sroster_player VALUES(1,'issuer','user','name','friend');
+                    INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+                    INSERT INTO sroster_character VALUES(1,'test','char',0,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+                    INSERT INTO web_sessions VALUES('private',1,'csrf',unixepoch()+60);
+                    INSERT INTO oidc_attempts VALUES('private','state','nonce','secret',unixepoch()+60);
+                    INSERT INTO gameplay_commands VALUES
+                        ('1','a',1,1,1,'start_bot','queued',unixepoch(),unixepoch()+60,NULL),
+                        ('2','b',1,1,1,'stop_bot','dispatched',unixepoch(),unixepoch()+60,NULL),
+                        ('3','c',1,1,1,'start_bot','done',unixepoch(),unixepoch()+60,unixepoch());
+                """)
+                snapshot(source, backup, restore=False)
+                self.assertEqual(live.execute("SELECT count(*) FROM web_sessions").fetchone(), (1,))
+            snapshot(backup, restored, restore=True)
+            for path in (backup, restored):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                with closing(sqlite3.connect(path)) as db:
+                    for table in ("web_sessions", "oidc_attempts"):
+                        self.assertEqual(db.execute("SELECT count(*) FROM " + table).fetchone(), (0,))
+            with closing(sqlite3.connect(restored)) as db:
+                self.assertEqual(db.execute("SELECT status FROM gameplay_commands ORDER BY id").fetchall(),
+                                 [("cancelled",), ("dispatched",), ("done",)])
+                self.assertEqual(db.execute("SELECT expires<=unixepoch() FROM gameplay_commands WHERE id='2'").fetchone(), (1,))
+            with self.assertRaises(ValueError):
+                snapshot(backup, restored, restore=True)
+            with self.assertRaises(FileNotFoundError):
+                snapshot(Path(tmp) / "absent", Path(tmp) / "new", restore=False)
