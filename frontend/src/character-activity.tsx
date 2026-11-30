@@ -40,7 +40,7 @@ export type AutoMastery = { gap: number; masteries: string[]; skills: string[] }
 type Mastery = {
   profile: string | null;
   disciplines: { id: number; name: string; level: number | null; category?: string | null }[] | null;
-  skills: { id: number; name: string; mastery: number | null; level: number | null; active: boolean | null; can_cast: boolean | null }[] | null;
+  skills: { id: number; name: string; mastery: number | null; level: number | null; active: boolean | null; can_cast: boolean | null; book?: number }[] | null;
   catalog: { id: number; mastery: number; series: number | null; name: string; required_level: number }[] | null;
   auto: AutoMastery | null;
   edit_revision: string | null;

@@ -155,7 +155,7 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
         : books == null ? <p>A matching phBot catalog is unavailable for this report.</p>
         : books.length ? <div className="table-scroll"><table>
           <thead><tr><th>Skill book</th><th>Mastery</th><th>Series</th><th>Required level</th></tr></thead>
-          <tbody>{books.map((row) => <tr key={row.id}>
+          <tbody>{books.map((row) => <tr key={`${row.mastery}:${row.id}`}>
             <th scope="row">{row.name}{snapshot?.auto?.skills.includes(row.name) && " · Auto"}</th><td>{disciplineName(row.mastery)}</td>
             <td>{row.series ?? "—"}</td><td>{row.required_level}</td>
           </tr>)}</tbody>

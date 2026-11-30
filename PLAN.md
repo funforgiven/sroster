@@ -343,6 +343,12 @@ The signed-in Active row menu offered View, disabled Abandon and an Auto Quest s
 
 In the final pass, compare right-click, keyboard and touch entry points, the submenu’s disabled states, exact active identity, missing optional rule fields, an active quest that disappears during review, lost gameplay access before claim, and one reviewed native write on the disposable Blade. Confirm View still works for a read-only friend. Use a populated native training-area fixture to qualify any different reference behavior before exposing that edit.
 
+#### Mastery tree and book identity — 2026-12-01
+
+The signed-in Blade showed separate context actions for a mastery, a series and a book. A mastery could toggle its own automation or add or remove its skill names. A series offered bulk add and remove. A skill book offered its own automation toggle. The inspected Mastery Level Up and skill Add controls were disabled. Expanding Bicheon showed ten unnamed series and the first contained seven named books. No automation action or save was submitted. [Reference Masteries](https://sroverseer.com/c/Legion/Rooftrollen/masteries) · [phBot Mastery guide](https://guide.phbot.org/phbot/mastery)
+
+Two read-only Legion Data snapshots confirmed `skills.group_id`, `skills.skillgroup` and exact ranks linked by ID, mastery and code. Some rank variants have `skillgroup=-1`, although other ranks of the same book have a valid series including zero. The sampled `skillgroup` descriptions were empty. The publisher now prefers grouped ranks and scopes each book ID by mastery. Learned observations carry the book ID only for an exact native match. Compare the first Bicheon series against all seven books, one unlearned book, a `-1` variant, another mastery or locale, and an old publisher with no book link. Verify the 64 KiB fallback still keeps learned skills and saved lists usable. [Activity contract](docs/api.md#private-character-activity)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

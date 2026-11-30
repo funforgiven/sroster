@@ -43,6 +43,10 @@ async fn private_activity_follows_the_accepted_character_report_and_current_gran
             "quests":[{"id":1044,"name":"Primer","npcs":[{"model":278,"name":"Manager"}],
                 "objectives_completed":true,"completed":false}],
             "pets":[{"kind":"pick","model":7493,"mounted":false}],
+            "mastery":{"profile":"Default","disciplines":[{"id":3,"name":"Fire","level":64},{"id":4,"name":"Sword","level":0}],
+                "skills":[{"id":99,"name":"Aura ","mastery":3,"level":18,"active":false,"can_cast":true,"book":20}],
+                "catalog":[{"id":20,"mastery":3,"series":1,"name":"Aura ","required_level":20},
+                    {"id":20,"mastery":4,"series":0,"name":"Second discipline","required_level":12}]},
             "town_shops":{"limited":false,"shops":[{"model":2005,"name":"Herbalist","items":[
                 {"page":0,"slot":1,"model":132,"name":"Potion"},
                 {"page":1,"slot":1,"model":132,"name":"Potion"}
@@ -53,6 +57,8 @@ async fn private_activity_follows_the_accepted_character_report_and_current_gran
     assert_eq!(first["fresh"], true);
     assert_eq!(first["observations"]["quests"][0]["npcs"][0]["name"], "Manager");
     assert_eq!(first["observations"]["pets"][0]["model"], 7493);
+    assert_eq!(first["observations"]["mastery"]["catalog"], report["activity"]["mastery"]["catalog"]);
+    assert_eq!(first["observations"]["mastery"]["skills"][0]["book"], 20);
     assert_eq!(first["observations"]["town_shops"], report["activity"]["town_shops"]);
     let detail = get("/api/characters/1", Some(&viewer)).await;
     let detail: Value = serde_json::from_slice(&to_bytes(detail.into_body(), 65536).await.unwrap()).unwrap();

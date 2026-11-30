@@ -1730,30 +1730,48 @@ def read_mastery_catalog(config, server, ids, native_skills):
             for skill_id, skill in native_skills.items():
                 if (social_int(skill_id, 1, 2**32 - 1) is not None and isinstance(skill, dict)
                         and skill.get("mastery") in ids and valid_label(skill.get("servername"))):
-                    known.append((skill_id, skill["servername"]))
-        signature = (path, info.st_mtime_ns, info.st_size, tuple(ids), tuple(sorted(known)[:12]))
+                    known.append((skill_id, skill["mastery"], skill["servername"]))
+        known.sort()
+        signature = (path, info.st_mtime_ns, info.st_size, tuple(ids), tuple(known))
         if mastery_catalog_cache is not None and mastery_catalog_cache[0] == signature:
             return mastery_catalog_cache[1]
         db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
         try:
-            for skill_id, code in signature[-1]:
-                if db.execute("SELECT servername FROM skills WHERE id=?", (skill_id,)).fetchone() != (code,):
+            db.execute("BEGIN")
+            for skill_id, mastery, code in known[:12]:
+                if db.execute("SELECT mastery,servername FROM skills WHERE id=?", (skill_id,)).fetchone() != (mastery, code):
                     return None
             binds = ",".join("?" for _ in ids)
             categories = dict(db.execute("SELECT id,type FROM mastery WHERE id IN (" + binds + ")", ids))
             books = {}
-            for group, mastery, series, name, level in db.execute(
-                "SELECT group_id,mastery,skillgroup,name,level FROM skills WHERE mastery IN (" + binds + ")"
-                " AND level BETWEEN 1 AND 255 AND group_id>0 ORDER BY level,id LIMIT 25000", ids
-            ):
-                if social_int(group, 1, 2**32 - 1) is not None and valid_label(name) and group not in books:
-                    books[group] = {"id": group, "mastery": mastery, "series": social_int(series, 0, 65535),
-                                    "name": name, "required_level": level}
+            linked = {}
+            learned = {skill_id: (mastery, code) for skill_id, mastery, code in known}
+            ranks = db.execute(
+                "SELECT id,servername,group_id,mastery,skillgroup,name,level FROM skills WHERE mastery IN (" + binds + ")"
+                " AND level BETWEEN 1 AND 255 AND group_id>0"
+                " ORDER BY (skillgroup BETWEEN 0 AND 65535) DESC,level,id LIMIT 25001", ids
+            )
+            for index, (skill_id, code, group, mastery, series, name, level) in enumerate(ranks):
+                if index == 25000:
+                    return None
+                if social_int(group, 1, 2**32 - 1) is None or not valid_label(name):
+                    continue
+                key = (mastery, group)
+                series = social_int(series, 0, 65535)
+                if key not in books:
+                    books[key] = {"id": group, "mastery": mastery, "series": series, "name": name, "required_level": level}
                     if len(books) > 768:
                         return None
-            result = categories, list(books.values())
+                elif series is not None and books[key]["series"] != series:
+                    books[key]["series"] = None
+                if learned.get(skill_id) == (mastery, code):
+                    linked[skill_id] = group
+            result = categories, list(books.values()), linked
         finally:
             db.close()
+        after = path.stat()
+        if (after.st_mtime_ns, after.st_size) != signature[1:3]:
+            return None
         mastery_catalog_cache = signature, result
         return result
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
@@ -2244,9 +2262,12 @@ def mastery_observation(config, me, native_masteries, native_skills):
     catalog = read_mastery_catalog(config, me["server"], [row["id"] for row in disciplines or []], native_skills)
     books = None
     if catalog is not None:
-        categories, books = catalog
+        categories, books, linked = catalog
         for row in disciplines:
             row["category"] = social_label(categories.get(row["id"]))
+        for row in learned or []:
+            if row["id"] in linked:
+                row["book"] = linked[row["id"]]
     return {"disciplines": disciplines, "skills": learned, "catalog": books}
 
 

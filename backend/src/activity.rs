@@ -113,6 +113,8 @@ struct LearnedSkill {
     level: Option<u8>,
     active: Option<bool>,
     can_cast: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    book: Option<NonZeroU32>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -146,10 +148,10 @@ impl Mastery {
                 disciplines.insert(row.id) && label(&row.name, 120) && optional_label(&row.category)
             }))
             && self.skills.as_ref().is_none_or(|rows| rows.len() <= 512 && rows.iter().all(|row| {
-                learned.insert(row.id) && label(&row.name, 120)
+                learned.insert(row.id) && label(&row.name, 120) && (row.book.is_none() || row.mastery.is_some())
             }))
             && self.catalog.as_ref().is_none_or(|rows| rows.len() <= 768 && rows.iter().all(|row| {
-                books.insert(row.id) && label(&row.name, 120) && row.required_level > 0
+                books.insert((row.mastery, row.id)) && label(&row.name, 120) && row.required_level > 0
             }))
             && self.auto.as_ref().is_none_or(|value| value.valid(false))
             && self.edit_revision.as_deref().is_none_or(|value| {

@@ -1455,21 +1455,29 @@ class PublisherTests(unittest.TestCase):
                 CREATE TABLE mastery(id INTEGER, type TEXT);
                 CREATE TABLE skills(id INTEGER, group_id INTEGER, mastery INTEGER, skillgroup INTEGER,
                                     name TEXT, level INTEGER, servername TEXT);
-                INSERT INTO mastery VALUES(3,'Force');
-                INSERT INTO skills VALUES(100,20,3,1,'Aura ',20,'KNOWN'),(101,20,3,1,'Aura ',24,'MORE'),
-                    (201,30,3,2,'Future skill',55,'LATER'),(202,35,9,1,'Wrong class',20,'OTHER');
+                INSERT INTO mastery VALUES(3,'Force'),(4,'Weapon');
+                INSERT INTO skills VALUES(99,20,3,-1,'Aura ',18,'VARIANT'),
+                    (100,20,3,1,'Aura ',20,'KNOWN'),(101,20,3,1,'Aura ',24,'MORE'),
+                    (201,30,3,2,'Future skill',55,'LATER'),(202,35,9,1,'Wrong class',20,'OTHER'),
+                    (301,20,4,0,'Second discipline',12,'SECOND');
             """)
         finally:
             connector.close()
         with patch.object(self.plugin, "CONFIG", config_dir / "Sroster.json"):
             cfg = {"mastery_catalogs": {"Legion": "Legion.db3"}}
-            native = {100: {"name": "Aura ", "mastery": 3, "level": 20, "servername": "KNOWN"}}
-            snapshot = self.plugin.mastery_observation(cfg, {"server": "Legion"}, {3: {"name": "Fire", "level": 22}}, native)
+            native = {99: {"name": "Aura ", "mastery": 3, "level": 18, "servername": "VARIANT"},
+                      100: {"name": "Aura ", "mastery": 3, "level": 20, "servername": "KNOWN"},
+                      301: {"name": "Second discipline", "mastery": 4, "level": 12, "servername": "SECOND"}}
+            disciplines = {3: {"name": "Fire", "level": 22}, 4: {"name": "Sword", "level": 0}}
+            snapshot = self.plugin.mastery_observation(cfg, {"server": "Legion"}, disciplines, native)
             self.assertEqual(snapshot["disciplines"][0]["category"], "Force")
             self.assertEqual(snapshot["catalog"], [
+                {"id": 20, "mastery": 4, "series": 0, "name": "Second discipline", "required_level": 12},
                 {"id": 20, "mastery": 3, "series": 1, "name": "Aura ", "required_level": 20},
                 {"id": 30, "mastery": 3, "series": 2, "name": "Future skill", "required_level": 55},
             ])
+            self.assertEqual([(row["id"], row["mastery"], row["book"]) for row in snapshot["skills"]],
+                             [(99, 3, 20), (100, 3, 20), (301, 4, 20)])
             native[100]["servername"] = "INCOMPATIBLE"
             self.assertIsNone(self.plugin.read_mastery_catalog(cfg, "Legion", [3], native))
             cfg["mastery_catalogs"]["Legion"] = "../Legion.db3"
