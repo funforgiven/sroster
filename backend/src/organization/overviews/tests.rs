@@ -21,6 +21,25 @@ fn older_pace_customizations_gain_hidden_slots_and_the_preset_has_live_pace() {
     assert!(tiles[4..].iter().all(|tile| !tile.visible));
 }
 
+#[test]
+fn older_now_customizations_keep_order_and_visibility_while_gaining_hidden_tiles() {
+    let mut board = preset().phone;
+    let now = board.iter_mut().find(|block| block.kind == Card::Now).unwrap();
+    let tiles = now.tiles.as_mut().unwrap();
+    let visible: Vec<_> = tiles.iter().filter(|tile| tile.visible).map(|tile| tile.kind.as_str()).collect();
+    assert_eq!(visible.as_slice(), LIVE_NOW);
+    tiles.retain(|tile| !LIVE_NOW.contains(&tile.kind.as_str()));
+    tiles.reverse();
+    tiles[0].visible = true;
+    let before = json!(tiles);
+    let old_count = tiles.len();
+    normalize_board(&mut board, Device::Phone).unwrap();
+    let now = board.iter().find(|block| block.kind == Card::Now).unwrap();
+    let tiles = now.tiles.as_ref().unwrap();
+    assert_eq!(json!(&tiles[..old_count]), before);
+    assert!(tiles[old_count..].iter().all(|tile| !tile.visible));
+}
+
 #[tokio::test]
 async fn overview_layouts_keep_device_defaults_and_private_overrides_scoped() {
     let (_temp, app, viewer) = fixture().await;

@@ -25,7 +25,11 @@ const METRICS: [(Card, &str); 8] = [
     (Card::JobXpGained, "job_xp_gained"), (Card::KillCount, "kill_count"),
     (Card::LootCount, "loot_count"), (Card::InGameTime, "in_game_time"),
 ];
-const NOW: &[&str] = &["hp", "hp_max", "mp", "mp_max", "dead", "xp", "max_xp", "xp_rate", "sp"];
+const LIVE_NOW: &[&str] = &["hp_vitals", "mp_vitals", "xp_percent", "gold", "job"];
+const NOW: &[&str] = &[
+    "hp_vitals", "mp_vitals", "xp_percent", "gold", "job",
+    "hp", "hp_max", "mp", "mp_max", "dead", "xp", "max_xp", "xp_rate", "sp",
+];
 const LIVE_PACE: &[&str] = &[
     "xp_percent_per_hour", "level_eta_seconds", "gold_per_hour", "kills_per_hour",
     "botting_seconds", "session_deaths", "gold_today",
@@ -90,9 +94,14 @@ fn base_tiles(card: Card) -> Option<&'static [&'static str]> {
 }
 
 fn default_tiles(card: Card) -> Option<Vec<Tile>> {
+    let visible = match card {
+        Card::Now => LIVE_NOW,
+        Card::Pace => LIVE_PACE,
+        _ => return None,
+    };
     base_tiles(card).map(|tiles| tiles.iter().map(|kind| Tile {
         kind: (*kind).into(),
-        visible: card != Card::Pace || LIVE_PACE.contains(kind),
+        visible: visible.contains(kind),
     }).collect())
 }
 
@@ -131,11 +140,14 @@ fn normalize_board(blocks: &mut Vec<Block>, device: Device) -> Result<()> {
     for block in blocks.iter_mut() {
         match (base_tiles(block.kind), &mut block.tiles) {
             (Some(base), Some(tiles)) => {
-                if block.kind == Card::Pace {
-                    for kind in ADDED_PACE {
-                        if !tiles.iter().any(|tile| tile.kind == *kind) {
-                            tiles.push(Tile { kind: (*kind).into(), visible: false });
-                        }
+                let added = match block.kind {
+                    Card::Now => LIVE_NOW,
+                    Card::Pace => ADDED_PACE,
+                    _ => &[],
+                };
+                for kind in added {
+                    if !tiles.iter().any(|tile| tile.kind == *kind) {
+                        tiles.push(Tile { kind: (*kind).into(), visible: false });
                     }
                 }
                 if repeated(tiles.iter().map(|tile| tile.kind.as_str()))

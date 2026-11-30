@@ -207,10 +207,13 @@ function tileValue(
   kind: TileKind, character: Character, sample: OverviewMetrics | undefined, waiting: boolean,
 ) {
   if (kind === "session_deaths") return display(character.session_events?.deaths);
+  if (kind === "hp_vitals") return `${display(character.hp)} / ${display(character.hp_max)}`;
+  if (kind === "mp_vitals") return `${display(character.mp)} / ${display(character.mp_max)}`;
+  if (kind === "job") return display(character.job_type);
   if (!needsMetrics(kind)) {
     const current = character[kind];
     if (typeof current === "number") {
-      if (kind === "xp_percent_per_hour") return displayPercent(current);
+      if (kind === "xp_percent" || kind === "xp_percent_per_hour") return displayPercent(current);
       if (kind === "level_eta_seconds" || kind === "botting_seconds") return levelDuration(current);
     }
     return display(current);

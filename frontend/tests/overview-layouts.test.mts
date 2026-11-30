@@ -9,9 +9,14 @@ const settings: Settings = {
   overrides: [],
 };
 
-test("the offline layout fallback has the same ordered Pace tiles for both devices", () => {
+test("the offline layout fallback has the same ordered Now and Pace tiles for both devices", () => {
   for (const device of ["computer", "phone"] as const) {
-    const tiles = fallbackBoard(device).find(({ kind }) => kind === "pace")!.tiles!;
+    const board = fallbackBoard(device);
+    const now = board.find(({ kind }) => kind === "now")!.tiles!;
+    assert.deepEqual(now.filter(({ visible }) => visible).map(({ kind }) => kind), [
+      "hp_vitals", "mp_vitals", "xp_percent", "gold", "job",
+    ]);
+    const tiles = board.find(({ kind }) => kind === "pace")!.tiles!;
     assert.deepEqual(tiles.filter(({ visible }) => visible).map(({ kind }) => kind), [
       "xp_percent_per_hour", "level_eta_seconds", "gold_per_hour", "kills_per_hour",
       "botting_seconds", "session_deaths", "gold_today",
