@@ -1,5 +1,6 @@
 use crate::{
     auth,
+    chat,
     db::{ApiError, App, Result},
     roster,
 };
@@ -39,6 +40,7 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
     let mut ticker = tokio::time::interval(Duration::from_secs(5));
     let mut last: Option<Value> = None;
     let mut last_scope = None;
+    let mut last_chat = None;
     loop {
         tokio::select! {
             _ = ticker.tick() => {},
@@ -51,12 +53,12 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
             let _ = socket.send(Message::Close(None)).await;
             return;
         };
-        let Ok((data, scope)) = app
+        let Ok((data, scope, chat_versions)) = app
             .db(move |db| {
                 let tx = db.transaction()?;
                 let data = roster::snapshot(&tx, player.id, Utc::now().timestamp())?;
                 let scope = roster::access_scope(&tx, player.id)?;
-                Ok((data, scope))
+                Ok((data, scope, chat::versions(&tx, player.id)?))
             })
             .await
         else {
@@ -72,6 +74,17 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
                         .to_string()
                         .into(),
                 ))
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+        let chat_changed = last_chat.as_ref().is_some_and(|prior| prior != &chat_versions);
+        last_chat = Some(chat_versions);
+        if chat_changed {
+            if socket
+                .send(Message::Text(r#"{"type":"chat_changed"}"#.into()))
                 .await
                 .is_err()
             {

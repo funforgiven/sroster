@@ -82,7 +82,15 @@ async fn chat_accepts_only_scoped_ciphertext_and_retries_are_idempotent() {
     changed["messages"][0]["ciphertext"] = json!(BASE64.encode([7;64]));
     assert_eq!(publish(upload, &reporter, changed).await.status(), 409);
     let current = data(browser("GET", inbox, &owner, Value::Null).await).await;
-    assert_eq!(current["messages"], json!([packet]));
+    let mut expected = packet;
+    expected["sequence"] = json!(1);
+    assert_eq!(current["messages"], json!([expected]));
+    assert_eq!(current["oldest_sequence"], 1);
+    app.db(|db| {
+        assert_eq!(versions(db, 1)?, vec![(1, 1, Some(1), Some(1))]);
+        assert!(versions(db, 2)?.is_empty());
+        Ok(())
+    }).await.unwrap();
     assert_eq!(current["next_before"], Value::Null);
     assert_eq!(browser("GET", inbox, &friend, Value::Null).await.status(), 404);
 

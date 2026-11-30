@@ -36,6 +36,7 @@ Register a confidential web client with the existing ZITADEL organization and en
 ```sh
 cargo test --manifest-path backend/Cargo.toml
 npm --prefix frontend run build
+npm --prefix frontend run test:chat
 python3 -m unittest discover -s plugin/tests
 ```
 
@@ -69,7 +70,7 @@ Reload the plugin list in the Blade's phBot and enable Sroster. Check for its fi
 
 ### Enable encrypted incoming chat
 
-Chat requires a build of Python `cryptography` compatible with phBot's embedded Python. Telemetry remains available when the dependency is absent. Pair the character through the [chat API](docs/api.md#encrypted-game-chat) and keep the independent chat key in an owner-readable file on the phBot PC. The file contains one ASCII line in the `sroster-chat-v1.<key>` format, where `<key>` is the unpadded base64url representation of 32 random bytes. The receiver accepts the SHA-256 key ID.
+Chat requires a build of Python `cryptography` compatible with phBot's embedded Python. Telemetry remains available when the dependency is absent. Open **Installations → Chat keys**, select an owned character and choose **Create chat key**. Copy the generated line to an owner-readable file on the phBot PC before you activate it. The file contains one ASCII line in the `sroster-chat-v1.<key>` format, where `<key>` is the unpadded base64url representation of 32 random bytes. The browser registers the SHA-256 key ID.
 
 Add a `chat_characters` array to `Config/Sroster.json` and specify exactly one entry per enabled character. The character must also be selected for telemetry. Relative key paths resolve from the config directory.
 
@@ -79,7 +80,7 @@ Add a `chat_characters` array to `Config/Sroster.json` and specify exactly one e
 ]
 ```
 
-Capture begins after the character's next accepted report and successful pairing check. The plugin keeps only encrypted packets in its pending buffer. Remove the character's entry to pause capture, or remove the pairing through the API to clear the retained encrypted inbox. Browser pairing and playback are pending.
+Capture begins after the character's next accepted report and successful pairing check. Open **Game chat** on the character page or **Chat** in the dashboard console. To open the same inbox in another browser, sign in as the owner and import the same key. **Remember key in this browser** saves a non-extractable key locally. **Forget browser key** removes that copy. Remove the character's config entry to pause capture, or remove the pairing to clear the retained encrypted inbox. [Chat protocol](docs/api.md#encrypted-game-chat)
 
 ### Rotate a publisher credential
 

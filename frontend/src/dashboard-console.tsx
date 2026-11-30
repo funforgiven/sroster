@@ -1,9 +1,10 @@
 import { botActions } from "./lib/commands";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Character } from "./lib/api";
 import { kinds, describe, type HistoryEvent } from "./lib/history-events";
 import { Button } from "./components/ui/button";
+const GameChat = lazy(() => import("./chat"));
 
 type Entry =
   | (HistoryEvent & { source: "event" })
@@ -40,6 +41,10 @@ export default function DashboardConsole({
   const [kind, setKind] = useState("all");
   const [after, setAfter] = useState("");
   const [open, setOpen] = useState(true);
+  const [tab, setTab] = useState<"log" | "chat">("log");
+  const [chatCharacter, setChatCharacter] = useState("");
+  const owners = members.filter((character) => character.access === "owner");
+  const ownsSelection = owners.find((character) => String(character.id) === chatCharacter) ?? owners[0];
   const target = members.some((c) => String(c.id) === selected) ? selected : "";
   const params = new URLSearchParams({ source: kind });
   if (target) params.set("character", target);
@@ -48,8 +53,8 @@ export default function DashboardConsole({
     queryKey: ["dashboard-console", target, kind, after],
     meta: { characterAccess: true },
     queryFn: () => api<{ events: Entry[] }>("/api/console?" + params),
-    enabled: open,
-    refetchInterval: open ? 5000 : false,
+    enabled: open && tab === "log",
+    refetchInterval: open && tab === "log" ? 5000 : false,
   });
   const rows = events.data?.events ?? [];
   return (
@@ -65,6 +70,29 @@ export default function DashboardConsole({
         </Button>
       </div>
       {open && (
+        <div className="actions" role="group" aria-label="Console view">
+          <Button variant="outline" aria-pressed={tab === "log"} onClick={() => setTab("log")}>Log</Button>
+          <Button variant="outline" aria-pressed={tab === "chat"} onClick={() => setTab("chat")}>Chat</Button>
+        </div>
+      )}
+      {open && tab === "chat" && (
+        ownsSelection ? (
+          <>
+            <label className="actions">
+              Character
+              <select value={ownsSelection.id} onChange={(event) => setChatCharacter(event.target.value)}>
+                {owners.map((character) => (
+                  <option key={character.id} value={character.id}>{character.server} · {character.name}</option>
+                ))}
+              </select>
+            </label>
+            <Suspense fallback={<p role="status">Opening game chat…</p>}>
+              <GameChat key={ownsSelection.id} character={String(ownsSelection.id)} compact />
+            </Suspense>
+          </>
+        ) : <p>Connect one of your characters to view its chat.</p>
+      )}
+      {open && tab === "log" && (
         <>
           <div className="actions">
             <label>

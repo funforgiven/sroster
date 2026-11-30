@@ -403,9 +403,12 @@ pub(crate) async fn csrf_user(app: &App, headers: &HeaderMap) -> Result<User> {
 
 pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     match user(&app, &headers).await {
-        Ok(u) => Ok(Json(json!({"user":u,"csrf_token":u.csrf}))),
+        Ok(u) => {
+            let cache_scope = digest(&format!("browser-cache:{}", u.session_digest()));
+            Ok(Json(json!({"user":u,"csrf_token":u.csrf,"cache_scope":cache_scope})))
+        }
         Err(ApiError(StatusCode::UNAUTHORIZED, _)) => {
-            Ok(Json(json!({"user":null,"csrf_token":null})))
+            Ok(Json(json!({"user":null,"csrf_token":null,"cache_scope":null})))
         }
         Err(e) => Err(e),
     }

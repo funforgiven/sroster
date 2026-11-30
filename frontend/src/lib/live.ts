@@ -20,12 +20,13 @@ export function useLiveRoster(enabled: boolean) {
           delay = 1000;
           setConnected(true);
           void client.invalidateQueries({ queryKey: ["session"] });
+          void client.invalidateQueries({ queryKey: ["chat-inbox"] });
         }
       };
       socket.onmessage = ({ data }) => {
         if (stopped) return;
-        const event: { type: string; data: Party; access_changed?: boolean } =
-          JSON.parse(data);
+        const event: { type: "roster"; data: Party; access_changed?: boolean }
+          | { type: "chat_changed" } = JSON.parse(data);
         if (event.type === "roster") {
           client.setQueryData(["party"], event.data);
           if (event.access_changed) {
@@ -35,6 +36,9 @@ export function useLiveRoster(enabled: boolean) {
           } else {
             void client.invalidateQueries({ queryKey: ["character"] });
           }
+        }
+        if (event.type === "chat_changed") {
+          void client.invalidateQueries({ queryKey: ["chat-inbox"] });
         }
       };
       socket.onclose = () => {

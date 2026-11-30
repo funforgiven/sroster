@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { createCipheriv, createHash } from "node:crypto";
+import { test } from "node:test";
+import { generateChatKey, importChatKey, openReceivedChat } from "../src/lib/chat-crypto.ts";
+
+const raw = Buffer.from(Array.from({ length: 32 }, (_, i) => i));
+const token = `sroster-chat-v1.${raw.toString("base64url")}`;
+const binding = "b1b55555-1111-4111-a111-111111111111";
+const id = "c2c55555-2222-4222-b222-222222222222";
+const at = 1796000000;
+const message = { type: 2, sender: "Fixture 송", text: "A synthetic message." };
+
+test("imports the publisher format into a non-extractable key", async () => {
+  const imported = await importChatKey(token);
+  assert.equal(imported.keyId, createHash("sha256").update(raw).digest("hex"));
+  assert.equal(imported.key.extractable, false);
+  await assert.rejects(crypto.subtle.exportKey("raw", imported.key));
+  const generated = await generateChatKey();
+  assert.equal((await importChatKey(generated.token)).keyId, generated.keyId);
+  await assert.rejects(importChatKey(token + "="));
+  await assert.rejects(importChatKey(token.slice(0, -1) + "B"));
+});
+
+test("authenticates the publisher's binding, packet ID, time and ciphertext", async () => {
+  const nonce = Buffer.from("9bf43e1df7e98f8ea14cfddf", "hex");
+  const cipher = createCipheriv("aes-256-gcm", raw, nonce);
+  cipher.setAAD(Buffer.from(`sroster-chat-v1\nreceived\n${binding}\n${id}\n${at}`));
+  const sealed = Buffer.concat([cipher.update(JSON.stringify(message)), cipher.final(), cipher.getAuthTag()]);
+  const packet = { id, at, nonce: nonce.toString("base64url"), ciphertext: sealed.toString("base64url") };
+  const { key } = await importChatKey(token);
+  assert.deepEqual(await openReceivedChat(key, binding, packet), message);
+  const wrong = await generateChatKey();
+  await assert.rejects(openReceivedChat(wrong.key, binding, packet));
+  await assert.rejects(openReceivedChat(key, id, packet));
+  await assert.rejects(openReceivedChat(key, binding, { ...packet, at: at + 1 }));
+  await assert.rejects(openReceivedChat(key, binding, { ...packet, id: binding }));
+  sealed[0] ^= 1;
+  await assert.rejects(openReceivedChat(key, binding, { ...packet, ciphertext: sealed.toString("base64url") }));
+});

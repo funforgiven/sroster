@@ -6,6 +6,7 @@ export interface Session {
     locked: boolean;
   } | null;
   csrf_token: string | null;
+  cache_scope?: string | null;
 }
 
 export type Measurement =

@@ -9,6 +9,7 @@ const Statistics = lazy(() => import("./statistics"));
 const MarkButton = lazy(() => import("./history-mark"));
 const DashboardLayout = lazy(() => import("./dashboard-layout"));
 const DashboardConsole = lazy(() => import("./dashboard-console"));
+const GameChat = lazy(() => import("./chat"));
 const TodayPanel = lazy(() =>
   import("./daily-summary").then((m) => ({ default: m.TodayPanel })),
 );
@@ -213,7 +214,14 @@ export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
           m.sort_controls === true
         }
       />
-      {result.data.access === "owner" && <CharacterLinks id={id} csrf={csrf} />}
+      {result.data.access === "owner" && (
+        <>
+          <Suspense fallback={<p role="status">Opening game chat…</p>}>
+            <GameChat character={id} />
+          </Suspense>
+          <CharacterLinks id={id} csrf={csrf} />
+        </>
+      )}
     </>
   );
 }

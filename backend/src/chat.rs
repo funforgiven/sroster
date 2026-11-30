@@ -109,18 +109,25 @@ pub async fn inbox(
     Ok(Json(app.db(move |db| {
         let tx = db.transaction()?;
         let scope = owned(&tx, owner, character)?;
-        let (messages, next_before) = if scope.pairing.binding.is_some() {
+        let (messages, next_before, oldest_sequence) = if scope.pairing.binding.is_some() {
+            let cutoff = Utc::now().timestamp() - RETENTION;
+            let oldest_sequence: Option<i64> = tx.query_row(
+                "SELECT min(sequence) FROM chat_messages WHERE character=?1 AND received>?2",
+                params![character, cutoff], |r| r.get(0),
+            )?;
             let mut query = tx.prepare(
                 "SELECT sequence,id,at,nonce,ciphertext FROM chat_messages
                  WHERE character=?1 AND sequence<?2 AND received>?3
                  ORDER BY sequence DESC LIMIT ?4",
             )?;
             let mut rows = query.query_map(
-                params![character, before, Utc::now().timestamp() - RETENTION, PAGE_SIZE as i64 + 1],
+                params![character, before, cutoff, PAGE_SIZE as i64 + 1],
                 |r| {
                     let nonce: Vec<u8> = r.get(3)?;
                     let ciphertext: Vec<u8> = r.get(4)?;
-                    Ok((r.get::<_, i64>(0)?, json!({
+                    let sequence: i64 = r.get(0)?;
+                    Ok((sequence, json!({
+                        "sequence":sequence,
                         "id":r.get::<_, String>(1)?,"at":r.get::<_, i64>(2)?,
                         "nonce":BASE64.encode(nonce),"ciphertext":BASE64.encode(ciphertext),
                     })))
@@ -129,11 +136,12 @@ pub async fn inbox(
             let has_more = rows.len() > PAGE_SIZE;
             rows.truncate(PAGE_SIZE);
             let cursor = rows.last().filter(|_| has_more).map(|(sequence, _)| *sequence);
-            (rows.into_iter().map(|(_, packet)| packet).collect::<Vec<_>>(), cursor)
+            (rows.into_iter().map(|(_, packet)| packet).collect::<Vec<_>>(), cursor, oldest_sequence)
         } else {
-            (Vec::new(), None)
+            (Vec::new(), None, None)
         };
-        Ok(json!({"pairing":scope.pairing,"messages":messages,"next_before":next_before}))
+        Ok(json!({"pairing":scope.pairing,"messages":messages,"next_before":next_before,
+            "oldest_sequence":oldest_sequence}))
     }).await?))
 }
 
@@ -190,6 +198,7 @@ pub async fn save_pairing(
         tx.commit()?;
         Ok(Pairing { revision, key_id: requested, binding })
     }).await?;
+    app.notify();
     Ok(Json(json!({"pairing":result})))
 }
 
@@ -262,7 +271,7 @@ pub async fn ingest(
         }
         Ok((packet.id.to_string(), packet.at, nonce, ciphertext))
     }).collect::<Result<Vec<_>>>()?;
-    app.db(move |db| {
+    let inserted = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = batch.target.resolve(&tx, &hash)?;
         let binding = batch.binding.to_string();
@@ -274,12 +283,14 @@ pub async fn ingest(
         if !current {
             return Err(changed());
         }
+        let mut inserted = false;
         for (id, at, nonce, ciphertext) in messages {
             let added = tx.execute(
                 "INSERT INTO chat_messages(character,id,at,received,nonce,ciphertext) VALUES(?1,?2,?3,?4,?5,?6)
                  ON CONFLICT DO NOTHING",
                 params![character, id, at, now, nonce, ciphertext],
             )?;
+            inserted |= added != 0;
             if added == 0 {
                 let same: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM chat_messages
@@ -295,9 +306,26 @@ pub async fn ingest(
             SELECT sequence FROM chat_messages WHERE character=?1 ORDER BY sequence DESC LIMIT 1 OFFSET ?2)",
             params![character, MAX_MESSAGES - 1])?;
         tx.commit()?;
-        Ok(())
+        Ok(inserted)
     }).await?;
+    if inserted {
+        app.notify();
+    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) type InboxVersion = (i64, i64, Option<i64>, Option<i64>);
+
+pub(crate) fn versions(db: &Connection, owner: i64) -> Result<Vec<InboxVersion>> {
+    let mut query = db.prepare(
+        "SELECT c.id,p.revision,
+            (SELECT min(sequence) FROM chat_messages m WHERE m.character=c.id),
+            (SELECT max(sequence) FROM chat_messages m WHERE m.character=c.id)
+         FROM chat_pairings p JOIN sroster_character c ON c.id=p.character
+         WHERE c.owner_id=?1 ORDER BY c.id",
+    )?;
+    Ok(query.query_map([owner], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 pub(crate) fn prune(db: &Connection, now: i64) -> Result<()> {

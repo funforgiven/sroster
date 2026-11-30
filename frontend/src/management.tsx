@@ -10,7 +10,8 @@ const PictureLinks = lazy(() =>
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog } from "@base-ui/react/dialog";
 import { Button } from "./components/ui/button";
-import { api, post, type Item } from "./lib/api";
+import { api, post, type Item, type Party } from "./lib/api";
+import { Link } from "@tanstack/react-router";
 import { display, Inventory } from "./measurements";
 import { useSession } from "./lib/session";
 
@@ -162,6 +163,11 @@ export function Installations({ csrf }: { csrf: string }) {
         ? 3000
         : false,
   });
+  const roster = useQuery({
+    queryKey: ["party"],
+    queryFn: () => api<Party>("/api/party"),
+  });
+  const ownedCharacters = roster.data?.members.filter((character) => character.access === "owner") ?? [];
   const issue = useWrite<{ id: number; token: string }>(
     "/api/installations",
     csrf,
@@ -225,6 +231,20 @@ export function Installations({ csrf }: { csrf: string }) {
             </Button>
           </div>
         )}
+      </section>
+      <section className="panel">
+        <h2>Chat keys</h2>
+        {ownedCharacters.length ? (
+          <ul>
+            {ownedCharacters.map((character) => (
+              <li key={character.id}>
+                <Link to="/characters/$id" params={{ id: String(character.id) }} hash="game-chat">
+                  {character.server} · {character.name}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : <p>Chat pairing is available after one of your characters reports.</p>}
       </section>
     </>
   );
