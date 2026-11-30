@@ -221,6 +221,16 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         if let Some(revision) = input.get("mastery_edit_revision").and_then(Value::as_str).filter(|v| hex_revision(v)) {
             out.insert("mastery_edit_revision".into(), json!(revision));
         }
+        if out.get("profile").and_then(Value::as_str).is_some_and(profile_name)
+            && let Some(revision) = input.get("protection_edit_revision").and_then(Value::as_str).filter(|v| hex_revision(v))
+            && let Some(keys) = input.get("protection_edit_keys").and_then(Value::as_array).filter(|keys| keys.len() <= 128)
+        {
+            let keys: BTreeSet<_> = keys.iter().filter_map(Value::as_str).filter(|key| crate::protection::known(key)).collect();
+            if !keys.is_empty() {
+                out.insert("protection_edit_revision".into(), json!(revision));
+                out.insert("protection_edit_keys".into(), json!(keys));
+            }
+        }
         for field in ["leave_party_revision", "job_suit_on_revision", "job_suit_off_revision"] {
             if let Some(revision) = input.get(field).and_then(Value::as_str).filter(|v| hex_revision(v)) {
                 out.insert(field.into(), json!(revision));

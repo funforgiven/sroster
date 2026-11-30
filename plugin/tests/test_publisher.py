@@ -963,12 +963,12 @@ class PublisherTests(unittest.TestCase):
         base.write_text(json.dumps(initial))
 
         def switch(profile):
-            if profile == self.plugin.MASTERY_HOLD:
+            if profile == self.plugin.PROFILE_HOLD:
                 flushed = json.loads(base.read_text())
                 flushed["Other Settings"]["threshold"] = 50
                 base.write_text(json.dumps(flushed))
             self.plugin.get_profile.return_value = profile
-            native_path.return_value = str(hold if profile == self.plugin.MASTERY_HOLD else base)
+            native_path.return_value = str(hold if profile == self.plugin.PROFILE_HOLD else base)
             return True
 
         with patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(base)) as native_path, \
@@ -983,10 +983,10 @@ class PublisherTests(unittest.TestCase):
                        "parameters": {"profile": "", "expected_revision": revision, "settings": desired}}
             self.plugin.pending.put((config, target, command))
             self.plugin.handle_command()
-            toggle.assert_called_once_with(self.plugin.MASTERY_HOLD)
+            toggle.assert_called_once_with(self.plugin.PROFILE_HOLD)
             worker.assert_not_called()
-            self.assertTrue(self.plugin.mastery_writer.tick())
-            self.assertFalse(self.plugin.mastery_writer.tick())
+            self.assertTrue(self.plugin.profile_writer.tick())
+            self.assertFalse(self.plugin.profile_writer.tick())
             self.assertEqual(worker.call_args.kwargs["args"], (config, target, command["id"], True))
             self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
             current = json.loads(base.read_text())
@@ -997,7 +997,7 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(hold.exists())
 
             worker.reset_mock()
-            self.plugin.mastery_writer.next_restore = 0
+            self.plugin.profile_writer.next_restore = 0
             revision = self.plugin.mastery_revision(self.plugin.game_session_id(self.plugin.game_epoch), "", desired)
             stale = {**command, "id": str(uuid4()), "parameters": {
                 "profile": "", "expected_revision": revision, "settings": {**desired, "gap": 4},
@@ -1007,10 +1007,106 @@ class PublisherTests(unittest.TestCase):
             current = json.loads(base.read_text())
             current["Auto Mastery"]["Gap"] = 8
             base.write_text(json.dumps(current))
-            self.assertTrue(self.plugin.mastery_writer.tick())
-            self.assertFalse(self.plugin.mastery_writer.tick())
+            self.assertTrue(self.plugin.profile_writer.tick())
+            self.assertFalse(self.plugin.profile_writer.tick())
             self.assertEqual(worker.call_args.kwargs["args"], (config, target, stale["id"], False))
             self.assertEqual(json.loads(base.read_text())["Auto Mastery"]["Gap"], 8)
+
+    def test_protection_publishes_and_writes_only_current_observed_native_fields(self):
+        from uuid import uuid4
+
+        target = {"server": "Legion", "name": "Blade"}
+        me = self.plugin.get_character_data()
+        self.plugin.get_profile.return_value = "Hunt"
+        config = {**self.config, "command_characters": [{**target, "settings": ["protection"]}]}
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        base = self.root / "Legion_Blade.Hunt.json"
+        hold = self.root / "Legion_Blade.SrosterMasteryWrite.json"
+        initial = {
+            "AutoPotions": {"UseHP": True, "HPUsePercent": 80.5, "HPUseDelay": 500, "Unmapped": 14},
+            "Town": {"Return": {"Inventory": True, "Pick Pet Full": False}, "Repair": {"Other": 5}},
+            "Stat Points": {"Add": False, "Str": 2},
+            "Other Settings": {"threshold": 42},
+        }
+        base.write_text(json.dumps(initial))
+
+        def switch(profile):
+            if profile == self.plugin.PROFILE_HOLD:
+                saved = json.loads(base.read_text())
+                saved["Other Settings"]["threshold"] = 50
+                base.write_text(json.dumps(saved))
+            self.plugin.get_profile.return_value = profile
+            path.return_value = str(hold if profile == self.plugin.PROFILE_HOLD else base)
+
+        def report(cfg):
+            data = self.plugin.collect(me)
+            data["bot_controls"] = True
+            self.plugin.publish(cfg, data, {}, protection=(str(base), base.name))
+            snapshot = post.call_args.args
+            self.assertEqual(snapshot[2:], ("protection", scope[-1]))
+            return data, snapshot[1]
+
+        def dispatch(revision, changes):
+            command = {**target, "action": "set_protection", "id": str(uuid4()), "expires": int(time.time()) + 50,
+                       "_local_session": (scope, self.plugin.game_epoch),
+                       "parameters": {"profile": "Hunt", "expected_revision": revision, "changes": changes}}
+            self.plugin.pending.put((config, target, command))
+            self.plugin.handle_command()
+            return command["id"]
+
+        with patch.object(self.plugin.phBot, "set_profile", create=True, side_effect=switch) as toggle, \
+             patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(base)) as path, \
+             patch.object(self.plugin, "post") as post, patch.object(self.plugin.threading, "Thread") as worker:
+            data, frame = report(config)
+            revision = data["protection_edit_revision"]
+            self.assertEqual(frame["revision"], revision)
+            before = self.plugin.protection_fields(initial)
+            self.assertEqual(frame["values"], before)
+            self.assertEqual(data["protection_edit_keys"], sorted(before))
+
+            for bad in ({"MPUseDelay": 200}, {"UseHP": 1}, {"stat.Str": 1001}, {"return.Inventory": "off"}):
+                failed = dispatch(revision, bad)
+                self.assertEqual(worker.call_args.kwargs["args"], (config, target, failed, False))
+            toggle.assert_not_called()
+            worker.reset_mock()
+
+            changes = {"UseHP": False, "HPUsePercent": 50.25, "HPUseDelay": 0, "return.Inventory": False,
+                       "return.Pick Pet Full": True, "stat.Add": True, "stat.Str": 3}
+            saved = dispatch(revision, changes)
+            toggle.assert_called_once_with(self.plugin.PROFILE_HOLD)
+            worker.assert_not_called()
+            self.assertTrue(self.plugin.profile_writer.tick())
+            self.assertFalse(self.plugin.profile_writer.tick())
+            self.assertEqual(worker.call_args.kwargs["args"], (config, target, saved, True))
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+            self.assertFalse(hold.exists())
+            after = json.loads(base.read_text())
+            self.assertEqual(self.plugin.protection_fields(after), {**before, **changes})
+            self.assertEqual(after["AutoPotions"]["Unmapped"], 14)
+            self.assertEqual(after["Town"]["Repair"], initial["Town"]["Repair"])
+            self.assertEqual(after["Other Settings"]["threshold"], 50)
+            backup = json.loads(base.with_suffix(".json.sroster.bak").read_text())
+            self.assertEqual(self.plugin.protection_fields(backup), before)
+            self.assertEqual(backup["Other Settings"]["threshold"], 50)
+
+            data, frame = report(config)
+            self.assertNotEqual(data["protection_edit_revision"], revision)
+            self.assertEqual(frame["values"], {**before, **changes})
+            self.plugin.profile_writer.next_restore = 0
+            stale = dispatch(data["protection_edit_revision"], {"UseHP": True})
+            after["AutoPotions"]["HPUseDelay"] = 600
+            base.write_text(json.dumps(after))
+            self.assertTrue(self.plugin.profile_writer.tick())
+            self.assertFalse(self.plugin.profile_writer.tick())
+            self.assertEqual(worker.call_args.kwargs["args"], (config, target, stale, False))
+            self.assertEqual(json.loads(base.read_text()), after)
+
+            data, frame = report({**config, "command_characters": [target]})
+            self.assertNotIn("protection_edit_revision", data)
+            self.assertIsNone(frame["revision"])
+            self.assertEqual(frame["values"], self.plugin.protection_fields(after))
 
     def test_alchemy_queue_revalidates_item_and_tracks_only_confirmed_native_commands(self):
         from uuid import uuid4

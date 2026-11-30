@@ -247,6 +247,7 @@ pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
     }
     match action {
         "set_auto_mastery" => super::mastery::parameters(value),
+        "set_protection" => crate::protection::edit_parameters(value),
         "set_training_radius" => Ok(serde_json::json!(RadiusChange::parse(value)?)),
         "set_training_area" => Ok(serde_json::json!(AreaChange::parse(value)?)),
         "set_profile" => Ok(serde_json::json!(ProfileChange::parse(value)?)),
@@ -285,6 +286,7 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
     }
     match action {
         "set_auto_mastery" => super::mastery::enabled(parameters, report),
+        "set_protection" => crate::protection::edit_enabled(parameters, report),
         "start_bot" | "stop_bot" => true,
         "return_to_town" => report["return_controls"] == true,
         "disconnect" => report["disconnect_controls"] == true,

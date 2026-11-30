@@ -50,7 +50,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=OFF;")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    const SCHEMA_VERSION: i64 = 25;
+    const SCHEMA_VERSION: i64 = 26;
     if version > SCHEMA_VERSION {
         return Err(ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -63,6 +63,12 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('protection_frames') WHERE name='revision'")?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE protection_frames ADD COLUMN revision TEXT")?;
+    }
     if !tx
         .prepare(
             "SELECT 1 FROM pragma_table_info('history_mark_targets') WHERE name='last_report'",

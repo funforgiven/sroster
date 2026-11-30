@@ -37,6 +37,7 @@ import threading
 import time
 import uuid
 from collections import deque, namedtuple
+from copy import deepcopy
 from pathlib import Path
 from urllib import error, parse, request
 
@@ -211,11 +212,21 @@ def read_native_profile(native, expected):
         return None
 
 
+def protection_sections(profile):
+    town = profile.get("Town")
+    return {
+        "": profile.get("AutoPotions"),
+        "return.": town.get("Return") if isinstance(town, dict) else None,
+        "stat.": profile.get("Stat Points"),
+    }
+
+
 def protection_fields(profile):
     if profile is None:
         return None
     values = {}
-    potions = profile.get("AutoPotions")
+    sections = protection_sections(profile)
+    potions = sections[""]
     if isinstance(potions, dict):
         for unit, fields in PROTECTION_FIELDS.items():
             for key in fields:
@@ -224,10 +235,8 @@ def protection_fields(profile):
                         or (unit == "percent" and type(v) in (int, float) and 0 <= v <= 100)
                         or (unit == "ms" and type(v) is int and 0 <= v <= 600000)):
                     values[key] = v
-    town = profile.get("Town")
-    returns = town.get("Return") if isinstance(town, dict) else None
-    stat_points = profile.get("Stat Points")
-    for prefix, section, rules in (("return.", returns, RETURN_FIELDS), ("stat.", stat_points, STAT_FIELDS)):
+    for prefix, rules in (("return.", RETURN_FIELDS), ("stat.", STAT_FIELDS)):
+        section = sections[prefix]
         if isinstance(section, dict):
             for key, maximum in rules.items():
                 v = section.get(key)
@@ -235,7 +244,30 @@ def protection_fields(profile):
                     values[prefix + key] = v
                 elif maximum is not None and type(v) is int and 0 <= v <= maximum:
                     values[prefix + key] = v
-    return values if any(isinstance(s, dict) for s in (potions, returns, stat_points)) else None
+    return values if any(isinstance(section, dict) for section in sections.values()) else None
+
+
+def protection_revision(session, profile, values):
+    return mastery_revision(session, "protection:" + profile, values)
+
+
+def edit_protection(saved, current, changes):
+    if not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys():
+        return None
+    updated = deepcopy(saved)
+    sections = protection_sections(updated)
+    for key, value in changes.items():
+        prefix, separator, name = key.partition(".")
+        namespace = prefix + separator
+        if namespace in ("return.", "stat."):
+            sections[namespace][name] = value
+        else:
+            sections[""][key] = value
+    result = protection_fields(updated)
+    # Reading the same native schema also validates each changed scalar's type and bounds.
+    if result is None or result.keys() != current.keys() or result == current:
+        return None
+    return result, updated
 
 
 def valid_label(name, limit=120):
@@ -1539,13 +1571,21 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     profile = read_native_profile(*protection) if protection is not None else None
     if training_read:
         data.update(training_choices(profile, training) or {})
+    active_profile = data.get("profile")
+    writable_profile = valid_profile_name(active_profile) and active_profile.casefold() != PROFILE_HOLD.casefold()
     mastery = data.get("activity", {}).get("mastery")
-    if mastery is not None and valid_profile_name(data.get("profile")):
+    if mastery is not None and valid_profile_name(active_profile):
         settings = saved_mastery(profile)
-        mastery.update(profile=data["profile"], auto=settings)
-        if settings is not None and data["profile"] != MASTERY_HOLD and setting_enabled(config, data, "auto_mastery", "set_profile"):
-            revision = mastery_revision(data["game_session"], data["profile"], settings)
+        mastery.update(profile=active_profile, auto=settings)
+        if settings is not None and writable_profile and setting_enabled(config, data, "auto_mastery", "set_profile"):
+            revision = mastery_revision(data["game_session"], active_profile, settings)
             mastery["edit_revision"] = data["mastery_edit_revision"] = revision
+    protection_values = protection_fields(profile)
+    protection_edit = None
+    if (protection_values and writable_profile and data.get("bot_controls") is True
+            and setting_enabled(config, data, "protection", "set_profile")):
+        protection_edit = protection_revision(data["game_session"], active_profile, protection_values)
+        data.update(protection_edit_revision=protection_edit, protection_edit_keys=sorted(protection_values))
     send(config, data, scope[-1])
     if outcome != "sent":
         last_containers = None
@@ -1576,11 +1616,11 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     if last_containers and last_containers[0] == identity and now < last_containers[1]:
         prior = last_containers[2]
     if protection is not None:
-        values = protection_fields(profile)
-        sample = (identity, data.get("profile"), values)
+        sample = (identity, active_profile, protection_values, protection_edit, scope[-1])
         if last_protection is None or sample != last_protection[0] or now >= last_protection[1]:
             try:
-                post(config, dict(envelope, profile=data["profile"], values=values), "protection")
+                post(config, dict(envelope, profile=active_profile, values=protection_values, revision=protection_edit),
+                     "protection", scope[-1])
                 last_protection = (sample, now + 300)
             except (OSError, ValueError):
                 last_protection = None
@@ -2312,7 +2352,7 @@ def profile_filename(me, profile):
 def available_profiles(config, me, current):
     if not setting_enabled(config, me, "profile", "set_profile"):
         return []
-    if not valid_profile_name(current) or current == MASTERY_HOLD:
+    if not valid_profile_name(current) or current == PROFILE_HOLD:
         return []
     stem = me["server"] + "_" + me["name"]
     if not stem or any(ch in '<>:"/\\|?*' for ch in stem):
@@ -2337,7 +2377,7 @@ def available_profiles(config, me, current):
                     options.add("")
                 elif name[:len(prefix)].casefold() == prefix.casefold():
                     profile = name[len(prefix):-5]
-                    if profile and profile.casefold() != MASTERY_HOLD.casefold() and valid_profile_name(profile):
+                    if profile and profile.casefold() != PROFILE_HOLD.casefold() and valid_profile_name(profile):
                         options.add(profile)
                 if len(options) > 128:
                     return []
@@ -2351,13 +2391,15 @@ def same_game_session(config, me, cmd):
     return active_game_frame and active_game_frame[0] == scope and cmd.get("_local_session") == (scope, game_epoch)
 
 
-MASTERY_HOLD = "SrosterMasteryWrite"
+# Retain the native name so earlier versions' interrupted handoffs can recover.
+PROFILE_HOLD = "SrosterMasteryWrite"
+PROFILE_WRITES = {"set_auto_mastery": ("auto_mastery", "settings"), "set_protection": ("protection", "changes")}
 
 
-def mastery_files(me, profile):
+def profile_write_files(me, profile):
     root = CONFIG.parent.resolve()
     base = root / profile_filename(me, profile)
-    hold = root / profile_filename(me, MASTERY_HOLD)
+    hold = root / profile_filename(me, PROFILE_HOLD)
     if base.parent != root or hold.parent != root or base == hold or not base.is_file() or base.is_symlink():
         return None
     return base, hold, hold.with_suffix(".sroster-recovery")
@@ -2381,7 +2423,7 @@ def replace_profile(path, profile):
             os.unlink(tmp)
 
 
-def mastery_marker(path, me):
+def profile_recovery_marker(path, me):
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 2048:
             return None
@@ -2391,7 +2433,7 @@ def mastery_marker(path, me):
     if not isinstance(record, dict) or any(record.get(key) != me.get(key) for key in ("server", "name", "account_id")):
         return None
     profile = record.get("profile")
-    return profile if valid_profile_name(profile) and profile.casefold() != MASTERY_HOLD.casefold() else None
+    return profile if valid_profile_name(profile) and profile.casefold() != PROFILE_HOLD.casefold() else None
 
 
 def mastery_saved_options(config, me, desired, current):
@@ -2404,33 +2446,50 @@ def mastery_saved_options(config, me, desired, current):
     return True
 
 
-class MasteryWriter:
+def prepare_profile_edit(config, me, command, saved):
+    params = command["parameters"]
+    profile = params["profile"]
+    session = game_session_id(game_epoch)
+    expected = params["expected_revision"]
+    if command["action"] == "set_protection":
+        current = protection_fields(saved)
+        if current and expected == protection_revision(session, profile, current):
+            return edit_protection(saved, current, params["changes"])
+        return None
+    current = saved_mastery(saved)
+    desired = mastery_settings(params["settings"], unique=True)
+    if (desired is None or current is None or current == desired or expected != mastery_revision(session, profile, current)
+            or not mastery_saved_options(config, me, desired, current)):
+        return None
+    updated = deepcopy(saved)
+    updated["Auto Mastery"].update({field: desired[key] for key, field in AUTO_MASTERY_FIELDS.items()})
+    return desired, updated
+
+
+class ProfileWriter:
     def __init__(self):
         self.job = None
         self.next_restore = 0
         self.recover_until = None
 
     def start(self, config, target, me, command):
-        if self.job or not setting_enabled(config, me, "auto_mastery", "set_profile") or not same_game_session(config, me, command):
+        setting, argument = PROFILE_WRITES[command["action"]]
+        if self.job or not setting_enabled(config, me, setting, "set_profile") or not same_game_session(config, me, command):
             return False
         parameters = command.get("parameters")
-        if not isinstance(parameters, dict) or set(parameters) != {"profile", "expected_revision", "settings"}:
+        if not isinstance(parameters, dict) or set(parameters) != {"profile", "expected_revision", argument}:
             return False
         profile = parameters["profile"]
-        desired = mastery_settings(parameters["settings"], unique=True)
-        if not valid_profile_name(profile) or profile.casefold() == MASTERY_HOLD.casefold() or desired is None:
+        if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold():
             return False
-        paths = mastery_files(me, profile)
+        paths = profile_write_files(me, profile)
         if paths is None or not active_profile_is(profile, paths[0]):
             return False
         base, hold, marker = paths
         saved = read_native_profile(str(base), base.name)
-        current = saved_mastery(saved)
-        revision = parameters["expected_revision"]
-        if (current is None or current == desired or revision != mastery_revision(game_session_id(game_epoch), profile, current)
-                or not mastery_saved_options(config, me, desired, current)):
+        if prepare_profile_edit(config, me, command, saved) is None:
             return False
-        if marker.exists() and mastery_marker(marker, me) is not None:
+        if marker.exists() and profile_recovery_marker(marker, me) is not None:
             self.cleanup(hold, marker)
         if hold.exists() or hold.is_symlink() or marker.exists() or marker.is_symlink():
             return False
@@ -2447,9 +2506,9 @@ class MasteryWriter:
             marker.unlink()
             raise
         self.job = {"config": config, "target": target, "command": command, "profile": profile, "base": base, "hold": hold,
-                    "marker": marker, "stage": "hold", "success": False, "until": time.monotonic() + 15}
+                    "marker": marker, "stage": "hold", "desired": None, "until": time.monotonic() + 15}
         try:
-            phBot.set_profile(MASTERY_HOLD)
+            phBot.set_profile(PROFILE_HOLD)
         except Exception:
             pass  # Use the observed profile to decide whether the handoff happened.
         return None
@@ -2462,22 +2521,22 @@ class MasteryWriter:
     def patch(self, job, me):
         config = read_config()
         command = job["command"]
+        setting, _ = PROFILE_WRITES[command["action"]]
         if (config != job["config"] or time.time() >= command["expires"] or not same_game_session(config, me, command)
-                or not setting_enabled(config, me, "auto_mastery", "set_profile")):
-            return False
+                or not setting_enabled(config, me, setting, "set_profile")):
+            return None
         base = job["base"]
         saved = read_native_profile(str(base), base.name)
-        current = saved_mastery(saved)
-        parameters = command["parameters"]
-        if (current is None or parameters["expected_revision"] != mastery_revision(game_session_id(game_epoch), job["profile"], current)
-                or not mastery_saved_options(config, me, parameters["settings"], current)):
-            return False
+        edit = prepare_profile_edit(config, me, command, saved)
+        if edit is None:
+            return None
+        desired, updated = edit
         replace_profile(base.with_suffix(base.suffix + ".sroster.bak"), saved)
-        if read_native_profile(str(base), base.name) != saved or not active_profile_is(MASTERY_HOLD, job["hold"]):
-            return False
-        saved["Auto Mastery"].update({field: parameters["settings"][key] for key, field in AUTO_MASTERY_FIELDS.items()})
-        replace_profile(base, saved)
-        return True
+        if (read_native_profile(str(base), base.name) != saved or not active_profile_is(PROFILE_HOLD, job["hold"])
+                or time.time() >= command["expires"]):
+            return None
+        replace_profile(base, updated)
+        return desired
 
     def restore(self, profile):
         now = time.monotonic()
@@ -2495,17 +2554,17 @@ class MasteryWriter:
             self.job = None
             return False
         if job is None:
-            if get_profile() != MASTERY_HOLD:
+            if get_profile() != PROFILE_HOLD:
                 self.recover_until = None
                 return False
             me = optional_read("get_character_data") or {}
             if not me.get("server") or not me.get("name"):
                 return False
-            hold = CONFIG.parent.resolve() / profile_filename(me, MASTERY_HOLD)
-            if hold.parent != CONFIG.parent.resolve() or not active_profile_is(MASTERY_HOLD, hold):
+            hold = CONFIG.parent.resolve() / profile_filename(me, PROFILE_HOLD)
+            if hold.parent != CONFIG.parent.resolve() or not active_profile_is(PROFILE_HOLD, hold):
                 return False
-            profile = mastery_marker(hold.with_suffix(".sroster-recovery"), me)
-            if profile is not None and mastery_files(me, profile) is not None:
+            profile = profile_recovery_marker(hold.with_suffix(".sroster-recovery"), me)
+            if profile is not None and profile_write_files(me, profile) is not None:
                 if self.recover_until is None:
                     self.recover_until = time.monotonic() + 15
                 self.restore(profile)
@@ -2515,13 +2574,13 @@ class MasteryWriter:
         if not me.get("server") or not me.get("name") or not same_game_session(job["config"], me, job["command"]):
             self.job = None
             return False
-        if active_profile_is(MASTERY_HOLD, job["hold"]):
+        if active_profile_is(PROFILE_HOLD, job["hold"]):
             if job["stage"] == "hold":
                 if time.monotonic() < job["until"]:
                     try:
-                        job["success"] = self.patch(job, me)
+                        job["desired"] = self.patch(job, me)
                     except (OSError, ValueError, RuntimeError):
-                        job["success"] = False
+                        pass
                 job["stage"] = "restore"
                 job["until"] = time.monotonic() + 15
             self.restore(job["profile"])
@@ -2530,18 +2589,19 @@ class MasteryWriter:
             return True
         original_active = active_profile_is(job["profile"], job["base"])
         current = get_profile()
-        if (job["stage"] == "hold" and current in (None, job["profile"], MASTERY_HOLD)
+        if (job["stage"] == "hold" and current in (None, job["profile"], PROFILE_HOLD)
                 and time.monotonic() < job["until"]):
             return True
-        if not original_active and current in (None, MASTERY_HOLD):
+        if not original_active and current in (None, PROFILE_HOLD):
             if time.monotonic() >= job["until"]:
                 self.job = None
             return True
         self.job = None
         self.cleanup(job["hold"], job["marker"])
         command = job["command"]
-        observed = saved_mastery(read_native_profile(str(job["base"]), job["base"].name)) if original_active else None
-        success = job["success"] and observed == command["parameters"]["settings"]
+        reader = protection_fields if command["action"] == "set_protection" else saved_mastery
+        observed = reader(read_native_profile(str(job["base"]), job["base"].name)) if original_active else None
+        success = job["desired"] is not None and observed == job["desired"]
         next_report = 0
         if time.time() >= command["expires"]:
             return False
@@ -2550,7 +2610,7 @@ class MasteryWriter:
         return False
 
 
-mastery_writer = MasteryWriter()
+profile_writer = ProfileWriter()
 
 
 def change_profile(config, me, cmd):
@@ -2639,8 +2699,8 @@ def handle_command():
                 success = change_training_area(cfg, me, cmd)
             elif cmd.get("action") == "set_profile":
                 success = change_profile(cfg, me, cmd)
-            elif cmd.get("action") == "set_auto_mastery":
-                success = mastery_writer.start(cfg, target, me, cmd)
+            elif cmd.get("action") in PROFILE_WRITES:
+                success = profile_writer.start(cfg, target, me, cmd)
                 if success is None:
                     return
             elif cmd.get("action") in ("start_trace", "stop_trace"):
@@ -2683,7 +2743,7 @@ def handle_command():
     except Exception:
         success = False
     ack_options = {}
-    if cmd.get("action") in ("set_auto_mastery", "reverse_return", "start_trade", "stop_trade", *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
+    if cmd.get("action") in (*PROFILE_WRITES, "reverse_return", "start_trade", "stop_trade", *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
     threading.Thread(target=acknowledge, args=(config, target, command_id, success),
                      kwargs=ack_options, daemon=True).start()
@@ -2697,14 +2757,14 @@ def event_loop():
         disconnect_request = None
     check_native_transitions()
     try:
-        if mastery_writer.tick():
+        if profile_writer.tick():
             return
     except (OSError, ValueError, RuntimeError):
-        if mastery_writer.job is not None:
-            mastery_writer.job = None
+        if profile_writer.job is not None:
+            profile_writer.job = None
             return
     handle_command()
-    if mastery_writer.job:
+    if profile_writer.job:
         return
     handle_route()
     chat_capture.dispatch_send()

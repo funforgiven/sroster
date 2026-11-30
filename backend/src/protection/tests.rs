@@ -110,3 +110,88 @@ async fn protection_fields_follow_the_active_profile_and_current_grants() {
         401
     );
 }
+
+#[tokio::test]
+async fn protection_edits_require_current_grants_revision_and_observed_keys() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let first = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [first - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publisher = |path: &str, body: Value| {
+        Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()
+    };
+    let revision = "a".repeat(64);
+    let second_revision = "b".repeat(64);
+    let report = |at, revision: &str| publisher("/v1/report", json!({
+        "version":1,"server":"Legion","name":"Blade","at":at,"level":114,"profile":"Hunt",
+        "bot_controls":true,"protection_edit_revision":revision,
+        "protection_edit_keys":["stat.Str","HPUsePercent","UseHP","UseHP","unmapped"],
+    }));
+    let frame = |revision: &str, values| publisher("/v1/protection", json!({
+        "server":"Legion","name":"Blade","at":first,"profile":"Hunt","revision":revision,"values":values,
+    }));
+    let path = "/api/characters/1/protection";
+    let read = async || {
+        let response = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16000).await.unwrap()).unwrap()
+    };
+    assert_eq!(api.clone().oneshot(report(first, &revision)).await.unwrap().status(), 204);
+    let values = json!({"UseHP":true,"HPUsePercent":80.5,"stat.Str":2});
+    assert_eq!(api.clone().oneshot(frame(&second_revision, values.clone())).await.unwrap().status(), 409);
+    assert_eq!(api.clone().oneshot(frame(&revision, json!({"UseHP":true}))).await.unwrap().status(), 409);
+    assert_eq!(api.clone().oneshot(frame(&revision, values.clone())).await.unwrap().status(), 204);
+    assert_eq!(read().await["revision"].as_str(), Some(revision.as_str()));
+    let queue = async |key: uuid::Uuid, changes: Value| {
+        api.clone().oneshot(Request::post("/api/characters/1/commands")
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"action":"set_protection","request_id":key,"parameters":{
+                "profile":"Hunt","expected_revision":revision,"changes":changes,
+            }}).to_string())).unwrap()).await.unwrap()
+    };
+    let key = uuid::Uuid::new_v4();
+    let changes = json!({"UseHP":false,"HPUsePercent":55.25,"stat.Str":3});
+    assert_eq!(queue(key, changes.clone()).await.status(), 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    for invalid in [json!({}), json!({"UseHP":1}), json!({"stat.Str":3.5}), json!({"stat.Str":1001})] {
+        assert_eq!(queue(uuid::Uuid::new_v4(), invalid).await.status(), 400);
+    }
+    assert_eq!(queue(uuid::Uuid::new_v4(), json!({"MPUseDelay":100})).await.status(), 409);
+    let accepted = queue(key, changes.clone()).await;
+    assert_eq!(accepted.status(), 202);
+    let receipt = to_bytes(accepted.into_body(), 4096).await.unwrap();
+    assert_eq!(api.clone().oneshot(report(first + 1, &second_revision)).await.unwrap().status(), 204);
+    let snapshot = read().await;
+    assert_eq!(snapshot["values"], values);
+    assert!(snapshot["revision"].is_null());
+    assert_eq!(queue(uuid::Uuid::new_v4(), changes.clone()).await.status(), 409);
+    let retry = queue(key, changes).await;
+    assert_eq!(retry.status(), 202);
+    assert_eq!(to_bytes(retry.into_body(), 4096).await.unwrap(), receipt);
+    let claim = api.oneshot(publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})))
+        .await.unwrap();
+    assert_eq!(claim.status(), 200);
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(claim["command"].is_null());
+    app.db(|db| {
+        let status: String = db.query_row("SELECT status FROM gameplay_commands WHERE action='set_protection'", [], |r| r.get(0))?;
+        assert_eq!(status, "cancelled");
+        Ok(())
+    }).await.unwrap();
+}

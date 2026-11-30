@@ -26,7 +26,8 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
             INSERT INTO roster_organization VALUES(1,3,'{"revision":3,"order":[2,1],"groups":[]}');
             INSERT INTO stream_overlays(owner,revision,session_at,session_event,settings) VALUES(1,3,0,0,'{"characters":[1,2],"corner":"top_left","hide_names":false,"split":false,"panels":true,"level_xp":true,"hp_mp":true,"drops":true,"session_totals":false}');
             INSERT INTO sroster_publiclink VALUES(1,'private-link-digest','For friends','[]',CURRENT_TIMESTAMP,NULL,1);
-            INSERT INTO protection_frames VALUES(1,1,NULL,'Default',1,'{"old_private_setting":"private-native-setting"}');
+            INSERT INTO protection_frames(character,installation,account,profile,at,settings)
+            VALUES(1,1,NULL,'Default',1,'{"old_private_setting":"private-native-setting"}');
             WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1500)
                 INSERT INTO character_events(character,event_key,at,kind,label) SELECT 1,'fixture-'||x,x,'rare_drop','Owned ore' FROM n;
             INSERT INTO character_events(character,event_key,at,kind,label) VALUES(2,'other',7,'rare_drop','Friend-only drop');
