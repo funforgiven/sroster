@@ -108,6 +108,8 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Bot → Attack** shows saved targeting, skill and buff order, party options, resurrection, healing and lure settings. Add `"attack"` to a character's `command_characters` entry under `settings` to enable editing for that character. The editor changes observed values and reorders saved lists. Confirm the profile and review the changes before saving. [Attack API](docs/api.md#saved-attack-settings)
 
+**Bot → Town** shows nearby NPC goods by name, item ID and merchant. **Options** shows available settings for town scripts, equipped-item repair and personal gold storage. Enable `"town"` in the character’s `command_characters` entry under `settings` to allow the scoped profile editor. [Town API](docs/api.md#town-settings-and-nearby-goods)
+
 ## Character sharing
 
 Open your display name in the header to set an **Account** nickname. People sharing characters with you see it in their grant list. Clearing the nickname restores the display name supplied by ZITADEL.

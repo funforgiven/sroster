@@ -6,7 +6,7 @@ import { profileLabel } from "./native-selection";
 
 type Setting = number | boolean | string[];
 type Draft = string | boolean | string[];
-type Panel = "protection" | "attack";
+type Panel = "protection" | "attack" | "town";
 
 type Field = {
   section: string;
@@ -23,7 +23,7 @@ type Profile = {
   fields: Field[];
 };
 type Update = {
-  action: "set_protection" | "set_attack";
+  action: `set_${Panel}`;
   request_id: string;
   parameters: { profile: string; expected_revision: string; changes: Record<string, Setting> };
 };
@@ -170,14 +170,14 @@ export function SavedProfileSettings({ id, character, csrf, canWrite, panel, exp
   id: string; character: Character; csrf: string; canWrite: boolean; panel: Panel; expanded?: boolean;
 }) {
   const [open, setOpen] = useState(expanded);
-  const [section, setSection] = useState(panel === "attack" ? "Attack" : "Potions");
+  const [section, setSection] = useState({ attack: "Attack", protection: "Potions", town: "Options" }[panel]);
   const [last, setLast] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<Update | null>(null);
   const client = useQueryClient();
   const target = `/api/characters/${encodeURIComponent(id)}`;
   const observedRevision = character[`${panel}_edit_revision`];
   const reportedRevision = typeof observedRevision === "string" ? observedRevision : null;
-  const title = panel === "attack" ? "Attack" : "Protection";
+  const title = { attack: "Attack", protection: "Protection", town: "Town" }[panel];
   const query = useQuery({
     meta: { characterAccess: true },
     queryKey: [panel, id, reportedRevision],

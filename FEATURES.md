@@ -584,8 +584,8 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | CONFIG-PROTECTION-BERSERK-AND-DEVIL-S-SPIRIT | Protection / Berserk and Devil’s Spirit | Trigger conditions include readiness, monster counts and types. | Check independent trigger configuration without consuming live items. | Open · reference control observed. Sroster implementation or verification remains. |
 | CONFIG-PROTECTION-MONSTER-PREFERENCES | Protection / Monster Preferences | Ordered monster ID, name and preference records. | Change a test ordering and inspect the resulting list. | Open · reference control observed. Sroster implementation or verification remains. |
 | CONFIG-PROTECTION-SCROLLS-STAT-POINTS-AND-MISC | Protection / Scrolls, Stat Points and Misc. | Consumable mappings, point allocation, death and transport settings. | Verify distinct saved values on a disposable profile. Test independent Add, Strength and Intelligence settings before trying separately scoped gameplay. | Partial · the three observed stat allocation fields are editable. Scrolls and additional Misc. mappings remain open. |
-| CONFIG-TOWN-BUY | Town / Buy | Item search, quantity, item level, activation level, once and buy flags. | Create and reload a test shopping rule. | Open · reference control observed. Sroster implementation or verification remains. |
-| CONFIG-TOWN-OPTIONS | Town / Options | Guild storage, full bags, script and excess-supply behavior. | Verify saved options against a test profile. | Open · reference control observed. Sroster implementation or verification remains. |
+| CONFIG-TOWN-BUY | Town / Buy | Item search, quantity, item level, activation level, once and buy flags. | Compare exact native item IDs and duplicate names, then create and reload a test shopping rule. | Partial · private nearby NPC catalog and search written. Full town catalog, buy-rule storage and edits remain. |
+| CONFIG-TOWN-OPTIONS | Town / Options | Guild storage, full bags, script and excess-supply behavior. | Verify saved options against a test profile. | Partial · saved town script skip, equipped repair and personal gold storage written. Other options and live checks remain. |
 | CONFIG-PICK-FILTER-MAIN-AND-EZ | Pick filter / main and EZ | Name or ID search, categories, multi-select, context actions and pick/pet/sell/store flags. | Apply an action to two fixture item IDs and verify untouched rows. | Open · reference control observed. Sroster implementation or verification remains. |
 | CONFIG-PICK-FILTER-OPTIONS-STORE-GOLD-DISMANTLE | Pick filter / Options, Store Gold, Dismantle | Pet pickup, ownership filters, gold balances and item classes. | Test independent configuration storage and threshold boundaries. | Open · reference control observed. Sroster implementation or verification remains. |
 | CONFIG-CONDITIONS-LIST-BUILDER-AND-OPTIONS | Conditions / list, builder and options | All-of predicates, ordered actions and execution during scripts. | Construct a fixture condition and evaluate both outcomes. | Open · reference control observed. Sroster implementation or verification remains. |
@@ -855,6 +855,8 @@ The first Attack editor reads the active profile’s verified `Skills`, `Auto Re
 #### Town settings
 
 Use item ID, quantities, activation level and request order. Keep private shopping rules separate from public stall listing. A stale shop observation must not trigger a purchase.
+
+Sroster’s Town panel reads nearby NPC goods by native item ID, merchant, page and slot. Its Options editor covers two verified `Loop` settings and three `GoldStorage` settings. Buy flags and quantities, full catalog enumeration and the native Options controls listed below remain open. [Town API](docs/api.md#town-settings-and-nearby-goods) · [NPC goods API](https://plugins.phbot.org/phbot-api/npc)
 
 | ID | Tab/group | Observed control | Acceptance fixture | Read availability |
 | --- | --- | --- | --- | --- |

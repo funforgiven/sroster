@@ -25,7 +25,7 @@ test("a deep link selects the same panel in either layout and private panels req
   for (const invalid of [undefined, ["map"], "unknown", "__proto__", "constructor"]) {
     assert.equal(parseCharacterPanel(invalid), undefined);
   }
-  for (const panel of ["map", "attack", "protection", "guild-storage", "stall", "trade", "quest", "pet"]) {
+  for (const panel of ["map", "attack", "protection", "town", "guild-storage", "stall", "trade", "quest", "pet"]) {
     assert.equal(selectedCharacterPanel(parseCharacterPanel(panel), false), panel);
   }
   for (const panel of ["chat", "sharing"]) {

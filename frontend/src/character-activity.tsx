@@ -24,10 +24,12 @@ type Pet = {
   level: number | null;
   mounted: boolean | null;
 };
+type ShopItem = { page: number; slot: number; model: number; name: string };
+type TownShops = { shops: { model: number; name: string; items: ShopItem[] }[]; limited: boolean };
 type Activity = {
   at: number | null;
   fresh: boolean;
-  observations: { quests: Quest[] | null; pets: Pet[] | null; mastery?: Mastery } | null;
+  observations: { quests: Quest[] | null; pets: Pet[] | null; mastery?: Mastery; town_shops?: TownShops } | null;
 };
 export type AutoMastery = { gap: number; masteries: string[]; skills: string[] };
 type Mastery = {
