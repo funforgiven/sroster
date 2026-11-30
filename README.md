@@ -110,6 +110,8 @@ Add optional actions to the `actions` list in a character’s `command_character
 
 Add `"profile"` to the character’s `settings` list to allow native profile selection. The publisher advertises the names of matching local profiles, including the default when present, after verifying the active character’s config path. A group selector offers profiles shared by all selected publishers.
 
+Add `"training_area"` to the same list to allow selecting a saved camp in the active profile. Each publisher reads the list from its current local phBot profile and advertises names and an opaque revision. The roster offers camps shared by the selected characters. Switching camps leaves the saved settings and the bot’s start/stop state alone. Check the next report for the active camp, training radius and pickup radius.
+
 Use [plugin/update.py](plugin/update.py) with the pinned SSH configuration, Windows phBot directory and previously installed SHA-256 to stage updates. Reload the Blade first and verify its reports before reloading other instances.
 
 Set `route_characters` to an explicit array of server/name pairs to offer native route calculations. This is independent of bot controls. The dashboard can request a walking-only path within the current region or an itinerary that allows teleports. It opens the result as a map preview and script. The publisher calls phBot's pathfinding functions while the selected character is in game. [phBot Paths API](https://plugins.phbot.org/phbot-api/paths)

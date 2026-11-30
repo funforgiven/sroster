@@ -8,19 +8,25 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "./components/ui/button";
 import { api, post, type Character } from "./lib/api";
-import { ProfileCommand, profileLabel, type ProfileChange } from "./profile-command";
+import {
+  NativeSelectionCommand,
+  nativeSelectionLabels,
+  profileLabel,
+  type NativeChoiceParameters,
+  type NativeSelection,
+} from "./native-selection";
 
 interface Command {
   id: string;
   action: string;
   status: string;
   created: number;
-  parameters?: { radius?: number; profile?: string };
+  parameters?: { radius?: number; profile?: string; area?: string };
 }
 const labels: Record<string, string> = {
   ...botActions,
   sort_inventory: "Sort carried inventory",
-  set_profile: "Change profile",
+  ...nativeSelectionLabels,
 };
 function trainingArea(m: Character) {
   if (
@@ -133,7 +139,7 @@ export function Gameplay({
     }: {
       action: string;
       request_id: string;
-      parameters?: { expected: NonNullable<typeof area>; radius: number } | ProfileChange;
+      parameters?: { expected: NonNullable<typeof area>; radius: number } | NativeChoiceParameters;
     }) => post<{ id: string }>(path, csrf, { action, request_id, parameters }),
     onSuccess: (result) => {
       setLastSent(result.id);
@@ -209,19 +215,18 @@ export function Gameplay({
           }
         />
       )}
-      {!compact && canWrite && (
-        <ProfileCommand
-          members={[character]}
-          disabled={!csrf || submit.isPending}
-          send={([change]) => {
-            if (change) submit.mutate({
-              action: "set_profile",
-              request_id: crypto.randomUUID(),
-              parameters: change.parameters,
-            });
-          }}
-        />
-      )}
+      {!compact && canWrite &&
+        (Object.keys(nativeSelectionLabels) as NativeSelection[]).map((action) => (
+          <NativeSelectionCommand
+            key={action}
+            action={action}
+            members={[character]}
+            disabled={!csrf || submit.isPending}
+            send={([change]) => {
+              if (change) submit.mutate({ action, request_id: crypto.randomUUID(), parameters: change.parameters });
+            }}
+          />
+        ))}
       {submit.error && <p role="alert">{submit.error.message}</p>}
       {history.error && <p role="alert">{history.error.message}</p>}
       {receipts?.length ? (
@@ -232,7 +237,9 @@ export function Gameplay({
                 ? `Set training radius to ${cmd.parameters?.radius ?? "—"}`
                 : cmd.action === "set_profile" && typeof cmd.parameters?.profile === "string"
                   ? `Change profile to ${profileLabel(cmd.parameters.profile)}`
-                  : (labels[cmd.action] ?? cmd.action)}{" "}
+                  : cmd.action === "set_training_area" && cmd.parameters?.area
+                    ? `Change training area to ${cmd.parameters.area}`
+                    : (labels[cmd.action] ?? cmd.action)}{" "}
               · {cmd.status} ·{" "}
               {new Date(cmd.created * 1000).toLocaleTimeString()}
             </li>

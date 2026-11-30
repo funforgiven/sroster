@@ -8,15 +8,27 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post, type Character } from "./lib/api";
-import { ProfileCommand, type ProfileChange } from "./profile-command";
+import {
+  NativeSelectionCommand,
+  nativeSelectionLabels,
+  type NativeChoiceParameters,
+  type NativeChoiceTarget,
+  type NativeSelection,
+} from "./native-selection";
 
-type Action = BotAction | "set_profile";
+type Action = BotAction | NativeSelection;
 type Request = {
   action: Action;
-  targets: { character: number; request_id: string; parameters?: ProfileChange }[];
+  targets: { character: number; request_id: string; parameters?: NativeChoiceParameters }[];
 };
 type Accepted = { character: number; id: string };
 type Receipt = Accepted & { action: Action; status: string };
+const receiptLabels: Record<Action, string> = {
+  ...botActions,
+  ...nativeSelectionLabels,
+  start_bot: "Start",
+  stop_bot: "Stop",
+};
 
 export function RosterCommands({
   members,
@@ -72,19 +84,18 @@ export function RosterCommands({
     setAttempt(request);
     send.mutate(request);
   }
-  function queueProfiles(changes: { character: number; parameters: ProfileChange }[]) {
+  function queueSelection(action: NativeSelection, changes: NativeChoiceTarget[]) {
     const same =
-      attempt?.action === "set_profile" &&
+      attempt?.action === action &&
       attempt.targets.length === changes.length &&
       changes.every((change, i) => {
         const prior = attempt.targets[i];
         return prior.character === change.character &&
-          prior.parameters?.expected_profile === change.parameters.expected_profile &&
-          prior.parameters?.profile === change.parameters.profile;
+          JSON.stringify(prior.parameters) === JSON.stringify(change.parameters);
       });
     const request: Request = same && attempt
       ? attempt
-      : { action: "set_profile", targets: changes.map((change) => ({ ...change, request_id: crypto.randomUUID() })) };
+      : { action, targets: changes.map((change) => ({ ...change, request_id: crypto.randomUUID() })) };
     setAttempt(request);
     send.mutate(request);
   }
@@ -143,7 +154,15 @@ export function RosterCommands({
           </span>
         )}
       </div>
-      <ProfileCommand members={members} disabled={!csrf || !enabled || send.isPending} send={queueProfiles} />
+      {(Object.keys(nativeSelectionLabels) as NativeSelection[]).map((action) => (
+        <NativeSelectionCommand
+          key={action}
+          action={action}
+          members={members}
+          disabled={!csrf || !enabled || send.isPending}
+          send={(changes) => queueSelection(action, changes)}
+        />
+      ))}
       {send.error && <p role="alert">{send.error.message}</p>}
       {receipts.error && <p role="alert">{receipts.error.message}</p>}
       {accepted.length > 0 && !receipts.data && !receipts.error && (
@@ -154,13 +173,7 @@ export function RosterCommands({
           {receipts.data.commands.map((receipt) => (
             <li key={receipt.id}>
               {members.find((m) => m.id === receipt.character)?.name} ·{" "}
-              {receipt.action === "start_bot"
-                ? "Start"
-                : receipt.action === "stop_bot"
-                  ? "Stop"
-                  : receipt.action === "set_profile"
-                    ? "Change profile"
-                    : botActions[receipt.action]}{" "}
+              {receiptLabels[receipt.action]}{" "}
               · {receipt.status}
             </li>
           ))}

@@ -38,7 +38,7 @@ pub async fn queue(
     let actor = auth::writer(&app, &headers).await?.id;
     if !matches!(
         batch.action.as_str(),
-        "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "set_profile"
+        "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "set_profile" | "set_training_area"
     ) {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,

@@ -181,15 +181,16 @@ STAT_FIELDS = {
     "Int": 1000,
 }
 last_protection = None
+TRAINING_REVISION_KEY = os.urandom(32)
 
 
-def saved_protection(native, expected):
+def read_native_profile(native, expected):
     if not isinstance(native, str) or not native:
         return None
     try:
         root = CONFIG.parent.resolve()
         path = Path(native).resolve(strict=True)
-        if path.parent != root or path.name.casefold() != expected.casefold():
+        if path.parent != root or path.name.casefold() != expected.casefold() or not path.is_file():
             return None
         # Bound the read even if phBot replaces its file between stat and open.
         with path.open("rb") as stream:
@@ -197,32 +198,83 @@ def saved_protection(native, expected):
         if len(raw) > 4_194_304:
             return None
         profile = json.loads(raw.decode("utf-8-sig"))
-        if not isinstance(profile, dict):
-            return None
-        values = {}
-        potions = profile.get("AutoPotions")
-        if isinstance(potions, dict):
-            for unit, fields in PROTECTION_FIELDS.items():
-                for key in fields:
-                    v = potions.get(key)
-                    if ((unit == "toggle" and type(v) is bool)
-                            or (unit == "percent" and type(v) in (int, float) and 0 <= v <= 100)
-                            or (unit == "ms" and type(v) is int and 0 <= v <= 600000)):
-                        values[key] = v
-        town = profile.get("Town")
-        returns = town.get("Return") if isinstance(town, dict) else None
-        stat_points = profile.get("Stat Points")
-        for prefix, section, rules in (("return.", returns, RETURN_FIELDS), ("stat.", stat_points, STAT_FIELDS)):
-            if isinstance(section, dict):
-                for key, maximum in rules.items():
-                    v = section.get(key)
-                    if maximum is None and type(v) is bool:
-                        values[prefix + key] = v
-                    elif maximum is not None and type(v) is int and 0 <= v <= maximum:
-                        values[prefix + key] = v
-        return values if any(isinstance(s, dict) for s in (potions, returns, stat_points)) else None
-    except (OSError, ValueError, AttributeError, TypeError, KeyError, RecursionError):
+        return profile if isinstance(profile, dict) else None
+    except (OSError, ValueError, RuntimeError):
         return None
+
+
+def protection_fields(profile):
+    if profile is None:
+        return None
+    values = {}
+    potions = profile.get("AutoPotions")
+    if isinstance(potions, dict):
+        for unit, fields in PROTECTION_FIELDS.items():
+            for key in fields:
+                v = potions.get(key)
+                if ((unit == "toggle" and type(v) is bool)
+                        or (unit == "percent" and type(v) in (int, float) and 0 <= v <= 100)
+                        or (unit == "ms" and type(v) is int and 0 <= v <= 600000)):
+                    values[key] = v
+    town = profile.get("Town")
+    returns = town.get("Return") if isinstance(town, dict) else None
+    stat_points = profile.get("Stat Points")
+    for prefix, section, rules in (("return.", returns, RETURN_FIELDS), ("stat.", stat_points, STAT_FIELDS)):
+        if isinstance(section, dict):
+            for key, maximum in rules.items():
+                v = section.get(key)
+                if maximum is None and type(v) is bool:
+                    values[prefix + key] = v
+                elif maximum is not None and type(v) is int and 0 <= v <= maximum:
+                    values[prefix + key] = v
+    return values if any(isinstance(s, dict) for s in (potions, returns, stat_points)) else None
+
+
+def valid_area_name(name):
+    return (isinstance(name, str) and 0 < len(name) <= 120 and bool(name.strip())
+            and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 or 0xD800 <= ord(ch) <= 0xDFFF for ch in name))
+
+
+def training_snapshot(profile, area):
+    if not valid_profile_name(profile):
+        return None
+    if area is None:
+        return {"profile": profile, "camp": None}
+    if not isinstance(area, dict) or not valid_area_name(area.get("name")):
+        return None
+    region = area.get("region")
+    if type(region) is not int or not -32768 <= region <= 65535:
+        return None
+    snapshot = {"profile": profile, "camp": area["name"], "region": region % 65536}
+    for key, minimum, maximum in (("x", -1e6, 1e6), ("y", -1e6, 1e6), ("z", -1e6, 1e6),
+                                  ("radius", 0, 1e16), ("pick_radius", 0, 1e16)):
+        value = area.get(key)
+        if value is None and key in ("z", "pick_radius"):
+            continue
+        if type(value) not in (float, int) or not minimum <= value <= maximum:
+            return None
+        snapshot[key] = float(value)
+    return snapshot
+
+
+def training_choices(profile, snapshot):
+    loop = profile.get("Loop") if profile is not None else None
+    scripts = loop.get("Script") if isinstance(loop, dict) else None
+    if not isinstance(scripts, dict) or not 1 <= len(scripts) <= 128:
+        return None
+    areas = {name: definition for name, definition in scripts.items()
+             if valid_area_name(name) and isinstance(definition, dict)
+             and type(definition.get("Enabled")) is bool}
+    if not areas or (snapshot["camp"] is not None and snapshot["camp"] not in areas):
+        return None
+    # Bind the choice to both the live camp and the saved definitions. The
+    # opaque revision reveals no script path or native profile file contents.
+    try:
+        encoded = json.dumps([snapshot, areas], sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    except (ValueError, RecursionError):
+        return None
+    revision = hashlib.blake2s(encoded, key=TRAINING_REVISION_KEY).hexdigest()
+    return {"training_area_options": sorted(areas), "training_area_revision": revision}
 
 
 def equipment(item):
@@ -334,7 +386,10 @@ def map_markers(objects, me):
     return markers[:128]
 
 
-def collect(me, containers=None, nearby=None):
+UNREAD_AREA = object()
+
+
+def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA):
     bag = get_inventory() or {}
     slots = bag.get("items") or []
     weapon = slots[6] if len(slots) > 6 else None
@@ -348,7 +403,7 @@ def collect(me, containers=None, nearby=None):
         ),
         None,
     )
-    area = get_training_area() or {}
+    area = (get_training_area() if native_area is UNREAD_AREA else native_area) or {}
     party = {p["name"] for p in (get_party() or {}).values() if p.get("name")}
     data = {
         key: me.get(key)
@@ -750,7 +805,7 @@ class StorageLog:
 storage_log = StorageLog()
 
 
-def publish(config, data, containers, nearby=None, protection=None, log_source=None):
+def publish(config, data, containers, nearby=None, protection=None, log_source=None, training=None):
     global last_containers, last_protection, last_confirmed_game_frame, outcome
     try:
         scope = event_scope(config, data["server"], data["name"], data.get("game_account_id"))
@@ -761,6 +816,10 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         candidate = storage_log.read(log_source[0], scope, log_source[1], data)
         if candidate is not None:
             data["storage_deposit"] = candidate
+    training_read = training is not None and protection is not None
+    profile = read_native_profile(*protection) if training_read else None
+    if training_read:
+        data.update(training_choices(profile, training) or {})
     send(config, data, scope[-1])
     if outcome != "sent":
         last_containers = None
@@ -780,7 +839,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     if last_containers and last_containers[0] == identity and now < last_containers[1]:
         prior = last_containers[2]
     if protection is not None:
-        values = saved_protection(*protection)
+        values = protection_fields(profile if training_read else read_native_profile(*protection))
         sample = (identity, data.get("profile"), values)
         if last_protection is None or sample != last_protection[0] or now >= last_protection[1]:
             try:
@@ -943,12 +1002,16 @@ def handle_route():
     route_worker.start()
 
 
-def radius_enabled(config, me):
-    return callable(getattr(phBot, "set_training_radius", None)) and any(
+def setting_enabled(config, me, setting, native):
+    return callable(getattr(phBot, native, None)) and any(
         matches([entry], me) and isinstance(entry.get("settings"), list)
-        and "training_radius" in entry["settings"]
+        and setting in entry["settings"]
         for entry in (config.get("command_characters") or [])
     )
+
+
+def radius_enabled(config, me):
+    return setting_enabled(config, me, "training_radius", "set_training_radius")
 
 
 OPTIONAL_ACTIONS = {
@@ -970,11 +1033,12 @@ def valid_profile_name(name):
             and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 or ch in '<>:"/\\|?*' for ch in name))
 
 
+def profile_filename(me, profile):
+    return me["server"] + "_" + me["name"] + ("." + profile if profile else "") + ".json"
+
+
 def available_profiles(config, me, current):
-    if not callable(getattr(phBot, "set_profile", None)) or not any(
-        matches([entry], me) and isinstance(entry.get("settings"), list) and "profile" in entry["settings"]
-        for entry in (config.get("command_characters") or [])
-    ):
+    if not setting_enabled(config, me, "profile", "set_profile"):
         return []
     if not valid_profile_name(current):
         return []
@@ -987,7 +1051,7 @@ def available_profiles(config, me, current):
     try:
         root = CONFIG.parent.resolve(strict=True)
         active = Path(native).resolve(strict=True)
-        expected = stem + ("." + current if current else "") + ".json"
+        expected = profile_filename(me, current)
         if active.parent != root or active.name.casefold() != expected.casefold():
             return []
         options = {current}
@@ -1026,6 +1090,32 @@ def change_profile(config, me, cmd):
             or desired not in available_profiles(config, me, current)):
         return False
     if phBot.set_profile(desired) is not True:
+        return False
+    next_report = time.monotonic() + 1
+    return True
+
+
+def change_training_area(config, me, cmd):
+    global next_report
+    parameters = cmd.get("parameters")
+    if (not setting_enabled(config, me, "training_area", "set_training_area")
+            or not same_game_session(config, me, cmd)
+            or not isinstance(parameters, dict)
+            or set(parameters) != {"expected_profile", "expected_camp", "revision", "area"}):
+        return False
+    profile = get_profile()
+    snapshot = training_snapshot(profile, get_training_area())
+    desired = parameters["area"]
+    if (snapshot is None or profile != parameters["expected_profile"]
+            or snapshot["camp"] != parameters["expected_camp"] or desired == snapshot["camp"]
+            or not valid_area_name(desired)):
+        return False
+    saved = read_native_profile(optional_read("get_config_path"), profile_filename(me, profile))
+    choices = training_choices(saved, snapshot)
+    if (not choices or choices["training_area_revision"] != parameters["revision"]
+            or desired not in choices["training_area_options"]):
+        return False
+    if phBot.set_training_area(desired) is not True:
         return False
     next_report = time.monotonic() + 1
     return True
@@ -1071,6 +1161,8 @@ def handle_command():
             # phBot's native API must run on the plugin's event thread.
             if cmd.get("action") == "set_training_radius":
                 success = change_radius(cfg, me, cmd.get("parameters"))
+            elif cmd.get("action") == "set_training_area":
+                success = change_training_area(cfg, me, cmd)
             elif cmd.get("action") == "set_profile":
                 success = change_profile(cfg, me, cmd)
             elif cmd.get("parameters", {}) == {}:
@@ -1122,7 +1214,8 @@ def event_loop():
                 if me.get("name") and me.get("server") and me.get("level") and selected(active_config, me):
                     containers = {}
                     nearby = {}
-                    payload = collect(me, containers, nearby)
+                    native_area = get_training_area()
+                    payload = collect(me, containers, nearby, native_area=native_area)
                     observe_game_frame(active_config, payload)
                     payload["bot_controls"] = matches(active_config.get("command_characters"), me)
                     payload["radius_controls"] = radius_enabled(active_config, me)
@@ -1132,15 +1225,19 @@ def event_loop():
                     payload["route_walk"] = route_enabled(active_config, me, "walking")
                     payload["route_teleports"] = route_enabled(active_config, me, "allow_teleports")
                     protection = None
+                    training = None
                     if isinstance(payload.get("profile"), str):
                         profile = payload["profile"]
                         profiles = available_profiles(active_config, me, profile)
                         if profiles:
                             payload["available_profiles"] = profiles
-                        expected = me["server"] + "_" + me["name"] + ("." + profile if profile else "") + ".json"
-                        protection = (optional_read("get_config_path"), expected)
+                        protection = (optional_read("get_config_path"), profile_filename(me, profile))
+                        if setting_enabled(active_config, me, "training_area", "set_training_area"):
+                            training = training_snapshot(profile, native_area)
                     log_source = (optional_read("get_log_dir"), game_epoch)
-                    worker = threading.Thread(target=publish, args=(active_config, payload, containers, nearby, protection, log_source), daemon=True)
+                    worker = threading.Thread(target=publish,
+                                              args=(active_config, payload, containers, nearby, protection, log_source, training),
+                                              daemon=True)
                     worker.start()
                 else:
                     storage_log.source = None

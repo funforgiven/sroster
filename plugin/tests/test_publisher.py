@@ -231,12 +231,12 @@ class PublisherTests(unittest.TestCase):
              "Stat Points":{"Add":True,"Str":2,"Int":-1}}
         path.write_text(json.dumps(raw),encoding="utf-8-sig")
         selected={"UseHP":True,"HPUsePercent":80.5,"HPUseDelay":1000,"return.Death":False,"return.HPReturnAmount":55,"stat.Add":True,"stat.Str":2}
-        self.assertEqual(self.plugin.saved_protection(str(path),filename),selected)
-        self.assertIsNone(self.plugin.saved_protection(str(path),"Legion_Bard.Hunt.json"))
+        self.assertEqual(self.plugin.protection_fields(self.plugin.read_native_profile(str(path), filename)), selected)
+        self.assertIsNone(self.plugin.read_native_profile(str(path), "Legion_Bard.Hunt.json"))
         with tempfile.TemporaryDirectory() as other:
             outside=Path(other)/filename
             outside.write_text(json.dumps(raw))
-            self.assertIsNone(self.plugin.saved_protection(str(outside),filename))
+            self.assertIsNone(self.plugin.read_native_profile(str(outside), filename))
         data=self.plugin.collect(self.plugin.get_character_data())
         data["profile"]="Hunt"
         with patch.object(self.plugin,"post") as post, patch.object(self.plugin.time,"monotonic",side_effect=[101,121,141]):
@@ -428,6 +428,65 @@ class PublisherTests(unittest.TestCase):
                 **cmd, "parameters": {"expected_profile": "Camp", "profile": ""},
             }))
             native.assert_called_with("")
+
+    def test_training_area_command_rechecks_saved_definitions_current_camp_and_game_session(self):
+        from uuid import uuid4
+
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "command_characters": [{**target, "settings": ["training_area"]}]}
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        active = self.root / "Legion_Blade.Default.json"
+        scripts = {"Field": {"Enabled": True}, "Next camp": {"Enabled": False, "Path": "private-script"}}
+        profile = {"Loop": {"Script": scripts}, "Other": "private-setting"}
+        active.write_text(json.dumps(profile))
+        area = self.plugin.get_training_area.return_value
+        snapshot = self.plugin.training_snapshot("Default", area)
+        choices = self.plugin.training_choices(profile, snapshot)
+        scope = self.plugin.event_scope(config, "Legion", "Blade", 17)
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        claimed = (scope, self.plugin.game_epoch)
+        parameters = {"expected_profile": "Default", "expected_camp": "Field",
+                      "revision": choices["training_area_revision"], "area": "Next camp"}
+
+        with patch.object(self.plugin.phBot, "set_training_area", create=True, return_value=True) as native, \
+             patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(active)), \
+             patch.object(self.plugin, "send") as send, patch.object(self.plugin.threading, "Thread") as ack:
+            report = self.plugin.collect(self.plugin.get_character_data())
+            self.plugin.publish(config, report, {}, protection=(str(active), active.name), training=snapshot)
+            sent = send.call_args.args[1]
+            self.assertEqual(sent["training_area_options"], ["Field", "Next camp"])
+            self.assertEqual(sent["training_area_revision"], parameters["revision"])
+            self.assertNotIn("private-", json.dumps(sent))
+
+            def dispatch(values=parameters, session=claimed):
+                cmd = {**target, "id": str(uuid4()), "action": "set_training_area",
+                       "expires": int(time.time()) + 30, "parameters": values, "_local_session": session}
+                self.plugin.pending.put((config, target, cmd))
+                self.plugin.handle_command()
+                return ack.call_args.kwargs["args"][-1]
+
+            self.assertFalse(dispatch(session=(scope, self.plugin.game_epoch + 1)))
+            self.assertFalse(dispatch({**parameters, "area": "Missing"}))
+            self.assertFalse(dispatch({**parameters, "expected_profile": "Previous"}))
+            area["pick_radius"] += 1
+            self.assertFalse(dispatch())
+            area["pick_radius"] -= 1
+            scripts["Next camp"]["X"] = 250
+            active.write_text(json.dumps(profile))
+            self.assertFalse(dispatch())
+            native.assert_not_called()
+
+            new_choices = self.plugin.training_choices(profile, snapshot)
+            fresh = {**parameters, "revision": new_choices["training_area_revision"]}
+            self.assertTrue(dispatch(fresh))
+            native.assert_called_once_with("Next camp")
+            self.assertEqual(area["radius"], 35)
+            self.assertEqual(area["pick_radius"], 30)
+
+            self.plugin.get_training_area.return_value = None
+            no_camp = self.plugin.training_choices(profile, self.plugin.training_snapshot("Default", None))
+            self.assertTrue(dispatch({**fresh, "expected_camp": None, "revision": no_camp["training_area_revision"]}))
+            self.assertEqual(native.call_count, 2)
 
     def test_native_routes_use_the_same_login_and_only_call_pathfinding(self):
         from uuid import uuid4

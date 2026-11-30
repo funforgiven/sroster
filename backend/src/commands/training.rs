@@ -83,9 +83,45 @@ impl ProfileChange {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct AreaChange {
+    expected_profile: String,
+    expected_camp: Option<String>,
+    revision: String,
+    area: String,
+}
+
+impl AreaChange {
+    fn parse(parameters: Value) -> Result<Self> {
+        let invalid = || ApiError(StatusCode::BAD_REQUEST, "Choose a distinct available training area.");
+        let change: Self = serde_json::from_value(parameters).map_err(|_| invalid())?;
+        if !crate::telemetry::profile_name(&change.expected_profile)
+            || !crate::telemetry::training_revision(&change.revision)
+            || !crate::telemetry::label(&change.area, 120)
+            || change.expected_camp.as_deref().is_some_and(|camp| {
+                !crate::telemetry::label(camp, 120) || camp == change.area.as_str()
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(change)
+    }
+
+    fn matches(&self, report: &Value) -> bool {
+        report["profile"].as_str() == Some(self.expected_profile.as_str())
+            && report["camp"].as_str() == self.expected_camp.as_deref()
+            && report["training_area_revision"].as_str() == Some(self.revision.as_str())
+            && report["training_area_options"].as_array().is_some_and(|areas| {
+                areas.iter().any(|value| value.as_str() == Some(self.area.as_str()))
+            })
+    }
+}
+
 pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
     match action {
         "set_training_radius" => Ok(serde_json::json!(RadiusChange::parse(value)?)),
+        "set_training_area" => Ok(serde_json::json!(AreaChange::parse(value)?)),
         "set_profile" => Ok(serde_json::json!(ProfileChange::parse(value)?)),
         "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "sort_inventory"
             if value.as_object().is_some_and(|o| o.is_empty()) =>
@@ -109,6 +145,7 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
         "disconnect" => report["disconnect_controls"] == true,
         "sort_inventory" => report["sort_controls"] == true,
         "set_profile" => ProfileChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report)),
+        "set_training_area" => AreaChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report)),
         "set_training_radius" => {
             report["radius_controls"] == true
                 && RadiusChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report))
@@ -126,6 +163,30 @@ mod tests {
     };
     use serde_json::{Value, json};
     use tower::ServiceExt;
+
+    #[test]
+    fn training_choices_require_a_complete_report_and_omit_native_paths() {
+        let revision = "a".repeat(64);
+        let mut report = json!({
+            "bot_controls":true,"profile":"","camp":"Field",
+            "training_area_options":["Forest","Field"],"training_area_revision":revision,
+            "training_script_path":"private-fixture",
+        });
+        let clean = |report: &Value| crate::telemetry::clean(50, report.as_object().unwrap());
+        let choices = clean(&report);
+        assert_eq!(choices["training_area_options"], json!(["Field", "Forest"]));
+        assert_eq!(choices["training_area_revision"], json!("a".repeat(64)));
+        assert!(!choices.contains_key("training_script_path"));
+
+        report["training_area_revision"] = json!("invalid");
+        assert!(!clean(&report).contains_key("training_area_options"));
+        report["training_area_revision"] = json!("a".repeat(64));
+        report["training_area_options"] = json!(["Field", "Field"]);
+        assert!(!clean(&report).contains_key("training_area_revision"));
+        report["training_area_options"] = json!(["Field", "Forest"]);
+        report["bot_controls"] = json!(false);
+        assert!(!clean(&report).contains_key("training_area_options"));
+    }
 
     #[tokio::test]
     async fn inventory_sort_rechecks_character_access_and_native_opt_in_at_dispatch() {

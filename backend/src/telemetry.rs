@@ -7,7 +7,7 @@ use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     auth,
@@ -26,6 +26,10 @@ pub(crate) fn profile_name(name: &str) -> bool {
         || (label(name, 120)
             && !name.ends_with([' ', '.'])
             && !name.chars().any(|ch| "<>:\"/\\|?*".contains(ch)))
+}
+pub(crate) fn training_revision(value: &str) -> bool {
+    value.len() == 64
+        && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 fn number(v: &Value) -> bool {
     v.as_f64().is_some_and(|n| n.abs() <= 1e16)
@@ -131,7 +135,7 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
     }
     if let Some(profiles) = input.get("available_profiles").and_then(Value::as_array) {
         let safe = profiles.iter().take(128).filter_map(Value::as_str)
-            .filter(|name|profile_name(name)).collect::<std::collections::BTreeSet<_>>();
+            .filter(|name| profile_name(name)).collect::<BTreeSet<_>>();
         if !safe.is_empty() {
             out.insert("available_profiles".into(),json!(safe));
         }
@@ -149,6 +153,30 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
     ] {
         if let Some(v) = input.get(key).and_then(Value::as_bool) {
             out.insert(key.into(), json!(v));
+        }
+    }
+    if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
+        && out.get("profile").and_then(Value::as_str).is_some_and(profile_name)
+        && let Some(revision) = input
+            .get("training_area_revision")
+            .and_then(Value::as_str)
+            .filter(|v| training_revision(v))
+        && let Some(names) = input
+            .get("training_area_options")
+            .and_then(Value::as_array)
+            .filter(|names| names.len() <= 128)
+    {
+        let options = names
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| label(name, 120))
+            .collect::<BTreeSet<_>>();
+        if !options.is_empty()
+            && options.len() == names.len()
+            && out.get("camp").and_then(Value::as_str).is_none_or(|camp| options.contains(camp))
+        {
+            out.insert("training_area_options".into(), json!(options));
+            out.insert("training_area_revision".into(), json!(revision));
         }
     }
     for key in ["buffs", "mobs"] {
