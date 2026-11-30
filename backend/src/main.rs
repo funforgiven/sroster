@@ -245,6 +245,8 @@ fn router(state: db::App) -> Router {
             get(alerts::settings).put(alerts::save),
         )
         .route("/api/alerts", get(alerts::inbox))
+        .route("/api/alerts/groups", get(alerts::groups::list))
+        .route("/api/alerts/groups/{id}/{kind}", axum::routing::put(alerts::groups::set))
         .route("/api/alerts/quiet-hours", get(alerts::quiet::get).put(alerts::quiet::save))
         .route(
             "/api/alerts/discord",

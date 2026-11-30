@@ -529,6 +529,12 @@ The no-progress window requires consecutive fresh reports from the same account,
 
 A fresh report arms one offline alert after more than 90 seconds without another accepted report. A subsequent report re-arms it. Revoked publishers do not generate overdue alerts, and restoring a database clears outstanding offline timers until reporting resumes. A continuously reporting, unchanged installation can produce an `observed_bot_stop` on a running-to-stopped transition. Successful or still-unconfirmed Sroster stop commands overlapping the observation window suppress that alert. Both kinds are available in private history filters. A bot-stop note reminder can also fire on the same transition.
 
+### Group alert rules
+
+`GET /api/alerts/groups` returns `{groups:[{id,name,muted}]}` for the caller’s roster groups, in roster order. The `muted` array contains stable gameplay rule codes from `/api/alerts/settings`. `PUT /api/alerts/groups/{id}/{kind}` takes `{"muted":true}` to suppress one rule for that group or `{"muted":false}` to follow the general rule. Writes require an unlocked session and CSRF. Success returns 204 and repeating the same edit is idempotent. An unknown rule returns 400, a missing or foreign group returns 404, and a globally disabled rule returns 409. Stored mutes apply if a general rule is later re-enabled.
+
+Recipient-specific mutes follow current roster membership across in-app, push and Discord. A shared character still needs the recipient’s active grant and shared-alert opt-in. Muting or moving a character into a muted group cancels matching queued external deliveries. Existing in-app receipts stay visible while access permits. Unmuting affects future events. Removing a group deletes its mutes. Personal note reminders, explicit channel tests and the separate item watch list use their own rules.
+
 ## Encrypted game chat
 
 The inbox receiver accepts encrypted packets. It stores ciphertext and the metadata needed to route and order it. An authorized browser and native publisher use a chat key independent of the installation bearer token. Current inbox and pairing endpoints require character ownership. Character grants and public links do not authorize them.

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { GrantForm } from "./management";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   ColumnPicker,
   useRosterColumns,
@@ -10,7 +11,7 @@ import {
 } from "./roster-columns";
 import { ColumnResize } from "./roster-column-resize";
 import { defaultColumnWidth } from "./lib/roster-column-widths";
-import { Button } from "./components/ui/button";
+import { Button, buttonVariants } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 
 const RosterCommands = lazy(() =>
@@ -267,6 +268,7 @@ export function OrganizedRoster({
       queries.setQueryData(queryKey, next);
       void queries.invalidateQueries({ queryKey: ["daily-summary"] });
       void queries.invalidateQueries({ queryKey: ["gold-history"] });
+      void queries.invalidateQueries({ queryKey: ["alert-groups"] });
       setEditor(null);
       setRemove(null);
     },
@@ -476,6 +478,8 @@ export function OrganizedRoster({
               <span>
                 {rows.filter((m) => m.online).length} of {rows.length} online
               </span>
+              <Link to="/alerts" hash={`group-${group.id}`} className={buttonVariants({ variant: "outline" })}
+                aria-label={`Alerts for ${group.name}`}>Alerts</Link>
               <Button
                 variant="outline"
                 disabled={!!editor || store.isPending}

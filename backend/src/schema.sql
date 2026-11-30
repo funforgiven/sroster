@@ -521,6 +521,18 @@ CREATE TABLE IF NOT EXISTS alert_preferences (
     watch_terms TEXT NOT NULL DEFAULT '[]' CHECK(json_type(watch_terms)='array')
 );
 
+CREATE TABLE IF NOT EXISTS alert_group_mutes (
+    player INTEGER NOT NULL REFERENCES roster_organization(player) ON DELETE CASCADE,
+    group_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    PRIMARY KEY(player,group_id,kind)
+);
+CREATE VIEW IF NOT EXISTS muted_group_alerts AS
+    SELECT m.player,m.kind,c.value AS character FROM alert_group_mutes m
+    JOIN roster_organization o ON o.player=m.player
+    JOIN json_each(o.organization,'$.groups') g ON g.value->>'id'=m.group_id
+    JOIN json_each(g.value,'$.members') c ON c.type='integer';
+
 CREATE TABLE IF NOT EXISTS alert_no_progress_episodes (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
     session TEXT NOT NULL,

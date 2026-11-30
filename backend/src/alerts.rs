@@ -1,6 +1,7 @@
 mod credentials;
 mod delivery;
 pub mod discord;
+pub mod groups;
 pub(crate) mod no_progress;
 pub mod presence;
 pub mod push;
@@ -233,7 +234,8 @@ const EVENT_RECIPIENTS: &str = "WITH source AS (
 
 const EVENT_RULE_MATCH: &str = "(CASE WHEN ?2='item_watch' THEN
     EXISTS(SELECT 1 FROM json_each(p.watch_terms) WHERE type='text' AND value<>'' AND instr(?4,value)>0)
-    ELSE EXISTS(SELECT 1 FROM json_each(coalesce(p.kinds,?3)) WHERE value=?2) END)";
+    ELSE EXISTS(SELECT 1 FROM json_each(coalesce(p.kinds,?3)) WHERE value=?2) END)
+    AND NOT EXISTS(SELECT 1 FROM muted_group_alerts m WHERE m.player=r.recipient AND m.kind=?2 AND m.character=s.character)";
 
 fn deliver(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -> Result<()> {
     // Both channels use the same current character scope and explicit shared-alert opt-in.

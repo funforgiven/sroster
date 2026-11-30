@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 53;
+const SCHEMA_VERSION: i64 = 54;
 
 #[derive(Clone)]
 pub struct App {
@@ -219,6 +219,23 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_53_adds_group_alert_mutes_without_changing_rosters_or_alert_rules() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP VIEW muted_group_alerts;
+            DROP TABLE alert_group_mutes;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO roster_organization VALUES(1,4,'{\"revision\":4,\"order\":[],\"groups\":[]}');
+            INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES(1,2,1,1,'[\"death\"]');
+            PRAGMA user_version=53;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM roster_organization WHERE player=1 AND revision=4").unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM alert_preferences WHERE player=1 AND revision=2 AND kinds='[\"death\"]'").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM muted_group_alerts").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_52_adds_a_deleted_session_without_changing_existing_ignores() {

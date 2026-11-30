@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "../style.css";
+
 @theme inline {
   --color-primary: var(--mint);
   --color-primary-foreground: var(--on-mint);
@@ -798,6 +799,9 @@ body:has(.stream-page) {
   gap: 0.4rem;
 }
 .alert-settings .alert-watch-list { display: block; }
+.alert-group { scroll-margin-block-start: 6rem; }
+.alert-group label small { display: block; color: var(--soft); }
+.alert-group + .alert-group { margin-block-start: .5rem; }
 .alert-watch-list input, .alert-watch-list li span { min-width: 0; overflow-wrap: anywhere; }
 .alert-bell-position { z-index: 40; }
 .alert-bell-popup {

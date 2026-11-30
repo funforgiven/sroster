@@ -45,12 +45,13 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
             let sql = format!("SELECT c.id,c.name,c.server,e.amount,e.label FROM character_events e
                 JOIN sroster_character c ON c.id=e.character
                 WHERE e.id=?2 AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR (?3 AND e.account IS c.account_id AND {VISIBLE}))
+                AND NOT EXISTS(SELECT 1 FROM muted_group_alerts m WHERE m.player=?1 AND m.kind=?4 AND m.character=c.id)
                 AND (e.kind!='no_progress' OR (e.account IS c.account_id
                     AND unixepoch(c.received_at)>=unixepoch()-90
                     AND EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
                     AND EXISTS(SELECT 1 FROM alert_no_progress_notices n WHERE n.event=e.id AND n.recipient=?1)))");
             let matched = db.query_row(
-                &sql, params![source.player,source.event,rules.shared],
+                &sql, params![source.player,source.event,rules.shared,kind],
                 |r| Ok((Content::Event {
                     character:r.get(0)?, name:r.get(1)?, server:r.get(2)?, kind:kind.to_owned(),
                     amount: if matches!(kind, "level_up" | "no_progress") { r.get(3)? } else { None },

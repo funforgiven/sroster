@@ -134,6 +134,7 @@ pub async fn save(
         tx.execute("INSERT INTO roster_organization(player,revision,organization) VALUES(?1,?2,?3)
                     ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,organization=excluded.organization",
                    params![user.id,org.revision,serde_json::to_string(&org).expect("serializable roster organization")])?;
+        crate::alerts::groups::roster_changed(&tx, user.id)?;
         tx.commit()?;
         Ok(org)
     }).await?))

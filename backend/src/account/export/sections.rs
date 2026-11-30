@@ -92,6 +92,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         FROM native_route_requests n JOIN owned c ON c.id=n.character AND c.installation_id=n.installation AND c.account_id IS n.account
         WHERE n.actor=?1 AND n.expires>unixepoch()-900 ORDER BY n.created,n.id", &["destination"]),
     ("roster_groups", "SELECT revision,organization FROM roster_organization WHERE player=?1", &["organization"]),
+    ("alert_group_mutes", "SELECT group_id,kind FROM alert_group_mutes WHERE player=?1 ORDER BY group_id,kind", &[]),
     ("roster_columns", "SELECT revision,visible,widths FROM roster_columns WHERE player=?1", &["visible", "widths"]),
     ("appearance_preferences", "SELECT revision,character_page,icon_style,theme,locale FROM appearance_preferences WHERE player=?1", &[]),
     ("feedback", "SELECT id,created,category,page,message,contact FROM feedback WHERE author=?1 ORDER BY created,id", &[]),

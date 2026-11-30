@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { GroupAlertSettings } from "./alert-groups";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Popover } from "@base-ui/react/popover";
@@ -358,6 +359,8 @@ export function Alerts({ csrf }: { csrf: string }) {
           ))
         )}
       </section>
+      <GroupAlertSettings csrf={csrf} disabled={disabled} labels={names}
+        kinds={settings.data?.available ?? []} enabled={prefs?.kinds ?? []} />
     </>
   );
 }
