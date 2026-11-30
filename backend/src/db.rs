@@ -17,6 +17,7 @@ pub struct App {
     pub path: Arc<PathBuf>,
     pub origin: Arc<str>,
     pub changes: watch::Sender<u64>,
+    pub(crate) discord: Option<Arc<crate::alerts::discord::Discord>>,
 }
 
 #[derive(Debug)]
@@ -101,6 +102,7 @@ impl App {
             path: Arc::new(path),
             origin: origin.into(),
             changes,
+            discord: None,
         };
         app.db(initialize).await?;
         Ok(app)

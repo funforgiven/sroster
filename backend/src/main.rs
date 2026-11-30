@@ -63,9 +63,13 @@ async fn main() -> anyhow::Result<()> {
         "Invalid public origin"
     );
     let db = std::env::var("SROSTER_DB").unwrap_or_else(|_| "sroster.sqlite3".into());
-    let state = db::App::new(db.into(), origin)
+    let mut state = db::App::new(db.into(), origin)
         .await
         .map_err(|_| anyhow::anyhow!("Database initialization failed"))?;
+    state.discord = alerts::discord::configured()?;
+    if state.discord.is_some() {
+        tokio::spawn(alerts::discord::run(state.clone()));
+    }
     tokio::spawn(clock(state.clone()));
     let app = router(state.clone());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
@@ -115,6 +119,7 @@ async fn clock(app: db::App) {
                     db.execute("DELETE FROM item_picture_links WHERE expires_at<=?1", [now])?;
                     db.execute("DELETE FROM oidc_deletion_attempts WHERE expires<=?1", [now])?;
                     db.execute("DELETE FROM account_deletion_proofs WHERE expires<=?1", [now])?;
+                    alerts::discord::prune(db, now)?;
                     Ok(())
                 })
                 .await
@@ -206,6 +211,11 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/alerts", get(alerts::inbox))
         .route("/api/alerts/quiet-hours", get(alerts::quiet::get).put(alerts::quiet::save))
+        .route(
+            "/api/alerts/discord",
+            get(alerts::discord::settings).put(alerts::discord::save).delete(alerts::discord::remove),
+        )
+        .route("/api/alerts/discord/test", post(alerts::discord::test_delivery))
         .route("/api/alerts/{id}/read", post(alerts::read))
         .route("/api/alerts/test", post(alerts::test_delivery))
         .route("/api/notifications", get(reminders::notifications))

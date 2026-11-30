@@ -39,10 +39,12 @@ def snapshot(source, destination, restore):
             with db:
                 for table in (
                     "web_sessions", "oidc_attempts", "oidc_deletion_attempts",
-                    "account_deletion_proofs", "django_session",
+                    "account_deletion_proofs", "discord_alert_deliveries", "django_session",
                 ):
                     if table in tables:
                         db.execute("DELETE FROM " + table)
+                if "discord_alert_settings" in tables:
+                    db.execute("UPDATE discord_alert_settings SET webhook=NULL,enabled=0,paused_until=0,revision=revision+1 WHERE webhook IS NOT NULL")
                 if restore:
                     if "native_route_requests" in tables:
                         db.execute("DELETE FROM native_route_requests")

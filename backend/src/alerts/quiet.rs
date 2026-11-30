@@ -74,6 +74,10 @@ impl Settings {
     }
 }
 
+pub(super) fn permits(db: &Connection, player: i64, kind: &str, timestamp: i64) -> Result<bool> {
+    read(db, player)?.permits(kind, timestamp)
+}
+
 fn response(settings: Settings) -> Result<Json<Value>> {
     let quiet_now = !settings.permits("", Utc::now().timestamp())?;
     Ok(Json(json!({"settings":settings,"available_exceptions":EXCEPTIONS,"quiet_now":quiet_now})))

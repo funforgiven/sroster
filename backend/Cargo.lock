@@ -2665,6 +2665,7 @@ dependencies = [
  "openidconnect",
  "rand 0.8.8",
  "resvg",
+ "ring",
  "rsa",
  "rusqlite",
  "serde",

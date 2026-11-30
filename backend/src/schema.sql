@@ -332,6 +332,50 @@ CREATE TABLE IF NOT EXISTS gameplay_alerts (
 );
 CREATE INDEX IF NOT EXISTS alerts_by_recipient ON gameplay_alerts(recipient,at DESC,id DESC);
 
+CREATE TABLE IF NOT EXISTS discord_alert_settings (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+    webhook BLOB,
+    paused_until INTEGER NOT NULL DEFAULT 0,
+    CHECK(enabled=0 OR webhook IS NOT NULL)
+);
+
+CREATE TABLE IF NOT EXISTS discord_alert_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recipient INTEGER NOT NULL REFERENCES discord_alert_settings(player) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    event INTEGER REFERENCES character_events(id) ON DELETE CASCADE,
+    note TEXT,
+    reminder TEXT,
+    kind TEXT NOT NULL,
+    occurred_at INTEGER NOT NULL,
+    created INTEGER NOT NULL,
+    due INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'queued'
+        CHECK(state IN ('queued','sending','sent','muted','cancelled','failed','expired','unconfirmed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    attempted_at INTEGER,
+    FOREIGN KEY(note,reminder) REFERENCES note_reminders(note,id) ON DELETE CASCADE,
+    CHECK((kind='test' AND event IS NULL AND note IS NULL AND reminder IS NULL)
+        OR (kind='reminder' AND event IS NULL AND note IS NOT NULL AND reminder IS NOT NULL)
+        OR (kind NOT IN ('test','reminder') AND event IS NOT NULL AND note IS NULL AND reminder IS NULL)),
+    UNIQUE(recipient,revision,event,kind),
+    UNIQUE(recipient,revision,note,reminder,occurred_at)
+);
+CREATE INDEX IF NOT EXISTS discord_deliveries_due ON discord_alert_deliveries(due,id) WHERE state='queued';
+CREATE INDEX IF NOT EXISTS discord_deliveries_recipient ON discord_alert_deliveries(recipient,created DESC,id DESC);
+
+CREATE TRIGGER IF NOT EXISTS enqueue_discord_reminder AFTER UPDATE OF fired ON note_reminders
+WHEN OLD.fired IS NULL AND NEW.fired IS NOT NULL
+BEGIN
+    INSERT INTO discord_alert_deliveries(recipient,revision,note,reminder,kind,occurred_at,created,due)
+        SELECT n.owner,d.revision,NEW.note,NEW.id,'reminder',NEW.fired,NEW.fired,NEW.fired
+        FROM notes n JOIN discord_alert_settings d ON d.player=n.owner
+        WHERE n.id=NEW.note AND d.enabled=1
+        ON CONFLICT DO NOTHING;
+END;
+
 CREATE TABLE IF NOT EXISTS alert_presence (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
     due INTEGER NOT NULL

@@ -1,3 +1,4 @@
+pub mod discord;
 pub mod presence;
 pub mod quiet;
 use axum::{
@@ -145,23 +146,25 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
     Ok(())
 }
 
-fn deliver(db: &Connection, event: i64, kind: &str) -> Result<()> {
-    // Select recipients at delivery time. Shared events use an opt-in and
-    // the same account/character scope as private history.
-    db.execute("WITH source AS (
+const EVENT_RECIPIENTS: &str = "WITH source AS (
         SELECT e.id,e.at,e.account,c.id AS character,c.owner_id,c.account_id FROM character_events e
         JOIN sroster_character c ON c.id=e.character WHERE e.id=?1
     ), recipients AS (
         SELECT s.owner_id AS recipient FROM source s
         UNION SELECT g.grantee_id FROM source s JOIN active_character_grants g ON g.character_id=s.character
           JOIN alert_preferences p ON p.player=g.grantee_id AND p.shared=1 WHERE s.account IS s.account_id
-    )
+    )";
+
+fn deliver(db: &Connection, event: i64, kind: &str) -> Result<()> {
+    // Both channels use the same current character scope and explicit shared-alert opt-in.
+    db.execute(&format!("{EVENT_RECIPIENTS}
     INSERT INTO gameplay_alerts(recipient,event,kind,at)
     SELECT r.recipient,s.id,?2,s.at FROM recipients r CROSS JOIN source s LEFT JOIN alert_preferences p ON p.player=r.recipient
     WHERE coalesce(p.in_app,1)=1 AND EXISTS(SELECT 1 FROM json_each(coalesce(p.kinds,?3)) WHERE value=?2)
         AND (?2!='repeated_deaths' OR NOT EXISTS(SELECT 1 FROM gameplay_alerts a JOIN character_events d ON d.id=a.event
            WHERE a.recipient=r.recipient AND a.kind=?2 AND d.character=s.character AND d.account IS s.account AND abs(d.at-s.at)<1800))
-    ON CONFLICT(recipient,event,kind) DO NOTHING",params![event,kind,json!(DEFAULTS).to_string()])?;
+    ON CONFLICT(recipient,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string()])?;
+    discord::enqueue_event(db, event, kind)?;
     Ok(())
 }
 

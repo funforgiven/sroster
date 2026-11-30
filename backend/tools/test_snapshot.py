@@ -34,6 +34,9 @@ class SnapshotTest(unittest.TestCase):
                     INSERT INTO oidc_deletion_attempts
                         VALUES('delete','state','nonce','verifier','private',unixepoch(),unixepoch()+60);
                     INSERT INTO account_deletion_proofs VALUES('private','proof-digest',unixepoch()+60);
+                    INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(1,1,1,X'1234');
+                    INSERT INTO discord_alert_deliveries(recipient,revision,kind,occurred_at,created,due)
+                        VALUES(1,1,'test',unixepoch(),unixepoch(),unixepoch());
                     INSERT INTO native_route_requests(id,actor,character,installation,destination,mode,status,created,expires)
                         VALUES('path',1,1,1,'{}','walking','queued',unixepoch(),unixepoch()+60);
                     INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires,completed) VALUES
@@ -49,10 +52,12 @@ class SnapshotTest(unittest.TestCase):
                 with closing(sqlite3.connect(path)) as db:
                     for table in (
                         "web_sessions", "browser_session_details", "oidc_attempts",
-                        "oidc_deletion_attempts", "account_deletion_proofs", "dashboard_unlocks",
+                        "oidc_deletion_attempts", "account_deletion_proofs",
+                        "discord_alert_deliveries", "dashboard_unlocks",
                     ):
                         self.assertEqual(db.execute("SELECT count(*) FROM " + table).fetchone(), (0,))
                     self.assertEqual(db.execute("SELECT count(*) FROM dashboard_pins").fetchone(), (1,))
+                    self.assertEqual(db.execute("SELECT revision,enabled,webhook FROM discord_alert_settings").fetchone(), (2,0,None))
             with closing(sqlite3.connect(restored)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM alert_presence").fetchone(),(0,))
                 self.assertEqual(db.execute("SELECT count(*) FROM native_route_requests").fetchone(),(0,))
