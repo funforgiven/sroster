@@ -1,33 +1,45 @@
 import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
-import { ApiError, api, post, type Character } from "./lib/api";
+import { api, type Character } from "./lib/api";
 import { profileLabel } from "./native-selection";
+import { ProfileSaveFeedback, useProfileSave, useSavedProfileSettings } from "./profile-settings";
 import { useRouteLibrary } from "./route-library";
 
-type Assignment = {
-  profile: string;
-  camp: string;
+export type TrainingScriptTarget = { profile: string; camp: string };
+type Assignment = TrainingScriptTarget & {
   expected_revision: string;
-  script_id: number;
+  script_id: number | null;
+  scope?: "saved";
 };
 type Request = { action: "assign_training_script"; request_id: string; parameters: Assignment };
 
-export function TrainingScript({ id, character, csrf, canWrite }: {
+export function TrainingScript({ id, character, csrf, canWrite, target, onClose }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
+  target?: TrainingScriptTarget; onClose?: () => void;
 }) {
-  const [selected, setSelected] = useState(0);
-  const [review, setReview] = useState<Assignment | null>(null);
-  const [attempt, setAttempt] = useState<Request | null>(null);
-  const [receipt, setReceipt] = useState<string | null>(null);
+  const [areaName, setAreaName] = useState<string>();
+  const [selected, setSelected] = useState("");
+  const [review, setReview] = useState<Assignment>();
   const client = useQueryClient();
+  const save = useProfileSave<Request>(id, csrf, canWrite);
   const profile = typeof character.profile === "string" ? character.profile : null;
-  const camp = character.camp;
-  const revision = typeof character.training_script_revision === "string" ? character.training_script_revision : null;
+  const advertised = typeof character.saved_training_script_revision === "string" ? character.saved_training_script_revision : null;
+  const saved = !!target || advertised !== null;
+  const query = useSavedProfileSettings(id, character, "training", saved && canWrite);
+  const sample = query.data;
+  const areas = sample?.areas?.filter((area) => area.has_script != null) ?? [];
+  const area = areas.find((row) => row.name === (target?.camp ?? areaName ?? character.camp))
+    ?? (target || areaName !== undefined ? undefined : areas[0]);
+  const camp = saved ? area?.name : character.camp;
+  const revision = saved
+    ? advertised !== null && sample?.area_revision === advertised && sample?.profile === profile
+      && (!target || target.profile === profile) && !query.error ? advertised : null
+    : typeof character.training_script_revision === "string" ? character.training_script_revision : null;
   const eligible = canWrite && character.online && profile !== null && !!camp && revision !== null;
   const library = useRouteLibrary(character.id, eligible);
-  const entry = library.data?.scripts.find((script) => script.id === selected);
+  const entry = library.error ? undefined : library.data?.scripts.find((script) => String(script.id) === selected);
   const route = useQuery({
     queryKey: ["training-script-source", character.id, entry?.id],
     meta: { characterAccess: true },
@@ -36,85 +48,77 @@ export function TrainingScript({ id, character, csrf, canWrite }: {
       `/api/characters/${encodeURIComponent(id)}/routes/${entry!.id}`,
     ),
   });
-  const submit = useMutation({
-    mutationFn: (request: Request) => post<{ id: string }>(
-      `/api/characters/${encodeURIComponent(id)}/commands`, csrf, request,
-    ),
-    onSuccess: ({ id: command }) => {
-      setReceipt(command);
-      setAttempt(null);
-      setReview(null);
-    },
-    onError: (error) => {
-      if (error instanceof ApiError && error.status < 500) setAttempt(null);
-    },
-  });
-  const receipts = useQuery({
-    queryKey: ["training-script-save", receipt], meta: { characterAccess: true }, enabled: receipt !== null,
-    queryFn: () => api<{ commands: { status: string }[] }>(
-      `/api/commands/receipts?ids=${encodeURIComponent(receipt!)}`,
-    ),
-    refetchInterval: (query) => {
-      const status = query.state.data?.commands[0]?.status;
-      return status == null || status === "queued" || status === "dispatched" ? 1500 : false;
-    },
-  });
-  const status = receipts.data?.commands[0]?.status;
+
   useEffect(() => {
-    if (status === "done") {
+    if (save.status === "done") {
       void client.invalidateQueries({ queryKey: ["training", id] });
       void client.invalidateQueries({ queryKey: ["character", id] });
     }
-  }, [client, id, status]);
-  const working = submit.isPending || (receipt !== null && (status == null || status === "queued" || status === "dispatched"));
-  const locked = working || attempt !== null;
-  const current = !!review && profile === review.profile && camp === review.camp && revision === review.expected_revision
-    && entry?.id === review.script_id;
-  const ready = eligible && !!entry && route.data?.training_compatible === true && !locked;
+  }, [client, id, save.status]);
+
+  const clear = saved && area?.has_script === true && selected === "clear";
+  const scriptId = clear ? null : entry && !route.error && route.data?.training_compatible === true ? entry.id : undefined;
+  const proposed: Assignment | undefined = eligible && scriptId !== undefined ? {
+    profile, camp, expected_revision: revision, script_id: scriptId, scope: saved ? "saved" : undefined,
+  } : undefined;
+  const current = review && proposed && proposed.profile === review.profile && proposed.camp === review.camp
+    && proposed.expected_revision === review.expected_revision && proposed.script_id === review.script_id
+    && proposed.scope === review.scope;
+  const confirmed = current ? review : undefined;
+
   return <section className="panel stack" aria-labelledby="training-script-heading">
-    <h2 id="training-script-heading">Assign a walk script</h2>
-    {!eligible ? <p>{camp ? `Assignment is unavailable for ${camp} from this session or publisher.` : "Select an active training area to assign a script."}</p>
-      : <p>{character.server} · {profileLabel(profile)} · {camp}</p>}
-    {eligible && (library.error ? <p role="alert">{library.error.message}</p>
-      : !library.data ? <p role="status">Loading saved scripts…</p>
-        : library.data.scripts.length === 0 ? <p>
-          Save a walk script from the <Link to="/characters/$id" params={{ id }} search={{ panel: "map" }}>character map</Link>.
-        </p> : <label>Saved script{" "}
-          <select value={entry?.id ?? ""} disabled={locked} onChange={(event) => {
-            setSelected(Number(event.target.value));
-            setReview(null);
-          }}>
-            <option value="">Choose a script</option>
-            {library.data.scripts.map((script) => <option key={script.id} value={script.id}>{script.name}</option>)}
-          </select>
-        </label>)}
-    {eligible && route.error && <p role="alert">{route.error.message}</p>}
-    {eligible && entry && route.data?.training_compatible === false &&
-      <p role="status">This script contains commands outside the supported walk, wait and teleport format.</p>}
-    {review && <p>
-      Assign {entry?.name ?? "the selected script"} to {review.camp} on {character.name} in {profileLabel(review.profile)}.
-      {!current && " The target changed. Review the current area again."}
-    </p>}
+    <h2 id="training-script-heading">Training walk script</h2>
+    {eligible ? <p>{character.server} · {profileLabel(profile)} · {camp}</p>
+      : saved && query.error ? <p role="alert">{query.error.message}</p>
+      : <p>{saved && canWrite && query.isFetching ? "Loading saved areas…" : "Script changes are unavailable for this area."}</p>}
+    {canWrite && saved && !target && revision !== null && areas.length > 0 && <label>Saved area{" "}
+      <select value={area?.name ?? ""} disabled={save.blocked} onChange={(event) => {
+        setAreaName(event.target.value);
+        setSelected("");
+        setReview(undefined);
+      }}>
+        {!area && <option value="">Choose an area</option>}
+        {areas.map((option) => <option key={option.name} value={option.name}>{option.name}</option>)}
+      </select>
+    </label>}
+    {eligible && <>
+      {saved && <p>{area?.has_script ? "A script is assigned." : "No script is assigned."}</p>}
+      {(area?.has_script === true || (library.data?.scripts.length ?? 0) > 0) && <label>Walk script{" "}
+        <select autoFocus={!!target} value={selected} disabled={save.blocked} onChange={(event) => {
+          setSelected(event.target.value);
+          setReview(undefined);
+        }}>
+          <option value="">Choose a script</option>
+          {area?.has_script === true && <option value="clear">No script</option>}
+          {library.data?.scripts.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+        </select>
+      </label>}
+      {library.error ? <p role="alert">{library.error.message}</p>
+        : !library.data ? <p role="status">Loading saved scripts…</p>
+          : library.data.scripts.length === 0 && <p>
+            Save a walk script from the <Link to="/characters/$id" params={{ id }} search={{ panel: "map" }}>character map</Link>.
+          </p>}
+      {route.error && <p role="alert">{route.error.message}</p>}
+      {entry && route.data?.training_compatible === false &&
+        <p role="status">This script contains commands outside the supported walk, wait and teleport format.</p>}
+      {review && <p>
+        {review.script_id === null ? "Clear the walk script for" : `Assign ${entry?.name ?? "the selected script"} to`}
+        {" "}{review.camp} on {character.name} in {profileLabel(review.profile)}.
+        {!current && " The target changed. Review the current area again."}
+      </p>}
+    </>}
     <div className="actions">
-      {review && current ? <>
-        <Button type="button" disabled={!ready} onClick={() => {
-          const request: Request = {
-            action: "assign_training_script", request_id: crypto.randomUUID(), parameters: review,
-          };
-          setAttempt(request);
-          submit.mutate(request);
-        }}>Confirm assignment</Button>
-        <Button type="button" variant="outline" disabled={locked} onClick={() => setReview(null)}>Cancel review</Button>
-      </> : eligible && <Button type="button" disabled={!ready} onClick={() => {
-        if (profile !== null && camp && revision !== null && entry) {
-          setReview({ profile, camp, expected_revision: revision, script_id: entry.id });
-        }
-      }}>Review assignment</Button>}
-      {attempt && submit.isError && <Button type="button" variant="outline" disabled={working}
-        onClick={() => submit.mutate(attempt)}>Retry same request</Button>}
+      {confirmed ? <>
+        <Button type="button" disabled={save.blocked} onClick={() => {
+          save.submit({ action: "assign_training_script", request_id: crypto.randomUUID(), parameters: confirmed });
+          setReview(undefined);
+        }}>{confirmed.script_id === null ? "Confirm removal" : "Confirm assignment"}</Button>
+        <Button type="button" variant="outline" disabled={save.blocked} onClick={() => setReview(undefined)}>Cancel review</Button>
+      </> : eligible && <Button type="button" disabled={!proposed || save.blocked} onClick={() => setReview(proposed)}>
+        {clear ? "Review removal" : "Review assignment"}
+      </Button>}
+      {onClose && <Button type="button" variant="outline" onClick={onClose}>Close script editor</Button>}
     </div>
-    {submit.error && <p role="alert">{submit.error.message}</p>}
-    {receipts.error && <p role="alert">Unable to load the assignment receipt.</p>}
-    {receipt && <p role="status">Script assignment · {status ?? "Waiting for receipt"}</p>}
+    {canWrite && <ProfileSaveFeedback save={save} label="Walk script change" />}
   </section>;
 }

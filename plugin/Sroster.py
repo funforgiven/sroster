@@ -830,6 +830,13 @@ def radius_training_area(source):
     return type(source.get("Type")) is int and source["Type"] == 0 and source.get("Polygon") == []
 
 
+def training_area_has_script(source):
+    path, lines = source.get("Path"), source.get("Data", [])
+    if isinstance(path, str) and isinstance(lines, list) and all(isinstance(line, str) for line in lines):
+        return bool(path.strip() or lines)
+    return None
+
+
 def saved_training_areas(profile):
     definitions = saved_training_definitions(profile)
     if not isinstance(definitions, dict) or len(definitions) > 128:
@@ -848,8 +855,9 @@ def saved_training_areas(profile):
             value = source.get(key)
             if type(value) in (int, float) and minimum <= value <= maximum:
                 area[field] = float(value)
-        if isinstance(source.get("Path"), str):
-            area["has_script"] = bool(source["Path"].strip())
+        has_script = training_area_has_script(source)
+        if has_script is not None:
+            area["has_script"] = has_script
         if radius_training_area(source):
             area["radius_based"] = True
         areas.append(area)
@@ -3272,15 +3280,21 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         flower_revision = training_flower_revision(data["game_session"], active_profile, flower_state)
         data["training_flowers_edit_revision"] = flower_revision
     area_revision = None
-    if (areas is not None and writable_profile and data.get("bot_controls") is True
-            and setting_enabled(config, data, "training_area_edit", "set_profile")):
-        area_state = editable_training_areas(profile)
-        area_revision = training_area_edit_revision(data["game_session"], active_profile, area_state)
-        _, _, targets, unresolved = area_state
-        for area in areas:
-            area["management"] = {"linked_conditions": targets.count(area["name"]),
-                                  "unresolved_reference": area["name"].lower() in unresolved}
-        data["training_area_edit_revision"] = area_revision
+    if areas is not None and writable_profile and data.get("bot_controls") is True:
+        edit_areas = setting_enabled(config, data, "training_area_edit", "set_profile")
+        edit_script = (any("has_script" in area for area in areas)
+                       and setting_enabled(config, data, "training_script", "set_profile"))
+        if edit_areas or edit_script:
+            area_state = editable_training_areas(profile)
+            area_revision = training_area_edit_revision(data["game_session"], active_profile, area_state)
+            if edit_areas:
+                _, _, targets, unresolved = area_state
+                for area in areas:
+                    area["management"] = {"linked_conditions": targets.count(area["name"]),
+                                          "unresolved_reference": area["name"].lower() in unresolved}
+                data["training_area_edit_revision"] = area_revision
+            if edit_script:
+                data["saved_training_script_revision"] = area_revision
     mastery = data.get("activity", {}).get("mastery")
     if mastery is not None and valid_profile_name(active_profile):
         settings = saved_mastery(profile)
@@ -4227,6 +4241,7 @@ PROFILE_WRITES = {
     "edit_training_area": ("training_area_edit", "changes"),
     "edit_training_condition": ("training_conditions", "changes"),
     "edit_training_flowers": ("training_flowers", "changes"),
+    "assign_training_script": ("training_script", "scope", "camp", "script_id"),
 }
 PROFILE_FIELD_WRITES = {
     "set_protection": (protection_fields, protection_revision, edit_protection),
@@ -4299,6 +4314,8 @@ def prepare_profile_edit(config, me, command, saved):
     profile = params["profile"]
     session = game_session_id(game_epoch)
     expected = params["expected_revision"]
+    if command["action"] == "assign_training_script":
+        return prepare_saved_training_script(command, saved, session)
     if command["action"] == "restore_profile_backup":
         if saved is None or expected != profile_restore_revision(session, profile, saved):
             return None
@@ -4331,11 +4348,11 @@ class ProfileWriter:
         self.recover_until = None
 
     def start(self, config, target, me, command):
-        setting, argument = PROFILE_WRITES[command["action"]]
+        setting, *arguments = PROFILE_WRITES[command["action"]]
         if self.job or not setting_enabled(config, me, setting, "set_profile") or not same_game_session(config, me, command):
             return False
         parameters = command.get("parameters")
-        if not isinstance(parameters, dict) or set(parameters) != {"profile", "expected_revision", argument}:
+        if not isinstance(parameters, dict) or set(parameters) != {"profile", "expected_revision", *arguments}:
             return False
         profile = parameters["profile"]
         if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold():
@@ -4354,7 +4371,8 @@ class ProfileWriter:
         edit = prepare_profile_edit(config, me, command, saved)
         if edit is None:
             return False
-        if command["action"] == "restore_profile_backup" and edit[0] == parameters["expected_revision"]:
+        if ((command["action"] == "restore_profile_backup" and edit[0] == parameters["expected_revision"])
+                or (command["action"] == "assign_training_script" and edit[1] == saved)):
             return True
         if marker.exists() and profile_recovery_marker(marker, me) is not None:
             self.cleanup(hold, marker)
@@ -4388,7 +4406,7 @@ class ProfileWriter:
     def patch(self, job, me):
         config = read_config()
         command = job["command"]
-        setting, _ = PROFILE_WRITES[command["action"]]
+        setting = PROFILE_WRITES[command["action"]][0]
         if (config != job["config"] or time.time() >= command["expires"] or not same_game_session(config, me, command)
                 or not setting_enabled(config, me, setting, "set_profile")):
             return None
@@ -4474,6 +4492,8 @@ class ProfileWriter:
         saved = read_native_profile(str(job["base"]), job["base"].name) if original_active else None
         if command["action"] == "restore_profile_backup":
             observed = profile_restore_revision(game_session_id(game_epoch), job["profile"], saved) if saved is not None else None
+        elif command["action"] == "assign_training_script":
+            observed = editable_training_areas(saved)
         else:
             field_write = PROFILE_FIELD_WRITES.get(command["action"])
             reader = field_write[0] if field_write is not None else saved_mastery
@@ -4593,6 +4613,39 @@ def materialize_training_script(payload):
     return path
 
 
+def prepare_saved_training_script(command, saved, session):
+    params = command["parameters"]
+    camp = params.get("camp")
+    if params.get("scope") != "saved" or "script_id" not in params or not valid_label(camp):
+        return None
+    current = editable_training_areas(saved)
+    if (current is None or params["expected_revision"] != training_area_edit_revision(session, params["profile"], current)
+            or camp not in current[0]):
+        return None
+    has_script = training_area_has_script(current[0][camp])
+    if has_script is None:
+        return None
+    script_id = params["script_id"]
+    if script_id is None:
+        if command.get("script") is not None or not has_script:
+            return None
+        lines = []
+    else:
+        if type(script_id) is not int or script_id <= 0:
+            return None
+        payload = training_script_bytes(command.get("script"))
+        if payload is None:
+            return None
+        lines = payload.decode("ascii").splitlines()
+
+    updated = deepcopy(saved)
+    area = updated["Loop"]["Script"][camp]
+    area["Path"] = ""
+    if lines or "Data" in area:
+        area["Data"] = lines
+    return editable_training_areas(updated), updated
+
+
 def same_training_script(path, expected):
     return bool(path) and Path(path).resolve() == expected
 
@@ -4676,7 +4729,8 @@ def handle_command():
                 success = change_radius(cfg, me, cmd.get("parameters"))
             elif cmd.get("action") == "set_training_area":
                 success = change_training_area(cfg, me, cmd)
-            elif cmd.get("action") == "assign_training_script":
+            elif (cmd.get("action") == "assign_training_script" and isinstance(cmd.get("parameters"), dict)
+                  and "scope" not in cmd["parameters"]):
                 success = assign_training_script(cfg, me, cmd)
             elif cmd.get("action") == "set_profile":
                 success = change_profile(cfg, me, cmd)
@@ -4729,7 +4783,7 @@ def handle_command():
         success = False
     ack_options = {}
     if cmd.get("action") in (*PROFILE_WRITES, "edit_pick_rules", "edit_town_buy",
-                             "reverse_return", "start_trade", "stop_trade", "assign_training_script",
+                             "reverse_return", "start_trade", "stop_trade",
                              *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
     threading.Thread(target=acknowledge, args=(config, target, command_id, success),

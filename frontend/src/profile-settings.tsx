@@ -276,6 +276,7 @@ export function useSavedProfileSettings(id: string, character: Character, panel:
     meta: { characterAccess: true },
     queryKey: [panel, id, character.profile, reportedSettingsRevision(panel, character),
       panel === "training" ? character.training_area_edit_revision : null,
+      panel === "training" ? character.saved_training_script_revision : null,
       panel === "training" ? character.training_conditions_edit_revision : null,
       panel === "training" ? character.training_flowers_edit_revision : null],
     queryFn: () => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`),

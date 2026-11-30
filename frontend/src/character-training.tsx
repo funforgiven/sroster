@@ -8,7 +8,7 @@ import { TrainingAreaEditor, type TrainingAreaRequest, type TrainingAreaTarget }
 import { ReviewAreaManagement, TrainingAreaActions, type AreaManagementTarget } from "./training-area-management";
 import { TrainingConditions } from "./training-conditions";
 import { TrainingFlowers } from "./training-flowers";
-import { TrainingScript } from "./training-script";
+import { TrainingScript, type TrainingScriptTarget } from "./training-script";
 
 const views = ["Training", "Conditions", "Collision", "Options", "Script", "Flowers"] as const;
 
@@ -21,6 +21,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
 }) {
   const [edit, setEdit] = useState<TrainingAreaTarget | null>(null);
   const [manage, setManage] = useState<AreaManagementTarget | null>(null);
+  const [scriptTarget, setScriptTarget] = useState<TrainingScriptTarget | null>(null);
   const save = useProfileSave<TrainingAreaRequest>(id, csrf, canWrite);
   const client = useQueryClient();
   const query = useSavedProfileSettings(id, character, "training");
@@ -30,7 +31,9 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   const revision = sample?.area_revision;
   const editable = !query.error && canWrite && character.online && profile != null
     && profile === character.profile && revision != null && revision === character.training_area_edit_revision;
-  const busy = !!edit || !!manage || save.blocked;
+  const scriptWritable = !query.error && canWrite && character.online && profile != null
+    && profile === character.profile && revision != null && revision === character.saved_training_script_revision;
+  const busy = !!edit || !!manage || !!scriptTarget || save.blocked;
   const managedArea = areas?.find((area) => area.name === manage?.area.name);
   const canDelete = (area: NonNullable<typeof areas>[number]) => Boolean(areas && areas.length > 1 && !area.enabled
     && character.camp !== area.name && area.management && !area.management.unresolved_reference);
@@ -69,7 +72,9 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
             <td>{area.has_script == null ? "—" : area.has_script ? "Assigned" : "None"}</td>
             <td><TrainingAreaActions area={area} editable={editable} canDelete={canDelete(area)} busy={busy}
               onEdit={() => { if (editable) setEdit({ area, profile, revision }); }}
-              onManage={(operation) => { if (editable) setManage({ area, profile, revision, operation }); }} />
+              onManage={(operation) => { if (editable) setManage({ area, profile, revision, operation }); }}
+              onScript={scriptWritable && area.has_script != null
+                ? () => setScriptTarget({ profile, camp: area.name }) : undefined} />
             </td>
           </tr>)}</tbody>
         </table>
@@ -89,6 +94,8 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
         setManage(null);
       }} cancel={() => setManage(null)} />}
     {canWrite && <ProfileSaveFeedback save={save} label="Training area change" />}
+    {canWrite && scriptTarget && <TrainingScript id={id} character={character} csrf={csrf} canWrite={canWrite}
+      target={scriptTarget} onClose={() => setScriptTarget(null)} />}
   </section>;
 }
 

@@ -6,10 +6,17 @@ use serde_json::{Value, json};
 use crate::{
     db::{ApiError, Result},
     map::routes,
+    profile_settings::training,
     telemetry::{hex_revision, label, profile_name},
 };
 
 pub(super) const ACTION: &str = "assign_training_script";
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Scope {
+    Saved,
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -17,15 +24,22 @@ pub(super) struct Assignment {
     profile: String,
     camp: String,
     expected_revision: String,
-    script_id: i64,
+    script_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<Scope>,
 }
 
 impl Assignment {
     pub(super) fn parse(value: Value) -> Result<Self> {
         let invalid = || ApiError(StatusCode::BAD_REQUEST, "Invalid training script assignment.");
+        if value.get("script_id").is_none() {
+            return Err(invalid());
+        }
         let assignment: Self = serde_json::from_value(value).map_err(|_| invalid())?;
         if !profile_name(&assignment.profile) || !label(&assignment.camp, 120)
-            || !hex_revision(&assignment.expected_revision) || assignment.script_id <= 0
+            || !hex_revision(&assignment.expected_revision)
+            || assignment.script_id.is_some_and(|id| id <= 0)
+            || (assignment.script_id.is_none() && assignment.scope.is_none())
         {
             return Err(invalid());
         }
@@ -34,8 +48,19 @@ impl Assignment {
 
     pub(super) fn matches(&self, report: &Value) -> bool {
         report["profile"].as_str() == Some(self.profile.as_str())
-            && report["camp"].as_str() == Some(self.camp.as_str())
-            && report["training_script_revision"].as_str() == Some(self.expected_revision.as_str())
+            && match self.scope {
+                Some(Scope::Saved) => report["saved_training_script_revision"].as_str()
+                    == Some(self.expected_revision.as_str()),
+                None => report["camp"].as_str() == Some(self.camp.as_str())
+                    && report["training_script_revision"].as_str() == Some(self.expected_revision.as_str()),
+            }
+    }
+
+    pub(super) fn matches_saved_area(&self, db: &Connection, character: i64) -> Result<bool> {
+        if self.scope.is_none() {
+            return Ok(true);
+        }
+        training::has_script_target(db, character, &self.profile, &self.expected_revision, &self.camp, self.script_id.is_none())
     }
 }
 
@@ -43,17 +68,18 @@ pub(super) fn parameters(value: Value) -> Result<Value> {
     Ok(json!(Assignment::parse(value)?))
 }
 
-pub(super) fn source(db: &Connection, actor: i64, target: i64, request: &Value) -> Result<String> {
+pub(super) fn source(db: &Connection, actor: i64, target: i64, request: &Value) -> Result<Option<String>> {
     let assignment = Assignment::parse(request.clone())?;
+    let Some(script_id) = assignment.script_id else { return Ok(None) };
     let script: Option<String> = db.query_row(
         "SELECT s.script FROM saved_route_scripts s
          JOIN sroster_character c ON c.id=?2 AND c.server=s.server
          WHERE s.player=?1 AND s.id=?3",
-        params![actor, target, assignment.script_id],
+        params![actor, target, script_id],
         |row| row.get(0),
     ).optional()?;
     let script = script.ok_or(ApiError(StatusCode::NOT_FOUND, "Saved route unavailable."))?;
-    routes::training_script(&script)
+    routes::training_script(&script).map(Some)
 }
 
 #[cfg(test)]
@@ -122,6 +148,84 @@ mod tests {
         assert_eq!(commands.len(), 2);
         assert!(commands.iter().all(|command| command.get("script").is_none() && command["parameters"].get("script").is_none()));
         assert!(commands.iter().any(|command| command["status"] == "cancelled"));
+    }
+
+    #[tokio::test]
+    async fn saved_assignment_and_clear_require_a_matching_saved_area_and_separate_opt_in() {
+        let (_tmp, app, player) = fixture().await;
+        let token = format!("sroster_{}", auth::random());
+        let hash = auth::digest(&token);
+        let at = chrono::Utc::now().timestamp() - 4;
+        app.db(move |db| {
+            db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+            db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+            db.execute_batch("INSERT INTO saved_route_scripts VALUES
+                (1,2,'Legion','Walk','walk,15,-8,0',1),
+                (2,1,'Legion','Owner route','walk,40,50,0',1);")?;
+            Ok(())
+        }).await.unwrap();
+        let api = router(app.clone());
+        let send = async |path: &str, value: Value| api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+            .body(Body::from(value.to_string())).unwrap()).await.unwrap();
+        let queue = async |action: &str, parameters: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+            .header("cookie", format!("sroster_session={player}")).header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"action":action,"request_id":uuid::Uuid::new_v4(),"parameters":parameters})
+                .to_string())).unwrap()).await.unwrap().status();
+        let saved = "a".repeat(64);
+        let next = "b".repeat(64);
+        let report = |at, revision: &str, camp: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,
+            "level":114,"profile":"Hunt","camp":camp,"bot_controls":true,"saved_training_script_revision":revision});
+        let areas = json!([
+            {"name":"Field","enabled":true,"has_script":false},
+            {"name":"Hill","enabled":false,"has_script":true},
+            {"name":"Unknown","enabled":false,"has_script":null},
+        ]);
+        let parameters = |camp: &str, script_id: Option<i64>| json!({"profile":"Hunt","camp":camp,"scope":"saved",
+            "expected_revision":saved,"script_id":script_id});
+        assert_eq!(send("/v1/report", report(at, &saved, "Field")).await.status(), 204);
+        assert_eq!(queue(ACTION, parameters("Hill", Some(1))).await, 404);
+        app.db(|db| {
+            db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(queue(ACTION, parameters("Hill", Some(1))).await, 409);
+        assert_eq!(send("/v1/training", json!({"server":"Legion","name":"Blade","at":at,
+            "profile":"Hunt","areas":areas,"area_revision":saved})).await.status(), 204);
+        let response = api.clone().oneshot(Request::get("/api/characters/1/training")
+            .header("cookie", format!("sroster_session={player}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let frame: Value = serde_json::from_slice(&to_bytes(response.into_body(), 16000).await.unwrap()).unwrap();
+        assert_eq!(frame["area_revision"], saved.as_str());
+        assert_eq!(queue("edit_training_area", json!({"profile":"Hunt","expected_revision":saved,
+            "changes":{"operation":"create","name":"New","position":{"region":1,"x":1,"y":2,"z":3},
+                "radius":10,"pick_radius":10}})).await, 409);
+        assert_eq!(queue(ACTION, parameters("Hill", Some(2))).await, 404);
+        assert_eq!(queue(ACTION, parameters("Unknown", Some(1))).await, 409);
+        assert_eq!(queue(ACTION, parameters("Missing", Some(1))).await, 409);
+        assert_eq!(queue(ACTION, parameters("Field", None)).await, 409);
+        let mut omitted = parameters("Hill", None);
+        omitted.as_object_mut().unwrap().remove("script_id");
+        assert_eq!(queue(ACTION, omitted).await, 400);
+
+        let target = json!({"server":"Legion","name":"Blade"});
+        assert_eq!(queue(ACTION, parameters("Hill", Some(1))).await, 202);
+        let claim = send("/v1/commands/next", target.clone()).await;
+        let result: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(result["command"]["parameters"], parameters("Hill", Some(1)));
+        assert_eq!(result["command"]["script"], "walk,15,-8,0\n");
+        assert_eq!(queue(ACTION, parameters("Hill", None)).await, 202);
+        let claim = send("/v1/commands/next", target.clone()).await;
+        let result: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(result["command"]["parameters"], parameters("Hill", None));
+        assert!(result["command"].get("script").is_none());
+
+        assert_eq!(queue(ACTION, parameters("Hill", None)).await, 202);
+        assert_eq!(send("/v1/report", report(at + 1, &next, "Hill")).await.status(), 204);
+        let claim = send("/v1/commands/next", target).await;
+        let result: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+        assert!(result["command"].is_null());
     }
 
     #[test]

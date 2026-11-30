@@ -282,7 +282,8 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
             out.insert("training_script_revision".into(), json!(revision));
         }
         if out.get("profile").and_then(Value::as_str).is_some_and(profile_name) {
-            for field in ["training_area_edit_revision", "training_conditions_edit_revision", "training_flowers_edit_revision"] {
+            for field in ["training_area_edit_revision", "training_conditions_edit_revision",
+                "training_flowers_edit_revision", "saved_training_script_revision"] {
                 if let Some(revision) = input.get(field).and_then(Value::as_str).filter(|v| hex_revision(v)) {
                     out.insert(field.into(), json!(revision));
                 }

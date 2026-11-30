@@ -10,15 +10,16 @@ export type AreaManagementTarget = TrainingAreaTarget & {
   operation: AreaManagementChanges["operation"];
 };
 
-export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, onManage }: {
+export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, onManage, onScript }: {
   area: SavedTrainingArea; editable: boolean; canDelete: boolean; busy: boolean;
   onEdit: () => void; onManage: (operation: AreaManagementTarget["operation"]) => void;
+  onScript?: () => void;
 }) {
   const [copy, setCopy] = useState<"copied" | "manual">();
   const coordinates = [area.region, area.x, area.y, area.z];
   const position = area.region && coordinates.every((part) => part != null) ? coordinates.join(",") : null;
   const management = editable ? area.management : undefined;
-  if (!position && !(editable && area.radius_based) && !management) return null;
+  if (!position && !(editable && area.radius_based) && !management && !onScript) return null;
   return <details>
     <summary aria-label={`Actions for ${area.name}`}>Actions</summary>
     <div className="stack">
@@ -35,6 +36,7 @@ export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, o
         onFocus={(event) => event.currentTarget.select()} /></label>}
       {editable && area.radius_based && <Button type="button" size="sm" variant="outline" disabled={busy}
         onClick={onEdit}>Edit coordinates and radii</Button>}
+      {onScript && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onScript}>Change script</Button>}
       {management && <>
         <Button type="button" size="sm" variant="outline" disabled={busy || management.unresolved_reference}
           onClick={() => onManage("rename")}>Rename</Button>

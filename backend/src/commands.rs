@@ -139,6 +139,9 @@ fn stored_json(raw: String) -> rusqlite::Result<Value> {
 }
 
 fn matches_saved_frame(db: &Connection, action: &str, character: i64, parameters: &Value) -> Result<bool> {
+    if action == training_script::ACTION {
+        return training_script::Assignment::parse(parameters.clone())?.matches_saved_area(db, character);
+    }
     if action == crate::pick_rules::EDIT_ACTION {
         return crate::pick_rules::matches_saved_edit(db, character, parameters);
     }
@@ -195,7 +198,7 @@ pub async fn next(
             }
             let script = if action == training_script::ACTION {
                 match training_script::source(&tx, actor, id, &parameters) {
-                    Ok(script) => Some(script),
+                    Ok(script) => script,
                     Err(error) if matches!(error.0, StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND) => {
                         tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
                         continue;

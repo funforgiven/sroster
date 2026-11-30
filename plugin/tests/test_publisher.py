@@ -1201,6 +1201,81 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(self.plugin.assign_training_script(config, me, assignment()))
             self.assertEqual(file.read_text(), "changed")
 
+    def test_saved_training_script_handoff_updates_exact_area_and_preserves_legacy_inline_scripts(self):
+        from uuid import uuid4
+
+        target = {"server": "Legion", "name": "Blade"}
+        me = self.plugin.get_character_data()
+        config = {**self.config, "command_characters": [{**target, "settings": ["training_script"]}]}
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        self.plugin.get_profile.return_value = "Hunt"
+        base = self.root / "Legion_Blade.Hunt.json"
+        hold = self.root / "Legion_Blade.SrosterMasteryWrite.json"
+        field = {"Enabled": True, "Path": "", "Data": ["walk,90,50,0"], "Radius": 18, "X": 90}
+        hill = {"Enabled": False, "Path": "C:/private/route.txt", "Data": [], "Radius": 32, "X": 40}
+        initial = {"Loop": {"Script": {"Field": field, "Hill": hill}, "Conditions": [
+            {"Name": "Hill", "Type": 0, "Value": "8"},
+        ]}}
+        base.write_text(json.dumps(initial))
+        payload = "walk,40,-8,0\nwait,300\n"
+
+        def command(native, camp, script_id):
+            state = self.plugin.editable_training_areas(native)
+            revision = self.plugin.training_area_edit_revision(self.plugin.game_session_id(self.plugin.game_epoch), "Hunt", state)
+            return {**target, "action": "assign_training_script", "id": str(uuid4()), "expires": int(time.time()) + 50,
+                    "_local_session": (scope, self.plugin.game_epoch), "parameters": {
+                        "profile": "Hunt", "scope": "saved", "camp": camp, "expected_revision": revision, "script_id": script_id,
+                    }, **({"script": payload} if script_id is not None else {})}
+
+        def switch(profile):
+            self.plugin.get_profile.return_value = profile
+            native_path.return_value = str(hold if profile == self.plugin.PROFILE_HOLD else base)
+            return True
+
+        with patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(base)) as native_path, \
+             patch.object(self.plugin.phBot, "set_profile", create=True, side_effect=switch) as toggle, \
+             patch.object(self.plugin.phBot, "set_training_script", create=True) as active_assignment, \
+             patch.object(self.plugin.threading, "Thread") as worker:
+            with patch.object(self.plugin, "post") as post:
+                report = self.plugin.collect(me)
+                report["bot_controls"] = True
+                self.plugin.publish(config, report, {}, protection=(str(base), base.name))
+                frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "training")
+            self.assertEqual(frame["area_revision"], report["saved_training_script_revision"])
+            self.assertNotIn("training_area_edit_revision", report)
+            self.assertEqual([row["has_script"] for row in frame["areas"]], [True, True])
+            self.assertNotIn("private", json.dumps(frame))
+            self.assertNotIn("walk,90", json.dumps(frame))
+
+            request = command(initial, "Hill", 1)
+            self.assertIsNone(self.plugin.prepare_profile_edit(config, me, {**request, "script": "start_bot\n"}, initial))
+            self.plugin.pending.put((config, target, request))
+            self.plugin.handle_command()
+            toggle.assert_called_once_with(self.plugin.PROFILE_HOLD)
+            self.assertTrue(self.plugin.profile_writer.tick())
+            self.assertFalse(self.plugin.profile_writer.tick())
+            worker.assert_called_once()
+            self.assertEqual(worker.call_args.kwargs["args"], (config, target, request["id"], True))
+            updated = json.loads(base.read_text())
+            self.assertEqual(updated["Loop"]["Script"]["Field"], field)
+            self.assertEqual(updated["Loop"]["Script"]["Hill"], {**hill, "Path": "", "Data": payload.splitlines()})
+            self.assertEqual(updated["Loop"]["Conditions"], initial["Loop"]["Conditions"])
+            self.assertEqual(json.loads(base.with_suffix(".json.sroster.bak").read_text()), initial)
+            self.assertFalse(hold.exists())
+            active_assignment.assert_not_called()
+
+            self.assertIsNone(self.plugin.prepare_profile_edit(config, me, request, updated))
+            for native, camp in [(initial, "Hill"), (initial, "Field"), (updated, "Hill")]:
+                clear = command(native, camp, None)
+                _, cleared = self.plugin.prepare_profile_edit(config, me, clear, native)
+                self.assertEqual(cleared["Loop"]["Script"][camp], {
+                    **native["Loop"]["Script"][camp], "Path": "", "Data": [],
+                })
+                self.assertIsNone(self.plugin.prepare_profile_edit(config, me, command(cleared, camp, None), cleared))
+                self.assertIsNone(self.plugin.prepare_profile_edit(config, me, {**clear, "script": payload}, native))
+
     def test_training_area_command_rechecks_saved_definitions_current_camp_and_game_session(self):
         from uuid import uuid4
 

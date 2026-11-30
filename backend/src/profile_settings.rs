@@ -399,8 +399,17 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
                 profile=excluded.profile,at=excluded.at,settings=excluded.settings,revision=excluded.revision"),
             params![character,installation,account,frame.profile,frame.target.at,frame.values.map(|o|Value::Object(o).to_string()),frame.revision])?;
         if matches!(panel, Panel::Training) {
+            if let Some(expected) = frame.area_revision.as_ref() {
+                let advertised: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sroster_character WHERE id=?1 AND ?2 IN
+                        (json_extract(latest,'$.training_area_edit_revision'),json_extract(latest,'$.saved_training_script_revision')))",
+                    params![character, expected], |r| r.get(0),
+                )?;
+                if !advertised {
+                    return Err(ApiError(StatusCode::CONFLICT,"Saved training data does not match the latest publisher revision."));
+                }
+            }
             for (path, revision) in [
-                ("$.training_area_edit_revision", frame.area_revision.as_ref()),
                 ("$.training_conditions_edit_revision", frame.condition_revision.as_ref()),
                 ("$.training_flowers_edit_revision", frame.flower_revision.as_ref()),
             ] {
@@ -433,7 +442,8 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
         let training = matches!(panel, Panel::Training);
         let areas_column = if training { "p.areas" } else { "NULL" };
         let area_revision_column = if training {
-            "CASE WHEN p.area_revision=json_extract(c.latest,'$.training_area_edit_revision') THEN p.area_revision END"
+            "CASE WHEN p.area_revision IN (json_extract(c.latest,'$.training_area_edit_revision'),
+                json_extract(c.latest,'$.saved_training_script_revision')) THEN p.area_revision END"
         } else { "NULL" };
         let condition_columns = if training {
             "p.conditions, CASE WHEN p.condition_revision=json_extract(c.latest,'$.training_conditions_edit_revision') THEN p.condition_revision END"

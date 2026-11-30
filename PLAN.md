@@ -247,6 +247,12 @@ Sroster adds reviewed Rename and Delete under the existing `training_area_edit` 
 
 During final verification, rename an enabled area and an inactive polygonal area on a disposable Blade profile. Compare area order, current area, paths and surviving rules after readback. Delete an inactive area with and without linked levels. Confirm denial for an active or sole area, an opaque rule, a stale native writer and a change to the active area after enqueue. Compare the clipboard and manual copy paths, old publisher behavior and both friend roles. Restore the prior profile from its backup.
 
+#### Walk scripts on saved training areas — 2026-12-01
+
+All 71 sampled native areas stored `Path` as an empty string. Twelve had inline scripts in `Data`. Their 1,722 entries were single-line strings with 1,620 three-coordinate `walk` commands, 68 one-argument `wait` commands and 34 two-argument `teleport` commands. The native plugin API also documents file paths for the active area. Sroster uses the observed inline format for saved-area library assignments. Clearing an assignment clears both sources through the existing backup and profile reload. Reads report assignment presence without disclosing native paths or commands. [Native script guide](https://guide.phbot.org/phbot/training-area#trainingarea) · [Sroster script contract](docs/api.md#assign-a-saved-walk-script)
+
+In final verification, assign a disposable library script to an inactive area and confirm the active camp, geometry and rules survive the reload. Activate that area separately and verify the actual walk, wait and teleport behavior. Check supported world, cave and section coordinate forms, independent script opt-in, revoked access, stale revisions, clearing a path-backed and an inline script, and the older active-area delivery. Restore the original configuration. The reference picker for walk scripts already stored on the PC remains a separate feature gap.
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

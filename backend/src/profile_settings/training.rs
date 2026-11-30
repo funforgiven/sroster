@@ -170,20 +170,27 @@ impl Edit {
 
 pub(super) fn matches_saved_edit(db: &Connection, character: i64, parameters: &Value) -> Result<bool> {
     let edit = Edit::parse(parameters.clone())?;
+    Ok(saved_areas(db, character, &edit.profile, &edit.expected_revision)?
+        .is_some_and(|areas| edit.could_change(&areas)))
+}
+
+pub(crate) fn has_script_target(db: &Connection, character: i64, profile: &str, revision: &str, name: &str, clear: bool) -> Result<bool> {
+    Ok(saved_areas(db, character, profile, revision)?.is_some_and(|areas| areas.iter().any(|area| {
+        area.name == name && area.has_script.is_some_and(|assigned| !clear || assigned)
+    })))
+}
+
+fn saved_areas(db: &Connection, character: i64, profile: &str, revision: &str) -> Result<Option<Vec<SavedArea>>> {
     let saved: Option<String> = db.query_row(
         "SELECT f.areas FROM training_frames f JOIN sroster_character c ON c.id=f.character
          AND c.installation_id=f.installation AND c.account_id IS f.account
          WHERE c.id=?1 AND f.area_revision=?2 AND f.profile=?3",
-        params![character, edit.expected_revision, edit.profile],
+        params![character, revision, profile],
         |row| row.get::<_, Option<String>>(0),
     ).optional()?.flatten();
-    let Some(saved) = saved else {
-        return Ok(false);
-    };
-    let areas: Vec<SavedArea> = serde_json::from_str(&saved).map_err(|_| {
+    saved.map(|raw| serde_json::from_str(&raw)).transpose().map_err(|_| {
         ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved training areas unavailable.")
-    })?;
-    Ok(edit.could_change(&areas))
+    })
 }
 
 pub(crate) fn parameters(value: Value) -> Result<Value> {
