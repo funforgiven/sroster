@@ -335,6 +335,12 @@ Opened View from both Active and All on the same signed-in Blade quest. Both ref
 
 Run the added description parity regressions in the final pass. Confirm the actual 751 results, personal rule and game-catalog identity, one quest with closed paragraphs, one with a multi-line scenario, a missing notice, another server or language, and a read grant revoked while View is open. Compare both list routes and ensure previous publishers and missing optional tables still keep the basic catalog usable.
 
+#### Active quest row actions — 2026-12-01
+
+The signed-in Active row menu offered View, disabled Abandon and an Auto Quest submenu. Opening the submenu showed the same Enabled, Return and Walk Script actions as All plus two disabled training-area actions. No save or gameplay command was issued. Sroster now links View to the matching active quest’s catalog description. The submenu uses the existing per-quest review, PC-local script choices and command endpoint for an exact fresh quest and its personal rule. The phBot plugin API describes the active list and completion flags. Training-area assignment and abandonment remain disabled for the observed reference workflow. [Per-quest rules contract](docs/api.md#per-quest-rules) · [phBot active quest API](https://plugins.phbot.org/phbot-api/quests)
+
+In the final pass, compare right-click, keyboard and touch entry points, the submenu’s disabled states, exact active identity, missing optional rule fields, an active quest that disappears during review, lost gameplay access before claim, and one reviewed native write on the disposable Blade. Confirm View still works for a read-only friend. Use a populated native training-area fixture to qualify any different reference behavior before exposing that edit.
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

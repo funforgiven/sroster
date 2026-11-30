@@ -9,7 +9,7 @@ import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 
 type QuestTarget = { code: string; name: string | null };
 type QuestAutomation = { enabled: boolean | null; return_scroll: boolean | null; has_script: boolean | null };
-type QuestSelection = { id: number; code: string; name: string; automation?: QuestAutomation };
+export type QuestSelection = { id: number; code: string; name: string; automation?: QuestAutomation };
 type CatalogQuest = QuestSelection & { level: number | null; npcs: QuestTarget[]; monsters: QuestTarget[]; notice?: string };
 type CatalogPage<Row = CatalogQuest> = {
   status: "unavailable" | "waiting" | "ready";
@@ -24,8 +24,8 @@ const columns = { id: "ID", name: "Name", npc: "NPC", monster: "Monster", level:
 type Sort = keyof typeof columns;
 const editableFlags = ["enabled", "return_scroll"] as const;
 type Flag = (typeof editableFlags)[number];
-type Changes = Partial<Record<Flag, boolean>>;
-type ScriptEdit = { kind: "clear" } | { kind: "local"; id: string };
+export type Changes = Partial<Record<Flag, boolean>>;
+export type ScriptEdit = { kind: "clear" } | { kind: "local"; id: string };
 type Draft = { scope: string; rows: Map<number, QuestSelection>; changes: Changes; script?: string; review: boolean };
 type SaveRequest = { action: "edit_quest_rules"; request_id: string; parameters: {
   profile: string; catalog_revision: string; expected_revision: string;
@@ -36,6 +36,8 @@ type SelectionLoad = { key: string; error?: string };
 type ScriptPicker = { scope: string; targets: QuestSelection[]; chosen: string };
 const legacySelectionLimit = 100;
 const catalogSelectionLimit = 8192;
+
+export type QuestEditorProps = { id: string; character: Character; csrf: string; canWrite: boolean };
 
 function questRange(rows: QuestSelection[], start: number, end: number) {
   const first = rows.findIndex((row) => row.id === start);
@@ -63,9 +65,38 @@ function flagLabel(value: boolean | null | undefined, trueLabel = "Yes", falseLa
   return value == null ? "—" : value ? trueLabel : falseLabel;
 }
 
-export function AllQuests({ id, character, csrf, canWrite }: {
-  id: string; character: Character; csrf: string; canWrite: boolean;
-}) {
+export function useQuestRuleSave({ id, character, csrf, canWrite }: QuestEditorProps, catalog: ReturnType<typeof useQuestCatalog>) {
+  const client = useQueryClient();
+  const saved = useProfileSave<SaveRequest>(id, csrf, canWrite);
+  const page = catalog.data;
+  const editProfile = page?.status === "ready" && page.fresh && !catalog.error && character.online && canWrite && csrf
+    && typeof page.edit_profile === "string" && page.edit_profile === character.profile
+    && page.revision === character.quest_catalog_revision && page.rules_revision === character.quest_rules_revision
+    ? page.edit_profile : null;
+  const scope = editProfile != null && page?.revision && page.rules_revision
+    ? JSON.stringify([editProfile, page.revision, page.rules_revision]) : null;
+  const bulkSelection = scope !== null && page?.bulk_selection === true;
+
+  useEffect(() => {
+    if (saved.status === "done") void client.invalidateQueries({ queryKey: ["quest-catalog", id] });
+  }, [client, id, saved.status]);
+
+  function submit(rows: QuestSelection[], changes: Changes, script?: ScriptEdit) {
+    if (saved.blocked || editProfile === null || !page?.revision || !page.rules_revision || !rows.length) return false;
+    saved.submit({ action: "edit_quest_rules", request_id: crypto.randomUUID(), parameters: {
+      profile: editProfile, catalog_revision: page.revision, expected_revision: page.rules_revision,
+      ...(bulkSelection ? { quest_ids: rows.map(({ id }) => id) }
+        : { quests: rows.map(({ id, code }) => ({ id, code })) }),
+      changes,
+      ...(script ? { script } : {}),
+    } });
+    return true;
+  }
+
+  return { saved, editProfile, scope, bulkSelection, submit };
+}
+
+export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>("id");
@@ -78,20 +109,11 @@ export function AllQuests({ id, character, csrf, canWrite }: {
   const [detailsId, setDetailsId] = useState<number | null>(null);
   const [scriptPicker, setScriptPicker] = useState<ScriptPicker | null>(null);
   const selectionRead = useRef<AbortController | null>(null);
-  const reviewHeading = useRef<HTMLHeadingElement | null>(null);
-  const client = useQueryClient();
   const catalog = useQuestCatalog(id, { q: search, sort, direction, offset: String(offset) }, character);
   const page = catalog.data;
   const details = catalog.error ? null : page?.rows.find((row) => row.id === detailsId) ?? null;
-  const save = useProfileSave<SaveRequest>(id, csrf, canWrite);
-  const editProfile = page?.status === "ready" && page.fresh && !catalog.error && character.online && canWrite && csrf
-    && typeof page.edit_profile === "string" && page.edit_profile === character.profile
-    && page.revision === character.quest_catalog_revision && page.rules_revision === character.quest_rules_revision
-    ? page.edit_profile : null;
-  const scope = editProfile != null && page?.revision && page.rules_revision
-    ? JSON.stringify([editProfile, page.revision, page.rules_revision]) : null;
+  const { saved: save, editProfile, scope, bulkSelection, submit } = useQuestRuleSave({ id, character, csrf, canWrite }, catalog);
   const listing = JSON.stringify([scope, search, sort, direction]);
-  const bulkSelection = scope !== null && page?.bulk_selection === true;
   const selectionLimit = bulkSelection ? catalogSelectionLimit : legacySelectionLimit;
   const load = selectionLoad?.key === listing ? selectionLoad : null;
   const selecting = load !== null && load.error === undefined;
@@ -110,13 +132,7 @@ export function AllQuests({ id, character, csrf, canWrite }: {
   const changed = activeEdit?.script === undefined ? flagChanged : scriptEdit !== undefined;
   const picker = scriptPicker?.scope === scope ? scriptPicker : null;
 
-  useEffect(() => {
-    if (save.status === "done") void client.invalidateQueries({ queryKey: ["quest-catalog", id] });
-  }, [client, id, save.status]);
   useEffect(() => () => selectionRead.current?.abort(), [listing]);
-  useEffect(() => {
-    if (activeEdit?.review) reviewHeading.current?.focus();
-  }, [activeEdit?.review]);
 
   function canSelect(row: QuestSelection) {
     return editableFlags.some((flag) => row.automation?.[flag] != null)
@@ -220,16 +236,7 @@ export function AllQuests({ id, character, csrf, canWrite }: {
   }
 
   function confirm() {
-    if (!activeEdit?.review || !changed || save.blocked || selecting || editProfile === null
-      || !page?.revision || !page.rules_revision) return;
-    save.submit({ action: "edit_quest_rules", request_id: crypto.randomUUID(), parameters: {
-      profile: editProfile, catalog_revision: page.revision, expected_revision: page.rules_revision,
-      ...(bulkSelection ? { quest_ids: selected.map(({ id }) => id) }
-        : { quests: selected.map(({ id, code }) => ({ id, code })) }),
-      changes: activeEdit.changes,
-      ...(scriptEdit ? { script: scriptEdit } : {}),
-    } });
-    setEditing(null);
+    if (activeEdit?.review && changed && !selecting && submit(selected, activeEdit.changes, scriptEdit)) setEditing(null);
   }
   function applySearch(event: FormEvent) {
     event.preventDefault();
@@ -302,20 +309,10 @@ export function AllQuests({ id, character, csrf, canWrite }: {
             {!activeEdit.review && <Button disabled={!changed || save.blocked || selecting}
               onClick={() => setEditing({ ...activeEdit, review: true })}>Review changes</Button>}
           </div>
-          {activeEdit.review && <section aria-label="Review quest changes" className="stack">
-            <h3 ref={reviewHeading} tabIndex={-1}>Review quest changes</h3>
-            <p>Save to {character.name} on {character.server} with {profileLabel(editProfile ?? "")} active.</p>
-            <ul className="quest-review-rows">{selected.map((row) => <li key={row.id}>{row.name} ({row.id})
-              {editableFlags.map((flag) => activeEdit.changes[flag] === undefined ? null : <span key={flag}>
-                {` · ${columns[flag]} ${flagLabel(row.automation?.[flag])} → ${flagLabel(activeEdit.changes[flag])}`}
-              </span>)}
-              {scriptEdit && <span>{` · Script ${flagLabel(row.automation?.has_script, "Assigned", "None")} → ${scriptChoice?.label ?? "None"}`}</span>}
-            </li>)}</ul>
-            <div className="actions">
-              <Button disabled={!changed || save.blocked || selecting} onClick={confirm}>Confirm save</Button>
-              <Button variant="outline" onClick={() => setEditing({ ...activeEdit, review: false })}>Cancel review</Button>
-            </div>
-          </section>}
+          {activeEdit.review && <QuestChangeReview character={character} profile={editProfile ?? ""}
+            rows={selected} changes={activeEdit.changes} scriptLabel={scriptEdit ? scriptChoice?.label ?? "None" : undefined}
+            blocked={!changed || save.blocked || selecting} confirm={confirm}
+            close={() => setEditing({ ...activeEdit, review: false })} />}
         </div>}
         {page.rows.length ? <div className="table-scroll"><table onKeyDown={(event) => {
           if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a" && bulkSelection && !save.blocked) {
@@ -382,37 +379,65 @@ export function AllQuests({ id, character, csrf, canWrite }: {
       </>}
     {canWrite && <ProfileSaveFeedback save={save} label="Quest rule save" />}
     <QuestDetails id={id} character={character} quest={details} close={() => setDetailsId(null)} />
-    <Dialog.Root open={picker !== null} onOpenChange={(open) => { if (!open) setScriptPicker(null); }}>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="pin-backdrop" />
-        <Dialog.Popup className="panel pin-dialog stack">
-          <Dialog.Title>Walk script</Dialog.Title>
-          {picker && <>
-            <Dialog.Description>Choose a script configured on the phBot PC for the {picker.targets.length.toLocaleString()}
-              {picker.targets.length === 1 ? " selected quest." : " selected quests."}</Dialog.Description>
-            <label>Walk script{" "}<select value={picker.chosen} onChange={(event) => {
-              setScriptPicker({ ...picker, chosen: event.target.value });
-            }}>
-              <option value="">Choose a script</option>
-              {scriptChoices?.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-            </select></label>
-            <div className="actions">
-              <Button disabled={save.blocked || !scriptChoices?.some((choice) => choice.id === picker.chosen)} onClick={() => {
-                reviewRows(picker.targets, {}, picker.chosen);
-                setScriptPicker(null);
-              }}>Review changes</Button>
-              <Dialog.Close render={<Button variant="outline" />}>Cancel</Dialog.Close>
-            </div>
-          </>}
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <QuestScriptPicker picker={picker} choices={scriptChoices} blocked={save.blocked}
+      choose={(chosen) => { if (picker) setScriptPicker({ ...picker, chosen }); }}
+      review={() => { if (picker) reviewRows(picker.targets, {}, picker.chosen); setScriptPicker(null); }}
+      close={() => setScriptPicker(null)} />
   </section>;
 }
 
-function QuestRowMenu({ quest, open, anchor, onOpenChange, onView, editable, pending, targets,
+export function QuestChangeReview({ character, profile, rows, changes, scriptLabel, blocked, confirm, close }: {
+  character: Character; profile: string; rows: QuestSelection[]; changes: Changes; scriptLabel?: string;
+  blocked: boolean; confirm: () => void; close: () => void;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+  return <section aria-label="Review quest changes" className="stack">
+    <h3 ref={heading} tabIndex={-1}>Review quest changes</h3>
+    <p>Save to {character.name} on {character.server} with {profileLabel(profile)} active.</p>
+    <ul className="quest-review-rows">{rows.map((row) => <li key={row.id}>{row.name} ({row.id})
+      {editableFlags.map((flag) => changes[flag] === undefined ? null : <span key={flag}>
+        {` · ${columns[flag]} ${flagLabel(row.automation?.[flag])} → ${flagLabel(changes[flag])}`}
+      </span>)}
+      {scriptLabel !== undefined && <span>{` · Script ${flagLabel(row.automation?.has_script, "Assigned", "None")} → ${scriptLabel}`}</span>}
+    </li>)}</ul>
+    <div className="actions">
+      <Button disabled={blocked} onClick={confirm}>Confirm save</Button>
+      <Button variant="outline" onClick={close}>Cancel review</Button>
+    </div>
+  </section>;
+}
+
+export function QuestScriptPicker({ picker, choices, blocked, choose, review, close }: {
+  picker: Pick<ScriptPicker, "targets" | "chosen"> | null; choices?: CatalogPage["script_choices"]; blocked: boolean;
+  choose: (chosen: string) => void; review: () => void; close: () => void;
+}) {
+  return <Dialog.Root open={picker !== null} onOpenChange={(open) => { if (!open) close(); }}>
+    <Dialog.Portal>
+      <Dialog.Backdrop className="pin-backdrop" />
+      <Dialog.Popup className="panel pin-dialog stack">
+        <Dialog.Title>Walk script</Dialog.Title>
+        {picker && <>
+          <Dialog.Description>Choose a script configured on the phBot PC for the {picker.targets.length.toLocaleString()}
+            {picker.targets.length === 1 ? " selected quest." : " selected quests."}</Dialog.Description>
+          <label>Walk script{" "}<select value={picker.chosen} onChange={(event) => choose(event.target.value)}>
+            <option value="">Choose a script</option>
+            {choices?.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+          </select></label>
+          <div className="actions">
+            <Button disabled={blocked || !choices?.some((choice) => choice.id === picker.chosen)} onClick={review}>Review changes</Button>
+            <Dialog.Close render={<Button variant="outline" />}>Cancel</Dialog.Close>
+          </div>
+        </>}
+      </Dialog.Popup>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}
+
+export function QuestRowMenu({ quest, open, anchor, onOpenChange, onView, active, editable, pending, targets,
   canPickScript, canClearScript, onScript, onClearScript, onFlag }: {
-  quest: CatalogQuest; open: boolean; anchor?: Element; onOpenChange: (open: boolean) => void; onView: () => void;
+  quest: { id: number; name: string }; open: boolean; anchor?: Element; active?: boolean;
+  onOpenChange: (open: boolean) => void; onView: () => void;
   editable: boolean; pending: boolean; targets: QuestSelection[];
   canPickScript: boolean; canClearScript: boolean; onScript: () => void; onClearScript: () => void;
   onFlag: (flag: Flag, value: boolean) => void;
@@ -422,6 +447,20 @@ function QuestRowMenu({ quest, open, anchor, onOpenChange, onView, editable, pen
     return pending || targets.some((row) => row.automation?.[flag] == null)
       || targets.every((row) => row.automation?.[flag] === value);
   }
+  const automation = <>
+    <Menu.Item className="theme-menu-item" disabled={cannotSet("enabled", true)}
+      onClick={() => onFlag("enabled", true)}>Enable</Menu.Item>
+    <Menu.Item className="theme-menu-item" disabled={cannotSet("return_scroll", true)}
+      onClick={() => onFlag("return_scroll", true)}>Use Return Scroll</Menu.Item>
+    <Menu.Item className="theme-menu-item" disabled={pending || !canPickScript}
+      onClick={onScript}>Set Walk Script…</Menu.Item>
+    <Menu.Item className="theme-menu-item" disabled={cannotSet("enabled", false)}
+      onClick={() => onFlag("enabled", false)}>Disable</Menu.Item>
+    <Menu.Item className="theme-menu-item" disabled={cannotSet("return_scroll", false)}
+      onClick={() => onFlag("return_scroll", false)}>Don't Use a Return Scroll</Menu.Item>
+    <Menu.Item className="theme-menu-item" disabled={pending || !canClearScript}
+      onClick={onClearScript}>Clear Walk Script</Menu.Item>
+  </>;
   return <Menu.Root open={open} triggerId={triggerId} onOpenChange={onOpenChange} modal={false}>
     <Menu.Trigger id={triggerId} render={<Button variant="outline" size="sm"
       aria-label={`Actions for ${quest.name} (${quest.id})`} />}>Actions</Menu.Trigger>
@@ -429,20 +468,19 @@ function QuestRowMenu({ quest, open, anchor, onOpenChange, onView, editable, pen
       <Menu.Positioner className="theme-positioner" anchor={anchor} align="end" sideOffset={8}>
         <Menu.Popup className="theme-menu" aria-label={`Quest actions for ${quest.name}`}>
           <Menu.Item className="theme-menu-item" onClick={onView}>View</Menu.Item>
-          {editable && <>
-            <Menu.Item className="theme-menu-item" disabled={cannotSet("enabled", true)}
-              onClick={() => onFlag("enabled", true)}>Enable</Menu.Item>
-            <Menu.Item className="theme-menu-item" disabled={cannotSet("return_scroll", true)}
-              onClick={() => onFlag("return_scroll", true)}>Use Return Scroll</Menu.Item>
-            <Menu.Item className="theme-menu-item" disabled={pending || !canPickScript}
-              onClick={onScript}>Set Walk Script…</Menu.Item>
-            <Menu.Item className="theme-menu-item" disabled={cannotSet("enabled", false)}
-              onClick={() => onFlag("enabled", false)}>Disable</Menu.Item>
-            <Menu.Item className="theme-menu-item" disabled={cannotSet("return_scroll", false)}
-              onClick={() => onFlag("return_scroll", false)}>Don't Use a Return Scroll</Menu.Item>
-            <Menu.Item className="theme-menu-item" disabled={pending || !canClearScript}
-              onClick={onClearScript}>Clear Walk Script</Menu.Item>
-          </>}
+          {active && <Menu.Item className="theme-menu-item" disabled>Abandon</Menu.Item>}
+          {editable && (active ? <Menu.SubmenuRoot>
+            <Menu.SubmenuTrigger className="theme-menu-item">Auto Quest <span aria-hidden="true">›</span></Menu.SubmenuTrigger>
+            <Menu.Portal>
+              <Menu.Positioner className="theme-positioner" align="start" sideOffset={6}>
+                <Menu.Popup className="theme-menu" aria-label="Auto Quest">
+                  {automation}
+                  <Menu.Item className="theme-menu-item" disabled>Clear Training Areas</Menu.Item>
+                  <Menu.Item className="theme-menu-item" disabled>Set quest training area</Menu.Item>
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.SubmenuRoot> : automation)}
         </Menu.Popup>
       </Menu.Positioner>
     </Menu.Portal>

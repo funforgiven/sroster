@@ -105,6 +105,10 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     assert!(saved["script_choices"].is_null());
     assert_eq!(saved["bulk_selection"], false);
     assert_eq!(read("?selection=true").await.0, 409);
+    let active_read = read("?active=true&quest_id=44").await.1;
+    assert_eq!(active_read["rows"][0]["automation"]["enabled"], true);
+    assert!(active_read["edit_profile"].is_null());
+    assert!(active_read["script_choices"].is_null());
     let queue = async |targets: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
         .header("cookie", format!("sroster_session={viewer}"))
         .header("x-csrf-token", "fixture-csrf")
@@ -121,6 +125,9 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     }).await.unwrap();
     assert_eq!(read("").await.1["edit_profile"], "Hunt");
     assert_eq!(read("").await.1["script_choices"], choices);
+    let active_play = read("?active=true&quest_id=44").await.1;
+    assert_eq!(active_play["edit_profile"], "Hunt");
+    assert_eq!(active_play["script_choices"], choices);
     let (status, selection) = read("?selection=true&q=fixture&limit=1&sort=id&direction=desc").await;
     assert_eq!(status, 200);
     assert_eq!(selection["bulk_selection"], true);
@@ -179,6 +186,14 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     assert!(body["command"].is_null());
     assert_eq!(queue_script(local).await, 409);
     assert_eq!(queue_script(json!({"kind":"clear"})).await, 202);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='read' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let downgraded = claim().await;
+    let body: Value = serde_json::from_slice(&to_bytes(downgraded.into_body(), 32768).await.unwrap()).unwrap();
+    assert!(body["command"].is_null());
+    assert!(read("?active=true&quest_id=44").await.1["edit_profile"].is_null());
     assert_eq!(publish("/v1/report", report(now + 1, None)).await, 204);
     assert_eq!(read("").await.1["status"], "unavailable");
     assert_eq!(publish("/v1/quest-catalog", frame(now, &rev, quests)).await, 409);

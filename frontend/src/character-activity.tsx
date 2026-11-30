@@ -4,8 +4,11 @@ import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { display, ItemTable, useCharacterContainers } from "./measurements";
-import { SavedProfileSettings } from "./profile-settings";
-import { AllQuests, targetLabel, useQuestCatalog } from "./quest-catalog";
+import { ProfileSaveFeedback, SavedProfileSettings } from "./profile-settings";
+import {
+  AllQuests, QuestChangeReview, QuestDetails, QuestRowMenu, QuestScriptPicker, targetLabel, useQuestCatalog, useQuestRuleSave,
+  type Changes, type QuestEditorProps, type QuestSelection, type ScriptEdit,
+} from "./quest-catalog";
 
 type Quest = {
   id: number;
@@ -72,9 +75,7 @@ function questState(quest: Quest) {
 
 const questViews = ["Active", "All", "Options"] as const;
 
-export function CharacterQuests({ id, character, csrf, canWrite }: {
-  id: string; character: Character; csrf: string; canWrite: boolean;
-}) {
+export function CharacterQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
   const [view, setView] = useState<(typeof questViews)[number]>("Active");
   return <div className="stack">
     <div className="actions" role="group" aria-label="Quest views">
@@ -82,20 +83,28 @@ export function CharacterQuests({ id, character, csrf, canWrite }: {
         variant={view === name ? "default" : "outline"} aria-pressed={view === name}
         onClick={() => setView(name)}>{name}</Button>)}
     </div>
-    {view === "Active" && <ActiveQuests id={id} />}
+    {view === "Active" && <ActiveQuests id={id} character={character} csrf={csrf} canWrite={canWrite} />}
     {view === "All" && <AllQuests id={id} character={character} csrf={csrf} canWrite={canWrite} />}
     <SavedProfileSettings id={id} character={character} csrf={csrf} canWrite={canWrite} panel="quest_options"
       section="Options" visible={view === "Options"} />
   </div>;
 }
 
-function ActiveQuests({ id }: { id: string }) {
+type ActiveQuestEdit = { scope: string; id: number; code: string } & (
+  { kind: "script"; chosen: string } | { kind: "review"; changes: Changes; script?: ScriptEdit }
+);
+
+function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
   const result = useActivity(id);
-  const catalog = useQuestCatalog(id, { active: "true", limit: "128" });
+  const catalog = useQuestCatalog(id, { active: "true", limit: "128" }, character);
+  const { saved, editProfile, scope, submit } = useQuestRuleSave({ id, character, csrf, canWrite }, catalog);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [order, setOrder] = useState("name");
-  const quests = result.data?.observations?.quests;
+  const [menu, setMenu] = useState<{ id: number; anchor?: Element } | null>(null);
+  const [viewing, setViewing] = useState<{ id: number; code: string | null } | null>(null);
+  const [editing, setEditing] = useState<ActiveQuestEdit | null>(null);
+  const quests = result.error ? null : result.data?.observations?.quests;
   const targets = new Map((catalog.error ? [] : catalog.data?.rows ?? []).map((quest) => [quest.id, quest]));
   function details(quest: Quest) {
     const row = targets.get(quest.id);
@@ -109,6 +118,30 @@ function ActiveQuests({ id }: { id: string }) {
   function monsterLabel(quest: Quest) {
     return targetLabel(details(quest)?.monsters ?? []);
   }
+  const openedQuest = quests?.find((quest) => quest.id === viewing?.id && quest.code === viewing?.code) ?? null;
+  const activityFresh = result.data?.fresh === true && !result.error;
+  const scriptChoices = catalog.data?.script_choices;
+  const editingQuest = activityFresh && editing && editing.scope === scope
+    ? quests?.find((quest) => quest.id === editing.id && quest.code === editing.code) : undefined;
+  const target = editingQuest ? details(editingQuest) : undefined;
+  const review = editing?.kind === "review" && target ? editing : null;
+  const picker = editing?.kind === "script" && target && target.automation?.has_script != null
+    ? { targets: [target], chosen: editing.chosen } : null;
+  const scriptSelection = review?.script?.kind === "local" ? review.script.id : undefined;
+  const scriptChoice = scriptChoices?.find((choice) => choice.id === scriptSelection);
+
+  function reviewQuest(target: QuestSelection | undefined, changes: Changes, script?: ScriptEdit) {
+    if (scope !== null && activityFresh && !saved.blocked && target) {
+      setEditing({ kind: "review", scope, id: target.id, code: target.code, changes, script });
+    }
+  }
+
+  function confirm() {
+    if (review && target && (!scriptSelection || scriptChoice) && submit([target], review.changes, review.script)) {
+      setEditing(null);
+    }
+  }
+
   const term = search.trim().toLocaleLowerCase();
   const visible = quests?.filter((quest) => (!status || questState(quest) === status)
     && (!term || [quest.name, quest.code, String(quest.id), npcLabel(quest), monsterLabel(quest),
@@ -133,13 +166,45 @@ function ActiveQuests({ id }: { id: string }) {
           </select></label>
         </div>
         {visible?.length ? <div className="table-scroll"><table>
-          <thead><tr><th scope="col">State</th><th scope="col">Name</th><th scope="col">NPC</th><th scope="col">Monster</th><th scope="col">Quest ID</th></tr></thead>
-          <tbody>{visible.map((quest) => <tr key={quest.id}>
-            <td>{questState(quest)}</td><th scope="row">{quest.name}</th>
-            <td>{npcLabel(quest) || "—"}</td><td>{monsterLabel(quest) || "—"}</td><td>{quest.id}</td>
-          </tr>)}</tbody>
+          <thead><tr><th scope="col">State</th><th scope="col">Name</th><th scope="col">NPC</th><th scope="col">Monster</th>
+            <th scope="col">Quest ID</th><th scope="col">Actions</th></tr></thead>
+          <tbody>{visible.map((quest) => {
+            const current = details(quest);
+            const rowMenu = menu?.id === quest.id ? menu : null;
+            const eligible = scope !== null && activityFresh && current?.automation != null ? current : undefined;
+            const acceptsScript = scriptChoices != null && eligible?.automation?.has_script != null;
+            return <tr key={quest.id} onContextMenu={(event) => {
+              event.preventDefault();
+              setMenu({ id: quest.id, anchor: event.target instanceof Element ? event.target : event.currentTarget });
+            }}>
+              <td>{questState(quest)}</td><th scope="row">{quest.name}</th>
+              <td>{npcLabel(quest) || "—"}</td><td>{monsterLabel(quest) || "—"}</td><td>{quest.id}</td>
+              <td><QuestRowMenu active quest={quest} open={rowMenu !== null} anchor={rowMenu?.anchor} onOpenChange={(open) => {
+                if (open) setMenu({ id: quest.id });
+                else setMenu((previous) => previous?.id === quest.id ? null : previous);
+              }} onView={() => setViewing({ id: quest.id, code: quest.code })} editable={canWrite} pending={saved.blocked}
+                targets={eligible ? [eligible] : []} canPickScript={acceptsScript && Boolean(scriptChoices?.length)}
+                canClearScript={acceptsScript && eligible?.automation?.has_script === true}
+                onScript={() => {
+                  if (scope !== null && eligible && acceptsScript) {
+                    setEditing({ kind: "script", scope, id: eligible.id, code: eligible.code, chosen: "" });
+                  }
+                }} onClearScript={() => reviewQuest(eligible, {}, { kind: "clear" })}
+                onFlag={(flag, value) => reviewQuest(eligible, { [flag]: value })} /></td>
+            </tr>;
+          })}</tbody>
         </table></div> : <p>No matching active quests.</p>}
       </>)}
+    {review && target && editProfile !== null && <QuestChangeReview character={character} profile={editProfile}
+      rows={[target]} changes={review.changes}
+      scriptLabel={review.script?.kind === "clear" ? "None" : scriptChoice?.label ?? (scriptSelection ? "Unavailable" : undefined)}
+      blocked={saved.blocked || Boolean(scriptSelection && !scriptChoice)} confirm={confirm} close={() => setEditing(null)} />}
+    {canWrite && <ProfileSaveFeedback save={saved} label="Quest rule save" />}
+    <QuestDetails id={id} character={character} quest={openedQuest} active close={() => setViewing(null)} />
+    <QuestScriptPicker picker={picker} choices={scriptChoices} blocked={saved.blocked}
+      choose={(chosen) => { if (editing?.kind === "script") setEditing({ ...editing, chosen }); }}
+      review={() => { if (picker) reviewQuest(target, {}, { kind: "local", id: picker.chosen }); }}
+      close={() => setEditing((previous) => previous?.kind === "script" ? null : previous)} />
   </section>;
 }
 
