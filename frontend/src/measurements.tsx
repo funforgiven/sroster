@@ -1,4 +1,6 @@
-import type { Item } from "./lib/api";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api, type Item } from "./lib/api";
 
 const numeric = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 export function display(value: unknown): string {
@@ -14,36 +16,112 @@ export function display(value: unknown): string {
     );
   return String(value);
 }
+function ItemTable({ items }: { items: Item[] }) {
+  return (
+    <div className="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            {["Slot", "Item", "Quantity", "Plus", "Durability"].map((h) => (
+              <th key={h}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((i) => (
+            <tr key={i.slot}>
+              <td>{i.slot}</td>
+              <td>{i.name}</td>
+              <td>{display(i.quantity)}</td>
+              <td>{display(i.plus)}</td>
+              <td>{display(i.durability)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function Inventory({ items }: { items?: Item[] | null }) {
   return (
     <section className="panel">
       <h2>Inventory</h2>
       {items?.length ? (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                {["Slot", "Item", "Quantity", "Plus", "Durability"].map((h) => (
-                  <th key={h}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((i) => (
-                <tr key={i.slot}>
-                  <td>{i.slot}</td>
-                  <td>{i.name}</td>
-                  <td>{display(i.quantity)}</td>
-                  <td>{display(i.plus)}</td>
-                  <td>{display(i.durability)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ItemTable items={items} />
       ) : (
         <p>{items ? "Bag is empty." : "Waiting for an inventory report."}</p>
       )}
+    </section>
+  );
+}
+
+const containers = {
+  carried: "Carried bag",
+  equipment: "Equipped items",
+  job_pouch: "Job pouch",
+  pickup_pet: "Pickup pet",
+  transport: "Transport",
+  storage: "Personal storage",
+  guild: "Guild storage",
+};
+type Kind = keyof typeof containers;
+interface Snapshot {
+  at: number;
+  contents: { size: number; items: Item[] } | null;
+}
+
+export function CharacterInventory({ id, bag }: { id: string; bag?: Item[] }) {
+  const [kind, setKind] = useState<Kind>("carried");
+  const query = useQuery({
+    queryKey: ["containers", id],
+    queryFn: () =>
+      api<{ containers: Partial<Record<Kind, Snapshot>> }>(
+        `/api/characters/${encodeURIComponent(id)}/containers`,
+      ),
+    enabled: kind !== "carried",
+    refetchInterval: 10000,
+    retry: false,
+  });
+  const sample = query.data?.containers[kind];
+  const carried = kind === "carried";
+  const items = carried ? bag : sample?.contents?.items;
+  let content;
+  if (!carried && query.isError)
+    content = <p role="alert">{query.error.message}</p>;
+  else if (items?.length) content = <ItemTable items={items} />;
+  else if (items) content = <p>This container is empty.</p>;
+  else if (!carried && query.isPending)
+    content = <p role="status">Loading inventory…</p>;
+  else
+    content = (
+      <p>
+        {sample
+          ? "This container is unavailable in phBot."
+          : "Waiting for an inventory report."}
+      </p>
+    );
+  return (
+    <section className="panel">
+      <h2>Inventory</h2>
+      <label>
+        Container{" "}
+        <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
+          {Object.entries(containers).map(([key, label]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!carried && sample && !query.isError && (
+        <p>
+          Last reported {new Date(sample.at * 1000).toLocaleString()}
+          {sample.contents &&
+            ` · ${sample.contents.items.length} of ${sample.contents.size} slots occupied`}
+        </p>
+      )}
+      {content}
     </section>
   );
 }
