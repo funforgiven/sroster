@@ -391,7 +391,7 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(self.plugin.guild_container(me, None))
 
     def test_native_events_retry_without_retargeting_or_collecting_chat(self):
-        with patch.object(self.plugin.phBot, "get_item", create=True, return_value={"name":"Test elixir"}):
+        with patch.object(self.plugin.phBot, "get_item", create=True, return_value={"name":"Test bow","tid1":1,"tid2":6,"unused":"private"}):
             self.plugin.handle_event(5,"123")
             self.plugin.handle_event(4,"Test attacker")
             self.plugin.handle_event(1,"Fixture hunter")
@@ -410,7 +410,12 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(post.call_args.args[1]["events"],first)
         self.assertEqual([e["kind"] for e in first], ["rare_drop","attack","hunter","thief"])
         self.assertEqual(first[0]["amount"],123)
-        self.assertEqual(first[0]["label"],"Test elixir")
+        self.assertEqual(first[0]["label"],"Test bow")
+        self.assertEqual(first[0]["drop_item"], {"source":"equipment","tid1":1,"tid2":6})
+        with patch.object(self.plugin.phBot, "get_item", create=True, side_effect=ValueError):
+            self.plugin.handle_event(6,"124")
+        self.assertEqual(self.plugin.event_buffer[-1][1]["drop_item"], {"source":"equipment"})
+        self.assertEqual(self.plugin.event_buffer[-1][1]["amount"], 124)
 
     def test_disconnect_retries_offline_and_recovery_requires_the_same_selected_identity(self):
         plugin = self.plugin

@@ -22,6 +22,7 @@ pub struct Search {
     offset: usize,
 }
 
+pub(crate) const CATEGORIES: &[&str] = &["weapons", "armor", "shields", "accessories", "other"];
 const PAGE_SIZE: usize = 50;
 
 pub async fn search(

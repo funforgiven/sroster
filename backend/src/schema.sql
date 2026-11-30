@@ -407,3 +407,9 @@ BEGIN
     DELETE FROM guild_store_observations WHERE character=NEW.id;
     DELETE FROM inventory_containers WHERE character=NEW.id AND kind='guild';
 END;
+
+CREATE TABLE IF NOT EXISTS drop_items (
+    event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
+    source TEXT NOT NULL,
+    category TEXT
+);

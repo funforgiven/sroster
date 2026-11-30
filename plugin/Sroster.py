@@ -586,8 +586,19 @@ def handle_event(t, data):
                 return
             event["amount"] = model
             lookup = getattr(phBot, "get_item", None)
-            item = lookup(model) if lookup else None
+            try:
+                item = lookup(model) if lookup else None
+            except Exception:
+                item = None
+            # phBot callbacks 5 and 6 identify equippable drops even when the
+            # current game's item database cannot resolve the model.
+            meta = {"source": "equipment"}
+            event["drop_item"] = meta
             if isinstance(item, dict):
+                for key in ("tid1", "tid2"):
+                    value = item.get(key)
+                    if type(value) is int and 0 <= value <= 255:
+                        meta[key] = value
                 data = item.get("name")
             else:
                 data = None

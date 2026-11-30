@@ -4,15 +4,11 @@ import { api } from "./lib/api";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
 
-const groups = {
-  all: "All",
-  weapons: "Weapons",
-  armor: "Armor",
-  shields: "Shields",
-  accessories: "Accessories",
-  other: "Other",
-};
-type Category = keyof typeof groups;
+import {
+  itemCategories as groups,
+  type ItemCategory as Category,
+} from "./lib/item-categories";
+
 type Item = {
   name: string;
   category: Exclude<Category, "all">;

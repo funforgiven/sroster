@@ -1,6 +1,7 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    items::CATEGORIES,
     roster::VISIBLE,
     telemetry::{ReportTarget, installation_hash, label},
 };
@@ -13,8 +14,6 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
-
-const CATEGORIES: &[&str] = &["weapons", "armor", "shields", "accessories", "other"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -112,3 +112,129 @@ async fn adjacent_level_durations_require_uninterrupted_observations_in_the_same
         Ok(())
     }).await.unwrap();
 }
+
+#[tokio::test]
+async fn native_drop_categories_preserve_models_unknowns_and_grant_boundaries() {
+    use crate::{auth, router};
+    use axum::{body::Body, http::Request};
+    use serde_json::Value;
+    use tower::ServiceExt;
+    let (_temp, app, friend) = crate::tests::fixture().await;
+    let api = router(app.clone());
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let now = chrono::Utc::now().timestamp();
+    app.db(move |db| {
+        db.execute(
+            "UPDATE sroster_installation SET credential_digest=?1 WHERE id=1",
+            [hash],
+        )?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [now])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let send = async |events: Value| {
+        let frame = json!({"server":"Legion","name":"Blade","at":now,"events":events});
+        api.clone()
+            .oneshot(
+                Request::post("/v1/events")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(frame.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+    };
+    let get = async |query: &str| {
+        let response = api
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/history?{query}"))
+                    .header("cookie", format!("sroster_session={friend}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let data: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), 65_536)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        (status, data)
+    };
+    let item = |name: &str, model: i64, tid2: u8| {
+        json!({"id":uuid::Uuid::new_v4(),"at":now,"kind":"drop",
+        "label":name,"amount":model,"drop_item":{"source":"equipment","tid1":1,"tid2":tid2}})
+    };
+    let mut bow = item("Ébène bow", 1234, 6);
+    bow["kind"] = json!("rare_drop");
+    let mut legacy = item("Legacy", 24, 6);
+    legacy.as_object_mut().unwrap().remove("drop_item");
+    let events = json!([
+        bow,
+        item("Shield", 20, 4),
+        item("Vest", 21, 3),
+        item("Ring", 22, 5),
+        item("Avatar", 23, 13),
+        item("Unknown", 25, 200),
+        legacy
+    ]);
+    assert_eq!(send(events.clone()).await, 204);
+    assert_eq!(send(events.clone()).await, 204);
+    assert_eq!(
+        get("kind=drops").await.1["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
+    assert_eq!(
+        get("kind=equipment_drops").await.1["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+    for (category, expected) in [
+        ("weapons", "Ébène bow"),
+        ("shields", "Shield"),
+        ("armor", "Vest"),
+        ("accessories", "Ring"),
+        ("other", "Avatar"),
+    ] {
+        let response = get(&format!("kind=drops&item_type={category}")).await.1;
+        let matches = response["events"].as_array().unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0]["label"], expected);
+        assert_eq!(matches[0]["drop_item"]["category"], category);
+    }
+    assert_eq!(
+        get("kind=rare_drop&item=%C3%89B").await.1["events"][0]["amount"],
+        1234
+    );
+    assert_eq!(
+        get("kind=drops&item=1234").await.1["events"][0]["label"],
+        "Ébène bow"
+    );
+    assert_eq!(get("kind=drops&item=Blade").await.1["events"], json!([]));
+    assert!(get("kind=drops&item=Unknown").await.1["events"][0]["drop_item"]["category"].is_null());
+    assert!(get("kind=drops&item=Legacy").await.1["events"][0]["drop_item"].is_null());
+    assert_eq!(get("kind=levels&item=bow").await.0, 400);
+    assert_eq!(get("kind=drops&item_type=invalid").await.0, 400);
+    let mut bad = events[0].clone();
+    bad["kind"] = json!("death");
+    assert_eq!(send(json!([bad])).await, 400);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(get("kind=drops&item=1234").await.1["events"], json!([]));
+}

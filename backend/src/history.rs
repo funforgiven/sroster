@@ -120,6 +120,31 @@ struct Event {
     kind: String,
     label: Option<String>,
     amount: Option<i64>,
+    drop_item: Option<DropItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DropItem {
+    source: String,
+    tid1: Option<u8>,
+    tid2: Option<u8>,
+}
+
+impl DropItem {
+    fn category(&self) -> Option<&'static str> {
+        if self.tid1 != Some(1) {
+            return None;
+        }
+        match self.tid2? {
+            6 => Some("weapons"),
+            4 => Some("shields"),
+            1..=3 | 9..=11 => Some("armor"),
+            5 | 12 => Some("accessories"),
+            7 | 13 | 14 => Some("other"),
+            _ => None,
+        }
+    }
 }
 
 const PLUGIN_EVENTS: &[&str] = &[
@@ -164,6 +189,13 @@ pub async fn ingest(
             !PLUGIN_EVENTS.contains(&e.kind.as_str())
                 || (matches!(e.kind.as_str(), "game_disconnect" | "back_in_game")
                     && (e.label.is_some() || e.amount.is_some()))
+                || e.drop_item.as_ref().is_some_and(|item| {
+                    !matches!(e.kind.as_str(), "drop" | "rare_drop")
+                        || item.source != "equipment"
+                        || !e
+                            .amount
+                            .is_some_and(|model| (1..=i64::from(u32::MAX)).contains(&model))
+                })
                 || e.at < now - 86400
                 || e.at > now + 75
                 || e.label.as_deref().is_some_and(|s| !label(s, 120))
@@ -199,7 +231,14 @@ pub async fn ingest(
                 ],
             )?;
             if inserted == 1 {
-                crate::alerts::event(&tx, tx.last_insert_rowid(), &e.kind)?;
+                let id = tx.last_insert_rowid();
+                if let Some(item) = e.drop_item {
+                    tx.execute(
+                        "INSERT INTO drop_items(event,source,category) VALUES(?1,?2,?3)",
+                        params![id, item.source, item.category()],
+                    )?;
+                }
+                crate::alerts::event(&tx, id, &e.kind)?;
             }
         }
         tx.commit()?;
@@ -230,6 +269,8 @@ pub struct Filter {
     character: Option<i64>,
     q: Option<String>,
     before: Option<String>,
+    item_type: Option<String>,
+    item: Option<String>,
     mark: Option<Uuid>,
 }
 fn bad_filter() -> ApiError {
@@ -252,10 +293,21 @@ pub async fn list(
     let kind = f.kind.as_deref().unwrap_or("all");
     if kind != "all"
         && kind != "drops"
+        && kind != "equipment_drops"
         && kind != "connection"
         && kind != "levels"
         && !PLUGIN_EVENTS.contains(&kind)
         && !SERVER_EVENTS.contains(&kind)
+    {
+        return Err(bad_filter());
+    }
+    let item = f.item.as_deref().unwrap_or("").trim().to_lowercase();
+    if item.chars().count() > 120
+        || f.item_type
+            .as_ref()
+            .is_some_and(|s| !crate::items::CATEGORIES.contains(&s.as_str()))
+        || ((f.item.is_some() || f.item_type.is_some())
+            && !matches!(kind, "drops" | "equipment_drops" | "drop" | "rare_drop"))
     {
         return Err(bad_filter());
     }
@@ -274,12 +326,13 @@ pub async fn list(
         }
     };
     let kind = kind.to_string();
-    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed
-        FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id
+    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category
+        FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         WHERE {VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
         AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop'))
-        OR (?6='levels' AND e.kind IN ('level_up','job_level_up')) OR (?6='connection' AND e.kind IN
+        OR (?6='equipment_drops' AND d.source='equipment') OR (?6='levels' AND e.kind IN ('level_up','job_level_up')) OR (?6='connection' AND e.kind IN
         ('first_report','reconnected','offline','game_disconnect','back_in_game','observed_bot_stop','bot_start','bot_stop')))
+        AND (?8 IS NULL OR d.category=?8)
         AND (?7 IS NULL OR (EXISTS(SELECT 1 FROM history_mark_targets mt WHERE mt.mark=?7
             AND mt.character=e.character AND mt.account IS e.account AND mt.account IS c.account_id)
             AND NOT EXISTS(SELECT 1 FROM history_mark_existing mx WHERE mx.mark=?7 AND mx.event=e.id)))
@@ -289,7 +342,7 @@ pub async fn list(
         let mark=f.mark.map(|id|id.to_string());
         let from=match &mark {Some(id)=>marks::start(&tx,user.id,id)?,None=>start};
         let mut stmt=tx.prepare(&sql)?;
-        let mut rows=stmt.query(params![user.id,from,cursor.0,cursor.1,f.character,kind,mark])?;
+        let mut rows=stmt.query(params![user.id,from,cursor.0,cursor.1,f.character,kind,mark,f.item_type])?;
         let mut events=Vec::new();
         let mut last=None;
         let mut next=None;
@@ -297,10 +350,15 @@ pub async fn list(
             let name:String=row.get(7)?;let category:String=row.get(2)?;let description:Option<String>=row.get(3)?;
             let search=format!("{} {} {}",name,category,description.as_deref().unwrap_or("")).to_lowercase();
             if !q.is_empty()&&!search.contains(&q){continue;}
+            let amount:Option<i64>=row.get(4)?;
+            if !item.is_empty() && !description.as_deref().unwrap_or("").to_lowercase().contains(&item)
+                && !amount.is_some_and(|n| n.to_string()==item) {continue;}
+            let source:Option<String>=row.get(10)?;
+            let item_type:Option<String>=row.get(11)?;
             if events.len()==50{next=last;break;}
             let id:i64=row.get(0)?;let at:i64=row.get(1)?;
             last=Some(format!("{at}.{id}"));
-            events.push(json!({"id":id,"at":at,"kind":category,"label":description,"amount":row.get::<_,Option<i64>>(4)?,
+            events.push(json!({"id":id,"at":at,"kind":category,"label":description,"amount":amount,"drop_item":source.map(|s|json!({"source":s,"category":item_type})),
                 "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
         }
         Ok(json!({"events":events,"next":next}))

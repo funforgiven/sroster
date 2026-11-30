@@ -10,6 +10,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { api, type Party } from "./lib/api";
 import type { Mark } from "./history-mark";
+import { itemCategories, type ItemCategory } from "./lib/item-categories";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
 
@@ -20,24 +21,97 @@ import {
   type HistoryEvent,
 } from "./lib/history-events";
 
+const journals = {
+  Events: {
+    kind: "all",
+    range: "7d",
+    filter: "Event",
+    choices: kinds,
+    columns: ["Event", "Details"],
+    empty: "No matching events.",
+  },
+  Levels: {
+    kind: "levels",
+    range: "30d",
+    filter: "Progression",
+    choices: {
+      levels: "Level ups",
+      level_up: "Character",
+      job_level_up: "Job",
+    },
+    columns: ["Reached", "Time taken"],
+    empty: "No level ups in this period.",
+  },
+  Drops: {
+    kind: "drops",
+    range: "7d",
+    filter: "Drop source",
+    choices: {
+      drops: "All drops",
+      rare_drop: "Rare",
+      equipment_drops: "Equipment",
+    },
+    columns: ["Item", "Item type", "Model", "Drop"],
+    empty: "No matching drops in this period.",
+  },
+};
+type Journal = keyof typeof journals;
+const views = [
+  "Events",
+  "Drops",
+  "Levels",
+  "Guild storage",
+  "Gold",
+  "Daily summary",
+] as const;
+
+function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
+  if (view === "Levels")
+    return (
+      <>
+        <td>
+          {event.kind === "job_level_up" ? "Job level" : "Level"} {event.amount}
+        </td>
+        <td>{levelDuration(event.elapsed_seconds) ?? "Unknown"}</td>
+      </>
+    );
+  if (view === "Drops")
+    return (
+      <>
+        <td>{event.label ?? "Unknown item"}</td>
+        <td>
+          {event.drop_item?.category
+            ? itemCategories[event.drop_item.category]
+            : "Unknown"}
+        </td>
+        <td>{event.amount ?? "Unknown"}</td>
+        <td>{event.kind === "rare_drop" ? "Rare" : "Standard"}</td>
+      </>
+    );
+  return (
+    <>
+      <td>{kinds[event.kind]}</td>
+      <td>{describe(event)}</td>
+    </>
+  );
+}
+
 export function History() {
-  const [view, setView] = useState("Events");
+  const [view, setView] = useState<(typeof views)[number]>("Events");
   return (
     <>
       <h1>History</h1>
       <div className="actions history-views" aria-label="History views">
-        {["Events", "Levels", "Guild storage", "Gold", "Daily summary"].map(
-          (label) => (
-            <Button
-              key={label}
-              variant={view === label ? "default" : "outline"}
-              aria-pressed={view === label}
-              onClick={() => setView(label)}
-            >
-              {label}
-            </Button>
-          ),
-        )}
+        {views.map((label) => (
+          <Button
+            key={label}
+            variant={view === label ? "default" : "outline"}
+            aria-pressed={view === label}
+            onClick={() => setView(label)}
+          >
+            {label}
+          </Button>
+        ))}
       </div>
       {view === "Guild storage" ? (
         <Suspense fallback={<p role="status">Loading guild storage…</p>}>
@@ -52,7 +126,7 @@ export function History() {
           <DailySummary />
         </Suspense>
       ) : (
-        <EventHistory key={view} levels={view === "Levels"} />
+        <EventHistory key={view} view={view} />
       )}
     </>
   );
@@ -87,7 +161,9 @@ function MarkedStatistics({ mark }: { mark: Mark }) {
   );
 }
 
-function EventHistory({ levels }: { levels: boolean }) {
+function EventHistory({ view }: { view: Journal }) {
+  const journal = journals[view];
+  const drops = view === "Drops";
   const { mark } = useSearch({ from: "/history" });
   const navigate = useNavigate();
   const session = useSession();
@@ -119,23 +195,32 @@ function EventHistory({ levels }: { levels: boolean }) {
       void cache.invalidateQueries({ queryKey: ["history-marks"] });
     },
   });
-  const [range, setRange] = useState(levels ? "30d" : "7d");
-  const [kind, setKind] = useState(levels ? "levels" : "all");
-  const choices = levels
-    ? { levels: "Level ups", level_up: "Character", job_level_up: "Job" }
-    : kinds;
+  const [range, setRange] = useState(journal.range);
+  const [kind, setKind] = useState(journal.kind);
+  const [category, setCategory] = useState<ItemCategory>("all");
   const [character, setCharacter] = useState("");
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
   const [pages, setPages] = useState<string[]>([]);
   const cursor = pages[pages.length - 1];
-  const params = new URLSearchParams({ range, kind, q });
+  const params = new URLSearchParams({ range, kind });
+  if (q) params.set(drops ? "item" : "q", q);
+  if (drops && category !== "all") params.set("item_type", category);
   if (mark) params.set("mark", mark);
   if (character) params.set("character", character);
   if (cursor) params.set("before", cursor);
   const history = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["history", range, mark ?? "", kind, character, q, cursor ?? ""],
+    queryKey: [
+      "history",
+      range,
+      mark ?? "",
+      kind,
+      character,
+      category,
+      q,
+      cursor ?? "",
+    ],
     queryFn: () =>
       api<{ events: HistoryEvent[]; next: string | null }>(
         "/api/history?" + params,
@@ -186,7 +271,7 @@ function EventHistory({ levels }: { levels: boolean }) {
           </select>
         </label>
         <label>
-          {levels ? "Progression" : "Event"}{" "}
+          {journal.filter}{" "}
           <select
             value={kind}
             onChange={(e) => {
@@ -194,13 +279,31 @@ function EventHistory({ levels }: { levels: boolean }) {
               setPages([]);
             }}
           >
-            {Object.entries(choices).map(([v, label]) => (
+            {Object.entries(journal.choices).map(([v, label]) => (
               <option key={v} value={v}>
                 {label}
               </option>
             ))}
           </select>
         </label>
+        {drops && (
+          <label>
+            Item type{" "}
+            <select
+              value={category}
+              onChange={(e) => {
+                setCategory(e.target.value as ItemCategory);
+                setPages([]);
+              }}
+            >
+              {Object.entries(itemCategories).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           Character{" "}
           <select
@@ -219,7 +322,7 @@ function EventHistory({ levels }: { levels: boolean }) {
           </select>
         </label>
         <label>
-          Search events{" "}
+          {drops ? "Search items" : "Search events"}{" "}
           <input
             type="search"
             maxLength={120}
@@ -267,8 +370,9 @@ function EventHistory({ levels }: { levels: boolean }) {
               <tr>
                 <th>When</th>
                 <th>Character</th>
-                <th>{levels ? "Reached" : "Event"}</th>
-                <th>{levels ? "Time taken" : "Details"}</th>
+                {journal.columns.map((label) => (
+                  <th key={label}>{label}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -285,24 +389,14 @@ function EventHistory({ levels }: { levels: boolean }) {
                     <br />
                     <small>{e.server}</small>
                   </td>
-                  <td>
-                    {levels
-                      ? (e.kind === "job_level_up" ? "Job level " : "Level ") +
-                        e.amount
-                      : kinds[e.kind]}
-                  </td>
-                  <td>
-                    {levels
-                      ? (levelDuration(e.elapsed_seconds) ?? "Unknown")
-                      : describe(e)}
-                  </td>
+                  <JournalCells view={view} event={e} />
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ) : (
-        <p>{levels ? "No level ups in this period." : "No matching events."}</p>
+        <p>{journal.empty}</p>
       )}
       {(pages.length > 0 || history.data?.next) && (
         <nav className="actions" aria-label="History pages">
