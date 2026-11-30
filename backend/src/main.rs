@@ -2,6 +2,7 @@ mod account;
 mod admissions;
 mod alerts;
 mod auth;
+mod chat;
 mod commands;
 mod console;
 mod containers;
@@ -125,6 +126,7 @@ async fn clock(app: db::App) {
                     db.execute("DELETE FROM account_deletion_proofs WHERE expires<=?1", [now])?;
                     alerts::discord::prune(db, now)?;
                     alerts::push::prune(db, now)?;
+                    chat::prune(db, now)?;
                     Ok(())
                 })
                 .await
@@ -187,6 +189,8 @@ fn router(state: db::App) -> Router {
             "/api/characters/{id}/links",
             get(sharing::list_links).post(sharing::issue_link),
         )
+        .route("/api/characters/{id}/chat", get(chat::inbox))
+        .route("/api/characters/{id}/chat/pairing", axum::routing::put(chat::save_pairing))
         .route("/api/links/{id}/revoke", post(sharing::revoke_link))
         .route(
             "/api/characters/{id}/picture-links",
@@ -385,6 +389,8 @@ fn publisher_routes() -> Router<db::App> {
         )
         .route("/v1/protection", post(protection::ingest))
         .route("/v1/report", post(telemetry::ingest))
+        .route("/v1/chat/binding", post(chat::publisher_binding))
+        .route("/v1/chat/messages", post(chat::ingest))
         .route("/v1/commands/next", post(commands::next))
         .route("/v1/commands/{id}/ack", post(commands::ack))
         .route("/v1/routes/next", post(map::native::next))

@@ -203,6 +203,50 @@ CREATE TABLE IF NOT EXISTS character_events (
 CREATE INDEX IF NOT EXISTS events_by_time ON character_events(at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS events_by_character ON character_events(character,at DESC,id DESC);
 
+CREATE TABLE IF NOT EXISTS chat_pairings (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    revision INTEGER NOT NULL,
+    key_id TEXT,
+    binding TEXT UNIQUE,
+    CHECK((key_id IS NULL)=(binding IS NULL))
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    character INTEGER NOT NULL REFERENCES chat_pairings(character) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    received INTEGER NOT NULL,
+    nonce BLOB NOT NULL CHECK(length(nonce)=12),
+    ciphertext BLOB NOT NULL CHECK(length(ciphertext) BETWEEN 17 AND 3072),
+    UNIQUE(character,id),
+    UNIQUE(character,nonce)
+);
+CREATE INDEX IF NOT EXISTS chat_messages_by_character ON chat_messages(character,sequence DESC);
+CREATE INDEX IF NOT EXISTS chat_messages_by_receipt ON chat_messages(received);
+
+CREATE TRIGGER IF NOT EXISTS invalidate_chat_on_character_change
+AFTER UPDATE OF owner_id,installation_id,account_id ON sroster_character
+WHEN OLD.owner_id IS NOT NEW.owner_id OR OLD.installation_id IS NOT NEW.installation_id
+  OR OLD.account_id IS NOT NEW.account_id
+BEGIN
+    DELETE FROM chat_messages WHERE character=NEW.id;
+    UPDATE chat_pairings SET key_id=NULL,binding=NULL,revision=revision+1
+        WHERE character=NEW.id AND key_id IS NOT NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS invalidate_chat_on_installation_revocation
+AFTER UPDATE OF revoked_at ON sroster_installation
+WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
+BEGIN
+    DELETE FROM chat_messages WHERE character IN (
+        SELECT character FROM chat_pairings WHERE installation=NEW.id);
+    UPDATE chat_pairings SET key_id=NULL,binding=NULL,revision=revision+1
+        WHERE installation=NEW.id AND key_id IS NOT NULL;
+END;
+
 CREATE TABLE IF NOT EXISTS map_frames (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
     at INTEGER NOT NULL,
