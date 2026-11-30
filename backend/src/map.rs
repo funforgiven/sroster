@@ -1,5 +1,6 @@
 pub mod preferences;
 pub mod routes;
+pub mod scripts;
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -108,5 +109,7 @@ pub async fn nearby(
     Ok(Json(frame))
 }
 
+#[cfg(test)]
+mod scripts_tests;
 #[cfg(test)]
 mod tests;

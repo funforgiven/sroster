@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { post } from "./lib/api";
+import { api, post } from "./lib/api";
 import { useSession } from "./lib/session";
+import { RouteLibrary } from "./route-library";
 
 type Waypoint = { line: number; x: number; y: number; z: number };
 export type RoutePreview = {
@@ -16,25 +17,45 @@ export type RoutePreview = {
 
 export function RouteScript({
   character,
+  script,
+  setScript,
   onPreview,
   onFit,
 }: {
   character: number;
+  script: string;
+  setScript: (value: string) => void;
   onPreview: (route: RoutePreview | null) => void;
   onFit: () => void;
 }) {
   const session = useSession();
-  const [script, setScript] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
+  const url = `/api/characters/${character}/routes`;
   const preview = useMutation({
-    mutationFn: (text: string) =>
-      post<RoutePreview>(
-        `/api/characters/${character}/routes/preview`,
+    mutationFn: async (source: string | number) => {
+      const text =
+        typeof source === "string"
+          ? source
+          : (await api<{ script: string }>(`${url}/${source}`)).script;
+      const route = await post<RoutePreview>(
+        `${url}/preview`,
         session.data?.csrf_token ?? "",
         { script: text },
-      ),
+      );
+      return { text, route };
+    },
   });
-  const route = preview.data;
+  const route = preview.data?.route;
+  function show(source: string | number) {
+    onPreview(null);
+    setCopyStatus("");
+    preview.mutate(source, {
+      onSuccess: ({ text, route }) => {
+        setScript(text);
+        onPreview(route);
+      },
+    });
+  }
   function edit(value: string) {
     setScript(value);
     preview.reset();
@@ -57,7 +78,7 @@ export function RouteScript({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          preview.mutate(script, { onSuccess: onPreview });
+          show(script);
         }}
       >
         <label>
@@ -100,7 +121,8 @@ export function RouteScript({
           <p role="status">
             {Math.round(route.distance)} units ·{" "}
             {Math.round(route.estimated_seconds)} s estimated ·{" "}
-            {route.teleports} {route.teleports === 1 ? "teleport" : "teleports"} · {route.wait_ms / 1000} s waiting
+            {route.teleports} {route.teleports === 1 ? "teleport" : "teleports"}{" "}
+            · {route.wait_ms / 1000} s waiting
           </p>
           {route.skipped_lines.length > 0 && (
             <p>
@@ -134,6 +156,13 @@ export function RouteScript({
           {copyStatus && <p role="status">{copyStatus}</p>}
         </>
       )}
+      <RouteLibrary
+        character={character}
+        script={script}
+        canSave={!!route}
+        busy={preview.isPending}
+        onLoad={show}
+      />
     </details>
   );
 }

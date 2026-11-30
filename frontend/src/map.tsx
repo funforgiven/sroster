@@ -47,10 +47,14 @@ function Scene({
   focus,
   members,
   at,
+  draft,
+  onDraft,
 }: {
   focus: Located;
   members: Located[];
   at: number;
+  draft: string;
+  onDraft: (value: string) => void;
 }) {
   const [scale, setScale] = useState(1);
   const [fit, setFit] = useState<"focus" | "party" | "route">("focus");
@@ -418,6 +422,8 @@ function Scene({
       </div>
       <RouteScript
         character={focus.id}
+        script={draft}
+        setScript={onDraft}
         onPreview={(next) => {
           setRoute(next);
           if (next || fit === "route") center(next ? "route" : "focus");
@@ -469,6 +475,7 @@ export function WorldMap({
   embedded?: boolean;
 }) {
   const [selected, setSelected] = useState(character);
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
   const roster = useQuery({
     queryKey: ["party"],
     queryFn: () => api<Party>("/api/party"),
@@ -501,6 +508,10 @@ export function WorldMap({
           <Scene
             key={`${focus.id}/${focus.server}/${focus.region}`}
             focus={focus}
+            draft={drafts[focus.id] ?? ""}
+            onDraft={(value) =>
+              setDrafts((previous) => ({ ...previous, [focus.id]: value }))
+            }
             members={positions.filter(
               (c) => c.server === focus.server && c.region === focus.region,
             )}
@@ -513,6 +524,19 @@ export function WorldMap({
               : "Waiting for character positions."}
           </p>
         )}
+        {Object.entries(drafts)
+          .filter(
+            ([id, text]) => text && !positions.some((c) => c.id === Number(id)),
+          )
+          .map(([id, text]) => (
+            <details className="route-script" key={id}>
+              <summary>Recover script draft</summary>
+              <label>
+                Your script text
+                <textarea readOnly value={text} rows={5} />
+              </label>
+            </details>
+          ))}
       </div>
     </>
   );

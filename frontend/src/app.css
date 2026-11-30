@@ -499,3 +499,5 @@ body:has(.stream-page) {
   stroke: #121e22;
   stroke-width: 1;
 }
+.route-library { margin-block: 1rem; }
+.route-library form { display: flex; align-items: end; gap: .65rem; flex-wrap: wrap; margin-block: .75rem; }

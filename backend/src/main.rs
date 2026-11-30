@@ -244,6 +244,16 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/characters/{id}/nearby", get(map::nearby))
         .route(
+            "/api/characters/{id}/routes",
+            get(map::scripts::list)
+                .post(map::scripts::save)
+                .layer(axum::extract::DefaultBodyLimit::max(96 * 1024)),
+        )
+        .route(
+            "/api/characters/{id}/routes/{script_id}",
+            get(map::scripts::load).delete(map::scripts::remove),
+        )
+        .route(
             "/api/characters/{id}/routes/preview",
             post(map::routes::preview).layer(axum::extract::DefaultBodyLimit::max(96 * 1024)),
         )

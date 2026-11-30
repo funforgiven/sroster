@@ -8,7 +8,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
 };
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -126,6 +126,14 @@ pub(super) fn parse(script: &str) -> Result<Preview> {
     Ok(result)
 }
 
+pub(super) fn visible_server(db: &Connection, player: i64, character: i64) -> Result<String> {
+    Ok(db.query_row(
+        &format!("SELECT c.server FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
+        params![player, character],
+        |row| row.get(0),
+    )?)
+}
+
 pub async fn preview(
     State(app): State<App>,
     Path(id): Path<i64>,
@@ -134,11 +142,7 @@ pub async fn preview(
 ) -> Result<Json<Preview>> {
     let player = auth::csrf_user(&app, &headers).await?;
     app.db(move |db| {
-        db.query_row(
-            &format!("SELECT 1 FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
-            params![player.id, id],
-            |_| Ok(()),
-        )?;
+        visible_server(db, player.id, id)?;
         Ok(Json(parse(&input.script)?))
     })
     .await

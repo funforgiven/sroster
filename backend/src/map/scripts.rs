@@ -1,0 +1,157 @@
+use super::routes::{parse, visible_server};
+use crate::{
+    auth,
+    db::{ApiError, App, Result},
+    telemetry::label,
+};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+};
+use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[derive(Serialize)]
+struct Summary {
+    id: i64,
+    name: String,
+    created_at: i64,
+}
+
+fn summary(row: &Row<'_>) -> rusqlite::Result<Summary> {
+    Ok(Summary {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        created_at: row.get(2)?,
+    })
+}
+
+pub async fn list(
+    State(app): State<App>,
+    Path(character): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let player = auth::user(&app, &headers).await?;
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        let server = visible_server(&tx, player.id, character)?;
+        let scripts = tx
+            .prepare(
+                "SELECT id,name,created_at FROM saved_route_scripts
+             WHERE player=?1 AND server=?2 ORDER BY name COLLATE NOCASE,id",
+            )?
+            .query_map(params![player.id, server], summary)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Json(json!({"server":server,"scripts":scripts})))
+    })
+    .await
+}
+
+pub async fn load(
+    State(app): State<App>,
+    Path((character, id)): Path<(i64, i64)>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let player = auth::user(&app, &headers).await?;
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        let server = visible_server(&tx, player.id, character)?;
+        let (entry, script): (Summary, String) = tx.query_row(
+            "SELECT id,name,created_at,script FROM saved_route_scripts
+             WHERE player=?1 AND server=?2 AND id=?3",
+            params![player.id, server, id],
+            |row| Ok((summary(row)?, row.get(3)?)),
+        )?;
+        Ok(Json(json!({"entry":entry,"script":script})))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Draft {
+    name: String,
+    script: String,
+}
+
+pub async fn save(
+    State(app): State<App>,
+    Path(character): Path<i64>,
+    headers: HeaderMap,
+    Json(draft): Json<Draft>,
+) -> Result<Json<Value>> {
+    let player = auth::writer(&app, &headers).await?;
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let server = visible_server(&tx, player.id, character)?;
+        let name = draft.name.trim();
+        if !label(name, 80) {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "Enter a script name of 1 to 80 characters.",
+            ));
+        }
+        parse(&draft.script)?;
+        let existing = tx
+            .query_row(
+                "SELECT id,name,created_at,script=?4 FROM saved_route_scripts
+             WHERE player=?1 AND server=?2 AND name=?3",
+                params![player.id, server, name, draft.script],
+                |row| Ok((summary(row)?, row.get::<_, bool>(3)?)),
+            )
+            .optional()?;
+        if let Some((entry, same)) = existing {
+            if same {
+                return Ok(Json(json!(entry)));
+            }
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "A different script already has that name.",
+            ));
+        }
+        let count: i64 = tx.query_row(
+            "SELECT count(*) FROM saved_route_scripts WHERE player=?1 AND server=?2",
+            params![player.id, server],
+            |row| row.get(0),
+        )?;
+        if count >= 100 {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "This server library already contains 100 scripts.",
+            ));
+        }
+        let entry = tx.query_row(
+            "INSERT INTO saved_route_scripts(player,server,name,script,created_at)
+             VALUES(?1,?2,?3,?4,unixepoch()) RETURNING id,name,created_at",
+            params![player.id, server, name, draft.script],
+            summary,
+        )?;
+        tx.commit()?;
+        Ok(Json(json!(entry)))
+    })
+    .await
+}
+
+pub async fn remove(
+    State(app): State<App>,
+    Path((character, id)): Path<(i64, i64)>,
+    headers: HeaderMap,
+) -> Result<StatusCode> {
+    let player = auth::writer(&app, &headers).await?;
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let server = visible_server(&tx, player.id, character)?;
+        let changed = tx.execute(
+            "DELETE FROM saved_route_scripts WHERE player=?1 AND server=?2 AND id=?3",
+            params![player.id, server, id],
+        )?;
+        if changed == 0 {
+            return Err(ApiError(StatusCode::NOT_FOUND, "Resource unavailable."));
+        }
+        tx.commit()?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}

@@ -419,3 +419,13 @@ CREATE TABLE IF NOT EXISTS hidden_map_layers (
     layer TEXT NOT NULL,
     PRIMARY KEY(player,layer)
 );
+
+CREATE TABLE IF NOT EXISTS saved_route_scripts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    player INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    server TEXT NOT NULL,
+    name TEXT NOT NULL,
+    script TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(player,server,name)
+);
