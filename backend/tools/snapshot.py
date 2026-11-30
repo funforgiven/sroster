@@ -45,6 +45,9 @@ def snapshot(source, destination, restore):
                         db.execute("DELETE FROM " + table)
                 if "discord_alert_settings" in tables:
                     db.execute("UPDATE discord_alert_settings SET webhook=NULL,enabled=0,paused_until=0,revision=revision+1 WHERE webhook IS NOT NULL")
+                if "feedback" in tables:
+                    db.execute("UPDATE feedback SET relay_state=CASE WHEN relay_state='sending' THEN 'unconfirmed' ELSE 'cancelled' END,relay_after=0 WHERE relay_state IN ('queued','sending')")
+                    db.execute("UPDATE feedback SET relay_tag=NULL WHERE relay_tag IS NOT NULL")
                 if restore:
                     if "native_route_requests" in tables:
                         db.execute("DELETE FROM native_route_requests")

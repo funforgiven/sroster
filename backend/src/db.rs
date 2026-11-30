@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 48;
+const SCHEMA_VERSION: i64 = 49;
 
 #[derive(Clone)]
 pub struct App {
@@ -21,6 +21,7 @@ pub struct App {
     pub changes: watch::Sender<u64>,
     pub(crate) discord: Option<Arc<crate::alerts::discord::Discord>>,
     pub(crate) push: Option<Arc<crate::alerts::push::Push>>,
+    pub(crate) feedback: crate::feedback::Config,
 }
 
 #[derive(Debug)]
@@ -64,6 +65,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('oidc_attempts') WHERE name='feedback_entry'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE oidc_attempts ADD COLUMN feedback_entry TEXT;")?;
+    }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('character_events') WHERE name='private_owner'")?.exists([])? {
         tx.execute_batch("ALTER TABLE character_events ADD COLUMN private_owner INTEGER REFERENCES sroster_player(id) ON DELETE CASCADE")?;
     }
@@ -172,6 +176,7 @@ impl App {
             changes,
             discord: None,
             push: None,
+            feedback: Default::default(),
         };
         app.db(initialize).await?;
         Ok(app)
@@ -201,6 +206,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_48_preserves_active_sign_ins_when_adding_feedback() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE feedback;
+            ALTER TABLE oidc_attempts DROP COLUMN feedback_entry;
+            INSERT INTO oidc_attempts VALUES('fixture','state','nonce','verifier',12345);
+            PRAGMA user_version=48;").unwrap();
+        initialize(&mut db).unwrap();
+        let prior: (String, Option<String>) = db.query_row(
+            "SELECT verifier,feedback_entry FROM oidc_attempts WHERE digest='fixture'",
+            [], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(prior, ("verifier".into(), None));
+        assert!(!db.prepare("SELECT 1 FROM feedback").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_47_adds_the_system_theme_without_revising_saved_appearance() {

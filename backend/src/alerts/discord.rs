@@ -21,6 +21,7 @@ use std::{sync::Arc, time::Duration};
 pub(super) use queue::enqueue_event;
 pub(crate) use queue::prune;
 pub(crate) use worker::run;
+pub(crate) use secret::endpoint as webhook_endpoint;
 use secret::{Vault, endpoint};
 
 pub(crate) struct Discord {
@@ -32,16 +33,20 @@ impl Discord {
     fn new(key: &str) -> anyhow::Result<Self> {
         Ok(Self {
             vault: Vault::from_env(key)?,
-            http: reqwest::Client::builder()
-                .https_only(true)
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never())
-                .timeout(Duration::from_secs(8))
-                .build()
-                .map_err(|_| anyhow::anyhow!("Could not start the Discord HTTP client."))?,
+            http: webhook_client()?,
         })
     }
+}
+
+pub(crate) fn webhook_client() -> anyhow::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|_| anyhow::anyhow!("Could not start the Discord HTTP client."))
 }
 
 pub(crate) fn configured() -> anyhow::Result<Option<Arc<Discord>>> {

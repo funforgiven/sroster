@@ -35,13 +35,17 @@ class SnapshotTest(unittest.TestCase):
                     INSERT INTO web_sessions VALUES('private',1,'csrf',unixepoch()+60);
                     INSERT INTO dashboard_pins(player,encoded) VALUES(1,'fixture-digest');
                     INSERT INTO dashboard_unlocks(session) VALUES('private');
-                    INSERT INTO oidc_attempts VALUES('private','state','nonce','secret',unixepoch()+60);
+                    INSERT INTO oidc_attempts(digest,state,nonce,verifier,expires)
+                        VALUES('private','state','nonce','secret',unixepoch()+60);
                     INSERT INTO oidc_deletion_attempts
                         VALUES('delete','state','nonce','verifier','private',unixepoch(),unixepoch()+60);
                     INSERT INTO account_deletion_proofs VALUES('private','proof-digest',unixepoch()+60);
                     INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(1,1,1,X'1234');
                     INSERT INTO discord_alert_deliveries(recipient,revision,kind,occurred_at,created,due)
                         VALUES(1,1,'test',unixepoch(),unixepoch(),unixepoch());
+                    INSERT INTO feedback(id,author,request_id,category,message,created,relay_state,relay_tag) VALUES
+                        ('queued',1,'q','idea','Feedback to keep.',unixepoch(),'queued','tag'),
+                        ('sending',1,'s','idea','Feedback already claimed.',unixepoch(),'sending','tag');
                     INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
                         VALUES('phone',1,'endpoint-hash','browser-hash','private',X'0102','public-key','Phone',unixepoch());
                     INSERT INTO push_alert_deliveries(device,kind,occurred_at,created,due)
@@ -68,6 +72,8 @@ class SnapshotTest(unittest.TestCase):
                         self.assertEqual(db.execute("SELECT count(*) FROM " + table).fetchone(), (0,))
                     self.assertEqual(db.execute("SELECT count(*) FROM dashboard_pins").fetchone(), (1,))
                     self.assertEqual(db.execute("SELECT revision,enabled,webhook FROM discord_alert_settings").fetchone(), (2,0,None))
+                    self.assertEqual(db.execute("SELECT message,relay_state,relay_tag FROM feedback ORDER BY id").fetchall(),
+                                     [("Feedback to keep.", "cancelled", None), ("Feedback already claimed.", "unconfirmed", None)])
             with closing(sqlite3.connect(restored)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM alert_presence").fetchone(),(0,))
                 self.assertEqual(db.execute("SELECT count(*) FROM alert_no_progress_episodes").fetchone(), (0,))

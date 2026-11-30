@@ -22,6 +22,9 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
                 VALUES(2,'Friend-only Blade','Legion',2,2,CURRENT_TIMESTAMP,1,'{"level":24}','[]');
             INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('play',2,1);
             INSERT INTO notes VALUES('n1',1,'Owner journal','Personal body',0,'[]',0,1),('n2',2,'Friend journal','Friend-only body',0,'[]',0,1);
+            INSERT INTO feedback(id,author,request_id,category,message,created,relay_state) VALUES
+                ('owner-feedback',1,'one','idea','An owner feedback entry.',1,'not_configured'),
+                ('friend-feedback',2,'two','problem','Friend-only feedback entry.',1,'not_configured');
             INSERT INTO note_characters VALUES('n1',1),('n1',2);
             INSERT INTO roster_organization VALUES(1,3,'{"revision":3,"order":[2,1],"groups":[]}');
             INSERT INTO appearance_preferences(player,revision,character_page,icon_style,theme)
@@ -83,6 +86,8 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
         serde_json::json!([1])
     );
     assert_eq!(result["incoming_grants"][0]["access"], "play");
+    assert_eq!(result["feedback"].as_array().unwrap().len(), 1);
+    assert_eq!(result["feedback"][0]["id"], "owner-feedback");
     assert_eq!(result["appearance_preferences"], serde_json::json!([
         {"revision":3,"character_page":"simple","icon_style":"color_badge","theme":"light"}
     ]));
@@ -106,6 +111,7 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     assert_eq!(other["characters"][0]["name"], "Friend-only Blade");
     assert_eq!(other["events"].as_array().unwrap().len(), 1);
     assert_eq!(other["notes"][0]["title"], "Friend journal");
+    assert_eq!(other["feedback"][0]["id"], "friend-feedback");
     assert_eq!(other["appearance_preferences"], serde_json::json!([
         {"revision":7,"character_page":"full","icon_style":"soft_color","theme":"dark"}
     ]));

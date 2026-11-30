@@ -70,13 +70,11 @@ export function ThemeMenu({ control }: { control: Control }) {
   </Menu.Root>;
 }
 
-export function ThemeFooter({ control }: { control: Control }) {
+export function ThemeToggle({ control }: { control: Control }) {
   const next = control.dark ? "light" : "dark";
   const Icon = control.dark ? Sun : Moon;
-  return <footer className="site-footer">
-    <Button variant="outline" disabled={!control.editable} focusableWhenDisabled onClick={() => control.change(next)}>
-      <Icon aria-hidden="true" />
-      Switch to {next} theme
-    </Button>
-  </footer>;
+  return <Button variant="outline" disabled={!control.editable} focusableWhenDisabled onClick={() => control.change(next)}>
+    <Icon aria-hidden="true" />
+    Switch to {next} theme
+  </Button>;
 }

@@ -3,7 +3,7 @@ use crate::db::{ApiError, Result};
 use axum::http::StatusCode;
 use url::Url;
 
-pub(super) fn endpoint(raw: &str) -> Result<Url> {
+pub(crate) fn endpoint(raw: &str) -> Result<Url> {
     let raw = raw.trim();
     if raw.len() > 512 || raw.bytes().any(|b| b.is_ascii_control()) {
         return Err(invalid_endpoint());

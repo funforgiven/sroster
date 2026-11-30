@@ -111,7 +111,8 @@ CREATE TABLE IF NOT EXISTS oidc_attempts (
     state TEXT NOT NULL,
     nonce TEXT NOT NULL,
     verifier TEXT NOT NULL,
-    expires INTEGER NOT NULL
+    expires INTEGER NOT NULL,
+    feedback_entry TEXT
 );
 
 CREATE TABLE IF NOT EXISTS oidc_deletion_attempts (
@@ -168,6 +169,26 @@ CREATE TABLE IF NOT EXISTS notes (
     updated INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS notes_by_owner ON notes(owner,updated DESC,id);
+
+CREATE TABLE IF NOT EXISTS feedback (
+    id TEXT PRIMARY KEY,
+    author INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    request_id TEXT NOT NULL,
+    category TEXT NOT NULL CHECK(category IN ('incorrect','missing','idea','problem','translation','other')),
+    page TEXT,
+    message TEXT NOT NULL CHECK(length(message) BETWEEN 10 AND 2000),
+    contact TEXT,
+    created INTEGER NOT NULL,
+    relay_state TEXT NOT NULL CHECK(relay_state IN ('not_configured','queued','sending','sent','failed','unconfirmed','cancelled')),
+    relay_after INTEGER NOT NULL DEFAULT 0,
+    relay_attempts INTEGER NOT NULL DEFAULT 0,
+    relay_tag TEXT,
+    UNIQUE(author,request_id)
+);
+CREATE INDEX IF NOT EXISTS feedback_latest ON feedback(created DESC,id DESC);
+CREATE INDEX IF NOT EXISTS feedback_by_author ON feedback(author,created DESC,id DESC);
+CREATE INDEX IF NOT EXISTS feedback_notice_queue ON feedback(relay_after,created,id) WHERE relay_state='queued';
+
 CREATE TABLE IF NOT EXISTS note_characters (
     note TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,

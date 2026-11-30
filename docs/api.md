@@ -5,7 +5,7 @@ The Axum backend and Vite frontend run separately. Browser sessions use a server
 | Method | Route | Request or response |
 | --- | --- | --- |
 | GET | `/healthz` | Returns `{"status":"ok"}`. |
-| GET | `/auth/login` | Starts the provisioned ZITADEL authorization-code flow with PKCE. Pass `select_account=true` to choose an account at the issuer. The callback rotates the existing local session. |
+| GET | `/auth/login` | Starts the provisioned ZITADEL authorization-code flow with PKCE. Pass `select_account=true` to choose an account at the issuer. An optional `feedback_entry` UUID returns the browser to the fixed feedback detail route after sign-in. The callback rotates the existing local session. |
 | GET | `/auth/callback` | Checks the callback attempt, signed ID token, nonce, issuer, audience, authorized party and organization. Sets a new server session and redirects to the frontend. |
 | GET | `/api/session` | Returns `user` (name, friend code, `pin_configured` and `locked`), `csrf_token` and a non-credential `cache_scope` that changes with the browser session. These fields are null when signed out. |
 | POST | `/auth/logout` | Expires the server session. Returns 204. |
@@ -32,6 +32,19 @@ The list and article routes accept `locale` or use the request’s weighted `Acc
 `GET /api/public/changelog` serves curated records of website and phBot plugin development changes. Optional `kind` accepts `all`, `site` or `plugin`. The default is `all`. Optional `page` starts at 1 and each page contains up to 10 records. Records sort by timestamp from newest to oldest, then by ID for equal timestamps. An invalid kind or page zero returns 400. A page beyond the last one returns 404.
 
 The response has `locale`, `content_locale`, `entries`, `page`, `previous_page` and `next_page`. The adjacent page fields are null when that direction is unavailable. An entry includes `id`, `kind`, ISO timestamp `at`, the `build` label derived from the timestamp in its recorded offset, and `changes` as an array of English notes. Locale negotiation uses the same `locale` and weighted `Accept-Language` inputs as News. The browser translates the controls and formats the publication date in that language. The notes carry their own `content_locale`. The response uses `Content-Language: en` and is identical for anonymous and signed-in requests with the same filters and language. [Curated entries](../backend/assets/changelog.json)
+
+## Feedback
+
+Signed-in players open Feedback from the footer. The form starts with the route pathname and lets the player edit or clear it. Contact starts blank. Reviewers see the submitted fields, a receipt ID, time, and Discord notice status. Feedback is included in the submitting player's data export and removed when their account is deleted.
+
+| Method | Route | Contract |
+| --- | --- | --- |
+| GET | `/api/feedback/info` | Signed-in session required. Returns `can_review` and `discord_notices`. |
+| POST | `/api/feedback` | An unlocked session and CSRF are required. Send a UUID `request_id`, a `category` of `incorrect`, `missing`, `idea`, `problem`, `translation` or `other`, `message` of 10–2000 characters after trimming, and optional `page` and `contact` fields of 240 and 160 characters respectively. Returns 201 with `{id,created}`. An identical retry returns the same receipt with 200. Changes under the same request ID return 409. Distinct submissions from an account are spaced at least 15 seconds apart. |
+| GET | `/api/feedback/review` | An unlocked reviewer session is required. Returns `{entries,next_offset}` with up to 50 entries, most recent first. Supply the returned offset to continue. |
+| GET | `/api/feedback/review/{id}` | An unlocked reviewer session is required. Returns a single entry with `id`, `created`, `category`, `page`, `message`, `contact` and `relay_state`. |
+
+`SROSTER_FEEDBACK_REVIEWERS` lists the exact ZITADEL subjects permitted to review. The optional `SROSTER_FEEDBACK_WEBHOOK` queues a Discord notice with the reviewer-only link. In Sroster the notice and full feedback receipt have independent statuses. The Discord message carries the link alone. A confirmed rate limit can be retried. Ambiguous results are recorded as unconfirmed. Replacing a webhook cancels pending notices for its prior destination, and taking a private snapshot cancels pending notices in the copy. [Discord webhook documentation](https://docs.discord.com/developers/resources/webhook#execute-webhook)
 
 ## Account nickname
 

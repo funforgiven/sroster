@@ -11,6 +11,7 @@ mod commands;
 mod console;
 mod containers;
 mod db;
+mod feedback;
 mod gold;
 mod guild_storage;
 mod history;
@@ -82,6 +83,10 @@ async fn main() -> anyhow::Result<()> {
     state.push = alerts::push::configured()?;
     if state.push.is_some() {
         tokio::spawn(alerts::push::run(state.clone()));
+    }
+    state.feedback = feedback::Config::configured()?;
+    if state.feedback.notices_enabled() {
+        tokio::spawn(feedback::run(state.clone()));
     }
     tokio::spawn(clock(state.clone()));
     let app = router(state.clone());
@@ -171,6 +176,10 @@ fn router(state: db::App) -> Router {
         .route("/auth/callback", get(auth::callback))
         .route("/auth/logout", post(auth::logout))
         .route("/api/session", get(auth::session))
+        .route("/api/feedback", post(feedback::submit).layer(axum::extract::DefaultBodyLimit::max(32768)))
+        .route("/api/feedback/info", get(feedback::info))
+        .route("/api/feedback/review", get(feedback::inbox))
+        .route("/api/feedback/review/{id}", get(feedback::detail))
         .route("/api/session/lock/setup", post(auth::dashboard_lock::setup))
         .route("/api/session/lock", post(auth::dashboard_lock::lock))
         .route("/api/session/unlock", post(auth::dashboard_lock::unlock))

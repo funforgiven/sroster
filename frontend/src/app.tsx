@@ -32,7 +32,8 @@ import { parseCharacterPanel, type CharacterPanel } from "./lib/character-panels
 import { gallerySearch } from "./lib/layout-gallery";
 import { localeSearch } from "./lib/locale";
 import { type ChangelogSearch } from "./changelog";
-import { ThemeFooter, ThemeMenu, useDashboardTheme } from "./theme";
+import { ThemeMenu, ThemeToggle, useDashboardTheme } from "./theme";
+import { FeedbackControls } from "./feedback";
 import "./app.css";
 
 const queries = new QueryClient({
@@ -53,6 +54,7 @@ function DashboardLayout() {
   const galleryPage = pathname === "/layouts" || pathname.startsWith("/layouts/");
   const newsPage = pathname === "/news" || pathname.startsWith("/news/");
   const changelogPage = pathname.replace(/\/$/, "") === "/changelog";
+  const feedbackReviewPage = pathname === "/feedback/review" || pathname.startsWith("/feedback/review/");
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
   const online = useLiveRoster(!!user && !publicPage);
   const appearance = useAppearance(!!user);
@@ -123,7 +125,7 @@ function DashboardLayout() {
         {!publicPage && user?.locked && (
           <p role="status">Dashboard locked. Live views are read-only.</p>
         )}
-        {publicPage || marketPage || galleryPage || newsPage || changelogPage ? (
+        {publicPage || marketPage || galleryPage || newsPage || changelogPage || feedbackReviewPage ? (
           <Outlet />
         ) : session.isPending ? (
           <p role="status">Opening Sroster…</p>
@@ -151,7 +153,11 @@ function DashboardLayout() {
           {pathname === "/" && <Suspense fallback={null}><RecentNews /></Suspense>}
         </>}
       </main>
-      {user && <ThemeFooter control={theme} />}
+      {user && <footer className="site-footer">
+        <FeedbackControls key={session.data?.cache_scope} page={pathname} scope={session.data?.cache_scope ?? null}
+          csrf={session.data?.csrf_token ?? ""} locked={user.locked} />
+        <ThemeToggle control={theme} />
+      </footer>}
     </>
   );
 }
@@ -321,6 +327,17 @@ const items = createRoute({
   path: "/items",
   component: lazyRouteComponent(() => import("./items"), "ItemSearch"),
 });
+const FeedbackReview = lazyRouteComponent(() => import("./feedback-review"), "FeedbackReview");
+const feedbackInbox = createRoute({
+  getParentRoute: () => root,
+  path: "/feedback/review",
+  component: () => <FeedbackReview />,
+});
+const feedbackEntry = createRoute({
+  getParentRoute: () => root,
+  path: "/feedback/review/$id",
+  component: () => <FeedbackReview id={feedbackEntry.useParams().id} />,
+});
 const overlay = createRoute({
   getParentRoute: () => root,
   path: "/overlay",
@@ -350,6 +367,8 @@ const router = createRouter({
     news,
     newsArticle,
     changelog,
+    feedbackInbox,
+    feedbackEntry,
     notes,
     alerts,
     notifications,

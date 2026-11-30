@@ -83,6 +83,10 @@ Opened the reference Changelog in the signed-in browser. Site and Plugin selecte
 
 Sroster now serves 19 curated development entries from Git history through a public API and a separate Changelog page. Verify the first and last pages and a one-page filter, reload and browser history, the invalid-page recovery link, language selection and original build date in another time zone, and keyboard and touch access. Repeat the public comparison alongside News. [Changelog API](docs/api.md#public-changelog) · [Curated entries](backend/assets/changelog.json)
 
+#### Feedback — 2026-12-01
+
+Sroster’s footer opens the six-category form with the current pathname and blank optional contact. Schema v49 adds the private inbox, durable receipts and a UUID-only login continuation for reviewer links. The submission text and contact stay in the inbox. A configured Discord webhook receives a reviewer-only link. The optional destination remains unset for this implementation pass. Verify form validation and focus, query and fragment exclusion, cancellation, a lost-response retry, reviewer access from a new sign-in, account export and deletion, and disposable Discord delivery including rate limits and snapshot restore. [Feedback API](docs/api.md#feedback)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

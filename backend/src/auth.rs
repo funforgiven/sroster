@@ -26,7 +26,7 @@ pub mod dashboard_lock;
 pub mod deletion;
 pub mod sessions;
 
-const ISSUER: &str = "https://auth.cloud.fahrican.com";
+pub(crate) const ISSUER: &str = "https://auth.cloud.fahrican.com";
 type Client = CoreClient<
     EndpointSet,
     EndpointNotSet,
@@ -105,6 +105,7 @@ pub(crate) fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 pub struct LoginOptions {
     #[serde(default)]
     select_account: bool,
+    feedback_entry: Option<uuid::Uuid>,
 }
 
 #[derive(Clone, Copy)]
@@ -156,12 +157,14 @@ pub async fn login(
     let (url, state, nonce) = authorization_url(&client, challenge, prompt);
     let binding = random();
     let hash = digest(&binding);
+    let feedback_entry = options.feedback_entry.map(|id| id.to_string());
     app.db(move |db| {
         let tx = db.transaction()?;
         tx.execute("DELETE FROM oidc_attempts WHERE expires <= unixepoch()", [])?;
         tx.execute(
-            "INSERT INTO oidc_attempts VALUES (?1,?2,?3,?4,unixepoch()+600)",
-            params![hash, state.secret(), nonce.secret(), verifier.secret()],
+            "INSERT INTO oidc_attempts(digest,state,nonce,verifier,expires,feedback_entry)
+             VALUES (?1,?2,?3,?4,unixepoch()+600,?5)",
+            params![hash, state.secret(), nonce.secret(), verifier.secret(), feedback_entry],
         )?;
         tx.commit()?;
         Ok(())
@@ -188,14 +191,15 @@ pub async fn callback(
 ) -> Result<Response> {
     let binding = read_cookie(&headers, "sroster_login").ok_or_else(denied)?;
     let Callback { state, code } = query;
-    let (nonce, verifier, deletion_attempt) = app.db(move |db| {
+    let (nonce, verifier, deletion_attempt, feedback_entry): (_, _, _, Option<String>) = app.db(move |db| {
         let hash = digest(&binding);
         if let Some((nonce, verifier, session, started)) = deletion::consume_attempt(db, &hash, &state)? {
-            return Ok((nonce, verifier, Some((session, started))));
+            return Ok((nonce, verifier, Some((session, started)), None));
         }
         db.query_row(
-            "DELETE FROM oidc_attempts WHERE digest=?1 AND state=?2 AND expires>unixepoch() RETURNING nonce,verifier",
-            params![hash,state], |r| Ok((r.get(0)?,r.get(1)?,None)),
+            "DELETE FROM oidc_attempts WHERE digest=?1 AND state=?2 AND expires>unixepoch()
+             RETURNING nonce,verifier,feedback_entry",
+            params![hash,state], |r| Ok((r.get(0)?,r.get(1)?,None,r.get(2)?)),
         ).optional()?.ok_or_else(denied)
     }).await?;
     let Some(code) = code else {
@@ -256,7 +260,8 @@ pub async fn callback(
         tx.commit()?;
         Ok(forget)
     }).await?;
-    let mut response = Redirect::to("/").into_response();
+    let destination = login_destination(feedback_entry.as_deref());
+    let mut response = Redirect::to(&destination).into_response();
     response.headers_mut().append(
         header::SET_COOKIE,
         cookie(&app, "sroster_login", "", 0, "/auth"),
@@ -269,6 +274,11 @@ pub async fn callback(
         crate::alerts::push::forget_browser(&app,response.headers_mut());
     }
     Ok(response)
+}
+
+fn login_destination(feedback_entry: Option<&str>) -> String {
+    feedback_entry.and_then(|entry| uuid::Uuid::parse_str(entry).ok())
+        .map_or_else(|| "/".to_owned(), |id| format!("/feedback/review/{id}"))
 }
 
 fn verified_profile<'a>(

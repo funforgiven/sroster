@@ -8,6 +8,15 @@ use rsa::{
 };
 
 #[test]
+fn feedback_login_can_return_only_to_a_fixed_review_route() {
+    let id = "5cb7142d-d4f8-494e-a0f1-00e30d410834";
+    assert_eq!(login_destination(Some(id)), format!("/feedback/review/{id}"));
+    for invalid in [None, Some("https://example.test"), Some("//example.test"), Some("/feedback/review/")] {
+        assert_eq!(login_destination(invalid), "/");
+    }
+}
+
+#[test]
 fn signed_tokens_require_the_issuer_client_nonce_expiry_and_provisioned_organization() {
     let key = RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap();
     let public:CoreJsonWebKey=serde_json::from_value(json!({
