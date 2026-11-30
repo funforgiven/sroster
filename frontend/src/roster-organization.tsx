@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { RosterCommands } from "./roster-commands";
 import { GrantForm } from "./management";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -352,6 +353,17 @@ export function OrganizedRoster({
           </Button>
         )}
       </div>
+      {selected.length > 0 &&
+        selected.every((m) => m.access === "owner" || m.access === "play") && (
+          <RosterCommands
+            key={selected
+              .map((m) => m.id)
+              .sort((a, b) => a - b)
+              .join(",")}
+            members={selected}
+            csrf={csrf}
+          />
+        )}
       {sharing && allOwned && (
         <GrantForm
           scope="character"

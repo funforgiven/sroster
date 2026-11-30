@@ -1,3 +1,4 @@
+pub mod batch;
 mod training;
 use crate::{
     auth,
@@ -71,33 +72,54 @@ pub async fn queue(
 ) -> Result<(StatusCode, Json<Value>)> {
     let user = auth::writer(&app, &headers).await?;
     let parameters = training::parameters(&req.action, req.parameters)?;
-    let key = req.request_id.to_string();
-    let command = app.db(move |db| {
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let sql = format!("SELECT c.installation_id,unixepoch()-unixepoch(c.received_at),i.revoked_at IS NULL,c.latest
-            FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id WHERE {PLAY} AND c.id=?2");
-        let (installation, age, active, latest): (i64, i64, bool, Value) = tx
-            .query_row(&sql, params![user.id, id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, stored_json(r.get(3)?)?)))
-            .optional()?.ok_or_else(hidden)?;
-        let prior = tx.query_row("SELECT id,target,action,parameters FROM gameplay_commands WHERE actor=?1 AND request_id=?2",
-            params![user.id, key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, stored_json(r.get(3)?)?))).optional()?;
-        if let Some((old, target, action, old_parameters)) = prior {
-            if target == id && req.action == action && parameters == old_parameters {
-                return Ok(old);
-            }
-            return Err(ApiError(StatusCode::CONFLICT, "Request ID already used."));
-        }
-        if age > 90 || !active || !training::enabled(&req.action, &parameters, &latest) {
-            return Err(ApiError(StatusCode::CONFLICT, "The target is offline, the control is disabled, or the setting has changed."));
-        }
-        let cmd = uuid::Uuid::new_v4().to_string();
-        tx.execute("INSERT INTO gameplay_commands (id,request_id,actor,target,installation,action,parameters,status,created,expires)
-            VALUES (?1,?2,?3,?4,?5,?6,?7,'queued',unixepoch(),unixepoch()+60)",
-            params![cmd, key, user.id, id, installation, req.action, parameters.to_string()])?;
-        tx.commit()?;
-        Ok(cmd)
-    }).await?;
+    let command = app
+        .db(move |db| {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let command = enqueue(&tx, user.id, id, &req.action, req.request_id, &parameters)?;
+            tx.commit()?;
+            Ok(command)
+        })
+        .await?;
     Ok((StatusCode::ACCEPTED, Json(json!({"id":command}))))
+}
+
+// Single and bulk actions use the same checks inside the caller's transaction.
+fn enqueue(
+    db: &Connection,
+    actor: i64,
+    character: i64,
+    action: &str,
+    request_id: uuid::Uuid,
+    parameters: &Value,
+) -> Result<String> {
+    let key = request_id.to_string();
+    let sql = format!("SELECT c.installation_id,unixepoch()-unixepoch(c.received_at),i.revoked_at IS NULL,c.latest
+        FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id WHERE {PLAY} AND c.id=?2");
+    let (installation, age, active, latest): (i64, i64, bool, Value) = db
+        .query_row(&sql, params![actor, character], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, stored_json(r.get(3)?)?))
+        })
+        .optional()?
+        .ok_or_else(hidden)?;
+    let prior = db.query_row("SELECT id,target,action,parameters FROM gameplay_commands WHERE actor=?1 AND request_id=?2",
+        params![actor, key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, stored_json(r.get(3)?)?))).optional()?;
+    if let Some((old, target, previous, old_parameters)) = prior {
+        if target == character && action == previous && parameters == &old_parameters {
+            return Ok(old);
+        }
+        return Err(ApiError(StatusCode::CONFLICT, "Request ID already used."));
+    }
+    if age > 90 || !active || !training::enabled(action, parameters, &latest) {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "The target is offline, the control is disabled, or the setting has changed.",
+        ));
+    }
+    let cmd = uuid::Uuid::new_v4().to_string();
+    db.execute("INSERT INTO gameplay_commands (id,request_id,actor,target,installation,action,parameters,status,created,expires)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,'queued',unixepoch(),unixepoch()+60)",
+        params![cmd, key, actor, character, installation, action, parameters.to_string()])?;
+    Ok(cmd)
 }
 
 fn stored_json(raw: String) -> rusqlite::Result<Value> {

@@ -204,6 +204,8 @@ fn router(state: db::App) -> Router {
         .route("/api/history", get(history::list))
         .route("/api/items", get(items::search))
         .route("/api/party", get(roster::party))
+        .route("/api/commands/batch", post(commands::batch::queue))
+        .route("/api/commands/receipts", get(commands::batch::receipts))
         .route(
             "/api/roster/columns",
             get(organization::columns::get).put(organization::columns::save),
