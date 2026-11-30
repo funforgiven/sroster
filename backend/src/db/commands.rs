@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 47 {
+    if version >= 55 {
         return Ok((false, false));
     }
     let commands = tx
@@ -95,14 +95,15 @@ mod tests {
 
     #[test]
     fn upgrading_keeps_queue_order_schedule_links_and_original_accounts() {
-        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35, 36, 37, 44, 46] {
+        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35, 36, 37, 44, 46, 54] {
             check_command_upgrade(version);
         }
     }
 
     fn check_command_upgrade(version: i64) {
         let mut db = Connection::open_in_memory().unwrap();
-        let schema = include_str!("../schema.sql").replace(",'set_auto_configure'", "");
+        let schema = include_str!("../schema.sql").replace(",'set_bot_notifications'", "");
+        let schema = if version < 47 { schema.replace(",'set_auto_configure'", "") } else { schema };
         let schema = if version < 45 { schema.replace(",'set_trace'", "") } else { schema };
         let schema = if version < 37 { schema.replace(",'assign_training_script'", "") } else { schema };
         let schema = if version < 36 { schema.replace(",'edit_training_area'", "") } else { schema };
@@ -121,7 +122,8 @@ mod tests {
         let schema = if version < 5 { schema.replace(",'set_profile'", "") } else { schema };
         let schema = if version < 3 { schema.replace(",'sort_inventory'", "") } else { schema };
         db.execute_batch(&schema).unwrap();
-        db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+        db.execute_batch("DROP TABLE bot_notification_frames;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
             INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1),(2,'Legion',14,1);
             INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
@@ -204,6 +206,11 @@ mod tests {
                 INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
                 VALUES(160,'previous-trace-settings','req-33',1,1,1,'set_trace','dispatched',0,60);").unwrap();
         }
+        if version == 54 {
+            db.execute_batch("INSERT INTO auto_configure_frames VALUES(1,1,2,'Hunt',1,'{\"options.Auto Configure\":false}',NULL);
+                INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(161,'previous-auto-configure','req-35',1,1,1,'set_auto_configure','dispatched',0,60);").unwrap();
+        }
         initialize(&mut db).unwrap();
         if version == 32 {
             let (status, account): (String, i64) = db.query_row(
@@ -262,6 +269,15 @@ mod tests {
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))).unwrap();
             assert_eq!(previous, (160, "dispatched".into(), 2));
             assert!(!db.prepare("SELECT 1 FROM auto_configure_frames").unwrap().exists([]).unwrap());
+        }
+        if version == 54 {
+            let previous = db.query_row("SELECT g.rowid,g.status,c.account,p.settings FROM gameplay_commands g
+                JOIN command_accounts c ON c.command=g.id JOIN auto_configure_frames p ON p.character=g.target
+                WHERE g.id='previous-auto-configure'", [], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, String>(3)?))
+            }).unwrap();
+            assert_eq!(previous, (161, "dispatched".into(), 2, r#"{"options.Auto Configure":false}"#.into()));
+            assert!(!db.prepare("SELECT 1 FROM bot_notification_frames").unwrap().exists([]).unwrap());
         }
         assert_eq!(
             db.query_row(
@@ -325,6 +341,8 @@ mod tests {
             VALUES('trace-options','req-32',1,1,1,'set_trace','queued',0,60);
             INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
             VALUES('auto-configure','req-34',1,1,1,'set_auto_configure','queued',0,60);
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('notifications','req-36',1,1,1,'set_bot_notifications','queued',0,60);
             UPDATE schedules SET action='disconnect';").unwrap();
         if version >= 19 {
             assert_eq!(db.query_row("SELECT action FROM gameplay_commands WHERE id='previous-trace'", [], |r| r.get::<_, String>(0)).unwrap(), "stop_trace");

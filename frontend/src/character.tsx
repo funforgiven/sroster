@@ -2,7 +2,7 @@ import { lazy, Suspense, useState, type ComponentProps } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
-  Backpack, BookOpen, Bot, Building2, ChartNoAxesCombined, Coins, Crosshair,
+  Backpack, Bell, BookOpen, Bot, Building2, ChartNoAxesCombined, Coins, Crosshair,
   FlaskConical, GraduationCap, LayoutDashboard, Map, MessageCircle, Monitor,
   Package, PawPrint, ScrollText, Settings, Share2, Shield, Store, Swords, UserRound, Users, Wallet,
 } from "lucide-react";
@@ -70,6 +70,7 @@ const panelIcons = {
   protection: { icon: Shield },
   town: { icon: Store },
   "auto-configure": { icon: Settings },
+  notifications: { icon: Bell },
   party: { icon: Users, tone: "lilac" },
   players: { icon: UserRound, tone: "lilac" },
   guild: { icon: Building2, tone: "lilac" },
@@ -269,6 +270,10 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "auto-configure": return <div className="stack">
         <Gameplay key={`${id}:${canWrite}`} {...gameplay} variant="profile" />
         <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay} panel="auto_configure" section="Options" />
+      </div>;
+      case "notifications": return <div className="stack">
+        <p>Manage phBot notifications and local logs for this profile. For Sroster delivery, open <Link to="/alerts">Alerts</Link>.</p>
+        <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay} panel="bot_notifications" expanded />
       </div>;
       case "party": return <CharacterParty key={`${id}:${canWrite}`} {...gameplay} reportedCount={partyCount} />;
       case "players": return <div className="stack">

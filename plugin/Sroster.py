@@ -438,6 +438,17 @@ TRACE_FIELDS = {"trace": {
 AUTO_CONFIGURE_SECTIONS = {"options": None}
 AUTO_CONFIGURE_FIELDS = {"options": {"Auto Configure": ("toggle", None)}}
 
+BOT_NOTIFICATION_SECTIONS = {"notification": "Notification"}
+BOT_NOTIFICATION_FIELDS = {
+    "notification": {key: ("toggle", None) for key in (
+        "Drop", "Death", "Level Up", "Disconnect", "Private Message", "GM Spawned",
+        "Stall", "Rare Drop", "Quest Completed", "Select Character", "Alchemy Finished",
+        "PvP Kill", "PvP Kill Notice", "PvP Kill Combine", "Joined", "Hide EXP Logs",
+        "Hide Gold Logs", "Hide Walk Logs", "Hide Skill Logs", "Hide Return Reason",
+        "Hide Condition Skill Logs", "Chat Logging", "Notification Logging",
+    )},
+}
+
 PARTY_SECTIONS = {"party": "Party"}
 PARTY_FIELDS = {
     "party": {
@@ -512,6 +523,10 @@ def auto_configure_fields(profile):
     return read_profile_fields(profile, AUTO_CONFIGURE_SECTIONS, AUTO_CONFIGURE_FIELDS)
 
 
+def bot_notification_fields(profile):
+    return read_profile_fields(profile, BOT_NOTIFICATION_SECTIONS, BOT_NOTIFICATION_FIELDS)
+
+
 def party_fields(profile):
     native = profile.get("Party") if isinstance(profile, dict) else None
     if not isinstance(native, dict):
@@ -549,6 +564,10 @@ def trace_revision(session, profile, values):
 
 def auto_configure_revision(session, profile, values):
     return mastery_revision(session, "auto_configure:" + profile, values)
+
+
+def bot_notification_revision(session, profile, values):
+    return mastery_revision(session, "bot_notifications:" + profile, values)
 
 
 def valid_member_list_edit(previous, desired, unit):
@@ -610,6 +629,10 @@ def edit_trace(saved, current, changes):
 
 def edit_auto_configure(saved, current, changes):
     return edit_profile_fields(saved, current, changes, AUTO_CONFIGURE_SECTIONS, AUTO_CONFIGURE_FIELDS)
+
+
+def edit_bot_notifications(saved, current, changes):
+    return edit_profile_fields(saved, current, changes, BOT_NOTIFICATION_SECTIONS, BOT_NOTIFICATION_FIELDS)
 
 
 def edit_party(saved, current, changes):
@@ -2607,7 +2630,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                                         ("party", party_fields, party_revision),
                                         ("training", training_fields, training_revision),
                                         ("trace", trace_fields, trace_revision),
-                                        ("auto_configure", auto_configure_fields, auto_configure_revision)):
+                                        ("auto_configure", auto_configure_fields, auto_configure_revision),
+                                        ("bot_notifications", bot_notification_fields, bot_notification_revision)):
         values = reader(profile)
         revision = None
         if (values and writable_profile and data.get("bot_controls") is True
@@ -3439,6 +3463,7 @@ PROFILE_WRITES = {
     "set_training": ("training", "changes"),
     "set_trace": ("trace", "changes"),
     "set_auto_configure": ("auto_configure", "changes"),
+    "set_bot_notifications": ("bot_notifications", "changes"),
     "edit_training_area": ("training_area_edit", "changes"),
 }
 PROFILE_FIELD_WRITES = {
@@ -3449,6 +3474,7 @@ PROFILE_FIELD_WRITES = {
     "set_training": (training_fields, training_revision, edit_training),
     "set_trace": (trace_fields, trace_revision, edit_trace),
     "set_auto_configure": (auto_configure_fields, auto_configure_revision, edit_auto_configure),
+    "set_bot_notifications": (bot_notification_fields, bot_notification_revision, edit_bot_notifications),
     "edit_training_area": (editable_training_areas, training_area_edit_revision, edit_training_area),
 }
 

@@ -6,11 +6,12 @@ import { profileLabel } from "./native-selection";
 
 type Setting = number | boolean | string | string[];
 type Draft = string | boolean | string[];
-type Panel = "protection" | "attack" | "town" | "party" | "training" | "trace" | "auto_configure";
+type Panel = "protection" | "attack" | "town" | "party" | "training" | "trace" | "auto_configure" | "bot_notifications";
 
 const panelTitles: Record<Panel, string> = {
   attack: "Attack", protection: "Protection", town: "Town", party: "Party",
   training: "Training", trace: "Trace", auto_configure: "Auto configure",
+  bot_notifications: "Bot notifications",
 };
 
 type Field = {
@@ -309,6 +310,7 @@ export function SavedProfileSettings({
   const [localSection, setSection] = useState({
     attack: "Attack", protection: "Potions", town: "Options", party: "Options", training: "Collision", trace: "Options",
     auto_configure: "Options",
+    bot_notifications: "Events",
   }[panel]);
   const section = externalSection ?? localSection;
   const observe = visible && (open || externalSection !== undefined);

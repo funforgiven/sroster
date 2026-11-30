@@ -66,6 +66,9 @@ static TRACE: LazyLock<Vec<Field>> = LazyLock::new(|| {
 static AUTO_CONFIGURE: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("auto-configure-fields.json")).expect("valid auto configure field catalog")
 });
+static BOT_NOTIFICATIONS: LazyLock<Vec<Field>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("bot-notification-fields.json")).expect("valid bot notification field catalog")
+});
 
 #[derive(Clone, Copy)]
 pub(crate) enum Panel {
@@ -76,6 +79,7 @@ pub(crate) enum Panel {
     Training,
     Trace,
     AutoConfigure,
+    BotNotifications,
 }
 
 impl Panel {
@@ -88,6 +92,7 @@ impl Panel {
             Self::Training => &TRAINING,
             Self::Trace => &TRACE,
             Self::AutoConfigure => &AUTO_CONFIGURE,
+            Self::BotNotifications => &BOT_NOTIFICATIONS,
         }
     }
 
@@ -104,6 +109,7 @@ impl Panel {
             Self::Training => ("training_frames", "training_edit_revision", "training_edit_keys"),
             Self::Trace => ("trace_settings_frames", "trace_edit_revision", "trace_edit_keys"),
             Self::AutoConfigure => ("auto_configure_frames", "auto_configure_edit_revision", "auto_configure_edit_keys"),
+            Self::BotNotifications => ("bot_notification_frames", "bot_notifications_edit_revision", "bot_notifications_edit_keys"),
         }
     }
 
@@ -116,6 +122,7 @@ impl Panel {
             "set_training" => Some(Self::Training),
             "set_trace" => Some(Self::Trace),
             "set_auto_configure" => Some(Self::AutoConfigure),
+            "set_bot_notifications" => Some(Self::BotNotifications),
             _ => None,
         }
     }
@@ -129,6 +136,7 @@ impl Panel {
             "training_settings" => Some(Self::Training),
             "trace_settings" => Some(Self::Trace),
             "auto_configure" => Some(Self::AutoConfigure),
+            "bot_notifications" => Some(Self::BotNotifications),
             _ => None,
         }
     }
@@ -435,6 +443,10 @@ pub async fn auto_configure(State(app): State<App>, Path(id): Path<i64>, headers
     get(Panel::AutoConfigure, app, id, headers).await
 }
 
+pub async fn bot_notifications(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    get(Panel::BotNotifications, app, id, headers).await
+}
+
 pub async fn ingest_protection(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Protection, app, headers, frame).await
 }
@@ -461,6 +473,10 @@ pub async fn ingest_trace(State(app): State<App>, headers: HeaderMap, Json(frame
 
 pub async fn ingest_auto_configure(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::AutoConfigure, app, headers, frame).await
+}
+
+pub async fn ingest_bot_notifications(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest(Panel::BotNotifications, app, headers, frame).await
 }
 
 #[cfg(test)]

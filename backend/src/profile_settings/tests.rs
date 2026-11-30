@@ -416,6 +416,100 @@ async fn auto_configure_reads_and_edits_an_observed_boolean_in_the_current_scope
 }
 
 #[tokio::test]
+async fn bot_notifications_save_observed_booleans_for_the_current_profile() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let get = async || api.clone().oneshot(Request::get("/api/characters/1/bot_notifications")
+        .header("cookie", format!("sroster_session={friend}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    let read = async || {
+        let response = get().await;
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let revision = "a".repeat(64);
+    let report = |at, profile: &str, edit: bool| {
+        let mut body = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+            "profile":profile,"bot_controls":true});
+        if edit {
+            body["bot_notifications_edit_revision"] = json!(revision);
+            body["bot_notifications_edit_keys"] = json!(["notification.Drop","notification.Chat Logging"]);
+        }
+        body
+    };
+    let frame = |at, profile: &str, rev: Option<&str>, values: Value| json!({
+        "server":"Legion","name":"Blade","at":at,"profile":profile,"revision":rev,"values":values
+    });
+    let queue = async |changes: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}"))
+        .header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"set_bot_notifications","request_id":uuid::Uuid::new_v4(),
+            "parameters":{"profile":"Hunt","expected_revision":revision,"changes":changes}
+        }).to_string())).unwrap()).await.unwrap().status();
+
+    let path = "/v1/bot_notifications";
+    let saved = json!({"notification.Drop":true,"notification.Chat Logging":false});
+    let changes = json!({"notification.Drop":false,"notification.Chat Logging":true});
+    assert_eq!(send("/v1/report", report(at, "Hunt", false)).await.status(), 204);
+    assert_eq!(send(path, frame(at, "Hunt", None, saved.clone())).await.status(), 204);
+    let read_only = read().await;
+    assert_eq!(read_only["values"], saved);
+    assert!(read_only["revision"].is_null());
+
+    assert_eq!(send("/v1/report", report(at + 1, "Hunt", true)).await.status(), 204);
+    let rev = Some(revision.as_str());
+    for invalid in [json!({"notification.Drop":1}), json!({"notification.Contents":"private text"})] {
+        assert_eq!(send(path, frame(at + 1, "Hunt", rev, invalid)).await.status(), 400);
+    }
+    assert_eq!(send(path, frame(at + 1, "Camp", rev, saved.clone())).await.status(), 409);
+    assert_eq!(send(path, frame(at + 1, "Hunt", rev, json!({"notification.Drop":true}))).await.status(), 409);
+    assert_eq!(send(path, frame(at + 1, "Hunt", rev, saved)).await.status(), 204);
+    assert_eq!(read().await["revision"], revision.as_str());
+    assert_eq!(queue(changes.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(json!({"notification.Drop":"false"})).await, 400);
+    assert_eq!(queue(json!({"notification.Notification Logging":true})).await, 409);
+    assert_eq!(queue(changes.clone()).await, 202);
+    let target = json!({"server":"Legion","name":"Blade"});
+    let claimed = send("/v1/commands/next", target.clone()).await;
+    assert_eq!(claimed.status(), 200);
+    let claim: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(claim["command"]["action"], "set_bot_notifications");
+    assert_eq!(claim["command"]["parameters"]["changes"], changes);
+
+    assert_eq!(queue(changes.clone()).await, 202);
+    assert_eq!(send("/v1/report", report(at + 2, "Camp", false)).await.status(), 204);
+    assert!(read().await["values"].is_null());
+    assert_eq!(queue(changes).await, 409);
+    let rejected = send("/v1/commands/next", target).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(rejected.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(claim["command"].is_null());
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(get().await.status(), 404);
+}
+
+#[tokio::test]
 async fn town_commands_bind_to_the_independent_saved_profile_frame() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

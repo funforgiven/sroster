@@ -37,6 +37,7 @@ const labels: Record<string, string> = {
   stop_trace: "Stop trace",
   set_trace: "Save trace settings",
   set_auto_configure: "Save auto configure settings",
+  set_bot_notifications: "Save bot notification settings",
   reverse_return: "Reverse return",
   ...nativeTransitionLabels,
   ...nativeSelectionLabels,

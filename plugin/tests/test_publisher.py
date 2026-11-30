@@ -1578,6 +1578,65 @@ class PublisherTests(unittest.TestCase):
         for invalid in ({}, {"Auto Configure": {}}, {"Auto Configure": "false"}):
             self.assertIsNone(self.plugin.auto_configure_fields(invalid))
 
+    def test_bot_notifications_publish_booleans_and_prepare_only_observed_edits(self):
+        catalog = Path(__file__).resolve().parents[2] / "backend" / "src" / "bot-notification-fields.json"
+        self.assertEqual(
+            {field["key"]: field["unit"] for field in json.loads(catalog.read_text())},
+            {f"{prefix}.{key}": unit for prefix, fields in self.plugin.BOT_NOTIFICATION_FIELDS.items()
+             for key, (unit, _) in fields.items()},
+        )
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "command_characters": [{**target, "settings": ["bot_notifications"]}]}
+        self.plugin.get_profile.return_value = "Hunt"
+        path = self.root / "Legion_Blade.Hunt.json"
+        native = {
+            "Notification": {"Drop": True, "Chat Logging": False, "Notification Logging": 1,
+                             "Hide Condition Skill Logs": True, "Contents": "private-fixture"},
+            "Town": {"Return": {"Death": False}},
+        }
+        path.write_text(json.dumps(native))
+        values = {"notification.Drop": True, "notification.Chat Logging": False,
+                  "notification.Hide Condition Skill Logs": True}
+
+        def publish(cfg, post):
+            data = self.plugin.collect(self.plugin.get_character_data())
+            data["bot_controls"] = True
+            post.reset_mock()
+            self.plugin.publish(cfg, data, {}, protection=(str(path), path.name))
+            frames = [call.args[1] for call in post.call_args_list
+                      if len(call.args) >= 3 and call.args[2] == "bot_notifications"]
+            self.assertEqual(len(frames), 1)
+            self.assertNotIn("private-fixture", json.dumps(frames[0]))
+            return data, frames[0]
+
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report, frame = publish(config, post)
+            revision = report["bot_notifications_edit_revision"]
+            self.assertEqual(report["bot_notifications_edit_keys"], sorted(values))
+            self.assertEqual(frame["values"], values)
+            self.assertEqual(frame["revision"], revision)
+            read_only, frame = publish(self.config, post)
+            self.assertNotIn("bot_notifications_edit_revision", read_only)
+            self.assertIsNone(frame["revision"])
+            self.assertEqual(frame["values"], values)
+            path.write_text("{}")
+            _, frame = publish(config, post)
+            self.assertIsNone(frame["values"])
+
+        changes = {"notification.Drop": False, "notification.Chat Logging": True}
+        command = {"action": "set_bot_notifications", "parameters": {
+            "profile": "Hunt", "expected_revision": revision, "changes": changes,
+        }}
+        observed, updated = self.plugin.prepare_profile_edit(config, {}, command, native)
+        self.assertEqual(observed, {**values, **changes})
+        self.assertEqual(updated, {
+            **native, "Notification": {**native["Notification"], "Drop": False, "Chat Logging": True},
+        })
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, {}, command, updated))
+        for bad in ({"notification.Drop": 0}, {"notification.Notification Logging": True},
+                    {"notification.Contents": "new text"}):
+            self.assertIsNone(self.plugin.edit_bot_notifications(native, values, bad))
+
     def test_town_settings_leave_purchase_rules_and_paths_alone(self):
         catalog_file = Path(__file__).resolve().parents[2] / "backend" / "src" / "town-fields.json"
         catalog = json.loads(catalog_file.read_text())
