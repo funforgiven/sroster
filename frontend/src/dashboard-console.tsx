@@ -29,6 +29,7 @@ const actionNames: Record<string, string> = {
   stop_trace: "Stop trace",
   reverse_return: "Reverse return",
   set_profile: "Change profile",
+  set_auto_mastery: "Save auto leveling",
 };
 function message(e: Entry) {
   if (e.source === "command")

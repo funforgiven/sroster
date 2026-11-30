@@ -98,6 +98,8 @@ Under **Installations → New characters**, the default **Join at once** adds a 
 
 On a character’s **Economy** tab, **Quest** shows the active quest flags and available NPC names. **Pet** shows summoned companions and the reported pickup pet and transport inventories, with a summary on Overview. These private views require character access and accept observations from the existing publisher report. [Character activity API](docs/api.md#private-character-activity)
 
+**Economy → Masteries** shows live levels, learned skills and the active profile's saved auto-leveling settings. For unlearned books and series, set `"mastery_catalogs": {"Legion": "Legion.db3"}` using the verified server-specific file name in phBot's `Data` directory. Add `"auto_mastery"` to a character's `command_characters` entry under `settings` to let its gameplay users edit the gap and ordered lists. A save briefly selects a temporary profile, retains a backup, restores the original selection and rereads its settings. [Masteries API](docs/api.md#masteries-and-skills)
+
 ## Character sharing
 
 Open your display name in the header to set an **Account** nickname. People sharing characters with you see it in their grant list. Clearing the nickname restores the display name supplied by ZITADEL.

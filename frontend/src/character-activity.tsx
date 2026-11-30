@@ -27,10 +27,19 @@ type Pet = {
 type Activity = {
   at: number | null;
   fresh: boolean;
-  observations: { quests: Quest[] | null; pets: Pet[] | null } | null;
+  observations: { quests: Quest[] | null; pets: Pet[] | null; mastery?: Mastery } | null;
+};
+export type AutoMastery = { gap: number; masteries: string[]; skills: string[] };
+type Mastery = {
+  profile: string | null;
+  disciplines: { id: number; name: string; level: number | null; category?: string | null }[] | null;
+  skills: { id: number; name: string; mastery: number | null; level: number | null; active: boolean | null; can_cast: boolean | null }[] | null;
+  catalog: { id: number; mastery: number; series: number | null; name: string; required_level: number }[] | null;
+  auto: AutoMastery | null;
+  edit_revision: string | null;
 };
 
-function useActivity(id: string) {
+export function useActivity(id: string) {
   return useQuery({
     queryKey: ["character-activity", id],
     meta: { characterAccess: true },
@@ -39,7 +48,7 @@ function useActivity(id: string) {
   });
 }
 
-function ActivityStatus({ result }: { result: ReturnType<typeof useActivity> }) {
+export function ActivityStatus({ result }: { result: ReturnType<typeof useActivity> }) {
   if (result.error) return <p role="alert">{result.error.message}</p>;
   if (result.isPending) return <p role="status">Loading character activity…</p>;
   const frame = result.data;

@@ -18,6 +18,7 @@ const CharacterMap = lazy(() => import("./map").then((m) => ({ default: m.Charac
 const CharacterStall = lazy(() => import("./market").then((m) => ({ default: m.CharacterStall })));
 const CharacterTrade = lazy(() => import("./character-trade"));
 const CharacterAlchemy = lazy(() => import("./character-alchemy"));
+const CharacterMasteries = lazy(() => import("./character-masteries"));
 const CharacterQuests = lazy(() => import("./character-activity").then((m) => ({ default: m.CharacterQuests })));
 const CharacterPets = lazy(() => import("./character-activity").then((m) => ({ default: m.CharacterPets })));
 const CharacterGold = lazy(() => import("./daily-summary").then((m) => ({ default: m.CharacterGold })));
@@ -250,7 +251,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "alchemy": return <CharacterAlchemy key={`${id}:${canWrite}`} {...gameplay} />;
       case "quest": return <CharacterQuests key={id} id={id} />;
       case "pet": return <CharacterPets key={id} id={id} />;
-      case "masteries": return <Fields title="Equipment and skills" character={character} fields={equipment} />;
+      case "masteries": return <CharacterMasteries key={`${id}:${canWrite}`} {...gameplay} />;
     }
   }
 
