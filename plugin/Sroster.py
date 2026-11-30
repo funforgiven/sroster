@@ -24,8 +24,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-import json
+import base64
 import hashlib
+import json
 import math
 import os
 import re
@@ -34,7 +35,7 @@ import ssl
 import threading
 import time
 import uuid
-from collections import deque
+from collections import deque, namedtuple
 from pathlib import Path
 from urllib import error, parse, request
 
@@ -557,7 +558,7 @@ def post(config, data, route="report", expected_credential=None):
     with client.open(req, timeout=8) as response:
         if response.status == 204:
             return None
-        if response.status == 200 and route in ("commands/next", "routes/next"):
+        if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding"):
             raw = response.read(4097)
             if len(raw) <= 4096:
                 return json.loads(raw)
@@ -583,6 +584,233 @@ def event_scope(config, server, name, account):
     return (server, name, account, config["endpoint"], hashlib.sha256(credential).digest())
 
 
+ChatReport = namedtuple("ChatReport", "config target session key_file")
+ChatPairing = namedtuple("ChatPairing", "session key_id binding cipher")
+
+
+def chat_key_file(config, target):
+    entries = config.get("chat_characters")
+    if not isinstance(entries, list) or not selected(config, target):
+        return None
+    paths = [entry.get("key_file") for entry in entries if matches([entry], target)]
+    if len(paths) == 1 and isinstance(paths[0], str) and paths[0]:
+        return CONFIG.parent / paths[0]
+    return None
+
+
+def chat_b64(value):
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+def read_chat_key(path):
+    if not path.is_file():
+        return None
+    with path.open("rb") as stream:
+        token = stream.read(80).strip()
+        if stream.read(1):
+            return None
+    match = re.fullmatch(rb"sroster-chat-v1\.([A-Za-z0-9_-]{43})", token)
+    if not match:
+        return None
+    encoded = match[1]
+    raw = base64.urlsafe_b64decode(encoded + b"=")
+    if len(raw) != 32 or chat_b64(raw).encode("ascii") != encoded:
+        return None
+    return raw
+
+
+def chat_cipher(key):
+    # The ordinary telemetry publisher works in phBot without this optional dependency.
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    return AESGCM(key)
+
+
+def chat_session():
+    frame = active_game_frame
+    if not game_loading and frame is not None:
+        return frame[0], game_epoch
+    return None
+
+
+class ChatCapture:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.report = None
+        self.probed = None
+        self.pairing = None
+        self.packets = deque(maxlen=128)
+        self.worker = None
+        self.next_tick = 0
+
+    def clear_pairing(self):
+        self.probed = None
+        self.pairing = None
+        self.packets.clear()
+
+    def reset(self):
+        with self.lock:
+            self.report = None
+            self.clear_pairing()
+
+    def accept_report(self, config, target, session):
+        key_file = chat_key_file(config, target)
+        with self.lock:
+            if chat_session() != session:
+                return
+            if key_file is None:
+                self.report = None
+                self.clear_pairing()
+                return
+            prior = self.report
+            if prior is None or (prior.config, prior.session, prior.key_file) != (config, session, key_file):
+                self.clear_pairing()
+            self.report = ChatReport(config, target, session, key_file)
+
+    def tick(self, config, now):
+        with self.lock:
+            report = self.report
+            if report is None:
+                return
+            if (report.config != config or report.session != chat_session()
+                    or abs(time.time() - report.target["at"]) > 70):
+                self.report = None
+                self.clear_pairing()
+                return
+            if (now < self.next_tick or (self.worker and self.worker.is_alive())
+                    or (self.probed is report and not self.packets)):
+                return
+            self.next_tick = now + 2
+            self.worker = threading.Thread(target=self.transfer, args=(report,), daemon=True)
+        self.worker.start()
+
+    def use_key(self, report, raw):
+        key_id = hashlib.sha256(raw).hexdigest()
+        with self.lock:
+            if self.report is not report or chat_session() != report.session:
+                return
+            active = self.pairing
+            if self.probed is report and active is not None and active.key_id == key_id:
+                return active
+            if active is not None and active.key_id != key_id:
+                self.clear_pairing()
+                active = None
+        try:
+            cipher = active.cipher if active is not None else chat_cipher(raw)
+        except (ImportError, OSError, ValueError, RuntimeError):
+            self.invalidate(report)
+            return
+        probe = post(report.config, {"target": report.target, "key_id": key_id},
+                     "chat/binding", expected_credential=report.session[0][-1])
+        binding = probe.get("binding") if isinstance(probe, dict) else None
+        if (not isinstance(binding, str)
+                or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", binding)):
+            binding = None
+        with self.lock:
+            if self.report is not report or chat_session() != report.session:
+                return
+            if binding is None:
+                self.clear_pairing()
+            elif self.pairing is None or self.pairing[:3] != (report.session, key_id, binding):
+                self.clear_pairing()
+                self.pairing = ChatPairing(report.session, key_id, binding, cipher)
+            self.probed = report
+            return self.pairing
+
+    def transfer(self, report):
+        try:
+            raw = read_chat_key(report.key_file) if read_config() == report.config else None
+        except (OSError, ValueError, TypeError):
+            raw = None
+        if raw is None:
+            self.invalidate(report)
+            return
+        try:
+            pairing = self.use_key(report, raw)
+            if pairing is None:
+                return
+            cutoff = int(time.time()) - 590
+            with self.lock:
+                if self.report is not report or self.pairing is not pairing or chat_session() != report.session:
+                    return
+                self.packets = deque((packet for packet in self.packets if packet["at"] > cutoff), maxlen=128)
+                batch = list(self.packets)[:12]
+            if not batch:
+                return
+            post(report.config, {"target": report.target, "binding": pairing.binding, "messages": batch},
+                 "chat/messages", expected_credential=report.session[0][-1])
+            sent = {packet["id"] for packet in batch}
+            with self.lock:
+                if self.pairing is pairing:
+                    self.packets = deque((packet for packet in self.packets if packet["id"] not in sent), maxlen=128)
+        except error.HTTPError as exc:
+            status = exc.code
+            exc.close()
+            if status in (401, 403):
+                self.invalidate(report)
+            elif status == 409:
+                with self.lock:
+                    if self.report is report:
+                        self.probed = None
+        except (OSError, ValueError, TypeError, RuntimeError):
+            # Temporary transport failures keep the sealed packets. The next
+            # current binding check handles local opt-out, key changes and expiry.
+            return
+
+    def invalidate(self, report):
+        with self.lock:
+            if self.report is report:
+                self.clear_pairing()
+                self.probed = report
+
+    def capture(self, kind, sender, message):
+        with self.lock:
+            pairing = self.pairing
+            if pairing is None or pairing.session != chat_session():
+                return
+        me = get_character_data() or {}
+        server, name, expected_account = pairing.session[0][:3]
+        account = me.get("account_id")
+        account = account if type(account) is int and 0 < account < 2**63 else None
+        if (me.get("server"), me.get("name"), account) != (server, name, expected_account):
+            return
+        if type(kind) is not int or not 0 <= kind <= 65535:
+            return
+        if sender in ("", None):
+            sender = None
+        elif not valid_label(sender):
+            return
+        if not isinstance(message, str) or not message.strip() or len(message) > 3056:
+            return
+        payload = json.dumps({"type": kind, "sender": sender, "text": message},
+                             separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        if len(payload) > 3056:
+            return
+        packet_id = str(uuid.uuid4())
+        at = int(time.time())
+        nonce = os.urandom(12)
+        aad = f"sroster-chat-v1\nreceived\n{pairing.binding}\n{packet_id}\n{at}".encode("utf-8")
+        sealed = pairing.cipher.encrypt(nonce, payload, aad)
+        packet = {"id": packet_id, "at": at, "nonce": chat_b64(nonce), "ciphertext": chat_b64(sealed)}
+        with self.lock:
+            if self.pairing is pairing and chat_session() == pairing.session:
+                self.packets.append(packet)
+
+
+chat_capture = ChatCapture()
+
+
+def handle_chat(t, player, msg):
+    try:
+        chat_capture.capture(t, player, msg)
+    except Exception:
+        # Callback failures never include the native message or the key in logs.
+        return
+
+
+def finished():
+    chat_capture.reset()
+
+
 def buffer_event(scope, event, report_at=None):
     with event_lock:
         event_buffer.append((scope, event, report_at))
@@ -603,6 +831,7 @@ def disconnected():
                              kwargs={"expected_credential": scope[-1]}, daemon=True).start()
     game_epoch += 1
     game_loading = True
+    chat_capture.reset()
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
         active_game_frame = None
@@ -616,6 +845,7 @@ def connected():
     disconnect_request = None
     game_epoch += 1
     game_loading = True
+    chat_capture.reset()
     active_game_frame = None
 
 
@@ -624,6 +854,7 @@ def joined_game():
     global disconnect_request
     disconnect_request = None
     game_epoch += 1
+    chat_capture.reset()
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
     game_loading = False
@@ -828,8 +1059,10 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         last_containers = None
         return
     last_confirmed_game_frame = (scope, data["at"])
-    publish_events(config, data, scope)
     envelope = {k: data[k] for k in ("server", "name", "at")}
+    if log_source is not None and config.get("chat_characters"):
+        chat_capture.accept_report(config, envelope, (scope, log_source[1]))
+    publish_events(config, data, scope)
     if nearby is not None:
         try:
             post(config, dict(envelope, layers=nearby), "map")
@@ -1324,6 +1557,7 @@ def event_loop():
             storage_log.source = None
             active_config = None
             outcome = type(exc).__name__
+    chat_capture.tick(active_config, now)
     if game_loading or not active_config:
         return
     check_commands = (active_config.get("command_characters") and now >= next_poll

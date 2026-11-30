@@ -67,6 +67,20 @@ Copy [Sroster.py](plugin/Sroster.py) to the phBot `Plugins` directory. Create a 
 
 Reload the plugin list in the Blade's phBot and enable Sroster. Check for its first report in the signed-in roster. Add the remaining five server/name pairs after verifying the Blade. An empty list pauses reporting. Omitting `characters` enrolls all characters on that installation. The plugin rereads this file every 20 seconds.
 
+### Enable encrypted incoming chat
+
+Chat requires a build of Python `cryptography` compatible with phBot's embedded Python. Telemetry remains available when the dependency is absent. Pair the character through the [chat API](docs/api.md#encrypted-game-chat) and keep the independent chat key in an owner-readable file on the phBot PC. The file contains one ASCII line in the `sroster-chat-v1.<key>` format, where `<key>` is the unpadded base64url representation of 32 random bytes. The receiver accepts the SHA-256 key ID.
+
+Add a `chat_characters` array to `Config/Sroster.json` and specify exactly one entry per enabled character. The character must also be selected for telemetry. Relative key paths resolve from the config directory.
+
+```json
+"chat_characters": [
+  {"server": "Legion", "name": "Rooftrollen", "key_file": "C:/path/to/private/blade.chat"}
+]
+```
+
+Capture begins after the character's next accepted report and successful pairing check. The plugin keeps only encrypted packets in its pending buffer. Remove the character's entry to pause capture, or remove the pairing through the API to clear the retained encrypted inbox. Browser pairing and playback are pending.
+
 ### Rotate a publisher credential
 
 On **Installations**, choose **Rotate credential** for the PC. Replace its private token file with the one-time replacement. The first fresh report activates it for the same installation, invalidates the previous credential and updates **Last rotated**. If the replacement was lost before installation, choose **Cancel rotation** and issue a new one. A pending replacement expires after 15 minutes.

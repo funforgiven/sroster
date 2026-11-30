@@ -1,4 +1,5 @@
 import importlib.util
+import base64
 import hashlib
 import os
 import socket
@@ -80,6 +81,105 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(first, self.plugin.collect(self.plugin.get_character_data())["game_session"])
         self.plugin.joined_game()
         self.assertNotEqual(first, self.plugin.collect(self.plugin.get_character_data())["game_session"])
+
+    def chat_opt_in(self):
+        scope = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "chat_characters": [{**scope, "key_file": "chat-fixture"}]}
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        key = bytes(range(32))
+        key_path = self.root / "chat-fixture"
+        key_path.write_text("sroster-chat-v1." + self.plugin.chat_b64(key), encoding="ascii")
+        report = self.plugin.collect(self.plugin.get_character_data())
+        self.plugin.observe_game_frame(config, report)
+        return config, key, key_path, report
+
+    def test_chat_capture_seals_received_text_and_retries_without_reencrypting(self):
+        from uuid import uuid4
+
+        try:
+            from cryptography.exceptions import InvalidTag
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        except ImportError:
+            self.skipTest("Install the optional cryptography package for the chat interoperability test")
+
+        config, key, key_path, report = self.chat_opt_in()
+        chat = self.plugin.chat_capture
+        binding, replacement = str(uuid4()), str(uuid4())
+        retry = True
+        expected_binding = binding
+
+        def receiver(cfg, data, route="report", expected_credential=None):
+            if route == "chat/binding":
+                return {"binding": expected_binding}
+            if route == "chat/messages" and retry:
+                raise OSError("fixture network outage")
+            return None
+
+        with patch.object(self.plugin, "post", side_effect=receiver) as post:
+            self.plugin.handle_chat(2, "Fixture", "before pairing")
+            self.assertFalse(chat.packets)
+            self.plugin.publish(config, report, {}, log_source=(None, self.plugin.game_epoch))
+            anchor = chat.report
+            chat.transfer(anchor)
+            self.assertEqual(post.call_args.args[1], {
+                "target": {"server": "Legion", "name": "Blade", "at": report["at"]},
+                "key_id": hashlib.sha256(key).hexdigest(),
+            })
+            self.assertEqual(post.call_args.kwargs["expected_credential"], chat.report.session[0][-1])
+            contact, text = "Fixture 송", "A synthetic private message"
+            self.plugin.handle_chat(2, contact, text)
+            self.plugin.handle_chat(2, None, "A party message with no sender")
+            self.assertEqual(len(chat.packets), 2)
+            first, second = chat.packets
+            self.assertNotEqual(first["nonce"], second["nonce"])
+            self.assertNotIn(text, json.dumps(list(chat.packets)))
+            additional = f"sroster-chat-v1\nreceived\n{binding}\n{first['id']}\n{first['at']}".encode()
+            nonce = base64.urlsafe_b64decode(first["nonce"])
+            sealed = base64.urlsafe_b64decode(first["ciphertext"] + "=" * (-len(first["ciphertext"]) % 4))
+            self.assertEqual(json.loads(AESGCM(key).decrypt(nonce, sealed, additional)),
+                             {"type": 2, "sender": contact, "text": text})
+            with self.assertRaises(InvalidTag):
+                AESGCM(key).decrypt(nonce, sealed, additional.replace(binding.encode(), replacement.encode()))
+            chat.transfer(anchor)
+            failed_batch = post.call_args.args[1]
+            self.assertEqual(list(chat.packets), [first, second])
+            retry = False
+            chat.transfer(anchor)
+            self.assertEqual(post.call_args.args[1], failed_batch)
+            self.assertFalse(chat.packets)
+            for value in (text, contact, self.plugin.chat_b64(key)):
+                self.assertNotIn(value, repr(post.call_args_list))
+
+            self.plugin.handle_chat(2, contact, "queued before local rotation")
+            key_path.write_text("sroster-chat-v1." + self.plugin.chat_b64(bytes(reversed(key))), encoding="ascii")
+            expected_binding = replacement
+            chat.transfer(anchor)
+            self.assertEqual(chat.pairing.binding, replacement)
+            self.assertFalse(chat.packets)
+            self.assertEqual(post.call_args.args[2], "chat/binding")
+            self.plugin.joined_game()
+            self.plugin.handle_chat(2, contact, "after loss of the old session")
+            self.assertIsNone(chat.report)
+            self.assertFalse(chat.packets)
+
+    def test_chat_requires_opt_in_and_a_working_crypto_provider(self):
+        config, _, _, report = self.chat_opt_in()
+        chat = self.plugin.chat_capture
+        target = {field: report[field] for field in ("server", "name", "at")}
+        stale_session = (self.plugin.active_game_frame[0], self.plugin.game_epoch + 1)
+        chat.accept_report(config, target, stale_session)
+        self.assertIsNone(chat.report)
+        chat.accept_report(config, target, self.plugin.chat_session())
+        with patch.object(self.plugin, "chat_cipher", side_effect=ImportError("provider unavailable")), \
+             patch.object(self.plugin, "post") as post:
+            chat.transfer(chat.report)
+            post.assert_not_called()
+        self.plugin.handle_chat(2, None, "client-only fixture")
+        self.assertFalse(chat.packets)
+        self.assertIsNone(chat.pairing)
+        self.plugin.CONFIG.write_text(json.dumps(self.config))
+        chat.tick(self.config, time.monotonic())
+        self.assertIsNone(chat.report)
 
     @unittest.skipUnless(os.environ.get("SROSTER_TEST_API"), "set SROSTER_TEST_API to the built Axum binary")
     def test_native_snapshot_and_containers_reach_axum(self):
