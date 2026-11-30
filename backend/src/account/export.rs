@@ -66,7 +66,7 @@ fn format_row(
             if !raw.contains_key("level") {
                 safe.remove("level");
             }
-            for key in ["xp_rate", "botting_since", "botting_seconds"] {
+            for key in ["xp_rate", "xp_percent_per_hour", "botting_since", "botting_seconds"] {
                 if let Some(value) = raw.get(key).filter(|v| v.is_number()) {
                     safe.insert(key.into(), value.clone());
                 }

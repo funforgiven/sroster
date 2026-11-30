@@ -17,6 +17,13 @@ use crate::{
 fn bad() -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, "Invalid character report.")
 }
+
+fn session_events(input: &Value) -> Option<Value> {
+    let started_at = input["started_at"].as_i64().filter(|at| *at > 0)?;
+    let count = |key: &str| input[key].as_u64().and_then(|n| u32::try_from(n).ok());
+    let (deaths, drops, rare_drops) = (count("deaths")?, count("drops")?, count("rare_drops")?);
+    (rare_drops <= drops).then(|| json!({"started_at":started_at,"deaths":deaths,"drops":drops,"rare_drops":rare_drops}))
+}
 pub fn label(s: &str, max: usize) -> bool {
     !s.trim().is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control)
 }
@@ -91,6 +98,9 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         {
             out.insert(key.into(), json!(v));
         }
+    }
+    if let Some(events) = input.get("session_events").and_then(session_events) {
+        out.insert("session_events".into(), events);
     }
     if let Some(goods) = input.get("job_goods").and_then(Value::as_object) {
         let mut counts = Map::new();
@@ -488,6 +498,11 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         None => Vec::new(),
     };
     let mut measurements = clean(report.level, &report.measurements);
+    if measurements.get("session_events").and_then(|events| events["started_at"].as_i64())
+        .is_some_and(|start| start > report.at)
+    {
+        measurements.remove("session_events");
+    }
     experience(&mut samples, &report, &mut measurements);
     let session = report.measurements.get("game_session").and_then(Value::as_str)
         .filter(|session| crate::social::valid_session(session));

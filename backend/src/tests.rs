@@ -32,6 +32,54 @@ pub(crate) async fn fixture() -> (tempfile::TempDir, App, String) {
 }
 
 #[tokio::test]
+async fn private_session_events_preserve_zero_and_clear_missing_or_invalid_observations() {
+    let (_temp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let push = async |seconds: i64, events: Option<Value>| {
+        let mut body = serde_json::json!({"version":1,"at":at + seconds,"server":"Legion","name":"Blade","level":114});
+        if let Some(events) = events { body["session_events"] = events; }
+        let response = api.clone().oneshot(Request::post("/v1/report")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1")
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 12000).await.unwrap()).unwrap();
+        (status, body)
+    };
+    let zero = serde_json::json!({"started_at":at,"deaths":0,"drops":0,"rare_drops":0});
+    let mut input = zero.clone();
+    input["private"] = serde_json::json!("strip this field");
+    push(0, Some(input)).await;
+    assert_eq!(read().await.1["character"]["session_events"], zero);
+
+    for (second, events) in [
+        (1, Some(serde_json::json!({"started_at":at+10,"deaths":1,"drops":0,"rare_drops":0}))),
+        (2, Some(serde_json::json!({"started_at":at,"deaths":1,"drops":0,"rare_drops":1}))),
+        (3, None),
+    ] {
+        push(second, events).await;
+        assert!(read().await.1["character"].get("session_events").is_none());
+    }
+    push(4, Some(zero)).await;
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
+    assert_eq!(read().await.0, 404);
+}
+
+#[tokio::test]
 async fn protected_http_routes_and_csrf() {
     let (_tmp, app, token) = fixture().await;
     let request = |path: &str, cookie: bool| {

@@ -26,7 +26,17 @@ const METRICS: [(Card, &str); 8] = [
     (Card::LootCount, "loot_count"), (Card::InGameTime, "in_game_time"),
 ];
 const NOW: &[&str] = &["hp", "hp_max", "mp", "mp_max", "dead", "xp", "max_xp", "xp_rate", "sp"];
-const PACE: &[&str] = &["xp_per_hour", "sp_per_hour", "gold_per_hour", "kills_per_hour"];
+const LIVE_PACE: &[&str] = &[
+    "xp_percent_per_hour", "level_eta_seconds", "gold_per_hour", "kills_per_hour",
+    "botting_seconds", "session_deaths", "gold_today",
+];
+const ADDED_PACE: &[&str] = &[
+    "xp_percent_per_hour", "level_eta_seconds", "botting_seconds", "session_deaths", "gold_today",
+];
+const PACE: &[&str] = &[
+    "xp_percent_per_hour", "level_eta_seconds", "gold_per_hour", "kills_per_hour",
+    "botting_seconds", "session_deaths", "gold_today", "xp_per_hour", "sp_per_hour",
+];
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -80,7 +90,10 @@ fn base_tiles(card: Card) -> Option<&'static [&'static str]> {
 }
 
 fn default_tiles(card: Card) -> Option<Vec<Tile>> {
-    base_tiles(card).map(|tiles| tiles.iter().map(|kind| Tile { kind: (*kind).into(), visible: true }).collect())
+    base_tiles(card).map(|tiles| tiles.iter().map(|kind| Tile {
+        kind: (*kind).into(),
+        visible: card != Card::Pace || LIVE_PACE.contains(kind),
+    }).collect())
 }
 
 fn block(kind: Card, device: Device, visible: bool) -> Block {
@@ -115,9 +128,16 @@ fn normalize_board(blocks: &mut Vec<Block>, device: Device) -> Result<()> {
         return Err(invalid());
     }
     let mut placed = std::collections::HashSet::new();
-    for block in blocks.iter() {
-        match (base_tiles(block.kind), &block.tiles) {
+    for block in blocks.iter_mut() {
+        match (base_tiles(block.kind), &mut block.tiles) {
             (Some(base), Some(tiles)) => {
+                if block.kind == Card::Pace {
+                    for kind in ADDED_PACE {
+                        if !tiles.iter().any(|tile| tile.kind == *kind) {
+                            tiles.push(Tile { kind: (*kind).into(), visible: false });
+                        }
+                    }
+                }
                 if repeated(tiles.iter().map(|tile| tile.kind.as_str()))
                     || !base.iter().all(|kind| *kind == "sp_per_hour" || tiles.iter().any(|tile| tile.kind.as_str() == *kind)) {
                     return Err(invalid());

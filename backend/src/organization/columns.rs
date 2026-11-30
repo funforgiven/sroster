@@ -47,6 +47,7 @@ const AVAILABLE: &[&str] = &[
     "sp_per_hour",
     "kill_count",
     "kills_per_hour",
+    "session_deaths",
     "botting_seconds",
     "job",
     "job_goods",

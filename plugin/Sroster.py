@@ -95,6 +95,8 @@ EVENT_TYPES = {
     6: "drop", 7: "death", 8: "alchemy", 9: "gm",
 }
 MAP_EVENT_TYPES = {"death", "drop", "rare_drop"}
+session_event_scope = None
+session_events = {}
 WEAPONS = {
     "EU_SWORD": "Warrior",
     "EU_TSWORD": "Warrior",
@@ -1834,9 +1836,18 @@ def teleported():
     gold_location_epoch += 1
 
 
+def observed_session_events(scope, at):
+    global session_event_scope, session_events
+    if scope != session_event_scope or at < session_events.get("started_at", at):
+        session_event_scope = scope
+        session_events = {"started_at": at, "deaths": 0, "drops": 0, "rare_drops": 0}
+    return session_events
+
+
 def observe_game_frame(config, report):
     global active_game_frame, lost_game_scope
     scope = event_scope(config, report["server"], report["name"], report.get("game_account_id"))
+    report["session_events"] = observed_session_events(scope, report["at"]).copy()
     active_game_frame = (scope, report["at"])
     if lost_game_scope == scope:
         buffer_event(scope, connection_event("back_in_game"))
@@ -1887,6 +1898,14 @@ def handle_event(t, data):
         scope = event_scope(config,me["server"],me["name"],me.get("account_id"))
         if kind == "alchemy" and active_game_frame and active_game_frame[0] == scope:
             remote_alchemy.finished(scope)
+        if kind in MAP_EVENT_TYPES:
+            counts = observed_session_events(scope, event["at"])
+            if kind == "death":
+                counts["deaths"] += 1
+            else:
+                counts["drops"] += 1
+                if kind == "rare_drop":
+                    counts["rare_drops"] += 1
         buffer_event(scope, event)
     except (OSError, ValueError, TypeError, KeyError):
         return

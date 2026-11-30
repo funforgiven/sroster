@@ -3,6 +3,24 @@ use crate::{router, tests::fixture};
 use axum::{body::{Body, to_bytes}, http::Request};
 use tower::ServiceExt;
 
+#[test]
+fn older_pace_customizations_gain_hidden_slots_and_the_preset_has_live_pace() {
+    let mut board = preset().computer;
+    let pace = board.iter_mut().find(|block| block.kind == Card::Pace).unwrap();
+    let tiles = pace.tiles.as_mut().unwrap();
+    let visible: Vec<_> = tiles.iter().filter(|tile| tile.visible).map(|tile| tile.kind.as_str()).collect();
+    assert_eq!(visible.as_slice(), LIVE_PACE);
+    tiles.retain(|tile| !ADDED_PACE.contains(&tile.kind.as_str()));
+    let raw_xp = tiles.iter_mut().find(|tile| tile.kind == "xp_per_hour").unwrap();
+    raw_xp.visible = true;
+    let older = json!(tiles);
+    normalize_board(&mut board, Device::Computer).unwrap();
+    let pace = board.iter().find(|block| block.kind == Card::Pace).unwrap();
+    let tiles = pace.tiles.as_ref().unwrap();
+    assert_eq!(json!(&tiles[..4]), older);
+    assert!(tiles[4..].iter().all(|tile| !tile.visible));
+}
+
 #[tokio::test]
 async fn overview_layouts_keep_device_defaults_and_private_overrides_scoped() {
     let (_temp, app, viewer) = fixture().await;

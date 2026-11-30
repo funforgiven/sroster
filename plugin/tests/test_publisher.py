@@ -1732,6 +1732,31 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.plugin.event_buffer[-1][1]["drop_item"], {"source":"equipment"})
         self.assertEqual(self.plugin.event_buffer[-1][1]["amount"], 124)
 
+    def test_session_event_counts_cover_native_callbacks_and_reset_on_scope_change(self):
+        plugin = self.plugin
+        me = plugin.get_character_data.return_value
+        first = plugin.collect(me)
+        plugin.observe_game_frame(self.config, first)
+        zero = {"started_at": first["at"], "deaths": 0, "drops": 0, "rare_drops": 0}
+
+        plugin.handle_event(7, "")
+        plugin.handle_event(6, "123")
+        plugin.handle_event(5, "456")
+        plugin.handle_event(6, "invalid model")
+        plugin.handle_event(4, "Nearby fixture")
+        self.assertEqual(first["session_events"], zero)
+
+        plugin.teleported()
+        plugin.joined_game()
+        second = plugin.collect(me)
+        plugin.observe_game_frame(self.config, second)
+        self.assertEqual(second["session_events"], dict(zero, deaths=1, drops=2, rare_drops=1))
+
+        me["account_id"] = 22
+        third = plugin.collect(me)
+        plugin.observe_game_frame(self.config, third)
+        self.assertEqual(third["session_events"], dict(zero, started_at=third["at"]))
+
     def test_map_events_snapshot_the_reporter_at_the_callback(self):
         me = self.plugin.get_character_data.return_value
         me.update(region=-32761, x=-542.5, y=14)
