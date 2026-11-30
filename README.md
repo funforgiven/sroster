@@ -96,6 +96,8 @@ On **Installations**, choose **Rotate credential** for the PC. Replace its priva
 
 Under **Installations → New characters**, the default **Join at once** adds a character on its first report. Choose **Ask me first** to review new server and character names before their measurements enter Sroster. **Approve** admits the next matching report. **Ignore** keeps a name out of the roster across both modes. Choose **Reconsider** to apply your current policy on its next report. An admitted character inherits any friend grant covering its Silkroad account.
 
+On a character’s **Economy** tab, **Quest** shows the active quest flags and available NPC names. **Pet** shows summoned companions and the reported pickup pet and transport inventories, with a summary on Overview. These private views require character access and accept observations from the existing publisher report. [Character activity API](docs/api.md#private-character-activity)
+
 ## Character sharing
 
 Open your display name in the header to set an **Account** nickname. People sharing characters with you see it in their grant list. Clearing the nickname restores the display name supplied by ZITADEL.

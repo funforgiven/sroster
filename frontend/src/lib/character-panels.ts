@@ -15,6 +15,8 @@ export const characterPanels = {
   stall: "Stall",
   trade: "Trade",
   masteries: "Masteries",
+  quest: "Quest",
+  pet: "Pet",
 } as const;
 
 export type CharacterPanel = keyof typeof characterPanels;
@@ -25,7 +27,7 @@ export const characterGroups: ReadonlyArray<{
   { label: "Monitor", panels: ["overview", "statistics", "map", "inventory", "chat"] },
   { label: "Bot", panels: ["training", "protection"] },
   { label: "Social", panels: ["party", "players", "guild", "academy", "guild-storage", "sharing"] },
-  { label: "Economy", panels: ["stall", "trade", "masteries"] },
+  { label: "Economy", panels: ["stall", "trade", "masteries", "quest", "pet"] },
 ];
 
 export const simplePanels: readonly CharacterPanel[] = [

@@ -1,0 +1,165 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { Button } from "./components/ui/button";
+import { api } from "./lib/api";
+import { display, ItemTable, useCharacterContainers } from "./measurements";
+
+type Quest = {
+  id: number;
+  name: string;
+  code: string | null;
+  npcs: { model: number; name: string | null }[];
+  objectives_completed: boolean | null;
+  completed: boolean | null;
+};
+type PetKind = "attack" | "wolf" | "transport" | "horse" | "pick" | "fellow" | "unknown";
+type Pet = {
+  kind: PetKind;
+  name: string | null;
+  code: string | null;
+  model: number | null;
+  hp: number | null;
+  hp_max: number | null;
+  level: number | null;
+  mounted: boolean | null;
+};
+type Activity = {
+  at: number | null;
+  fresh: boolean;
+  observations: { quests: Quest[] | null; pets: Pet[] | null } | null;
+};
+
+function useActivity(id: string) {
+  return useQuery({
+    queryKey: ["character-activity", id],
+    meta: { characterAccess: true },
+    queryFn: () => api<Activity>(`/api/characters/${encodeURIComponent(id)}/activity`),
+    refetchInterval: 10000,
+  });
+}
+
+function ActivityStatus({ result }: { result: ReturnType<typeof useActivity> }) {
+  if (result.error) return <p role="alert">{result.error.message}</p>;
+  if (result.isPending) return <p role="status">Loading character activity…</p>;
+  const frame = result.data;
+  if (frame?.at == null) return <p>Waiting for a report from this character.</p>;
+  const at = new Date(frame.at * 1000);
+  return <p className="muted">{frame.fresh ? "Observed" : "Last observed · stale"}{" "}
+    <time dateTime={at.toISOString()}>{at.toLocaleString()}</time></p>;
+}
+
+const questStates = ["Incomplete", "Objectives complete", "Complete", "State unavailable"] as const;
+function questState(quest: Quest) {
+  if (quest.completed === true) return questStates[2];
+  if (quest.objectives_completed === true) return questStates[1];
+  if (quest.objectives_completed === false && quest.completed === false) return questStates[0];
+  return questStates[3];
+}
+
+export function CharacterQuests({ id }: { id: string }) {
+  const result = useActivity(id);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [order, setOrder] = useState("name");
+  const quests = result.data?.observations?.quests;
+  const term = search.trim().toLocaleLowerCase();
+  const visible = quests?.filter((quest) => (!status || questState(quest) === status)
+    && (!term || [quest.name, quest.code, String(quest.id), ...quest.npcs.flatMap((npc) => [npc.name, String(npc.model)])]
+      .some((value) => value?.toLocaleLowerCase().includes(term))))
+    .sort((a, b) => (order === "name" ? a.name.localeCompare(b.name) : 0) || a.id - b.id);
+
+  return <section className="panel">
+    <h2>Active quests</h2>
+    <ActivityStatus result={result} />
+    {!result.error && result.data?.at != null && (quests == null ? <p>Quest data is unavailable for this report.</p>
+      : quests.length === 0 ? <p>No active quests reported.</p>
+      : <>
+        <div className="actions">
+          <label>Search quests <input value={search} placeholder="Name, NPC or ID" onChange={(e) => setSearch(e.target.value)} /></label>
+          <label>State <select value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="">All states</option>
+            {questStates.map((state) => <option key={state}>{state}</option>)}
+          </select></label>
+          <label>Sort by <select value={order} onChange={(e) => setOrder(e.target.value)}>
+            <option value="name">Name</option><option value="id">Quest ID</option>
+          </select></label>
+        </div>
+        {visible?.length ? <div className="table-scroll"><table>
+          <thead><tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">NPC</th><th scope="col">Quest ID</th></tr></thead>
+          <tbody>{visible.map((quest) => <tr key={quest.id}>
+            <th scope="row">{quest.name}</th><td>{questState(quest)}</td>
+            <td>{quest.npcs.map((npc) => npc.name ?? `Model ${npc.model}`).join(", ") || "—"}</td><td>{quest.id}</td>
+          </tr>)}</tbody>
+        </table></div> : <p>No matching active quests.</p>}
+      </>)}
+  </section>;
+}
+
+const petGroups = [
+  { label: "Attack pet", kinds: ["attack", "wolf"], inventory: null },
+  { label: "Transport", kinds: ["transport", "horse"], inventory: "transport" },
+  { label: "Pickup pet", kinds: ["pick"], inventory: "pickup_pet" },
+  { label: "Fellow", kinds: ["fellow"], inventory: null },
+  { label: "Unidentified", kinds: ["unknown"], inventory: null },
+] as const satisfies readonly { label: string; kinds: readonly PetKind[]; inventory: "pickup_pet" | "transport" | null }[];
+
+function petName(pet: Pet) { return pet.name || pet.code || "Unnamed pet"; }
+
+function matchingPets(pets: Pet[] | null | undefined, kinds: readonly PetKind[]) {
+  return pets?.filter((pet) => kinds.includes(pet.kind));
+}
+
+export function CharacterPets({ id, compact = false }: { id: string; compact?: boolean }) {
+  const result = useActivity(id);
+  const [selected, setSelected] = useState(0);
+  const group = petGroups[selected];
+  const inventory = useCharacterContainers(id, compact || group.inventory !== null);
+  const pets = result.error ? null : result.data?.observations?.pets;
+  const visible = matchingPets(pets, group.kinds);
+  const sample = group.inventory && !inventory.error ? inventory.data?.containers[group.inventory] : undefined;
+
+  if (compact) return <section className="panel">
+    <h2>Pet and transport</h2>
+    <ActivityStatus result={result} />
+    <dl>{petGroups.slice(0, 4).map((category) => {
+      const summons = matchingPets(pets, category.kinds);
+      const stock = category.inventory && !inventory.error ? inventory.data?.containers[category.inventory]?.contents : null;
+      const state = summons ? (summons.map(petName).join(", ") || "Not summoned") : "Unavailable";
+      return <div key={category.label}><dt>{category.label}</dt>
+        <dd>{state}{stock && ` · ${stock.items.length} occupied slots`}</dd></div>;
+    })}</dl>
+    <Link to="/characters/$id" params={{ id }} search={{ panel: "pet" }}>Open pets</Link>
+  </section>;
+
+  return <section className="panel">
+    <h2>Summoned pets</h2>
+    <ActivityStatus result={result} />
+    <div className="actions" aria-label="Pet type">
+      {petGroups.map((category, index) => (index < 4 || selected === index || matchingPets(pets, category.kinds)?.length)
+        ? <Button key={category.label} type="button" variant={selected === index ? "default" : "outline"}
+          aria-pressed={selected === index} onClick={() => setSelected(index)}>{category.label}</Button> : null)}
+    </div>
+    <h3>{group.label}</h3>
+    {!result.error && result.data?.at != null && (visible == null ? <p>Pet data is unavailable for this report.</p>
+      : visible.length === 0 ? <p>No pet of this type summoned.</p>
+      : <ul>{visible.map((pet, index) => <li key={`${pet.kind}:${pet.model ?? ""}:${petName(pet)}:${index}`}>
+        {petName(pet)}{pet.level != null && ` · Level ${pet.level}`}
+        {pet.hp != null && ` · HP ${display(pet.hp)}${pet.hp_max != null ? ` / ${display(pet.hp_max)}` : ""}`}
+        {(pet.kind === "horse" || pet.kind === "transport" || pet.kind === "fellow") && pet.mounted != null
+          && (pet.mounted ? " · Mounted" : " · Dismounted")}
+      </li>)}</ul>)}
+    {group.inventory && <>
+      <h3>Inventory</h3>
+      {inventory.error ? <p role="alert">{inventory.error.message}</p>
+        : !sample ? <p>Waiting for an inventory report.</p>
+        : <>
+          <p>Last reported {new Date(sample.at * 1000).toLocaleString()}{sample.contents
+            && ` · ${sample.contents.items.length} of ${sample.contents.size} slots occupied`}</p>
+          {sample.contents == null ? <p>Inventory is unavailable in phBot.</p>
+            : sample.contents.items.length ? <ItemTable items={sample.contents.items}
+              target={{ character: Number(id), source: group.inventory }} /> : <p>Inventory is empty.</p>}
+        </>}
+    </>}
+  </section>;
+}

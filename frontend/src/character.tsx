@@ -17,6 +17,8 @@ import { describe, type HistoryEvent } from "./lib/history-events";
 const CharacterMap = lazy(() => import("./map").then((m) => ({ default: m.CharacterMap })));
 const CharacterStall = lazy(() => import("./market").then((m) => ({ default: m.CharacterStall })));
 const CharacterTrade = lazy(() => import("./character-trade"));
+const CharacterQuests = lazy(() => import("./character-activity").then((m) => ({ default: m.CharacterQuests })));
+const CharacterPets = lazy(() => import("./character-activity").then((m) => ({ default: m.CharacterPets })));
 const CharacterGold = lazy(() => import("./daily-summary").then((m) => ({ default: m.CharacterGold })));
 const Statistics = lazy(() => import("./statistics"));
 const MarkButton = lazy(() => import("./history-mark"));
@@ -62,27 +64,6 @@ function RecentCharacterEvents({ id, kind }: { id: number; kind: "drops" | "deat
           {drops && ` · ${event.label ?? describe(event)}`}
         </li>;
       })}</ul> : <p>No {drops ? "drops" : "deaths"} recorded in the last 24 hours.</p>}
-  </section>;
-}
-
-function PetOverview({ id }: { id: string }) {
-  const result = useQuery({
-    queryKey: ["containers", id], meta: { characterAccess: true },
-    queryFn: () => api<{ containers: Partial<Record<"pickup_pet" | "transport", {
-      contents: { items: unknown[] } | null;
-    }>> }>(`/api/characters/${encodeURIComponent(id)}/containers`),
-    refetchInterval: 15000,
-  });
-  const containers = result.data?.containers;
-  return <section className="panel">
-    <h2>Pet and transport</h2>
-    {result.error ? <p role="alert">{result.error.message}</p>
-      : !containers ? <p role="status">Loading pet and transport…</p>
-      : <dl>{([["pickup_pet", "Pickup pet"], ["transport", "Transport"]] as const).map(([kind, label]) => {
-        const count = containers[kind]?.contents?.items.length;
-        return <div key={kind}><dt>{label}</dt><dd>{count == null ? "Unavailable" : `${count} occupied slots`}</dd></div>;
-      })}</dl>}
-    <Link to="/characters/$id" params={{ id }} search={{ panel: "inventory" }}>Open inventory</Link>
   </section>;
 }
 
@@ -221,7 +202,9 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         stall: <Suspense fallback={<p role="status">Opening stall…</p>}>
           <CharacterStall id={character.id} csrf={csrf} canPublish={owner && unlocked} />
         </Suspense>,
-        pets: <PetOverview id={id} />,
+        pets: <Suspense fallback={<p role="status">Opening pets…</p>}>
+          <CharacterPets key={id} id={id} compact />
+        </Suspense>,
         details: <div className="stack">
           <Fields title="Job" character={character} fields={job} />
           <Fields title="Equipment and skills" character={character} fields={equipment} />
@@ -263,6 +246,8 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       </>;
       case "stall": return <CharacterStall id={character.id} csrf={csrf} canPublish={owner && unlocked} />;
       case "trade": return <CharacterTrade {...gameplay} />;
+      case "quest": return <CharacterQuests key={id} id={id} />;
+      case "pet": return <CharacterPets key={id} id={id} />;
       case "masteries": return <Fields title="Equipment and skills" character={character} fields={equipment} />;
     }
   }

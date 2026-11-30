@@ -25,7 +25,7 @@ test("a deep link selects the same panel in either layout and private panels req
   for (const invalid of [undefined, ["map"], "unknown", "__proto__", "constructor"]) {
     assert.equal(parseCharacterPanel(invalid), undefined);
   }
-  for (const panel of ["map", "protection", "guild-storage", "stall", "trade"]) {
+  for (const panel of ["map", "protection", "guild-storage", "stall", "trade", "quest", "pet"]) {
     assert.equal(selectedCharacterPanel(parseCharacterPanel(panel), false), panel);
   }
   for (const panel of ["chat", "sharing"]) {
@@ -34,7 +34,10 @@ test("a deep link selects the same panel in either layout and private panels req
   }
 });
 
-test("Trade belongs to Economy and is reachable through Simple More", () => {
-  assert.ok(characterGroups.find((group) => group.label === "Economy")?.panels.includes("trade"));
-  assert.ok(!simplePanels.includes("trade"));
+test("Trade, Quest and Pet belong to Economy and are reachable through Simple More", () => {
+  const economy = characterGroups.find((group) => group.label === "Economy");
+  for (const panel of ["trade", "quest", "pet"] as const) {
+    assert.ok(economy?.panels.includes(panel));
+    assert.ok(!simplePanels.includes(panel));
+  }
 });
