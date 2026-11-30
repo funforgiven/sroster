@@ -1,5 +1,8 @@
+mod credentials;
+mod delivery;
 pub mod discord;
 pub mod presence;
+pub mod push;
 pub mod quiet;
 use axum::{
     Json,
@@ -165,6 +168,7 @@ fn deliver(db: &Connection, event: i64, kind: &str) -> Result<()> {
            WHERE a.recipient=r.recipient AND a.kind=?2 AND d.character=s.character AND d.account IS s.account AND abs(d.at-s.at)<1800))
     ON CONFLICT(recipient,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string()])?;
     discord::enqueue_event(db, event, kind)?;
+    push::enqueue_event(db, event, kind)?;
     Ok(())
 }
 

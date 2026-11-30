@@ -79,7 +79,7 @@ async fn client(app: &App) -> Result<(Client, reqwest::Client)> {
     Ok((c, http))
 }
 
-fn cookie(app: &App, name: &str, token: &str, ttl: u32, path: &str) -> HeaderValue {
+pub(crate) fn cookie(app: &App, name: &str, token: &str, ttl: u32, path: &str) -> HeaderValue {
     let secure = if app.origin.starts_with("https://") {
         "; Secure"
     } else {
@@ -90,7 +90,7 @@ fn cookie(app: &App, name: &str, token: &str, ttl: u32, path: &str) -> HeaderVal
         .unwrap()
 }
 
-fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+pub(crate) fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -239,14 +239,22 @@ pub async fn callback(
     let session = random();
     let session_hash = digest(&session);
     let old = read_cookie(&headers, "sroster_session").map(|s| digest(&s));
-    app.db(move |db| {
+    let push_browser = crate::alerts::push::browser_digest(&headers);
+    let forget_push = app.db(move |db| {
         let tx=db.transaction()?;
         let id:i64=tx.query_row("INSERT INTO sroster_player (issuer,subject,display_name,friend_code) VALUES (?1,?2,?3,?4)
             ON CONFLICT(issuer,subject) DO UPDATE SET display_name=excluded.display_name RETURNING id",
             params![ISSUER,sub,name,uuid::Uuid::new_v4().simple().to_string()], |r|r.get(0))?;
         tx.execute("DELETE FROM web_sessions WHERE digest=?1 OR expires <= unixepoch()",[old])?;
         tx.execute("INSERT INTO web_sessions VALUES (?1,?2,?3,unixepoch()+28800)",params![session_hash,id,random()])?;
-        tx.commit()?; Ok(())
+        let mut forget = false;
+        if let Some(browser) = push_browser {
+            tx.execute("DELETE FROM push_devices WHERE browser_digest=?1 AND player!=?2",params![browser,id])?;
+            forget = tx.execute("UPDATE push_devices SET session=?3 WHERE browser_digest=?1 AND player=?2",
+                params![browser,id,session_hash])? == 0;
+        }
+        tx.commit()?;
+        Ok(forget)
     }).await?;
     let mut response = Redirect::to("/").into_response();
     response.headers_mut().append(
@@ -257,6 +265,9 @@ pub async fn callback(
         header::SET_COOKIE,
         cookie(&app, "sroster_session", &session, 28800, "/"),
     );
+    if forget_push {
+        crate::alerts::push::forget_browser(&app,response.headers_mut());
+    }
     Ok(response)
 }
 
@@ -333,6 +344,12 @@ pub struct User {
     pub locked: bool,
 }
 
+impl User {
+    pub(crate) fn session_digest(&self) -> &str {
+        &self.session
+    }
+}
+
 pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
     let hash = digest(&read_cookie(headers, "sroster_session").ok_or_else(unauthenticated)?);
     let device = sessions::device(headers);
@@ -395,10 +412,16 @@ pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<
 }
 
 pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response> {
-    csrf_user(&app, &headers).await?;
-    let hash = digest(&read_cookie(&headers, "sroster_session").ok_or_else(unauthenticated)?);
+    let viewer = csrf_user(&app, &headers).await?;
+    let browser = crate::alerts::push::browser_digest(&headers);
     app.db(move |db| {
-        db.execute("DELETE FROM web_sessions WHERE digest=?1", [hash])?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "DELETE FROM push_devices WHERE player=?1 AND (session=?2 OR browser_digest=?3)",
+            params![viewer.id,viewer.session,browser],
+        )?;
+        tx.execute("DELETE FROM web_sessions WHERE digest=?1", [&viewer.session])?;
+        tx.commit()?;
         Ok(())
     })
     .await?;
@@ -408,6 +431,7 @@ pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Respon
         header::SET_COOKIE,
         cookie(&app, "sroster_session", "", 0, "/"),
     );
+    crate::alerts::push::forget_browser(&app,response.headers_mut());
     Ok(response)
 }
 

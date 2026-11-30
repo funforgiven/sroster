@@ -70,6 +70,10 @@ async fn main() -> anyhow::Result<()> {
     if state.discord.is_some() {
         tokio::spawn(alerts::discord::run(state.clone()));
     }
+    state.push = alerts::push::configured()?;
+    if state.push.is_some() {
+        tokio::spawn(alerts::push::run(state.clone()));
+    }
     tokio::spawn(clock(state.clone()));
     let app = router(state.clone());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
@@ -120,6 +124,7 @@ async fn clock(app: db::App) {
                     db.execute("DELETE FROM oidc_deletion_attempts WHERE expires<=?1", [now])?;
                     db.execute("DELETE FROM account_deletion_proofs WHERE expires<=?1", [now])?;
                     alerts::discord::prune(db, now)?;
+                    alerts::push::prune(db, now)?;
                     Ok(())
                 })
                 .await
@@ -216,6 +221,9 @@ fn router(state: db::App) -> Router {
             get(alerts::discord::settings).put(alerts::discord::save).delete(alerts::discord::remove),
         )
         .route("/api/alerts/discord/test", post(alerts::discord::test_delivery))
+        .route("/api/alerts/push", get(alerts::push::devices).post(alerts::push::register))
+        .route("/api/alerts/push/{id}", axum::routing::delete(alerts::push::remove))
+        .route("/api/alerts/push/{id}/test", post(alerts::push::test_delivery))
         .route("/api/alerts/{id}/read", post(alerts::read))
         .route("/api/alerts/test", post(alerts::test_delivery))
         .route("/api/notifications", get(reminders::notifications))

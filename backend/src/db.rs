@@ -18,6 +18,7 @@ pub struct App {
     pub origin: Arc<str>,
     pub changes: watch::Sender<u64>,
     pub(crate) discord: Option<Arc<crate::alerts::discord::Discord>>,
+    pub(crate) push: Option<Arc<crate::alerts::push::Push>>,
 }
 
 #[derive(Debug)]
@@ -103,6 +104,7 @@ impl App {
             origin: origin.into(),
             changes,
             discord: None,
+            push: None,
         };
         app.db(initialize).await?;
         Ok(app)

@@ -130,7 +130,7 @@ async fn dispatch_preserves_in_app_preferences_and_rechecks_quiet_hours_and_shar
             UPDATE alert_quiet_hours SET exceptions='[\"reminder\"]' WHERE player=2;")?;
         db.execute("UPDATE note_reminders SET fired=?1 WHERE note='note'",[now])?;
         let reminder = queue::claim(db,now+6)?.expect("allowed reminder");
-        assert!(matches!(&reminder.content,queue::Content::Reminder));
+        assert!(matches!(&reminder.content,super::super::delivery::Content::Reminder));
         let payload = worker::payload(&reminder.content,"https://sroster.example");
         assert_eq!(payload["content"],"A Sroster reminder is due. <https://sroster.example/notifications>");
         Ok(())

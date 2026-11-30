@@ -83,9 +83,14 @@ async fn end(app: App, headers: HeaderMap, target: Option<Uuid>) -> Result<Json<
             let current:bool=tx.query_row("SELECT s.digest=?2 FROM browser_session_details d JOIN web_sessions s ON s.digest=d.session
                 WHERE d.handle=?1 AND s.player=?3 AND s.expires>unixepoch()",params![id,viewer.session,viewer.id],|row|row.get(0))?;
             if current {return Err(ApiError(StatusCode::CONFLICT,"Use Sign out for this browser."));}
+            tx.execute("DELETE FROM push_devices WHERE player=?1 AND session=(
+                SELECT session FROM browser_session_details WHERE handle=?2)",params![viewer.id,id])?;
             tx.execute("DELETE FROM web_sessions WHERE player=?1 AND digest=(SELECT session FROM browser_session_details WHERE handle=?2)",
                 params![viewer.id,id])?
         } else {
+            tx.execute("DELETE FROM push_devices WHERE player=?1 AND session IN (
+                SELECT digest FROM web_sessions WHERE player=?1 AND digest!=?2 AND expires>unixepoch())",
+                params![viewer.id,viewer.session])?;
             tx.execute("DELETE FROM web_sessions WHERE player=?1 AND digest!=?2 AND expires>unixepoch()",params![viewer.id,viewer.session])?
         };
         tx.commit()?;

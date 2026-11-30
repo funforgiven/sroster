@@ -94,7 +94,7 @@ async fn deletion_requires_the_exact_browser_proof_and_cascades_only_its_owned_d
     }).await.unwrap();
     let response = delete(&owner,"DELETE","fixture-csrf",true).await;
     assert_eq!(response.status(),StatusCode::NO_CONTENT);
-    assert_eq!(response.headers().get_all(header::SET_COOKIE).iter().count(),2);
+    assert_eq!(response.headers().get_all(header::SET_COOKIE).iter().count(),3);
     assert_eq!(delete(&owner,"DELETE","fixture-csrf",true).await.status(),401);
 
     for (token, status) in [(&owner,401),(&other_browser,401),(&friend,200)] {

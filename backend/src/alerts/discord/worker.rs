@@ -1,34 +1,13 @@
 use super::{
     Discord,
-    queue::{self, Content, Delivery, Outcome},
+    queue::{self, Delivery, Outcome},
 };
+use super::super::delivery::{Content, label};
 use crate::db::App;
 use chrono::Utc;
 use openidconnect::reqwest::{StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
 use std::time::Duration;
-
-fn display_kind(kind: &str) -> &str {
-    match kind {
-        "game_disconnect" => "Disconnected from the game",
-        "back_in_game" => "Back in game",
-        "hunter" => "Hunter or trader nearby",
-        "thief" => "Thief nearby",
-        "offline" => "Character offline",
-        "observed_bot_stop" => "Bot stopped on its own",
-        "level_up" => "Level up",
-        "death" => "Died",
-        "repeated_deaths" => "Three deaths in 30 minutes",
-        "transport_death" => "Pet or transport died",
-        "attack" => "Attacked by a player",
-        "gm" => "GM nearby",
-        "unique" => "Unique spawned",
-        "alchemy" => "Alchemy finished",
-        "rare_drop" => "Rare equipment drop",
-        "drop" => "Equipment drop",
-        _ => "Gameplay alert",
-    }
-}
 
 fn markdown_name(value: &str) -> String {
     let mut text = String::new();
@@ -49,7 +28,7 @@ pub(super) fn payload(content: &Content, origin: &str) -> Value {
             let measured = level.map(|level| format!(" · {level}")).unwrap_or_default();
             format!(
                 "{}{measured} · {} · {}\n<{origin}/characters/{character}>",
-                display_kind(kind),markdown_name(name),markdown_name(server),
+                label(kind),markdown_name(name),markdown_name(server),
             )
         }
     };

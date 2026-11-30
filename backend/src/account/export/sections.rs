@@ -69,6 +69,10 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("discord_delivery", "SELECT revision,enabled,webhook IS NOT NULL AS configured FROM discord_alert_settings WHERE player=?1", &[]),
     ("discord_receipts", "SELECT CASE WHEN kind IN ('test','reminder') THEN kind ELSE 'event' END AS kind,
         state,created,attempted_at FROM discord_alert_deliveries WHERE recipient=?1 ORDER BY created,id", &[]),
+    ("push_devices", "SELECT id,name,created,expires FROM push_devices WHERE player=?1 ORDER BY created,id", &[]),
+    ("push_receipts", "SELECT q.device,CASE WHEN q.kind IN ('test','reminder') THEN q.kind ELSE 'event' END AS kind,
+        q.state,q.created,q.attempted_at FROM push_alert_deliveries q
+        JOIN push_devices d ON d.id=q.device WHERE d.player=?1 ORDER BY q.created,q.id", &[]),
     ("alerts", "SELECT id,kind,at,read_at,CASE WHEN event IN events THEN event END AS event
         FROM gameplay_alerts WHERE recipient=?1 ORDER BY id", &[]),
     ("overlay", "SELECT revision,settings,session_at FROM stream_overlays WHERE owner=?1", &["settings"]),

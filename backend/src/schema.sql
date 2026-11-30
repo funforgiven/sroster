@@ -376,6 +376,56 @@ BEGIN
         ON CONFLICT DO NOTHING;
 END;
 
+CREATE TABLE IF NOT EXISTS push_devices (
+    id TEXT PRIMARY KEY,
+    player INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    endpoint_digest TEXT NOT NULL UNIQUE,
+    browser_digest TEXT NOT NULL UNIQUE,
+    session TEXT NOT NULL,
+    subscription BLOB NOT NULL,
+    vapid_public TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    expires INTEGER,
+    paused_until INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS push_devices_by_player ON push_devices(player);
+CREATE INDEX IF NOT EXISTS push_devices_by_session ON push_devices(session);
+
+CREATE TABLE IF NOT EXISTS push_alert_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device TEXT NOT NULL REFERENCES push_devices(id) ON DELETE CASCADE,
+    event INTEGER REFERENCES character_events(id) ON DELETE CASCADE,
+    note TEXT,
+    reminder TEXT,
+    kind TEXT NOT NULL,
+    occurred_at INTEGER NOT NULL,
+    created INTEGER NOT NULL,
+    due INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'queued'
+        CHECK(state IN ('queued','sending','sent','muted','cancelled','failed','expired','unconfirmed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    attempted_at INTEGER,
+    FOREIGN KEY(note,reminder) REFERENCES note_reminders(note,id) ON DELETE CASCADE,
+    CHECK((kind='test' AND event IS NULL AND note IS NULL AND reminder IS NULL)
+        OR (kind='reminder' AND event IS NULL AND note IS NOT NULL AND reminder IS NOT NULL)
+        OR (kind NOT IN ('test','reminder') AND event IS NOT NULL AND note IS NULL AND reminder IS NULL)),
+    UNIQUE(device,event,kind),
+    UNIQUE(device,note,reminder,occurred_at)
+);
+CREATE INDEX IF NOT EXISTS push_deliveries_due ON push_alert_deliveries(due,id) WHERE state='queued';
+CREATE INDEX IF NOT EXISTS push_deliveries_device ON push_alert_deliveries(device,created DESC,id DESC);
+
+CREATE TRIGGER IF NOT EXISTS enqueue_push_reminder AFTER UPDATE OF fired ON note_reminders
+WHEN OLD.fired IS NULL AND NEW.fired IS NOT NULL
+BEGIN
+    INSERT INTO push_alert_deliveries(device,note,reminder,kind,occurred_at,created,due)
+        SELECT d.id,NEW.note,NEW.id,'reminder',NEW.fired,NEW.fired,NEW.fired
+        FROM notes n JOIN push_devices d ON d.player=n.owner
+        WHERE n.id=NEW.note AND (d.expires IS NULL OR d.expires>NEW.fired)
+        ON CONFLICT DO NOTHING;
+END;
+
 CREATE TABLE IF NOT EXISTS alert_presence (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
     due INTEGER NOT NULL

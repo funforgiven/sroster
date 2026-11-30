@@ -178,6 +178,7 @@ pub(crate) fn deleted(app: &App) -> Response {
     let mut response = StatusCode::NO_CONTENT.into_response();
     response.headers_mut().append(header::SET_COOKIE, cookie(app, "sroster_session", "", 0, "/"));
     response.headers_mut().append(header::SET_COOKIE, cookie(app, PROOF_COOKIE, "", 0, VERIFY_PATH));
+    crate::alerts::push::forget_browser(app,response.headers_mut());
     response
 }
 

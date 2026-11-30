@@ -1,0 +1,85 @@
+use super::{preferences, quiet};
+use crate::{db::Result, roster::VISIBLE};
+use rusqlite::{Connection, OptionalExtension, params};
+
+pub(super) struct Source {
+    pub(super) player: i64,
+    pub(super) event: Option<i64>,
+    pub(super) note: Option<String>,
+    pub(super) reminder: Option<String>,
+    pub(super) kind: String,
+    pub(super) occurred_at: i64,
+}
+
+pub(super) enum Content {
+    Test,
+    Reminder,
+    Event {
+        character: i64,
+        name: String,
+        server: String,
+        kind: String,
+        level: Option<i64>,
+    },
+}
+
+pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content>> {
+    match source.kind.as_str() {
+        "test" => Ok(Some(Content::Test)),
+        "reminder" => {
+            let sql = format!("SELECT EXISTS(SELECT 1 FROM notes n JOIN note_reminders r ON r.note=n.id
+                LEFT JOIN sroster_character c ON c.id=r.character
+                WHERE n.owner=?1 AND n.id=?2 AND r.id=?3 AND r.fired=?4 AND
+                (r.character IS NULL OR ({VISIBLE} AND EXISTS(
+                    SELECT 1 FROM note_characters nc WHERE nc.note=n.id AND nc.character=r.character))))");
+            let current: bool = db.query_row(
+                &sql, params![source.player,source.note,source.reminder,source.occurred_at], |r|r.get(0),
+            )?;
+            Ok(current.then_some(Content::Reminder))
+        }
+        kind => {
+            let rules = preferences(db, source.player)?;
+            if !rules.kinds.iter().any(|selected| selected == kind) {
+                return Ok(None);
+            }
+            let sql = format!("SELECT c.id,c.name,c.server,e.amount FROM character_events e
+                JOIN sroster_character c ON c.id=e.character
+                WHERE e.id=?2 AND (c.owner_id=?1 OR (?3 AND e.account IS c.account_id AND {VISIBLE}))");
+            Ok(db.query_row(
+                &sql, params![source.player,source.event,rules.shared],
+                |r| Ok(Content::Event {
+                    character:r.get(0)?, name:r.get(1)?, server:r.get(2)?, kind:kind.to_owned(),
+                    level: if kind == "level_up" { r.get(3)? } else { None },
+                }),
+            ).optional()?)
+        }
+    }
+}
+
+pub(super) fn audible(db: &Connection, source: &Source, now: i64) -> Result<bool> {
+    Ok(source.kind == "test"
+        || (quiet::permits(db,source.player,&source.kind,source.occurred_at)?
+            && quiet::permits(db,source.player,&source.kind,now)?))
+}
+
+pub(super) fn label(kind: &str) -> &str {
+    match kind {
+        "game_disconnect" => "Disconnected from the game",
+        "back_in_game" => "Back in game",
+        "hunter" => "Hunter or trader nearby",
+        "thief" => "Thief nearby",
+        "offline" => "Character offline",
+        "observed_bot_stop" => "Bot stopped on its own",
+        "level_up" => "Level up",
+        "death" => "Died",
+        "repeated_deaths" => "Three deaths in 30 minutes",
+        "transport_death" => "Pet or transport died",
+        "attack" => "Attacked by a player",
+        "gm" => "GM nearby",
+        "unique" => "Unique spawned",
+        "alchemy" => "Alchemy finished",
+        "rare_drop" => "Rare equipment drop",
+        "drop" => "Equipment drop",
+        _ => "Gameplay alert",
+    }
+}

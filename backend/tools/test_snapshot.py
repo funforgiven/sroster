@@ -37,6 +37,10 @@ class SnapshotTest(unittest.TestCase):
                     INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(1,1,1,X'1234');
                     INSERT INTO discord_alert_deliveries(recipient,revision,kind,occurred_at,created,due)
                         VALUES(1,1,'test',unixepoch(),unixepoch(),unixepoch());
+                    INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+                        VALUES('phone',1,'endpoint-hash','browser-hash','private',X'0102','public-key','Phone',unixepoch());
+                    INSERT INTO push_alert_deliveries(device,kind,occurred_at,created,due)
+                        VALUES('phone','test',unixepoch(),unixepoch(),unixepoch());
                     INSERT INTO native_route_requests(id,actor,character,installation,destination,mode,status,created,expires)
                         VALUES('path',1,1,1,'{}','walking','queued',unixepoch(),unixepoch()+60);
                     INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires,completed) VALUES
@@ -54,6 +58,7 @@ class SnapshotTest(unittest.TestCase):
                         "web_sessions", "browser_session_details", "oidc_attempts",
                         "oidc_deletion_attempts", "account_deletion_proofs",
                         "discord_alert_deliveries", "dashboard_unlocks",
+                        "push_devices", "push_alert_deliveries",
                     ):
                         self.assertEqual(db.execute("SELECT count(*) FROM " + table).fetchone(), (0,))
                     self.assertEqual(db.execute("SELECT count(*) FROM dashboard_pins").fetchone(), (1,))
