@@ -429,13 +429,16 @@ async fn attack_uses_its_own_saved_frame_and_preserves_exact_list_entries() {
             .body(Body::from(body.to_string())).unwrap()).await.unwrap()
     };
     let rev = "c".repeat(64);
-    let report = |when, revision: &str| json!({"version":1,"server":"Legion","name":"Blade",
+    let report = |when, revision: &str, member_lists| json!({"version":1,"server":"Legion","name":"Blade",
         "at":when,"level":114,"profile":"Hunt","bot_controls":true,
-        "attack_edit_revision":revision,"attack_edit_keys":["skills.sNormal","skills.HealPartyHP","UseHP"],
+        "attack_edit_revision":revision,
+        "attack_edit_keys":["skills.sNormal","skills.HealPartyHP","UseHP","skills.ProtectPartyMembersList","revive.ResurrectList"],
+        "attack_player_list_edit":member_lists,
     });
-    let values = json!({"skills.sNormal":["Slice ","Slash","Slice "],"skills.HealPartyHP":80});
-    let frame = |revision: &str, values: Value| json!({"server":"Legion","name":"Blade",
-        "at":at,"profile":"Hunt","revision":revision,"values":values,
+    let values = json!({"skills.sNormal":["Slice ","Slash","Slice "],"skills.HealPartyHP":80,
+        "skills.ProtectPartyMembersList":["Cleric"],"revive.ResurrectList":["Bard"]});
+    let frame = |when, revision: &str, values: Value| json!({"server":"Legion","name":"Blade",
+        "at":when,"profile":"Hunt","revision":revision,"values":values,
     });
     let read = async || {
         let reply = api.clone().oneshot(Request::get("/api/characters/1/attack")
@@ -444,9 +447,9 @@ async fn attack_uses_its_own_saved_frame_and_preserves_exact_list_entries() {
         assert_eq!(reply.status(), 200);
         serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 65536).await.unwrap()).unwrap()
     };
-    let edit = async |changes: Value| {
+    let edit = async |revision: &str, changes: Value| {
         let payload = json!({"action":"set_attack","request_id":uuid::Uuid::new_v4(),"parameters":{
-            "profile":"Hunt","expected_revision":rev,"changes":changes,
+            "profile":"Hunt","expected_revision":revision,"changes":changes,
         }});
         api.clone().oneshot(Request::post("/api/characters/1/commands")
             .header("cookie", format!("sroster_session={friend}"))
@@ -455,29 +458,42 @@ async fn attack_uses_its_own_saved_frame_and_preserves_exact_list_entries() {
             .body(Body::from(payload.to_string())).unwrap()).await.unwrap().status()
     };
 
-    assert_eq!(publisher("/v1/report", report(at, &rev)).await.status(), 204);
-    assert_eq!(publisher("/v1/attack", frame(&rev, json!({"UseHP":true}))).await.status(), 400);
-    assert_eq!(publisher("/v1/attack", frame(&"d".repeat(64), values.clone())).await.status(), 409);
+    assert_eq!(publisher("/v1/report", report(at, &rev, false)).await.status(), 204);
+    assert_eq!(publisher("/v1/attack", frame(at, &rev, json!({"UseHP":true}))).await.status(), 400);
+    assert_eq!(publisher("/v1/attack", frame(at, &"d".repeat(64), values.clone())).await.status(), 409);
     let reorder = json!({"skills.sNormal":["Slash","Slice ","Slice "],"skills.HealPartyHP":73});
-    assert_eq!(edit(reorder.clone()).await, 404);
+    assert_eq!(edit(&rev, reorder.clone()).await, 404);
     app.db(|db| {
         db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(edit(reorder.clone()).await, 409);
-    assert_eq!(publisher("/v1/attack", frame(&rev, values.clone())).await.status(), 204);
+    assert_eq!(edit(&rev, reorder.clone()).await, 409);
+    assert_eq!(publisher("/v1/attack", frame(at, &rev, values.clone())).await.status(), 204);
     let saved = read().await;
     assert_eq!(saved["values"], values);
     assert_eq!(saved["revision"].as_str(), Some(rev.as_str()));
-    assert_eq!(edit(json!({"skills.HealPartyHP":101})).await, 400);
-    assert_eq!(edit(json!({"skills.sNormal":["Slash","Slice","Slice "]})).await, 409);
-    assert_eq!(edit(json!({"skills.sNormal":["Slash","Slice "]})).await, 409);
-    assert_eq!(edit(reorder).await, 202);
-    assert_eq!(publisher("/v1/report", report(at + 1, &"d".repeat(64))).await.status(), 204);
+    let changes = json!({"skills.ProtectPartyMembersList":[],"revive.ResurrectList":["Bard","Cleric"]});
+    let list_unit = |frame: &Value| frame["fields"].as_array().unwrap().iter().find(|field|
+        field["key"] == "skills.ProtectPartyMembersList").unwrap()["unit"].clone();
+    assert_eq!(list_unit(&saved), "ordered_names");
+    assert_eq!(edit(&rev, changes.clone()).await, 409);
+    assert_eq!(edit(&rev, json!({"skills.HealPartyHP":101})).await, 400);
+    assert_eq!(edit(&rev, json!({"skills.sNormal":["Slash","Slice","Slice "]})).await, 409);
+    assert_eq!(edit(&rev, json!({"skills.sNormal":["Slash","Slice "]})).await, 409);
+    assert_eq!(edit(&rev, reorder).await, 202);
+    let current = "d".repeat(64);
+    assert_eq!(publisher("/v1/report", report(at + 1, &current, true)).await.status(), 204);
     assert!(read().await["revision"].is_null());
     let claim = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
     let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
     assert!(claim["command"].is_null());
+    assert_eq!(publisher("/v1/attack", frame(at + 1, &current, values)).await.status(), 204);
+    assert_eq!(list_unit(&read().await), "player_names");
+    assert_eq!(edit(&current, json!({"revive.ResurrectList":["Bard","^Cleric$"]})).await, 409);
+    assert_eq!(edit(&current, changes.clone()).await, 202);
+    let claim = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(claim["command"]["parameters"]["changes"], changes);
 }
 
 #[tokio::test]

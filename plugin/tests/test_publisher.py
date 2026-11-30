@@ -1378,7 +1378,9 @@ class PublisherTests(unittest.TestCase):
         )
         profile = {
             "Skills": {"CastInOrder": True, "sNormal": ["Slice ", "Slash", "Slice "], "bNormal": [],
-                       "HealPartyHP": 80, "EmergencyBuffMPPercent": 110, "ID": {"local": "private"}},
+                       "HealPartyHP": 80, "EmergencyBuffMPPercent": 110, "ID": {"local": "private"},
+                       "ProtectPartyMembersList": ["OldPartyMember"], "ProtectPartyName": "SingleTarget"},
+            "Auto Resurrect": {"ResurrectList": ["Bard"]},
             "Town": {"AutoAcceptRes": False, "Return": {"HP": True}},
             "Lure": {"LureWalkAmount": 12.5, "LureScript": "Private route.txt"},
         }
@@ -1389,7 +1391,8 @@ class PublisherTests(unittest.TestCase):
         self.assertNotIn("Private route.txt", json.dumps(current))
         revision = self.plugin.attack_revision(self.plugin.game_session_id(self.plugin.game_epoch), "Hunt", current)
         changes = {"skills.sNormal": ["Slash", "Slice ", "Slice "], "skills.HealPartyHP": 72,
-                   "town.AutoAcceptRes": True, "lure.LureWalkAmount": 18.25}
+                   "town.AutoAcceptRes": True, "lure.LureWalkAmount": 18.25,
+                   "skills.ProtectPartyMembersList": [], "revive.ResurrectList": ["Bard", "Cleric"]}
         command = {"action": "set_attack", "parameters": {"profile": "Hunt", "expected_revision": revision,
                                                           "changes": changes}}
         desired, updated = self.plugin.prepare_profile_edit(self.config, {}, command, profile)
@@ -1397,8 +1400,13 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(updated["Town"]["Return"], profile["Town"]["Return"])
         self.assertEqual(updated["Lure"]["LureScript"], profile["Lure"]["LureScript"])
         self.assertEqual(updated["Skills"]["ID"], profile["Skills"]["ID"])
+        self.assertEqual(updated["Skills"]["ProtectPartyName"], "SingleTarget")
+        self.assertEqual(updated["Skills"]["ProtectPartyMembersList"], [])
+        self.assertEqual(updated["Auto Resurrect"]["ResurrectList"], ["Bard", "Cleric"])
         for invalid in ({"skills.sNormal": ["Slice", "Slash", "Slice "]}, {"skills.sNormal": ["Slash"]},
-                        {"skills.HealPartyHP": 101}, {"lure.CastSkill": True}, {"town.Return": False}):
+                        {"skills.HealPartyHP": 101}, {"lure.CastSkill": True}, {"town.Return": False},
+                        {"revive.ResurrectList": ["Bard.*"]},
+                        {"skills.ProtectPartyMembersList": ["OldPartyMember", "OldPartyMember"]}):
             command["parameters"]["changes"] = invalid
             self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, profile))
         command["parameters"]["changes"] = changes

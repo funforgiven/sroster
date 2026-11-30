@@ -290,7 +290,7 @@ ATTACK_FIELDS = {
         "AttackLowerMonsterFirst": ("toggle", None),
         "UseLowerSkills": ("toggle", None),
         "Switch After DOT": ("toggle", None),
-        "ProtectPartyMembersList": ("ordered_names", None),
+        "ProtectPartyMembersList": ("player_names", None),
         "sNormal": ("ordered_names", None),
         "sChampion": ("ordered_names", None),
         "sGiant": ("ordered_names", None),
@@ -346,7 +346,7 @@ ATTACK_FIELDS = {
         "ResurrectAllPartyMembers": ("toggle", None),
         "AutoResRadius": ("distance", 10000),
         "AutoResDelay": ("ms", 600000),
-        "ResurrectList": ("ordered_names", None),
+        "ResurrectList": ("player_names", None),
     },
     "town": {
         "AutoAcceptRes": ("toggle", None),
@@ -506,7 +506,7 @@ def trace_revision(session, profile, values):
     return mastery_revision(session, "trace:" + profile, values)
 
 
-def valid_party_list_edit(previous, desired, unit):
+def valid_member_list_edit(previous, desired, unit):
     old = Counter(previous)
     pattern = r"\^[A-Za-z0-9_]{1,64}\$" if unit == "invite_rules" else r"[A-Za-z0-9_]{1,64}"
     return all(count <= old[name] if name in old else count == 1 and re.fullmatch(pattern, name)
@@ -521,7 +521,7 @@ def patch_profile_fields(updated, current, changes, sections, catalog):
             return False
         if unit == "ordered_names" and sorted(value) != sorted(current[key]):
             return False
-        if unit in ("invite_rules", "player_names") and not valid_party_list_edit(current[key], value, unit):
+        if unit in ("invite_rules", "player_names") and not valid_member_list_edit(current[key], value, unit):
             return False
         if unit == "player_name" and value and not re.fullmatch(r"[A-Za-z0-9_]{1,64}", value):
             return False
@@ -2313,6 +2313,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             revision = fingerprint(data["game_session"], active_profile, values)
             data[panel + "_edit_revision"] = revision
             data[panel + "_edit_keys"] = sorted(values)
+            if panel == "attack":
+                data["attack_player_list_edit"] = True
         frames[panel] = (values, revision)
     send(config, data, scope[-1])
     if outcome != "sent":

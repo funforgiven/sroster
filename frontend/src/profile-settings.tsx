@@ -39,7 +39,7 @@ type Profile = {
   areas?: SavedTrainingArea[] | null;
   area_revision?: string | null;
 };
-type Update = {
+export type ProfileUpdate = {
   action: `set_${Panel}`;
   request_id: string;
   parameters: { profile: string; expected_revision: string; changes: Record<string, Setting> };
@@ -227,7 +227,7 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
   </>;
 }
 
-function reportedSettingsRevision(panel: Panel, character: Character) {
+export function reportedSettingsRevision(panel: Panel, character: Character) {
   const value = character[`${panel}_edit_revision`];
   return typeof value === "string" ? value : null;
 }
@@ -243,6 +243,57 @@ export function useSavedProfileSettings(id: string, character: Character, panel:
   });
 }
 
+export function useProfileSave(id: string, csrf: string, canWrite: boolean) {
+  const [last, setLast] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState<ProfileUpdate | null>(null);
+  const client = useQueryClient();
+  const target = `/api/characters/${encodeURIComponent(id)}/commands`;
+  const receipts = useQuery({
+    queryKey: ["commands", id], meta: { characterAccess: true }, enabled: canWrite && last !== null,
+    queryFn: () => api<{ commands: { id: string; status: string }[] }>(target),
+    refetchInterval: (query) => {
+      const status = query.state.data?.commands.find((command) => command.id === last)?.status;
+      return status === undefined || status === "queued" || status === "dispatched" ? 1500 : false;
+    },
+  });
+  const write = useMutation({
+    mutationFn: (request: ProfileUpdate) => post<{ id: string }>(target, csrf, request),
+    onSuccess: ({ id: command }) => {
+      setLast(command);
+      setAttempt(null);
+      void client.invalidateQueries({ queryKey: ["commands", id] });
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.status < 500) setAttempt(null);
+    },
+  });
+  const status = receipts.data?.commands.find((command) => command.id === last)?.status;
+  const pending = write.isPending || (last !== null && (status === undefined || status === "queued" || status === "dispatched"));
+  const blocked = !canWrite || !csrf || pending || attempt !== null;
+  function submit(request: ProfileUpdate) {
+    if (blocked) return;
+    setAttempt(request);
+    write.mutate(request);
+  }
+  return {
+    status, blocked, pending, submit,
+    receiptError: receipts.error,
+    error: write.error,
+    retry: attempt && canWrite && csrf ? () => { if (!pending) write.mutate(attempt); } : null,
+  };
+}
+
+export function ProfileSaveFeedback({ save, label }: { save: ReturnType<typeof useProfileSave>; label: string }) {
+  return <>
+    {save.status && <p role="status">{label} · {save.status}</p>}
+    {save.receiptError && <p role="alert">Unable to load the save receipt.</p>}
+    {save.error && <div className="actions">
+      <p role="alert">{save.error.message}</p>
+      {save.retry && <Button variant="outline" disabled={save.pending} onClick={save.retry}>Retry same request</Button>}
+    </div>}
+  </>;
+}
+
 export function SavedProfileSettings({
   id, character, csrf, canWrite, panel, expanded = false, section: externalSection, visible = true,
 }: {
@@ -255,39 +306,15 @@ export function SavedProfileSettings({
   }[panel]);
   const section = externalSection ?? localSection;
   const observe = visible && (open || externalSection !== undefined);
-  const [last, setLast] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState<Update | null>(null);
-  const client = useQueryClient();
-  const target = `/api/characters/${encodeURIComponent(id)}`;
   const reportedRevision = reportedSettingsRevision(panel, character);
   const title = { attack: "Attack", protection: "Protection", town: "Town", party: "Party", training: "Training", trace: "Trace" }[panel];
   const query = useSavedProfileSettings(id, character, panel, observe);
-  const receipts = useQuery({
-    queryKey: ["commands", id], meta: { characterAccess: true }, enabled: canWrite && last !== null,
-    queryFn: () => api<{ commands: { id: string; status: string }[] }>(`${target}/commands`),
-    refetchInterval: (receiptQuery) => {
-      const state = receiptQuery.state.data?.commands.find((command) => command.id === last)?.status;
-      return state === undefined || state === "queued" || state === "dispatched" ? 1500 : false;
-    },
-  });
-  const write = useMutation({
-    mutationFn: (request: Update) => post<{ id: string }>(`${target}/commands`, csrf, request),
-    onSuccess: ({ id: command }) => {
-      setLast(command);
-      setAttempt(null);
-      void client.invalidateQueries({ queryKey: ["commands", id] });
-    },
-    onError: (error) => {
-      if (error instanceof ApiError && error.status < 500) setAttempt(null);
-    },
-  });
+  const save = useProfileSave(id, csrf, canWrite);
   const data = query.data;
   const profile = data?.profile;
   const revision = data?.revision;
   const editable = canWrite && character.online && profile != null && profile === character.profile
     && revision != null && revision === reportedRevision;
-  const status = receipts.data?.commands.find((command) => command.id === last)?.status;
-  const pending = write.isPending || (last !== null && (status === undefined || status === "queued" || status === "dispatched"));
   const content = query.error ? <p role="alert">{query.error.message}</p> : !data ? (
     <p role="status">Loading profile…</p>
   ) : <>
@@ -303,11 +330,9 @@ export function SavedProfileSettings({
         ))}
       </div>}
       {editable ? <SettingsEditor key={revision} data={data} section={section} character={character} panel={panel}
-        profile={profile} pending={pending || attempt !== null} onSave={(changes) => {
-          const request: Update = { action: `set_${panel}`, request_id: crypto.randomUUID(),
-            parameters: { profile, expected_revision: revision, changes } };
-          setAttempt(request);
-          write.mutate(request);
+        profile={profile} pending={save.blocked} onSave={(changes) => {
+          save.submit({ action: `set_${panel}`, request_id: crypto.randomUUID(),
+            parameters: { profile, expected_revision: revision, changes } });
         }} /> : <dl>{data.fields.filter((field) => field.section === section).map((field) => (
           <div key={field.key}>
             <dt>{field.label}</dt><dd>{displayValue(field, data.values?.[field.key])}</dd>
@@ -315,12 +340,7 @@ export function SavedProfileSettings({
         ))}</dl>}
       {canWrite && !editable && <p>Editing requires a fresh saved profile from a publisher with {title} editing enabled.</p>}
     </>}
-    {canWrite && status && <p role="status">{title} save · {status}</p>}
-    {canWrite && receipts.error && <p role="alert">Unable to load the save receipt.</p>}
-    {canWrite && write.error && <div className="actions">
-      <p role="alert">{write.error.message}</p>
-      {attempt && <Button variant="outline" disabled={pending} onClick={() => write.mutate(attempt)}>Retry same request</Button>}
-    </div>}
+    {canWrite && <ProfileSaveFeedback save={save} label={`${title} save`} />}
   </>;
   if (externalSection !== undefined) {
     return <div hidden={!visible}>

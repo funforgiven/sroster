@@ -860,6 +860,8 @@ body:has(.stream-page) {
 .item-picture { display: grid; gap: .6rem; margin-block: .6rem; }
 .item-picture img { width: 100%; height: auto; border-radius: .4rem; }
 .item-card-close + .item-card-close { margin-inline-start: 1rem; }
+.party-member-menu button { white-space: normal; }
+.party-member-menu dl div { display: grid; gap: .25rem; }
 .item-download { color: var(--mint); }
 .item-picture-share, .picture-links fieldset { display: grid; gap: .5rem; margin-block: .65rem; }
 .item-picture-share a { color: var(--mint); }

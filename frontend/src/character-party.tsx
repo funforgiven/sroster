@@ -3,7 +3,7 @@ import { Button } from "./components/ui/button";
 import { Gameplay } from "./gameplay";
 import type { Character } from "./lib/api";
 import { SavedProfileSettings } from "./profile-settings";
-import { PartyRoster } from "./social";
+import { PartyRosterLists } from "./party-member-lists";
 
 const views = ["Party", "Options", "Matching"] as const;
 
@@ -20,7 +20,7 @@ export default function CharacterParty({ reportedCount, ...gameplay }: {
       ))}
     </div>
     {roster && <>
-      <PartyRoster id={gameplay.id} reportedCount={reportedCount} />
+      <PartyRosterLists {...gameplay} reportedCount={reportedCount} />
       {gameplay.canWrite && <Gameplay {...gameplay} variant="party" />}
     </>}
     <SavedProfileSettings {...gameplay} panel="party"

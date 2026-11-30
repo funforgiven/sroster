@@ -118,6 +118,8 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Social → Party** has separate Party, Options and Matching views. Options contains the invitation policies and saved player lists. Matching includes automatic listing, join modes and the matching player name. Enable `"party"` in the character’s `command_characters` entry under `settings` to let gameplay users review and save these settings. [Party API](docs/api.md#saved-party-settings)
 
+On a fresh Party roster, open **Lists** beside a member to review the exact invite, leader, resurrection or protect list change. Invite and leader shortcuts use the `"party"` opt-in. Resurrection and protect shortcuts use `"attack"` and a publisher that supports member-list edits. [Party member lists API](docs/api.md#party-member-list-shortcuts)
+
 **Social → Players → Trace options** shows how the active phBot profile handles movement distance, monsters, buffs and pickups during a trace. Enable `"trace"` in the character’s `command_characters` entry under `settings` for reviewed edits. The live Start trace and Stop trace controls use their own permissions and target checks. [Trace settings API](docs/api.md#saved-trace-settings)
 
 The Players table shows names, levels and guilds from the current reporter’s nearby observations. Opening a name shows available coordinates and gear. On phBot builds without the general Players read, the table labels observations of nearby party members. [Players API](docs/api.md#nearby-players)

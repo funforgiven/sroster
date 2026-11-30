@@ -139,10 +139,11 @@ function percent(value: number | null) {
   return value == null ? "—" : `${value * 10}%`;
 }
 
-export function PartyRoster({ id, compact = false, reportedCount }: {
+export function PartyRoster({ id, compact = false, reportedCount, memberActions }: {
   id: string;
   compact?: boolean;
   reportedCount?: number;
+  memberActions?: (name: string) => ReactNode;
 }) {
   const result = useSocial(id);
   const frame = result.data;
@@ -166,6 +167,9 @@ export function PartyRoster({ id, compact = false, reportedCount }: {
         { label: "Location", value: (row) => row.position
           ? `${row.position.region == null ? "" : `Region ${row.position.region} · `}${row.position.x.toFixed(1)}, ${row.position.y.toFixed(1)}`
           : row.nearby === false ? "No nearby spawn reported" : "—" },
+        ...(frame.fresh && memberActions ? [{
+          label: "Actions", value: (row: PartyMember) => memberActions(row.name),
+        }] : []),
       ]} />
     )}
     {compact && <Link to="/characters/$id" params={{ id }} search={{ panel: "party" }}>Open party roster</Link>}

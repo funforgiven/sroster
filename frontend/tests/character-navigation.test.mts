@@ -9,6 +9,24 @@ import {
   simpleCharacterPanels,
   simplePanels,
 } from "../src/lib/character-panels.ts";
+import { nextMemberList, partyMemberActions, type PartyMemberAction } from "../src/lib/party-member-lists.ts";
+
+test("party member shortcuts preserve existing rules and operate on one named list", () => {
+  const action = (id: PartyMemberAction["id"]) => partyMemberActions.find((entry) => entry.id === id)!;
+  const rules = ["^(Bard|Cleric)$", "^Visitor$"];
+  assert.deepEqual(nextMemberList(action("invite-add"), "Bard", rules), [...rules, "^Bard$"]);
+  assert.equal(nextMemberList(action("invite-add"), "Bard.*", rules), null);
+  assert.equal(nextMemberList(action("invite-add"), "Visitor", rules), null);
+  assert.equal(nextMemberList(action("invite-remove"), "Bard", rules), null);
+  assert.deepEqual(nextMemberList(action("invite-remove"), "Visitor", rules), [rules[0]]);
+  assert.deepEqual(nextMemberList(action("resurrect-add"), "Bard", ["Cleric"]), ["Cleric", "Bard"]);
+  assert.deepEqual(nextMemberList(action("leader-add"), "Bard", []), ["Bard"]);
+  assert.deepEqual(nextMemberList(action("protect-remove"), "Bard", ["Bard", "Other", "Bard"]), ["Other"]);
+  assert.deepEqual(nextMemberList(action("protect-clear"), "Bard", ["Bard", "Other"]), []);
+  assert.equal(nextMemberList(action("protect-clear"), "Bard", []), null);
+  assert.equal(nextMemberList(action("protect-add"), "Bard", Array.from({ length: 48 }, (_, i) => `Player${i}`)), null);
+  assert.deepEqual(rules, ["^(Bard|Cleric)$", "^Visitor$"]);
+});
 
 test("the Simple direct panels and More preserve every eligible Full destination", () => {
   const full = characterGroups.flatMap((group) => group.panels);
