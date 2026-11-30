@@ -37,7 +37,7 @@ type Activity = {
   observations: { quests: Quest[] | null; pets: Pet[] | null; mastery?: Mastery; town_shops?: TownShops } | null;
 };
 export type AutoMastery = { gap: number; masteries: string[]; skills: string[] };
-type Mastery = {
+export type Mastery = {
   profile: string | null;
   disciplines: { id: number; name: string; level: number | null; category?: string | null }[] | null;
   skills: { id: number; name: string; mastery: number | null; level: number | null; active: boolean | null; can_cast: boolean | null; book?: number }[] | null;

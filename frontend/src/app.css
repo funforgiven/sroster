@@ -64,6 +64,12 @@
 .theme-menu-item[data-disabled] { opacity: .65; cursor: default; }
 .quest-review-rows { max-block-size: 22rem; overflow: auto; }
 [data-quest-selected] > * { background: color-mix(in srgb, var(--mint) 12%, var(--table-surface)); }
+.mastery-tree, .mastery-tree-children { list-style: none; padding: 0; margin-block: .35rem; }
+.mastery-tree-children { margin-inline-start: clamp(.6rem, 3vw, 1.5rem); border-inline-start: 1px solid var(--line); }
+.mastery-tree-row { display: flex; justify-content: space-between; align-items: center; gap: .45rem; padding: .2rem; }
+.mastery-tree-name { flex: 1 1 auto; min-inline-size: 0; display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: center;
+  gap: .35rem .55rem; text-align: start; white-space: normal; block-size: auto; min-block-size: 2.5rem; padding: .3rem .45rem;
+  overflow-wrap: anywhere; }
 .theme-indicator { display: inline-flex; width: 1rem; color: var(--mint); }
 .theme-menu-item:not([data-checked]) .theme-indicator { visibility: hidden; }
 

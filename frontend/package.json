@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test:alchemy": "node --test tests/alchemy-choices.test.mts",
+    "test:masteries": "node --test tests/mastery-tree.test.mts",
     "test:chat": "node --test tests/chat-crypto.test.mts",
     "test:character-navigation": "node --test tests/character-navigation.test.mts tests/overview-layouts.test.mts tests/dashboard-visibility.test.mts",
     "test:dashboard-navigation": "node --test tests/dashboard-navigation.test.mts",

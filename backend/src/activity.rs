@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::num::NonZeroU32;
 
 use axum::{Json, extract::{Path, State}, http::{HeaderMap, StatusCode}};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -195,6 +195,27 @@ pub(crate) fn save(db: &Connection, character: i64, at: i64, value: Option<&Valu
         db.execute("DELETE FROM activity_frames WHERE character=?1", [character])?;
     }
     Ok(())
+}
+
+pub(crate) fn matches_mastery_edit(db: &Connection, character: i64, profile: &str, revision: &str,
+    desired: &AutoMastery,
+) -> Result<bool> {
+    let raw: Option<String> = db.query_row("SELECT f.observations FROM activity_frames f JOIN sroster_character c
+        ON c.id=f.character AND c.reported_at=f.at WHERE c.id=?1", [character], |row| row.get(0)).optional()?;
+    let Some(snapshot) = raw.as_deref().map(serde_json::from_str::<Observation>).transpose()
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Character activity unavailable."))?
+        .and_then(|frame| frame.mastery) else { return Ok(false) };
+    let Some(current) = snapshot.auto else { return Ok(false) };
+    if snapshot.profile.as_deref() != Some(profile) || snapshot.edit_revision.as_deref() != Some(revision) || &current == desired {
+        return Ok(false);
+    }
+    let known_masteries: HashSet<&str> = current.masteries.iter().map(String::as_str)
+        .chain(snapshot.disciplines.iter().flatten().map(|row| row.name.as_str())).collect();
+    let known_skills: HashSet<&str> = current.skills.iter().map(String::as_str)
+        .chain(snapshot.skills.iter().flatten().map(|row| row.name.as_str()))
+        .chain(snapshot.catalog.iter().flatten().map(|row| row.name.as_str())).collect();
+    Ok(desired.masteries.iter().all(|name| known_masteries.contains(name.as_str()))
+        && desired.skills.iter().all(|name| known_skills.contains(name.as_str())))
 }
 
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
