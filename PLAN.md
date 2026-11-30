@@ -34,7 +34,47 @@ Prerequisite for this table: Signed-in owner with live reporters.
 
 | Entry point | Reference finding | Sroster acceptance check | Evidence |
 | --- | --- | --- | --- |
-| Characters / roster | Counts live and botting characters; select one or all rows, reorder characters, create groups, choose columns, lock the layout or show a live panel. | Show all six, move one row and verify layout after reload. | Observed only |
+| Characters / roster | Counts live and botting characters; select one or all rows, reorder characters, create groups, choose columns or show a live panel. A separate PIN locks changes on the open dashboard. | Show all six, move one row and verify layout after reload. | Observed only |
+| Roster / create group | Created Sroster audit with only the Blade. Selection is organized by server. The form says a character selected from another group moves here. | Save a group with one character, reload, then transfer that character to a second group. | Exercised create |
+| Roster / group summary | The temporary group showed 1 of 1 online, with independent collapsible sidebar and roster sections. | Show current scoped member/online counts. Collapse the group without losing its membership. | Observed after creation |
+| Roster / group selection | The group checkbox selects every character in that group. | Select a group and verify only its visible members are selected. | Observed only |
+| Roster / edit group | The actions menu offers Edit group. | Rename a group, add and remove a member, and retain the changes after reload. | Observed only |
+| Roster / delete group | Deleting the audit group requested confirmation and returned the Blade to the six-character roster. | Delete a group and preserve every member's identity, reports and grants. | Exercised |
+| Roster / movement | Each character has up and down actions. The first row disables up and the last disables down. | Move a character, reload, restore its position and confirm boundary buttons. | Observed only |
+| Roster / PIN lock | The Lock dialog asks for a 4–8 digit PIN entered twice. It describes read-only display until unlock for commands, phBot settings and account changes. Closed without configuring the reference account. | Test server-enforced write refusal for a locked session, throttled PIN verification and independent sessions in an isolated account. | Observed only |
+| Layout / default and editing | As it comes was the only default. Edit layout created an editable account layout named Layout 1. | Keep the initial preset available, edit and switch between named layouts. | Exercised in reference |
+| Layout / Simple | Today, Characters, Live panel and Console can be reordered, hidden or resized across two columns. | Reorder, resize and hide each block, reload, and restore defaults. | Observed only |
+| Layout / Advanced | The editor offers free placement and resizing on a twelve-column grid with row heights. | Move and resize two blocks and verify collision handling and persistence. | Observed only |
+| Layout / device preview | Computer and Phone previews are available in the editor. | Save distinct phone and computer layouts, then verify both at their breakpoints. | Observed only |
+| Layout / duplicate | The layout editor offers Duplicate alongside name and Delete controls. | Duplicate an edited layout, rename the copy and verify independent edits. | Observed only |
+| Layout / delete | Removed the automatically created Layout 1. As it comes was the sole active preset again. | Remove a custom layout and return to a valid preset. | Exercised in reference |
+| Group actions / Return all to town | Available on the temporary one-character group. | Verify the return all to town behavior against an isolated group and current per-character access. | Observed only |
+| Group actions / Change profile | Available on the temporary one-character group. | Verify the change profile behavior against an isolated group and current per-character access. | Observed only |
+| Group actions / Change training area | Available on the temporary one-character group. | Verify the change training area behavior against an isolated group and current per-character access. | Observed only |
+| Group actions / Pick them for more actions | Available on the temporary one-character group. | Verify the pick them for more actions behavior against an isolated group and current per-character access. | Observed only |
+| Group actions / Disconnect all | Available on the temporary one-character group. | Verify the disconnect all behavior against an isolated group and current per-character access. | Observed only |
+| Group actions / Mark all now | Available on the temporary one-character group. | Verify the mark all now behavior against an isolated group and current per-character access. | Observed only |
+| Group actions / Share group | Available on the temporary one-character group. | Verify the share group behavior against an isolated group and current per-character access. | Observed only |
+| Group actions / Alerts | Available on the temporary one-character group. | Verify the alerts behavior against an isolated group and current per-character access. | Observed only |
+| Roster / Zone column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Status column | Status was checked and could not be disabled. | Keep status visible across layouts. | Observed only |
+| Roster / HP, MP and EXP column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / EXP per hour column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / EXP % column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Level up in column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Gold column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Gold / h column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Premium column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / SP per hour column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Kills column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Kills / h column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Deaths column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Ping column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Botting for column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / VIP column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Job column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Job goods column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
+| Roster / Inventory column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed only |
 | Character / Overview | Shows the live map, recent drops and deaths, profile, trace and reverse controls. | Compare the Blade's selected profile, position and latest events with its bot. | Observed only |
 | Blade / Stop bot | The server marked the command done and the character became Stopped. | Send a character-scoped stop and observe the game-side acknowledgement. | Exercised |
 | Blade / Start bot | Start completed, the game log confirmed botting, and the Stop control returned. | Resume the same character and verify the previous running state. | Exercised |
@@ -199,7 +239,7 @@ Prerequisite for this table: Connected Blade; other characters available for com
 | Inventory / Exchange | Shows a toggle to reject all incoming requests. | Send a synthetic incoming request on both sides of the toggle and check the saved policy. | Observed only |
 | Chat / channels | Opened all 15 tabs, including private, party, guild, union, academy, GM, stall, unique-spawn, notes and block. Sending and decryption are unverified. | Test encryption using synthetic chat, then confirm readers and public links cannot retrieve private conversations. | Observed only |
 | Training area / Training | Area creation, current position, radius and pick radius controls. | Round-trip a temporary area on an isolated profile. | Observed only |
-| Training area / Radius | The Blade’s active Overnight camp showed a 35-unit radius and a separate 30-unit pickup radius. | Require explicit radius permission for this character. Change 35 to 36, observe a fresh native report, then restore 35. Keep the pickup radius and party controls intact. | Reference observed, Sroster protocol and native fixtures passed, live round-trip pending |
+| Training area / Radius | The Blade’s active Overnight camp showed a 35-unit radius and a separate 30-unit pickup radius. | Require explicit radius permission for this character. Change 35 to 36, observe a fresh native report, then restore 35. Keep the pickup radius and party controls intact. | Exercised in Sroster and matched in the live reference |
 | Training area / Conditions | Add-condition control for an area. | Check a matching and nonmatching area condition. | Observed only |
 | Training area / Collision | Collision detection, obstacle and drop navigation, and location exclusions. | Compare configuration round-trip with the native profile. | Observed only |
 | Training area / Options | Movement, event objects, equipment and repair options. | Read and round-trip one reversible option per group. | Observed only |
@@ -906,6 +946,8 @@ On 2026-11-30 the local owner selected only the Blade for a transparent, bottom-
 On 2026-11-30 all six publishers supplied job levels and kill counters after the Blade-first rollout. The Blade's current job type was none, nickname unavailable, job level 1 and job EXP 0 of 70,875. The authenticated character page displayed these values. The owner filtered History to character level-ups and saw 114 → 115 with the duration left unknown. Two observed adjacent progression events, job changes, level losses and reconnects have independent duration checks in the Rust suite.
 
 The local daily summary showed all six characters in Europe/Istanbul, an empty previous day, and a disabled next-day control on today. After the first full reporting cycle its fleet totals included five observed kills and two minutes of combined botting. Individual cards expose their actual sampling window. SROverseer started observing earlier in the day, so its longer daily totals cannot provide a same-period reconciliation yet. The private API computes per-character and fleet EXP, fractional levels, SP, kills, deaths, rare drops, carried-gold change and botting duration. Clock changes, a reporting gap, a native kill counter reset and account-scoped reads passed fixture checks.
+
+On 2026-11-30 the owner changed the Blade’s active Overnight camp radius from 35 to 36 and back to 35 in the React character view. phBot acknowledged the changes in two seconds and one second. The reference training tab independently showed both values and retained its 30-unit pickup radius. All six reported botting with a restored 35-unit radius after the update. Only the Blade advertised command and radius permission. The SQLite upgrade preserved the four earlier command receipts and passed foreign-key checks. A separate migrated recovery copy served all six characters, 36 inventory containers and 741 history events.
 
 ## Implementation milestones and dependencies
 
