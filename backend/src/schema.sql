@@ -413,6 +413,12 @@ CREATE TABLE IF NOT EXISTS appearance_preferences (
     icon_style TEXT NOT NULL DEFAULT 'standard' CHECK(icon_style IN ('standard','soft_color','color_badge'))
 );
 
+CREATE TABLE IF NOT EXISTS tour_preferences (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    generation INTEGER NOT NULL CHECK(generation>=0),
+    completed TEXT NOT NULL CHECK(json_valid(completed) AND json_type(completed)='array')
+);
+
 CREATE TABLE IF NOT EXISTS overview_layouts (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     settings TEXT NOT NULL CHECK(json_valid(settings))

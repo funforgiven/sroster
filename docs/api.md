@@ -312,6 +312,12 @@ The OBS session projection also returns `xp_change` and `kills` from observed in
 
 `GET /api/preferences/appearance` returns the signed-in player’s `revision`, `character_page` (`full` or `simple`) and `icon_style` (`standard`, `soft_color` or `color_badge`). A new player starts at revision 0 with `full` and `standard`. The icon style applies to the main navigation and character tabs. `PUT /api/preferences/appearance` takes the current revision and character page, plus an optional icon style. An omitted or null icon style keeps the saved choice for older clients. The write requires an unlocked session and CSRF and returns the complete saved preference at the next revision. A stale revision returns 409. All sessions for the same player read their saved choices. A friend’s choices apply to their own view of a shared character. Character and gameplay APIs continue to enforce the current grant independently of the layout. Account exports include both preferences.
 
+### Guided tours
+
+`GET /api/preferences/tours` returns the current player’s `{generation, completed}`. A new player starts at generation 0 with an empty completed set. `POST /api/preferences/tours/complete` takes `{generation, tour}` and returns the updated set. Finishing and skipping use the same operation. The tour identifiers are `roster`, `character`, `world_map`, `history`, `schedules`, `notes`, `items`, `market`, `overlay`, `layouts`, `alerts`, `notifications`, `installations`, `account` and `sharing`. The `character` tour applies once across all authorized character pages. Repeated completions in one generation are idempotent, and simultaneous completions for different tours are merged.
+
+`POST /api/preferences/tours/reset` takes `{generation}` and returns a new generation with an empty set. Changing generation prevents completion or reset requests from an old page visit from reinstating or clearing newer progress. A stale write returns 409. Both writes require CSRF and an unlocked session. The progress belongs to the viewer across their sessions, is included in their account export and has no effect on character, layout or appearance settings.
+
 ### Character Overview layouts
 
 `GET /api/preferences/overview-layouts` returns `settings` and the immutable `preset` named `As it comes`. `PUT /api/preferences/overview-layouts` replaces `settings` with the expected `revision` and returns the same response with the next revision. The write requires CSRF and an unlocked session. A stale revision returns 409.

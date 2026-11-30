@@ -74,6 +74,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("roster_groups", "SELECT revision,organization FROM roster_organization WHERE player=?1", &["organization"]),
     ("roster_columns", "SELECT revision,visible FROM roster_columns WHERE player=?1", &["visible"]),
     ("appearance_preferences", "SELECT revision,character_page,icon_style FROM appearance_preferences WHERE player=?1", &[]),
+    ("tour_preferences", "SELECT generation,completed FROM tour_preferences WHERE player=?1", &["completed"]),
     ("gold_preferences", "SELECT revision,aggregation,components,(SELECT json_group_array(e.value) FROM json_each(p.excluded) e
         WHERE e.value IN (SELECT id FROM owned)) AS excluded FROM gold_preferences p WHERE p.player=?1", &["components","excluded"]),
     ("dashboard_layout", "SELECT revision,settings FROM dashboard_layouts WHERE player=?1", &["settings"]),
