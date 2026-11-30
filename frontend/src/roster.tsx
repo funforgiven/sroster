@@ -1,3 +1,9 @@
+import { lazy, Suspense } from "react";
+import { WorldMap } from "./map";
+const DashboardConsole = lazy(() => import("./dashboard-console"));
+const TodayPanel = lazy(() =>
+  import("./daily-summary").then((m) => ({ default: m.TodayPanel })),
+);
 import { SavedProtection } from "./protection";
 import { OrganizedRoster } from "./roster-organization";
 import { Gameplay } from "./gameplay";
@@ -48,7 +54,24 @@ export function PartyView({ csrf }: { csrf: string }) {
           </p>
         </section>
       )}
-      <OrganizedRoster members={members} now={now} csrf={csrf} />
+      {members.length > 0 && (
+        <Suspense fallback={<p role="status">Loading today’s totals…</p>}>
+          <TodayPanel />
+        </Suspense>
+      )}
+      <section aria-label="Characters">
+        <OrganizedRoster members={members} now={now} csrf={csrf} />
+      </section>
+      {members.length > 0 && (
+        <>
+          <section className="roster-live-panel" aria-label="Live panel">
+            <WorldMap embedded />
+          </section>
+          <Suspense fallback={<p role="status">Loading activity…</p>}>
+            <DashboardConsole members={members} />
+          </Suspense>
+        </>
+      )}
     </>
   );
 }

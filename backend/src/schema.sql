@@ -315,3 +315,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS gold_sample_bucket ON gold_samples(character,i
 CREATE INDEX IF NOT EXISTS gold_samples_by_time ON gold_samples(at);
 CREATE INDEX IF NOT EXISTS gold_deposits_by_character ON character_events(character,account,at)
     WHERE kind='storage_deposit';
+
+CREATE TABLE IF NOT EXISTS command_accounts (
+    command TEXT PRIMARY KEY REFERENCES gameplay_commands(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id)
+);
+CREATE TRIGGER IF NOT EXISTS capture_command_account AFTER INSERT ON gameplay_commands
+BEGIN
+    INSERT INTO command_accounts(command,account) SELECT NEW.id,account_id FROM sroster_character WHERE id=NEW.target;
+END;

@@ -62,9 +62,7 @@ const measures: [keyof Metrics, string][] = [
   ["rare_drops", "Rare drops"],
   ["bot_seconds", "Botting time"],
 ];
-export function DailySummary() {
-  const today = localDay(new Date());
-  const [day, setDay] = useState(today);
+function useDay(day: string, today: string) {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const params = new URLSearchParams({ date: day, timezone });
   const result = useQuery({
@@ -73,6 +71,44 @@ export function DailySummary() {
     queryFn: () => api<Summary>("/api/history/summary?" + params),
     refetchInterval: day === today ? 15000 : false,
   });
+  return { result, timezone };
+}
+
+export function TodayPanel() {
+  const today = localDay(new Date());
+  const { result } = useDay(today, today);
+  const data = result.data;
+  return (
+    <section className="panel" aria-label="Today">
+      <h2>Today</h2>
+      {result.error ? (
+        <p role="alert">{result.error.message}</p>
+      ) : !data ? (
+        <p role="status">Loading today’s totals…</p>
+      ) : (
+        <dl className="gold-summary">
+          {[
+            ["Carried gold change", number(data.totals.carried_gold_change)],
+            ["EXP gained", number(data.totals.xp_change)],
+            ["Botting time", duration(data.totals.bot_seconds)],
+            ["Deaths", number(data.totals.deaths)],
+            ["Rare drops", number(data.totals.rare_drops)],
+          ].map(([title, value]) => (
+            <div key={title}>
+              <dt>{title}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}
+
+export function DailySummary() {
+  const today = localDay(new Date());
+  const [day, setDay] = useState(today);
+  const { result, timezone } = useDay(day, today);
   return (
     <>
       <div className="panel actions">

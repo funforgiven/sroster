@@ -215,9 +215,9 @@ pub fn command(db: &Connection, target: i64, id: &str, action: &str) -> Result<(
     };
     db.execute(
         "INSERT INTO character_events(character,account,event_key,at,kind)
-        SELECT id,account_id,?1,unixepoch(),?2 FROM sroster_character WHERE id=?3
+        SELECT ?3,a.account,?1,unixepoch(),?2 FROM command_accounts a WHERE a.command=?4
         ON CONFLICT(character,event_key) DO NOTHING",
-        params![format!("command:{id}"), kind, target],
+        params![format!("command:{id}"), kind, target, id],
     )?;
     Ok(())
 }

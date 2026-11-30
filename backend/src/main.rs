@@ -1,6 +1,7 @@
 mod alerts;
 mod auth;
 mod commands;
+mod console;
 mod containers;
 mod db;
 mod gold;
@@ -195,6 +196,7 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/history/gold", get(gold::history))
         .route("/api/history/summary", get(progress::daily))
+        .route("/api/console", get(console::list))
         .route("/api/history", get(history::list))
         .route("/api/items", get(items::search))
         .route("/api/party", get(roster::party))

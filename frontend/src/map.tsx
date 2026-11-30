@@ -366,7 +366,13 @@ function Scene({
   );
 }
 
-export function WorldMap({ character }: { character?: number }) {
+export function WorldMap({
+  character,
+  embedded = false,
+}: {
+  character?: number;
+  embedded?: boolean;
+}) {
   const [selected, setSelected] = useState(character);
   const roster = useQuery({
     queryKey: ["party"],
@@ -380,10 +386,10 @@ export function WorldMap({ character }: { character?: number }) {
     selected == null ? positions[0] : positions.find((c) => c.id === selected);
   return (
     <>
-      <h1>World map</h1>
+      {embedded ? <h2>Live panel</h2> : <h1>World map</h1>}
       <div className="panel">
         <label>
-          Focus character{" "}
+          {embedded ? "Character in the live panel" : "Focus character"}{" "}
           <select
             value={focus?.id ?? ""}
             onChange={(e) => setSelected(Number(e.target.value))}

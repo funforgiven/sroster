@@ -434,3 +434,8 @@ body:has(.stream-page) {
 .gold-axis, .gold-summary { display: flex; gap: 1rem; justify-content: space-between; flex-wrap: wrap; }
 .gold-axis { margin-bottom: 1rem; font-size: .85rem; }
 .gold-summary dd { margin: .3rem 0; font-variant-numeric: tabular-nums; }
+
+.console-entries { margin: 1rem 0 0; padding: 0; list-style: none; max-height: 16rem; overflow: auto; }
+.console-entries li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .8rem; border-top: 1px solid var(--line); padding: .45rem 0; }
+.console-entries time { color: var(--soft); font-variant-numeric: tabular-nums; }
+.roster-live-panel { margin-block: 1rem; }

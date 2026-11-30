@@ -71,6 +71,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if legacy {
         tx.execute_batch("INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires,completed)
             SELECT position,id,request_id,actor,target,installation,action,status,created,expires,completed FROM old_commands;
+            DELETE FROM command_accounts WHERE command IN (SELECT id FROM old_commands);
             DROP TABLE old_commands;")?;
     }
     if version == 0 {

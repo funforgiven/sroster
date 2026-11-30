@@ -51,11 +51,13 @@ pub async fn list(
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
     Ok(Json(app.db(move|db|{
-        db.query_row(&format!("SELECT c.id FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),params![user.id,id],|_|Ok(()))?;
-        let mut q=db.prepare("SELECT id,action,CASE WHEN expires<=unixepoch() AND status='queued' THEN 'expired'
+        let tx=db.transaction()?;
+        let (owner,account):(i64,Option<i64>)=tx.query_row(&format!("SELECT c.owner_id,c.account_id FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let mut q=tx.prepare("SELECT id,action,CASE WHEN expires<=unixepoch() AND status='queued' THEN 'expired'
             WHEN expires<=unixepoch() AND status='dispatched' THEN 'unconfirmed' ELSE status END,
-            created,completed,parameters FROM gameplay_commands WHERE target=?1 ORDER BY rowid DESC LIMIT 20")?;
-        let rows=q.query_map([id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"action":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,
+            created,completed,parameters FROM gameplay_commands g WHERE target=?1 AND (?2 OR EXISTS
+              (SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS ?3)) ORDER BY rowid DESC LIMIT 20")?;
+        let rows=q.query_map(params![id,user.id==owner,account],|r|Ok(json!({"id":r.get::<_,String>(0)?,"action":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,
             "created":r.get::<_,i64>(3)?,"completed":r.get::<_,Option<i64>>(4)?,"parameters":stored_json(r.get(5)?)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"commands":rows}))
     }).await?))
@@ -140,8 +142,9 @@ pub async fn next(
                 WHERE target=?1 AND installation=?2 AND status='queued' AND expires>unixepoch() ORDER BY rowid LIMIT 1",
                 params![id,installation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,stored_json(r.get(4)?)?))).optional()?;
             let Some((cmd,action,actor,expires,parameters))=row else {tx.commit()?; return Ok(Value::Null);};
-            let latest=tx.query_row(&format!("SELECT c.latest FROM sroster_character c WHERE {PLAY} AND c.id=?2"),
-                params![actor,id],|r|stored_json(r.get(0)?)).optional()?;
+            let latest=tx.query_row(&format!("SELECT c.latest FROM sroster_character c WHERE {PLAY} AND c.id=?2
+                AND EXISTS(SELECT 1 FROM command_accounts a WHERE a.command=?3 AND a.account IS c.account_id)"),
+                params![actor,id,cmd],|r|stored_json(r.get(0)?)).optional()?;
             if !latest.is_some_and(|report|training::enabled(&action,&parameters,&report)){
                 tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
                 continue;
@@ -174,7 +177,11 @@ pub async fn ack(
             if let Some(action)=action.as_deref() {crate::history::command(&tx,id,&cmd,action)?;}
         }
         match action.as_deref(){
-            Some("stop_bot") if result.success => crate::reminders::bot_stopped(&tx,id,chrono::Utc::now().timestamp())?,
+            Some("stop_bot") if result.success => {
+                let same_account:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
+                    ON c.id=?1 AND c.account_id IS a.account WHERE a.command=?2)",params![id,cmd],|r|r.get(0))?;
+                if same_account {crate::reminders::bot_stopped(&tx,id,chrono::Utc::now().timestamp())?;}
+            },
             Some(_) => {},
             None => {
                 let already:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM gameplay_commands
