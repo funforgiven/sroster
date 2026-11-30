@@ -373,6 +373,7 @@ CREATE TABLE IF NOT EXISTS progress_intervals (
     gold_change INTEGER,
     kills INTEGER,
     bot_seconds INTEGER,
+    job_xp_gain INTEGER,
     PRIMARY KEY(character, at)
 );
 

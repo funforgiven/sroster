@@ -11,12 +11,22 @@ use crate::{auth, db::{ApiError, App, Result}, telemetry::label};
 #[serde(rename_all = "snake_case")]
 enum Card {
     Now, Map, Pace, Drops, Deaths, Controls, Supplies, Training, Party, Stall, Pets, Details, Console,
+    SpPerHour, JobXpPerHour, XpGained, SpGained, JobXpGained, KillCount, LootCount, InGameTime,
 }
 
 const CARDS: [Card; 13] = [
     Card::Now, Card::Map, Card::Pace, Card::Drops, Card::Deaths, Card::Controls,
     Card::Supplies, Card::Training, Card::Party, Card::Stall, Card::Pets, Card::Details, Card::Console,
 ];
+
+const METRICS: [(Card, &str); 8] = [
+    (Card::SpPerHour, "sp_per_hour"), (Card::JobXpPerHour, "job_xp_per_hour"),
+    (Card::XpGained, "xp_gained"), (Card::SpGained, "sp_gained"),
+    (Card::JobXpGained, "job_xp_gained"), (Card::KillCount, "kill_count"),
+    (Card::LootCount, "loot_count"), (Card::InGameTime, "in_game_time"),
+];
+const NOW: &[&str] = &["hp", "hp_max", "mp", "mp_max", "dead", "xp", "max_xp", "xp_rate", "sp"];
+const PACE: &[&str] = &["xp_per_hour", "sp_per_hour", "gold_per_hour", "kills_per_hour"];
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,7 +38,17 @@ struct Devices<T> { computer: T, phone: T }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Block { kind: Card, width: u8, visible: bool }
+struct Tile { kind: String, visible: bool }
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Block {
+    kind: Card,
+    width: u8,
+    visible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tiles: Option<Vec<Tile>>,
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -49,13 +69,73 @@ pub struct Settings {
 
 fn invalid() -> ApiError { ApiError(StatusCode::BAD_REQUEST, "Invalid Overview layouts or selection.") }
 
+fn base_tiles(card: Card) -> Option<&'static [&'static str]> {
+    match card {
+        Card::Now => Some(NOW),
+        Card::Pace => Some(PACE),
+        _ => None,
+    }
+}
+
+fn default_tiles(card: Card) -> Option<Vec<Tile>> {
+    base_tiles(card).map(|tiles| tiles.iter().map(|kind| Tile { kind: (*kind).into(), visible: true }).collect())
+}
+
+fn block(kind: Card, device: Device, visible: bool) -> Block {
+    Block {
+        kind, visible,
+        width: if device == Device::Phone || matches!(kind, Card::Map | Card::Console) { 2 } else { 1 },
+        tiles: default_tiles(kind),
+    }
+}
+
+fn extra_blocks(device: Device) -> impl Iterator<Item=Block> {
+    METRICS.into_iter().map(move |(kind, _)| block(kind, device, false))
+}
+
 fn preset() -> Devices<Vec<Block>> {
-    let board = |phone| CARDS.into_iter().map(|kind| Block {
-        kind,
-        width: if phone || matches!(kind, Card::Map | Card::Console) { 2 } else { 1 },
-        visible: true,
-    }).collect();
-    Devices { computer: board(false), phone: board(true) }
+    let board = |device| CARDS.into_iter().map(|kind| block(kind, device, true)).chain(extra_blocks(device)).collect();
+    Devices { computer: board(Device::Computer), phone: board(Device::Phone) }
+}
+
+fn normalize_board(blocks: &mut Vec<Block>, device: Device) -> Result<()> {
+    if blocks.len() == CARDS.len()
+        && blocks.iter().all(|block| CARDS.contains(&block.kind) && block.tiles.is_none())
+        && !repeated(blocks.iter().map(|block| block.kind))
+    {
+        for block in blocks.iter_mut() {
+            block.tiles = default_tiles(block.kind);
+        }
+        blocks.extend(extra_blocks(device));
+    }
+    if blocks.len() != CARDS.len() + METRICS.len() || repeated(blocks.iter().map(|block| block.kind))
+        || blocks.iter().any(|block| !(1..=2).contains(&block.width)) {
+        return Err(invalid());
+    }
+    let mut placed = std::collections::HashSet::new();
+    for block in blocks.iter() {
+        match (base_tiles(block.kind), &block.tiles) {
+            (Some(base), Some(tiles)) => {
+                if repeated(tiles.iter().map(|tile| tile.kind.as_str()))
+                    || !base.iter().all(|kind| *kind == "sp_per_hour" || tiles.iter().any(|tile| tile.kind.as_str() == *kind)) {
+                    return Err(invalid());
+                }
+                for tile in tiles {
+                    if let Some((kind, _)) = METRICS.iter().find(|(_, name)| *name == tile.kind.as_str()) {
+                        if !placed.insert(*kind) { return Err(invalid()); }
+                    } else if !base.contains(&tile.kind.as_str()) {
+                        return Err(invalid());
+                    }
+                }
+            }
+            (None, None) => (),
+            _ => return Err(invalid()),
+        }
+    }
+    if blocks.iter().any(|block| block.visible && placed.contains(&block.kind)) {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 fn response(settings: Settings) -> Json<Value> {
@@ -66,9 +146,14 @@ fn load(db: &Connection, viewer: i64) -> Result<Settings> {
     let stored: Option<String> = db.query_row(
         "SELECT settings FROM overview_layouts WHERE player=?1", [viewer], |r| r.get(0),
     ).optional()?;
-    stored.map_or_else(|| Ok(Settings::default()), |raw| {
-        serde_json::from_str(&raw).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Overview layouts unavailable."))
-    })
+    let unavailable = || ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Overview layouts unavailable.");
+    let Some(raw) = stored else { return Ok(Settings::default()); };
+    let mut settings: Settings = serde_json::from_str(&raw).map_err(|_| unavailable())?;
+    for layout in &mut settings.layouts {
+        normalize_board(&mut layout.devices.computer, Device::Computer).map_err(|_| unavailable())?;
+        normalize_board(&mut layout.devices.phone, Device::Phone).map_err(|_| unavailable())?;
+    }
+    Ok(settings)
 }
 
 impl Settings {
@@ -84,12 +169,8 @@ impl Settings {
         for layout in &mut self.layouts {
             layout.name = layout.name.trim().to_owned();
             if !label(&layout.name, 80) { return Err(invalid()); }
-            for blocks in [&layout.devices.computer, &layout.devices.phone] {
-                if blocks.len() != CARDS.len() || repeated(blocks.iter().map(|b| b.kind))
-                    || blocks.iter().any(|b| !(1..=2).contains(&b.width)) {
-                    return Err(invalid());
-                }
-            }
+            normalize_board(&mut layout.devices.computer, Device::Computer)?;
+            normalize_board(&mut layout.devices.phone, Device::Phone)?;
         }
         Ok(())
     }

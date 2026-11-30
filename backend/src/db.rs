@@ -50,7 +50,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=OFF;")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    const SCHEMA_VERSION: i64 = 26;
+    const SCHEMA_VERSION: i64 = 27;
     if version > SCHEMA_VERSION {
         return Err(ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -63,6 +63,12 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('progress_intervals') WHERE name='job_xp_gain'")?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE progress_intervals ADD COLUMN job_xp_gain INTEGER")?;
+    }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('protection_frames') WHERE name='revision'")?
         .exists([])?
@@ -173,6 +179,26 @@ mod tests {
                         r.get::<_,bool>(3)?,r.get::<_,bool>(4)?)),
         ).unwrap();
         assert_eq!(actual,(7,"by_group".to_string(),"[42]".to_string(),true,true));
+    }
+
+    #[test]
+    fn version_26_progress_migration_preserves_old_intervals() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE progress_intervals DROP COLUMN job_xp_gain;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,30,'{}','[]');
+            INSERT INTO progress_intervals(character,at,since,level,xp_gain) VALUES(1,30,10,60,4);
+            PRAGMA user_version=26;").unwrap();
+        initialize(&mut db).unwrap();
+        let (xp, job): (f64, Option<i64>) = db.query_row(
+            "SELECT xp_gain,job_xp_gain FROM progress_intervals WHERE character=1 AND at=30",
+            [], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap();
+        assert_eq!((xp, job), (4.0, None));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 27);
     }
 
     #[test]

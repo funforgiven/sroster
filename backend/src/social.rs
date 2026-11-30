@@ -84,7 +84,7 @@ fn valid_roster<T>(
     }))
 }
 
-fn valid_session(value: &str) -> bool {
+pub(crate) fn valid_session(value: &str) -> bool {
     value.len() == 32 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 

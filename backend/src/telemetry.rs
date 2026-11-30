@@ -388,6 +388,10 @@ pub struct Previous {
     pub bank_gold: Option<i64>,
     pub job_level: Option<i64>,
     pub job_type: Option<String>,
+    pub job_xp: Option<i64>,
+    pub job_max_xp: Option<i64>,
+    pub game_session: Option<String>,
+    pub overview_since: Option<i64>,
     pub xp: Option<f64>,
     pub max_xp: Option<f64>,
     pub sp: Option<f64>,
@@ -408,7 +412,9 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     let publisher = crate::installations::Publisher::for_report(&tx, &token_hash, now)?;
     let (install, owner) = (publisher.id, publisher.owner);
     let previous = tx.query_row(
-        "SELECT reported_at,unixepoch(received_at),xp_samples,account_id,latest,installation_id FROM sroster_character
+        "SELECT reported_at,unixepoch(received_at),xp_samples,account_id,latest,installation_id,
+         (SELECT f.session FROM social_frames f WHERE f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id)
+         FROM sroster_character c
          WHERE owner_id=?1 AND server=?2 AND name=?3",
         params![owner,report.server,report.name], |r| {
             let raw:String=r.get(4)?;
@@ -418,6 +424,8 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
                 tracing:latest["tracing"].as_bool(),
                 level:latest["level"].as_i64(),gold:latest["gold"].as_i64(),bank_gold:latest["bank_gold"].as_i64(),
                 job_level:latest["job_level"].as_i64(),job_type:latest["job_type"].as_str().map(str::to_owned),
+                job_xp:latest["job_xp"].as_i64(),job_max_xp:latest["job_max_xp"].as_i64(),
+                game_session:r.get(6)?,overview_since:latest["overview_since"].as_i64(),
                 xp:latest["xp"].as_f64(),max_xp:latest["max_xp"].as_f64(),
                 sp:latest["sp"].as_f64(),kills:latest["kill_count"].as_i64()})
         }
@@ -457,6 +465,14 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     };
     let mut measurements = clean(report.level, &report.measurements);
     experience(&mut samples, &report, &mut measurements);
+    let session = report.measurements.get("game_session").and_then(Value::as_str)
+        .filter(|session| crate::social::valid_session(session));
+    let same_run = previous_state.filter(|old| session.is_some() && old.game_session.as_deref() == session
+        && old.installation == Some(install) && now - old.received <= 90 && report.at - old.at <= 90);
+    if session.is_some() {
+        let since = same_run.and_then(|old| old.overview_since).unwrap_or(report.at);
+        measurements.insert("overview_since".into(), json!(since));
+    }
     if measurements.get("botting").and_then(Value::as_bool) == Some(true) {
         let since = previous_state
             .filter(|p| p.botting == Some(true) && now - p.received <= 90 && report.at - p.at <= 90)
@@ -502,6 +518,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         report.at,
         previous_state.filter(|p| now - p.received <= 90),
         &measurements,
+        crate::progress::job_gain(same_run, &measurements),
     )?;
     if let Some(balance) = measurements["gold"].as_i64().filter(|gold| *gold >= 0) {
         crate::gold::sample(&tx, target, account, report.at, balance)?;

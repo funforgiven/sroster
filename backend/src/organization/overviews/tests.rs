@@ -29,8 +29,13 @@ async fn overview_layouts_keep_device_defaults_and_private_overrides_scoped() {
         }
     };
     let initial = send("GET",&viewer,Value::Null).await.1;
-    let devices = initial["preset"]["devices"].clone();
-    assert_eq!(devices["phone"].as_array().unwrap().len(), CARDS.len());
+    let mut devices = initial["preset"]["devices"].clone();
+    assert_eq!(devices["phone"].as_array().unwrap().len(), CARDS.len() + METRICS.len());
+    for device in ["computer", "phone"] {
+        let blocks = devices[device].as_array_mut().unwrap();
+        blocks.truncate(CARDS.len());
+        for block in blocks { block.as_object_mut().unwrap().remove("tiles"); }
+    }
     let id = Uuid::new_v4();
     let mut settings = json!({
         "revision":0,"defaults":{"computer":id,"phone":null},
@@ -49,6 +54,31 @@ async fn overview_layouts_keep_device_defaults_and_private_overrides_scoped() {
     assert_eq!(saved["settings"]["defaults"],json!({"computer":id,"phone":null}));
     assert_eq!(saved["settings"]["layouts"][0]["name"],"Raid");
     assert_eq!(saved["settings"]["overrides"], settings["overrides"]);
+    let mut update = saved["settings"].clone();
+    let original_phone = update["layouts"][0]["devices"]["phone"].clone();
+    assert_eq!(original_phone[1]["visible"], false);
+    assert_eq!(original_phone.as_array().unwrap().len(), CARDS.len() + METRICS.len());
+    let original_computer = update["layouts"][0]["devices"]["computer"].clone();
+    let computer = &mut update["layouts"][0]["devices"]["computer"];
+    computer[0]["tiles"].as_array_mut().unwrap().insert(0, json!({"kind":"xp_gained","visible":true}));
+    computer[0]["tiles"][1]["visible"] = json!(false);
+    let mut invalid_metrics = update.clone();
+    let invalid_board = invalid_metrics["layouts"][0]["devices"]["computer"].as_array_mut().unwrap();
+    invalid_board.iter_mut().find(|block| block["kind"] == "xp_gained").unwrap()["visible"] = json!(true);
+    assert_eq!(send("PUT",&viewer,invalid_metrics).await.0, StatusCode::BAD_REQUEST);
+    let mut invalid_tiles = update.clone();
+    invalid_tiles["layouts"][0]["devices"]["computer"][2]["tiles"].as_array_mut().unwrap()
+        .push(json!({"kind":"xp_gained","visible":false}));
+    assert_eq!(send("PUT",&viewer,invalid_tiles).await.0, StatusCode::BAD_REQUEST);
+    update["layouts"][0]["devices"]["computer"][2]["tiles"].as_array_mut().unwrap()
+        .retain(|tile| tile["kind"] != "sp_per_hour");
+    let cards = update["layouts"][0]["devices"]["computer"].as_array_mut().unwrap();
+    cards.iter_mut().find(|card| card["kind"] == "sp_per_hour").unwrap()["visible"] = json!(true);
+    let returned = send("PUT",&viewer,update.clone()).await;
+    assert_eq!(returned.0, StatusCode::OK);
+    assert_eq!(returned.1["settings"]["layouts"], update["layouts"]);
+    assert_eq!(returned.1["settings"]["layouts"][0]["devices"]["phone"], original_phone);
+    assert_ne!(returned.1["settings"]["layouts"][0]["devices"]["computer"], original_computer);
     assert_eq!(send("GET",&owner,Value::Null).await.1["settings"]["revision"],0);
     assert_eq!(send("PUT",&viewer,settings).await.0, StatusCode::CONFLICT);
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant",[])?; Ok(()) }).await.unwrap();

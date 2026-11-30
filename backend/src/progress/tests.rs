@@ -1,6 +1,6 @@
 use super::{characters_for_day, limits, record, totals};
 use crate::{router, telemetry::Previous, tests::fixture};
-use axum::{body::Body, http::Request};
+use axum::{body::{Body, to_bytes}, http::Request};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::json;
 use tower::ServiceExt;
@@ -21,11 +21,11 @@ async fn daily_totals_handle_rollover_counter_reset_incomplete_history_and_revoc
     app.db(|db|{
         let old=Previous{at:100,level:Some(20),xp:Some(80.0),max_xp:Some(100.0),sp:Some(5.0),gold:Some(20),
             kills:Some(10),botting:Some(true),..Default::default()};
-        record(db,1,None,120,Some(&old),&json!({"level":21,"xp":10,"max_xp":200,"sp":8,"gold":20,"kill_count":12}))?;
+        record(db,1,None,120,Some(&old),&json!({"level":21,"xp":10,"max_xp":200,"sp":8,"gold":20,"kill_count":12}),None)?;
         let next=Previous{at:120,level:Some(21),xp:Some(10.0),max_xp:Some(200.0),sp:Some(8.0),gold:Some(20),
             kills:Some(12),botting:Some(false),..Default::default()};
-        record(db,1,None,140,Some(&next),&json!({"level":21,"xp":20,"max_xp":200,"sp":12,"gold":25,"kill_count":1}))?;
-        record(db,1,None,400,Some(&next),&json!({"level":22,"xp":999,"kill_count":50}))?;
+        record(db,1,None,140,Some(&next),&json!({"level":21,"xp":20,"max_xp":200,"sp":12,"gold":25,"kill_count":1}),None)?;
+        record(db,1,None,400,Some(&next),&json!({"level":22,"xp":999,"kill_count":50}),None)?;
         db.execute_batch("INSERT INTO character_events(character,event_key,at,kind) VALUES(1,'a',125,'rare_drop'),(1,'b',135,'death')")?;
         let rows=characters_for_day(db,2,110,141)?;
         assert_eq!(rows.len(),1);
@@ -84,4 +84,64 @@ async fn hourly_rates_require_observed_time_and_reset_after_gaps() {
         assert_eq!(field("$.kills_per_hour")?,None);
         Ok(())
     }).await.unwrap();
+}
+
+#[tokio::test]
+async fn overview_metrics_use_only_the_current_observed_login_and_visible_account() {
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", crate::auth::random());
+    let hash = crate::auth::digest(&credential);
+    let first = Utc::now().timestamp() - 65;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [first - 1])?;
+        db.execute_batch("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(9,'Legion',9,1)")?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let report = async |at: i64, session: Option<&str>, values: serde_json::Value| {
+        let mut payload = json!({"version":1,"name":"Blade","server":"Legion","at":at,"game_session":session,"job_type":"Trader"});
+        payload.as_object_mut().unwrap().extend(values.as_object().unwrap().clone());
+        let response = api.clone().oneshot(Request::post("/v1/report")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let request = || Request::get("/api/characters/1/overview-metrics")
+        .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap();
+    let read = async || {
+        let response = api.clone().oneshot(request()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<serde_json::Value>(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+    };
+    assert!(read().await["values"].is_null());
+    let session = "a".repeat(32);
+    report(first, Some(&session), json!({"level":114,"xp":80,"max_xp":100,"sp":100,"kill_count":10,
+        "job_level":1,"job_xp":90,"job_max_xp":100})).await;
+    report(first + 30, Some(&session), json!({"level":115,"xp":10,"max_xp":200,"sp":104,"kill_count":12,
+        "job_level":2,"job_xp":5,"job_max_xp":200})).await;
+    assert!(read().await["values"]["job_xp_per_hour"].is_null());
+    report(first + 60, Some(&session), json!({"level":115,"xp":30,"max_xp":200,"sp":99,"kill_count":1,
+        "job_level":2,"job_xp":15,"job_max_xp":200})).await;
+    app.db(move |db| {
+        db.execute("INSERT INTO character_events(character,account,event_key,at,kind)
+            VALUES(1,NULL,'drop1',?1,'drop'),(1,NULL,'rare1',?1,'rare_drop'),(1,9,'foreign',?1,'rare_drop'),
+                  (1,NULL,'previous-login',?1-90,'drop')", [first + 30])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read().await["values"], json!({"xp_gained":50.0,"sp_gained":4.0,"kill_count":2,
+        "job_xp_gained":25,"job_xp_per_hour":1500.0,"loot_count":2,"rare_drops":1,"in_game_time":60}));
+    let different = "b".repeat(32);
+    report(first + 61, Some(&different), json!({"level":115,"xp":50,"max_xp":200,"sp":110,"kill_count":19,
+        "job_level":2,"job_xp":45,"job_max_xp":200})).await;
+    let rejoined = read().await;
+    assert_eq!(rejoined["start"], first + 61);
+    assert_eq!(rejoined["values"]["in_game_time"], 0);
+    assert!(rejoined["values"]["xp_gained"].is_null());
+    assert_eq!(rejoined["values"]["loot_count"], 0);
+    report(first + 62, None, json!({"level":115})).await;
+    assert!(read().await["values"].is_null());
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
+    assert_eq!(api.oneshot(request()).await.unwrap().status(), 404);
 }
