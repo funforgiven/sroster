@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Item } from "./lib/api";
+import type { CardTarget } from "./item-card";
 const InventoryTable = lazy(() => import("./item-table"));
 
 const GuildStorage = lazy(() => import("./guild-storage"));
@@ -19,10 +20,16 @@ export function display(value: unknown): string {
     );
   return String(value);
 }
-export function ItemTable({ items }: { items: Item[] }) {
+export function ItemTable({
+  items,
+  target,
+}: {
+  items: Item[];
+  target?: Omit<CardTarget, "index">;
+}) {
   return (
     <Suspense fallback={<p role="status">Loading inventory…</p>}>
-      <InventoryTable items={items} />
+      <InventoryTable items={items} target={target} />
     </Suspense>
   );
 }
@@ -75,7 +82,13 @@ export function CharacterInventory({ id, bag }: { id: string; bag?: Item[] }) {
   let content;
   if (!carried && query.isError)
     content = <p role="alert">{query.error.message}</p>;
-  else if (items?.length) content = <ItemTable items={items} />;
+  else if (items?.length)
+    content = (
+      <ItemTable
+        items={items}
+        target={{ character: Number(id), source: kind }}
+      />
+    );
   else if (items)
     content = (
       <p>

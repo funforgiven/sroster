@@ -68,7 +68,14 @@ function GuildStore({ guild }: { guild: Guild }) {
         occupied
       </p>
       {sample.contents.items.length ? (
-        <ItemTable items={sample.contents.items} />
+        <ItemTable
+          items={sample.contents.items}
+          target={
+            sample.available
+              ? { character: sample.character_id, source: "guild" }
+              : undefined
+          }
+        />
       ) : (
         <p>The observed guild storage was empty.</p>
       )}

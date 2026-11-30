@@ -137,6 +137,11 @@ export function ItemSearch() {
                     <td>
                       <ItemCard
                         item={item}
+                        target={{
+                          character: character_id,
+                          source,
+                          index: item.slot,
+                        }}
                         label={item.name + (item.plus ? ` +${item.plus}` : "")}
                       />
                     </td>

@@ -1,0 +1,151 @@
+mod render;
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    auth, containers,
+    db::{ApiError, App, Result},
+    roster::VISIBLE,
+};
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+#[derive(Deserialize, Serialize)]
+struct Item {
+    name: String,
+    model: Option<u32>,
+    quantity: Option<u64>,
+    plus: Option<u16>,
+    durability: Option<u64>,
+    category: Option<String>,
+    unit_gold: Option<u64>,
+    rare: Option<bool>,
+}
+
+#[derive(Serialize)]
+pub struct Card {
+    item: Item,
+    character: String,
+    can_share: bool,
+    fingerprint: String,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Theme {
+    Dark,
+    Light,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Picture {
+    theme: Theme,
+    show_name: bool,
+    expected: String,
+}
+
+type Target = (i64, String, i64);
+
+fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
+    let (id, source, index) = target;
+    let (character,owner,installation,account):(String,i64,i64,Option<i64>) = db.query_row(
+        &format!("SELECT c.name,c.owner_id,c.installation_id,c.account_id FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
+        params![viewer,id], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+    )?;
+    let raw:String=match source.as_str() {
+        "carried" => db.query_row(
+            "SELECT item.value FROM sroster_character c,json_each(c.latest,'$.inventory') item
+             WHERE c.id=?1 AND item.value->>'slot'=?2",
+            params![id,index],|r|r.get(0),
+        )?,
+        "drop" => db.query_row(
+            "SELECT json_object('name',coalesce(e.label,'Unknown item'),'model',e.amount,'category',d.category,
+                    'rare',json(CASE e.kind WHEN 'rare_drop' THEN 'true' ELSE 'false' END))
+             FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
+             WHERE e.character=?1 AND e.id=?2 AND e.kind IN ('drop','rare_drop') AND (?3 OR e.account IS ?4)",
+            params![id,index,viewer==owner,account],|r|r.get(0),
+        )?,
+        "stall" => db.query_row(
+            "SELECT json_object('name',i.name,'quantity',i.quantity,'unit_gold',i.unit_gold,'category',i.category)
+             FROM character_stalls s JOIN stall_items i ON i.character=s.character
+             WHERE s.character=?1 AND i.slot=?2 AND s.installation=?3 AND s.account IS ?4 AND s.open=1",
+            params![id,index,installation,account],|r|r.get(0),
+        )?,
+        kind if containers::KINDS.contains(&kind) => db.query_row(
+            "SELECT item.value FROM inventory_containers c,json_each(c.contents,'$.items') item
+             WHERE c.character=?1 AND item.value->>'slot'=?2 AND c.installation=?3 AND c.account IS ?4 AND c.kind=?5",
+            params![id,index,installation,account,kind],|r|r.get(0),
+        )?,
+        _ => return Err(ApiError(StatusCode::BAD_REQUEST,"Unknown item source.")),
+    };
+    let item: Item = serde_json::from_str(&raw)
+        .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Item details unavailable."))?;
+    let fingerprint =
+        auth::digest(&json!([id, source, index, owner, installation, account, item]).to_string());
+    Ok(Card {
+        item,
+        character,
+        can_share: owner == viewer,
+        fingerprint,
+    })
+}
+
+async fn read(app: &App, headers: &HeaderMap, target: Target) -> Result<Card> {
+    let user = auth::user(app, headers).await?;
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        current(&tx, user.id, &target)
+    })
+    .await
+}
+
+pub async fn get(
+    State(app): State<App>,
+    Path(target): Path<Target>,
+    headers: HeaderMap,
+) -> Result<Json<Card>> {
+    Ok(Json(read(&app, &headers, target).await?))
+}
+
+pub async fn picture(
+    State(app): State<App>,
+    Path(target): Path<Target>,
+    Query(options): Query<Picture>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let card = read(&app, &headers, target).await?;
+    if card.fingerprint != options.expected {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "This item changed. Reopen its picture.",
+        ));
+    }
+    let png = tokio::task::spawn_blocking(move || {
+        render::png(
+            &card.item,
+            options.show_name.then_some(card.character.as_str()),
+            options.theme,
+        )
+    })
+    .await
+    .map_err(|_| render::unavailable())??;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (
+                header::CONTENT_DISPOSITION,
+                "inline; filename=\"sroster-item.png\"",
+            ),
+        ],
+        png,
+    )
+        .into_response())
+}

@@ -1,4 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
+import { lazy, Suspense, useState } from "react";
+const ItemPicture = lazy(() => import("./item-picture"));
 import { itemCategories, type ItemCategory } from "./lib/item-categories";
 
 export type CardItem = {
@@ -11,14 +13,18 @@ export type CardItem = {
   unit_gold?: number;
   rare?: boolean;
 };
+export type CardTarget = { character: number; source: string; index: number };
 
 export function ItemCard({
   item,
   label = item.name,
+  target,
 }: {
   item: CardItem;
   label?: string;
+  target?: CardTarget;
 }) {
+  const [picture, setPicture] = useState(false);
   const facts: [string, string | number | null | undefined][] = [
     ["Type", item.category && itemCategories[item.category]],
     ["Model", item.model],
@@ -29,7 +35,11 @@ export function ItemCard({
     ["Drop", item.rare == null ? null : item.rare ? "Rare" : "Standard"],
   ];
   return (
-    <Popover.Root>
+    <Popover.Root
+      onOpenChange={(open) => {
+        if (!open) setPicture(false);
+      }}
+    >
       <Popover.Trigger
         className="item-name"
         openOnHover
@@ -58,6 +68,21 @@ export function ItemCard({
                   </div>
                 ))}
             </dl>
+            {target && (
+              <button
+                type="button"
+                className="item-card-close"
+                aria-expanded={picture}
+                onClick={() => setPicture(!picture)}
+              >
+                Item picture
+              </button>
+            )}
+            {target && picture && (
+              <Suspense fallback={<p role="status">Opening picture…</p>}>
+                <ItemPicture item={item} target={target} />
+              </Suspense>
+            )}
             <Popover.Close className="item-card-close">Close</Popover.Close>
           </Popover.Popup>
         </Popover.Positioner>

@@ -511,3 +511,7 @@ body:has(.stream-page) {
 .item-card dt { color: var(--soft); }
 .item-card dd { margin: 0; font-variant-numeric: tabular-nums; }
 .item-card-close { background: transparent; color: var(--mint); font: inherit; border: 0; padding: .25rem 0; cursor: pointer; }
+.item-picture { display: grid; gap: .6rem; margin-block: .6rem; }
+.item-picture img { width: 100%; height: auto; border-radius: .4rem; }
+.item-card-close + .item-card-close { margin-inline-start: 1rem; }
+.item-download { color: var(--mint); }

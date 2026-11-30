@@ -250,7 +250,14 @@ export function CharacterStall({ id, csrf }: { id: number; csrf: string }) {
                       <tr key={item.slot}>
                         <td>{item.slot}</td>
                         <td>
-                          <ItemCard item={item} />
+                          <ItemCard
+                            item={item}
+                            target={{
+                              character: id,
+                              source: "stall",
+                              index: item.slot,
+                            }}
+                          />
                         </td>
                         <td>{item.quantity.toLocaleString()}</td>
                         <td>{item.unit_gold.toLocaleString()}</td>

@@ -1,8 +1,14 @@
-import { ItemCard } from "./item-card";
+import { ItemCard, type CardTarget } from "./item-card";
 import type { Item } from "./lib/api";
 import { display } from "./measurements";
 
-export default function ItemTable({ items }: { items: Item[] }) {
+export default function ItemTable({
+  items,
+  target,
+}: {
+  items: Item[];
+  target?: Omit<CardTarget, "index">;
+}) {
   return (
     <div className="table-scroll">
       <table>
@@ -18,7 +24,10 @@ export default function ItemTable({ items }: { items: Item[] }) {
             <tr key={i.slot}>
               <td>{i.slot}</td>
               <td>
-                <ItemCard item={i} />
+                <ItemCard
+                  item={i}
+                  target={target && { ...target, index: i.slot }}
+                />
               </td>
               <td>{display(i.quantity)}</td>
               <td>{display(i.plus)}</td>

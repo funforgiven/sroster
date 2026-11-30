@@ -81,6 +81,11 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
       <>
         <td>
           <ItemCard
+            target={{
+              character: event.character_id,
+              source: "drop",
+              index: event.id,
+            }}
             item={{
               name: event.label ?? "Unknown item",
               model: event.amount,

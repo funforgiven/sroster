@@ -8,6 +8,7 @@ mod gold;
 mod guild_storage;
 mod history;
 mod installations;
+mod item_cards;
 mod items;
 mod live;
 mod map;
@@ -247,6 +248,14 @@ fn router(state: db::App) -> Router {
             axum::routing::put(map::preferences::set),
         )
         .route("/api/characters/{id}/nearby", get(map::nearby))
+        .route(
+            "/api/characters/{id}/cards/{source}/{item}",
+            get(item_cards::get),
+        )
+        .route(
+            "/api/characters/{id}/cards/{source}/{item}/picture",
+            get(item_cards::picture),
+        )
         .route(
             "/api/characters/{id}/routes",
             get(map::scripts::list)
