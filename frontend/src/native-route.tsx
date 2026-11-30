@@ -50,9 +50,11 @@ export function NativeRoute({
   const csrf = session.data?.csrf_token ?? "";
   const [mode, setMode] = useState<Mode>(walking ? "walking" : "allow_teleports");
   const [attempt, setAttempt] = useState<Request | null>(null);
+  const [height, setHeight] = useState("0");
   const create = useMutation({
     mutationFn: (body: Request) =>
-      post<{ id: string }>(`/api/characters/${character}/routes/calculate`, csrf, body),
+      post<{ id: string }>(`/api/characters/${character}/routes/calculate`, csrf, body)
+        .then(({ id }) => ({ id, request: body })),
     onSuccess: () => setAttempt(null),
   });
   const id = create.data?.id;
@@ -69,23 +71,23 @@ export function NativeRoute({
   });
   const status = result.data?.status;
   const pending = create.isPending || (!!id && (result.isPending || status === "queued" || status === "running"));
-  const ready = result.isSuccess && result.data.status === "ready" && result.data;
+  const currentPoint = {
+    region: mode === "walking" ? region : Number(destination.region),
+    x: Number(destination.x), y: Number(destination.y), z: Number(height),
+  };
+  function samePoint(previous: Request | null | undefined) {
+    return previous != null && previous.mode === mode && (["region", "x", "y", "z"] as const).every(
+      (key) => currentPoint[key] === previous.destination[key],
+    );
+  }
+  const coordinatesPresent = destination.x.trim() && destination.y.trim() && height.trim()
+    && (mode === "walking" || destination.region.trim());
+  const ready = coordinatesPresent && samePoint(create.data?.request)
+    && result.isSuccess && result.data.status === "ready" && result.data;
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const point = {
-      region: mode === "walking" ? region : Number(destination.region),
-      x: Number(destination.x),
-      y: Number(destination.y),
-      z: Number(fields.get("z")),
-    };
-    const fieldsMatch = (["region", "x", "y", "z"] as const).every(
-      (key) => point[key] === attempt?.destination[key],
-    );
-    const body =
-      attempt?.mode === mode && fieldsMatch
-        ? attempt
-        : { request_id: crypto.randomUUID(), mode, destination: point };
+    const body = attempt && samePoint(attempt)
+      ? attempt : { request_id: crypto.randomUUID(), mode, destination: currentPoint };
     setAttempt(body);
     create.mutate(body);
   }
@@ -136,12 +138,14 @@ export function NativeRoute({
             />
           </label>
         ))}
-        <label>{mode === "walking" ? "Script waypoint height" : "Destination height"} <input type="number" name="z" min="-1000000" max="1000000" step="any" defaultValue="0" required /></label>
+        <label>{mode === "walking" ? "Script waypoint height" : "Destination height"} <input type="number" name="z" min="-1000000" max="1000000" step="any"
+          value={height} onChange={(event) => setHeight(event.target.value)} required /></label>
         <Button type="submit" disabled={!csrf || pending}>Calculate route</Button>
       </fieldset>
       {create.error && <p role="alert">{create.error.message}</p>}
       {result.error && <p role="alert">{result.error.message}</p>}
-      {status && !result.error && <p role="status">{messages[status] ?? status}</p>}
+      {status && !result.error && <p role="status">{status === "ready" && !ready
+        ? "Destination changed. Calculate again to use the new position." : messages[status] ?? status}</p>}
       {ready && !pending && <Button type="button" variant="outline" disabled={previewBusy} onClick={() => {
         if (ready.script && ready.preview) onUse(ready.script,ready.preview);
       }}>Use calculated script</Button>}

@@ -642,6 +642,39 @@ body:has(.stream-page) {
   stroke: #121e22;
   stroke-width: 1;
 }
+.map-waypoints line {
+  stroke: var(--gold);
+  stroke-width: 6px;
+  stroke-dasharray: 6 5;
+  cursor: grab;
+  touch-action: none;
+}
+.map-waypoints circle {
+  fill: var(--panel);
+  stroke: var(--gold);
+  stroke-width: 2px;
+  cursor: grab;
+  touch-action: none;
+}
+.map-waypoints .map-drag-point {
+  fill: var(--gold);
+  pointer-events: none;
+}
+.map-training-target {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 2px;
+  stroke-dasharray: 7 5;
+  pointer-events: none;
+}
+.route-waypoints {
+  display: grid;
+  gap: 0.5rem;
+}
+.route-waypoints input {
+  width: 8rem;
+  max-width: 100%;
+}
 .route-library { margin-block: 1rem; }
 .route-library form { display: flex; align-items: end; gap: .65rem; flex-wrap: wrap; margin-block: .75rem; }
 .item-name { background: transparent; border: 0; padding: 0; color: inherit; font: inherit; text-align: start; cursor: pointer; text-decoration: underline dotted var(--soft); text-underline-offset: .22em; }

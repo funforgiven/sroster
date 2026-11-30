@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 import { useSession } from "./lib/session";
 import { RouteLibrary } from "./route-library";
 import { NativeRoute, type DestinationDraft } from "./native-route";
+import { WaypointRoute } from "./waypoint-route";
+import type { WaypointPlan } from "./lib/route-draft";
 
-type Waypoint = { line: number; x: number; y: number; z: number };
+type Waypoint = { line: number; x: number; y: number; z: number; region?: number };
 export type RoutePreview = {
   legs: Waypoint[][];
   distance: number;
@@ -14,21 +16,26 @@ export type RoutePreview = {
   wait_ms: number;
   teleports: number;
   skipped_lines: number[];
+  training?: { x: number; y: number; radius: number | null };
 };
 
 export function RouteScript({
   character,
   script,
   setScript,
+  route,
   onPreview,
   onFit,
   native,
+  waypoints,
 }: {
   character: number;
   script: string;
   setScript: (value: string) => void;
-  onPreview: (route: RoutePreview | null) => void;
+  route: RoutePreview | null;
+  onPreview: (route: RoutePreview | null, source?: WaypointPlan) => void;
   onFit: () => void;
+  waypoints?: Omit<ComponentProps<typeof WaypointRoute>, "character" | "busy" | "onUse">;
   native?: {
     region: number;
     walking: boolean;
@@ -39,7 +46,6 @@ export function RouteScript({
 }) {
   const session = useSession();
   const [copyStatus, setCopyStatus] = useState("");
-  const [route, setRoute] = useState<RoutePreview | null>(null);
   const url = `/api/characters/${character}/routes`;
   const preview = useMutation({
     mutationFn: async (source: string | number) => {
@@ -55,13 +61,11 @@ export function RouteScript({
       return { text, route };
     },
   });
-  function publishPreview(text: string, next: RoutePreview) {
+  function publishPreview(text: string, next: RoutePreview, source?: WaypointPlan) {
     setScript(text);
-    setRoute(next);
-    onPreview(next);
+    onPreview(next, source);
   }
   function show(source: string | number) {
-    setRoute(null);
     onPreview(null);
     setCopyStatus("");
     preview.mutate(source, {
@@ -71,7 +75,6 @@ export function RouteScript({
   function edit(value: string) {
     setScript(value);
     preview.reset();
-    setRoute(null);
     onPreview(null);
     setCopyStatus("");
   }
@@ -85,20 +88,23 @@ export function RouteScript({
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  function useGenerated(text: string, next: RoutePreview, source?: WaypointPlan) {
+    preview.reset();
+    setCopyStatus("");
+    publishPreview(text, next, source);
+  }
   return (
-    <details className="route-script">
+    <details className="route-script" open={waypoints ? true : undefined}>
       <summary>Route script</summary>
+      {waypoints && <WaypointRoute {...waypoints} character={character} busy={preview.isPending}
+        onUse={(text, next) => useGenerated(text, next, waypoints.editor.current)} />}
       {native && (
         <NativeRoute
           key={`${native.region}/${native.walking}/${native.teleports}`}
           {...native}
           character={character}
           previewBusy={preview.isPending}
-          onUse={(text, next) => {
-            preview.reset();
-            setCopyStatus("");
-            publishPreview(text, next);
-          }}
+          onUse={useGenerated}
         />
       )}
       <form
@@ -150,6 +156,8 @@ export function RouteScript({
             {route.teleports} {route.teleports === 1 ? "teleport" : "teleports"}{" "}
             · {route.wait_ms / 1000} s waiting
           </p>
+          {route.training && <p>{route.training.radius == null ? "Active training radius unavailable"
+            : `Training radius ${route.training.radius.toLocaleString()} units`} · Destination {route.training.x}, {route.training.y}</p>}
           {route.skipped_lines.length > 0 && (
             <p>
               Unrecognized script lines skipped in preview:{" "}

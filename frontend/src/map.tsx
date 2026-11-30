@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type MouseEvent, type SetStateAction } from "react";
+import { useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "./lib/session";
 import { Link } from "@tanstack/react-router";
@@ -7,6 +7,7 @@ import { Button } from "./components/ui/button";
 import { RouteScript, type RoutePreview } from "./route-preview";
 import { Gameplay } from "./gameplay";
 import type { DestinationDraft } from "./native-route";
+import { coordinates, maxStops, orderedPoints, useWaypointPlan, type Coordinates, type Placement, type WaypointDraft, type WaypointPlan } from "./lib/route-draft";
 
 type Point = { x: number; y: number };
 type Marker = Point & { name: string; region: number };
@@ -59,18 +60,26 @@ function Scene({
   onDraft: (value: string) => void;
 }) {
   const [scale, setScale] = useState(1);
-  const [fit, setFit] = useState<"focus" | "party" | "route">("focus");
-  const [route, setRoute] = useState<RoutePreview | null>(null);
+  const [fit, setFit] = useState<"focus" | "party" | "route" | "waypoints">("focus");
+  const [preview, setPreview] = useState<{ route: RoutePreview; source?: WaypointPlan } | null>(null);
   const [destination, setDestination] = useState<DestinationDraft>({
     region: String(focus.region),
     x: "",
     y: "",
   });
-  const [pickingDestination, setPickingDestination] = useState(false);
+  const [picking, setPicking] = useState<Placement | "native" | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const origin = { x: focus.x, y: focus.y, z: typeof focus.z === "number" ? focus.z : 0 };
+  const editor = useWaypointPlan(origin);
+  const route = preview && (!preview.source || preview.source === editor.current) ? preview.route : null;
+  const [context, setContext] = useState<{ point: Coordinates; id?: string } | null>(null);
+  const [dragPoint, setDragPoint] = useState<Coordinates | null>(null);
+  const drag = useRef<{ pointer: number; before?: string; point?: WaypointDraft;
+    world: (x: number, y: number) => Coordinates; x: number; y: number } | null>(null);
+  const moved = useRef(false);
   const session = useSession();
   const canCalculate =
-    focus.online && (focus.access === "owner" || focus.access === "play") &&
-    !!session.data?.user && !session.data.user.locked &&
+    focus.online && !!session.data?.user &&
     (focus.route_walk === true || focus.route_teleports === true);
   const [hidden, setHidden] = useState<number[]>([]);
   const cache = useQueryClient();
@@ -111,9 +120,16 @@ function Scene({
     const a = camp(m);
     return a ? [{ ...a, id: m.id, name: m.name }] : [];
   });
+  const plottedLegs = route?.legs.filter((leg) => leg[0]?.region == null || leg[0].region === focus.region) ?? [];
+  const points = planning ? orderedPoints(editor.current).flatMap((point) => {
+    const position = coordinates(point);
+    return position ? [{ ...position, draft: point }] : [];
+  }) : [];
   const anchors: Point[] =
-    fit === "route" && route
-      ? route.legs.flat()
+    fit === "route" && plottedLegs.length
+      ? plottedLegs.flat()
+      : (fit === "waypoints" || fit === "route") && points.length
+        ? [...points]
       : fit === "party" && visible.length
         ? [...visible]
         : [focus];
@@ -123,6 +139,11 @@ function Scene({
         { x: a.x - a.r, y: a.y - a.r },
         { x: a.x + a.r, y: a.y + a.r },
       );
+  }
+  const circle = route?.training;
+  if (fit === "route" && circle && circle.radius != null) {
+    anchors.push({ x: circle.x - circle.radius, y: circle.y - circle.radius },
+      { x: circle.x + circle.radius, y: circle.y + circle.radius });
   }
   const xs = anchors.map((p) => p.x),
     ys = anchors.map((p) => p.y);
@@ -148,20 +169,65 @@ function Scene({
     destination.y !== "" &&
     Number.isFinite(Number(destination.x)) &&
     Number.isFinite(Number(destination.y));
-  function chooseDestination(event: MouseEvent<SVGSVGElement>) {
-    if (!canCalculate || !pickingDestination) return;
-    const matrix = event.currentTarget.getScreenCTM();
-    if (!matrix) return;
-    const point = event.currentTarget.createSVGPoint();
-    point.x = event.clientX;
-    point.y = event.clientY;
-    const { x, y } = point.matrixTransform(matrix.inverse());
-    setDestination({
-      region: String(focus.region),
-      x: (cx + (x - 400) / factor).toFixed(2),
-      y: (cy + (200 - y) / factor).toFixed(2),
-    });
-    setPickingDestination(false);
+  function mapper(svg: SVGSVGElement) {
+    const matrix = svg.getScreenCTM()?.inverse();
+    if (!matrix) return null;
+    return (clientX: number, clientY: number): Coordinates => {
+      const point = svg.createSVGPoint();
+      point.x = clientX;
+      point.y = clientY;
+      const { x, y } = point.matrixTransform(matrix);
+      return { x:Number((cx + (x - 400) / factor).toFixed(2)), y:Number((cy + (200 - y) / factor).toFixed(2)), z:origin.z };
+    };
+  }
+  function choosePoint(event: MouseEvent<SVGSVGElement>) {
+    if (moved.current || !picking) return;
+    const world = mapper(event.currentTarget);
+    if (!world) return;
+    const point = world(event.clientX, event.clientY);
+    if (picking === "native") {
+      if (!canCalculate) return;
+      setDestination({ region: String(focus.region), x: String(point.x), y: String(point.y) });
+    } else if (planning) editor.place(picking, point);
+    setPicking(null);
+    setContext(null);
+  }
+  function startDrag(event: PointerEvent<SVGElement>, point?: WaypointDraft, before?: string) {
+    if (event.button !== 0) return;
+    const svg = event.currentTarget.ownerSVGElement;
+    const world = svg && mapper(svg);
+    if (!svg || !world) return;
+    event.stopPropagation();
+    moved.current = false;
+    drag.current = { pointer: event.pointerId, point, before, world, x: event.clientX, y: event.clientY };
+    svg.setPointerCapture(event.pointerId);
+    setContext(null);
+  }
+  function moveDrag(event: PointerEvent<SVGSVGElement>) {
+    const active = drag.current;
+    if (active?.pointer !== event.pointerId) return;
+    moved.current ||= Math.hypot(active.x - event.clientX, active.y - event.clientY) >= 4;
+    if (moved.current) setDragPoint(active.world(event.clientX, event.clientY));
+  }
+  function endDrag(event: PointerEvent<SVGSVGElement>) {
+    const active = drag.current;
+    if (active?.pointer !== event.pointerId) return;
+    if (moved.current) {
+      const point = active.world(event.clientX, event.clientY);
+      if (active.point) editor.update({ ...active.point, x: String(point.x), y: String(point.y) });
+      else editor.place("stop", point, active.before);
+      setPicking(null);
+    }
+    drag.current = null;
+    setDragPoint(null);
+  }
+  function pickFromMenu(event: MouseEvent<SVGSVGElement>) {
+    if (!planning) return;
+    event.preventDefault();
+    const world = mapper(event.currentTarget);
+    if (!world) return;
+    const target = event.target instanceof Element ? event.target.closest<SVGElement>("[data-route-point]") : null;
+    setContext({ point: world(event.clientX, event.clientY), id: target?.dataset.routePoint });
   }
   const step = 10 ** Math.floor(Math.log10(100 / factor));
   const tick =
@@ -176,7 +242,7 @@ function Scene({
       (_, i) => (Math.ceil(start / tick) + i) * tick,
     ).filter((v) => v <= end);
   const plotLayers = frame.data?.layers;
-  function center(target: "focus" | "party" | "route") {
+  function center(target: "focus" | "party" | "route" | "waypoints") {
     setFit(target);
     setScale(1);
     setOffset({ x: 0, y: 0 });
@@ -208,12 +274,18 @@ function Scene({
           {canCalculate && (
             <Button
               variant="outline"
-              aria-pressed={pickingDestination}
-              onClick={() => setPickingDestination((active) => !active)}
+              aria-pressed={picking === "native"}
+              onClick={() => setPicking(picking === "native" ? null : "native")}
             >
               Pick route destination
             </Button>
           )}
+          <Button variant="outline" aria-expanded={planning} onClick={() => {
+            setPlanning(!planning);
+            setPicking(null);
+            setContext(null);
+            if (planning && fit === "waypoints") center(route ? "route" : "focus");
+          }}>{planning ? "Close waypoint editor" : "Plan with waypoints"}</Button>
           <Button
             variant="outline"
             onClick={() => {
@@ -242,20 +314,45 @@ function Scene({
           </Button>
         </div>
       </div>
-      {canCalculate && pickingDestination && (
+      {planning && <div className="actions" role="group" aria-label="Map placement">
+        {(["start", "stop", "destination"] as const).map((target) => <Button key={target} variant="outline"
+          aria-pressed={picking === target} disabled={target === "stop" && editor.current.stops.length >= maxStops}
+          onClick={() => { setPicking(picking === target ? null : target); setContext(null); }}>Place {target}</Button>)}
+      </div>}
+      {picking && (
         <p role="status">
-          Choose a point on the map, or enter coordinates in Route script.
+          Choose the {picking === "native" ? "destination" : picking} on the map, or enter coordinates in Route script.
         </p>
       )}
+      {planning && context && <div className="actions" role="group" aria-label="Waypoint actions" onKeyDown={(event) => {
+        if (event.key === "Escape") setContext(null);
+      }}>
+        <Button variant="outline" onClick={() => { editor.place("start", context.point); setContext(null); setPicking(null); }}>Start here</Button>
+        <Button variant="outline" disabled={editor.current.stops.length >= maxStops} onClick={() => {
+          editor.place("stop", context.point, context.id); setContext(null); setPicking(null);
+        }}>Add stop here</Button>
+        <Button variant="outline" onClick={() => {
+          editor.place("destination", context.point); setContext(null); setPicking(null);
+        }}>End here</Button>
+        {context.id && context.id !== "start" && <Button variant="outline" onClick={() => {
+          editor.remove(context.id!); setContext(null); setPicking(null);
+        }}>Remove waypoint</Button>}
+        <Button variant="outline" onClick={() => setContext(null)}>Close waypoint actions</Button>
+      </div>}
       <div className="map-grid">
         <div className="map-canvas">
           <svg
             viewBox="0 0 800 400"
             role="img"
             className={
-              canCalculate && pickingDestination ? "map-picking-destination" : undefined
+              picking ? "map-picking-destination" : undefined
             }
-            onClick={canCalculate && pickingDestination ? chooseDestination : undefined}
+            onClick={choosePoint}
+            onContextMenu={pickFromMenu}
+            onPointerDown={() => { moved.current = false; }}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onLostPointerCapture={() => { drag.current = null; setDragPoint(null); }}
             aria-label={`Positions in region ${focus.region}, focused on ${focus.name}`}
           >
             <rect width="800" height="400" fill="#121e22" />
@@ -289,7 +386,7 @@ function Scene({
                   </title>
                 </circle>
               ))}
-            {route?.legs.map((leg) => (
+            {plottedLegs.map((leg) => (
               <g
                 key={leg[0].line}
                 className="map-route"
@@ -314,6 +411,10 @@ function Scene({
                 ))}
               </g>
             ))}
+            {circle && circle.radius != null && circle.radius > 0 && <circle className="map-training-target"
+              cx={projectX(circle.x)} cy={projectY(circle.y)} r={circle.radius * factor}>
+              <title>Destination training radius {circle.radius}</title>
+            </circle>}
             {hasDestination && (
               <circle
                 className="map-destination"
@@ -368,6 +469,16 @@ function Scene({
                   )}
                 </g>
               ))}
+            <g className="map-waypoints">
+              {points.slice(1).map((point, i) => <line key={point.draft.id}
+                x1={projectX(points[i].x)} y1={projectY(points[i].y)} x2={projectX(point.x)} y2={projectY(point.y)}
+                onPointerDown={editor.current.stops.length < maxStops ? (event) => startDrag(event, undefined, point.draft.id) : undefined} />)}
+              {points.map(({ x, y, draft }, index) => <circle key={draft.id} data-route-point={draft.id}
+                cx={projectX(x)} cy={projectY(y)} r={7} onPointerDown={(event) => startDrag(event, draft)}>
+                <title>{draft.id === "start" ? "Start" : draft.id === "destination" ? "Destination" : `Stop ${index}`} · {x}, {y}</title>
+              </circle>)}
+              {dragPoint && <circle className="map-drag-point" cx={projectX(dragPoint.x)} cy={projectY(dragPoint.y)} r={7} />}
+            </g>
           </svg>
         </div>
         <aside className="map-controls">
@@ -485,6 +596,8 @@ function Scene({
       </div>
       <RouteScript
         character={focus.id}
+        waypoints={planning ? { region: focus.region, origin, editor, onFit: () => center("waypoints"),
+          onClear: () => { editor.clear(); setPicking(null); setContext(null); } } : undefined}
         native={
           canCalculate
             ? {
@@ -498,8 +611,9 @@ function Scene({
         }
         script={draft}
         setScript={onDraft}
-        onPreview={(next) => {
-          setRoute(next);
+        route={route}
+        onPreview={(next, source) => {
+          setPreview(next ? { route: next, source } : null);
           if (next || fit === "route") center(next ? "route" : "focus");
         }}
         onFit={() => center("route")}
