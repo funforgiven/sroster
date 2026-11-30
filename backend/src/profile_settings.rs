@@ -17,6 +17,7 @@ use crate::{
 };
 
 pub(crate) mod conditions;
+pub(crate) mod flowers;
 pub(crate) mod restore;
 pub(crate) mod training;
 
@@ -181,6 +182,8 @@ pub struct Frame {
     area_revision: Option<String>,
     conditions: Option<Vec<conditions::Rule>>,
     condition_revision: Option<String>,
+    flowers: Option<flowers::State>,
+    flower_revision: Option<String>,
 }
 
 pub(crate) fn valid(panel: Panel, key: &str, value: &Value) -> bool {
@@ -306,6 +309,9 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
     if action == conditions::EDIT_ACTION {
         return conditions::matches_saved_edit(db, character, parameters);
     }
+    if action == flowers::EDIT_ACTION {
+        return flowers::matches_saved_edit(db, character, parameters);
+    }
     let Some(panel) = Panel::for_action(action).filter(|panel| !matches!(*panel, Panel::Protection)) else {
         return Ok(true);
     };
@@ -363,6 +369,10 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
         || frame.condition_revision.as_deref().is_some_and(|revision| {
             !matches!(panel, Panel::Training) || !hex_revision(revision) || frame.conditions.is_none()
         })
+        || frame.flowers.as_ref().is_some_and(|state| !matches!(panel, Panel::Training) || !state.valid())
+        || frame.flower_revision.as_deref().is_some_and(|revision| {
+            !matches!(panel, Panel::Training) || !hex_revision(revision) || frame.flowers.is_none()
+        })
     {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -392,6 +402,7 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
             for (path, revision) in [
                 ("$.training_area_edit_revision", frame.area_revision.as_ref()),
                 ("$.training_conditions_edit_revision", frame.condition_revision.as_ref()),
+                ("$.training_flowers_edit_revision", frame.flower_revision.as_ref()),
             ] {
                 if let Some(expected) = revision {
                     let advertised: Option<String> = tx.query_row(
@@ -405,8 +416,10 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
             }
             let areas = frame.areas.map(|areas| json!(areas).to_string());
             let conditions = frame.conditions.map(|rules| json!(rules).to_string());
-            tx.execute("UPDATE training_frames SET areas=?1,area_revision=?2,conditions=?3,condition_revision=?4 WHERE character=?5",
-                params![areas, frame.area_revision, conditions, frame.condition_revision, character])?;
+            let flowers = frame.flowers.map(|state| json!(state).to_string());
+            tx.execute("UPDATE training_frames SET areas=?1,area_revision=?2,conditions=?3,condition_revision=?4,
+                flowers=?5,flower_revision=?6 WHERE character=?7",
+                params![areas, frame.area_revision, conditions, frame.condition_revision, flowers, frame.flower_revision, character])?;
         }
         tx.commit()?;Ok(())
     }).await?;
@@ -425,15 +438,20 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
         let condition_columns = if training {
             "p.conditions, CASE WHEN p.condition_revision=json_extract(c.latest,'$.training_conditions_edit_revision') THEN p.condition_revision END"
         } else { "NULL, NULL" };
+        let flower_columns = if training {
+            "p.flowers, CASE WHEN p.flower_revision=json_extract(c.latest,'$.training_flowers_edit_revision') THEN p.flower_revision END"
+        } else { "NULL, NULL" };
         let sql=format!("SELECT json_extract(c.latest,'$.profile'),p.at,p.settings,
             CASE WHEN p.revision=json_extract(c.latest,'$.{revision_key}') THEN p.revision END,
-            {areas_column},{area_revision_column},{condition_columns},coalesce(json_extract(c.latest,'$.attack_player_list_edit'),0)
+            {areas_column},{area_revision_column},{condition_columns},{flower_columns},coalesce(json_extract(c.latest,'$.attack_player_list_edit'),0)
             FROM sroster_character c LEFT JOIN {table} p
             ON p.character=c.id AND p.installation=c.installation_id AND p.account IS c.account_id AND p.profile=json_extract(c.latest,'$.profile')
             WHERE {VISIBLE} AND c.id=?2");
-        let (profile,at,settings,revision,areas,area_revision,conditions,condition_revision,attack_membership):
-            (Option<String>,Option<i64>,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>,bool)=
-            db.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?)))?;
+        let (profile,at,settings,revision,areas,area_revision,conditions,condition_revision,flowers,flower_revision,attack_membership):
+            (Option<String>,Option<i64>,Option<String>,Option<String>,Option<String>,Option<String>,
+             Option<String>,Option<String>,Option<String>,Option<String>,bool)=
+            db.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,
+                r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?)))?;
         let values:Option<Value>=settings.map(|raw|serde_json::from_str(&raw)).transpose().map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Profile settings unavailable."))?;
         let fields = panel.fields().iter().map(|field| {
             let mut value = json!(field);
@@ -450,6 +468,11 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
                 .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved training conditions unavailable."))?;
             result["conditions"]=json!(conditions);
             result["condition_revision"]=json!(condition_revision);
+            let state=flowers.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()
+                .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved flower configuration unavailable."))?;
+            result["flowers"]=json!(state);
+            result["flower_revision"]=json!(flower_revision);
+            result["flower_choices"]=flowers::choices();
         }
         Ok(result)
     }).await?;

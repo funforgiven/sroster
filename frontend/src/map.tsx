@@ -11,6 +11,7 @@ import { Gameplay } from "./gameplay";
 import type { DestinationDraft } from "./native-route";
 import { coordinates, maxStops, orderedPoints, useWaypointPlan, type Coordinates, type Placement, type WaypointDraft, type WaypointPlan } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
+import { screenToSvg } from "./lib/map-coordinates";
 
 type Point = { x: number; y: number };
 type Marker = Point & { name: string; region: number };
@@ -202,13 +203,10 @@ function Scene({
     Number.isFinite(Number(destination.x)) &&
     Number.isFinite(Number(destination.y));
   function mapper(svg: SVGSVGElement) {
-    const matrix = svg.getScreenCTM()?.inverse();
-    if (!matrix) return null;
+    const project = screenToSvg(svg);
+    if (!project) return null;
     return (clientX: number, clientY: number): Coordinates => {
-      const point = svg.createSVGPoint();
-      point.x = clientX;
-      point.y = clientY;
-      const { x, y } = point.matrixTransform(matrix);
+      const { x, y } = project(clientX, clientY);
       return { x:Number((cx + (x - 400) / factor).toFixed(2)), y:Number((cy + (200 - y) / factor).toFixed(2)), z:origin.z };
     };
   }

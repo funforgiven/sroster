@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 61;
+const SCHEMA_VERSION: i64 = 62;
 
 #[derive(Clone)]
 pub struct App {
@@ -135,6 +135,12 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('training_frames') WHERE name='condition_revision'")?.exists([])? {
         tx.execute_batch("ALTER TABLE training_frames ADD COLUMN condition_revision TEXT")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('training_frames') WHERE name='flowers'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE training_frames ADD COLUMN flowers TEXT CHECK(flowers IS NULL OR json_type(flowers)='object')")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('training_frames') WHERE name='flower_revision'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE training_frames ADD COLUMN flower_revision TEXT")?;
     }
     if !tx
         .prepare(

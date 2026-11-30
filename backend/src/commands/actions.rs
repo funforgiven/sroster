@@ -252,6 +252,9 @@ pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
         super::training_script::ACTION => super::training_script::parameters(value),
         crate::profile_settings::training::EDIT_ACTION => crate::profile_settings::training::parameters(value),
         crate::profile_settings::conditions::EDIT_ACTION => crate::profile_settings::conditions::parameters(value),
+        crate::profile_settings::flowers::EDIT_ACTION => {
+            Ok(serde_json::json!(crate::profile_settings::flowers::Edit::parse(value)?))
+        }
         crate::profile_settings::restore::ACTION => {
             Ok(serde_json::json!(crate::profile_settings::restore::Restore::parse(value)?))
         }
@@ -308,6 +311,8 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
             crate::profile_settings::conditions::Edit::parse(parameters.clone())
                 .is_ok_and(|edit| edit.matches(report))
         }
+        crate::profile_settings::flowers::EDIT_ACTION => crate::profile_settings::flowers::Edit::parse(parameters.clone())
+            .is_ok_and(|edit| edit.matches(report)),
         crate::pick_rules::EDIT_ACTION => crate::pick_rules::Edit::parse(parameters.clone())
             .is_ok_and(|edit| edit.matches(report)),
         crate::town_buy::EDIT_ACTION => crate::town_buy::Edit::parse(parameters.clone())

@@ -43,6 +43,7 @@ const labels: Record<string, string> = {
   edit_pick_rules: "Save selected item rules",
   edit_town_buy: "Save Town Buy rule",
   edit_training_condition: "Save training conditions",
+  edit_training_flowers: "Save training flowers",
   reverse_return: "Reverse return",
   ...nativeTransitionLabels,
   ...nativeSelectionLabels,

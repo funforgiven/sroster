@@ -360,6 +360,9 @@
   width: 100%;
   display: block;
 }
+.flower-position-plot svg {
+  touch-action: none;
+}
 .map-picking-destination {
   cursor: crosshair;
 }

@@ -5,9 +5,10 @@ import { profileLabel } from "./native-selection";
 import { SavedProfileSettings, useSavedProfileSettings } from "./profile-settings";
 import { TrainingAreaEditor, type TrainingAreaTarget } from "./training-area-edit";
 import { TrainingConditions } from "./training-conditions";
+import { TrainingFlowers } from "./training-flowers";
 import { TrainingScript } from "./training-script";
 
-const views = ["Training", "Conditions", "Collision", "Options", "Script"] as const;
+const views = ["Training", "Conditions", "Collision", "Options", "Script", "Flowers"] as const;
 
 function coordinate(value: number | null) {
   return value?.toLocaleString(undefined, { maximumFractionDigits: 6 }) ?? "—";
@@ -76,8 +77,9 @@ export default function CharacterTraining({ children, ...settings }: {
     </div>
     {showAreas && <><SavedTrainingAreas {...settings} />{children}</>}
     {view === "Conditions" && <TrainingConditions {...settings} />}
+    {view === "Flowers" && <TrainingFlowers {...settings} />}
     <SavedProfileSettings {...settings} panel="training"
-      section={view === "Training" ? "Collision" : view} visible={!showAreas && view !== "Conditions"} />
+      section={view === "Training" ? "Collision" : view} visible={!showAreas && view !== "Conditions" && view !== "Flowers"} />
     {view === "Script" && <TrainingScript {...settings} />}
   </>;
 }

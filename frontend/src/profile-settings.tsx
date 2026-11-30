@@ -40,6 +40,9 @@ export type SavedTrainingArea = {
 };
 export type SavedTrainingCondition =
   { kind: "level"; area: string; level: number } | { kind: "unsupported" };
+export type FlowerPosition = { region: number; x: number; y: number };
+export type FlowerSlot = { enabled: boolean; item: string | null; position: FlowerPosition | null };
+export type SavedTrainingFlowers = { enabled: boolean | null; slots: (FlowerSlot | null)[] | null };
 type Profile = {
   profile: string | null;
   at: number | null;
@@ -50,6 +53,9 @@ type Profile = {
   area_revision?: string | null;
   conditions?: SavedTrainingCondition[] | null;
   condition_revision?: string | null;
+  flowers?: SavedTrainingFlowers | null;
+  flower_revision?: string | null;
+  flower_choices?: { value: string; label: string }[];
 };
 export type ProfileUpdate = {
   action: `set_${Panel}`;
@@ -269,7 +275,8 @@ export function useSavedProfileSettings(id: string, character: Character, panel:
     meta: { characterAccess: true },
     queryKey: [panel, id, character.profile, reportedSettingsRevision(panel, character),
       panel === "training" ? character.training_area_edit_revision : null,
-      panel === "training" ? character.training_conditions_edit_revision : null],
+      panel === "training" ? character.training_conditions_edit_revision : null,
+      panel === "training" ? character.training_flowers_edit_revision : null],
     queryFn: () => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`),
     enabled: observe,
     refetchInterval: observe ? 15000 : false,

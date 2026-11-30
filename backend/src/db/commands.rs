@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 61 {
+    if version >= 62 {
         return Ok((false, false));
     }
     let commands = tx
@@ -95,14 +95,15 @@ mod tests {
 
     #[test]
     fn upgrading_keeps_queue_order_schedule_links_and_original_accounts() {
-        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35, 36, 37, 44, 46, 54, 55, 57, 58, 59, 60] {
+        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35, 36, 37, 44, 46, 54, 55, 57, 58, 59, 60, 61] {
             check_command_upgrade(version);
         }
     }
 
     fn check_command_upgrade(version: i64) {
         let mut db = Connection::open_in_memory().unwrap();
-        let schema = include_str!("../schema.sql").replace(",'edit_town_buy'", "");
+        let schema = include_str!("../schema.sql").replace(",'edit_training_flowers'", "");
+        let schema = if version < 61 { schema.replace(",'edit_town_buy'", "") } else { schema };
         let schema = if version < 60 { schema.replace(",'restore_profile_backup'", "") } else { schema };
         let schema = if version < 59 { schema.replace(",'edit_pick_rules'", "") } else { schema };
         let schema = if version < 58 { schema.replace(",'edit_training_condition'", "") } else { schema };
@@ -127,7 +128,11 @@ mod tests {
         let schema = if version < 5 { schema.replace(",'set_profile'", "") } else { schema };
         let schema = if version < 3 { schema.replace(",'sort_inventory'", "") } else { schema };
         db.execute_batch(&schema).unwrap();
-        db.execute_batch("DROP TABLE town_buy_frames;").unwrap();
+        db.execute_batch("ALTER TABLE training_frames DROP COLUMN flowers;
+            ALTER TABLE training_frames DROP COLUMN flower_revision;").unwrap();
+        if version < 61 {
+            db.execute_batch("DROP TABLE town_buy_frames;").unwrap();
+        }
         if version < 55 {
             db.execute_batch("DROP TABLE bot_notification_frames;").unwrap();
         }
@@ -251,6 +256,13 @@ mod tests {
         if version == 60 {
             db.execute_batch("INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
                 VALUES(166,'previous-profile-restore','req-45',1,1,1,'restore_profile_backup','dispatched',0,60);").unwrap();
+        }
+        if version == 61 {
+            db.execute_batch("INSERT INTO town_buy_frames VALUES(1,1,2,1,'buy-revision','[]');
+                INSERT INTO training_frames(character,installation,account,profile,at,settings)
+                VALUES(1,1,2,'Hunt',1,'{}');
+                INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(167,'previous-town-buy','req-47',1,1,1,'edit_town_buy','dispatched',0,60);").unwrap();
         }
         initialize(&mut db).unwrap();
         if version == 32 {
@@ -413,7 +425,18 @@ mod tests {
             VALUES('restore-profile','req-44',1,1,1,'restore_profile_backup','queued',0,60);
             INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
             VALUES('edit-town-buy','req-46',1,1,1,'edit_town_buy','queued',0,60);
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('edit-training-flowers','req-48',1,1,1,'edit_training_flowers','queued',0,60);
             UPDATE schedules SET action='disconnect';").unwrap();
+        if version == 61 {
+            assert_eq!(db.query_row("SELECT revision FROM town_buy_frames WHERE character=1", [], |r| r.get::<_, String>(0)).unwrap(), "buy-revision");
+            assert!(db.prepare("SELECT 1 FROM training_frames WHERE character=1 AND flowers IS NULL AND flower_revision IS NULL")
+                .unwrap().exists([]).unwrap());
+            let receipt = db.query_row("SELECT g.rowid,g.status,c.account FROM gameplay_commands g
+                JOIN command_accounts c ON c.command=g.id WHERE g.id='previous-town-buy'", [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).unwrap();
+            assert_eq!(receipt, (167, "dispatched".to_owned(), 2));
+        }
         if version == 60 {
             assert!(!db.prepare("SELECT 1 FROM town_buy_frames").unwrap().exists([]).unwrap());
             let receipt = db.query_row("SELECT g.rowid,g.status,c.account FROM gameplay_commands g

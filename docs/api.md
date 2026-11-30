@@ -704,6 +704,33 @@ Set `"training"` in the publisher’s per-character `settings` to advertise `tra
 
 Enable `"training_conditions"` under the reporter’s `settings` to advertise `training_conditions_edit_revision`. Send `edit_training_condition` to the character commands endpoint with `{profile,expected_revision,changes}`, using the returned `condition_revision`. Changes use `add` with `area` and `level`, `replace` with those fields and the observed zero-based `index`, `remove` with `index`, or `clear` with only the operation. Levels accept integers 1–255. The list supports up to 128 entries. Existing area names are matched exactly and duplicate level/area pairs are rejected on new edits. Replace and remove require a supported row. Clear requires a wholly supported list. An edit rechecks current gameplay access and the profile revision at enqueue and claim. The revision includes the local raw rule list and known target names, so an unrelated native edit to the condition list also invalidates a pending draft. The publisher preserves unknown entries and confirms the saved list after profile reload. Time, Not Attacked, Script Finished and the standalone condition builder need additional native fixtures.
 
+### Saved training flowers
+
+`POST /v1/training` and `GET /api/characters/{id}/training` carry nullable `flowers` and `flower_revision`. A flower frame has `{enabled,slots}`. An unavailable master switch or slot list is null. A known list has five ordered entries. Each readable entry has `{enabled,item,position}`. A null entry denotes an unreadable slot. An empty item string means No flower, and a null item means the plugin could not recognize the saved value. A position is `{region,x,y}` or null when unset. The private Training response includes the allowed `flower_choices` as ordered `{value,label}` pairs, and the owner's training export includes the same `flowers` projection.
+
+Enable `"training_flowers"` under the reporter's `settings` to advertise `training_flowers_edit_revision`. Submit `edit_training_flowers` to the character commands endpoint. Use the current `profile` and `flower_revision`, and omit unchanged fields. For example:
+
+```json
+{
+  "profile": "Hunt",
+  "expected_revision": "<flower_revision>",
+  "changes": {
+    "enabled": true,
+    "slots": [
+      {
+        "slot": 1,
+        "enabled": true,
+        "item": "ITEM_ETC_SUMMON_FLOWER_01",
+        "spot": {"kind": "set", "region": 25601, "x": 73.5, "y": 52}
+      },
+      {"slot": 2, "spot": {"kind": "clear"}}
+    ]
+  }
+}
+```
+
+Slot indices run from 1 through 5 with each index appearing once per patch. Choose an item from `flower_choices`. Setting a spot requires a region from 1 through 65,535 and coordinates within ±1,000,000. Clearing it resets the native region and coordinates. The server rejects an unavailable field, an unchanged patch or a revision that no longer matches the saved frame and current report. Enqueue and claim recheck gameplay access and target scope. The publisher checks the active profile and raw revision, changes only the requested native fields and confirms the result after profile reload.
+
 ### Assign a saved walk script
 
 Enable `"training_script"` in the publisher’s per-character `settings`. When phBot reports an eligible active area, the private character response includes `training_script_revision`. Submit `assign_training_script` through the single-character commands endpoint with `{profile, camp, expected_revision, script_id}`. Select `script_id` from the acting player’s library for that character’s server. Loading a saved script at `GET /api/characters/{id}/routes/{script_id}` includes `training_compatible`. Compatible scripts contain at least one walk waypoint and use only supported `walk`, `wait` and `teleport` commands. Comments are removed before delivery. Teleport names use ASCII letters, digits and underscores.

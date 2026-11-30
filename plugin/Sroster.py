@@ -894,6 +894,98 @@ def training_condition_revision(session, profile, state):
     return mastery_revision(session, "training-condition-edit:" + profile, state)
 
 
+FLOWER_SLOT_COUNT = 5
+FLOWER_ITEM_CODES = {"", *("ITEM_ETC_SUMMON_FLOWER_%02d" % index for index in range(1, 6))}
+
+
+def training_flower_state(profile):
+    town = profile_section(profile, "Town")
+    if not isinstance(town, dict):
+        return None
+    enabled, slots = town.get("SummonFlower"), town.get("Flower Slots")
+    enabled = enabled if type(enabled) is bool else None
+    slots = slots if isinstance(slots, list) and len(slots) == FLOWER_SLOT_COUNT else None
+    return (enabled, slots) if enabled is not None or slots is not None else None
+
+
+def project_flower_slot(slot):
+    if not isinstance(slot, dict) or type(slot.get("Enabled")) is not bool or not isinstance(slot.get("Item"), str):
+        return None
+    region, x, y = (slot.get(key) for key in ("Region", "X", "Y"))
+    if (type(region) is not int or not -32768 <= region <= 65535
+            or any(type(value) not in (int, float) or not -1e6 <= value <= 1e6 for value in (x, y))
+            or (region == 0 and (x != 0 or y != 0))):
+        return None
+    return {
+        "enabled": slot["Enabled"],
+        "item": slot["Item"] if slot["Item"] in FLOWER_ITEM_CODES else None,
+        "position": {"region": region % 65536, "x": x, "y": y} if region else None,
+    }
+
+
+def project_training_flowers(state):
+    if state is None:
+        return None
+    enabled, slots = state
+    return {"enabled": enabled, "slots": [project_flower_slot(slot) for slot in slots] if slots is not None else None}
+
+
+def training_flower_revision(session, profile, state):
+    return mastery_revision(session, "training-flowers-edit:" + profile, state)
+
+
+def edit_training_flowers(saved, current, changes):
+    if not isinstance(changes, dict) or not changes or not changes.keys() <= {"enabled", "slots"}:
+        return None
+    projection = project_training_flowers(current)
+    updated = deepcopy(saved)
+    town = updated["Town"]
+    if "enabled" in changes:
+        if projection["enabled"] is None or type(changes["enabled"]) is not bool:
+            return None
+        town["SummonFlower"] = changes["enabled"]
+    edits = changes.get("slots", [])
+    if not isinstance(edits, list) or len(edits) > FLOWER_SLOT_COUNT or (edits and projection["slots"] is None):
+        return None
+    seen = set()
+    for change in edits:
+        if not isinstance(change, dict) or not 2 <= len(change) <= 4 or not change.keys() <= {"slot", "enabled", "item", "spot"}:
+            return None
+        index = change.get("slot")
+        if (type(index) is not int or not 1 <= index <= FLOWER_SLOT_COUNT
+                or index in seen or projection["slots"][index - 1] is None):
+            return None
+        seen.add(index)
+        slot = town["Flower Slots"][index - 1]
+        if "enabled" in change:
+            if type(change["enabled"]) is not bool:
+                return None
+            slot["Enabled"] = change["enabled"]
+        if "item" in change:
+            item = change["item"]
+            if not isinstance(item, str) or item not in FLOWER_ITEM_CODES:
+                return None
+            slot["Item"] = item
+        if "spot" in change:
+            spot = change["spot"]
+            if not isinstance(spot, dict):
+                return None
+            if spot == {"kind": "clear"}:
+                slot.update(Region=0, X=0, Y=0)
+                continue
+            if spot.keys() != {"kind", "region", "x", "y"} or spot["kind"] != "set":
+                return None
+            region, x, y = (spot[key] for key in ("region", "x", "y"))
+            if (type(region) is not int or not 1 <= region <= 65535
+                    or any(type(value) not in (int, float) or not -1e6 <= value <= 1e6 for value in (x, y))):
+                return None
+            if slot["Region"] % 65536 != region:
+                slot["Region"] = region
+            slot.update(X=x, Y=y)
+    result = training_flower_state(updated)
+    return (result, updated) if result != current else None
+
+
 def edit_training_condition(saved, current, changes):
     if not isinstance(changes, dict):
         return None
@@ -3108,6 +3200,14 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             and setting_enabled(config, data, "training_conditions", "set_profile")):
         condition_revision = training_condition_revision(data["game_session"], active_profile, condition_state)
         data["training_conditions_edit_revision"] = condition_revision
+    flower_state = training_flower_state(profile)
+    flowers = project_training_flowers(flower_state)
+    flower_revision = None
+    if (flowers is not None and (flowers["enabled"] is not None or any(flowers["slots"] or []))
+            and writable_profile and data.get("bot_controls") is True
+            and setting_enabled(config, data, "training_flowers", "set_profile")):
+        flower_revision = training_flower_revision(data["game_session"], active_profile, flower_state)
+        data["training_flowers_edit_revision"] = flower_revision
     area_revision = None
     if (areas is not None and writable_profile and data.get("bot_controls") is True
             and setting_enabled(config, data, "training_area_edit", "set_profile")):
@@ -3184,10 +3284,12 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     if protection is not None:
         for panel, (values, revision) in frames.items():
             extra = {"areas": areas, "area_revision": area_revision,
-                     "conditions": conditions, "condition_revision": condition_revision} if panel == "training" else {}
+                     "conditions": conditions, "condition_revision": condition_revision,
+                     "flowers": flowers, "flower_revision": flower_revision} if panel == "training" else {}
             sample = (identity, data.get("game_session"), active_profile, values, revision, extra, scope[-1])
             prior_frame = last_profile_settings.get(panel)
-            if panel != "protection" and values is None and extra.get("areas") is None and prior_frame is None:
+            if (panel != "protection" and values is None and extra.get("areas") is None
+                    and extra.get("flowers") is None and prior_frame is None):
                 continue
             if prior_frame is None or sample != prior_frame[0] or now >= prior_frame[1]:
                 try:
@@ -4056,6 +4158,7 @@ PROFILE_WRITES = {
     "set_bot_notifications": ("bot_notifications", "changes"),
     "edit_training_area": ("training_area_edit", "changes"),
     "edit_training_condition": ("training_conditions", "changes"),
+    "edit_training_flowers": ("training_flowers", "changes"),
 }
 PROFILE_FIELD_WRITES = {
     "set_protection": (protection_fields, protection_revision, edit_protection),
@@ -4069,6 +4172,7 @@ PROFILE_FIELD_WRITES = {
     "set_bot_notifications": (bot_notification_fields, bot_notification_revision, edit_bot_notifications),
     "edit_training_area": (editable_training_areas, training_area_edit_revision, edit_training_area),
     "edit_training_condition": (training_condition_state, training_condition_revision, edit_training_condition),
+    "edit_training_flowers": (training_flower_state, training_flower_revision, edit_training_flowers),
 }
 
 

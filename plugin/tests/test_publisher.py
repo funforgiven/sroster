@@ -1562,6 +1562,67 @@ class PublisherTests(unittest.TestCase):
             self.assertNotIn("private-fixture", json.dumps(frame))
             self.assertNotIn("standalone-fixture", json.dumps(frame))
 
+    def test_training_flowers_preserve_unedited_native_slots_and_hide_unknown_items(self):
+        empty = {"Enabled": False, "Item": "", "Region": 0, "X": 0, "Y": 0}
+        cave = {**empty, "Item": "private-fixture-item", "Region": -1, "X": 3, "Y": 9, "Other": "keep"}
+        unsupported = {"Enabled": 1, "Other": "private-slot-fixture"}
+        native = {"Town": {"SummonFlower": False, "Flower Slots": [cave, dict(empty), unsupported,
+                  {**empty, "Region": 1, "X": 4, "Y": 10}, dict(empty)], "UseSpeedDrug": False}}
+        state = self.plugin.training_flower_state(native)
+        projection = self.plugin.project_training_flowers(state)
+        self.assertEqual(projection["slots"][:3], [
+            {"enabled": False, "item": None, "position": {"region": 65535, "x": 3, "y": 9}},
+            {"enabled": False, "item": "", "position": None}, None,
+        ])
+        self.assertNotIn("private", json.dumps(projection))
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        revision = self.plugin.training_flower_revision(session, "Hunt", state)
+
+        def edit(changes, profile=native):
+            command = {"action": "edit_training_flowers", "parameters": {
+                "profile": "Hunt", "expected_revision": revision, "changes": changes,
+            }}
+            return self.plugin.prepare_profile_edit(self.config, {}, command, profile)
+
+        patch = {"enabled": True, "slots": [
+            {"slot": 1, "spot": {"kind": "set", "region": 65535, "x": 8, "y": -1}},
+            {"slot": 2, "enabled": True, "item": "ITEM_ETC_SUMMON_FLOWER_05"},
+            {"slot": 4, "spot": {"kind": "clear"}},
+        ]}
+        desired, saved = edit(patch)
+        self.assertEqual(saved["Town"], {**native["Town"], "SummonFlower": True, "Flower Slots": [
+            {**cave, "X": 8, "Y": -1}, {**empty, "Enabled": True, "Item": "ITEM_ETC_SUMMON_FLOWER_05"},
+            unsupported, empty, empty,
+        ]})
+        self.assertEqual(self.plugin.training_flower_state(saved), desired)
+        self.assertEqual(native["Town"]["Flower Slots"][0], cave)
+        self.assertIsNone(edit(patch, saved))
+        for changes in (
+            {"enabled": False}, {"enabled": 1}, {"slots": [{"slot": 3, "enabled": True}]},
+            {"slots": [{"slot": 2, "item": "unknown"}]},
+            {"slots": [{"slot": 2, "enabled": True}, {"slot": 2, "item": ""}]},
+            {"slots": [{"slot": 2, "spot": {"kind": "set", "region": 1, "x": 0, "y": 1000001}}]},
+        ):
+            self.assertIsNone(edit(changes))
+        master_only = {"Town": {"SummonFlower": False}}
+        self.assertEqual(self.plugin.edit_training_flowers(master_only, (False, None), {"enabled": True}),
+                         ((True, None), {"Town": {"SummonFlower": True}}))
+
+        self.plugin.get_profile.return_value = "Hunt"
+        path = self.root / "Legion_Blade.Hunt.json"
+        path.write_text(json.dumps(native))
+        config = {**self.config, "command_characters": [
+            {"server": "Legion", "name": "Blade", "settings": ["training_flowers"]},
+        ]}
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report = self.plugin.collect(self.plugin.get_character_data())
+            report["bot_controls"] = True
+            self.plugin.publish(config, report, {}, protection=(str(path), path.name))
+            frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "training")
+            self.assertEqual(frame["flowers"], projection)
+            self.assertEqual(frame["flower_revision"], report["training_flowers_edit_revision"])
+            self.assertNotIn("private", json.dumps(frame))
+
     def test_party_settings_preserve_native_lists_flags_and_unrelated_values(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "party-fields.json"
         catalog = json.loads(fields_path.read_text())
