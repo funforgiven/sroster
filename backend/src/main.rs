@@ -22,7 +22,7 @@ mod notes;
 mod organization;
 mod overlays;
 mod progress;
-mod protection;
+mod profile_settings;
 mod reminders;
 mod roster;
 mod schedules;
@@ -353,7 +353,8 @@ fn router(state: db::App) -> Router {
             "/api/characters/{id}/statistics",
             get(history::statistics::series),
         )
-        .route("/api/characters/{id}/protection", get(protection::get))
+        .route("/api/characters/{id}/protection", get(profile_settings::protection))
+        .route("/api/characters/{id}/attack", get(profile_settings::attack))
         .route("/api/characters/{id}/containers", get(containers::list))
         .route("/api/map/preferences", get(map::preferences::get))
         .route("/api/map/preferences/events", axum::routing::put(map::events::set_preferences))
@@ -422,7 +423,8 @@ fn publisher_routes() -> Router<db::App> {
             "/v1/stall",
             post(market::ingest).layer(axum::extract::DefaultBodyLimit::max(262144)),
         )
-        .route("/v1/protection", post(protection::ingest))
+        .route("/v1/protection", post(profile_settings::ingest_protection))
+        .route("/v1/attack", post(profile_settings::ingest_attack).layer(axum::extract::DefaultBodyLimit::max(1_048_576)))
         .route("/v1/report", post(telemetry::ingest))
         .route("/v1/chat/binding", post(chat::publisher_binding))
         .route("/v1/chat/messages", post(chat::ingest))

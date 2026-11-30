@@ -5,7 +5,7 @@ mod tests;
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    protection, telemetry,
+    profile_settings::{self, Panel}, telemetry,
 };
 use axum::{
     body::{Body, Bytes},
@@ -73,9 +73,10 @@ fn format_row(
             }
             row.insert("measurements".into(), Value::Object(safe));
         }
-    } else if section == "protection" {
+    } else if matches!(section, "protection" | "attack") {
+        let panel = if section == "protection" { Panel::Protection } else { Panel::Attack };
         if let Some(Value::Object(mut settings)) = row.remove("settings") {
-            settings.retain(|key, value| protection::valid(key, value));
+            settings.retain(|key, value| profile_settings::valid(panel, key, value));
             row.insert("settings".into(), Value::Object(settings));
         } else {
             row.insert("settings".into(), Value::Null);

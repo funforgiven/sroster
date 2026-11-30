@@ -190,7 +190,7 @@ STAT_FIELDS = {
     "Str": 1000,
     "Int": 1000,
 }
-last_protection = None
+last_profile_settings = {}
 TRAINING_REVISION_KEY = os.urandom(32)
 
 
@@ -274,6 +274,140 @@ def edit_protection(saved, current, changes):
 def valid_label(name, limit=120):
     return (isinstance(name, str) and 0 < len(name) <= limit and bool(name.strip())
             and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 or 0xD800 <= ord(ch) <= 0xDFFF for ch in name))
+
+
+ATTACK_SECTIONS = {"skills": "Skills", "revive": "Auto Resurrect", "town": "Town", "lure": "Lure"}
+ATTACK_FIELDS = {
+    "skills": {
+        "CastInOrder": ("toggle", None),
+        "PrioritizeTopSkills": ("toggle", None),
+        "DontCastSkills": ("toggle", None),
+        "ProtectPartyMembers": ("toggle", None),
+        "AttackLowerMonsterFirst": ("toggle", None),
+        "UseLowerSkills": ("toggle", None),
+        "Switch After DOT": ("toggle", None),
+        "ProtectPartyMembersList": ("ordered_names", None),
+        "sNormal": ("ordered_names", None),
+        "sChampion": ("ordered_names", None),
+        "sGiant": ("ordered_names", None),
+        "sStrong": ("ordered_names", None),
+        "sElite": ("ordered_names", None),
+        "sUnique": ("ordered_names", None),
+        "sTitan": ("ordered_names", None),
+        "sParty": ("ordered_names", None),
+        "sPartyChampion": ("ordered_names", None),
+        "sPartyGiant": ("ordered_names", None),
+        "sBerserk": ("ordered_names", None),
+        "sEmergency": ("ordered_names", None),
+        "sEvent": ("ordered_names", None),
+        "sLure": ("ordered_names", None),
+        "CastBuffsWhileAttacking": ("toggle", None),
+        "DisableBuffWeaponSwitch": ("toggle", None),
+        "EmergencyBuffHPPercent": ("integer_percent", 100),
+        "EmergencyBuffMPPercent": ("integer_percent", 100),
+        "EmergencyBuffMonsters": ("count", 1000),
+        "bNormal": ("ordered_names", None),
+        "bChampion": ("ordered_names", None),
+        "bGiant": ("ordered_names", None),
+        "bStrong": ("ordered_names", None),
+        "bElite": ("ordered_names", None),
+        "bUnique": ("ordered_names", None),
+        "bTitan": ("ordered_names", None),
+        "bParty": ("ordered_names", None),
+        "bPartyChampion": ("ordered_names", None),
+        "bPartyGiant": ("ordered_names", None),
+        "bBerserk": ("ordered_names", None),
+        "bEmergency": ("ordered_names", None),
+        "bPlayerNearby": ("ordered_names", None),
+        "bPlayerNotNearby": ("ordered_names", None),
+        "bRecast": ("ordered_names", None),
+        "bScript": ("ordered_names", None),
+        "PartyBuffingWalkBack": ("toggle", None),
+        "PartyBuffingNearby": ("toggle", None),
+        "StartPartyBuffNearby": ("toggle", None),
+        "StopPartyBuffNearby": ("toggle", None),
+        "PartyBuffRadius": ("distance", 10000),
+        "StartStopPartyBuffList": ("ordered_names", None),
+        "Resurrect": ("ordered_names", None),
+        "HealParty": ("toggle", None),
+        "HealAllParty": ("toggle", None),
+        "HealSelf": ("toggle", None),
+        "HealPartyHP": ("integer_percent", 100),
+        "HealPartyMP": ("integer_percent", 100),
+        "HealAllPartyHP": ("integer_percent", 100),
+        "HealSelfHP": ("integer_percent", 100),
+        "Healing": ("ordered_names", None),
+    },
+    "revive": {
+        "ResurrectAllPartyMembers": ("toggle", None),
+        "AutoResRadius": ("distance", 10000),
+        "AutoResDelay": ("ms", 600000),
+        "ResurrectList": ("ordered_names", None),
+    },
+    "town": {
+        "AutoAcceptRes": ("toggle", None),
+        "OnlyAcceptResParty": ("toggle", None),
+    },
+    "lure": {
+        "LureWalk": ("toggle", None),
+        "CastSkill": ("toggle", None),
+        "StopLurePartyDead": ("toggle", None),
+        "StopLurePartyLessThan": ("toggle", None),
+        "LureStopMonsters": ("toggle", None),
+        "LureRandom": ("toggle", None),
+        "LureSmart": ("toggle", None),
+        "StopLurePartyMembersNotNear": ("toggle", None),
+        "LureWalkAmount": ("distance", 10000),
+        "StopLurePartyDeadAmount": ("count", 8),
+        "StopLurePartyLessThanAmount": ("count", 8),
+        "LureStopMonstersAmount": ("count", 1000),
+        "StopLurePartyMembersNotNearList": ("ordered_names", None),
+    },
+}
+
+
+def valid_attack_value(value, unit, maximum):
+    if unit == "toggle":
+        return type(value) is bool
+    if unit == "ordered_names":
+        return isinstance(value, list) and len(value) <= 48 and all(valid_label(name) for name in value)
+    if unit == "distance":
+        return type(value) in (int, float) and 0 <= value <= maximum
+    return type(value) is int and 0 <= value <= maximum
+
+
+def attack_fields(profile):
+    if not isinstance(profile, dict):
+        return None
+    values = {}
+    for prefix, fields in ATTACK_FIELDS.items():
+        section = profile.get(ATTACK_SECTIONS[prefix])
+        if isinstance(section, dict):
+            for name, (unit, maximum) in fields.items():
+                value = section.get(name)
+                if valid_attack_value(value, unit, maximum):
+                    values[prefix + "." + name] = value
+    return values or None
+
+
+def attack_revision(session, profile, values):
+    return mastery_revision(session, "attack:" + profile, values)
+
+
+def edit_attack(saved, current, changes):
+    if not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys():
+        return None
+    updated = deepcopy(saved)
+    for key, value in changes.items():
+        prefix, name = key.split(".", 1)
+        unit, maximum = ATTACK_FIELDS[prefix][name]
+        if not valid_attack_value(value, unit, maximum):
+            return None
+        if unit == "ordered_names" and sorted(value) != sorted(current[key]):
+            return None
+        updated[ATTACK_SECTIONS[prefix]][name] = value
+    result = attack_fields(updated)
+    return (result, updated) if result != current else None
 
 
 def training_snapshot(profile, area):
@@ -946,8 +1080,9 @@ def post(config, data, route="report", expected_credential=None):
         if response.status == 204:
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next"):
-            raw = response.read(4097)
-            if len(raw) <= 4096:
+            limit = 131072 if route == "commands/next" else 4096
+            raw = response.read(limit + 1)
+            if len(raw) <= limit:
                 return json.loads(raw)
         raise ValueError("Unexpected publisher response")
 
@@ -1615,7 +1750,7 @@ gold_log = GoldLog()
 
 
 def publish(config, data, containers, nearby=None, protection=None, log_source=None, training=None, social=None):
-    global last_containers, last_protection, last_social, last_confirmed_game_frame, outcome
+    global last_containers, last_social, last_confirmed_game_frame, outcome
     try:
         scope = event_scope(config, data["server"], data["name"], data.get("game_account_id"))
     except (OSError, ValueError, KeyError) as exc:
@@ -1638,12 +1773,17 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         if settings is not None and writable_profile and setting_enabled(config, data, "auto_mastery", "set_profile"):
             revision = mastery_revision(data["game_session"], active_profile, settings)
             mastery["edit_revision"] = data["mastery_edit_revision"] = revision
-    protection_values = protection_fields(profile)
-    protection_edit = None
-    if (protection_values and writable_profile and data.get("bot_controls") is True
-            and setting_enabled(config, data, "protection", "set_profile")):
-        protection_edit = protection_revision(data["game_session"], active_profile, protection_values)
-        data.update(protection_edit_revision=protection_edit, protection_edit_keys=sorted(protection_values))
+    frames = {}
+    for panel, reader, fingerprint in (("protection", protection_fields, protection_revision),
+                                        ("attack", attack_fields, attack_revision)):
+        values = reader(profile)
+        revision = None
+        if (values and writable_profile and data.get("bot_controls") is True
+                and setting_enabled(config, data, panel, "set_profile")):
+            revision = fingerprint(data["game_session"], active_profile, values)
+            data[panel + "_edit_revision"] = revision
+            data[panel + "_edit_keys"] = sorted(values)
+        frames[panel] = (values, revision)
     send(config, data, scope[-1])
     if outcome != "sent":
         last_containers = None
@@ -1674,14 +1814,18 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     if last_containers and last_containers[0] == identity and now < last_containers[1]:
         prior = last_containers[2]
     if protection is not None:
-        sample = (identity, active_profile, protection_values, protection_edit, scope[-1])
-        if last_protection is None or sample != last_protection[0] or now >= last_protection[1]:
-            try:
-                post(config, dict(envelope, profile=active_profile, values=protection_values, revision=protection_edit),
-                     "protection", scope[-1])
-                last_protection = (sample, now + 300)
-            except (OSError, ValueError):
-                last_protection = None
+        for panel, (values, revision) in frames.items():
+            sample = (identity, data.get("game_session"), active_profile, values, revision, scope[-1])
+            prior_frame = last_profile_settings.get(panel)
+            if panel == "attack" and values is None and prior_frame is None:
+                continue
+            if prior_frame is None or sample != prior_frame[0] or now >= prior_frame[1]:
+                try:
+                    post(config, dict(envelope, profile=active_profile, values=values, revision=revision),
+                         panel, scope[-1])
+                    last_profile_settings[panel] = (sample, now + 300)
+                except (OSError, ValueError):
+                    last_profile_settings.pop(panel, None)
     changed = {k: v for k, v in containers.items() if k not in prior or prior[k] != v}
     if not changed:
         return
@@ -2455,7 +2599,15 @@ def same_game_session(config, me, cmd):
 
 # Retain the native name so earlier versions' interrupted handoffs can recover.
 PROFILE_HOLD = "SrosterMasteryWrite"
-PROFILE_WRITES = {"set_auto_mastery": ("auto_mastery", "settings"), "set_protection": ("protection", "changes")}
+PROFILE_WRITES = {
+    "set_auto_mastery": ("auto_mastery", "settings"),
+    "set_protection": ("protection", "changes"),
+    "set_attack": ("attack", "changes"),
+}
+PROFILE_FIELD_WRITES = {
+    "set_protection": (protection_fields, protection_revision, edit_protection),
+    "set_attack": (attack_fields, attack_revision, edit_attack),
+}
 
 
 def profile_write_files(me, profile):
@@ -2513,10 +2665,12 @@ def prepare_profile_edit(config, me, command, saved):
     profile = params["profile"]
     session = game_session_id(game_epoch)
     expected = params["expected_revision"]
-    if command["action"] == "set_protection":
-        current = protection_fields(saved)
-        if current and expected == protection_revision(session, profile, current):
-            return edit_protection(saved, current, params["changes"])
+    field_write = PROFILE_FIELD_WRITES.get(command["action"])
+    if field_write is not None:
+        reader, fingerprint, edit = field_write
+        current = reader(saved)
+        if current and expected == fingerprint(session, profile, current):
+            return edit(saved, current, params["changes"])
         return None
     current = saved_mastery(saved)
     desired = mastery_settings(params["settings"], unique=True)
@@ -2661,7 +2815,8 @@ class ProfileWriter:
         self.job = None
         self.cleanup(job["hold"], job["marker"])
         command = job["command"]
-        reader = protection_fields if command["action"] == "set_protection" else saved_mastery
+        field_write = PROFILE_FIELD_WRITES.get(command["action"])
+        reader = field_write[0] if field_write is not None else saved_mastery
         observed = reader(read_native_profile(str(job["base"]), job["base"].name)) if original_active else None
         success = job["desired"] is not None and observed == job["desired"]
         next_report = 0

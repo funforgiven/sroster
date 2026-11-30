@@ -7,6 +7,76 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn attack_uses_its_own_saved_frame_and_preserves_exact_list_entries() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publisher = async |path: &str, body: Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let rev = "c".repeat(64);
+    let report = |when, revision: &str| json!({"version":1,"server":"Legion","name":"Blade",
+        "at":when,"level":114,"profile":"Hunt","bot_controls":true,
+        "attack_edit_revision":revision,"attack_edit_keys":["skills.sNormal","skills.HealPartyHP","UseHP"],
+    });
+    let values = json!({"skills.sNormal":["Slice ","Slash","Slice "],"skills.HealPartyHP":80});
+    let frame = |revision: &str, values: Value| json!({"server":"Legion","name":"Blade",
+        "at":at,"profile":"Hunt","revision":revision,"values":values,
+    });
+    let read = async || {
+        let reply = api.clone().oneshot(Request::get("/api/characters/1/attack")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 65536).await.unwrap()).unwrap()
+    };
+    let edit = async |changes: Value| {
+        let payload = json!({"action":"set_attack","request_id":uuid::Uuid::new_v4(),"parameters":{
+            "profile":"Hunt","expected_revision":rev,"changes":changes,
+        }});
+        api.clone().oneshot(Request::post("/api/characters/1/commands")
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap().status()
+    };
+
+    assert_eq!(publisher("/v1/report", report(at, &rev)).await.status(), 204);
+    assert_eq!(publisher("/v1/attack", frame(&rev, json!({"UseHP":true}))).await.status(), 400);
+    assert_eq!(publisher("/v1/attack", frame(&"d".repeat(64), values.clone())).await.status(), 409);
+    let reorder = json!({"skills.sNormal":["Slash","Slice ","Slice "],"skills.HealPartyHP":73});
+    assert_eq!(edit(reorder.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(edit(reorder.clone()).await, 409);
+    assert_eq!(publisher("/v1/attack", frame(&rev, values.clone())).await.status(), 204);
+    let saved = read().await;
+    assert_eq!(saved["values"], values);
+    assert_eq!(saved["revision"].as_str(), Some(rev.as_str()));
+    assert_eq!(edit(json!({"skills.HealPartyHP":101})).await, 400);
+    assert_eq!(edit(json!({"skills.sNormal":["Slash","Slice","Slice "]})).await, 409);
+    assert_eq!(edit(json!({"skills.sNormal":["Slash","Slice "]})).await, 409);
+    assert_eq!(edit(reorder).await, 202);
+    assert_eq!(publisher("/v1/report", report(at + 1, &"d".repeat(64))).await.status(), 204);
+    assert!(read().await["revision"].is_null());
+    let claim = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(claim["command"].is_null());
+}
+
+#[tokio::test]
 async fn protection_fields_follow_the_active_profile_and_current_grants() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

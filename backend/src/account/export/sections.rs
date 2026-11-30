@@ -28,6 +28,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         AND c.reported_at=f.at ORDER BY f.character", &["observations"]),
     ("protection", "SELECT p.character,p.profile,p.at,p.settings FROM protection_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
+    ("attack", "SELECT p.character,p.profile,p.at,p.settings FROM attack_frames p
+        JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("stalls", "SELECT s.character,s.at,s.open,coalesce(p.enabled,0) AS published FROM character_stalls s
         JOIN owned c ON c.id=s.character AND c.installation_id=s.installation AND c.account_id IS s.account
         LEFT JOIN stall_publication p ON p.character=c.id ORDER BY s.character", &[]),

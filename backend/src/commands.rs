@@ -113,7 +113,9 @@ fn enqueue(
         }
         return Err(ApiError(StatusCode::CONFLICT, "Request ID already used."));
     }
-    if age > 90 || !active || !actions::enabled(action, parameters, &latest) {
+    if age > 90 || !active || !actions::enabled(action, parameters, &latest)
+        || (action == "set_attack" && !crate::profile_settings::matches_attack_frame(db, character, parameters)?)
+    {
         return Err(ApiError(
             StatusCode::CONFLICT,
             "The target is offline, the control is disabled, or the setting has changed.",
@@ -171,7 +173,9 @@ pub async fn next(
             let latest=tx.query_row(&format!("SELECT c.latest FROM sroster_character c WHERE {PLAY} AND c.id=?2
                 AND EXISTS(SELECT 1 FROM command_accounts a WHERE a.command=?3 AND a.account IS c.account_id)"),
                 params![actor,id,cmd],|r|stored_json(r.get(0)?)).optional()?;
-            if !latest.is_some_and(|report|actions::enabled(&action,&parameters,&report)){
+            if !latest.is_some_and(|report|actions::enabled(&action,&parameters,&report))
+                || (action == "set_attack" && !crate::profile_settings::matches_attack_frame(&tx, id, &parameters)?)
+            {
                 tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
                 continue;
             }

@@ -1,0 +1,252 @@
+use std::{collections::BTreeSet, sync::LazyLock};
+
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::{
+    auth,
+    db::{ApiError, App, Result},
+    roster::VISIBLE,
+    telemetry::{ReportTarget, hex_revision, installation_hash, profile_name},
+};
+
+#[derive(Serialize, Deserialize)]
+struct Field {
+    section: String,
+    key: String,
+    label: String,
+    unit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max: Option<u64>,
+}
+
+static PROTECTION: LazyLock<Vec<Field>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("protection-fields.json"))
+        .expect("valid protection field catalog")
+});
+static ATTACK: LazyLock<Vec<Field>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("attack-fields.json")).expect("valid attack field catalog")
+});
+
+#[derive(Clone, Copy)]
+pub(crate) enum Panel {
+    Protection,
+    Attack,
+}
+
+impl Panel {
+    fn fields(self) -> &'static [Field] {
+        match self {
+            Self::Protection => &PROTECTION,
+            Self::Attack => &ATTACK,
+        }
+    }
+
+    fn storage(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Protection => ("protection_frames", "protection_edit_revision", "protection_edit_keys"),
+            Self::Attack => ("attack_frames", "attack_edit_revision", "attack_edit_keys"),
+        }
+    }
+
+    pub(crate) fn for_action(action: &str) -> Option<Self> {
+        match action {
+            "set_protection" => Some(Self::Protection),
+            "set_attack" => Some(Self::Attack),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn advertise(self, input: &Map<String, Value>, out: &mut Map<String, Value>) {
+        let (_, revision_key, keys_key) = self.storage();
+        if out.get("profile").and_then(Value::as_str).is_some_and(profile_name)
+            && let Some(revision) = input.get(revision_key).and_then(Value::as_str).filter(|v| hex_revision(v))
+            && let Some(keys) = input.get(keys_key).and_then(Value::as_array).filter(|keys| keys.len() <= 128)
+        {
+            let keys: BTreeSet<_> = keys.iter().filter_map(Value::as_str)
+                .filter(|key| self.fields().iter().any(|field| field.key == *key)).collect();
+            if !keys.is_empty() {
+                out.insert(revision_key.into(), json!(revision));
+                out.insert(keys_key.into(), json!(keys));
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Frame {
+    #[serde(flatten)]
+    target: ReportTarget,
+    profile: String,
+    values: Option<Map<String, Value>>,
+    revision: Option<String>,
+}
+
+pub(crate) fn valid(panel: Panel, key: &str, value: &Value) -> bool {
+    let Some(field) = panel.fields().iter().find(|f| f.key == key) else {
+        return false;
+    };
+    match field.unit.as_str() {
+        "toggle" => value.is_boolean(),
+        "percent" => value.as_f64().is_some_and(|p| (0.0..=100.0).contains(&p)),
+        "distance" => value.as_f64().zip(field.max).is_some_and(|(n, max)| n >= 0.0 && n <= max as f64),
+        "ordered_names" => value.as_array().is_some_and(|names| {
+            names.len() <= 48 && names.iter().all(|name| {
+                name.as_str().is_some_and(|name| crate::telemetry::label(name, 120))
+            })
+        }),
+        "ms" => value
+            .as_u64()
+            .is_some_and(|n| n <= field.max.unwrap_or(600000)),
+        "count" | "minutes" | "integer_percent" => value
+            .as_u64()
+            .zip(field.max)
+            .is_some_and(|(v, max)| v <= max),
+        _ => false,
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Edit {
+    profile: String,
+    expected_revision: String,
+    changes: Map<String, Value>,
+}
+
+pub(crate) fn edit_parameters(panel: Panel, value: Value) -> Result<Value> {
+    let invalid = || ApiError(StatusCode::BAD_REQUEST, "Invalid saved settings or revision.");
+    let edit: Edit = serde_json::from_value(value).map_err(|_| invalid())?;
+    if !profile_name(&edit.profile)
+        || !hex_revision(&edit.expected_revision)
+        || edit.changes.is_empty()
+        || edit.changes.iter().any(|(key, value)| !valid(panel, key, value))
+        || (matches!(panel, Panel::Attack) && serde_json::to_vec(&edit).map_err(|_| invalid())?.len() > 60_000)
+    {
+        return Err(invalid());
+    }
+    Ok(json!(edit))
+}
+
+pub(crate) fn edit_enabled(panel: Panel, parameters: &Value, report: &Value) -> bool {
+    let (_, revision_key, keys_key) = panel.storage();
+    let profile = parameters["profile"].as_str();
+    let revision = parameters["expected_revision"].as_str();
+    profile.is_some()
+        && profile == report["profile"].as_str()
+        && revision.is_some()
+        && revision == report[revision_key].as_str()
+        && parameters["changes"]
+            .as_object()
+            .zip(report[keys_key].as_array())
+            .is_some_and(|(changes, keys)| {
+                changes.keys().all(|key| keys.iter().any(|item| item.as_str() == Some(key.as_str())))
+            })
+}
+
+fn sorted_names(value: &Value) -> Option<Vec<&str>> {
+    let mut names: Vec<_> = value.as_array()?.iter().map(Value::as_str).collect::<Option<_>>()?;
+    names.sort_unstable();
+    Some(names)
+}
+
+pub(crate) fn matches_attack_frame(db: &Connection, character: i64, parameters: &Value) -> Result<bool> {
+    let settings = db.query_row(
+        "SELECT f.settings FROM attack_frames f JOIN sroster_character c ON c.id=f.character
+         AND c.installation_id=f.installation AND c.account_id IS f.account
+         WHERE c.id=?1 AND f.revision=?2 AND f.profile=?3",
+        params![character, parameters["expected_revision"].as_str(), parameters["profile"].as_str()],
+        |row| row.get::<_, Option<String>>(0),
+    ).optional()?.flatten();
+    let Some((settings, changes)) = settings.as_deref().zip(parameters["changes"].as_object()) else {
+        return Ok(false);
+    };
+    let settings: Map<String, Value> = serde_json::from_str(settings).map_err(|_| {
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved attack settings unavailable.")
+    })?;
+    Ok(changes.iter().any(|(key, value)| settings.get(key) != Some(value))
+        && changes.iter().all(|(key, value)| settings.get(key).is_some_and(|previous| {
+            !value.is_array() || sorted_names(previous).zip(sorted_names(value))
+                .is_some_and(|(previous, value)| previous == value)
+        })))
+}
+
+async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Result<StatusCode> {
+    let hash = installation_hash(&headers)?;
+    let (table, revision_key, keys_key) = panel.storage();
+    if frame
+        .values
+        .as_ref()
+        .is_some_and(|entries| entries.iter().any(|(k, v)| !valid(panel, k, v)))
+        || frame.revision.as_deref().is_some_and(|revision| {
+            !hex_revision(revision) || frame.values.as_ref().is_none_or(Map::is_empty)
+        })
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Unknown or invalid saved setting.",
+        ));
+    }
+    app.db(move|db|{
+        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (character,installation,account)=frame.target.resolve(&tx,&hash)?;
+        let (profile,revision,keys):(Option<String>,Option<String>,Option<String>)=tx.query_row(
+            &format!("SELECT json_extract(latest,'$.profile'),json_extract(latest,'$.{revision_key}'),
+            json_extract(latest,'$.{keys_key}') FROM sroster_character WHERE id=?1"),[character],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        if profile.as_deref()!=Some(frame.profile.as_str()){return Err(ApiError(StatusCode::CONFLICT,"The active profile has changed."));}
+        if frame.revision.is_some() {
+            let keys = keys.and_then(|value| serde_json::from_str::<BTreeSet<String>>(&value).ok());
+            if frame.revision != revision || !keys.zip(frame.values.as_ref()).is_some_and(|(keys, values)| {
+                keys.len() == values.len() && values.keys().all(|key| keys.contains(key))
+            }) {
+                return Err(ApiError(StatusCode::CONFLICT,"Saved settings do not match the latest publisher revision."));
+            }
+        }
+        tx.execute(&format!("INSERT INTO {table}(character,installation,account,profile,at,settings,revision) VALUES(?1,?2,?3,?4,?5,?6,?7)
+            ON CONFLICT(character) DO UPDATE SET installation=excluded.installation,account=excluded.account,
+                profile=excluded.profile,at=excluded.at,settings=excluded.settings,revision=excluded.revision"),
+            params![character,installation,account,frame.profile,frame.target.at,frame.values.map(|o|Value::Object(o).to_string()),frame.revision])?;
+        tx.commit()?;Ok(())
+    }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = auth::user(&app, &headers).await?;
+    let (table, revision_key, _) = panel.storage();
+    let result=app.db(move|db|{
+        let sql=format!("SELECT json_extract(c.latest,'$.profile'),p.at,p.settings,
+            CASE WHEN p.revision=json_extract(c.latest,'$.{revision_key}') THEN p.revision END FROM sroster_character c LEFT JOIN {table} p
+            ON p.character=c.id AND p.installation=c.installation_id AND p.account IS c.account_id AND p.profile=json_extract(c.latest,'$.profile')
+            WHERE {VISIBLE} AND c.id=?2");
+        let (profile,at,settings,revision):(Option<String>,Option<i64>,Option<String>,Option<String>)=db.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+        let values:Option<Value>=settings.map(|raw|serde_json::from_str(&raw)).transpose().map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Profile settings unavailable."))?;
+        Ok(json!({"profile":profile,"at":at,"values":values,"revision":revision,"fields":panel.fields()}))
+    }).await?;
+    Ok(Json(result))
+}
+
+pub async fn protection(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    get(Panel::Protection, app, id, headers).await
+}
+
+pub async fn attack(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    get(Panel::Attack, app, id, headers).await
+}
+
+pub async fn ingest_protection(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest(Panel::Protection, app, headers, frame).await
+}
+
+pub async fn ingest_attack(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest(Panel::Attack, app, headers, frame).await
+}
+
+#[cfg(test)]
+mod tests;

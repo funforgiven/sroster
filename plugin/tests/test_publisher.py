@@ -1012,6 +1012,42 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(worker.call_args.kwargs["args"], (config, target, stale["id"], False))
             self.assertEqual(json.loads(base.read_text())["Auto Mastery"]["Gap"], 8)
 
+    def test_attack_projection_and_edits_preserve_exact_native_order_and_profile_scope(self):
+        fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "attack-fields.json"
+        catalog = json.loads(fields_path.read_text())
+        self.assertEqual(
+            {field["key"]: (field["unit"], field.get("max")) for field in catalog},
+            {f"{prefix}.{key}": rule for prefix, fields in self.plugin.ATTACK_FIELDS.items()
+             for key, rule in fields.items()},
+        )
+        profile = {
+            "Skills": {"CastInOrder": True, "sNormal": ["Slice ", "Slash", "Slice "], "bNormal": [],
+                       "HealPartyHP": 80, "EmergencyBuffMPPercent": 110, "ID": {"local": "private"}},
+            "Town": {"AutoAcceptRes": False, "Return": {"HP": True}},
+            "Lure": {"LureWalkAmount": 12.5, "LureScript": "Private route.txt"},
+        }
+        current = self.plugin.attack_fields(profile)
+        self.assertEqual(current["skills.sNormal"], ["Slice ", "Slash", "Slice "])
+        self.assertEqual(current["skills.bNormal"], [])
+        self.assertNotIn("skills.EmergencyBuffMPPercent", current)
+        self.assertNotIn("Private route.txt", json.dumps(current))
+        revision = self.plugin.attack_revision(self.plugin.game_session_id(self.plugin.game_epoch), "Hunt", current)
+        changes = {"skills.sNormal": ["Slash", "Slice ", "Slice "], "skills.HealPartyHP": 72,
+                   "town.AutoAcceptRes": True, "lure.LureWalkAmount": 18.25}
+        command = {"action": "set_attack", "parameters": {"profile": "Hunt", "expected_revision": revision,
+                                                          "changes": changes}}
+        desired, updated = self.plugin.prepare_profile_edit(self.config, {}, command, profile)
+        self.assertEqual(desired, {**current, **changes})
+        self.assertEqual(updated["Town"]["Return"], profile["Town"]["Return"])
+        self.assertEqual(updated["Lure"]["LureScript"], profile["Lure"]["LureScript"])
+        self.assertEqual(updated["Skills"]["ID"], profile["Skills"]["ID"])
+        for invalid in ({"skills.sNormal": ["Slice", "Slash", "Slice "]}, {"skills.sNormal": ["Slash"]},
+                        {"skills.HealPartyHP": 101}, {"lure.CastSkill": True}, {"town.Return": False}):
+            command["parameters"]["changes"] = invalid
+            self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, profile))
+        command["parameters"]["changes"] = changes
+        self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
+
     def test_protection_publishes_and_writes_only_current_observed_native_fields(self):
         from uuid import uuid4
 

@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 26 {
+    if version >= 32 {
         return Ok((false, false));
     }
     let commands = tx
@@ -95,14 +95,15 @@ mod tests {
 
     #[test]
     fn upgrading_keeps_queue_order_schedule_links_and_original_accounts() {
-        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25] {
+        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31] {
             check_command_upgrade(version);
         }
     }
 
     fn check_command_upgrade(version: i64) {
         let mut db = Connection::open_in_memory().unwrap();
-        let schema = include_str!("../schema.sql").replace(",'set_protection'", "");
+        let schema = include_str!("../schema.sql").replace(",'set_attack'", "");
+        let schema = if version < 26 { schema.replace(",'set_protection'", "") } else { schema };
         let schema = if version < 25 { schema.replace(",'set_auto_mastery'", "") } else { schema };
         let schema = if version < 24 { schema.replace(",'add_alchemy_plus','start_alchemy','stop_alchemy','clear_alchemy_queue'", "") } else { schema };
         let schema = if version < 22 { schema.replace(",'start_trade','stop_trade'", "") } else { schema };
@@ -200,6 +201,8 @@ mod tests {
             VALUES('auto-mastery','req-17',1,1,1,'set_auto_mastery','queued',0,60);
             INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
             VALUES('protection','req-19',1,1,1,'set_protection','queued',0,60);
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('attack','req-20',1,1,1,'set_attack','queued',0,60);
             UPDATE schedules SET action='disconnect';").unwrap();
         if version >= 19 {
             assert_eq!(db.query_row("SELECT action FROM gameplay_commands WHERE id='previous-trace'", [], |r| r.get::<_, String>(0)).unwrap(), "stop_trace");
@@ -244,7 +247,7 @@ mod tests {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
                 .unwrap(),
-            31
+            32
         );
     }
 }
