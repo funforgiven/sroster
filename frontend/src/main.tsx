@@ -1,3 +1,4 @@
+import { ItemSearch } from "./items";
 import { Friends, Installations, SharedCharacter } from "./management";
 import { createRoot } from "react-dom/client";
 import {
@@ -60,6 +61,7 @@ function Layout() {
             <>
               <nav aria-label="Main">
                 <Link to="/">Roster</Link>
+                <Link to="/items">Items</Link>
                 <Link to="/installations">Installations</Link>
                 <Link to="/sharing">Sharing</Link>
               </nav>
@@ -138,13 +140,25 @@ const friends = createRoute({
     );
   },
 });
+const items = createRoute({
+  getParentRoute: () => root,
+  path: "/items",
+  component: ItemSearch,
+});
 const shared = createRoute({
   getParentRoute: () => root,
   path: "/shared",
   component: SharedCharacter,
 });
 const router = createRouter({
-  routeTree: root.addChildren([party, character, installs, friends, shared]),
+  routeTree: root.addChildren([
+    party,
+    character,
+    items,
+    installs,
+    friends,
+    shared,
+  ]),
 });
 declare module "@tanstack/react-router" {
   interface Register {

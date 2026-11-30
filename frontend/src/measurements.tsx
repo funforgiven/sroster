@@ -56,7 +56,7 @@ export function Inventory({ items }: { items?: Item[] | null }) {
   );
 }
 
-const containers = {
+export const containerNames = {
   carried: "Carried bag",
   equipment: "Equipped items",
   job_pouch: "Job pouch",
@@ -65,7 +65,7 @@ const containers = {
   storage: "Personal storage",
   guild: "Guild storage",
 };
-type Kind = keyof typeof containers;
+type Kind = keyof typeof containerNames;
 interface Snapshot {
   at: number;
   contents: { size: number; items: Item[] } | null;
@@ -107,7 +107,7 @@ export function CharacterInventory({ id, bag }: { id: string; bag?: Item[] }) {
       <label>
         Container{" "}
         <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
-          {Object.entries(containers).map(([key, label]) => (
+          {Object.entries(containerNames).map(([key, label]) => (
             <option key={key} value={key}>
               {label}
             </option>
