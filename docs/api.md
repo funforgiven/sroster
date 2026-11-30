@@ -14,3 +14,12 @@ The Axum backend and Vite frontend run separately. Browser sessions use a server
 | WebSocket | `/api/live` | Connect with the session cookie and configured Origin. Each text message is `{"type":"roster","data":...}` with the same body as the HTTP roster. The server sends changes, rechecks grants and expiry, and closes on invalid sessions. Reconnects begin with a fresh snapshot. |
 
 Direct integration tests open an HTTP listener and WebSocket connection, then revoke a grant and invalidate the session while that socket remains open. The browser uses the same contract. The phBot protocol is authenticated separately with a per-installation bearer credential.
+
+## Plugin installations and reports
+
+| Method | Route | Contract |
+| --- | --- | --- |
+| GET | `/api/installations` | Owner’s installation IDs, PC names, creation times and revocation times. |
+| POST | `/api/installations` | Send `{"name":"PC name"}`. Returns 201 with ID, name and a one-time bearer credential. |
+| POST | `/api/installations/{id}/revoke` | Owner only. Returns 204. Every subsequent report using that credential is rejected. |
+| POST | `/v1/report` | Installation bearer credential and an `application/json` version-1 report, at most 64 KiB. Required fields are `version`, `at` (Unix seconds), `server`, `name` and `level`. The optional numeric `game_account_id` is used internally for whole-account grants. Returns 204 for accepted or duplicate reports, 409 for an older report, 400 for invalid data or clock skew over 75 seconds, and 401 for a revoked or invalid credential. |

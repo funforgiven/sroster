@@ -67,11 +67,13 @@ Provisioned players find their friend code under **Sharing**. An owner can use t
 
 ### Connect the local receiver over the LAN
 
-Run the receiver alongside the web app with the same Django environment and database. Use a development certificate valid for the workstation's trusted LAN address. Copy only its public CA certificate to phBot and reference it in the plugin configuration. Bind the publisher to that LAN address and restrict it to Gorgonzola:
+Axum can serve a TLS listener restricted to the game PC. Use a development certificate valid for the workstation’s LAN address. Set these variables in the backend environment before starting it:
 
-```sh
-python manage.py runpublisher --bind 10.21.10.20 --allow-from 10.21.10.106 \
-  --cert /private/server.pem --key /private/server.key
-```
+| Variable | Value |
+| --- | --- |
+| `SROSTER_PUBLISHER_BIND` | Workstation LAN address and development port |
+| `SROSTER_PUBLISHER_PEER` | Address of the authorized phBot PC |
+| `SROSTER_TLS_CERT` | Path to the workstation's PEM certificate |
+| `SROSTER_TLS_KEY` | Path to its private key |
 
-Set the plugin endpoint to `https://10.21.10.20:18443/v1/report`. The listener exposes only the plugin API. The web interface remains on localhost. Network addresses are maintained in [infra](../infra/deployments/homelab/network/).
+Copy the public CA certificate to phBot and reference it in the plugin configuration. Set the endpoint to the workstation’s HTTPS origin and `/v1/report`. Restrict the workstation firewall rule to the authorized PC. The extra listener exposes only the plugin API. Keep site-specific network settings in the sibling infra repository.

@@ -1,7 +1,9 @@
 mod auth;
 mod db;
+mod installations;
 mod live;
 mod roster;
+mod telemetry;
 use axum::{
     Json, Router,
     body::Body,
@@ -43,9 +45,37 @@ async fn main() -> anyhow::Result<()> {
     let state = db::App::new(db.into(), origin)
         .await
         .map_err(|_| anyhow::anyhow!("Database initialization failed"))?;
-    let app = router(state);
+    let app = router(state.clone());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
-    axum::serve(listener, app).await?;
+    if let Ok(address) = std::env::var("SROSTER_PUBLISHER_BIND") {
+        let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(
+            std::env::var("SROSTER_TLS_CERT")?,
+            std::env::var("SROSTER_TLS_KEY")?,
+        )
+        .await?;
+        let peer: std::net::IpAddr = std::env::var("SROSTER_PUBLISHER_PEER")?.parse()?;
+        let publisher = publisher_routes()
+            .with_state(state)
+            .layer(middleware::from_fn(
+                move |axum::extract::ConnectInfo(remote): axum::extract::ConnectInfo<
+                    std::net::SocketAddr,
+                >,
+                      req: Request<Body>,
+                      next: Next| async move {
+                    if remote.ip() != peer {
+                        return axum::response::IntoResponse::into_response(
+                            axum::http::StatusCode::FORBIDDEN,
+                        );
+                    }
+                    next.run(req).await
+                },
+            ));
+        let tls_server = axum_server::bind_rustls(address.parse::<std::net::SocketAddr>()?, tls)
+            .serve(publisher.into_make_service_with_connect_info::<std::net::SocketAddr>());
+        tokio::try_join!(async move { axum::serve(listener, app).await }, tls_server)?;
+    } else {
+        axum::serve(listener, app).await?;
+    }
     Ok(())
 }
 
@@ -56,11 +86,26 @@ fn router(state: db::App) -> Router {
         .route("/auth/callback", get(auth::callback))
         .route("/auth/logout", post(auth::logout))
         .route("/api/session", get(auth::session))
+        .route(
+            "/api/installations",
+            get(installations::list).post(installations::create),
+        )
+        .route(
+            "/api/installations/{id}/revoke",
+            post(installations::revoke),
+        )
+        .merge(publisher_routes())
         .route("/api/party", get(roster::party))
         .route("/api/characters/{id}", get(roster::detail))
         .route("/api/live", get(live::upgrade))
         .with_state(state)
         .layer(middleware::from_fn(response_headers))
+}
+
+fn publisher_routes() -> Router<db::App> {
+    Router::new()
+        .route("/v1/report", post(telemetry::ingest))
+        .layer(axum::extract::DefaultBodyLimit::max(65536))
 }
 
 #[cfg(test)]

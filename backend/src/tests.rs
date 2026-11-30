@@ -166,3 +166,95 @@ async fn open_socket_rechecks_grants_and_sessions() {
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn publisher_identity_rotation_order_and_xp_rollover() {
+    use serde_json::json;
+    let (_tmp, app, token) = fixture().await;
+    let services = router(app.clone());
+    let install = Request::post("/api/installations")
+        .header("cookie", format!("sroster_session={token}"))
+        .header("content-type", "application/json")
+        .header("x-csrf-token", "fixture-csrf")
+        .body(Body::from(r#"{"name":"test publisher"}"#))
+        .unwrap();
+    let issued = services.clone().oneshot(install).await.unwrap();
+    assert_eq!(issued.status(), 201);
+    let issued: Value =
+        serde_json::from_slice(&to_bytes(issued.into_body(), 1024).await.unwrap()).unwrap();
+    let credential = issued["token"].as_str().unwrap().to_owned();
+    let id = issued["id"].as_i64().unwrap();
+    let at = chrono::Utc::now().timestamp() - 60;
+    let send = |time: i64, level: i64, xp: i64| {
+        Request::post("/v1/report").header("authorization",format!("Bearer {credential}"))
+        .header("content-type","application/json").body(Body::from(json!({"at":time,"level":level,"xp":xp,"max_xp":100,
+        "version":1,"server":"Legion","name":"Pilot","game_account_id":991,"hidden":"private fixture",
+        "inventory":[{"slot":13,"name":"Potion","quantity":1,"account":"private fixture"}]}).to_string())).unwrap()
+    };
+    assert_eq!(
+        services
+            .clone()
+            .oneshot(send(at, 50, 80))
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert_eq!(
+        services
+            .clone()
+            .oneshot(send(at, 99, 0))
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert_eq!(
+        services
+            .clone()
+            .oneshot(send(at - 1, 50, 20))
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    assert_eq!(
+        services
+            .clone()
+            .oneshot(send(at + 60, 51, 15))
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    let snapshot = app
+        .db(move |db| super::roster::snapshot(db, 2, at + 60))
+        .await
+        .unwrap();
+    let pilot = snapshot["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "Pilot")
+        .unwrap();
+    assert_eq!(pilot["xp_rate"], 35.0);
+    assert!(!pilot.to_string().contains("private fixture"));
+    assert!(pilot.get("game_account_id").is_none());
+    let revoke = Request::post(format!("/api/installations/{id}/revoke"))
+        .header("cookie", format!("sroster_session={token}"))
+        .header("x-csrf-token", "fixture-csrf")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        services.clone().oneshot(revoke).await.unwrap().status(),
+        204
+    );
+    assert_eq!(
+        services
+            .oneshot(send(at + 61, 51, 17))
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+}
