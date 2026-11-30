@@ -8,7 +8,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet, EndpointNotSet,
     EndpointSet, IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope,
-    core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata},
+    core::{CoreAuthPrompt, CoreAuthenticationFlow, CoreClient, CoreProviderMetadata},
     reqwest,
 };
 use rand::RngCore;
@@ -95,10 +95,19 @@ fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, v)| v.to_owned())
 }
 
-pub async fn login(State(app): State<App>) -> Result<Response> {
+#[derive(Default, Deserialize)]
+pub struct LoginOptions {
+    #[serde(default)]
+    select_account: bool,
+}
+
+pub async fn login(
+    State(app): State<App>,
+    Query(options): Query<LoginOptions>,
+) -> Result<Response> {
     let (client, _) = client(&app).await?;
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-    let (url, state, nonce) = client
+    let mut authorization = client
         .authorize_url(
             CoreAuthenticationFlow::AuthorizationCode,
             CsrfToken::new_random,
@@ -106,8 +115,11 @@ pub async fn login(State(app): State<App>) -> Result<Response> {
         )
         .add_scope(Scope::new("profile".into()))
         .add_scope(Scope::new("urn:zitadel:iam:user:resourceowner".into()))
-        .set_pkce_challenge(challenge)
-        .url();
+        .set_pkce_challenge(challenge);
+    if options.select_account {
+        authorization = authorization.add_prompt(CoreAuthPrompt::SelectAccount);
+    }
+    let (url, state, nonce) = authorization.url();
     let binding = random();
     let hash = digest(&binding);
     app.db(move |db| {

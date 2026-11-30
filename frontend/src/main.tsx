@@ -68,6 +68,7 @@ function Layout() {
                   {online ? "Live" : "Connecting"}
                 </span>
                 <span>{user.name}</span>
+                <a href="/auth/login?select_account=true">Switch account</a>
                 <Button variant="outline" onClick={signOut}>
                   Sign out
                 </Button>
