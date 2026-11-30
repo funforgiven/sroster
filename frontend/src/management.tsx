@@ -299,14 +299,16 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
 function targetName(target: Target) {
   return `${target.server} · ${target.name ?? (target.characters?.join(", ") || "No current characters")}`;
 }
-function GrantForm({
+export function GrantForm({
   scope,
   targets,
   csrf,
+  fromRoster = false,
 }: {
   scope: Grant["scope"];
   targets: Target[];
   csrf: string;
+  fromRoster?: boolean;
 }) {
   const save = useWrite<void>("/api/grants", csrf, ["grants"]);
   const [message, setMessage] = useState("");
@@ -320,7 +322,9 @@ function GrantForm({
       {
         scope,
         access: fields.get("access"),
-        targets: fields.getAll("targets").map(Number),
+        targets: fromRoster
+          ? targets.map((t) => t.id)
+          : fields.getAll("targets").map(Number),
         friend_code: fields.get("friend_code"),
         ...(duration === "keep"
           ? {}
@@ -345,15 +349,23 @@ function GrantForm({
         <p>Access includes future characters on the same Silkroad account.</p>
       )}
       <form className="stack" onSubmit={submit}>
-        <fieldset>
-          <legend>{scope === "account" ? "Accounts" : "Characters"}</legend>
-          {targets.map((t) => (
-            <label key={t.id}>
-              <input type="checkbox" name="targets" value={t.id} />{" "}
-              {targetName(t)}
-            </label>
-          ))}
-        </fieldset>
+        {fromRoster ? (
+          <ul aria-label="Selected characters">
+            {targets.map((t) => (
+              <li key={t.id}>{targetName(t)}</li>
+            ))}
+          </ul>
+        ) : (
+          <fieldset>
+            <legend>{scope === "account" ? "Accounts" : "Characters"}</legend>
+            {targets.map((t) => (
+              <label key={t.id}>
+                <input type="checkbox" name="targets" value={t.id} />{" "}
+                {targetName(t)}
+              </label>
+            ))}
+          </fieldset>
+        )}
         <label>
           Recipient’s friend code{" "}
           <input

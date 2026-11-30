@@ -4,7 +4,6 @@ import { Notifications, NotificationLink } from "./reminders";
 import { WorldMap } from "./map";
 import { Overlay, StreamSource } from "./overlay";
 import { Schedules } from "./schedules";
-import { History } from "./history";
 import { Notes } from "./notes";
 import { ItemSearch } from "./items";
 import { Friends, Installations, SharedCharacter } from "./management";
@@ -12,6 +11,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   Link,
   Outlet,
   RouterProvider,
@@ -200,7 +200,7 @@ const schedules = createRoute({
 const history = createRoute({
   getParentRoute: () => root,
   path: "/history",
-  component: History,
+  component: lazyRouteComponent(() => import("./history"), "History"),
 });
 const items = createRoute({
   getParentRoute: () => root,

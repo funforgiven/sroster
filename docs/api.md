@@ -157,6 +157,8 @@ The OBS session projection also returns `xp_change` and `kills` from observed in
 
 The private roster, character detail and WebSocket include `xp_percent`, `xp_per_hour` and an online `level_eta_seconds` when the underlying EXP and positive rate support them. `gold_per_hour`, `sp_per_hour` and `kills_per_hour` project observed deltas over the most recent 330 seconds. Each rate needs at least 60 measured seconds in the current continuous reporting run. Gold measures carried balance, SP measures net skill points, and a kill-counter reset contributes no kills. `botting_seconds` is the observed uninterrupted duration as of the current report. A stop, account change or reporting gap starts a new baseline.
 
+Roster selections are local to the open view. Use visible character IDs from `GET /api/party`. To create a group from a selection, pass those IDs in the group's `members`. To share selected characters with a provisioned friend, send their IDs as `targets` with `scope: "character"` to `POST /api/grants`. The server checks ownership of every target in the transaction. An unavailable or foreign target returns 404 and rolls back the whole selection. Each successfully created grant remains individually revocable.
+
 ### Dashboard layouts
 
 `GET /api/roster/layouts` returns the signed-in player's `settings` and the built-in `preset`. Initial settings are `{"revision":0,"selected":null,"layouts":[]}`. A null selection displays **As it comes**. Each named layout has a UUID `id`, a trimmed `name` (1–80 characters), and `devices.computer` and `devices.phone`. Each device lists `today`, `characters`, `live` and `console` exactly once in display order. Each block has a `kind`, a `width` of one or two columns, and a Boolean `visible`.

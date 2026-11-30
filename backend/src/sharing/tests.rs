@@ -104,3 +104,59 @@ async fn a_gameplay_grant_expires_independently_of_overlapping_read_access() {
     assert_eq!(change("/api/grants", &owner, renewed).await, 204);
     assert_eq!(get("/api/characters/2", &friend).await["access"], "play");
 }
+
+#[tokio::test]
+async fn character_selection_grants_are_atomic_and_cannot_be_reshared() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let owner_hash = auth::digest(&owner);
+    let friend_code = uuid::Uuid::new_v4().simple().to_string();
+    let unrelated_code = uuid::Uuid::new_v4().simple().to_string();
+    let codes = (friend_code.clone(), unrelated_code.clone());
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)",[owner_hash])?;
+        db.execute("UPDATE sroster_player SET friend_code=?1 WHERE id=2",[codes.0])?;
+        db.execute("INSERT INTO sroster_player VALUES(3,'issuer','other','Other',?1)",[codes.1])?;
+        db.execute_batch("DELETE FROM sroster_friendgrant;
+          INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
+          VALUES(2,'Other PC','synthetic-other',CURRENT_TIMESTAMP,3);
+          INSERT INTO sroster_character(name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+          VALUES('Second','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]'),
+                ('Another owner','Legion',3,2,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');")?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let share = async |as_user: &str, recipient: &str, ids: Value| {
+        let body = json!({"scope":"character","access":"read","targets":ids,"friend_code":recipient,"duration_seconds":3600});
+        service
+            .clone()
+            .oneshot(
+                Request::post("/api/grants")
+                    .header("cookie", format!("sroster_session={as_user}"))
+                    .header("x-csrf-token", "fixture-csrf")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+    };
+    let grants = async || {
+        app.db(|db| {
+            Ok(
+                db.query_row("SELECT count(*) FROM active_friend_grants", [], |r| {
+                    r.get::<_, u32>(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(share(&owner, &friend_code, json!([1, 3])).await, 404);
+    assert_eq!(grants().await, 0);
+    assert_eq!(share(&owner, &friend_code, json!([1, 2])).await, 204);
+    assert_eq!(grants().await, 2);
+    assert_eq!(share(&friend, &unrelated_code, json!([1, 2])).await, 404);
+    assert_eq!(grants().await, 2);
+}

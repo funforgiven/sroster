@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { GrantForm } from "./management";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ColumnPicker,
@@ -20,15 +21,46 @@ type Organization = { revision: number; order: number[]; groups: Group[] };
 const path = "/api/roster/organization";
 const queryKey = ["roster-organization"];
 
+type Selection = {
+  picked: ReadonlySet<number>;
+  toggle: (rows: Character[], checked: boolean) => void;
+};
+
+function PickRows({
+  rows,
+  label,
+  selection,
+}: {
+  rows: Character[];
+  label: string;
+  selection: Selection;
+}) {
+  const count = rows.filter((row) => selection.picked.has(row.id)).length;
+  return (
+    <input
+      type="checkbox"
+      aria-label={label}
+      checked={rows.length > 0 && count === rows.length}
+      disabled={!rows.length}
+      ref={(input) => {
+        if (input) input.indeterminate = count > 0 && count < rows.length;
+      }}
+      onChange={(event) => selection.toggle(rows, event.target.checked)}
+    />
+  );
+}
+
 function RosterTable({
   members,
   now,
   move,
   columns,
+  selection,
 }: {
   members: Character[];
   now: number;
   columns: string[];
+  selection?: Selection;
   move?: (first: number, second: number) => void;
 }) {
   return (
@@ -36,6 +68,7 @@ function RosterTable({
       <table>
         <thead>
           <tr>
+            {selection && <th scope="col" aria-label="Selection" />}
             {columns.map((key) => (
               <th key={key}>{columnTitle(key)}</th>
             ))}
@@ -45,6 +78,15 @@ function RosterTable({
         <tbody>
           {members.map((m, index) => (
             <tr key={m.id}>
+              {selection && (
+                <td>
+                  <PickRows
+                    rows={[m]}
+                    label={"Pick " + m.name + " on " + m.server}
+                    selection={selection}
+                  />
+                </td>
+              )}
               {columns.map((key) => (
                 <td key={key}>{columnCell(key, m, now)}</td>
               ))}
@@ -157,6 +199,31 @@ export function OrganizedRoster({
     queryKey,
     queryFn: () => api<Organization>(path),
   });
+  const [picked, setPicked] = useState<Set<number>>(() => new Set());
+  const [sharing, setSharing] = useState(false);
+  const selected = members.filter((m) => picked.has(m.id));
+  const allOwned =
+    selected.length > 0 && selected.every((m) => m.access === "owner");
+  useEffect(() => {
+    const visible = new Set(members.map((m) => m.id));
+    setPicked((old) =>
+      [...old].every((id) => visible.has(id))
+        ? old
+        : new Set([...old].filter((id) => visible.has(id))),
+    );
+  }, [members]);
+  function toggle(rows: Character[], checked: boolean) {
+    setSharing(false);
+    setPicked((old) => {
+      const next = new Set(old);
+      for (const row of rows) {
+        if (checked) next.add(row.id);
+        else next.delete(row.id);
+      }
+      return next;
+    });
+  }
+  const selection = { picked, toggle };
   const [arranging, setArranging] = useState(false);
   const [editor, setEditor] = useState<{
     group: Group;
@@ -220,6 +287,37 @@ export function OrganizedRoster({
   return (
     <>
       <div className="actions roster-actions">
+        <label>
+          <PickRows
+            rows={ordered}
+            label="Pick every character"
+            selection={selection}
+          />{" "}
+          Pick all
+        </label>
+        {selected.length > 0 && (
+          <>
+            <span role="status">{selected.length} picked</span>
+            {allOwned && (
+              <Button
+                variant="outline"
+                aria-expanded={sharing}
+                onClick={() => setSharing(!sharing)}
+              >
+                Share selected
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              onClick={() => {
+                setPicked(new Set());
+                setSharing(false);
+              }}
+            >
+              Clear selection
+            </Button>
+          </>
+        )}
         <Button
           variant="outline"
           aria-pressed={arranging}
@@ -236,7 +334,7 @@ export function OrganizedRoster({
               group: {
                 id: crypto.randomUUID(),
                 name: "",
-                members: [],
+                members: selected.map((m) => m.id),
                 collapsed: false,
               },
             })
@@ -254,6 +352,14 @@ export function OrganizedRoster({
           </Button>
         )}
       </div>
+      {sharing && allOwned && (
+        <GrantForm
+          scope="character"
+          targets={selected}
+          csrf={csrf}
+          fromRoster
+        />
+      )}
       <ColumnPicker controls={controls} />
       {store.error && (
         <p role="alert">
@@ -291,6 +397,11 @@ export function OrganizedRoster({
             aria-label={group.name}
           >
             <div className="roster-group-heading">
+              <PickRows
+                rows={rows}
+                label={"Pick group " + group.name}
+                selection={selection}
+              />
               <h2>
                 <button
                   className="group-title"
@@ -355,6 +466,7 @@ export function OrganizedRoster({
                 <RosterTable
                   columns={columns}
                   members={rows}
+                  selection={selection}
                   now={now}
                   move={canMove ? move : undefined}
                 />
@@ -370,6 +482,7 @@ export function OrganizedRoster({
           <RosterTable
             columns={columns}
             members={ungrouped}
+            selection={selection}
             now={now}
             move={canMove ? move : undefined}
           />
