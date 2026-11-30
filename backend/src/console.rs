@@ -10,8 +10,9 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use rusqlite::params;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 #[derive(Deserialize)]
 pub struct Filter {
@@ -22,6 +23,67 @@ pub struct Filter {
 
 fn invalid() -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, "Invalid console filter.")
+}
+
+#[derive(Deserialize)]
+pub struct UniqueFilter {
+    character: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct UniqueAnnouncement {
+    id: i64,
+    at: i64,
+    server: String,
+    name: String,
+    reporters: Vec<Reporter>,
+}
+
+#[derive(Serialize)]
+struct Reporter {
+    id: i64,
+    name: String,
+}
+
+const UNIQUE_SECONDS: i64 = 2;
+const UNIQUE_ROWS: usize = 2000;
+
+pub async fn uniques(
+    State(app): State<App>, headers: HeaderMap, Query(filter): Query<UniqueFilter>,
+) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    app.db(move |db| {
+        let mut stmt = db.prepare(&format!("SELECT e.id,e.at,c.server,e.label,c.id,c.name
+            FROM character_events e JOIN sroster_character c ON c.id=e.character
+            WHERE e.kind='unique' AND e.label IS NOT NULL AND e.at>=unixepoch()-86400
+              AND e.private_owner IS NULL AND {VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id)
+              AND (?2 IS NULL OR c.id=?2)
+            ORDER BY e.at DESC,e.id DESC LIMIT ?3"))?;
+        let sightings = stmt.query_map(params![viewer, filter.character, UNIQUE_ROWS as i64 + 1], |r| Ok((
+            r.get::<_, i64>(0)?,r.get::<_, i64>(1)?,r.get::<_, String>(2)?,r.get::<_, String>(3)?,
+            Reporter { id:r.get(4)?,name:r.get(5)? },
+        )))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let clipped = sightings.get(UNIQUE_ROWS).map(|row| row.1 + UNIQUE_SECONDS);
+        let mut recent = HashMap::<(String, String), usize>::new();
+        let mut announcements = Vec::<UniqueAnnouncement>::new();
+        for (id, at, server, name, reporter) in sightings.into_iter().rev() {
+            if clipped.is_some_and(|cutoff| at <= cutoff) { continue; }
+            let key = (server.clone(), name.clone());
+            if let Some(row) = recent.get(&key).and_then(|&index| announcements.get_mut(index))
+                && at - row.at <= UNIQUE_SECONDS && !row.reporters.iter().any(|seen| seen.id == reporter.id)
+            {
+                row.reporters.push(reporter);
+            } else {
+                recent.insert(key, announcements.len());
+                announcements.push(UniqueAnnouncement { id, at, server, name, reporters: vec![reporter] });
+            }
+        }
+        // The phBot callback supplies a name. This bounds correlation without
+        // treating a reporter's current position as the spawn location.
+        announcements.reverse();
+        announcements.truncate(50);
+        Ok(Json(json!({"announcements":announcements})))
+    }).await
 }
 
 pub async fn list(
@@ -85,6 +147,52 @@ mod tests {
         http::Request,
     };
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn unique_announcements_group_current_visible_sightings_by_server_and_occurrence() {
+        let (_tmp, app, friend) = fixture().await;
+        let owner = auth::random();
+        let hash = auth::digest(&owner);
+        let at = chrono::Utc::now().timestamp() - 30;
+        app.db(move |db| {
+            db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [hash])?;
+            db.execute_batch("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples) VALUES
+                (2,'Bard','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]'),
+                (3,'Pilot','Other',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+                INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2);")?;
+            db.execute("INSERT INTO character_events(character,event_key,at,kind,label) VALUES
+                (1,'u1',?1,'unique','Tiger Girl'),(2,'u2',?1+1,'unique','Tiger Girl'),
+                (3,'u3',?1+1,'unique','Tiger Girl'),(1,'u4',?1+1,'unique','Tiger Girl'),
+                (2,'u5',?1+2,'unique','Tiger Girl'),(1,'u6',?1+8,'unique','Tiger Girl'),
+                (1,'ignore',?1+8,'death','Tiger Girl')", [at])?;
+            Ok(())
+        }).await.unwrap();
+        let api = router(app.clone());
+        let read = async |session: &str, suffix: &str| {
+            let response = api.clone().oneshot(Request::get(format!("/api/console/uniques{suffix}"))
+                .header("cookie", format!("sroster_session={session}"))
+                .body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(response.status(), 200);
+            serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 10000).await.unwrap()).unwrap()
+        };
+        let owned = read(&owner, "").await;
+        assert_eq!(owned["announcements"].as_array().unwrap().len(), 4);
+        assert_eq!(owned["announcements"][0]["at"], at + 8);
+        let shared = read(&friend, "").await;
+        let rows = shared["announcements"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1]["reporters"].as_array().unwrap().len(), 2);
+        assert_eq!(rows[2]["reporters"], json!([{"id":1,"name":"Blade"},{"id":2,"name":"Bard"}]));
+        assert!(read(&friend, "?character=3").await["announcements"].as_array().unwrap().is_empty());
+        app.db(|db| {
+            db.execute("DELETE FROM sroster_friendgrant WHERE character_id=2", [])?;
+            Ok(())
+        }).await.unwrap();
+        let after = read(&friend, "").await;
+        assert!(after["announcements"].as_array().unwrap().iter().all(|row|
+            row["reporters"] == json!([{"id":1,"name":"Blade"}])));
+    }
+
     #[tokio::test]
     async fn console_merges_receipts_and_events_and_rechecks_scope_at_each_cursor() {
         let (_tmp, app, friend) = fixture().await;

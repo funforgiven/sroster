@@ -5,7 +5,7 @@ import { api, type Character } from "./lib/api";
 import { kinds, describe, type HistoryEvent } from "./lib/history-events";
 import { Button } from "./components/ui/button";
 import { nativeTransitionLabels } from "./native-transition";
-const GameChat = lazy(() => import("./chat"));
+const ConsoleChat = lazy(() => import("./console-chat"));
 
 type Entry =
   | (HistoryEvent & { source: "event" })
@@ -58,10 +58,7 @@ export default function DashboardConsole({
   const [after, setAfter] = useState("");
   const [open, setOpen] = useState(true);
   const [tab, setTab] = useState<"log" | "chat">("log");
-  const [chatCharacter, setChatCharacter] = useState("");
-  const owners = members.filter((member) => member.access === "owner" && (character == null || member.id === character));
-  const ownsSelection = owners.find((character) => String(character.id) === chatCharacter) ?? owners[0];
-  const activeTab = character != null && !ownsSelection ? "log" : tab;
+  const [chatReporter, setChatReporter] = useState("");
   const target = character == null
     ? (members.some((c) => String(c.id) === selected) ? selected : "")
     : String(character);
@@ -72,8 +69,8 @@ export default function DashboardConsole({
     queryKey: ["dashboard-console", target, kind, after],
     meta: { characterAccess: true },
     queryFn: () => api<{ events: Entry[] }>("/api/console?" + params),
-    enabled: open && activeTab === "log",
-    refetchInterval: open && activeTab === "log" ? 5000 : false,
+    enabled: open && tab === "log",
+    refetchInterval: open && tab === "log" ? 5000 : false,
   });
   const rows = events.data?.events ?? [];
   return (
@@ -90,30 +87,17 @@ export default function DashboardConsole({
       </div>
       {open && (
         <div className="actions" role="group" aria-label="Console view">
-          <Button variant="outline" aria-pressed={activeTab === "log"} onClick={() => setTab("log")}>Log</Button>
-          {(character == null || ownsSelection?.id === character) && (
-            <Button variant="outline" aria-pressed={activeTab === "chat"} onClick={() => setTab("chat")}>Chat</Button>
-          )}
+          <Button variant="outline" aria-pressed={tab === "log"} onClick={() => setTab("log")}>Log</Button>
+          <Button variant="outline" aria-pressed={tab === "chat"} onClick={() => setTab("chat")}>Chat</Button>
         </div>
       )}
-      {open && activeTab === "chat" && (
-        ownsSelection ? (
-          <>
-            {character == null && <label className="actions">
-              Character
-              <select value={ownsSelection.id} onChange={(event) => setChatCharacter(event.target.value)}>
-                {owners.map((character) => (
-                  <option key={character.id} value={character.id}>{character.server} · {character.name}</option>
-                ))}
-              </select>
-            </label>}
-            <Suspense fallback={<p role="status">Opening game chat…</p>}>
-              <GameChat key={ownsSelection.id} character={String(ownsSelection.id)} compact />
-            </Suspense>
-          </>
-        ) : <p>Connect one of your characters to view its chat.</p>
+      {open && tab === "chat" && (
+        <Suspense fallback={<p role="status">Opening Console Chat…</p>}>
+          <ConsoleChat key={character ?? "all"} members={members} character={character}
+            reporter={chatReporter} onReporter={setChatReporter} />
+        </Suspense>
       )}
-      {open && activeTab === "log" && (
+      {open && tab === "log" && (
         <>
           <div className="actions">
             {character == null && <label>
