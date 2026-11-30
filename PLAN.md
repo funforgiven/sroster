@@ -63,6 +63,12 @@ The main agent revisited the active subscribed browser on `v2026.11.30-1745`. Th
 | Social | Opened the six Union party type choices. Read the Players table and its adjacent Trace editor, the member-qualified Guild table, and Academy’s empty membership, invitation options and matching form. | Compare each allowed action and permission boundary with its documented API and a disposable profile. Repeat with live union, guild and academy fixtures to verify populated and unavailable states. |
 | Economy → Stall | Opened all six tabs. The Market switch is paired with listing disclosure. The inventory and filter display item-type settings, and the consignment and sales views explain what produces records. Recorded the exact automation controls and the town prerequisite. | Check an open and closed fixture stall, a nonempty consignment, exact sales windows, filter capability and a private listing. Verify the website listing control independently from phBot’s native stall automation. |
 
+#### Notes and shell settings follow-up — 2026-11-30
+
+In the signed-in browser on `v2026.11.30-1745`, the main agent opened Notes at 1305 × 1224 CSS px, measured the composer and created one disposable note. The walkthrough captured editor field order and limits, checklist controls and character selection. Each of the six reminder types was selected to expose its required fields. The five character-based types required a link. The level and gold types also required a threshold. The Character picker offered the two characters selected in the draft. Cancel discarded the draft, including the checklist and links. Confirmed deletion of the temporary note and saw the empty list again after reload. Saved reminder delivery, threshold boundaries and the narrow editor remain open. [Notes UI and fixture](FEATURES.md#contextual-website-settings)
+
+The footer quick theme control changed the observed dark System palette to explicit Light, then explicit Dark. Dark survived reload. Restored System through Account and verified it after reload. The Language menu changed Notes to German in place and set the document language to `de`. The two tabs reflected German after reload in the same browser. Restored English and verified `en` in both. Check separate browsers, locale fallback and live OS palette changes with their own fixtures. [Shell and personalization](FEATURES.md#shell-roster-and-personalization)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |
