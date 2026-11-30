@@ -71,6 +71,10 @@ Reload the plugin list in the Blade's phBot and enable Sroster. Check for its fi
 
 On **Installations**, choose **Rotate credential** for the PC. Replace its private token file with the one-time replacement. The first fresh report activates it for the same installation, invalidates the previous credential and updates **Last rotated**. If the replacement was lost before installation, choose **Cancel rotation** and issue a new one. A pending replacement expires after 15 minutes.
 
+### Review newly reporting characters
+
+Under **Installations → New characters**, the default **Join at once** adds a character on its first report. Choose **Ask me first** to review new server and character names before their measurements enter Sroster. **Approve** admits the next matching report. **Ignore** keeps a name out of the roster across both modes. Choose **Reconsider** to apply your current policy on its next report. An admitted character inherits any friend grant covering its Silkroad account.
+
 ## Character sharing
 
 Open an owned character from the roster to issue a read-only link. Give the link a name and select the sections to include. Each link starts with character name, game server, level and role. Equipment, location, bag inventory and activity are individually opt-in. Copy the link when it is created. Revocation stops the next read, and an already-open public page rechecks access every ten seconds.

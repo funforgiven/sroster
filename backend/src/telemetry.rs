@@ -281,6 +281,12 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
                 sp:latest["sp"].as_f64(),kills:latest["kill_count"].as_i64()})
         }
     ).optional()?;
+    if previous.is_none()
+        && let Some(reason) = crate::admissions::check_new(&tx, &publisher, &report, now)?
+    {
+        tx.commit()?;
+        return Err(ApiError(StatusCode::FORBIDDEN, reason));
+    }
     if let Some(old) = &previous {
         if report.at == old.at {
             return Ok(false);

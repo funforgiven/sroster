@@ -216,7 +216,17 @@ pub async fn ingest(
         } else {
             batch.target.resolve(&tx, &hash)?
         };
+        // A phBot may retry events buffered while its character was awaiting review.
+        let admitted_at: Option<i64> = tx.query_row(
+            "SELECT a.admitted_at FROM sroster_character c LEFT JOIN character_admissions a
+             ON a.owner=c.owner_id AND a.server=c.server AND a.name=c.name WHERE c.id=?1",
+            [target],
+            |r| r.get(0),
+        )?;
         for e in batch.events {
+            if admitted_at.is_some_and(|start| e.at < start) {
+                continue;
+            }
             let inserted = tx.execute(
                 "INSERT INTO character_events(character,account,event_key,at,kind,label,amount)
                 VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING",

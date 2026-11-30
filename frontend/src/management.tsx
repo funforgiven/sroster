@@ -1,5 +1,6 @@
 import { publicRead, usePublicToken } from "./lib/public";
 import { lazy, Suspense, useState, type FormEvent } from "react";
+const Admissions = lazy(() => import("./admissions"));
 const PictureLinks = lazy(() =>
   import("./picture-links").then(({ PictureLinks }) => ({
     default: PictureLinks,
@@ -175,6 +176,9 @@ export function Installations({ csrf }: { csrf: string }) {
   return (
     <>
       <h1>Installations</h1>
+      <Suspense fallback={<p role="status">Loading new characters…</p>}>
+        <Admissions csrf={csrf} />
+      </Suspense>
       {list.isError ? (
         <p role="alert">{list.error.message}</p>
       ) : (

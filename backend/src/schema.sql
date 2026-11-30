@@ -195,6 +195,23 @@ CREATE TABLE IF NOT EXISTS schedule_commands (
 );
 CREATE INDEX IF NOT EXISTS commands_by_schedule ON schedule_commands(schedule);
 
+CREATE TABLE IF NOT EXISTS admission_preferences (
+    owner INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    ask_first INTEGER NOT NULL CHECK (ask_first IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS character_admissions (
+    id TEXT PRIMARY KEY,
+    owner INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    server TEXT NOT NULL,
+    name TEXT NOT NULL,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id),
+    game_account INTEGER,
+    state TEXT NOT NULL CHECK (state IN ('pending','approved','ignored','reconsidered','admitted')),
+    first_seen INTEGER NOT NULL,
+    admitted_at INTEGER,
+    UNIQUE(owner,server,name)
+);
+
 CREATE TABLE IF NOT EXISTS stream_overlays (
     owner INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,

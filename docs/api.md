@@ -30,6 +30,16 @@ All four routes require an existing ZITADEL-backed session and its CSRF token. `
 | POST | `/api/installations/{id}/revoke` | Owner only. Returns 204. Every subsequent report using that credential is rejected. |
 | POST | `/v1/report` | Installation bearer credential and an `application/json` version-1 report, at most 64 KiB. Required fields are `version`, `at` (Unix seconds), `server`, `name` and `level`. The optional numeric `game_account_id` is used internally for whole-account grants. Returns 204 for accepted or duplicate reports, 409 for an older report, 400 for invalid data or clock skew over 75 seconds, and 401 for a revoked or invalid credential. |
 
+### Admission of new characters
+
+`GET /api/admissions` returns the signed-in owner's `ask_first` flag and their pending, approved and ignored names. Each entry includes its decision ID, game server, character name, installation label and active state, first-seen time and decision state. The default is automatic admission.
+
+`PUT /api/admissions` takes `{"ask_first":true}` or `{"ask_first":false}`. Choosing automatic admission lets waiting names join on their next valid report. Ignored names retain their decision. A character already on the owner's roster continues reporting under either policy.
+
+`PUT /api/admissions/{id}` takes `action` (`approve`, `ignore` or `reconsider`) and `expected` (the state the owner saw). Both writes require an unlocked owner session and CSRF. A stale state returns 409. A missing or foreign decision ID returns 404. Approval covers the requesting installation and game account. A change of source under manual admission generates a new decision ID. Reconsidering an ignored name makes its next report follow the current policy.
+
+A valid installation reporting an unapproved or ignored new character receives 403 on `POST /v1/report`. The receiver keeps the identity needed for the owner's decision and discards measurements. Auxiliary telemetry needs a matching admitted report. The first admitted report creates the roster entry and applies any existing account-wide grants. For a reviewed character, buffered events dated before this first admitted sample are discarded even if the publisher sends them later.
+
 ## Sharing
 
 | Method | Route | Contract |

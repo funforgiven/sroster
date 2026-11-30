@@ -1,3 +1,4 @@
+mod admissions;
 mod alerts;
 mod auth;
 mod commands;
@@ -221,6 +222,14 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/public/stream", get(overlays::public))
         .route("/api/schedules", get(schedules::list))
+        .route(
+            "/api/admissions",
+            get(admissions::list).put(admissions::policy),
+        )
+        .route(
+            "/api/admissions/{id}",
+            axum::routing::put(admissions::decide),
+        )
         .route("/api/schedules/{id}/receipts", get(schedules::receipts))
         .route(
             "/api/schedules/{id}",
