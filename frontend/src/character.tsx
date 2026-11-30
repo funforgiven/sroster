@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps } from "react";
+import { lazy, Suspense, useState, type ComponentProps } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -11,7 +11,7 @@ import { PageTour } from "./guided-tours";
 import { api, type Character, type CharacterDetails } from "./lib/api";
 import { useAppearance, type CharacterPageStyle, type NavigationIconStyle } from "./lib/appearance";
 import {
-  canOpenPanel, characterGroups, characterPanels, selectedCharacterPanel, simplePanels,
+  canOpenPanel, characterGroups, characterPanels, selectedCharacterPanel, simpleCharacterPanels,
   type CharacterPanel, type CharacterSection,
 } from "./lib/character-panels";
 import { useSession } from "./lib/session";
@@ -136,24 +136,24 @@ function CharacterNavigation({ id, active, style, iconStyle, owner }: {
   id: string; active: CharacterPanel; style: CharacterPageStyle;
   iconStyle: NavigationIconStyle; owner: boolean;
 }) {
-  const more = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    if (style === "simple" && !simplePanels.includes(active) && more.current) {
-      more.current.open = true;
-    }
-  }, [style, active]);
   const allowed = (panel: CharacterPanel) => canOpenPanel(panel, owner);
   const groups = characterGroups.map((group) => ({ ...group, panels: group.panels.filter(allowed) }));
   if (style === "simple") {
+    const direct = simpleCharacterPanels(active, owner);
     return (
       <div className="character-navigation" data-icon-style={iconStyle}>
         <nav aria-label="Character panels">
-          <PanelLinks id={id} active={active} panels={simplePanels} />
+          <PanelLinks id={id} active={active} panels={direct} />
         </nav>
-        <details className="character-more" ref={more}>
+        <details key={`${id}:${active}`} className="character-more" onKeyDown={(event) => {
+          if (event.key !== "Escape" || !event.currentTarget.open) return;
+          event.preventDefault();
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector("summary")?.focus();
+        }}>
           <summary>More character panels</summary>
           {groups.map((group) => {
-            const extras = group.panels.filter((panel) => !simplePanels.includes(panel));
+            const extras = group.panels.filter((panel) => !direct.includes(panel));
             return extras.length > 0 && (
               <nav key={group.label} aria-label={group.label}>
                 <span>{group.label}</span>

@@ -6,6 +6,7 @@ import {
   characterPanels,
   parseCharacterPanel,
   selectedCharacterPanel,
+  simpleCharacterPanels,
   simplePanels,
 } from "../src/lib/character-panels.ts";
 
@@ -16,8 +17,13 @@ test("the Simple direct panels and More preserve every eligible Full destination
   assert.deepEqual(simplePanels, ["overview", "statistics", "map", "inventory", "training"]);
   for (const owner of [true, false]) {
     const allowed = full.filter((panel) => canOpenPanel(panel, owner));
-    const more = allowed.filter((panel) => !simplePanels.includes(panel));
-    assert.deepEqual([...simplePanels, ...more].sort(), allowed.sort());
+    for (const panel of allowed) {
+      const direct = simpleCharacterPanels(panel, owner);
+      const more = allowed.filter((extra) => !direct.includes(extra));
+      assert.deepEqual([...direct, ...more].sort(), [...allowed].sort());
+      if (simplePanels.includes(panel)) assert.deepEqual(direct, simplePanels);
+      else assert.deepEqual(direct, [...simplePanels, panel]);
+    }
   }
 });
 
@@ -32,6 +38,8 @@ test("a deep link selects the same panel in either layout and private panels req
     assert.equal(selectedCharacterPanel(parseCharacterPanel(panel), false), "overview");
     assert.equal(selectedCharacterPanel(parseCharacterPanel(panel), true), panel);
   }
+  assert.deepEqual(simpleCharacterPanels("chat", false), simplePanels);
+  assert.deepEqual(simpleCharacterPanels("sharing", false), simplePanels);
 });
 
 test("Trade, Alchemy, Quest and Pet belong to Economy and are reachable through Simple More", () => {

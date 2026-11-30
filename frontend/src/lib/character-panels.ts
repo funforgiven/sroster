@@ -51,3 +51,8 @@ export function canOpenPanel(panel: CharacterPanel, owner: boolean) {
 export function selectedCharacterPanel(panel: CharacterPanel | undefined, owner: boolean): CharacterPanel {
   return panel && canOpenPanel(panel, owner) ? panel : "overview";
 }
+
+export function simpleCharacterPanels(panel: CharacterPanel, owner: boolean): readonly CharacterPanel[] {
+  const active = selectedCharacterPanel(panel, owner);
+  return simplePanels.includes(active) ? simplePanels : [...simplePanels, active];
+}
