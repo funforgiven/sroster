@@ -191,9 +191,9 @@ type Stall = {
   items: (Item & { slot: number })[];
   publication: { revision: number; enabled: boolean } | null;
 };
-export function CharacterStall({ id, csrf }: { id: number; csrf: string }) {
+export function CharacterStall({ id, csrf, canPublish }: { id: number; csrf: string; canPublish: boolean }) {
   const cache = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const path = "/api/characters/" + id + "/stall";
   const key = ["character-stall", id];
   const query = useQuery({
@@ -217,7 +217,7 @@ export function CharacterStall({ id, csrf }: { id: number; csrf: string }) {
   });
   const stall = query.data;
   return (
-    <details className="panel" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details className="panel" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Stall</summary>
       {open &&
         (query.error ? (
@@ -277,7 +277,7 @@ export function CharacterStall({ id, csrf }: { id: number; csrf: string }) {
                 <Button
                   variant="outline"
                   aria-pressed={stall.publication.enabled}
-                  disabled={consent.isPending}
+                  disabled={!canPublish || consent.isPending}
                   onClick={() =>
                     consent.mutate({
                       revision: stall.publication!.revision,

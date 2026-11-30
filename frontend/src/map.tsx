@@ -67,10 +67,12 @@ function Scene({
     y: "",
   });
   const [pickingDestination, setPickingDestination] = useState(false);
-  const canCalculate =
-    focus.online && (focus.route_walk === true || focus.route_teleports === true);
-  const [hidden, setHidden] = useState<number[]>([]);
   const session = useSession();
+  const canCalculate =
+    focus.online && (focus.access === "owner" || focus.access === "play") &&
+    !!session.data?.user && !session.data.user.locked &&
+    (focus.route_walk === true || focus.route_teleports === true);
+  const [hidden, setHidden] = useState<number[]>([]);
   const cache = useQueryClient();
   const preferenceKey = ["map-preferences"];
   const preferences = useQuery({
@@ -539,6 +541,29 @@ function Scene({
   );
 }
 
+export function CharacterMap({ member, draft, onDraft }: {
+  member: Character;
+  draft: string;
+  onDraft: (draft: string) => void;
+}) {
+  const roster = useQuery({
+    queryKey: ["party"],
+    queryFn: () => api<Party>("/api/party"),
+    refetchInterval: 10000,
+  });
+  if (!located(member)) return <p>This character has no available map position.</p>;
+  const members = (roster.data?.members ?? []).filter(located).filter((candidate) =>
+    candidate.id !== member.id && candidate.server === member.server && candidate.region === member.region,
+  );
+  return (
+    <div className="panel">
+      <Scene key={`${member.id}/${member.server}/${member.region}`} focus={member}
+        members={[member, ...members]} at={roster.data?.now ?? Math.floor(Date.now() / 1000)}
+        draft={draft} onDraft={onDraft} />
+    </div>
+  );
+}
+
 export function WorldMap({
   character,
   embedded = false,
@@ -592,7 +617,7 @@ export function WorldMap({
                   character={focus}
                   csrf={session.data.csrf_token}
                   canWrite
-                  compact
+                  variant="compact"
                 />
               )}
           </>

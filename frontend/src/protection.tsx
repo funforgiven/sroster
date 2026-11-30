@@ -29,8 +29,8 @@ function value(field: Field, data: Profile) {
   };
   return setting.toLocaleString() + suffix[field.unit];
 }
-export function SavedProtection({ id }: { id: string }) {
-  const [open, setOpen] = useState(false);
+export function SavedProtection({ id, expanded = false }: { id: string; expanded?: boolean }) {
+  const [open, setOpen] = useState(expanded);
   const [section, setSection] = useState("Potions");
   const query = useQuery({
     meta: { characterAccess: true },
@@ -44,6 +44,7 @@ export function SavedProtection({ id }: { id: string }) {
   return (
     <details
       className="panel profile-settings"
+      open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary>Saved protection settings</summary>

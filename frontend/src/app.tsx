@@ -21,7 +21,8 @@ import { Button, buttonVariants } from "./components/ui/button";
 import { post } from "./lib/api";
 import { useSession } from "./lib/session";
 import { useLiveRoster } from "./lib/live";
-import { CharacterView, PartyView } from "./roster";
+import { PartyView } from "./roster";
+import { parseCharacterPanel, type CharacterPanel } from "./lib/character-panels";
 import "./app.css";
 
 const queries = new QueryClient({
@@ -134,6 +135,8 @@ const account = createRoute({
 const preferences = createRoute({
   getParentRoute: () => root,
   path: "/preferences",
+  validateSearch: (search: Record<string, unknown>): { section?: "appearance" | "features" } =>
+    search.section === "appearance" || search.section === "features" ? { section: search.section } : {},
   component: lazyRouteComponent(() => import("./preferences"), "Preferences"),
 });
 const party = createRoute({
@@ -141,15 +144,18 @@ const party = createRoute({
   path: "/",
   component: () => <PartyView csrf={useSession().data?.csrf_token ?? ""} />,
 });
+const CharacterView = lazyRouteComponent(() => import("./character"), "CharacterView");
 const character = createRoute({
   getParentRoute: () => root,
   path: "/characters/$id",
-  component: () => (
-    <CharacterView
-      id={character.useParams().id}
-      csrf={useSession().data?.csrf_token ?? ""}
-    />
-  ),
+  validateSearch: (search: Record<string, unknown>): { panel?: CharacterPanel } => ({
+    panel: parseCharacterPanel(search.panel),
+  }),
+  component: () => {
+    const { id } = character.useParams();
+    const { panel } = character.useSearch();
+    return <CharacterView key={id} id={id} panel={panel} />;
+  },
 });
 const installs = createRoute({
   getParentRoute: () => root,

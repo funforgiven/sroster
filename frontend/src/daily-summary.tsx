@@ -98,7 +98,7 @@ export function TodayPanel() {
     <section className="panel" aria-label="Today">
       <h2>Today</h2>
       <div className="actions">
-        <Link to="/preferences">Change what gold counts</Link>
+        <Link to="/preferences" search={{ section: "features" }}>Change what gold counts</Link>
         <Link to="/history" search={{ view: "summary" }}>Day summary</Link>
       </div>
       {result.error ? (

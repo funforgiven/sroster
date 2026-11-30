@@ -209,14 +209,17 @@ function Charts({ id, initialMark }: { id: number; initialMark?: string }) {
 export default function Statistics({
   id,
   mark,
+  expanded = false,
 }: {
   id: number;
   mark?: string;
+  expanded?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(expanded);
   return (
     <details
       className="panel"
+      open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>Statistics history</summary>

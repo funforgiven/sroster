@@ -173,7 +173,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
                 ))}
               </select>
             </label>
-            <Link to="/preferences">Gold preferences</Link>
+            <Link to="/preferences" search={{ section: "features" }}>Gold preferences</Link>
           </>
         ) : (
           <Link to="/history" search={{ view: "gold" }}>Show roster gold history</Link>

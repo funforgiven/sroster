@@ -125,14 +125,17 @@ export function Gameplay({
   csrf,
   canWrite,
   character,
-  compact = false,
+  variant,
 }: {
   id: string;
   csrf: string;
   canWrite: boolean;
   character: Character;
-  compact?: boolean;
+  variant: "compact" | "training" | "players";
 }) {
+  const compact = variant === "compact";
+  const training = variant === "training";
+  const players = variant === "players";
   const queries = useQueryClient();
   const area = trainingArea(character);
   const [confirm, setConfirm] = useState<BotAction | null>(null);
@@ -183,10 +186,10 @@ export function Gameplay({
   return (
     <section
       className={compact ? "map-bot-controls" : "panel"}
-      aria-label="Bot controls"
+      aria-label={players ? "Player tracking" : "Bot controls"}
     >
-      {!compact && <h2>Bot controls</h2>}
-      {canWrite && (
+      {!compact && <h2>{players ? "Nearby players" : "Bot controls"}</h2>}
+      {!players && canWrite && (
         <div className="actions">
           {actions.map((action) => (
             <Button
@@ -224,7 +227,7 @@ export function Gameplay({
           </Button>
         </div>
       )}
-      {!compact && canWrite && character.radius_controls === true && area && (
+      {training && canWrite && character.radius_controls === true && area && (
         <RadiusEditor
           key={JSON.stringify(area)}
           area={area}
@@ -238,7 +241,7 @@ export function Gameplay({
           }
         />
       )}
-      {!compact && canWrite &&
+      {training && canWrite &&
         (["set_profile", "set_training_area"] as const).map((action) => (
           <NativeSelectionCommand
             key={action}
@@ -250,10 +253,9 @@ export function Gameplay({
             }}
           />
         ))}
-      {!compact && (typeof character.tracing === "boolean" ||
+      {players && (typeof character.tracing === "boolean" ||
         Array.isArray(character.trace_targets) || character.stop_trace_controls === true) && (
         <section aria-label="Nearby players">
-          <h3>Nearby players</h3>
           {character.online && typeof character.tracing === "boolean" && (
             <p>{character.tracing ? "Tracing a player" : "Trace inactive"}</p>
           )}
@@ -289,6 +291,9 @@ export function Gameplay({
             </div>
           )}
         </section>
+      )}
+      {players && !Array.isArray(character.trace_targets) && (
+        <p>Nearby player observations are unavailable for this report.</p>
       )}
       {submit.error && <p role="alert">{submit.error.message}</p>}
       {history.error && <p role="alert">{history.error.message}</p>}

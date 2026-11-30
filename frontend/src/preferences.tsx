@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useSearch } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
 import { goldAmount, goldComponents, todayGoldKey, useTodayGold, type GoldSelection } from "./lib/gold";
+import { appearanceKey, appearancePath, useAppearance, type Appearance } from "./lib/appearance";
 
 type Selection = {
   revision: number;
@@ -20,6 +22,92 @@ const queryKey = ["gold-preferences"];
 const modes = [["summed", "All summed"], ["by_group", "By group"]] as const;
 
 export function Preferences() {
+  const { section = "appearance" } = useSearch({ from: "/preferences" });
+  return (
+    <>
+      <h1>Preferences</h1>
+      <nav aria-label="Preference categories" className="preference-categories">
+        <Link to="/preferences" search={{ section: "appearance" }}
+          activeOptions={{ exact: true, includeSearch: true }}
+          aria-current={section === "appearance" ? "page" : undefined}>
+          Appearance
+        </Link>
+        <Link to="/preferences" search={{ section: "features" }}
+          activeOptions={{ exact: true, includeSearch: true }}
+          aria-current={section === "features" ? "page" : undefined}>
+          Features
+        </Link>
+      </nav>
+      {section === "appearance" ? <AppearanceSettings /> : <GoldSettings />}
+    </>
+  );
+}
+
+function AppearanceSettings() {
+  const { data: session } = useSession();
+  const cache = useQueryClient();
+  const query = useAppearance();
+  const [draft, setDraft] = useState<Appearance>();
+  const save = useMutation({
+    mutationFn: (appearance: Appearance) => api<Appearance>(appearancePath, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": session?.csrf_token ?? "" },
+      body: JSON.stringify(appearance),
+    }),
+    onSuccess: (next) => {
+      cache.setQueryData(appearanceKey, next);
+      setDraft(undefined);
+    },
+  });
+  const value = draft ?? query.data;
+  const readOnly = session?.user?.locked || save.isPending;
+  return (
+    <section className="panel" aria-labelledby="character-page-preference">
+      <h2 id="character-page-preference">Character page</h2>
+      <p>Applies to your account across browsers.</p>
+      {query.error && <p role="alert">{query.error.message}</p>}
+      {query.isPending && <p role="status">Loading appearance…</p>}
+      {value && (
+        <form className="stack" onSubmit={(event) => {
+          event.preventDefault();
+          if (draft && !readOnly) save.mutate(draft);
+        }}>
+          <fieldset disabled={readOnly}>
+            <legend>Navigation</legend>
+            <div className="stack">
+              {([
+                ["full", "Full", "Show Monitor, Bot, Social and Economy groups."],
+                ["simple", "Simple", "Keep common panels in view and place the rest under More."],
+              ] as const).map(([style, label, description]) => (
+                <label key={style}>
+                  <input type="radio" name="character-page" checked={value.character_page === style}
+                    onChange={() => setDraft({ revision: value.revision, character_page: style })} />{" "}
+                  <strong>{label}</strong> · {description}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <div className="actions">
+            <Button type="submit" disabled={!draft || readOnly}>Save appearance</Button>
+            {draft && (
+              <Button type="button" variant="outline" disabled={save.isPending} onClick={() => {
+                setDraft(undefined);
+                save.reset();
+                void query.refetch();
+              }}>
+                Discard and reload
+              </Button>
+            )}
+          </div>
+          {save.error && <p role="alert">{save.error.message}</p>}
+          {save.isSuccess && !draft && <p role="status">Appearance saved.</p>}
+        </form>
+      )}
+    </section>
+  );
+}
+
+function GoldSettings() {
   const { data: session } = useSession();
   const cache = useQueryClient();
   const today = useTodayGold();
@@ -59,8 +147,6 @@ export function Preferences() {
   });
   const readOnly = session?.user?.locked || save.isPending;
   return (
-    <>
-      <h1>Preferences</h1>
       <section className="panel" aria-labelledby="gold-preferences-title">
         <h2 id="gold-preferences-title">Gold</h2>
         {query.error && <p role="alert">{query.error.message}</p>}
@@ -161,6 +247,5 @@ export function Preferences() {
           </form>
         )}
       </section>
-    </>
   );
 }

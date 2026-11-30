@@ -38,6 +38,7 @@ Register a confidential web client with the existing ZITADEL organization and en
 cargo test --manifest-path backend/Cargo.toml
 npm --prefix frontend run build
 npm --prefix frontend run test:chat
+npm --prefix frontend run test:character-navigation
 python3 -m unittest discover -s plugin/tests
 ```
 
