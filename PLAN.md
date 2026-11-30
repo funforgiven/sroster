@@ -1173,6 +1173,8 @@ Two disposable browser sessions checked an older character outside the 24-hour r
 
 ## Implementation milestones and dependencies
 
+The operator requested a code-first implementation pass on 2026-11-30. Continue writing features and regression tests. The final verification pass will run the suites, exercise browser and native flows, and fix failures before parity and deployment are assessed. Earlier dated test results remain evidence for the revisions they covered.
+
 A milestone closes when its Sroster API, browser and corresponding fixture or live checks pass. The reference settings register above supplies the individual native configuration controls. Its observed status records reference evidence only.
 
 | Milestone | Depends on | Completion evidence still required |

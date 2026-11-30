@@ -9,7 +9,7 @@ Include 3D in feature parity. Audit its behavior with the other features, and st
 - Use Vite, React and TypeScript for the frontend, with TanStack Router and Query and shadcn/ui components built on Base UI. Use Rust with Axum for the backend, with an HTTP API and authenticated WebSockets for live data.
 - Build the frontend and backend as independently runnable and deployable applications. The frontend owns rendering, navigation and presentation. The backend owns authentication, authorization, persistence, the plugin protocol and gameplay operations.
 - Every user-facing read, command, settings change, share and live update must be available through the documented API with the same permissions and results. The frontend consumes those endpoints. Keep business rules and data access in the backend; avoid coupling UI features to backend templates or HTML fragments.
-- Deliver each feature with its API contract, server-side permission checks and direct API tests. Exercise the same behavior through the frontend before marking parity complete. Keep the browser session server-managed and protect state changes against CSRF across the deployment boundary.
+- Deliver each feature with its API contract, server-side permission checks and direct API tests. Exercise the same behavior through the frontend in the final verification pass before marking parity complete. Keep the browser session server-managed and protect state changes against CSRF across the deployment boundary.
 
 ## Repository structure and engineering principles
 
@@ -20,10 +20,11 @@ Include 3D in feature parity. Audit its behavior with the other features, and st
 
 ## Development and operations
 
-- Commit and push progress in small, coherent increments so work is visible on GitHub. Use Conventional Commit messages, run the checks relevant to each change, and verify the push to the working branch.
+- Commit and push progress in small, coherent increments so work is visible on GitHub. Use Conventional Commit messages and verify the push to the working branch.
+- During feature implementation, write regression tests alongside the code and defer running tests, builds, and runtime rehearsals to the final verification pass. Record pending checks in `PLAN.md`. At the end, run the suites and parity checks, fix failures, and verify the corrected behavior before preparing the production cutover.
 - Run the application locally during development. Give the plugin on Gorgonzola a LAN-reachable development endpoint and a separate, revocable installation credential. Keep production publishing and the current monitor working during development.
 - Use the sibling [infra repository](../infra/) for Gorgonzola access, identity configuration, networking, secrets, and deployment. Use the [Legion operating notes](../lsro-legion/AGENTS.md) for phBot instances, character identity, and party operations. Follow the [PiKVM runbook](../infra/deployments/homelab/pikvm/README.md) when using the console.
-- Test plugin installs and updates on Gorgonzola. Start with Rooftrollen (the Blade), verify fresh data, then roll out to the other five owned instances. Limit reversible live-command tests to the Blade and restore its previous state. Keep credentials, agent tokens, chat keys, and login codes out of Git, diagnostics, and captures.
+- In the final verification pass, test plugin installs and updates on Gorgonzola. Start with Rooftrollen (the Blade), verify fresh data, then roll out to the other five owned instances. Limit reversible live-command tests to the Blade and restore its previous state. Keep credentials, agent tokens, chat keys, and login codes out of Git, diagnostics, and captures.
 - Keep the dated feature evidence, implementation status, and release criteria in [PLAN.md](PLAN.md). Deploy to `sroster.fahrican.com` through infra after demonstrating parity with SROverseer's noncommercial features and the [existing party monitor](../infra/deployments/homelab/cluster/apps/legion-party/README.md). Retire the old monitor after side-by-side production verification.
 
 ## Identity and sharing
