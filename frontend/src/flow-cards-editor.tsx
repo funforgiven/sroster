@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "./components/ui/button";
 
 export type FlowBlock<Kind extends string> = { kind: Kind; width: 1 | 2; visible: boolean };
@@ -9,12 +9,14 @@ export function FlowCardsEditor<Kind extends string>({
   label,
   update,
   saving,
+  visibilityControl,
 }: {
   blocks: FlowBlock<Kind>[];
   titles: Record<Kind, string>;
   label: string;
   update: (blocks: FlowBlock<Kind>[]) => void;
   saving: boolean;
+  visibilityControl?: (block: FlowBlock<Kind>) => ReactNode;
 }) {
   const [drag, setDrag] = useState<Kind | null>(null);
   function move(from: Kind, to: Kind) {
@@ -79,13 +81,13 @@ export function FlowCardsEditor<Kind extends string>({
             >
               {b.width}/2
             </Button>
-            <Button
+            {visibilityControl?.(b) ?? <Button
               variant="outline"
               disabled={saving}
               onClick={() => change(b.kind, { visible: !b.visible })}
             >
               {(b.visible ? "Hide " : "Show ") + titles[b.kind]}
-            </Button>
+            </Button>}
           </div>
         </li>
       ))}

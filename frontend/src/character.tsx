@@ -31,10 +31,6 @@ const PartyRoster = lazy(() => import("./social").then((m) => ({ default: m.Part
 const GuildRoster = lazy(() => import("./social").then((m) => ({ default: m.GuildRoster })));
 const AcademyRoster = lazy(() => import("./social").then((m) => ({ default: m.AcademyRoster })));
 
-const vitals = {
-  hp: "HP", hp_max: "Max HP", mp: "MP", mp_max: "Max MP", dead: "Dead",
-  xp: "XP", max_xp: "Next level", xp_rate: "XP/min", sp: "SP",
-};
 const job = { job_type: "Type", job_name: "Nickname", job_level: "Level", job_xp: "EXP", job_max_xp: "Next level" };
 const equipment = {
   weapon: "Weapon", shield: "Shield", durability: "Lowest durability", masteries: "Masteries", buffs: "Active buffs",
@@ -44,7 +40,6 @@ const training = {
   radius: "Radius", pick_radius: "Pickup radius", party_size: "Party size", mobs: "Nearby monsters",
 };
 const supplies = { gold: "Gold", bank_gold: "Storage gold", free_slots: "Free slots", potions: "Potions", scrolls: "Scrolls" };
-const pace = { xp_per_hour: "XP per hour", sp_per_hour: "SP per hour", gold_per_hour: "Gold per hour", kills_per_hour: "Kills per hour" };
 
 function RecentCharacterEvents({ id, kind }: { id: number; kind: "drops" | "death" }) {
   const drops = kind === "drops";
@@ -176,12 +171,10 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
 
   function renderPanel() {
     switch (active) {
-      case "overview": return <OverviewLayout id={character.id} cards={{
-        now: <Fields title="Now" character={character} fields={vitals} />,
+      case "overview": return <OverviewLayout character={character} cards={{
         map: <Suspense fallback={<p role="status">Opening live map…</p>}>
           <CharacterMap member={{ ...character, access }} draft={mapDraft} onDraft={setMapDraft} />
         </Suspense>,
-        pace: <Fields title="Pace" character={character} fields={pace} />,
         drops: <RecentCharacterEvents id={character.id} kind="drops" />,
         deaths: <RecentCharacterEvents id={character.id} kind="death" />,
         controls: <section className="panel">
