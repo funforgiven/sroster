@@ -83,7 +83,7 @@ export function CharacterQuests({ id, character, csrf, canWrite }: {
         onClick={() => setView(name)}>{name}</Button>)}
     </div>
     {view === "Active" && <ActiveQuests id={id} />}
-    {view === "All" && <AllQuests id={id} />}
+    {view === "All" && <AllQuests id={id} character={character} csrf={csrf} canWrite={canWrite} />}
     <SavedProfileSettings id={id} character={character} csrf={csrf} canWrite={canWrite} panel="quest_options"
       section="Options" visible={view === "Options"} />
   </div>;

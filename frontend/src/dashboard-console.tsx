@@ -44,6 +44,7 @@ const actionNames: Record<string, string> = {
   set_attack: "Save attack settings",
   set_pet: "Save pet settings",
   set_quest_options: "Save quest options",
+  edit_quest_rules: "Save quest rules",
   set_town: "Save town settings",
   set_party: "Save party settings",
   set_training: "Save training settings",

@@ -2099,8 +2099,83 @@ class CharacterRulePublisher:
             self.delivered = None
 
 
+QUEST_RULE_FLAGS = {"enabled", "return_scroll"}
+QUEST_RULE_LIMIT = 8192
+QUEST_RULE_EDIT_LIMIT = 100
+
+
+def project_quest_rules(db):
+    rows = []
+    for quest_id, code, enabled, turn_in, script in db.execute(
+        """SELECT id,quest_servername,enabled,return_scroll,
+           CASE WHEN typeof(script)='text' THEN length(script)>0 END
+           FROM quest ORDER BY id LIMIT ?""", (QUEST_RULE_LIMIT + 1,),
+    ):
+        if social_int(quest_id, 0, 2**32 - 1) is None or not valid_label(code):
+            return None
+        rows.append({"id": quest_id, "code": code, "enabled": social_flag(enabled),
+                     "return_scroll": social_flag(turn_in), "has_script": social_flag(script)})
+    return rows if len(rows) <= QUEST_RULE_LIMIT else None
+
+
+def read_quest_rules(server, name):
+    return read_character_rules(server, name, project_quest_rules)
+
+
+def can_edit_quest_rules(config, me, _saved=None):
+    return (matches(config.get("quest_rule_characters"), me)
+            and setting_enabled(config, me, "quest_rules", "get_config_path"))
+
+
+def save_quest_rules(source, session, params):
+    try:
+        import sqlite3
+    except ImportError:
+        return False
+    targets, changes = params["quests"], params["changes"]
+    if (not isinstance(targets, list) or not 1 <= len(targets) <= QUEST_RULE_EDIT_LIMIT
+            or any(not isinstance(target, dict) or target.keys() != {"id", "code"}
+                   or social_int(target["id"], 0, 2**32 - 1) is None or not valid_label(target["code"])
+                   for target in targets)
+            or not isinstance(changes, dict) or not changes or not changes.keys() <= QUEST_RULE_FLAGS
+            or any(type(value) is not bool for value in changes.values())):
+        return False
+    wanted = {target["id"]: target["code"] for target in targets}
+    if len(wanted) != len(targets):
+        return False
+    db = sqlite3.connect(source.as_uri() + "?mode=rw", uri=True, timeout=0.2)
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name='quest'").fetchone():
+                return False
+            rows = project_quest_rules(db)
+            revision = character_rules_revision(session, "quest-rules", rows)
+            if revision is None or revision != params["expected_revision"]:
+                return False
+            selected = [row for row in rows if row["id"] in wanted]
+            if (len(selected) != len(wanted) or any(row["code"] != wanted[row["id"]] for row in selected)
+                    or any(row[key] is None for row in selected for key in changes)
+                    or all(row[key] == value for row in selected for key, value in changes.items())):
+                return False
+            assignments = ",".join(key + "=?" for key in changes)
+            values = tuple(int(value) for value in changes.values())
+            fields = ",".join(changes)
+            for quest_id, code in wanted.items():
+                where = (quest_id, code)
+                changed = db.execute(f"UPDATE quest SET {assignments} WHERE id=? AND quest_servername=?", values + where)
+                observed = db.execute(f"SELECT {fields} FROM quest WHERE id=? AND quest_servername=?", where).fetchone()
+                if changed.rowcount != 1 or observed != values:
+                    db.rollback()
+                    return False
+        return True
+    finally:
+        db.close()
+
+
 pick_rules = CharacterRulePublisher("pick-rules", "pick_rule_characters", "rows", read_pick_rules, can_edit_pick_rules)
 town_buy = CharacterRulePublisher("town-buy", "town_buy_characters", "items", read_town_buy, can_edit_town_buy)
+quest_rules = CharacterRulePublisher("quest-rules", "quest_rule_characters", "rows", read_quest_rules, can_edit_quest_rules)
 
 
 def mastery_observation(config, me, native_masteries, native_skills):
@@ -3363,6 +3438,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     profile = read_native_profile(*protection) if protection is not None else None
     pick_rules.observe(config, data, scope, profile)
     town_buy.observe(config, data, scope, profile)
+    quest_rules.observe(config, data, scope, profile)
     if training_read:
         data.update(training_choices(profile, training) or {})
     active_profile = data.get("profile")
@@ -3464,6 +3540,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 last_quest_catalog = None
     pick_rules.send(config, envelope, scope[-1])
     town_buy.send(config, envelope, scope[-1])
+    quest_rules.send(config, envelope, scope[-1])
     if social is not None:
         snapshot = (scope, data["game_session"], data.get("guild"), social)
         now = time.monotonic()
@@ -4346,6 +4423,26 @@ def change_town_buy(config, me, cmd):
     return True
 
 
+def change_quest_rules(config, me, cmd):
+    global next_report
+    params = cmd.get("parameters")
+    if (not isinstance(params, dict)
+            or params.keys() != {"profile", "catalog_revision", "expected_revision", "quests", "changes"}
+            or not same_game_session(config, me, cmd) or not can_edit_quest_rules(config, me)
+            or not valid_profile_name(params["profile"]) or get_profile() != params["profile"]
+            or params["profile"].casefold() == PROFILE_HOLD.casefold()):
+        return False
+    catalog = read_quest_catalog(config, me["server"], None)
+    if catalog is None or catalog[0] != params["catalog_revision"]:
+        return False
+    source = character_db_path(me["server"], me["name"])
+    if source is None or not save_quest_rules(source, game_session_id(game_epoch), params):
+        return False
+    quest_rules.dirty.set()
+    next_report = 0
+    return True
+
+
 # Retain the native name so earlier versions' interrupted handoffs can recover.
 PROFILE_HOLD = "SrosterMasteryWrite"
 PROFILE_WRITES = {
@@ -4937,6 +5034,8 @@ def handle_command():
                 success = change_pick_rules(cfg, me, cmd)
             elif cmd.get("action") == "edit_town_buy":
                 success = change_town_buy(cfg, me, cmd)
+            elif cmd.get("action") == "edit_quest_rules":
+                success = change_quest_rules(cfg, me, cmd)
             elif cmd.get("action") in PROFILE_WRITES:
                 success = profile_writer.start(cfg, target, me, cmd)
                 if success is None:
@@ -4981,7 +5080,7 @@ def handle_command():
     except Exception:
         success = False
     ack_options = {}
-    if cmd.get("action") in (*PROFILE_WRITES, "edit_pick_rules", "edit_town_buy",
+    if cmd.get("action") in (*PROFILE_WRITES, "edit_pick_rules", "edit_town_buy", "edit_quest_rules",
                              "reverse_return", "start_trade", "stop_trade",
                              *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]

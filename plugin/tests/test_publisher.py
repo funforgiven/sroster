@@ -2505,6 +2505,37 @@ class PublisherTests(unittest.TestCase):
             self.assertNotEqual(updated["pick_rules_revision"], initial["pick_rules_revision"])
             self.assertFalse(dispatch({**params, "expected_revision": updated["pick_rules_revision"]}))
 
+    def test_quest_rule_edits_bind_ids_and_codes_and_preserve_native_scripts(self):
+        source = self.root / "Legion_Blade.db3"
+        with sqlite3.connect(source) as db:
+            db.executescript("""CREATE TABLE quest(id INTEGER PRIMARY KEY, quest_servername TEXT, enabled BOOLEAN,
+                return_scroll BOOLEAN, script TEXT);
+                INSERT INTO quest VALUES (0,'Q_ZERO',0,0,'local-only-fixture'),(7,'Q_SEVEN',0,1,''),
+                    (9,'Q_NINE',NULL,0,''),(22,'Q_OTHER',0,0,'');
+                CREATE TABLE unrelated(value TEXT);
+                INSERT INTO unrelated VALUES ('preserved');""")
+        rows = self.plugin.read_quest_rules("Legion", "Blade")
+        self.assertEqual(rows[0], {"id": 0, "code": "Q_ZERO", "enabled": False, "return_scroll": False, "has_script": True})
+        self.assertIsNone(rows[2]["enabled"])
+        self.assertNotIn("local-only-fixture", json.dumps(rows))
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        revision = self.plugin.character_rules_revision(session, "quest-rules", rows)
+        params = {"quests": [{"id": 0, "code": "Q_ZERO"}, {"id": 7, "code": "Q_SEVEN"}],
+                  "expected_revision": revision, "changes": {"enabled": True, "return_scroll": True}}
+        for invalid in ({"quests": [{"id": 0, "code": "Q_WRONG"}]},
+                        {"quests": [params["quests"][0]] * 2},
+                        {"quests": [*params["quests"], {"id": 9, "code": "Q_NINE"}]},
+                        {"changes": {"script": True}}, {"changes": {"enabled": 1}}):
+            self.assertFalse(self.plugin.save_quest_rules(source, session, {**params, **invalid}))
+        self.assertEqual(self.plugin.read_quest_rules("Legion", "Blade"), rows)
+        self.assertTrue(self.plugin.save_quest_rules(source, session, params))
+        self.assertFalse(self.plugin.save_quest_rules(source, session, params))
+        with sqlite3.connect(source) as db:
+            self.assertEqual(db.execute("SELECT id,enabled,return_scroll,script FROM quest ORDER BY id").fetchall(), [
+                (0, 1, 1, "local-only-fixture"), (7, 1, 1, ""), (9, None, 0, ""), (22, 0, 0, ""),
+            ])
+            self.assertEqual(db.execute("SELECT value FROM unrelated").fetchone(), ("preserved",))
+
     def test_town_buy_catalog_and_save_keep_other_items_and_tables_unchanged(self):
         from uuid import uuid4
 

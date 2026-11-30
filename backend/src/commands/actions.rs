@@ -260,6 +260,7 @@ pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
         }
         crate::pick_rules::EDIT_ACTION => Ok(serde_json::json!(crate::pick_rules::Edit::parse(value)?)),
         crate::town_buy::EDIT_ACTION => Ok(serde_json::json!(crate::town_buy::Edit::parse(value)?)),
+        crate::quest_catalog::rules::EDIT_ACTION => Ok(serde_json::json!(crate::quest_catalog::rules::Edit::parse(value)?)),
         "set_auto_mastery" => super::mastery::parameters(value),
         "set_training_radius" => Ok(serde_json::json!(RadiusChange::parse(value)?)),
         "set_training_area" => Ok(serde_json::json!(AreaChange::parse(value)?)),
@@ -316,6 +317,8 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
         crate::pick_rules::EDIT_ACTION => crate::pick_rules::Edit::parse(parameters.clone())
             .is_ok_and(|edit| edit.matches(report)),
         crate::town_buy::EDIT_ACTION => crate::town_buy::Edit::parse(parameters.clone())
+            .is_ok_and(|edit| edit.matches(report)),
+        crate::quest_catalog::rules::EDIT_ACTION => crate::quest_catalog::rules::Edit::parse(parameters.clone())
             .is_ok_and(|edit| edit.matches(report)),
         crate::profile_settings::restore::ACTION => crate::profile_settings::restore::Restore::parse(parameters.clone())
             .is_ok_and(|restore| restore.matches(report)),

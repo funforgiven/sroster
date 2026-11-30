@@ -30,8 +30,10 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
         (status, serde_json::from_slice::<Value>(&bytes).unwrap())
     };
     let rev = "a".repeat(64);
+    let rule_rev = "c".repeat(64);
     let report = |at, revision: Option<&str>| json!({
         "server":"Legion","name":"Blade","at":at,"version":1,"level":114,"quest_catalog_revision":revision,
+        "profile":"Hunt","bot_controls":true,"quest_rules_revision":revision.map(|_| rule_rev.as_str()),"quest_rules_edit":true,
         "activity":{"quests":[
             {"id":44,"name":"Fixture","code":"Q_ALPHA","npcs":[],"completed":false},
             {"id":71,"name":"Fixture","code":"Q_OTHER","npcs":[],"completed":false}
@@ -63,6 +65,48 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     assert_eq!(read("?q=TEST%20SHADE").await.1["total"], 1);
     assert_eq!(read("?active=true").await.1["rows"], json!([quests[1]]));
     assert_eq!(read("?limit=0").await.0, 400);
+    let rules = json!([
+        {"id":0,"code":"Q_GACHA","enabled":false,"return_scroll":false,"has_script":true},
+        {"id":44,"code":"Q_ALPHA","enabled":true,"return_scroll":false,"has_script":null},
+        {"id":71,"code":"Q_WRONG","enabled":false,"return_scroll":true,"has_script":false}
+    ]);
+    let rule_frame = |rows| json!({"server":"Legion","name":"Blade","at":now,"revision":rule_rev,"rows":rows});
+    let mut private = rules.clone();
+    private[0]["script"] = json!("local-only-fixture");
+    assert_eq!(publish("/v1/quest-rules", rule_frame(private)).await, 422);
+    assert_eq!(publish("/v1/quest-rules", rule_frame(rules.clone())).await, 204);
+    assert_eq!(publish("/v1/quest-rules", rule_frame(json!([]))).await, 409);
+    let saved = read("?sort=enabled&direction=desc").await.1;
+    assert_eq!(saved["rows"][0]["id"], 44);
+    assert_eq!(saved["rows"][1]["automation"]["has_script"], true);
+    assert!(saved["rows"][2]["automation"].is_null());
+    assert!(saved["edit_profile"].is_null());
+    let queue = async |targets: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={viewer}"))
+        .header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"edit_quest_rules","request_id":uuid::Uuid::new_v4(),"parameters":{
+            "profile":"Hunt","catalog_revision":rev,"expected_revision":rule_rev,"quests":targets,
+            "changes":{"enabled":true,"return_scroll":true},
+        }}).to_string())).unwrap()).await.unwrap().status();
+    let targets = json!([{"id":0,"code":"Q_GACHA"},{"id":44,"code":"Q_ALPHA"}]);
+    assert_eq!(queue(targets.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("").await.1["edit_profile"], "Hunt");
+    assert_eq!(queue(json!([{"id":71,"code":"Q_LOCAL"}])).await, 409);
+    assert_eq!(queue(json!([{"id":0,"code":"Q_GACHA"},{"id":0,"code":"Q_GACHA"}])).await, 400);
+    assert_eq!(queue(targets.clone()).await, 202);
+    let claimed = api.clone().oneshot(Request::post("/v1/commands/next")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"server":"Legion","name":"Blade"}).to_string())).unwrap()).await.unwrap();
+    assert_eq!(claimed.status(), 200);
+    let claimed: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 32768).await.unwrap()).unwrap();
+    assert_eq!(claimed["command"]["action"], "edit_quest_rules");
+    assert_eq!(claimed["command"]["parameters"]["quests"], targets);
     assert_eq!(publish("/v1/report", report(now + 1, None)).await, 204);
     assert_eq!(read("").await.1["status"], "unavailable");
     assert_eq!(publish("/v1/quest-catalog", frame(now, &rev, quests)).await, 409);

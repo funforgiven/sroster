@@ -41,6 +41,7 @@ const labels: Record<string, string> = {
   set_bot_notifications: "Save bot notification settings",
   set_pet: "Save pet settings",
   set_quest_options: "Save quest options",
+  edit_quest_rules: "Save quest rules",
   set_pick_filter: "Save pick filter settings",
   edit_pick_rules: "Save selected item rules",
   edit_town_buy: "Save Town Buy rule",

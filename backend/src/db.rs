@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 65;
+const SCHEMA_VERSION: i64 = 66;
 
 #[derive(Clone)]
 pub struct App {
@@ -231,6 +231,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_65_adds_quest_rules_and_keeps_quest_option_commands() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let schema = include_str!("schema.sql").replace(",'edit_quest_rules'", "");
+        db.execute_batch(&schema).unwrap();
+        db.execute_batch("DROP TABLE quest_rule_frames;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(65,'previous','request',1,1,1,'set_quest_options','done',1,60);
+            PRAGMA user_version=65;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands g JOIN command_accounts a ON a.command=g.id
+            WHERE g.id='previous' AND g.rowid=65 AND g.status='done' AND a.account=1")
+            .unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM quest_rule_frames").unwrap().exists([]).unwrap());
+        db.execute("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('quest','request-quest',1,1,1,'edit_quest_rules','queued',2,60)", []).unwrap();
+    }
 
     #[test]
     fn version_64_adds_quest_options_and_preserves_pet_settings() {

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::{Json, extract::{Path, Query, State}, http::{HeaderMap, StatusCode}};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -11,6 +11,8 @@ use crate::{
     roster::VISIBLE,
     telemetry::{ReportTarget, hex_revision, installation_hash, label},
 };
+
+pub(crate) mod rules;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -94,6 +96,9 @@ enum Sort {
     Npc,
     Monster,
     Level,
+    Enabled,
+    ReturnScroll,
+    Script,
 }
 
 #[derive(Deserialize)]
@@ -132,26 +137,35 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     }
     let term = term.to_lowercase();
     app.db(move |db| {
-        let (expected, at, raw, active, fresh): (Option<String>, Option<i64>, Option<String>, Option<String>, bool) = db.query_row(
+        let (expected, at, raw, active, fresh, rule_revision, native_rules, edit_profile): (
+            Option<String>, Option<i64>, Option<String>, Option<String>, bool, Option<String>, Option<String>, Option<String>,
+        ) = db.query_row(
             &format!("SELECT CASE WHEN i.revoked_at IS NULL AND i.id IS NOT NULL
                  THEN json_extract(c.latest,'$.quest_catalog_revision') END,
-                 f.at,f.quests,json_extract(a.observations,'$.quests'),unixepoch(c.received_at)>=unixepoch()-90
+                 f.at,f.quests,json_extract(a.observations,'$.quests'),unixepoch(c.received_at)>=unixepoch()-90,
+                 r.revision,r.rules, CASE WHEN {play} AND json_extract(c.latest,'$.quest_rules_edit')=1
+                     THEN json_extract(c.latest,'$.profile') END
              FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
              LEFT JOIN quest_catalog_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
                  AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.quest_catalog_revision')
              LEFT JOIN activity_frames a ON a.character=c.id AND a.at=c.reported_at AND ?3
-             WHERE c.id=?2 AND {VISIBLE}"),
+             LEFT JOIN quest_rule_frames r ON r.character=c.id AND r.installation=i.id AND i.revoked_at IS NULL
+                 AND r.account IS c.account_id AND r.revision=json_extract(c.latest,'$.quest_rules_revision')
+             WHERE c.id=?2 AND {VISIBLE}", play=crate::commands::PLAY),
             params![viewer, id, filter.active.unwrap_or(false)], |row| {
-                Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?))
+                Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?))
             },
         )?;
         let Some(raw) = raw else {
             let status = if expected.is_some() { "waiting" } else { "unavailable" };
             return Ok(Json(json!({"status":status,"at":null,"fresh":false,"revision":expected,
-                "total":0,"rows":[],"next_offset":null})));
+                "total":0,"rows":[],"next_offset":null,"rules_revision":null,"edit_profile":null})));
         };
         let mut quests: Vec<Quest> = serde_json::from_str(&raw)
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Quest catalog unavailable."))?;
+        let native_rules: BTreeMap<_, _> = native_rules.as_deref().map(rules::decode).transpose()?.unwrap_or_default()
+            .into_iter().map(|row| (row.id, row)).collect();
+        let rule_for = |quest: &Quest| native_rules.get(&quest.id).filter(|row| row.code == quest.code);
         if filter.active == Some(true) {
             let active = active.as_deref().and_then(|raw| serde_json::from_str::<Vec<Value>>(raw).ok()).unwrap_or_default();
             let active: HashSet<_> = active.iter().filter_map(|quest| {
@@ -164,6 +178,9 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         match filter.sort.unwrap_or_default() {
             Sort::Id => quests.sort_unstable_by_key(|quest| quest.id),
             Sort::Level => quests.sort_unstable_by_key(|quest| (quest.level, quest.id)),
+            Sort::Enabled => quests.sort_unstable_by_key(|quest| (rule_for(quest).and_then(|row| row.enabled), quest.id)),
+            Sort::ReturnScroll => quests.sort_unstable_by_key(|quest| (rule_for(quest).and_then(|row| row.return_scroll), quest.id)),
+            Sort::Script => quests.sort_unstable_by_key(|quest| (rule_for(quest).and_then(|row| row.has_script), quest.id)),
             mode => quests.sort_by_cached_key(|quest| (match mode {
                 Sort::Npc => targets_label(&quest.npcs),
                 Sort::Monster => targets_label(&quest.monsters),
@@ -172,10 +189,18 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         }
         if descending { quests.reverse(); }
         let total = quests.len();
-        let rows: Vec<_> = quests.into_iter().skip(offset).take(limit).collect();
+        let rows: Vec<_> = quests.into_iter().skip(offset).take(limit).map(|quest| {
+            let automation = rule_for(&quest).map(|row| json!({
+                "enabled": row.enabled, "return_scroll": row.return_scroll, "has_script": row.has_script,
+            }));
+            let mut row = json!(quest);
+            if let Some(automation) = automation { row["automation"] = automation; }
+            row
+        }).collect();
         let next_offset = (offset + rows.len() < total).then_some(offset + rows.len());
+        let edit_profile = edit_profile.filter(|_| fresh && rule_revision.is_some());
         Ok(Json(json!({"status":"ready","at":at,"fresh":fresh,"revision":expected,"total":total,
-            "rows":rows,"next_offset":next_offset})))
+            "rows":rows,"next_offset":next_offset,"rules_revision":rule_revision,"edit_profile":edit_profile})))
     }).await
 }
 
