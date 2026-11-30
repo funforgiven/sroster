@@ -15,6 +15,10 @@ interface Settings {
   job: boolean;
   drops: boolean;
   session_totals: boolean;
+  theme: "light" | "dark";
+  scale: number;
+  drop_seconds: number;
+  keep_drops: boolean;
 }
 interface OverlayState {
   revision: number;
@@ -51,6 +55,8 @@ interface Panel {
 }
 interface Frame {
   corner: string;
+  theme: Settings["theme"];
+  scale: number;
   panels: Panel[];
   drops: {
     name: string;
@@ -61,6 +67,14 @@ interface Frame {
     attributes?: string[];
   }[];
   sample_expires_at?: number | null;
+  drop_expires_at?: number | null;
+}
+function refreshAfter(frame: Frame | undefined, interval: number) {
+  const expiry = Math.min(
+    frame?.sample_expires_at ?? Infinity,
+    frame?.drop_expires_at ?? Infinity,
+  );
+  return Math.max(250, Math.min(interval, expiry * 1000 - Date.now()));
 }
 const corners: Record<string, string> = {
   top_left: "Top left",
@@ -104,7 +118,11 @@ function Meter({
 }
 function Output({ frame }: { frame: Frame }) {
   return (
-    <div className={"stream-stage " + frame.corner} aria-label="Stream content">
+    <div
+      className={`stream-stage ${frame.corner} ${frame.theme}`}
+      style={{ zoom: frame.scale / 100 }}
+      aria-label="Stream content"
+    >
       {frame.panels.map((c, i) => (
         <article className="stream-card" key={i}>
           <div className="stream-title">
@@ -168,7 +186,7 @@ export function StreamSource() {
     enabled: !!token,
     retry: false,
     gcTime: 0,
-    refetchInterval: 3000,
+    refetchInterval: ({ state }) => refreshAfter(state.data, 3000),
     refetchIntervalInBackground: true,
     queryFn: () => publicRead<Frame>("/api/public/stream", token),
   });
@@ -255,6 +273,64 @@ function SettingsForm({
             ))}
           </select>
         </label>
+        <label>
+          Theme
+          <select
+            value={d.theme}
+            onChange={(e) =>
+              set({ ...d, theme: e.target.value as Settings["theme"] })
+            }
+          >
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+        </label>
+        <label>
+          Size
+          <select
+            value={d.scale}
+            onChange={(e) => set({ ...d, scale: Number(e.target.value) })}
+          >
+            {[75, 100, 125, 150].map((n) => (
+              <option key={n} value={n}>
+                {n}%
+              </option>
+            ))}
+          </select>
+        </label>
+        {d.drops && (
+          <>
+            <label>
+              Drop display
+              <select
+                value={d.keep_drops ? "keep" : "timed"}
+                onChange={(e) =>
+                  set({ ...d, keep_drops: e.target.value === "keep" })
+                }
+              >
+                <option value="timed">Show temporarily</option>
+                <option value="keep">Keep latest drops</option>
+              </select>
+            </label>
+            {!d.keep_drops && (
+              <label>
+                Drop duration
+                <select
+                  value={d.drop_seconds}
+                  onChange={(e) =>
+                    set({ ...d, drop_seconds: Number(e.target.value) })
+                  }
+                >
+                  {[5, 8, 12, 15, 20].map((n) => (
+                    <option key={n} value={n}>
+                      {n} seconds
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </>
+        )}
       </fieldset>
       <Button type="submit" disabled={pending}>
         Save overlay
@@ -304,12 +380,7 @@ export function Overlay({ csrf }: { csrf: string }) {
   const preview = useQuery({
     queryKey: ["overlay-preview"],
     queryFn: () => api<Frame>("/api/overlay/preview"),
-    refetchInterval: ({ state }) => {
-      const expires = state.data?.sample_expires_at;
-      return expires
-        ? Math.max(250, Math.min(5000, expires * 1000 - Date.now()))
-        : 5000;
-    },
+    refetchInterval: ({ state }) => refreshAfter(state.data, 5000),
   });
   const sample = useMutation({
     mutationFn: (kind: "characters" | "rare_drop" | "blue_drop") =>

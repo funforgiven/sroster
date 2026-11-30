@@ -24,6 +24,21 @@ enum Corner {
 }
 
 #[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Theme {
+    #[default]
+    Dark,
+    Light,
+}
+
+fn normal_scale() -> u16 {
+    100
+}
+fn legacy_duration() -> u8 {
+    15
+}
+
+#[derive(Default, Deserialize, Serialize)]
 pub struct Settings {
     characters: Vec<i64>,
     corner: Corner,
@@ -36,6 +51,14 @@ pub struct Settings {
     job: bool,
     drops: bool,
     session_totals: bool,
+    #[serde(default)]
+    theme: Theme,
+    #[serde(default = "normal_scale")]
+    scale: u16,
+    #[serde(default = "legacy_duration")]
+    drop_seconds: u8,
+    #[serde(default)]
+    keep_drops: bool,
 }
 
 #[derive(Deserialize)]
@@ -71,6 +94,8 @@ fn initial_settings() -> Settings {
         panels: true,
         hide_names: true,
         level_xp: true,
+        scale: normal_scale(),
+        drop_seconds: 8,
         ..Settings::default()
     }
 }
@@ -98,6 +123,14 @@ pub async fn save(
     Json(edit): Json<Save>,
 ) -> Result<Json<Value>> {
     let owner = auth::writer(&app, &headers).await?.id;
+    if !matches!(edit.settings.scale, 75 | 100 | 125 | 150)
+        || !matches!(edit.settings.drop_seconds, 5 | 8 | 12 | 15 | 20)
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Invalid overlay scale or duration.",
+        ));
+    }
     let ids = &edit.settings.characters;
     if ids.len() > 64
         || ids.iter().any(|id| *id <= 0)
@@ -202,10 +235,17 @@ fn data(
     drops_only: bool,
     started: i64,
     after_event: i64,
+    preview: bool,
 ) -> Result<Value> {
     let mut panels = Vec::new();
     let mut drops = Vec::new();
-    let with_drops = settings.drops && (drops_only || !settings.split);
+    let with_drops = settings.drops && (preview || drops_only || !settings.split);
+    let cutoff = chrono::Utc::now().timestamp() - i64::from(settings.drop_seconds);
+    let since = if settings.keep_drops || preview {
+        started
+    } else {
+        started.max(cutoff + 1)
+    };
     for (ordinal, id) in settings.characters.iter().enumerate() {
         let row: Option<(String, String, Option<i64>)> = db
             .query_row(
@@ -238,14 +278,29 @@ fn data(
             panels.push(panel);
         }
         if with_drops {
-            let mut q=db.prepare("SELECT at,kind,label FROM character_events WHERE character=?1 AND account IS ?2
-                AND id>?4 AND kind IN ('drop','rare_drop') AND at>=max(?3,unixepoch()-15) ORDER BY at DESC,id DESC LIMIT 8")?;
-            for row in q.query_map(params![id,account,started,after_event],|r|Ok(json!({"name":display,"at":r.get::<_,i64>(0)?,"rare":r.get::<_,String>(1)?=="rare_drop","item":r.get::<_,Option<String>>(2)?})) )?{drops.push(row?);}
+            let mut q=db.prepare("SELECT id,at,kind,label FROM character_events WHERE character=?1 AND account IS ?2
+                AND id>?4 AND kind IN ('drop','rare_drop') AND at>=?3 ORDER BY at DESC,id DESC LIMIT 8")?;
+            for row in q.query_map(params![id,account,since,after_event],|r|{
+                let at:i64=r.get(1)?;
+                Ok((at,r.get::<_,i64>(0)?,json!({"name":display,"at":at,"rare":r.get::<_,String>(2)?=="rare_drop","item":r.get::<_,Option<String>>(3)?})))
+            })? { drops.push(row?); }
         }
     }
-    drops.sort_by_key(|d| std::cmp::Reverse(d["at"].as_i64()));
-    drops.truncate(8);
-    Ok(json!({"corner":settings.corner,"panels":panels,"drops":drops}))
+    drops.sort_by_key(|(at, id, _)| std::cmp::Reverse((*at, *id)));
+    let mut cards = Vec::new();
+    let mut next_expiry = None;
+    for (i, (at, _, card)) in drops.into_iter().take(8).enumerate() {
+        if !(settings.keep_drops || (preview && i == 0)) {
+            if at <= cutoff {
+                break;
+            }
+            next_expiry = Some(at + i64::from(settings.drop_seconds));
+        }
+        cards.push(card);
+    }
+    Ok(
+        json!({"corner":settings.corner,"theme":settings.theme,"scale":settings.scale,"panels":panels,"drops":cards,"drop_expires_at":next_expiry}),
+    )
 }
 
 pub async fn public(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
@@ -272,6 +327,7 @@ pub async fn public(State(app): State<App>, headers: HeaderMap) -> Result<Json<V
             drops_only,
             started,
             after_event,
+            false,
         )?))
     })
     .await
@@ -288,13 +344,11 @@ pub async fn preview(State(app): State<App>, headers: HeaderMap) -> Result<Json<
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let (mut settings, started, after_event) = match row {
+        let (settings, started, after_event) = match row {
             Some((raw, started, after_event)) => (decode(&raw)?, started, after_event),
             None => (initial_settings(), 0, 0),
         };
-        // Show the two sources together in the owner's preview.
-        settings.split = false;
-        let mut frame = data(&tx, owner, &settings, false, started, after_event)?;
+        let mut frame = data(&tx, owner, &settings, false, started, after_event, true)?;
         samples::include(&tx, owner, &settings, &mut frame)?;
         Ok(Json(frame))
     })

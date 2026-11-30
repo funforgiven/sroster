@@ -237,13 +237,21 @@ body:has(.stream-page) {
   justify-content: flex-end;
 }
 .stream-card {
-  background: #101b20ee;
-  color: #f2f7f5;
+  background: var(--stream-background, #101b20ee);
+  color: var(--stream-foreground, #f2f7f5);
   width: min(26rem, 100%);
   border: 1px solid #415458;
   border-left: 3px solid var(--mint);
   border-radius: 0.4rem;
   padding: 0.7rem 0.85rem;
+}
+.stream-stage.light {
+  --stream-background: #f6faf8f2;
+  --stream-foreground: #152326;
+  --stream-secondary: #334a49;
+  --mint: #236b53;
+  --gold: #916417;
+  color-scheme: light;
 }
 .stream-title,
 .stream-drop {
@@ -281,7 +289,7 @@ body:has(.stream-page) {
   display: flex;
   gap: 0.7rem;
   flex-wrap: wrap;
-  color: #cdd9d8;
+  color: var(--stream-secondary, #cdd9d8);
   margin-top: 0.5rem;
   font-size: 0.8rem;
 }

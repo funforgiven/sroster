@@ -13,6 +13,45 @@ async fn response(reply: Response) -> Value {
 }
 
 #[tokio::test]
+async fn drop_cards_follow_scope_duration_and_session_in_both_displays() {
+    use super::{Settings, data};
+    let (_temp, app, _) = fixture().await;
+    app.db(|db| {
+        let now = chrono::Utc::now().timestamp();
+        for (label,age) in [("earlier",90),("newer",30),("recent",2)] {
+            db.execute("INSERT INTO character_events(character,event_key,kind,label,at) VALUES(1,?1,'rare_drop',?1,?2)",
+                rusqlite::params![label,now-age])?;
+        }
+        let legacy = json!({"characters":[1],"corner":"bottom_right","hide_names":true,"split":false,"panels":true,
+            "level_xp":false,"hp_mp":false,"job":false,"drops":true,"session_totals":false});
+        let mut settings: Settings = serde_json::from_value(legacy).unwrap();
+        assert_eq!(settings.scale,100);
+        assert_eq!(settings.drop_seconds,15);
+        for duration in [5,8,12,15,20] {
+            settings.drop_seconds=duration;
+            let frame=data(db,1,&settings,false,0,0,false)?;
+            assert_eq!(frame["drops"].as_array().unwrap().len(),1);
+            assert_eq!(frame["drop_expires_at"],now-2+i64::from(duration));
+        }
+        db.execute("DELETE FROM character_events WHERE event_key='recent'",[])?;
+        assert_eq!(data(db,1,&settings,false,0,0,false)?["drops"],json!([]));
+        let preview=data(db,1,&settings,false,0,0,true)?;
+        assert_eq!(preview["drops"].as_array().unwrap().len(),1);
+        assert_eq!(preview["drops"][0]["item"],"newer");
+        assert!(preview["drop_expires_at"].is_null());
+        settings.keep_drops=true;
+        settings.theme=super::Theme::Light;
+        settings.scale=150;
+        let frame=data(db,1,&settings,false,0,0,false)?;
+        assert_eq!(frame["drops"].as_array().unwrap().len(),2);
+        assert_eq!(frame["theme"],"light");
+        assert_eq!(frame["scale"],150);
+        assert_eq!(data(db,1,&settings,false,now-25,0,true)?["drops"],json!([]));
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn public_sources_have_independent_scopes_and_revocation() {
     let (_temp, app, friend) = fixture().await;
     let owner = auth::random();
