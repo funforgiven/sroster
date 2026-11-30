@@ -1,5 +1,4 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { RosterCommands } from "./roster-commands";
 import { GrantForm } from "./management";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -12,6 +11,9 @@ import {
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 
+const RosterCommands = lazy(() =>
+  import("./roster-commands").then((m) => ({ default: m.RosterCommands })),
+);
 const MarkButton = lazy(() => import("./history-mark"));
 
 type Group = {
@@ -357,14 +359,17 @@ export function OrganizedRoster({
       </div>
       {selected.length > 0 &&
         selected.every((m) => m.access === "owner" || m.access === "play") && (
-          <RosterCommands
-            key={selected
-              .map((m) => m.id)
-              .sort((a, b) => a - b)
-              .join(",")}
-            members={selected}
-            csrf={csrf}
-          />
+          <Suspense fallback={null}>
+            {" "}
+            <RosterCommands
+              key={selected
+                .map((m) => m.id)
+                .sort((a, b) => a - b)
+                .join(",")}
+              members={selected}
+              csrf={csrf}
+            />
+          </Suspense>
         )}
       {selected.length > 0 && (
         <Suspense fallback={null}>

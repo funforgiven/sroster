@@ -181,6 +181,7 @@ export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
         <MarkButton key={id} characters={[m.id]} csrf={csrf} />
       </Suspense>
       <Gameplay
+        key={id}
         id={id}
         csrf={csrf}
         canWrite={result.data.access !== "read" && m.bot_controls === true}

@@ -58,7 +58,11 @@ impl RadiusChange {
 pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
     match action {
         "set_training_radius" => Ok(serde_json::json!(RadiusChange::parse(value)?)),
-        "start_bot" | "stop_bot" if value.as_object().is_some_and(|o| o.is_empty()) => Ok(value),
+        "start_bot" | "stop_bot" | "return_to_town" | "disconnect"
+            if value.as_object().is_some_and(|o| o.is_empty()) =>
+        {
+            Ok(value)
+        }
         _ => Err(ApiError(
             StatusCode::BAD_REQUEST,
             "Unknown gameplay command or parameters.",
@@ -72,6 +76,8 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
     }
     match action {
         "start_bot" | "stop_bot" => true,
+        "return_to_town" => report["return_controls"] == true,
+        "disconnect" => report["disconnect_controls"] == true,
         "set_training_radius" => {
             report["radius_controls"] == true
                 && RadiusChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report))

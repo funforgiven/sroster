@@ -75,6 +75,7 @@ game_epoch = 0
 active_game_frame = None
 lost_game_scope = None
 last_confirmed_game_frame = None
+disconnect_request = None
 EVENT_TYPES = {
     0: "unique", 1: "hunter", 2: "thief", 3: "transport_death", 4: "attack", 5: "rare_drop",
     6: "drop", 7: "death", 8: "alchemy", 9: "gm",
@@ -500,6 +501,13 @@ def connection_event(kind):
 
 def disconnected():
     global active_game_frame, lost_game_scope, game_loading, next_report, game_epoch
+    global disconnect_request
+    waiting, disconnect_request = disconnect_request, None
+    if waiting is not None:
+        config, target, command_id, expires, scope, epoch = waiting
+        if active_game_frame and active_game_frame[0] == scope and epoch == game_epoch and time.time() < expires:
+            threading.Thread(target=acknowledge, args=(config, target, command_id, True),
+                             kwargs={"expected_credential": scope[-1]}, daemon=True).start()
     game_epoch += 1
     game_loading = True
     if active_game_frame is not None:
@@ -511,6 +519,8 @@ def disconnected():
 
 def connected():
     global game_loading, active_game_frame, game_epoch
+    global disconnect_request
+    disconnect_request = None
     game_epoch += 1
     game_loading = True
     active_game_frame = None
@@ -518,6 +528,8 @@ def connected():
 
 def joined_game():
     global game_loading, active_game_frame, next_report, game_epoch
+    global disconnect_request
+    disconnect_request = None
     game_epoch += 1
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
@@ -756,21 +768,22 @@ def read_config():
     return cfg
 
 
-def poll_command(config, target):
+def poll_command(config, target, session):
     try:
-        response = post(config, target, "commands/next")
+        response = post(config, target, "commands/next", expected_credential=session[0][-1])
         command = response.get("command")
         if command is not None and isinstance(command, dict):
+            command["_local_session"] = session
             pending.put_nowait((config, target, command))
     except (OSError, ValueError, AttributeError, queue.Full):
         # Polling resumes on the next tick. Never log credentials or response bodies.
         pass
 
 
-def acknowledge(config, target, command_id, success):
+def acknowledge(config, target, command_id, success, expected_credential=None):
     for attempt in range(2):
         try:
-            post(config, dict(target, success=success), "commands/" + command_id + "/ack")
+            post(config, dict(target, success=success), "commands/" + command_id + "/ack", expected_credential=expected_credential)
             return
         except (OSError, ValueError):
             if attempt == 0:
@@ -781,6 +794,16 @@ def radius_enabled(config, me):
     return callable(getattr(phBot, "set_training_radius", None)) and any(
         matches([entry], me) and isinstance(entry.get("settings"), list)
         and "training_radius" in entry["settings"]
+        for entry in (config.get("command_characters") or [])
+    )
+
+
+TRAVEL_CALLS = {"return_to_town": "use_return_scroll", "disconnect": "disconnect"}
+
+
+def travel_enabled(config, me, action):
+    return callable(getattr(phBot, TRAVEL_CALLS[action], None)) and any(
+        matches([entry], me) and isinstance(entry.get("actions"), list) and action in entry["actions"]
         for entry in (config.get("command_characters") or [])
     )
 
@@ -805,6 +828,7 @@ def change_radius(config, me, parameters):
 
 
 def handle_command():
+    global disconnect_request
     try:
         config, target, cmd = pending.get_nowait()
     except queue.Empty:
@@ -824,8 +848,26 @@ def handle_command():
             # phBot's native API must run on the plugin's event thread.
             if cmd.get("action") == "set_training_radius":
                 success = change_radius(cfg, me, cmd.get("parameters"))
-            elif action and cmd.get("parameters", {}) == {}:
-                success = bool(action())
+            elif cmd.get("parameters", {}) == {}:
+                travel = cmd.get("action")
+                if action:
+                    success = bool(action())
+                elif travel in TRAVEL_CALLS and travel_enabled(cfg, me, travel):
+                    scope = event_scope(cfg, me["server"], me["name"], me.get("account_id"))
+                    if active_game_frame and active_game_frame[0] == scope and cmd.get("_local_session") == (scope, game_epoch):
+                        if travel == "return_to_town":
+                            success = phBot.use_return_scroll() is True
+                        elif disconnect_request is None:
+                            # The native call returns None. Only the scoped disconnect callback confirms it.
+                            disconnect_request = (cfg, target, command_id, cmd["expires"], scope, game_epoch)
+                            try:
+                                phBot.disconnect()
+                            except Exception:
+                                if disconnect_request is None:
+                                    return  # A synchronous callback already acknowledged the command.
+                                disconnect_request = None
+                                raise
+                            return
     except Exception:
         success = False
     threading.Thread(target=acknowledge, args=(config, target, command_id, success), daemon=True).start()
@@ -833,7 +875,9 @@ def handle_command():
 
 def event_loop():
     global next_report, worker, last_message, outcome, active_config, next_poll, command_worker
-    global active_game_frame, lost_game_scope
+    global active_game_frame, lost_game_scope, disconnect_request
+    if disconnect_request is not None and time.time() >= disconnect_request[3]:
+        disconnect_request = None
     handle_command()
     now = time.monotonic()
     if now >= next_report and not (worker and worker.is_alive()):
@@ -852,6 +896,8 @@ def event_loop():
                     observe_game_frame(active_config, payload)
                     payload["bot_controls"] = matches(active_config.get("command_characters"), me)
                     payload["radius_controls"] = radius_enabled(active_config, me)
+                    payload["return_controls"] = travel_enabled(active_config, me, "return_to_town")
+                    payload["disconnect_controls"] = travel_enabled(active_config, me, "disconnect")
                     protection = None
                     if isinstance(payload.get("profile"), str):
                         profile = payload["profile"]
@@ -885,7 +931,8 @@ def event_loop():
         if (me.get("name") and me.get("server") and selected(active_config, me)
                 and matches(active_config.get("command_characters"), me)):
             target = {"name": me["name"], "server": me["server"]}
-            command_worker = threading.Thread(target=poll_command, args=(active_config, target), daemon=True)
+            scope = event_scope(active_config, me["server"], me["name"], me.get("account_id"))
+            command_worker = threading.Thread(target=poll_command, args=(active_config, target, (scope, game_epoch)), daemon=True)
             command_worker.start()
     except Exception as exc:
         outcome = type(exc).__name__

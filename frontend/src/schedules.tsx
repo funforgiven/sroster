@@ -1,3 +1,4 @@
+import { botActions } from "./lib/commands";
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
@@ -33,10 +34,7 @@ const presets: Record<string, number[]> = {
   Weekdays: [1, 2, 3, 4, 5],
   Weekends: [6, 7],
 };
-const actions: Record<string, string> = {
-  start_bot: "Start bot",
-  stop_bot: "Stop bot",
-};
+const actions: Record<string, string> = botActions;
 function blank(): Draft {
   return {
     id: crypto.randomUUID(),

@@ -1,3 +1,4 @@
+import { botActions } from "./lib/commands";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Character } from "./lib/api";
@@ -15,8 +16,7 @@ type Entry =
       status: string;
     };
 const actionNames: Record<string, string> = {
-  start_bot: "Start bot",
-  stop_bot: "Stop bot",
+  ...botActions,
   set_training_radius: "Set training radius",
 };
 function message(e: Entry) {

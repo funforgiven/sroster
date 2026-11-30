@@ -1,3 +1,5 @@
+mod commands;
+
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
@@ -45,22 +47,13 @@ fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=OFF;")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if version > 1 {
+    if version > 2 {
         return Err(ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Database requires a newer Sroster version.",
         ));
     }
-    // Rebuild the original command CHECK constraint while preserving schedule
-    // references, actor idempotency keys, and the rowid used for claim order.
-    let legacy: bool = version == 0 && tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('gameplay_commands')) AND
-            NOT EXISTS(SELECT 1 FROM pragma_table_info('gameplay_commands') WHERE name='parameters')", [], |row|row.get(0))?;
-    if legacy {
-        tx.execute_batch("CREATE TEMP TABLE old_commands AS SELECT rowid AS position,
-            id,request_id,actor,target,installation,action,status,created,expires,completed FROM gameplay_commands;
-            DROP TABLE gameplay_commands;")?;
-    }
+    let staged = commands::stage(&tx, version)?;
     let new_gold_samples = !tx
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
@@ -76,20 +69,15 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if new_gold_samples {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
     }
-    if legacy {
-        tx.execute_batch("INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires,completed)
-            SELECT position,id,request_id,actor,target,installation,action,status,created,expires,completed FROM old_commands;
-            DELETE FROM command_accounts WHERE command IN (SELECT id FROM old_commands);
-            DROP TABLE old_commands;")?;
-    }
-    if version == 0 {
+    commands::restore(&tx, staged)?;
+    if version < 2 {
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
             return Err(ApiError(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Schema migration failed its reference check.",
             ));
         }
-        tx.pragma_update(None, "user_version", 1)?;
+        tx.pragma_update(None, "user_version", 2)?;
     }
     tx.commit()?;
     db.pragma_update(None, "foreign_keys", true)?;

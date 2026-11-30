@@ -1,9 +1,15 @@
+import {
+  botActions,
+  available,
+  travelDescription,
+  type BotAction,
+} from "./lib/commands";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post, type Character } from "./lib/api";
 
-type Action = "start_bot" | "stop_bot";
+type Action = BotAction;
 type Request = {
   action: Action;
   targets: { character: number; request_id: string }[];
@@ -19,6 +25,7 @@ export function RosterCommands({
   csrf: string;
 }) {
   const cache = useQueryClient();
+  const [confirm, setConfirm] = useState<BotAction | null>(null);
   const [attempt, setAttempt] = useState<Request | null>(null);
   const [accepted, setAccepted] = useState<Accepted[]>([]);
   const send = useMutation({
@@ -81,6 +88,37 @@ export function RosterCommands({
         >
           Stop selected
         </Button>
+        {(["return_to_town", "disconnect"] as const)
+          .filter((action) => members.every((m) => available(action, m)))
+          .map((action) => (
+            <Button
+              key={action}
+              variant="outline"
+              disabled={send.isPending || !enabled}
+              onClick={() => setConfirm(action)}
+            >
+              {action === "return_to_town"
+                ? "Return selected to town"
+                : "Disconnect selected"}
+            </Button>
+          ))}
+        {confirm && members.every((m) => available(confirm, m)) && (
+          <>
+            <span>{travelDescription(confirm, members.length)}</span>
+            <Button
+              disabled={send.isPending || !enabled}
+              onClick={() => {
+                queue(confirm);
+                setConfirm(null);
+              }}
+            >
+              Confirm {botActions[confirm].toLowerCase()}
+            </Button>
+            <Button variant="outline" onClick={() => setConfirm(null)}>
+              Cancel
+            </Button>
+          </>
+        )}
         {!enabled && (
           <span>
             Each selected character needs to be online with bot controls
@@ -98,8 +136,12 @@ export function RosterCommands({
           {receipts.data.commands.map((receipt) => (
             <li key={receipt.id}>
               {members.find((m) => m.id === receipt.character)?.name} ·{" "}
-              {receipt.action === "start_bot" ? "Start" : "Stop"} ·{" "}
-              {receipt.status}
+              {receipt.action === "start_bot"
+                ? "Start"
+                : receipt.action === "stop_bot"
+                  ? "Stop"
+                  : botActions[receipt.action]}{" "}
+              · {receipt.status}
             </li>
           ))}
         </ul>

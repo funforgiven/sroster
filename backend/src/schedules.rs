@@ -111,7 +111,10 @@ pub async fn save(
     ) || time.format("%H:%M").to_string() != edit.time
         || edit.days.is_empty()
         || edit.days.len() > 7
-        || !matches!(edit.action.as_str(), "start_bot" | "stop_bot")
+        || !matches!(
+            edit.action.as_str(),
+            "start_bot" | "stop_bot" | "return_to_town" | "disconnect"
+        )
     {
         return Err(invalid());
     }
@@ -204,8 +207,10 @@ pub fn tick(db: &mut Connection, now: i64) -> Result<()> {
         if now - job.at < 60 {
             let targets=tx.prepare(&format!("SELECT c.id,c.installation_id FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
                 WHERE {PLAY} AND ((?2 IS NULL AND c.owner_id=?1) OR c.id=?2) AND i.revoked_at IS NULL
-                AND unixepoch(c.received_at)>=?3-90 AND json_extract(c.latest,'$.bot_controls')=1"))?
-                .query_map(params![job.actor,job.character,now],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?
+                AND unixepoch(c.received_at)>=?3-90 AND json_extract(c.latest,'$.bot_controls')=1
+                AND (?4!='return_to_town' OR json_extract(c.latest,'$.return_controls')=1)
+                AND (?4!='disconnect' OR json_extract(c.latest,'$.disconnect_controls')=1)"))?
+                .query_map(params![job.actor,job.character,now,job.action],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for (target, installation) in targets {
                 let id = Uuid::new_v4().to_string();

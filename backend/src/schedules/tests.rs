@@ -228,3 +228,28 @@ async fn schedule_api_and_clock_check_scope_once_per_occurrence() {
         .unwrap();
     assert_eq!(api.oneshot(delete).await.unwrap().status(), 204);
 }
+
+#[tokio::test]
+async fn travel_schedules_dispatch_only_for_the_matching_action_and_current_grant() {
+    let (_tmp, app, _friend) = fixture().await;
+    app.db(|db|{
+        let now=chrono::Utc::now().timestamp();
+        db.execute_batch("UPDATE sroster_friendgrant SET access='play';
+            UPDATE sroster_character SET latest=json_object('bot_controls',json('true'),'return_controls',json('true'));")?;
+        for (id,action) in [("return","return_to_town"),("leave","disconnect")] {
+            db.execute("INSERT INTO schedules VALUES(?1,2,1,?2,0,127,'UTC',1,1,?3,NULL,NULL)",params![id,action,now])?;
+        }
+        tick(db,now)?;
+        assert_eq!(db.query_row("SELECT count(*) FROM gameplay_commands WHERE action='return_to_town'",[],|r|r.get::<_,i64>(0))?,1);
+        assert_eq!(db.query_row("SELECT last_count FROM schedules WHERE id='leave'",[],|r|r.get::<_,i64>(0))?,0);
+        db.execute_batch("UPDATE sroster_character SET latest=json_object('bot_controls',json('true'),'disconnect_controls',json('true'));")?;
+        db.execute("UPDATE schedules SET next_at=?1",[now+1])?;
+        tick(db,now+1)?;
+        assert_eq!(db.query_row("SELECT count(*) FROM gameplay_commands WHERE action='disconnect'",[],|r|r.get::<_,i64>(0))?,1);
+        db.execute("UPDATE schedules SET next_at=?1",[now+2])?;
+        db.execute("DELETE FROM sroster_friendgrant",[])?;
+        tick(db,now+2)?;
+        assert_eq!(db.query_row("SELECT count(*) FROM gameplay_commands",[],|r|r.get::<_,i64>(0))?,2);
+        Ok(())
+    }).await.unwrap();
+}

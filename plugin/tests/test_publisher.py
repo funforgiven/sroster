@@ -306,6 +306,54 @@ class PublisherTests(unittest.TestCase):
             run(opt_in,{**cmd,"parameters":{"expected":{**expected,"profile":"","camp":None},"radius":37}})
             native.assert_called_with(37.0)
 
+    def test_travel_actions_require_explicit_native_scope_and_disconnect_confirmation(self):
+        from uuid import uuid4
+        me = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "command_characters": [dict(me)]}
+        scope = self.plugin.event_scope(config, "Legion", "Blade", 17)
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        def run(action, session=None):
+            cmd = {**me, "id":str(uuid4()), "action":action, "expires":int(time.time())+50,
+                   "_local_session": session or (scope, self.plugin.game_epoch)}
+            self.plugin.CONFIG.write_text(json.dumps(config))
+            self.plugin.pending.put((config, me, cmd))
+            self.plugin.handle_command()
+            return cmd["id"]
+        with patch.object(self.plugin.phBot, "use_return_scroll", create=True, return_value=False) as scroll, \
+             patch.object(self.plugin.phBot, "disconnect", create=True, return_value=None) as disconnect, \
+             patch.object(self.plugin.threading,"Thread") as worker:
+            run("return_to_town")
+            run("disconnect")
+            scroll.assert_not_called()
+            disconnect.assert_not_called()
+            config["command_characters"][0]["actions"] = ["return_to_town"]
+            run("return_to_town", (scope, self.plugin.game_epoch + 1))
+            scroll.assert_not_called()
+            run("return_to_town")
+            self.assertFalse(worker.call_args.kwargs["args"][-1])
+            scroll.return_value = True
+            run("return_to_town")
+            self.assertTrue(worker.call_args.kwargs["args"][-1])
+            run("disconnect")
+            disconnect.assert_not_called()
+            config["command_characters"][0]["actions"] = ["disconnect"]
+            worker.reset_mock()
+            waiting = run("disconnect")
+            disconnect.assert_called_once_with()
+            worker.assert_not_called()
+            self.plugin.disconnected()
+            self.plugin.disconnected()
+            self.assertEqual(worker.call_count,1)
+            self.assertEqual(worker.call_args.kwargs["args"][2:],(waiting,True))
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"],scope[-1])
+            self.plugin.joined_game()
+            self.plugin.active_game_frame=(scope,int(time.time()))
+            worker.reset_mock()
+            run("disconnect")
+            self.plugin.connected()
+            self.plugin.disconnected()
+            worker.assert_not_called()
+
     def test_container_snapshots_distinguish_empty_unavailable_and_changed(self):
         with patch.object(self.plugin.phBot, "get_pets", create=True, return_value={
             5: {"type":"pick", "items":[None, {"name":"Elixir","quantity":3,"secret":"private"}]}

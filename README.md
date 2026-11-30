@@ -90,6 +90,8 @@ Copy the public CA certificate to phBot and reference it in the plugin configura
 
 Set `command_characters` in `Config/Sroster.json` to an explicit array of server/name pairs. Only listed reporters advertise bot controls, claim commands, or call the native game API. The plugin checks the current character again immediately before execution. Leave this list empty for telemetry-only characters. During live development, enable controls only for Rooftrollen, the Blade. On a command-enabled character entry, add `"settings": ["training_radius"]` to allow an owner or gameplay friend to change its active training radius. The plugin checks the active profile, camp, center and previous radius immediately before calling phBot.
 
+To enable a travel action for a specific character, add the action names you want under `actions` in its existing `command_characters` entry. The available names are `return_to_town` and `disconnect`. The first uses an inventory scroll. The second disconnects the game session and preserves phBot’s relog configuration. The dashboard shows these controls after a fresh report advertises them. Gorgonzola’s development configuration has both disabled.
+
 Use [plugin/update.py](plugin/update.py) with the pinned SSH configuration, Windows phBot directory and previously installed SHA-256 to stage updates. Reload the Blade first and verify its reports before reloading other instances.
 
 ## Back up and restore the local database

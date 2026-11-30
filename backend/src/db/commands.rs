@@ -1,0 +1,166 @@
+use super::Result;
+use rusqlite::Transaction;
+
+// Work under the initialization transaction with foreign keys disabled. Child
+// tables keep their original IDs while the two action constraints are rebuilt.
+pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
+    if version >= 2 {
+        return Ok((false, false));
+    }
+    let commands = tx
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gameplay_commands'")?
+        .exists([])?;
+    let schedules = tx
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schedules'")?
+        .exists([])?;
+    if commands {
+        tx.execute_batch(
+            "CREATE TEMP TABLE prior_commands AS SELECT rowid AS position,* FROM gameplay_commands;
+            DROP TABLE gameplay_commands;",
+        )?;
+        if !tx
+            .prepare("SELECT 1 FROM pragma_table_info('prior_commands') WHERE name='parameters'")?
+            .exists([])?
+        {
+            tx.execute_batch(
+                "ALTER TABLE prior_commands ADD COLUMN parameters TEXT NOT NULL DEFAULT '{}';",
+            )?;
+        }
+    }
+    if schedules {
+        tx.execute_batch(
+            "CREATE TEMP TABLE prior_schedules AS SELECT * FROM schedules; DROP TABLE schedules;",
+        )?;
+    }
+    Ok((commands, schedules))
+}
+
+pub(super) fn restore(tx: &Transaction, staged: (bool, bool)) -> Result<()> {
+    if staged.0 {
+        // Only new commands capture the character's current account. Historical
+        // account associations and owner-only receipts must survive unchanged.
+        let trigger: String = tx.query_row(
+            "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='capture_command_account'",
+            [],
+            |r| r.get(0),
+        )?;
+        tx.execute_batch("DROP TRIGGER capture_command_account;
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,parameters,status,created,expires,completed)
+            SELECT position,id,request_id,actor,target,installation,action,parameters,status,created,expires,completed FROM prior_commands;
+            DROP TABLE prior_commands;")?;
+        tx.execute_batch(&trigger)?;
+    }
+    if staged.1 {
+        tx.execute_batch("INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at,last_at,last_count)
+            SELECT id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at,last_at,last_count FROM prior_schedules;
+            DROP TABLE prior_schedules;")?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::db::initialize;
+    use rusqlite::Connection;
+
+    #[test]
+    fn pre_parameter_rows_upgrade_without_inventing_account_attribution() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("../schema.sql")).unwrap();
+        db.execute_batch("DROP TRIGGER capture_command_account; DROP TABLE command_accounts;
+            ALTER TABLE gameplay_commands DROP COLUMN parameters;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,1,'{}','[]');
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES(87,'old','req',1,1,1,'start_bot','done',0,60); PRAGMA user_version=0;").unwrap();
+        initialize(&mut db).unwrap();
+        let old: (i64, String) = db
+            .query_row(
+                "SELECT rowid,parameters FROM gameplay_commands WHERE id='old'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(old, (87, "{}".to_string()));
+        assert!(
+            !db.prepare("SELECT 1 FROM command_accounts")
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn upgrading_keeps_queue_order_schedule_links_and_original_accounts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("../schema.sql")).unwrap();
+        db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1),(2,'Legion',14,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,1,'{}','[]');
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,parameters,status,created,expires)
+            VALUES(73,'scoped','req-1',1,1,1,'set_training_radius','{\"radius\":40}','done',0,60),
+            (92,'historical','req-2',1,1,1,'start_bot','{}','done',0,60);
+            DELETE FROM command_accounts WHERE command='historical';
+            UPDATE sroster_character SET account_id=2;
+            INSERT INTO schedules VALUES('daily',1,1,'start_bot',600,127,'UTC',1,4,36000,10,1);
+            INSERT INTO schedule_commands VALUES('daily','scoped');PRAGMA user_version=1;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(
+            db.query_row(
+                "SELECT rowid FROM gameplay_commands WHERE id='scoped'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            73
+        );
+        assert_eq!(db.query_row("SELECT json_extract(parameters,'$.radius') FROM gameplay_commands WHERE id='scoped'",[],|r|r.get::<_,i64>(0)).unwrap(),40);
+        assert_eq!(
+            db.query_row(
+                "SELECT account FROM command_accounts WHERE command='scoped'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM command_accounts WHERE command='historical'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        assert_eq!(db.query_row("SELECT s.revision FROM schedules s JOIN schedule_commands x ON x.schedule=s.id WHERE x.command='scoped'",[],|r|r.get::<_,i64>(0)).unwrap(),4);
+        db.execute_batch("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('next','req-3',1,1,1,'return_to_town','queued',0,60);
+            UPDATE schedules SET action='disconnect';").unwrap();
+        assert_eq!(
+            db.query_row(
+                "SELECT account FROM command_accounts WHERE command='next'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
+        assert!(
+            !db.prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
+        initialize(&mut db).unwrap();
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+    }
+}

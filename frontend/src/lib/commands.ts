@@ -1,0 +1,24 @@
+import type { Character } from "./api";
+export const botActions = {
+  start_bot: "Start bot",
+  stop_bot: "Stop bot",
+  return_to_town: "Return to town",
+  disconnect: "Disconnect",
+} as const;
+export type BotAction = keyof typeof botActions;
+export function available(action: BotAction, member: Character) {
+  if (member.bot_controls !== true) return false;
+  if (action === "return_to_town") return member.return_controls === true;
+  if (action === "disconnect") return member.disconnect_controls === true;
+  return true;
+}
+export function travelDescription(action: BotAction, count: number) {
+  if (action === "return_to_town")
+    return count === 1
+      ? "Use one return scroll?"
+      : "Use one return scroll on each of the " + count + " characters?";
+  if (action === "disconnect")
+    return count === 1
+      ? "Disconnect this character from the game?"
+      : "Disconnect all " + count + " characters from the game?";
+}

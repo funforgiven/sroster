@@ -1,3 +1,9 @@
+import {
+  botActions,
+  available,
+  travelDescription,
+  type BotAction,
+} from "./lib/commands";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "./components/ui/button";
@@ -10,10 +16,7 @@ interface Command {
   created: number;
   parameters?: { radius?: number };
 }
-const labels: Record<string, string> = {
-  start_bot: "Start bot",
-  stop_bot: "Stop bot",
-};
+const labels: Record<string, string> = botActions;
 function trainingArea(m: Character) {
   if (
     typeof m.profile !== "string" ||
@@ -80,7 +83,8 @@ function RadiusEditor({
         Apply radius
       </Button>
       <p>
-        {area.camp || area.profile || "Default profile"} · Reported radius {area.radius}
+        {area.camp || area.profile || "Default profile"} · Reported radius{" "}
+        {area.radius}
       </p>
     </form>
   );
@@ -98,6 +102,7 @@ export function Gameplay({
 }) {
   const queries = useQueryClient();
   const area = trainingArea(character);
+  const [confirm, setConfirm] = useState<BotAction | null>(null);
   const path = `/api/characters/${encodeURIComponent(id)}/commands`;
   const key = ["commands", id];
   const history = useQuery({
@@ -128,18 +133,42 @@ export function Gameplay({
       <h2>Bot controls</h2>
       {canWrite && (
         <div className="actions">
-          {Object.entries(labels).map(([action, name]) => (
-            <Button
-              key={action}
-              variant={action === "start_bot" ? "default" : "outline"}
-              disabled={!character.online || submit.isPending}
-              onClick={() =>
-                submit.mutate({ action, request_id: crypto.randomUUID() })
-              }
-            >
-              {name}
-            </Button>
-          ))}
+          {(Object.keys(botActions) as BotAction[])
+            .filter((action) => available(action, character))
+            .map((action) => (
+              <Button
+                key={action}
+                variant={action === "start_bot" ? "default" : "outline"}
+                disabled={!character.online || submit.isPending}
+                onClick={() =>
+                  travelDescription(action, 1)
+                    ? setConfirm(action)
+                    : submit.mutate({ action, request_id: crypto.randomUUID() })
+                }
+              >
+                {botActions[action]}
+              </Button>
+            ))}
+        </div>
+      )}
+      {canWrite && confirm && available(confirm, character) && (
+        <div className="actions">
+          <span>{travelDescription(confirm, 1)}</span>
+          <Button
+            disabled={!character.online || submit.isPending}
+            onClick={() => {
+              submit.mutate({
+                action: confirm,
+                request_id: crypto.randomUUID(),
+              });
+              setConfirm(null);
+            }}
+          >
+            Confirm {botActions[confirm].toLowerCase()}
+          </Button>
+          <Button variant="outline" onClick={() => setConfirm(null)}>
+            Cancel
+          </Button>
         </div>
       )}
       {canWrite && character.radius_controls === true && area && (
