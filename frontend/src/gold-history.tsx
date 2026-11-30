@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
+import { goldAmount as amount, type GoldComponents } from "./lib/gold";
 
 type Summary = {
   today: number | null;
@@ -18,14 +19,28 @@ type GoldHistory = {
     change: number | null;
     measured_characters: number;
     partial_baselines: number;
+    components: GoldComponents | null;
   }[];
 };
-const signed = new Intl.NumberFormat(undefined, {
-  signDisplay: "exceptZero",
-  maximumFractionDigits: 0,
-});
-const amount = (value: number | null) =>
-  value === null ? "—" : signed.format(value);
+
+const measures = {
+  selected: {
+    label: "Saved gold components",
+    title: "Gold change",
+    description: "Uses the saved pickup and other components. Confirmed personal deposits are added back.",
+  },
+  carried: {
+    label: "Carried gold",
+    title: "Carried gold change",
+    description: "Five-minute observations include money moved into and out of storage.",
+  },
+  adjusted: {
+    label: "Adjust for confirmed deposits",
+    title: "Deposit-adjusted gold change",
+    description: "Five-minute observations add back confirmed personal deposits. Withdrawals, guild transfers and unconfirmed deposits still affect this measure.",
+  },
+} as const;
+type Basis = keyof typeof measures;
 
 function GoldByDay({ days }: Pick<GoldHistory, "days">) {
   const maximum = Math.max(1, ...days.map((d) => Math.abs(d.change ?? 0)));
@@ -86,7 +101,7 @@ function GoldByDay({ days }: Pick<GoldHistory, "days">) {
 
 export default function GoldHistoryView({ character }: { character?: number }) {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  const [basis, setBasis] = useState("adjusted");
+  const [basis, setBasis] = useState<Basis>("selected");
   const [period, setPeriod] = useState(30);
   const [group, setGroup] = useState("");
   const [start, setStart] = useState("00:00");
@@ -127,9 +142,10 @@ export default function GoldHistoryView({ character }: { character?: number }) {
       <div className="panel actions">
         <label>
           Gold measure{" "}
-          <select value={basis} onChange={(e) => setBasis(e.target.value)}>
-            <option value="carried">Carried gold</option>
-            <option value="adjusted">Adjust for confirmed deposits</option>
+          <select value={basis} onChange={(e) => setBasis(e.target.value as Basis)}>
+            {Object.entries(measures).map(([key, measure]) => (
+              <option key={key} value={key}>{measure.label}</option>
+            ))}
           </select>
         </label>
         <label>
@@ -203,9 +219,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
           <section className="panel">
             <h2>
               {character !== undefined && data.characters[0] && `${data.characters[0].name} · `}
-              {basis === "carried"
-                ? "Carried gold change"
-                : "Deposit-adjusted gold change"}
+              {measures[basis].title}
             </h2>
             <dl className="gold-summary">
               {fields.map(([key, label]) => (
@@ -216,11 +230,15 @@ export default function GoldHistoryView({ character }: { character?: number }) {
               ))}
             </dl>
             <p>
-              {basis === "carried"
-                ? "Five-minute observations include money moved into and out of storage."
-                : "Confirmed personal deposits are added back. Withdrawals, guild transfers and deposits without confirmation still affect this measure."}{" "}
+              {measures[basis].description}{" "}
               A dash means there were too few observations to measure a change.
             </p>
+            {basis === "selected" && data.days.at(-1)?.components && (
+              <p>
+                Today’s observed components · Picked up {amount(data.days.at(-1)?.components?.picked_up)}
+                {" · "}Other {amount(data.days.at(-1)?.components?.other)}
+              </p>
+            )}
           </section>
           <GoldByDay days={data.days} />
           <section className="panel">

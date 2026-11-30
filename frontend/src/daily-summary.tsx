@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
+import { goldAmount, useTodayGold } from "./lib/gold";
 
 type Metrics = Record<
   | "xp_change"
@@ -77,6 +78,16 @@ function useDay(day: string, today: string) {
     refetchInterval: day === today ? 15000 : false,
   });
   return { result, timezone };
+}
+
+export function CharacterGold({ id }: { id: number }) {
+  const today = useTodayGold(id);
+  return (
+    <div>
+      <dt>Gold today</dt>
+      <dd>{today.isError ? "Unavailable" : goldAmount(today.data?.change)}</dd>
+    </div>
+  );
 }
 
 export function TodayPanel() {

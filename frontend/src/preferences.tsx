@@ -3,11 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
+import { goldAmount, todayGoldKey, useTodayGold } from "./lib/gold";
 
 type Selection = {
   revision: number;
   aggregation: "summed" | "by_group";
   excluded: number[];
+  components: { picked_up: boolean; other: boolean };
 };
 type GoldPreferences = Selection & {
   characters: { id: number; name: string; server: string }[];
@@ -16,10 +18,15 @@ type GoldPreferences = Selection & {
 const path = "/api/preferences/gold";
 const queryKey = ["gold-preferences"];
 const modes = [["summed", "All summed"], ["by_group", "By group"]] as const;
+const counts = [
+  ["picked_up", "Picked up", "Amounts from phBot’s pickup log."],
+  ["other", "Other", "Remaining balance change, including gold with no matching log entry."],
+] as const;
 
 export function Preferences() {
   const { data: session } = useSession();
   const cache = useQueryClient();
+  const today = useTodayGold();
   const [draft, setDraft] = useState<Selection>();
   const query = useQuery({
     queryKey,
@@ -44,10 +51,16 @@ export function Preferences() {
       void cache.invalidateQueries({ queryKey });
       void cache.invalidateQueries({ queryKey: ["daily-summary"] });
       void cache.invalidateQueries({ queryKey: ["gold-history"] });
+      void cache.invalidateQueries({ queryKey: todayGoldKey });
     },
   });
   const data = query.data;
-  const selection = draft ?? data;
+  const selection = draft ?? (data && {
+    revision: data.revision,
+    aggregation: data.aggregation,
+    excluded: data.excluded,
+    components: data.components,
+  });
   const readOnly = session?.user?.locked || save.isPending;
   return (
     <>
@@ -65,12 +78,35 @@ export function Preferences() {
               save.mutate({
                 revision: draft.revision,
                 aggregation: draft.aggregation,
+                components: draft.components,
                 excluded: data.characters
                   .filter((c) => draft.excluded.includes(c.id))
                   .map((c) => c.id),
               });
             }}
           >
+            <fieldset disabled={readOnly}>
+              <legend>Count in gold totals</legend>
+              <div className="stack">
+                {counts.map(([key, label, description]) => (
+                  <div key={key}>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={selection.components[key]}
+                        onChange={(event) => setDraft({
+                          ...selection,
+                          components: { ...selection.components, [key]: event.target.checked },
+                        })}
+                      />{" "}{label} · {goldAmount(today.data?.components?.[key])} today
+                    </label>
+                    <p>{description}</p>
+                  </div>
+                ))}
+              </div>
+            </fieldset>
+            {today.error && <p role="alert">{today.error.message}</p>}
+            {today.data && <p>Saved gold total today · {goldAmount(today.data.change)}</p>}
             <fieldset disabled={readOnly}>
               <legend>On the roster</legend>
               <div className="actions">
@@ -80,11 +116,7 @@ export function Preferences() {
                       type="radio"
                       name="gold-aggregation"
                       checked={selection.aggregation === value}
-                      onChange={() => setDraft({
-                        revision: selection.revision,
-                        aggregation: value,
-                        excluded: selection.excluded,
-                      })}
+                      onChange={() => setDraft({ ...selection, aggregation: value })}
                     />{" "}{label}
                   </label>
                 ))}
@@ -104,11 +136,7 @@ export function Preferences() {
                         const excluded = event.target.checked
                           ? [...selection.excluded, c.id]
                           : selection.excluded.filter((id) => id !== c.id);
-                        setDraft({
-                          revision: selection.revision,
-                          aggregation: selection.aggregation,
-                          excluded,
-                        });
+                        setDraft({ ...selection, excluded });
                       }}
                     />{" "}{c.name} · {c.server}
                   </label>

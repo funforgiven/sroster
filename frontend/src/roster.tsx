@@ -13,6 +13,9 @@ const GameChat = lazy(() => import("./chat"));
 const TodayPanel = lazy(() =>
   import("./daily-summary").then((m) => ({ default: m.TodayPanel })),
 );
+const CharacterGold = lazy(() =>
+  import("./daily-summary").then((m) => ({ default: m.CharacterGold })),
+);
 import { SavedProtection } from "./protection";
 import { OrganizedRoster } from "./roster-organization";
 import { Gameplay } from "./gameplay";
@@ -184,6 +187,9 @@ export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
                   <dd>{display(m[key])}</dd>
                 </div>
               ))}
+              {heading === "Supplies" && (
+                <Suspense fallback={null}><CharacterGold id={m.id} /></Suspense>
+              )}
             </dl>
           </section>
         ))}
