@@ -58,7 +58,12 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | Notes / search | The notes page offers text search. | Search title, body and task text and verify private notes from other users stay hidden. | Observed only |
 | Notes / character filter | The notes page offers a per-character filter. | Select one character, then revoke the underlying grant and repeat the same filter. | Observed only |
 | Notes / delete | Confirmed deletion removes the note from the list. | Verify obsolete revisions are rejected and deletion removes the note and its links. | Exercised |
-| Notes / reminders | The editor offers reminders for time, level and gold; it explains local time and once-only firing. | Drive each trigger through its boundary and confirm a single notification. | Observed only |
+| Notes / clock reminder | The time trigger offers a local date and time. Reference help describes one bell notification. | Schedule one reminder across a local timezone boundary, restart and confirm it fires just once. | Observed only |
+| Notes / level reminder | Reaches level requires a linked character. An already-reached threshold fires on its next update. | Report just below, at and above the target level, including duplicate reports. | Observed only |
+| Notes / gold reminder | Gold above requires a linked character. Reference help describes evaluation on the next update. | Report equal to and above the threshold and verify the exact crossing semantics. | Observed only |
+| Notes / death reminder | Dies is offered as a distinct trigger. | Record a live-to-dead transition followed by a second dead report and expect one notification. | Observed only |
+| Notes / disconnect reminder | Goes offline is offered as a distinct trigger. | Disconnect the fixture, verify the offline threshold and confirm reconnect does not repeat the reminder. | Observed only |
+| Notes / bot-stop reminder | Bot stops is offered separately from disconnection. | Stop a running test bot while telemetry continues and deliver the reminder exactly once. | Observed only |
 | Items / cross-character search | Search and tabs for carried items, storage, guild and stalls. | Search a known item across two characters and check each location filter. | Observed only |
 | Market / browsing | Search and weapon, armor, shield, accessory and other filters; cheapest sort. | Seed listings at different prices and verify filtering, order and opt-in visibility. | Observed only |
 | Overlay / OBS sources | One or two sources, corner placement, name hiding, individual level, HP/MP and job fields, session totals, and a preview. | Open an anonymous overlay and verify only the selected sections are delivered. | Observed only |

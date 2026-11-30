@@ -62,3 +62,20 @@ Personal notes belong to the signed-in player. Linking a character adds context 
 | GET | `/api/notes/{uuid}` | Read the author's note including revision, title, body, done, tasks and currently visible character links. |
 | PUT | `/api/notes/{uuid}` | Send `revision`, `title`, `body`, `done`, `todos` (UUID, text and done) and `characters` (character IDs). Revision 0 creates the client-generated UUID. Each successful edit increments the revision. An obsolete revision returns 409. An inaccessible character rejects the whole edit. |
 | DELETE | `/api/notes/{uuid}?revision=N` | Author and CSRF required. Deletes the matching revision and character links. |
+
+### Note reminders and notifications
+
+A note can include up to 50 `reminders`. Each has a UUID `id`, a `kind`, nullable numeric `character` and nullable numeric `threshold`. Omit the reminders field when editing to preserve existing definitions. Supplying the array replaces the definitions. Removing a linked character removes its reminders. The response includes a Unix `fired` timestamp once the reminder has delivered.
+
+| Kind | Condition |
+| --- | --- |
+| `time` | UTC Unix timestamp reached. A character link is optional. |
+| `level` | The next accepted report from the linked character has level greater than or equal to the threshold. |
+| `gold` | The next accepted report from the linked character has carried gold strictly greater than the threshold. |
+| `death` | The linked character transitions from reported alive to reported dead. |
+| `offline` | A character seen online since arming exceeds 90 seconds since its last accepted report. |
+| `bot_stop` | The target acknowledges a Sroster stop command or reports a running-to-stopped transition. |
+
+The server checks time and offline conditions every five seconds, including after restart. Delivery and notification reads recheck access to the linked character. An unchanged reminder fires once. Editing unrelated note text preserves its delivery and read state. The active plugin confirms Sroster-issued stops. Native stops from other controls need independent telemetry verification.
+
+`GET /api/notifications` returns the unread count and the latest 100 visible reminders. An entry contains the note ID and title, reminder ID and kind, threshold, character and server (when linked), firing time and read flag. `POST /api/notifications/read` takes the note and reminder UUIDs in `{"note":"…","id":"…"}`. Marking a visible entry read more than once is idempotent.

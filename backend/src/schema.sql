@@ -135,3 +135,17 @@ CREATE TABLE IF NOT EXISTS note_characters (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     PRIMARY KEY(note,character)
 );
+
+CREATE TABLE IF NOT EXISTS note_reminders (
+    note TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('time','level','gold','death','offline','bot_stop')),
+    character INTEGER REFERENCES sroster_character(id) ON DELETE CASCADE,
+    threshold INTEGER,
+    armed INTEGER NOT NULL DEFAULT 0,
+    fired INTEGER,
+    read_at INTEGER,
+    PRIMARY KEY(note,id)
+);
+CREATE INDEX IF NOT EXISTS reminders_by_character ON note_reminders(character,kind) WHERE fired IS NULL;
+CREATE INDEX IF NOT EXISTS reminders_by_time ON note_reminders(kind,threshold) WHERE fired IS NULL;

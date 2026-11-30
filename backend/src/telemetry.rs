@@ -72,7 +72,7 @@ fn clean(report: &Report) -> Map<String, Value> {
             out.insert(key.into(), json!(v));
         }
     }
-    for key in ["dead", "bot_controls"] {
+    for key in ["dead", "bot_controls", "botting"] {
         if let Some(v) = input.get(key).and_then(Value::as_bool) {
             out.insert(key.into(), json!(v));
         }
@@ -182,16 +182,28 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (install,owner):(i64,i64)=tx.query_row("SELECT id,owner_id FROM sroster_installation WHERE credential_digest=?1 AND revoked_at IS NULL",
         [token_hash],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(auth::unauthenticated)?;
-    let previous: Option<(i64, i64, String)> = tx
+    let previous: Option<(i64, i64, String, Option<i64>, Option<bool>, Option<bool>)> = tx
         .query_row(
-            "SELECT reported_at,unixepoch(received_at),xp_samples FROM sroster_character
+            "SELECT reported_at,unixepoch(received_at),xp_samples,account_id,
+        json_extract(latest,'$.dead'),json_extract(latest,'$.botting') FROM sroster_character
         WHERE owner_id=?1 AND server=?2 AND name=?3",
             params![owner, report.server, report.name],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .optional()?;
     let mut samples = Vec::new();
-    if let Some((at, seen, trail)) = previous {
+    let mut last_state = None;
+    if let Some((at, seen, trail, account, dead, botting)) = previous {
+        last_state = Some((account, dead, botting));
         if report.at == at {
             return Ok(false);
         }
@@ -218,12 +230,22 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     };
     let mut measurements = clean(&report);
     experience(&mut samples, &report, &mut measurements);
-    tx.execute("INSERT INTO sroster_character (owner_id,server,name,installation_id,account_id,reported_at,received_at,latest,xp_samples)
+    let measurements = Value::Object(measurements);
+    let target:i64=tx.query_row("INSERT INTO sroster_character (owner_id,server,name,installation_id,account_id,reported_at,received_at,latest,xp_samples)
         VALUES (?1,?2,?3,?4,?5,?6,datetime(?7,'unixepoch'),?8,?9)
         ON CONFLICT(owner_id,server,name) DO UPDATE SET installation_id=excluded.installation_id,
         account_id=excluded.account_id, reported_at=excluded.reported_at,received_at=excluded.received_at,
-        latest=excluded.latest,xp_samples=excluded.xp_samples",
-        params![owner,report.server,report.name,install,account,report.at,now,Value::Object(measurements).to_string(),json!(samples).to_string()])?;
+        latest=excluded.latest,xp_samples=excluded.xp_samples RETURNING id",
+        params![owner,report.server,report.name,install,account,report.at,now,measurements.to_string(),json!(samples).to_string()],|r|r.get(0))?;
+    let previous_state = last_state.filter(|(previous_account, ..)| *previous_account == account);
+    crate::reminders::report(
+        &tx,
+        target,
+        now,
+        &measurements,
+        previous_state.is_some_and(|(_, dead, _)| dead == Some(false)),
+        previous_state.is_some_and(|(_, _, botting)| botting == Some(true)),
+    )?;
     tx.commit()?;
     Ok(true)
 }

@@ -1,0 +1,180 @@
+use crate::{
+    auth,
+    db::{ApiError, App, Result},
+    roster::VISIBLE,
+};
+use axum::{
+    Json,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+};
+use rusqlite::{Connection, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, time::Duration};
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+pub struct Definition {
+    id: Uuid,
+    kind: String,
+    character: Option<i64>,
+    threshold: Option<i64>,
+}
+
+pub fn projection() -> String {
+    format!("(SELECT json_group_array(json_object('id',r.id,'kind',r.kind,'character',r.character,
+        'threshold',r.threshold,'fired',r.fired)) FROM note_reminders r
+        WHERE r.note=n.id AND (r.character IS NULL OR EXISTS(SELECT 1 FROM sroster_character c WHERE c.id=r.character AND {VISIBLE})))")
+}
+
+pub fn sync(
+    db: &Connection,
+    note: &str,
+    characters: &BTreeSet<i64>,
+    definitions: Option<&[Definition]>,
+) -> Result<()> {
+    db.execute(
+        "DELETE FROM note_reminders WHERE note=?1 AND character IS NOT NULL AND character NOT IN
+        (SELECT character FROM note_characters WHERE note=?1)",
+        [note],
+    )?;
+    let Some(definitions) = definitions else {
+        return Ok(());
+    };
+    let mut keep = BTreeSet::new();
+    if definitions.len() > 50 {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Too many reminders."));
+    }
+    for def in definitions {
+        let allowed = match def.kind.as_str() {
+            "time" => def
+                .threshold
+                .is_some_and(|t| (1..=253402300799).contains(&t)),
+            "level" => matches!(def.threshold, Some(1..=255)) && def.character.is_some(),
+            "gold" => matches!(def.threshold, Some(0..)) && def.character.is_some(),
+            "death" | "offline" | "bot_stop" => def.threshold.is_none() && def.character.is_some(),
+            _ => false,
+        };
+        if !allowed
+            || def.character.is_some_and(|id| !characters.contains(&id))
+            || !keep.insert(def.id.to_string())
+        {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "Invalid reminder or linked character.",
+            ));
+        }
+        // Edits with an unchanged definition preserve a prior one-shot delivery.
+        db.execute("INSERT INTO note_reminders(note,id,kind,character,threshold,armed) VALUES (?1,?2,?3,?4,?5,
+            EXISTS(SELECT 1 FROM sroster_character WHERE id=?4 AND unixepoch(received_at)>=unixepoch()-90))
+            ON CONFLICT(note,id) DO UPDATE SET kind=excluded.kind,character=excluded.character,
+            threshold=excluded.threshold,armed=excluded.armed,fired=NULL,read_at=NULL
+            WHERE note_reminders.kind!=excluded.kind OR note_reminders.character IS NOT excluded.character
+            OR note_reminders.threshold IS NOT excluded.threshold",params![note,def.id.to_string(),def.kind,def.character,def.threshold])?;
+    }
+    let mut query = db.prepare("SELECT id FROM note_reminders WHERE note=?1")?;
+    let stored = query
+        .query_map([note], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in stored {
+        if !keep.contains(&id) {
+            db.execute(
+                "DELETE FROM note_reminders WHERE note=?1 AND id=?2",
+                params![note, id],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+// At delivery time the note author must still be able to read the linked character.
+fn deliver(db: &Connection, condition: &str, parameters: impl rusqlite::Params) -> Result<usize> {
+    let visible = VISIBLE.replace("?1", "n.owner");
+    let sql=format!("UPDATE note_reminders AS r SET fired=?1 WHERE r.fired IS NULL AND ({condition})
+        AND (r.character IS NULL OR EXISTS(SELECT 1 FROM notes n JOIN sroster_character c ON c.id=r.character
+          JOIN note_characters nc ON nc.note=n.id AND nc.character=c.id WHERE n.id=r.note AND {visible}))");
+    Ok(db.execute(&sql, parameters)?)
+}
+pub fn report(
+    db: &Connection,
+    target: i64,
+    now: i64,
+    values: &Value,
+    was_alive: bool,
+    was_botting: bool,
+) -> Result<()> {
+    db.execute("UPDATE note_reminders SET armed=1 WHERE character=?1 AND kind='offline' AND armed=0 AND fired IS NULL",[target])?;
+    let died = was_alive && values["dead"].as_bool() == Some(true);
+    let stopped = was_botting && values["botting"].as_bool() == Some(false);
+    deliver(db,"r.character=?2 AND ((r.kind='level' AND ?3>=r.threshold) OR (r.kind='gold' AND ?4>r.threshold)
+        OR (r.kind='death' AND ?5) OR (r.kind='bot_stop' AND ?6))",
+        params![now,target,values["level"].as_i64(),values["gold"].as_i64(),died,stopped])?;
+    Ok(())
+}
+pub fn bot_stopped(db: &Connection, target: i64, now: i64) -> Result<()> {
+    deliver(
+        db,
+        "r.character=?2 AND r.kind='bot_stop'",
+        params![now, target],
+    )?;
+    Ok(())
+}
+pub fn tick(db: &Connection, now: i64) -> Result<usize> {
+    deliver(db,"(r.kind='time' AND r.threshold<=?1) OR (r.kind='offline' AND r.armed=1 AND EXISTS
+        (SELECT 1 FROM sroster_character c WHERE c.id=r.character AND unixepoch(c.received_at)<?1-90))",[now])
+}
+pub async fn clock(app: App) {
+    let mut timer = tokio::time::interval(Duration::from_secs(5));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        timer.tick().await;
+        if app
+            .db(|db| tick(db, chrono::Utc::now().timestamp()))
+            .await
+            .is_err()
+        {
+            eprintln!("Reminder check unavailable.");
+        }
+    }
+}
+
+pub async fn notifications(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = auth::user(&app, &headers).await?;
+    let result=app.db(move|db|{
+        let predicate=format!("r.fired IS NOT NULL AND n.owner=?1 AND (c.id IS NULL OR {VISIBLE})");
+        let from="FROM note_reminders r JOIN notes n ON n.id=r.note LEFT JOIN sroster_character c ON c.id=r.character";
+        let tx=db.transaction()?;
+        let unread:i64=tx.query_row(&format!("SELECT count(*) {from} WHERE {predicate} AND r.read_at IS NULL"),[user.id],|r|r.get(0))?;
+        let mut stmt=tx.prepare(&format!("SELECT n.id,n.title,r.id,r.kind,r.threshold,r.fired,r.read_at,c.name,c.server
+            {from} WHERE {predicate} ORDER BY r.fired DESC,r.id LIMIT 100"))?;
+        let rows=stmt.query_map([user.id],|r|Ok(json!({"note":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,
+            "id":r.get::<_,String>(2)?,"kind":r.get::<_,String>(3)?,"threshold":r.get::<_,Option<i64>>(4)?,
+            "fired":r.get::<_,i64>(5)?,"read":r.get::<_,Option<i64>>(6)?.is_some(),"character":r.get::<_,Option<String>>(7)?,
+            "server":r.get::<_,Option<String>>(8)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!({"unread":unread,"notifications":rows}))
+    }).await?;
+    Ok(Json(result))
+}
+#[derive(Deserialize)]
+pub struct MarkRead {
+    note: Uuid,
+    id: Uuid,
+}
+pub async fn mark_read(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(mark): Json<MarkRead>,
+) -> Result<StatusCode> {
+    let user = auth::writer(&app, &headers).await?;
+    app.db(move|db|{
+        let sql=format!("UPDATE note_reminders AS r SET read_at=coalesce(read_at,unixepoch()) WHERE r.note=?2 AND r.id=?3 AND fired IS NOT NULL
+            AND EXISTS(SELECT 1 FROM notes n WHERE n.id=r.note AND n.owner=?1)
+            AND (r.character IS NULL OR EXISTS (SELECT 1 FROM sroster_character c WHERE c.id=r.character AND {VISIBLE}))");
+        if db.execute(&sql,params![user.id,mark.note.to_string(),mark.id.to_string()])?==0{
+            return Err(ApiError(StatusCode::NOT_FOUND,"Notification unavailable."));
+        }
+        Ok(())
+    }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

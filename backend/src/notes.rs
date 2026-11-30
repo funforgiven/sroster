@@ -34,6 +34,7 @@ pub struct Edit {
     todos: Vec<Todo>,
     #[serde(default)]
     characters: BTreeSet<i64>,
+    reminders: Option<Vec<crate::reminders::Definition>>,
 }
 #[derive(Deserialize)]
 pub struct Filter {
@@ -54,7 +55,8 @@ fn columns() -> String {
         "n.id,n.title,n.body,n.done,n.todos,n.revision,n.updated,
         (SELECT json_group_array(json_object('id',c.id,'name',c.name,'server',c.server))
         FROM note_characters nc JOIN sroster_character c ON c.id=nc.character
-        WHERE nc.note=n.id AND {VISIBLE})"
+        WHERE nc.note=n.id AND {VISIBLE}),{}",
+        crate::reminders::projection()
     )
 }
 fn note(row: &Row<'_>) -> rusqlite::Result<Value> {
@@ -66,7 +68,7 @@ fn note(row: &Row<'_>) -> rusqlite::Result<Value> {
     };
     Ok(
         json!({"id":row.get::<_,String>(0)?,"title":row.get::<_,String>(1)?,"body":row.get::<_,String>(2)?,
-        "done":row.get::<_,bool>(3)?,"todos":parse(4)?,"revision":row.get::<_,u32>(5)?,"updated":row.get::<_,i64>(6)?,"characters":parse(7)?}),
+        "done":row.get::<_,bool>(3)?,"todos":parse(4)?,"revision":row.get::<_,u32>(5)?,"updated":row.get::<_,i64>(6)?,"characters":parse(7)?,"reminders":parse(8)?}),
     )
 }
 fn get(db: &Connection, user: i64, id: &str) -> Result<Value> {
@@ -186,7 +188,8 @@ pub async fn save(
             params![id,user.id,edit.title.trim(),edit.body,edit.done,json!(edit.todos).to_string(),edit.revision])?;
         if count==0{return Err(ApiError(StatusCode::NOT_FOUND,"Note unavailable."));}
         tx.execute("DELETE FROM note_characters WHERE note=?1",[&id])?;
-        for cid in edit.characters{tx.execute("INSERT INTO note_characters(note,character) VALUES (?1,?2)",params![id,cid])?;}
+        for cid in &edit.characters{tx.execute("INSERT INTO note_characters(note,character) VALUES (?1,?2)",params![id,cid])?;}
+        crate::reminders::sync(&tx,&id,&edit.characters,edit.reminders.as_deref())?;
         let saved=get(&tx,user.id,&id)?;
         tx.commit()?;
         Ok((prior.is_none(),saved))

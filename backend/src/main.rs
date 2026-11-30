@@ -6,6 +6,7 @@ mod installations;
 mod items;
 mod live;
 mod notes;
+mod reminders;
 mod roster;
 mod sharing;
 mod telemetry;
@@ -50,6 +51,7 @@ async fn main() -> anyhow::Result<()> {
     let state = db::App::new(db.into(), origin)
         .await
         .map_err(|_| anyhow::anyhow!("Database initialization failed"))?;
+    tokio::spawn(reminders::clock(state.clone()));
     let app = router(state.clone());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     if let Ok(address) = std::env::var("SROSTER_PUBLISHER_BIND") {
@@ -111,6 +113,8 @@ fn router(state: db::App) -> Router {
         .route("/api/links/{id}/revoke", post(sharing::revoke_link))
         .route("/api/public/profile", get(sharing::public_profile))
         .merge(publisher_routes())
+        .route("/api/notifications", get(reminders::notifications))
+        .route("/api/notifications/read", post(reminders::mark_read))
         .route("/api/notes", get(notes::list))
         .route(
             "/api/notes/{id}",

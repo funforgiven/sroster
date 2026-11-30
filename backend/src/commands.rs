@@ -147,13 +147,19 @@ pub async fn ack(
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (install, id) = target(&tx, &hash, &result.server, &result.name)?;
         let state = if result.success { "done" } else { "failed" };
-        let updated = tx.execute(
-            "UPDATE gameplay_commands SET status=?1,completed=coalesce(completed,unixepoch())
-            WHERE id=?2 AND target=?3 AND installation=?4 AND status IN ('dispatched',?1)",
-            params![state, cmd, id, install],
-        )?;
-        if updated == 0 {
-            return Err(hidden());
+        let action:Option<String> = tx.query_row(
+            "UPDATE gameplay_commands SET status=?1,completed=unixepoch()
+             WHERE id=?2 AND target=?3 AND installation=?4 AND status='dispatched' RETURNING action",
+            params![state, cmd, id, install], |r|r.get(0)
+        ).optional()?;
+        match action.as_deref(){
+            Some("stop_bot") if result.success => crate::reminders::bot_stopped(&tx,id,chrono::Utc::now().timestamp())?,
+            Some(_) => {},
+            None => {
+                let already:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM gameplay_commands
+                    WHERE id=?1 AND target=?2 AND installation=?3 AND status=?4)",params![cmd,id,install,state],|r|r.get(0))?;
+                if !already{return Err(hidden());}
+            }
         }
         tx.commit()?;
         Ok(())

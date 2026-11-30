@@ -925,3 +925,134 @@ async fn notes_are_private_versioned_and_hide_revoked_character_links() {
         404
     );
 }
+
+#[tokio::test]
+async fn reminders_fire_once_at_boundaries_survive_restart_and_respect_revocation() {
+    use super::reminders;
+    use serde_json::json;
+    let (temp, app, friend) = fixture().await;
+    let note = uuid::Uuid::new_v4();
+    let path = format!("/api/notes/{note}");
+    let now = chrono::Utc::now().timestamp();
+    let definitions:Vec<_>=[("time",None,Some(now+5)),("level",Some(1),Some(114)),("gold",Some(1),Some(200)),
+        ("death",Some(1),None),("offline",Some(1),None),("bot_stop",Some(1),None)].into_iter()
+        .map(|(kind,character,threshold)|json!({"id":uuid::Uuid::new_v4(),"kind":kind,"character":character,"threshold":threshold})).collect();
+    let write = |rev| {
+        Request::put(&path).header("cookie",format!("sroster_session={friend}")).header("x-csrf-token","fixture-csrf")
+        .header("content-type","application/json").body(Body::from(json!({"revision":rev,"title":"Reminder check","characters":[1],"reminders":definitions}).to_string())).unwrap()
+    };
+    assert_eq!(
+        router(app.clone())
+            .oneshot(write(0))
+            .await
+            .unwrap()
+            .status(),
+        201
+    );
+    // Reopen the persisted database to exercise recovery with pending reminders.
+    let app = App::new(temp.path().join("test.db"), "http://localhost:8000".into())
+        .await
+        .unwrap();
+    app.db(move |db| {
+        db.execute(
+            "UPDATE sroster_character SET received_at=datetime(?1,'unixepoch') WHERE id=1",
+            [now],
+        )?;
+        assert_eq!(reminders::tick(db, now + 4)?, 0);
+        assert_eq!(reminders::tick(db, now + 5)?, 1);
+        assert_eq!(reminders::tick(db, now + 6)?, 0);
+        reminders::report(
+            db,
+            1,
+            now + 10,
+            &json!({"level":113,"gold":200,"dead":false}),
+            true,
+            false,
+        )?;
+        let count = |db: &rusqlite::Connection| {
+            db.query_row(
+                "SELECT count(*) FROM note_reminders WHERE fired IS NOT NULL",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+        };
+        assert_eq!(count(db)?, 1);
+        for at in [now + 20, now + 21] {
+            reminders::report(
+                db,
+                1,
+                at,
+                &json!({"level":114,"gold":201,"dead":true}),
+                true,
+                false,
+            )?;
+        }
+        assert_eq!(count(db)?, 4);
+        reminders::bot_stopped(db, 1, now + 25)?;
+        reminders::bot_stopped(db, 1, now + 26)?;
+        assert_eq!(reminders::tick(db, now + 90)?, 0);
+        assert_eq!(reminders::tick(db, now + 91)?, 1);
+        assert_eq!(count(db)?, 6);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        router(app.clone())
+            .oneshot(write(1))
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let notifications = || {
+        Request::get("/api/notifications")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let as_json = async |reply: axum::response::Response| -> Value {
+        serde_json::from_slice(&to_bytes(reply.into_body(), 10000).await.unwrap()).unwrap()
+    };
+    let read = |id: &Value| {
+        Request::post("/api/notifications/read")
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"note":note,"id":id}).to_string()))
+            .unwrap()
+    };
+    assert_eq!(
+        as_json(router(app.clone()).oneshot(notifications()).await.unwrap()).await["unread"],
+        6
+    );
+    assert_eq!(
+        router(app.clone())
+            .oneshot(read(&definitions[0]["id"]))
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert_eq!(
+        as_json(router(app.clone()).oneshot(notifications()).await.unwrap()).await["unread"],
+        5
+    );
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let hidden = as_json(router(app.clone()).oneshot(notifications()).await.unwrap()).await;
+    assert_eq!(hidden["unread"], 0);
+    assert_eq!(hidden["notifications"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        router(app)
+            .oneshot(read(&definitions[1]["id"]))
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+}
