@@ -30,42 +30,66 @@ pub async fn search(
     Query(input): Query<Search>,
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
-    let source = input.source.as_deref().unwrap_or("all");
+    let source = input.source.unwrap_or_else(|| "all".to_owned());
     if input.q.chars().count() > 120
         || input.q.chars().any(char::is_control)
-        || !(source == "all" || source == "carried" || KINDS.contains(&source))
+        || !(matches!(
+            source.as_str(),
+            "all" | "carried" | "on_character" | "stall"
+        ) || KINDS.contains(&source.as_str()))
         || input.offset > 1_000_000
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid item search."));
     }
-    let needle = input.q.trim().to_lowercase();
-    let sql=format!("WITH visible AS (
+    let query = input.q.to_lowercase();
+    let sql = format!("WITH visible AS (
         SELECT c.id,c.server,c.name,c.installation_id,c.account_id,c.latest,c.reported_at FROM sroster_character c WHERE {VISIBLE}
     ), containers AS (
         SELECT id,server,name,'carried' AS source,reported_at AS at,json_extract(latest,'$.inventory') AS items
-        FROM visible WHERE ?2 IN ('all','carried')
+        FROM visible WHERE ?2 IN ('all','carried','on_character')
         UNION ALL
         SELECT c.id,c.server,c.name,s.kind,s.at,json_extract(s.contents,'$.items')
         FROM visible c JOIN inventory_containers s ON s.character=c.id AND s.installation=c.installation_id AND s.account IS c.account_id
-        WHERE ?2='all' OR ?2=s.kind
-    ) SELECT c.id,c.server,c.name,c.source,c.at,j.value FROM containers c,json_each(c.items) j
-      ORDER BY c.server,c.name,c.id,c.source,CAST(j.value->>'slot' AS INTEGER)");
-    let results=app.db(move|db|{
-        let mut stmt=db.prepare(&sql)?;
-        let mut rows=stmt.query(params![user.id,input.source.as_deref().unwrap_or("all")])?;
-        let mut items=Vec::new();
-        let mut skip=input.offset;
-        let mut next=None;
-        while let Some(row)=rows.next()? {
-            let raw:String=row.get(5)?;
-            let item:Value=serde_json::from_str(&raw).map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Invalid item data."))?;
-            if !item["name"].as_str().is_some_and(|name|name.to_lowercase().contains(&needle)){continue;}
-            if skip>0 {skip-=1;continue;}
-            if items.len()==PAGE_SIZE {next=Some(input.offset+PAGE_SIZE);break;}
-            items.push(json!({"character_id":row.get::<_,i64>(0)?, "server":row.get::<_,String>(1)?,"character":row.get::<_,String>(2)?,
-                "source":row.get::<_,String>(3)?,"at":row.get::<_,i64>(4)?,"item":item}));
+        WHERE ?2='all' OR ?2=s.kind OR (?2='on_character' AND s.kind IN ('equipment','job_pouch','pickup_pet','transport'))
+    ), slots AS (
+        SELECT c.id,c.server,c.name,c.source,c.at,j.value AS item FROM containers c,json_each(c.items) j
+        UNION ALL
+        SELECT c.id,c.server,c.name,'stall',s.at,
+               json_object('slot',i.slot,'name',i.name,'quantity',i.quantity,'category',i.category,'unit_gold',i.unit_gold)
+        FROM visible c JOIN character_stalls s ON s.character=c.id AND s.account IS c.account_id AND s.installation=c.installation_id
+        JOIN stall_items i ON i.character=s.character WHERE ?2 IN ('all','stall') AND s.open=1
+    ) SELECT id,server,name,source,at,item FROM slots
+      ORDER BY server,name,id,source,CAST(item->>'slot' AS INTEGER)");
+    let results = app.db(move |db| {
+        let words: Vec<_> = query.split_whitespace().collect();
+        let mut stmt = db.prepare(&sql)?;
+        let mut rows = stmt.query(params![user.id,source])?;
+        let mut items = Vec::new();
+        let mut places = 0;
+        let mut quantity_total: u128 = 0;
+        let mut unknown_quantity_places = 0;
+        while let Some(row) = rows.next()? {
+            let raw: String = row.get(5)?;
+            let item: Value = serde_json::from_str(&raw).map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Invalid item data."))?;
+            let Some(name) = item["name"].as_str() else { continue };
+            let name = name.to_lowercase();
+            if !words.iter().all(|word| name.contains(word)) {
+                continue;
+            }
+            if places >= input.offset && items.len() < PAGE_SIZE {
+                items.push(json!({
+                    "character_id":row.get::<_,i64>(0)?,"server":row.get::<_,String>(1)?,
+                    "character":row.get::<_,String>(2)?,"source":row.get::<_,String>(3)?,"at":row.get::<_,i64>(4)?,"item":item,
+                }));
+            }
+            places += 1;
+            match item["quantity"].as_u64() {
+                Some(quantity) => quantity_total += u128::from(quantity),
+                None => unknown_quantity_places += 1,
+            }
         }
-        Ok(json!({"items":items,"next_offset":next}))
+        let next = (places > input.offset + PAGE_SIZE).then_some(input.offset + PAGE_SIZE);
+        Ok(json!({"items":items,"next_offset":next,"places":places,"quantity_total":quantity_total.to_string(),"unknown_quantity_places":unknown_quantity_places}))
     }).await?;
     Ok(Json(results))
 }

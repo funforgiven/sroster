@@ -5,7 +5,6 @@ import { WorldMap } from "./map";
 import { Overlay, StreamSource } from "./overlay";
 import { Schedules } from "./schedules";
 import { Notes } from "./notes";
-import { ItemSearch } from "./items";
 import { Friends, Installations, SharedCharacter } from "./management";
 import {
   createRootRoute,
@@ -208,7 +207,7 @@ const market = createRoute({
 const items = createRoute({
   getParentRoute: () => root,
   path: "/items",
-  component: ItemSearch,
+  component: lazyRouteComponent(() => import("./items"), "ItemSearch"),
 });
 const overlay = createRoute({
   getParentRoute: () => root,

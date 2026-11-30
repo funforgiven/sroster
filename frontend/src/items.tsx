@@ -1,41 +1,63 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Item } from "./lib/api";
 import { containerNames, display } from "./measurements";
 
+const sourceNames = { ...containerNames, stall: "Stall" };
+
 interface Match {
   character_id: number;
   server: string;
   character: string;
-  source: keyof typeof containerNames;
+  source: keyof typeof sourceNames;
   at: number;
   item: Item;
 }
 
 export function ItemSearch() {
   const [text, setText] = useState("");
-  const [term, setTerm] = useState("");
+  const [term, setTerm] = useState<string | null>(null);
   const [source, setSource] = useState("all");
   const [offset, setOffset] = useState(0);
+  useEffect(() => {
+    const value = text.trim();
+    const timer = window.setTimeout(() => {
+      setTerm(Array.from(value).length >= 2 ? value : null);
+      setOffset(0);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [text]);
   const query = useQuery({
+    enabled: term !== null,
     meta: { characterAccess: true },
     queryKey: ["items", term, source, offset],
     queryFn: () =>
-      api<{ items: Match[]; next_offset: number | null }>(
+      api<{
+        items: Match[];
+        next_offset: number | null;
+        places: number;
+        quantity_total: string;
+        unknown_quantity_places: number;
+      }>(
         "/api/items?" +
-          new URLSearchParams({ q: term, source, offset: String(offset) }),
+          new URLSearchParams({
+            q: term ?? "",
+            source,
+            offset: String(offset),
+          }),
       ),
     refetchInterval: 10000,
   });
   function search(e: FormEvent) {
     e.preventDefault();
+    if (Array.from(text.trim()).length < 2) return;
     setOffset(0);
     setTerm(text.trim());
     if (text.trim() === term && offset === 0) void query.refetch();
   }
-  const entries = query.data?.items;
+  const results = query.data;
   return (
     <>
       <h1>Items</h1>
@@ -59,7 +81,8 @@ export function ItemSearch() {
             }}
           >
             <option value="all">Everywhere</option>
-            {Object.entries(containerNames).map(([value, label]) => (
+            <option value="on_character">Carried by character</option>
+            {Object.entries(sourceNames).map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
               </option>
@@ -68,12 +91,29 @@ export function ItemSearch() {
         </label>
         <Button type="submit">Search</Button>
       </form>
-      {query.isError ? (
+      {Array.from(text.trim()).length < 2 ? (
+        <p role="status">
+          Enter at least two characters. Search words can appear in any order.
+        </p>
+      ) : term !== text.trim() ? (
+        <p role="status">Searching inventory…</p>
+      ) : query.isError ? (
         <p role="alert">{query.error.message}</p>
       ) : query.isPending ? (
         <p role="status">Searching inventory…</p>
-      ) : entries?.length ? (
+      ) : results && results.items.length > 0 ? (
         <div className="panel table-scroll">
+          {results.quantity_total != null && (
+            <p role="status">
+              {BigInt(results.quantity_total).toLocaleString()}{" "}
+              {results.unknown_quantity_places ? "counted " : ""}
+              {results.quantity_total === "1" ? "item" : "items"} in{" "}
+              {results.places.toLocaleString()}{" "}
+              {results.places === 1 ? "place" : "places"}
+              {results.unknown_quantity_places > 0 &&
+                ` · Quantity unavailable in ${results.unknown_quantity_places} ${results.unknown_quantity_places === 1 ? "place" : "places"}`}
+            </p>
+          )}
           <table>
             <thead>
               <tr>
@@ -90,7 +130,7 @@ export function ItemSearch() {
               </tr>
             </thead>
             <tbody>
-              {entries.map(
+              {results.items.map(
                 ({ character_id, character, server, source, at, item }) => (
                   <tr key={`${character_id}-${source}-${item.slot}`}>
                     <td>
@@ -108,7 +148,7 @@ export function ItemSearch() {
                       <br />
                       <small>{server}</small>
                     </td>
-                    <td>{containerNames[source]}</td>
+                    <td>{sourceNames[source]}</td>
                     <td>{item.slot}</td>
                     <td>{new Date(at * 1000).toLocaleString()}</td>
                   </tr>
@@ -120,27 +160,29 @@ export function ItemSearch() {
       ) : (
         <p>No matching items.</p>
       )}
-      {(offset > 0 || query.data?.next_offset != null) && (
-        <nav aria-label="Result pages" className="actions">
-          <Button
-            variant="outline"
-            disabled={!offset}
-            onClick={() => setOffset(Math.max(0, offset - 50))}
-          >
-            Previous
-          </Button>
-          <Button
-            variant="outline"
-            disabled={query.data?.next_offset == null}
-            onClick={() => {
-              if (query.data?.next_offset != null)
-                setOffset(query.data.next_offset);
-            }}
-          >
-            Next
-          </Button>
-        </nav>
-      )}
+      {term !== null &&
+        term === text.trim() &&
+        (offset > 0 || query.data?.next_offset != null) && (
+          <nav aria-label="Result pages" className="actions">
+            <Button
+              variant="outline"
+              disabled={!offset}
+              onClick={() => setOffset(Math.max(0, offset - 50))}
+            >
+              Previous
+            </Button>
+            <Button
+              variant="outline"
+              disabled={query.data?.next_offset == null}
+              onClick={() => {
+                if (query.data?.next_offset != null)
+                  setOffset(query.data.next_offset);
+              }}
+            >
+              Next
+            </Button>
+          </nav>
+        )}
     </>
   );
 }

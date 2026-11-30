@@ -66,7 +66,7 @@ The plugin sends changed containers and refreshes the full snapshot every five m
 
 ## Search across characters
 
-`GET /api/items` searches the current user's owned and shared character inventories. Optional parameters are `q` (a case-insensitive item name fragment), `source` (`all`, `carried` or a private container kind) and `offset` (starting at zero). Each result identifies the character, game server, container, slot, item and source report timestamp. Pages contain up to 50 results with a nullable `next_offset`. Each request rechecks current grants. Search excludes unavailable containers and preserves the reporting character for guild observations.
+`GET /api/items` searches the current user's owned and shared character inventories. Optional parameters are `q` (case-insensitive words, each of which must occur in the item name), `source` (`all`, `carried` for the bag, `on_character` for the bag, equipment, pouch and pets/transport, `stall`, or a private container kind) and `offset` (starting at zero). Each result identifies the character, game server, container, slot, item and source report timestamp. Pages contain up to 50 results with a nullable `next_offset`. Each request rechecks current grants. Private stall stock is searchable regardless of public market consent. Search excludes unavailable containers and preserves the reporting character for guild observations. The result also includes the full number of matching slots in `places`, the sum of reported quantities as a decimal string in `quantity_total`, and the number of slots with an unknown quantity in `unknown_quantity_places`. These totals cover all pages. A missing quantity stays unknown.
 
 ## Personal notes
 

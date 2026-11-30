@@ -696,6 +696,12 @@ async fn item_search_filters_current_visibility_unicode_names_sources_and_pages(
             "INSERT INTO inventory_containers VALUES (1,'storage',1,NULL,unixepoch(),?1)",
             [json!({"size":3,"items":[{"slot":1,"name":"Élixir MP","quantity":8}]}).to_string()],
         )?;
+        db.execute("INSERT INTO inventory_containers VALUES(1,'pickup_pet',1,NULL,unixepoch(),?1)",
+            [json!({"size":4,"items":[{"slot":0,"name":"HP Recovery Potion","quantity":11}]}).to_string()])?;
+        db.execute_batch("INSERT INTO character_stalls VALUES(1,1,NULL,unixepoch(),unixepoch(),1);
+            INSERT INTO stall_items VALUES(1,7,'HP Recovery Potion','hp recovery potion','other',3,9);
+            INSERT INTO inventory_containers VALUES(1,'equipment',1,NULL,unixepoch(),
+                '{\"items\":[{\"slot\":0,\"name\":\"Antique Ring\"}]}');")?;
         Ok(())
     })
     .await
@@ -711,6 +717,10 @@ async fn item_search_filters_current_visibility_unicode_names_sources_and_pages(
         ("q=%C3%A9lixir", 50, Some(50)),
         ("q=%C3%A9lixir&offset=50", 3, None),
         ("source=storage&q=MP", 1, None),
+        ("q=potion%20HP", 2, None),
+        ("source=on_character&q=potion%20HP", 1, None),
+        ("source=stall&q=Recovery", 1, None),
+        ("source=equipment&q=ring", 1, None),
         ("q=absent", 0, None),
     ] {
         let response = api
@@ -723,9 +733,22 @@ async fn item_search_filters_current_visibility_unicode_names_sources_and_pages(
             serde_json::from_slice(&to_bytes(response.into_body(), 50000).await.unwrap()).unwrap();
         assert_eq!(value["items"].as_array().unwrap().len(), count);
         assert_eq!(value["next_offset"].as_u64(), next);
-        if query.starts_with("source") {
-            assert_eq!(value["items"][0]["source"], "storage");
-        }
+        let (places, total, unknown) = match query {
+            "source=storage&q=MP" => (1, "8", 0),
+            "q=potion%20HP" => (2, "14", 0),
+            "source=on_character&q=potion%20HP" => (1, "11", 0),
+            "source=stall&q=Recovery" => {
+                assert_eq!(value["items"][0]["source"], "stall");
+                assert_eq!(value["items"][0]["item"]["unit_gold"], 9);
+                (1, "3", 0)
+            }
+            "source=equipment&q=ring" => (1, "0", 1),
+            "q=absent" => (0, "0", 0),
+            _ => (53, "1568", 0),
+        };
+        assert_eq!(value["places"], places);
+        assert_eq!(value["quantity_total"], total);
+        assert_eq!(value["unknown_quantity_places"], unknown);
     }
     assert_eq!(
         api.clone()
