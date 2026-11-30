@@ -47,6 +47,8 @@ def snapshot(source, destination, restore):
                         db.execute("UPDATE installation_rotations SET pending_digest=NULL")
                     if "stream_overlays" in tables:
                         db.execute("UPDATE stream_overlays SET panel_digest=NULL,drops_digest=NULL,revision=revision+1 WHERE panel_digest IS NOT NULL OR drops_digest IS NOT NULL")
+                    if "stall_publication" in tables:
+                        db.execute("UPDATE stall_publication SET enabled=0,revision=revision+1 WHERE enabled=1")
                     if "schedules" in tables:
                         db.execute("UPDATE schedules SET enabled=0,revision=revision+1 WHERE enabled=1")
                     db.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE status='queued'")

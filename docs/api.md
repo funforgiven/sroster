@@ -221,3 +221,25 @@ The native adapter recognizes complete, newly appended phBot personal deposit li
 Today uses `GET /api/history/summary` for the viewer’s local day. The embedded live panel uses the same private roster and per-character nearby endpoint as the full map. The Console reads `GET /api/console` with optional `source=all|events|commands`, `character` and an exclusive `after=timestamp.sequence` cursor. It returns up to 50 entries from the last 24 hours in descending timestamp and sequence order. Each entry has a unique numeric `id` for the cursor, a source, character, time and event kind or command action. Command entries include the current receipt status. Clearing the display passes the latest shown cursor to the next read. Removing the cursor shows earlier entries again.
 
 New commands capture the game-account association at queue time. Friend reads of command receipts require current character access and a matching captured account. A receipt predating account capture remains available to the owner. Dispatch requires a matching captured account, including after an account reassignment. The console shows a command once across the combined event and receipt sources.
+
+## Stalls and the public market
+
+An installation sends `POST /v1/stall` after its accepted character report, using the same bearer credential, server, name and Unix-second timestamp. An open stall sends a complete stock snapshot. Closing it sends `"open": false` with an empty array. A retry at the same timestamp preserves the first accepted snapshot. A different installation, character or timestamp cannot replace it.
+
+```json
+{
+  "server": "Example",
+  "name": "Example seller",
+  "at": 1800000000,
+  "open": true,
+  "items": [
+    { "slot": 0, "name": "Oak Bow", "category": "weapons", "quantity": 1, "unit_gold": 120 }
+  ]
+}
+```
+
+Use up to 256 distinct unsigned 16-bit slot numbers, item names of 1–120 characters, positive quantities up to 4,294,967,295, and integer unit prices from zero through 9,007,199,254,740,991 gold. Categories are `weapons`, `armor`, `shields`, `accessories` and `other`. The installed phBot adapter still needs a verified native source for these frames.
+
+`GET /api/characters/{id}/stall` requires current character access. The response contains `latest` (null or an object with `at`, `open` and `fresh`), the last reported `items` in slot order, and the owner's `publication` setting. A friend's `publication` is null. The owner can use `PUT` on the same endpoint with CSRF and `{"revision":0,"enabled":true}` to start publishing. A new character starts private at revision zero. A successful update returns 204 and advances the revision. A stale edit returns 409. Account, installation or owner reassignment clears the snapshot and disables publication. A database restore disables previously enabled stall publications.
+
+`GET /api/public/market` works anonymously. Optional parameters are `server`, `q` (literal case-insensitive substring), `category` (defaults to `all`), `sort` (`cheapest`, `dearest`, or `name`), and `offset`. The response returns discoverable `servers`, the selected `server` (defaults to the first discoverable server), up to 50 `listings`, and a `next` offset or null. Each listing contains the seller's in-game name, item name, category, quantity and unit price. The market requires owner consent, an open stall, an active installation, and both a stall snapshot and a character report within 90 seconds. The browser polls every five seconds while the market is open.

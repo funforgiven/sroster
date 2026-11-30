@@ -1,0 +1,262 @@
+use super::*;
+use crate::{router, tests::fixture};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::Request,
+};
+use chrono::Utc;
+use tower::ServiceExt;
+
+const STALL: &str = "/api/characters/1/stall";
+const MARKET: &str = "/api/public/market";
+
+struct MarketTest {
+    _temp: tempfile::TempDir,
+    app: App,
+    api: Router,
+    owner: String,
+    friend: String,
+    publisher: String,
+    at: i64,
+}
+
+impl MarketTest {
+    async fn new() -> Self {
+        let (temp, app, friend) = fixture().await;
+        let owner = auth::random();
+        let publisher = format!("sroster_{}", auth::random());
+        let owner_hash = auth::digest(&owner);
+        let publisher_hash = auth::digest(&publisher);
+        let at = Utc::now().timestamp();
+        app.db(move |db| {
+            db.execute(
+                "UPDATE sroster_installation SET credential_digest=?1 WHERE id=1",
+                [publisher_hash],
+            )?;
+            db.execute(
+                "UPDATE sroster_character SET reported_at=?1 WHERE id=1",
+                [at],
+            )?;
+            db.execute(
+                "INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)",
+                [owner_hash],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        Self {
+            _temp: temp,
+            api: router(app.clone()),
+            app,
+            owner,
+            friend,
+            publisher,
+            at,
+        }
+    }
+
+    async fn send(&self, req: Request<Body>) -> (StatusCode, Value) {
+        let resp = self.api.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = to_bytes(resp.into_body(), 1_000_000).await.unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+    async fn get(&self, uri: &str, session: &str) -> (StatusCode, Value) {
+        self.send(
+            Request::get(uri)
+                .header("cookie", format!("sroster_session={session}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+    }
+    async fn consent(&self, session: &str, csrf: &str, revision: i64, enabled: bool) -> StatusCode {
+        self.send(
+            Request::put(STALL)
+                .header("cookie", format!("sroster_session={session}"))
+                .header("content-type", "application/json")
+                .header("x-csrf-token", csrf)
+                .body(Body::from(
+                    json!({ "revision":revision, "enabled":enabled }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .0
+    }
+    async fn report(&self, frame: &Value, credential: &str) -> StatusCode {
+        self.send(
+            Request::post("/v1/stall")
+                .header("authorization", format!("Bearer {credential}"))
+                .header("content-type", "application/json")
+                .body(Body::from(frame.to_string()))
+                .unwrap(),
+        )
+        .await
+        .0
+    }
+    fn frame(&self, items: Value) -> Value {
+        json!({ "server":"Legion", "name":"Blade", "at":self.at, "open":true, "items":items })
+    }
+    async fn sql(&self, sql: &'static str) {
+        self.app
+            .db(move |db| {
+                db.execute_batch(sql)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+}
+
+fn item(slot: u16, name: &str, category: &str, price: i64) -> Value {
+    json!({ "slot":slot,"name":name,"category":category,"quantity":7,"unit_gold":price })
+}
+
+#[tokio::test]
+async fn stall_privacy_consent_and_scope_follow_the_current_character() {
+    let t = MarketTest::new().await;
+    let stock = t.frame(json!([item(3, "Épée", "weapons", 75)]));
+    assert_eq!(t.report(&stock, &t.publisher).await, 204);
+    assert_eq!(t.report(&t.frame(json!([])), &t.publisher).await, 204);
+    let (status, private) = t.get(STALL, &t.owner).await;
+    assert_eq!(status, 200);
+    assert_eq!(private["items"], stock["items"]);
+    assert_eq!(private["latest"]["fresh"], true);
+    assert_eq!(
+        private["publication"],
+        json!({"revision":0,"enabled":false})
+    );
+    assert_eq!(t.get(STALL, &t.friend).await.1["publication"], Value::Null);
+    assert_eq!(t.get(STALL, "").await.0, 401);
+    assert_eq!(
+        t.get(MARKET, "").await.1,
+        json!({"servers":[],"server":null,"listings":[],"next":null})
+    );
+    assert_eq!(t.consent(&t.friend, "fixture-csrf", 0, true).await, 404);
+    t.sql("UPDATE sroster_friendgrant SET access='play'").await;
+    assert_eq!(t.consent(&t.friend, "fixture-csrf", 0, true).await, 404);
+    assert_eq!(t.consent(&t.owner, "bad", 0, true).await, 403);
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 0, true).await, 204);
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 0, false).await, 409);
+    let (status, result) = t.get("/api/public/market?q=%C3%A9P%C3%89", "").await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        result,
+        json!({"server":"Legion","servers":["Legion"],"next":null,"listings":[{
+        "name":"Épée","category":"weapons","quantity":7,"unit_gold":75,"seller":"Blade"}]})
+    );
+    t.sql("DELETE FROM sroster_friendgrant").await;
+    assert_eq!(t.get(STALL, &t.friend).await.0, 404);
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 1, false).await, 204);
+    assert_eq!(t.get(MARKET, "").await.1["listings"], json!([]));
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 2, true).await, 204);
+    t.sql(
+        "INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(1,'Legion',777,1);
+           UPDATE sroster_character SET account_id=1 WHERE id=1;",
+    )
+    .await;
+    assert_eq!(t.get(MARKET, "").await.1["servers"], json!([]));
+    let snapshot = t.get(STALL, &t.owner).await.1;
+    assert_eq!(
+        snapshot,
+        json!({"latest":null,"items":[],"publication":{"enabled":false,"revision":4}})
+    );
+}
+
+#[tokio::test]
+async fn stall_frames_require_a_matching_report_and_expire_independently() {
+    let t = MarketTest::new().await;
+    let frame = t.frame(json!([item(1, "Blade", "weapons", 2)]));
+    assert_eq!(
+        t.report(&frame, &format!("sroster_{}", auth::random()))
+            .await,
+        401
+    );
+    let mut wrong = frame.clone();
+    wrong["name"] = json!("Different character");
+    assert_eq!(t.report(&wrong, &t.publisher).await, 409);
+    wrong = frame.clone();
+    wrong["at"] = json!(t.at - 1);
+    assert_eq!(t.report(&wrong, &t.publisher).await, 409);
+    wrong["at"] = json!(t.at - 500);
+    assert_eq!(t.report(&wrong, &t.publisher).await, 400);
+    for invalid in [
+        t.frame(json!([
+            item(1, "Blade", "weapons", 1),
+            item(1, "Second", "weapons", 2)
+        ])),
+        t.frame(json!([item(1, "Blade", "invalid", 1)])),
+        t.frame(json!([item(1, "Blade", "weapons", 9_007_199_254_740_992)])),
+        t.frame(json!([item(1, "Blade", "weapons", -1)])),
+    ] {
+        assert_eq!(t.report(&invalid, &t.publisher).await, 400);
+    }
+    let mut closed = frame.clone();
+    closed["open"] = json!(false);
+    assert_eq!(t.report(&closed, &t.publisher).await, 400);
+    assert_eq!(t.report(&frame, &t.publisher).await, 204);
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 0, true).await, 204);
+    t.sql("UPDATE character_stalls SET received=unixepoch()-91")
+        .await;
+    assert_eq!(t.get(MARKET, "").await.1["servers"], json!([]));
+    assert_eq!(t.get(STALL, &t.owner).await.1["latest"]["fresh"], false);
+    t.sql("UPDATE character_stalls SET received=unixepoch(); UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP;").await;
+    assert_eq!(t.report(&frame, &t.publisher).await, 401);
+    assert_eq!(t.get(MARKET, "").await.1["servers"], json!([]));
+    t.sql("UPDATE sroster_installation SET revoked_at=NULL; UPDATE sroster_character SET reported_at=reported_at+1").await;
+    closed["items"] = json!([]);
+    closed["at"] = json!(t.at + 1);
+    assert_eq!(t.report(&closed, &t.publisher).await, 204);
+    assert_eq!(t.get(MARKET, "").await.1["listings"], json!([]));
+    assert_eq!(t.get(STALL, &t.owner).await.1["latest"]["open"], false);
+    assert_eq!(t.get(STALL, &t.owner).await.1["items"], json!([]));
+}
+
+#[tokio::test]
+async fn anonymous_market_sorts_filters_and_paginates() {
+    let t = MarketTest::new().await;
+    let mut items: Vec<_> = (0..52)
+        .map(|i| item(i, &format!("Item {i:02}"), "other", i64::from(51 - i)))
+        .collect();
+    items.extend([
+        item(52, "Discount 5%", "armor", 90),
+        item(53, "Discount 50", "armor", 90),
+    ]);
+    assert_eq!(t.report(&t.frame(json!(items)), &t.publisher).await, 204);
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 0, true).await, 204);
+    let browse = async |query: &str| t.get(&format!("{MARKET}?{query}"), "").await;
+    let (status, page) = browse("category=other&sort=cheapest").await;
+    assert_eq!(status, 200);
+    assert_eq!(page["listings"].as_array().unwrap().len(), 50);
+    assert_eq!(page["next"], 50);
+    assert_eq!(page["listings"][0]["name"], "Item 51");
+    assert_eq!(page["listings"][49]["name"], "Item 02");
+    let last = browse("category=other&offset=50").await.1;
+    assert_eq!(last["listings"].as_array().unwrap().len(), 2);
+    assert_eq!(last["next"], Value::Null);
+    assert_eq!(
+        browse("category=other&sort=dearest").await.1["listings"][0]["name"],
+        "Item 00"
+    );
+    assert_eq!(
+        browse("sort=name").await.1["listings"][0]["name"],
+        "Discount 5%"
+    );
+    assert_eq!(
+        browse("q=%25").await.1["listings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(browse("server=Other").await.1["listings"], json!([]));
+    assert_eq!(browse("category=weapons").await.1["listings"], json!([]));
+    assert_eq!(browse("category=invalid").await.0, 400);
+    assert_eq!(browse("sort=invalid").await.0, 400);
+}

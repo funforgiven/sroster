@@ -1,5 +1,8 @@
 import { lazy, Suspense } from "react";
 import { WorldMap } from "./map";
+const CharacterStall = lazy(() =>
+  import("./market").then((m) => ({ default: m.CharacterStall })),
+);
 const Statistics = lazy(() => import("./statistics"));
 const MarkButton = lazy(() => import("./history-mark"));
 const DashboardLayout = lazy(() => import("./dashboard-layout"));
@@ -191,6 +194,9 @@ export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
         <Statistics key={id} id={m.id} />
       </Suspense>
       <SavedProtection key={id} id={id} />
+      <Suspense fallback={null}>
+        <CharacterStall key={id} id={m.id} csrf={csrf} />
+      </Suspense>
       <CharacterInventory id={id} bag={m.inventory} />
       {result.data.access === "owner" && <CharacterLinks id={id} csrf={csrf} />}
     </>

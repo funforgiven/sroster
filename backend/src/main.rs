@@ -10,6 +10,7 @@ mod installations;
 mod items;
 mod live;
 mod map;
+mod market;
 mod notes;
 mod organization;
 mod overlays;
@@ -211,6 +212,11 @@ fn router(state: db::App) -> Router {
             axum::routing::delete(history::marks::remove),
         )
         .route("/api/items", get(items::search))
+        .route("/api/public/market", get(market::browse))
+        .route(
+            "/api/characters/{id}/stall",
+            get(market::detail).put(market::publish),
+        )
         .route("/api/party", get(roster::party))
         .route("/api/commands/batch", post(commands::batch::queue))
         .route("/api/commands/receipts", get(commands::batch::receipts))
@@ -250,6 +256,10 @@ fn publisher_routes() -> Router<db::App> {
             post(map::ingest).layer(axum::extract::DefaultBodyLimit::max(262144)),
         )
         .route("/v1/events", post(history::ingest))
+        .route(
+            "/v1/stall",
+            post(market::ingest).layer(axum::extract::DefaultBodyLimit::max(262144)),
+        )
         .route("/v1/protection", post(protection::ingest))
         .route("/v1/report", post(telemetry::ingest))
         .route("/v1/commands/next", post(commands::next))

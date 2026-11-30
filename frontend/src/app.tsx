@@ -39,6 +39,7 @@ function DashboardLayout() {
   const session = useSession();
   const user = session.data?.user;
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const marketPage = pathname.replace(/\/$/, "") === "/market";
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
   const online = useLiveRoster(!!user && !publicPage);
   const [failure, setFailure] = useState("");
@@ -67,6 +68,7 @@ function DashboardLayout() {
                 <Link to="/">Roster</Link>
                 <Link to="/map">World map</Link>
                 <Link to="/items">Items</Link>
+                <Link to="/market">Market</Link>
                 <Link to="/history">History</Link>
                 <Link to="/schedules">Schedules</Link>
                 <Link to="/notes">Notes</Link>
@@ -96,7 +98,7 @@ function DashboardLayout() {
         {!publicPage && user?.locked && (
           <p role="status">Dashboard locked. Live views are read-only.</p>
         )}
-        {publicPage ? (
+        {publicPage || marketPage ? (
           <Outlet />
         ) : session.isPending ? (
           <p role="status">Opening Sroster…</p>
@@ -108,6 +110,7 @@ function DashboardLayout() {
           <section className="intro">
             <p className="eyebrow">Silkroad Online</p>
             <h1>Party roster</h1>
+            <Link to="/market">Browse the market</Link>
             <p>
               Sign in to see your characters, follow their progress, and connect
               your phBot installations.
@@ -197,6 +200,11 @@ const history = createRoute({
       : {},
   component: lazyRouteComponent(() => import("./history"), "History"),
 });
+const market = createRoute({
+  getParentRoute: () => root,
+  path: "/market",
+  component: lazyRouteComponent(() => import("./market")),
+});
 const items = createRoute({
   getParentRoute: () => root,
   path: "/items",
@@ -225,6 +233,7 @@ const router = createRouter({
     schedules,
     history,
     items,
+    market,
     notes,
     alerts,
     notifications,

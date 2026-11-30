@@ -352,3 +352,39 @@ CREATE TABLE IF NOT EXISTS history_mark_existing (
     event INTEGER NOT NULL REFERENCES character_events(id) ON DELETE CASCADE,
     PRIMARY KEY(mark,event)
 );
+
+CREATE TABLE IF NOT EXISTS character_stalls (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id),
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    at INTEGER NOT NULL,
+    received INTEGER NOT NULL,
+    open INTEGER NOT NULL CHECK(open IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS stall_items (
+    character INTEGER NOT NULL REFERENCES character_stalls(character) ON DELETE CASCADE,
+    slot INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    search_name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    quantity INTEGER NOT NULL,
+    unit_gold INTEGER NOT NULL,
+    PRIMARY KEY(character,slot)
+);
+CREATE TABLE IF NOT EXISTS stall_publication (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
+);
+CREATE TRIGGER IF NOT EXISTS reset_stall_scope AFTER UPDATE OF account_id,installation_id,owner_id ON sroster_character
+WHEN OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id OR OLD.owner_id != NEW.owner_id
+BEGIN
+    DELETE FROM character_stalls WHERE character=NEW.id;
+    UPDATE stall_publication SET enabled=0,revision=revision+1 WHERE character=NEW.id;
+END;
+CREATE VIEW IF NOT EXISTS public_stalls AS
+SELECT c.id AS character,c.name AS seller,c.server,s.at
+FROM character_stalls s JOIN sroster_character c ON c.id=s.character AND c.account_id IS s.account AND c.installation_id=s.installation
+JOIN sroster_installation i ON i.id=s.installation AND i.revoked_at IS NULL
+JOIN stall_publication p ON p.character=s.character AND p.enabled=1
+WHERE s.open=1 AND s.received>=unixepoch()-90 AND s.at>=unixepoch()-90 AND unixepoch(c.received_at)>=unixepoch()-90;

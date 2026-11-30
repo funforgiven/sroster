@@ -23,6 +23,10 @@ From `frontend/`, run `npm ci` and `npm run dev`. Vite serves `http://localhost:
 
 From the repository root, run `cargo run --manifest-path backend/Cargo.toml`. It listens on `127.0.0.1:8001` and creates or opens the local SQLite database. Override `SROSTER_BIND`, `SROSTER_DB` or `SROSTER_ORIGIN` for other development setups. Axum also accepts `SROSTER_OIDC_PROJECT_ID` for the dedicated project audience that ZITADEL includes alongside the client ID. Run `cargo test --manifest-path backend/Cargo.toml` to check HTTP and WebSocket access. See the [HTTP and WebSocket contract](docs/api.md).
 
+## Browse and publish stalls
+
+Visit `/market` to search open stalls by server, item and category or compare unit prices. It works without signing in. To share a character’s sale items, its owner opens **Stall** on the character page and selects **Publish stall to market**. **Stop publishing stall** withdraws the listings. The market accepts stall reports through the publisher API. Native stall capture on Gorgonzola is still pending.
+
 ## Configure sign-in
 
 Register a confidential web client with the existing ZITADEL organization and enable authorization code flow. The exact development callback is `http://localhost:8000/auth/callback`. Provide `SROSTER_OIDC_CLIENT_ID`, `SROSTER_OIDC_CLIENT_SECRET`, `SROSTER_OIDC_PROJECT_ID` and `SROSTER_OIDC_ORG_ID` to the backend. The issuer is configured in the service. A verified sign-in from the provisioned organization creates the player's profile.

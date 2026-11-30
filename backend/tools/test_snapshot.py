@@ -24,6 +24,7 @@ class SnapshotTest(unittest.TestCase):
                         VALUES('wake',1,1,'start_bot',60,3,'UTC',1,1,unixepoch()+120);
                     INSERT INTO installation_rotations VALUES(1,'pending-replacement',unixepoch()+600,NULL);
                     INSERT INTO stream_overlays VALUES(1,1,'{}','panel','drops',unixepoch(),0);
+                    INSERT INTO stall_publication VALUES(1,1,1);
                     INSERT INTO web_sessions VALUES('private',1,'csrf',unixepoch()+60);
                     INSERT INTO dashboard_pins(player,encoded) VALUES(1,'fixture-digest');
                     INSERT INTO dashboard_unlocks(session) VALUES('private');
@@ -47,6 +48,7 @@ class SnapshotTest(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT pending_digest FROM installation_rotations").fetchone(),(None,))
                 self.assertEqual(db.execute("SELECT panel_digest,drops_digest,revision FROM stream_overlays").fetchone(),(None,None,2))
                 self.assertEqual(db.execute("SELECT enabled,revision FROM schedules").fetchone(), (0,2))
+                self.assertEqual(db.execute("SELECT enabled,revision FROM stall_publication").fetchone(), (0,2))
                 self.assertEqual(db.execute("SELECT status FROM gameplay_commands ORDER BY id").fetchall(),
                                  [("cancelled",), ("dispatched",), ("done",)])
                 self.assertEqual(db.execute("SELECT expires<=unixepoch() FROM gameplay_commands WHERE id='2'").fetchone(), (1,))
