@@ -827,6 +827,7 @@ body:has(.stream-page) {
   margin: 0.75rem 0;
 }
 .profile-settings select,
+.profile-settings input[type="time"],
 .profile-settings input[type="text"] {
   min-inline-size: 0;
   max-inline-size: 100%;

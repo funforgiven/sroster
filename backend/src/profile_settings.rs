@@ -190,6 +190,10 @@ fn valid_value(field: &Field, value: &Value) -> bool {
     match field.unit.as_str() {
         "toggle" => value.is_boolean(),
         "choice" => value.as_str().is_some_and(|value| field.choices.iter().any(|choice| choice.value == value)),
+        "clock" => value.as_str().is_some_and(|value| {
+            value.len() == 5 && chrono::NaiveTime::parse_from_str(value, "%H:%M")
+                .is_ok_and(|time| time.format("%H:%M").to_string() == value)
+        }),
         "player_name" => value.as_str().is_some_and(|name| name.is_empty() || crate::telemetry::label(name, 120)),
         "percent" => value.as_f64().is_some_and(|p| (0.0..=100.0).contains(&p)),
         "distance" => value.as_f64().zip(field.max).is_some_and(|(n, max)| n >= 0.0 && n <= max as f64),
@@ -201,7 +205,7 @@ fn valid_value(field: &Field, value: &Value) -> bool {
         "ms" => value
             .as_u64()
             .is_some_and(|n| n <= field.max.unwrap_or(600000)),
-        "count" | "minutes" | "integer_percent" => value
+        "count" | "minutes" | "seconds" | "integer_percent" => value
             .as_u64()
             .zip(field.max)
             .is_some_and(|(v, max)| v <= max),

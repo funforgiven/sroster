@@ -588,7 +588,7 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | CONFIG-ATTACK-HEALING | Attack / Healing | Party, group and self HP/MP thresholds with ordered healing skills. | Validate threshold boundaries and skill ordering against fixture data. | Partial · mapped healing toggles, thresholds and skill order. Group MP, skill membership and native checks remain. |
 | CONFIG-ATTACK-LURE | Attack / Lure | Walk/cast steps and stop conditions. | Read and save a harmless test sequence. | Partial · walk, cast switch and mapped stop limits. Skill choice and script workflow remain. |
 | CONFIG-PROTECTION-POTIONS-AND-SOCKETS | Protection / Potions and Sockets | HP/MP items, grains, pills, pet healing and socket stone options. | Round-trip distinct HP and MP thresholds and slot choices. Test the reviewed partial patch on the disposable Blade profile and compare the saved controls in phBot. | Written · current observed scalar fields are editable after publisher opt-in. Dependent control states and native effects remain to verify. |
-| CONFIG-PROTECTION-RETURN-AND-PET-RETURN | Protection / Return and Pet Return | Character and pet supply, status and threshold return conditions. | Test boundary values with simulated events. Check preview and native save across Return and Pet Return, including a missing field and a concurrent local edit. | Partial · observed toggles and numeric fields are editable. Clock strings, day masks, additional return conditions and live behavior remain. |
+| CONFIG-PROTECTION-RETURN-AND-PET-RETURN | Protection / Return and Pet Return | Character and pet returns. Return at is a daily clock. Styria has its own UTC clock, stop switch and weekday controls. | Test both clocks at midnight and end-of-day, resurrection wait and scroll delay bounds, and replacement of a broken primary weapon. Confirm the Styria day encoding with single-day disposable profiles. Check preservation of unedited fields and a concurrent local edit. | Partial · both clocks, mapped thresholds and switches are editable in code. The Styria weekday encoding and live behavior remain. [Protection API](docs/api.md#saved-protection-settings) |
 | CONFIG-PROTECTION-BERSERK-AND-DEVIL-S-SPIRIT | Protection / Berserk and Devil’s Spirit | Both panels show separate attacking threshold switches and counts, charge readiness and monster triggers. Berserk also offers Script. | Verify a reviewed save of independent values in both native sections, then compare trigger outcomes in controlled encounters. | Written · 29 mapped fields, private reads and opt-in edits. Native count clamping, saves and trigger outcomes remain. [Saved conditions](PLAN.md#saved-berserk-and-devils-spirit-conditions--2026-12-01) |
 | CONFIG-PROTECTION-MONSTER-PREFERENCES | Protection / Monster Preferences | Ordered monster ID, name and preference records, a list-position switch and a quest-monster switch. | Change a test ordering and inspect the list and independent target switches. | Partial · both saved switches written. A populated native list fixture is still needed. |
 | CONFIG-PROTECTION-SCROLLS-STAT-POINTS-AND-MISC | Protection / Scrolls, Stat Points and Misc. | Consumable switches, point allocation, death and transport settings. Scrolls offers Enable all, Disable all and independent timing switches. | Verify each read and save on a disposable profile. Verify bulk scope, the 0–1000 death count, shared equipped repair and independent Add, Strength and Intelligence. | Written · mapped settings and reviewed bulk scroll changes. The native Premium flag is individually available. Native effects remain. [Dated evidence](PLAN.md#protection-scrolls-miscellaneous-controls-and-targeting-switches--2026-12-01) |
@@ -673,7 +673,7 @@ The group column is the reference tab path under the named character sidebar sec
 
 #### Protection settings
 
-Use the existing saved-field allowlist as the first editable family. Several controls expose a related threshold or unit. Clock strings and day masks still need their own mapping. Separate cash-shop/game item names from Sroster billing.
+The existing saved-field allowlist covers toggles, thresholds and both clock fields. Styria’s weekday mask needs a verified day-to-bit mapping. Treat cash-shop item names as in-game options.
 
 | ID | Tab/group | Observed control | Acceptance fixture | Read availability |
 | --- | --- | --- | --- | --- |
@@ -717,29 +717,29 @@ Use the existing saved-field allowlist as the first editable family. Several con
 | CFG-PROTECTION-RETURN-TIME-RETURN-BEFORE-NEXT-HOUR | Return / Time | Return before next hour | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RETURNBEFORENEXTHOUR, READ-RETURN-RETURNBEFORENEXTHOURMINUTES |
 | CFG-PROTECTION-RETURN-TIME-RETURN-EVERY | Return / Time | Return every | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RETURNEVERY, READ-RETURN-RETURNEVERYMINUTES |
 | CFG-PROTECTION-RETURN-TIME-STOP | Return / Time | stop | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RETURNATSTOP |
-| CFG-PROTECTION-RETURN-TIME-RETURN-AT | Return / Time | Return at | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RETURNAT |
+| CFG-PROTECTION-RETURN-TIME-RETURN-AT | Return / Time | Return at | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RETURNAT. Written · `return.ReturnAtTime` uses 24-hour `HH:mm`. |
 | CFG-PROTECTION-RETURN-TIME-RETURN-DISCONNECT | Return / Time | Return/disconnect | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RETURNANDDISCONNECT, READ-RETURN-RETURNANDDISCONNECTMINUTES |
-| CFG-PROTECTION-RETURN-TIME-STYRIA | Return / Time | Styria | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RETURNSTYRIA, READ-RETURN-RETURNSTYRIASTOP |
-| CFG-PROTECTION-RETURN-TIME-MO | Return / Time | Mo | FIXTURE-RETURN-CONDITION | Open mapping |
-| CFG-PROTECTION-RETURN-TIME-TU | Return / Time | Tu | FIXTURE-RETURN-CONDITION | Open mapping |
-| CFG-PROTECTION-RETURN-TIME-WE | Return / Time | We | FIXTURE-RETURN-CONDITION | Open mapping |
-| CFG-PROTECTION-RETURN-TIME-TH | Return / Time | Th | FIXTURE-RETURN-CONDITION | Open mapping |
-| CFG-PROTECTION-RETURN-TIME-FR | Return / Time | Fr | FIXTURE-RETURN-CONDITION | Open mapping |
-| CFG-PROTECTION-RETURN-TIME-SA | Return / Time | Sa | FIXTURE-RETURN-CONDITION | Open mapping |
-| CFG-PROTECTION-RETURN-TIME-SU | Return / Time | Su | FIXTURE-RETURN-CONDITION | Open mapping |
+| CFG-PROTECTION-RETURN-TIME-STYRIA | Return / Time | Styria | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RETURNSTYRIA, READ-RETURN-RETURNSTYRIASTOP. Written · `return.ReturnStyriaTimeUTC` uses UTC `HH:mm`. |
+| CFG-PROTECTION-RETURN-TIME-MO | Return / Time / Styria | Mo | FIXTURE-RETURN-CONDITION | Observed · shared `Town.Return.ReturnStyriaDaysUTC` field. Monday bit unqualified. |
+| CFG-PROTECTION-RETURN-TIME-TU | Return / Time / Styria | Tu | FIXTURE-RETURN-CONDITION | Observed · shared `Town.Return.ReturnStyriaDaysUTC` field. Tuesday bit unqualified. |
+| CFG-PROTECTION-RETURN-TIME-WE | Return / Time / Styria | We | FIXTURE-RETURN-CONDITION | Observed · shared `Town.Return.ReturnStyriaDaysUTC` field. Wednesday bit unqualified. |
+| CFG-PROTECTION-RETURN-TIME-TH | Return / Time / Styria | Th | FIXTURE-RETURN-CONDITION | Observed · shared `Town.Return.ReturnStyriaDaysUTC` field. Thursday bit unqualified. |
+| CFG-PROTECTION-RETURN-TIME-FR | Return / Time / Styria | Fr | FIXTURE-RETURN-CONDITION | Observed · shared `Town.Return.ReturnStyriaDaysUTC` field. Friday bit unqualified. |
+| CFG-PROTECTION-RETURN-TIME-SA | Return / Time / Styria | Sa | FIXTURE-RETURN-CONDITION | Observed · shared `Town.Return.ReturnStyriaDaysUTC` field. Saturday bit unqualified. |
+| CFG-PROTECTION-RETURN-TIME-SU | Return / Time / Styria | Su | FIXTURE-RETURN-CONDITION | Observed · shared `Town.Return.ReturnStyriaDaysUTC` field. Sunday bit unqualified. |
 | CFG-PROTECTION-RETURN-TIME-RETURN-IF-LESS-THAN | Return / Time | Return if less than | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RETURNPARTYLESSTHAN, READ-RETURN-RETURNPARTYLESSTHANAMOUNT |
 | CFG-PROTECTION-RETURN-TIME-DISCONNECT-EVERY | Return / Time | Disconnect every | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-DISCONNECT, READ-RETURN-DISCONNECTMINUTES |
 | CFG-PROTECTION-RETURN-TIME-RESET-PLAY-TIME-VTC | Return / Time | Reset play time (VTC) | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RESET-PLAY-TIME, READ-RETURN-RESET-PLAY-TIME-RATIO |
 | CFG-PROTECTION-RETURN-TRAINING-DEAD | Return / Training | Dead | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-DEATH |
-| CFG-PROTECTION-RETURN-TRAINING-NOT-RESURRECTED | Return / Training | Not resurrected | FIXTURE-RETURN-CONDITION | Open mapping |
+| CFG-PROTECTION-RETURN-TRAINING-NOT-RESURRECTED | Return / Training | Not resurrected | FIXTURE-RETURN-CONDITION | Written · `revive.ReturnIfNotResd` and `revive.ReturnIfNotResdMinutes` (0–100,000). |
 | CFG-PROTECTION-RETURN-TRAINING-RETURN-IMMEDIATELY-IF-DEAD-OUTSIDE-OF-THE-TRAINING-AREA | Return / Training | Return immediately if dead outside of the training area | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RETURNIMMEDIATELYDEADOUTSIDETRAININGAREA |
-| CFG-PROTECTION-RETURN-TRAINING-RESURRECTION-SCROLL | Return / Training | Resurrection scroll | FIXTURE-RETURN-CONDITION | Open mapping |
+| CFG-PROTECTION-RETURN-TRAINING-RESURRECTION-SCROLL | Return / Training | Resurrection scroll | FIXTURE-RETURN-CONDITION | Written · `revive.UseResurrectionScroll` and `revive.UseResurrectionScrollDelay` (0–86,400 seconds). |
 | CFG-PROTECTION-RETURN-TRAINING-NOT-ATTACKED | Return / Training | Not attacked | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RETURNIFNOTATTACKEDWITHIN, READ-RETURN-RETURNIFNOTATTACKEDWITHINMINUTES |
 | CFG-PROTECTION-RETURN-TRAINING-UNIQUE-SPAWNS-NEAR-YOU | Return / Training | Unique spawns near you | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-UNIQUE |
 | CFG-PROTECTION-RETURN-TRAINING-JOB-TRANSPORT-DIES | Return / Training | Job transport dies | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-TRANSPORTDEATH |
 | CFG-PROTECTION-RETURN-TRAINING-PINK-STATUS | Return / Training | Pink status | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RETURNPINKSTATUS |
 | CFG-PROTECTION-RETURN-TRAINING-MURDER-STATUS-DISCONNECT | Return / Training | Murder status (disconnect) | FIXTURE-RETURN-CONDITION | Read verified READ-RETURN-RETURNMURDERSTATUS |
-| CFG-PROTECTION-RETURN-TRAINING-CHANGE-PRIMARY-WEAPON-IF-BROKEN | Return / Training | Change primary weapon if broken | FIXTURE-RETURN-CONDITION | Open mapping |
+| CFG-PROTECTION-RETURN-TRAINING-CHANGE-PRIMARY-WEAPON-IF-BROKEN | Return / Training | Change primary weapon if broken | FIXTURE-RETURN-CONDITION | Written · `town.Switch Primary Weapon`. |
 | CFG-PROTECTION-PET-RETURN-POTIONS-INVENTORY-PET-RECOVERY-KITS | Pet Return / Potions / Inventory | Pet recovery kits | FIXTURE-PET-RETURN-CONDITION | Read verified READ-RETURN-PET-RECOVERY |
 | CFG-PROTECTION-PET-RETURN-POTIONS-INVENTORY-PET-REVIVE | Pet Return / Potions / Inventory | Pet revive | FIXTURE-PET-RETURN-CONDITION | Read verified READ-RETURN-PET-REVIVE |
 | CFG-PROTECTION-PET-RETURN-POTIONS-INVENTORY-PET-FEED | Pet Return / Potions / Inventory | Pet feed | FIXTURE-PET-RETURN-CONDITION | Read verified READ-RETURN-PET-FEED |

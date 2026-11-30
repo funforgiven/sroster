@@ -19,7 +19,7 @@ type Field = {
   section: string;
   key: string;
   label: string;
-  unit: "toggle" | "percent" | "ms" | "count" | "minutes" | "integer_percent" | "distance"
+  unit: "toggle" | "percent" | "ms" | "count" | "minutes" | "seconds" | "clock" | "integer_percent" | "distance"
     | "ordered_names" | "invite_rules" | "player_names" | "player_name" | "choice";
   max?: number;
   whole_number?: boolean;
@@ -58,10 +58,11 @@ export type ProfileUpdate = {
 };
 
 const unitLabel: Record<Field["unit"], string> = {
-  toggle: "", percent: "%", integer_percent: "%", count: "", minutes: "min", ms: "ms",
+  toggle: "", percent: "%", integer_percent: "%", count: "", minutes: "min", seconds: "s", clock: "", ms: "ms",
   distance: "units", ordered_names: "", invite_rules: "", player_names: "", player_name: "", choice: "",
 };
 const exactPlayerName = /^[A-Za-z0-9_]{1,64}$/;
+const clockTime = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
 
 function displayValue(field: Field, setting: Setting | undefined) {
   if (setting === undefined) return "Unavailable";
@@ -88,6 +89,9 @@ function parseValue(field: Field, raw: Draft): Setting | undefined {
   }
   if (field.unit === "player_name") {
     return typeof raw === "string" && (raw === "" || exactPlayerName.test(raw)) ? raw : undefined;
+  }
+  if (field.unit === "clock") {
+    return typeof raw === "string" && raw.length === 5 && clockTime.test(raw) ? raw : undefined;
   }
   if (typeof raw !== "string" || !raw.trim()) return undefined;
   const value = Number(raw);
@@ -216,6 +220,10 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
           ) : field.unit === "player_name" ? (
             <input type="text" aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
               maxLength={64} disabled={pending} aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
+              onChange={(event) => change(field.key, event.target.value)} />
+          ) : field.unit === "clock" ? (
+            <input type="time" aria-label={field.label} step={60} value={typeof raw === "string" ? raw : String(previous)}
+              disabled={pending} aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
               onChange={(event) => change(field.key, event.target.value)} />
           ) : (
             <label className="protection-value">

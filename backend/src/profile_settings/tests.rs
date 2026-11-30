@@ -845,6 +845,9 @@ async fn protection_fields_follow_the_active_profile_and_current_grants() {
     let sample = json!({
         "UseHP":true,"HPUsePercent":80.5,"HPUseDelay":1000,"stat.Add":true,"stat.Str":2,
         "return.Inventory":false,"return.ReturnPartyLessThanAmount":8,
+        "return.ReturnAtTime":"00:00","return.ReturnStyriaTimeUTC":"23:59",
+        "revive.ReturnIfNotResd":true,"revive.ReturnIfNotResdMinutes":100000,
+        "revive.UseResurrectionScroll":false,"revive.UseResurrectionScrollDelay":86400,"town.Switch Primary Weapon":true,
         "berserk.Attacking":true,"berserk.Attacking Amount":0,"berserk.Script":false,
         "spirit.Attacking":false,"spirit.Attacking Amount":2_147_483_647,"spirit.Ready Not Attacking":true,
         "scroll.Accuracy":false,"scroll.EXPTickets":true,"scroll.ScrollsBottingOnly":true,"scroll.Premium":false,
@@ -874,6 +877,14 @@ async fn protection_fields_follow_the_active_profile_and_current_grants() {
         json!({"HPUseDelay":0.5}),
         json!({"return.ReturnPartyLessThanAmount":9}),
         json!({"return.Reset Play Time Ratio":50.5}),
+        json!({"return.ReturnAtTime":"9:01"}),
+        json!({"return.ReturnAtTime":"24:00"}),
+        json!({"return.ReturnStyriaTimeUTC":"23:60"}),
+        json!({"return.ReturnStyriaTimeUTC":"12:30Z"}),
+        json!({"return.ReturnStyriaDaysUTC":0}),
+        json!({"revive.ReturnIfNotResdMinutes":100001}),
+        json!({"revive.UseResurrectionScrollDelay":86401}),
+        json!({"town.Switch Primary Weapon":1}),
         json!({"stat.Int":-1}),
         json!({"stat.Str":true}),
         json!({"berserk.Attacking Amount":true}),
@@ -931,6 +942,12 @@ async fn protection_fields_follow_the_active_profile_and_current_grants() {
     }
     let count = fields.iter().find(|field| field["key"] == "town.StopDieAmount").unwrap();
     assert_eq!(count["max"], 1000);
+    let clock = fields.iter().find(|field| field["key"] == "return.ReturnStyriaTimeUTC").unwrap();
+    assert_eq!(clock["unit"], "clock");
+    assert!(clock.get("max").is_none());
+    let delay = fields.iter().find(|field| field["key"] == "revive.UseResurrectionScrollDelay").unwrap();
+    assert_eq!(delay["unit"], "seconds");
+    assert_eq!(delay["max"], 86400);
     app.db(|db| {
         db.execute(
             "UPDATE sroster_character SET latest=json_set(latest,'$.profile','Other')",
@@ -983,6 +1000,7 @@ async fn protection_edits_require_current_grants_revision_and_observed_keys() {
         "protection_edit_keys":["stat.Str","HPUsePercent","UseHP","UseHP","unmapped",
             "berserk.Attacking Amount","berserk.Full","spirit.Attacking Amount","spirit.Ready",
             "scroll.Accuracy","scroll.EXPTickets","scroll.ScrollsBottingOnly","town.StopDieAmount",
+            "return.ReturnAtTime","return.ReturnStyriaTimeUTC","revive.UseResurrectionScrollDelay","town.Switch Primary Weapon",
             "loop.Only Repair Equipped","monster.Priority","target.Attack Quest Monster"],
     }));
     let frame = |revision: &str, values| publisher("/v1/protection", json!({
@@ -1000,6 +1018,8 @@ async fn protection_edits_require_current_grants_revision_and_observed_keys() {
     let values = json!({"UseHP":true,"HPUsePercent":80.5,"stat.Str":2,
         "berserk.Attacking Amount":4,"berserk.Full":false,"spirit.Attacking Amount":2,"spirit.Ready":true,
         "scroll.Accuracy":false,"scroll.EXPTickets":false,"scroll.ScrollsBottingOnly":true,"town.StopDieAmount":10,
+        "return.ReturnAtTime":"01:23","return.ReturnStyriaTimeUTC":"12:34",
+        "revive.UseResurrectionScrollDelay":120,"town.Switch Primary Weapon":false,
         "loop.Only Repair Equipped":false,"monster.Priority":false,"target.Attack Quest Monster":true});
     assert_eq!(api.clone().oneshot(frame(&second_revision, values.clone())).await.unwrap().status(), 409);
     assert_eq!(api.clone().oneshot(frame(&revision, json!({"UseHP":true}))).await.unwrap().status(), 409);
@@ -1018,6 +1038,8 @@ async fn protection_edits_require_current_grants_revision_and_observed_keys() {
     let changes = json!({"UseHP":false,"HPUsePercent":55.25,"stat.Str":3,
         "berserk.Attacking Amount":0,"berserk.Full":true,"spirit.Attacking Amount":3,"spirit.Ready":false,
         "scroll.Accuracy":true,"scroll.EXPTickets":true,"town.StopDieAmount":0,
+        "return.ReturnAtTime":"00:00","return.ReturnStyriaTimeUTC":"23:59",
+        "revive.UseResurrectionScrollDelay":0,"town.Switch Primary Weapon":true,
         "loop.Only Repair Equipped":true,"monster.Priority":true,"target.Attack Quest Monster":false});
     assert_eq!(queue(key, changes.clone()).await.status(), 404);
     app.db(|db| {
@@ -1028,12 +1050,15 @@ async fn protection_edits_require_current_grants_revision_and_observed_keys() {
         json!({}), json!({"UseHP":1}), json!({"stat.Str":3.5}), json!({"stat.Str":1001}),
         json!({"berserk.Attacking Amount":2_147_483_648_u64}), json!({"spirit.Attacking Amount":true}),
         json!({"berserk.Full":1}), json!({"town.StopDieAmount":true}), json!({"town.StopDieAmount":1001}),
+        json!({"return.ReturnAtTime":"24:00"}), json!({"return.ReturnStyriaTimeUTC":"12:34:00"}),
+        json!({"revive.UseResurrectionScrollDelay":0.5}), json!({"revive.UseResurrectionScrollDelay":86401}),
     ] {
         assert_eq!(queue(uuid::Uuid::new_v4(), invalid).await.status(), 400);
     }
     assert_eq!(queue(uuid::Uuid::new_v4(), json!({"MPUseDelay":100})).await.status(), 409);
     assert_eq!(queue(uuid::Uuid::new_v4(), json!({"spirit.Pillars":true})).await.status(), 409);
     assert_eq!(queue(uuid::Uuid::new_v4(), json!({"scroll.Premium":true})).await.status(), 409);
+    assert_eq!(queue(uuid::Uuid::new_v4(), json!({"revive.UseResurrectionScroll":true})).await.status(), 409);
     let accepted = queue(key, changes.clone()).await;
     assert_eq!(accepted.status(), 202);
     let receipt = to_bytes(accepted.into_body(), 4096).await.unwrap();

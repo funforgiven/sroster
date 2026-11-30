@@ -771,12 +771,14 @@ class PublisherTests(unittest.TestCase):
         fields = json.loads((Path(__file__).resolve().parents[2]/"backend/src/protection-fields.json").read_text())
         existing = {key for names in self.plugin.PROTECTION_FIELDS.values() for key in names}
         extra = {
-            prefix + key: limit
+            prefix + key: "toggle" if rule is None else rule
             for prefix, rules in self.plugin.PROTECTION_SCALAR_FIELDS.items()
-            for key, limit in rules.items()
+            for key, rule in rules.items()
         }
         self.assertEqual(existing | extra.keys(), {f["key"] for f in fields})
-        self.assertEqual(extra, {f["key"]:f.get("max") for f in fields if f["key"] not in existing})
+        self.assertEqual(extra, {
+            f["key"]: f["max"] if "max" in f else f["unit"] for f in fields if f["key"] not in existing
+        })
         filename="Legion_Blade.Hunt.json"
         path=self.root/filename
         raw={"AutoPotions":{"UseHP":True,"HPUsePercent":80.5,"HPUseDelay":1000,"SitMP":"private","UseMP":2,"MPSitPercent":101,"Unknown":"private"},"Chat":{"Name":"private"},
@@ -1912,7 +1914,14 @@ class PublisherTests(unittest.TestCase):
         hold = self.root / "Legion_Blade.SrosterMasteryWrite.json"
         initial = {
             "AutoPotions": {"UseHP": True, "HPUsePercent": 80.5, "HPUseDelay": 500, "Unmapped": 14},
-            "Town": {"Return": {"Inventory": True, "Pick Pet Full": False}, "Repair": {"Other": 5}},
+            "Town": {
+                "Return": {"Inventory": True, "Pick Pet Full": False, "ReturnAtTime": "00:00",
+                           "ReturnStyriaTimeUTC": "18:30", "ReturnStyriaDaysUTC": 9},
+                "Repair": {"Other": 5},
+                "Switch Primary Weapon": False,
+            },
+            "Auto Resurrect": {"ReturnIfNotResd": True, "ReturnIfNotResdMinutes": 2, "UseResurrectionScroll": False,
+                               "UseResurrectionScrollDelay": 60, "ResurrectList": ["Bard"]},
             "Berserk": {"Attacking": True, "Attacking Amount": 0, "Full": True,
                         "Full Not Attacking": False, "Script": False, "Other": 9},
             "Devil's Spirit": {"Attacking": False, "Attacking Amount": 2_147_483_647,
@@ -1955,6 +1964,10 @@ class PublisherTests(unittest.TestCase):
             before = self.plugin.protection_fields(initial)
             self.assertEqual(frame["values"], before)
             self.assertEqual(data["protection_edit_keys"], sorted(before))
+            self.assertEqual(before["return.ReturnAtTime"], "00:00")
+            self.assertEqual(before["return.ReturnStyriaTimeUTC"], "18:30")
+            self.assertNotIn("return.ReturnStyriaDaysUTC", before)
+            self.assertNotIn("revive.ResurrectList", before)
             activation = {
                 key: value for key, value in before.items() if key.startswith(("berserk.", "spirit."))
             }
@@ -1969,6 +1982,11 @@ class PublisherTests(unittest.TestCase):
                 {"berserk.Attacking Amount": True}, {"spirit.Attacking Amount": -1},
                 {"spirit.Attacking Amount": 0.5}, {"berserk.Attacking Amount": 2_147_483_648},
                 {"berserk.Attacking": 0}, {"spirit.Pillars": True},
+                {"return.ReturnAtTime": "24:00"}, {"return.ReturnAtTime": "9:30"},
+                {"return.ReturnAtTime": "09:30\n"}, {"return.ReturnStyriaTimeUTC": "12:30:00"},
+                {"return.ReturnStyriaTimeUTC": 1230}, {"return.ReturnStyriaDaysUTC": 5},
+                {"revive.UseResurrectionScroll": 1}, {"revive.UseResurrectionScrollDelay": 86401},
+                {"revive.ReturnIfNotResdMinutes": -1}, {"town.Switch Primary Weapon": "true"},
             ):
                 failed = dispatch(revision, bad)
                 self.assertEqual(worker.call_args.kwargs["args"], (config, target, failed, False))
@@ -1978,7 +1996,11 @@ class PublisherTests(unittest.TestCase):
             changes = {"UseHP": False, "HPUsePercent": 50.25, "HPUseDelay": 0, "return.Inventory": False,
                        "return.Pick Pet Full": True, "berserk.Full Not Attacking": True,
                        "berserk.Attacking Amount": 4, "spirit.Attacking": True, "spirit.Attacking Amount": 0,
-                       "spirit.Ready": True, "stat.Add": True, "stat.Str": 3}
+                       "spirit.Ready": True, "stat.Add": True, "stat.Str": 3,
+                       "return.ReturnAtTime": "23:59", "return.ReturnStyriaTimeUTC": "00:00",
+                       "revive.ReturnIfNotResd": False, "revive.ReturnIfNotResdMinutes": 0,
+                       "revive.UseResurrectionScroll": True, "revive.UseResurrectionScrollDelay": 86400,
+                       "town.Switch Primary Weapon": True}
             saved = dispatch(revision, changes)
             toggle.assert_called_once_with(self.plugin.PROFILE_HOLD)
             worker.assert_not_called()
@@ -1991,6 +2013,15 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(self.plugin.protection_fields(after), {**before, **changes})
             self.assertEqual(after["AutoPotions"]["Unmapped"], 14)
             self.assertEqual(after["Town"]["Repair"], initial["Town"]["Repair"])
+            self.assertEqual(after["Town"]["Return"], {
+                **initial["Town"]["Return"], "Inventory": False, "Pick Pet Full": True,
+                "ReturnAtTime": "23:59", "ReturnStyriaTimeUTC": "00:00",
+            })
+            self.assertTrue(after["Town"]["Switch Primary Weapon"])
+            self.assertEqual(after["Auto Resurrect"], {
+                **initial["Auto Resurrect"], "ReturnIfNotResd": False, "ReturnIfNotResdMinutes": 0,
+                "UseResurrectionScroll": True, "UseResurrectionScrollDelay": 86400,
+            })
             self.assertEqual(after["Berserk"], {
                 **initial["Berserk"], "Full Not Attacking": True, "Attacking Amount": 4,
             })

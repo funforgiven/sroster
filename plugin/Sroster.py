@@ -154,6 +154,8 @@ PROTECTION_FIELDS = {
     ),
 }
 # A null bound identifies a boolean. Integers have an inclusive maximum.
+# Clock fields store the native 24-hour time without a date or offset.
+PROTECTION_CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 RETURN_FIELDS = {
     "HP": None,
     "HPReturnAmount": 1000,
@@ -173,10 +175,12 @@ RETURN_FIELDS = {
     "ReturnEvery": None,
     "ReturnEveryMinutes": 100000,
     "ReturnAt": None,
+    "ReturnAtTime": "clock",
     "ReturnAtStop": None,
     "ReturnAndDisconnect": None,
     "ReturnAndDisconnectMinutes": 100000,
     "ReturnStyria": None,
+    "ReturnStyriaTimeUTC": "clock",
     "ReturnStyriaStop": None,
     "ReturnPartyLessThan": None,
     "ReturnPartyLessThanAmount": 8,
@@ -221,6 +225,12 @@ ACTIVATION_MONSTER_FIELDS = {
 }
 PROTECTION_SCALAR_FIELDS = {
     "return.": RETURN_FIELDS,
+    "revive.": {
+        "ReturnIfNotResd": None,
+        "ReturnIfNotResdMinutes": 100000,
+        "UseResurrectionScroll": None,
+        "UseResurrectionScrollDelay": 86400,
+    },
     "berserk.": {**ACTIVATION_MONSTER_FIELDS, "Full": None, "Full Not Attacking": None, "Script": None},
     "spirit.": {**ACTIVATION_MONSTER_FIELDS, "Ready": None, "Ready Not Attacking": None},
     "stat.": STAT_FIELDS,
@@ -229,7 +239,7 @@ PROTECTION_SCALAR_FIELDS = {
         "Subscription Card", "Skill Point", "Evasion", "EXP Increase", "SP EXP Increase", "Speed", "Trigger",
         "EXPTickets", "SPEXPTickets", "ScrollsBottingOnly", "ScrollsTracingOnly", "Premium",
     )},
-    "town.": {"StopDeath": None, "StopDieAmount": 1000, "StopDeathJustice": None,
+    "town.": {"Switch Primary Weapon": None, "StopDeath": None, "StopDieAmount": 1000, "StopDeathJustice": None,
               "RemoveBerserk": None, "RemoveInvisible": None},
     "skills.": {"StopBotGreyBar50": None, "StopBotGreyBar": None},
     "loop.": {name: None for name in (
@@ -266,6 +276,7 @@ def protection_sections(profile):
     return {
         "": profile.get("AutoPotions"),
         "return.": town.get("Return") if isinstance(town, dict) else None,
+        "revive.": profile.get("Auto Resurrect"),
         "berserk.": profile.get("Berserk"),
         "spirit.": profile.get("Devil's Spirit"),
         "stat.": profile.get("Stat Points"),
@@ -295,11 +306,11 @@ def protection_fields(profile):
     for prefix, rules in PROTECTION_SCALAR_FIELDS.items():
         section = sections[prefix]
         if isinstance(section, dict):
-            for key, maximum in rules.items():
+            for key, rule in rules.items():
                 v = section.get(key)
-                if maximum is None and type(v) is bool:
-                    values[prefix + key] = v
-                elif maximum is not None and type(v) is int and 0 <= v <= maximum:
+                if ((rule is None and type(v) is bool)
+                        or (type(rule) is int and type(v) is int and 0 <= v <= rule)
+                        or (rule == "clock" and isinstance(v, str) and PROTECTION_CLOCK.fullmatch(v))):
                     values[prefix + key] = v
     # Shared sections such as Loop and Skills can exist on profiles that lack Protection values.
     primary = ("", "return.", "berserk.", "spirit.", "stat.", "scroll.", "monster.")
