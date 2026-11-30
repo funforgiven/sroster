@@ -570,7 +570,7 @@ BOT_NOTIFICATION_FIELDS = {
     )},
 }
 
-PARTY_SECTIONS = {"party": "Party"}
+PARTY_SECTIONS = {"party": "Party", "union": "Union Party"}
 PARTY_FIELDS = {
     "party": {
         "AutoAcceptParty": ("toggle", None),
@@ -585,11 +585,19 @@ PARTY_FIELDS = {
         "Join By Title": ("toggle", None),
         "Matching Player Name": ("player_name", None),
     },
+    "union": {
+        "AcceptUnionPartyInvites": ("toggle", None),
+        "AutoUnionPartyInvite": ("toggle", None),
+        "UnionPartyInvite": ("invite_rules", None),
+        "UnionPartyAccept": ("invite_rules", None),
+    },
 }
 PARTY_MODES = {
     "party.accept_mode": ("Accept All Invites", "Accept Invites From List"),
     "party.invite_mode": ("Invite All Players", "Invite From List"),
 }
+# The matching vSRO profile and reference panel identify this value. Other ordinals need native fixtures.
+UNION_PARTY_VSRO_DISTRIBUTIONS = {0: "exp_free_items_random"}
 
 
 def valid_profile_value(value, unit, maximum):
@@ -663,17 +671,22 @@ def bot_notification_fields(profile):
 
 
 def party_fields(profile):
-    native = profile.get("Party") if isinstance(profile, dict) else None
-    if not isinstance(native, dict):
-        return None
     values = read_profile_fields(profile, PARTY_SECTIONS, PARTY_FIELDS) or {}
-    for key, (everyone, listed) in PARTY_MODES.items():
-        flags = native.get(everyone), native.get(listed)
-        if all(type(flag) is bool for flag in flags):
-            values[key] = {
-                (True, False): "all", (False, True): "listed",
-                (False, False): "unset", (True, True): "conflict",
-            }[flags]
+    native = profile_section(profile, PARTY_SECTIONS["party"])
+    if isinstance(native, dict):
+        for key, (everyone, listed) in PARTY_MODES.items():
+            flags = native.get(everyone), native.get(listed)
+            if all(type(flag) is bool for flag in flags):
+                values[key] = {
+                    (True, False): "all", (False, True): "listed",
+                    (False, False): "unset", (True, True): "conflict",
+                }[flags]
+    union = profile_section(profile, PARTY_SECTIONS["union"])
+    if isinstance(union, dict):
+        distribution = union.get("UnionPartyType")
+        if type(distribution) is int:
+            label = UNION_PARTY_VSRO_DISTRIBUTIONS.get(distribution) if optional_read("get_locale") == VSRO else None
+            values["union.distribution"] = label or "unrecognized"
     return values or None
 
 
@@ -780,7 +793,8 @@ def edit_bot_notifications(saved, current, changes):
 
 
 def edit_party(saved, current, changes):
-    if not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys():
+    if (not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys()
+            or "union.distribution" in changes):
         return None
     updated = deepcopy(saved)
     ordinary = {}

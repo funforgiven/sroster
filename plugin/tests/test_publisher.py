@@ -1832,7 +1832,9 @@ class PublisherTests(unittest.TestCase):
              for key, rule in fields.items()},
         )
         self.assertEqual(
-            {field["key"] for field in catalog if field["unit"] == "choice"}, self.plugin.PARTY_MODES.keys(),
+            {field["key"] for field in catalog if any(not choice.get("read_only")
+                                                      for choice in field.get("choices", []))},
+            self.plugin.PARTY_MODES.keys(),
         )
         native = {"Party": {
             "Accept All Invites": True, "Accept Invites From List": True, "AutoAcceptParty": False,
@@ -1871,6 +1873,48 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
         partial = {"Party": {"Accept All Invites": True, "AutoInviteParty": False}}
         self.assertEqual(self.plugin.party_fields(partial), {"party.AutoInviteParty": False})
+
+    def test_union_party_settings_publish_and_keep_lists_independent(self):
+        native = {"Party": {"InviteList": ["^Leader$"]}, "Union Party": {
+            "AcceptUnionPartyInvites": False, "AutoUnionPartyInvite": True, "UnionPartyType": 7,
+            "UnionPartyInvite": [], "UnionPartyAccept": ["^(Bard|Cleric)$"], "Unmapped": True,
+        }}
+        current = self.plugin.party_fields(native)
+        self.assertEqual(current["union.distribution"], "unrecognized")
+        default = {"Union Party": {**native["Union Party"], "UnionPartyType": 0}}
+        with patch.object(self.plugin.phBot, "get_locale", create=True, return_value=self.plugin.VSRO):
+            self.assertEqual(self.plugin.party_fields(default)["union.distribution"], "exp_free_items_random")
+        self.assertEqual(self.plugin.party_fields(default)["union.distribution"], "unrecognized")
+        changes = {"union.AcceptUnionPartyInvites": True, "union.AutoUnionPartyInvite": False,
+                   "union.UnionPartyInvite": ["^Leader$"], "union.UnionPartyAccept": ["^Bard$", "^(Bard|Cleric)$"]}
+
+        self.plugin.get_profile.return_value = "Hunt"
+        path = self.root / "Legion_Blade.Hunt.json"
+        path.write_text(json.dumps(native))
+        config = {**self.config, "command_characters": [{"server": "Legion", "name": "Blade", "settings": ["party"]}]}
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report = self.plugin.collect(self.plugin.get_character_data())
+            report["bot_controls"] = True
+            self.plugin.publish(config, report, {}, protection=(str(path), path.name))
+            frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "party")
+        self.assertEqual(frame["values"], current)
+        self.assertEqual(frame["revision"], report["party_edit_revision"])
+        self.assertEqual(report["party_edit_keys"], sorted(current))
+
+        command = {"action": "set_party", "parameters": {"profile": "Hunt", "expected_revision": frame["revision"],
+                                                        "changes": changes}}
+        desired, updated = self.plugin.prepare_profile_edit(config, {}, command, native)
+        self.assertEqual(desired, {**current, **changes})
+        self.assertEqual(updated, {**native, "Union Party": {
+            "AcceptUnionPartyInvites": True, "AutoUnionPartyInvite": False, "UnionPartyType": 7,
+            "UnionPartyInvite": ["^Leader$"], "UnionPartyAccept": ["^Bard$", "^(Bard|Cleric)$"], "Unmapped": True,
+        }})
+        self.assertIsNone(self.plugin.edit_party(native, current, {"union.distribution": "exp_free_items_random"}))
+        self.assertIsNone(self.plugin.edit_party(native, current, {"union.UnionPartyInvite": ["^(Bard|Cleric)$"]}))
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, {}, command, updated))
+        self.assertEqual(self.plugin.party_fields({"Union Party": {"UnionPartyType": False,
+                         "UnionPartyInvite": [{"pattern": "Bard"}], "AutoUnionPartyInvite": False}}),
+                         {"union.AutoUnionPartyInvite": False})
 
     def test_trace_settings_keep_target_local_and_preserve_legacy_distances(self):
         fields_file = Path(__file__).resolve().parents[2] / "backend" / "src" / "trace-fields.json"

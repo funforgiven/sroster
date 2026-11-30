@@ -13,6 +13,7 @@ export const characterPanels = {
   "auto-configure": "Auto configure",
   notifications: "Notifications",
   party: "Party",
+  "union-party": "Union party",
   players: "Players",
   guild: "Guild",
   academy: "Academy",
@@ -34,7 +35,7 @@ export const characterGroups: ReadonlyArray<{
 }> = [
   { label: "Monitor", panels: ["overview", "statistics", "map", "inventory", "chat"] },
   { label: "Bot", panels: ["training", "attack", "protection", "town", "pick-filter", "conditions", "auto-configure", "notifications"] },
-  { label: "Social", panels: ["party", "players", "guild", "academy", "guild-storage", "sharing"] },
+  { label: "Social", panels: ["party", "union-party", "players", "guild", "academy", "guild-storage", "sharing"] },
   { label: "Economy", panels: ["stall", "trade", "alchemy", "masteries", "quest", "pet"] },
 ];
 

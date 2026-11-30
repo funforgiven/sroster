@@ -648,11 +648,25 @@ The publisher rechecks the current game session and the active profile’s saved
 
 ## Saved party settings
 
-`POST /v1/party` accepts the saved-profile frame `{server, name, at, profile, values, revision}`. `GET /api/characters/{id}/party` returns `{profile, at, values, revision, fields}` under current character access. The catalog projects verified keys from the active profile’s `Party` section. It groups invitation policies, the invite and leader lists, and matching settings under Options and Matching. Missing keys stay unavailable. Live party membership still comes from the [private social endpoint](#private-social-observations). The frame and owner export contain the cataloged fields. [Party field catalog](../backend/src/party-fields.json) · [Legion profile mapping](../../lsro-legion/overnight_profile.py) · [phBot Party guide](https://guide.phbot.org/phbot/party)
+`POST /v1/party` accepts the saved-profile frame `{server, name, at, profile, values, revision}`. `GET /api/characters/{id}/party` returns `{profile, at, values, revision, fields}` under current character access. The catalog projects verified keys from the active profile’s `Party` and `Union Party` sections. Missing keys stay unavailable. Live party membership comes from the [private social endpoint](#private-social-observations). The frame and owner export contain the cataloged fields. [Party field catalog](../backend/src/party-fields.json) · [Legion profile mapping](../../lsro-legion/overnight_profile.py) · [phBot Party guide](https://guide.phbot.org/phbot/party)
 
 `party.accept_mode` and `party.invite_mode` each represent two native flags. A reported pair with neither or both enabled appears as `unset` or `conflict`, respectively. The field metadata marks these choices `read_only`. A save of `all` or `listed` selects one policy and clears its counterpart while preserving the separate enable flag.
 
 Enable `"party"` under the publisher’s per-character `settings` to advertise `party_edit_revision` and `party_edit_keys`. Submit `set_party` to the character commands endpoint with `{profile, expected_revision, changes}`. The receiver requires a matching saved frame and current gameplay access at enqueue and claim. The publisher restores the selected profile and checks the saved values before acknowledging success. The leader and invite lists accept up to 48 observed entries. A patch can reorder, remove or retain existing entries and their exact spelling, including native regexes in the invite list. New names use 1–64 ASCII letters, digits or underscores. New invite entries take the exact form `^Name$`. A new entry may appear only once. An empty matching player name clears the field. [phBot profile API](https://plugins.phbot.org/phbot-api/misc#set_profile)
+
+### Union party
+
+The saved `Union Party` section supplies two Boolean settings and two independent lists. The publisher reads each value from the active profile and applies the same reviewed `set_party` command only to observed, editable fields. The list rules above apply independently to the invite and accept lists.
+
+| Field | Native key | Type |
+| --- | --- | --- |
+| `union.AcceptUnionPartyInvites` | `AcceptUnionPartyInvites` | Boolean |
+| `union.AutoUnionPartyInvite` | `AutoUnionPartyInvite` | Boolean |
+| `union.UnionPartyInvite` | `UnionPartyInvite` | Ordered string array |
+| `union.UnionPartyAccept` | `UnionPartyAccept` | Ordered string array |
+| `union.distribution` | `UnionPartyType` | Read-only choice. The observed integer `0` maps to `exp_free_items_random` when `get_locale()` reports vSRO. Other reported integers or locales use `unrecognized`. Missing or noninteger values are omitted. |
+
+The phBot guide says distribution choices match the game, and the reference displayed six. The sample established the encoding of the displayed default only. Distribution writes are rejected. Qualify any additional mappings against saved native profiles for the supported locale and phBot build before enabling edits. A populated native list is also needed to confirm the string array format on live profiles. The documented plugin Party API exposes the ordinary party roster. Union roster, dismiss and leave have no verified plugin controls. [phBot Union Party guide](https://guide.phbot.org/phbot/union-party) · [Party plugin API](https://plugins.phbot.org/phbot-api/party) · [Native evidence](../PLAN.md#saved-union-party-policies--2026-12-01)
 
 ### Party member list shortcuts
 

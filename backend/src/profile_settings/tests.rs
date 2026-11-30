@@ -402,7 +402,8 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
             }}).to_string())).unwrap()).await.unwrap().status()
     };
     let keys = ["party.accept_mode","party.AutoAcceptParty","party.InviteList","party.Party Leader Names",
-        "party.Matching Player Name"];
+        "party.Matching Player Name","union.AcceptUnionPartyInvites","union.AutoUnionPartyInvite",
+        "union.UnionPartyInvite","union.UnionPartyAccept","union.distribution"];
     let report = |at, revision: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
         "profile":"Hunt","bot_controls":true,"party_edit_revision":revision,"party_edit_keys":keys,
     });
@@ -415,6 +416,9 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         "party.accept_mode":"conflict","party.AutoAcceptParty":false,
         "party.InviteList":["^(Cleric|Bard)$","^Leader$"],"party.Party Leader Names":["Leader"],
         "party.Matching Player Name":"",
+        "union.AcceptUnionPartyInvites":false,"union.AutoUnionPartyInvite":true,
+        "union.UnionPartyInvite":[],"union.UnionPartyAccept":["^(Cleric|Bard)$"],
+        "union.distribution":"exp_free_items_random",
     });
     assert_eq!(send("/v1/report", report(at, &revision)).await.status(), 204);
     let mut secret = values.clone();
@@ -427,14 +431,20 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
     assert_eq!(reply.status(), 200);
     let read: Value = serde_json::from_slice(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap();
     assert_eq!(read["values"], values);
+    let distribution = read["fields"].as_array().unwrap().iter()
+        .find(|field| field["key"] == "union.distribution").unwrap();
+    assert!(distribution["choices"].as_array().unwrap().iter().all(|choice| choice["read_only"] == true));
     let changes = json!({"party.accept_mode":"listed","party.InviteList":["^Bard$","^(Cleric|Bard)$"],
-        "party.Party Leader Names":["Bard"],"party.Matching Player Name":"Bard"});
+        "party.Party Leader Names":["Bard"],"party.Matching Player Name":"Bard",
+        "union.AcceptUnionPartyInvites":true,"union.AutoUnionPartyInvite":false,
+        "union.UnionPartyInvite":["^Leader$"],"union.UnionPartyAccept":[]});
     assert_eq!(queue(&revision, changes.clone()).await, 404);
     app.db(|db| {
         db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
         Ok(())
     }).await.unwrap();
-    for change in [json!({"party.accept_mode":"unset"}), json!({"party.Matching Player Name":"Bard | Cleric"})] {
+    for change in [json!({"party.accept_mode":"unset"}), json!({"party.Matching Player Name":"Bard | Cleric"}),
+        json!({"union.distribution":"unrecognized"}), json!({"union.distribution":1})] {
         assert_eq!(queue(&revision, change).await, 400);
     }
     for change in [
@@ -443,6 +453,7 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         json!({"party.Party Leader Names":["^Leader$"]}),
         json!({"party.Join By Title":true}),
         json!({"party.AutoAcceptParty":false}),
+        json!({"union.UnionPartyInvite":["^(Cleric|Bard)$"]}),
     ] {
         assert_eq!(queue(&revision, change).await, 409);
     }

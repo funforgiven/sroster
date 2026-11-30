@@ -207,9 +207,10 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
         const previous = data.values?.[field.key];
         const raw = draft[field.key];
         const unit = unitLabel[field.unit];
+        const readOnly = field.unit === "choice" && !field.choices?.some((choice) => !choice.read_only);
         return <div key={field.key}>
           <dt>{field.label}</dt>
-          <dd>{previous === undefined ? "Unavailable" : Array.isArray(previous) ? (
+          <dd>{previous === undefined || readOnly ? displayValue(field, previous) : Array.isArray(previous) ? (
             <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending}
               onChange={(names) => change(field.key, names)} />
           ) : typeof previous === "boolean" ? (

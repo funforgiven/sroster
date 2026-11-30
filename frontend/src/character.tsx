@@ -76,6 +76,7 @@ const panelIcons = {
   "auto-configure": { icon: Settings },
   notifications: { icon: Bell },
   party: { icon: Users, tone: "lilac" },
+  "union-party": { icon: Users, tone: "lilac" },
   players: { icon: UserRound, tone: "lilac" },
   guild: { icon: Building2, tone: "lilac" },
   academy: { icon: GraduationCap, tone: "lilac" },
@@ -286,6 +287,8 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay} panel="bot_notifications" expanded />
       </div>;
       case "party": return <CharacterParty key={`${id}:${canWrite}`} {...gameplay} reportedCount={partyCount} />;
+      case "union-party": return <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay}
+        panel="party" section="Union party" />;
       case "players": return <div className="stack">
         <PlayersRoster key={id} id={id} />
         <Gameplay {...gameplay} variant="players" />
