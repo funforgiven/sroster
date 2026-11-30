@@ -2,6 +2,7 @@ import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api, post } from "./lib/api";
 import { Button } from "./components/ui/button";
+import { PageTour } from "./guided-tours";
 import { QuietHours } from "./quiet-hours";
 import { DiscordAlerts } from "./discord-alerts";
 import { PushAlerts } from "./push-alerts";
@@ -84,6 +85,7 @@ export function Alerts({ csrf }: { csrf: string }) {
   return (
     <>
       <h1>Alerts</h1>
+      <PageTour tour="alerts" />
       {settings.error && <p role="alert">{settings.error.message}</p>}
       {save.error && (
         <p role="alert">

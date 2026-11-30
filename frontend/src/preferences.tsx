@@ -4,6 +4,7 @@ import { Link, useSearch } from "@tanstack/react-router";
 import { Compass } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
 import { Button } from "./components/ui/button";
+import { TourPreferences } from "./guided-tours";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
 import { goldAmount, goldComponents, todayGoldKey, useTodayGold, type GoldSelection } from "./lib/gold";
@@ -56,6 +57,7 @@ export function Preferences() {
         <Suspense fallback={<p id="dashboard-layouts" role="status">Loading roster dashboard layouts…</p>}>
           <DashboardLayoutPreferences />
         </Suspense>
+        <TourPreferences />
       </> : <GoldSettings />}
     </>
   );

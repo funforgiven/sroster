@@ -169,6 +169,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_30_adds_tours_and_keeps_saved_appearance() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch(
+            "DROP TABLE tour_preferences;
+             INSERT INTO sroster_player VALUES(1,'issuer','user','Name','code');
+             INSERT INTO appearance_preferences VALUES(1,7,'simple','color_badge');
+             PRAGMA user_version=30;",
+        ).unwrap();
+        initialize(&mut db).unwrap();
+        let saved: (i64, String, String) = db.query_row(
+            "SELECT revision,character_page,icon_style FROM appearance_preferences WHERE player=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).unwrap();
+        assert_eq!(saved, (7, String::from("simple"), String::from("color_badge")));
+        assert!(!db.prepare("SELECT 1 FROM tour_preferences").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 31);
+    }
+
+    #[test]
     fn version_29_appearance_migration_preserves_page_and_revision() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("schema.sql")).unwrap();

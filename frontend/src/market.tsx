@@ -4,6 +4,7 @@ import { api } from "./lib/api";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
 import { ItemCard } from "./item-card";
+import { PageTour } from "./guided-tours";
 
 import {
   itemCategories as groups,
@@ -69,6 +70,7 @@ export default function Market() {
   return (
     <>
       <h1>Market</h1>
+      <PageTour tour="market" />
       <p>Items for sale in open stalls their owners have shared.</p>
       <form className="panel actions" onSubmit={search}>
         <label>

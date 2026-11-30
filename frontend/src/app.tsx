@@ -106,7 +106,7 @@ function DashboardLayout() {
           )}
         </div>
       </header>
-      <main>
+      <main tabIndex={-1}>
         {failure && <p role="alert">{failure}</p>}
         {!publicPage && user?.locked && (
           <p role="status">Dashboard locked. Live views are read-only.</p>

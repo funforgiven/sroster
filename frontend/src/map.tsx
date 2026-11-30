@@ -4,6 +4,7 @@ import { useSession } from "./lib/session";
 import { Link } from "@tanstack/react-router";
 import { api, type Character, type Party } from "./lib/api";
 import { Button } from "./components/ui/button";
+import { PageTour } from "./guided-tours";
 import { RouteScript, type RoutePreview } from "./route-preview";
 import { Gameplay } from "./gameplay";
 import type { DestinationDraft } from "./native-route";
@@ -756,7 +757,10 @@ function FleetMap({
     selected == null ? positions[0] : positions.find((c) => c.id === selected);
   return (
     <>
-      {embedded ? <h2>Live panel</h2> : <h1>World map</h1>}
+      {embedded ? <h2>Live panel</h2> : <>
+        <h1>World map</h1>
+        <PageTour tour="world_map" />
+      </>}
       <div className="panel">
         <label>
           {embedded ? "Character in the live panel" : "Focus character"}{" "}

@@ -1,4 +1,5 @@
 import { publicRead, usePublicToken } from "./lib/public";
+import { PageTour } from "./guided-tours";
 import { lazy, Suspense, useState, type FormEvent } from "react";
 const Admissions = lazy(() => import("./admissions"));
 const ReceivedGrants = lazy(() => import("./received-grants"));
@@ -184,6 +185,7 @@ export function Installations({ csrf }: { csrf: string }) {
   return (
     <>
       <h1>Installations</h1>
+      <PageTour tour="installations" />
       <Suspense fallback={<p role="status">Loading new characters…</p>}>
         <Admissions csrf={csrf} />
       </Suspense>
@@ -638,6 +640,7 @@ export function Friends({
   return (
     <>
       <h1>Friend access</h1>
+      <PageTour tour="sharing" />
       <Suspense fallback={<p role="status">Loading shared characters…</p>}>
         <ReceivedGrants />
       </Suspense>

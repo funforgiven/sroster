@@ -7,6 +7,7 @@ import {
   Package, PawPrint, ScrollText, Share2, Shield, Store, UserRound, Users, Wallet,
 } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
+import { PageTour } from "./guided-tours";
 import { api, type Character, type CharacterDetails } from "./lib/api";
 import { useAppearance, type CharacterPageStyle, type NavigationIconStyle } from "./lib/appearance";
 import {
@@ -306,6 +307,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           {access === "read" && <span>Read-only access</span>}
         </div>
       </div>
+      <PageTour tour="character" />
       <CharacterNavigation id={id} active={active} owner={owner}
         style={appearance.data?.character_page ?? "full"}
         iconStyle={appearance.data?.icon_style ?? "standard"} />

@@ -2,6 +2,7 @@ import { botActions } from "./lib/commands";
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
+import { PageTour } from "./guided-tours";
 import { api } from "./lib/api";
 
 interface Target {
@@ -203,6 +204,7 @@ export function Schedules({ csrf }: { csrf: string }) {
   return (
     <>
       <h1>Schedules</h1>
+      <PageTour tour="schedules" />
       <form onSubmit={submit} className="panel schedule-form">
         <h2>{draft.revision ? "Edit schedule" : "New schedule"}</h2>
         <div className="schedule-fields">

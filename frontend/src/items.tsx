@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
+import { PageTour } from "./guided-tours";
 import { api, type Item } from "./lib/api";
 import { containerNames, display } from "./measurements";
 import { ItemCard } from "./item-card";
@@ -62,6 +63,7 @@ export function ItemSearch() {
   return (
     <>
       <h1>Items</h1>
+      <PageTour tour="items" />
       <form className="panel actions" onSubmit={search}>
         <label>
           Item name{" "}

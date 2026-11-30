@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
 import { Button } from "./components/ui/button";
+import { PageTour } from "./guided-tours";
 import { api, post } from "./lib/api";
 
 const labels = {
@@ -211,6 +212,7 @@ export function Notifications({ csrf }: { csrf: string }) {
   return (
     <>
       <h1>Notifications</h1>
+      <PageTour tour="notifications" />
       {read.error && <p role="alert">{read.error.message}</p>}
       {query.isError ? (
         <p role="alert">{query.error.message}</p>

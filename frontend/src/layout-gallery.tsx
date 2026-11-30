@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
+import { PageTour } from "./guided-tours";
 import { titles as rosterTitles } from "./dashboard-grid";
 import { api } from "./lib/api";
 import {
@@ -90,6 +91,7 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
   });
   return <div className="stack">
     <h1>Layouts gallery</h1>
+    <PageTour tour="layouts" />
     <p>Browse layouts for the Characters page and character Overview.
       {!session.data?.user && <> <a href="/auth/login">Sign in</a> to use or like a layout.</>}</p>
     <div className="actions" aria-label="Layout filters" role="group">

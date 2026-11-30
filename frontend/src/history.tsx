@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react";
+import { PageTour } from "./guided-tours";
 const GuildStorage = lazy(() => import("./guild-storage"));
 const GoldHistoryView = lazy(() => import("./gold-history"));
 const Statistics = lazy(() => import("./statistics"));
@@ -117,6 +118,7 @@ export function History() {
   return (
     <>
       <h1>History</h1>
+      <PageTour tour="history" />
       <div className="actions history-views" aria-label="History views">
         {views.map(([value, label]) => (
           <Button

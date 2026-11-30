@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
+import { PageTour } from "./guided-tours";
 import { api } from "./lib/api";
 
 import { ReminderFields, type Reminder } from "./reminders";
@@ -102,6 +103,7 @@ export function Notes({ csrf }: { csrf: string }) {
         <h1>Notes</h1>
         <Button onClick={makeNote}>New note</Button>
       </div>
+      <PageTour tour="notes" />
       <form className="panel actions" onSubmit={find}>
         <label>
           Search notes{" "}

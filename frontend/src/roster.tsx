@@ -1,5 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { PageTour } from "./guided-tours";
 import { api, type Party } from "./lib/api";
 import { display } from "./measurements";
 import { OrganizedRoster } from "./roster-organization";
@@ -27,6 +29,7 @@ export function PartyView({ csrf }: { csrf: string }) {
   return (
     <>
       <h1>Party roster</h1>
+      <PageTour tour="roster" />
       {members.length ? (
         <p className="summary">
           {online} of {members.length} online
@@ -38,9 +41,10 @@ export function PartyView({ csrf }: { csrf: string }) {
         <section className="panel empty">
           <h2>Waiting for character reports</h2>
           <p>
-            Connect a phBot installation to see its characters here. The roster
-            shows the last 24 hours.
+            Create an installation credential, save it in the Sroster publisher,
+            then enter the game in phBot. The roster shows reports from the last 24 hours.
           </p>
+          <Link to="/installations">Open Installations</Link>
         </section>
       )}
       <Suspense fallback={<p role="status">Loading dashboard layout…</p>}>

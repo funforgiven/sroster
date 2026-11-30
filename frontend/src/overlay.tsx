@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
+import { PageTour } from "./guided-tours";
 import { api, post } from "./lib/api";
 import { publicRead, usePublicToken } from "./lib/public";
 
@@ -435,6 +436,7 @@ export function Overlay({ csrf }: { csrf: string }) {
   return (
     <>
       <h1>Stream overlay</h1>
+      <PageTour tour="overlay" />
       <div className="overlay-columns">
         <SettingsForm
           key={s.revision}
