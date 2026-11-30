@@ -31,6 +31,11 @@ class SnapshotTest(unittest.TestCase):
                     INSERT INTO dashboard_pins(player,encoded) VALUES(1,'fixture-digest');
                     INSERT INTO dashboard_unlocks(session) VALUES('private');
                     INSERT INTO oidc_attempts VALUES('private','state','nonce','secret',unixepoch()+60);
+                    INSERT INTO oidc_deletion_attempts
+                        VALUES('delete','state','nonce','verifier','private',unixepoch(),unixepoch()+60);
+                    INSERT INTO account_deletion_proofs VALUES('private','proof-digest',unixepoch()+60);
+                    INSERT INTO native_route_requests(id,actor,character,installation,destination,mode,status,created,expires)
+                        VALUES('path',1,1,1,'{}','walking','queued',unixepoch(),unixepoch()+60);
                     INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires,completed) VALUES
                         ('1','a',1,1,1,'start_bot','queued',unixepoch(),unixepoch()+60,NULL),
                         ('2','b',1,1,1,'stop_bot','dispatched',unixepoch(),unixepoch()+60,NULL),
@@ -42,11 +47,15 @@ class SnapshotTest(unittest.TestCase):
             for path in (backup, restored):
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                 with closing(sqlite3.connect(path)) as db:
-                    for table in ("web_sessions", "browser_session_details", "oidc_attempts", "dashboard_unlocks"):
+                    for table in (
+                        "web_sessions", "browser_session_details", "oidc_attempts",
+                        "oidc_deletion_attempts", "account_deletion_proofs", "dashboard_unlocks",
+                    ):
                         self.assertEqual(db.execute("SELECT count(*) FROM " + table).fetchone(), (0,))
                     self.assertEqual(db.execute("SELECT count(*) FROM dashboard_pins").fetchone(), (1,))
             with closing(sqlite3.connect(restored)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM alert_presence").fetchone(),(0,))
+                self.assertEqual(db.execute("SELECT count(*) FROM native_route_requests").fetchone(),(0,))
                 self.assertEqual(db.execute("SELECT count(*) FROM item_picture_links").fetchone(),(0,))
                 self.assertEqual(db.execute("SELECT pending_digest FROM installation_rotations").fetchone(),(None,))
                 self.assertEqual(db.execute("SELECT panel_digest,drops_digest,revision FROM stream_overlays").fetchone(),(None,None,2))

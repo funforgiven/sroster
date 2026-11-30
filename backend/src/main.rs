@@ -113,6 +113,8 @@ async fn clock(app: db::App) {
                 .db(move |db| {
                     gold::prune(db, now)?;
                     db.execute("DELETE FROM item_picture_links WHERE expires_at<=?1", [now])?;
+                    db.execute("DELETE FROM oidc_deletion_attempts WHERE expires<=?1", [now])?;
+                    db.execute("DELETE FROM account_deletion_proofs WHERE expires<=?1", [now])?;
                     Ok(())
                 })
                 .await
@@ -239,6 +241,11 @@ fn router(state: db::App) -> Router {
             axum::routing::delete(auth::sessions::end_one),
         )
         .route("/api/account/export", get(account::export::download))
+        .route(
+            "/api/account/delete/verify",
+            get(auth::deletion::status).post(auth::deletion::start),
+        )
+        .route("/api/account/delete", post(account::deletion::remove))
         .route(
             "/api/account/profile",
             get(account::profile).put(account::rename),

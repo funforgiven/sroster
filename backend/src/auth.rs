@@ -23,6 +23,7 @@ use subtle::ConstantTimeEq;
 
 use crate::db::{ApiError, App, Result};
 pub mod dashboard_lock;
+pub mod deletion;
 pub mod sessions;
 
 const ISSUER: &str = "https://auth.cloud.fahrican.com";
@@ -106,10 +107,17 @@ pub struct LoginOptions {
     select_account: bool,
 }
 
+#[derive(Clone, Copy)]
+enum Prompt {
+    Default,
+    SelectAccount,
+    Reauthenticate,
+}
+
 fn authorization_url(
     client: &Client,
     challenge: PkceCodeChallenge,
-    select_account: bool,
+    prompt: Prompt,
 ) -> (url::Url, CsrfToken, Nonce) {
     let mut authorization = client
         .authorize_url(
@@ -120,8 +128,16 @@ fn authorization_url(
         .add_scope(Scope::new("profile".into()))
         .add_scope(Scope::new("urn:zitadel:iam:user:resourceowner".into()))
         .set_pkce_challenge(challenge);
-    if select_account {
-        authorization = authorization.add_prompt(CoreAuthPrompt::SelectAccount);
+    match prompt {
+        Prompt::Default => {}
+        Prompt::SelectAccount => {
+            authorization = authorization.add_prompt(CoreAuthPrompt::SelectAccount);
+        }
+        Prompt::Reauthenticate => {
+            authorization = authorization
+                .add_prompt(CoreAuthPrompt::Login)
+                .set_max_age(std::time::Duration::ZERO);
+        }
     }
     authorization.url()
 }
@@ -132,7 +148,12 @@ pub async fn login(
 ) -> Result<Response> {
     let (client, _) = client(&app).await?;
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-    let (url, state, nonce) = authorization_url(&client, challenge, options.select_account);
+    let prompt = if options.select_account {
+        Prompt::SelectAccount
+    } else {
+        Prompt::Default
+    };
+    let (url, state, nonce) = authorization_url(&client, challenge, prompt);
     let binding = random();
     let hash = digest(&binding);
     app.db(move |db| {
@@ -157,7 +178,7 @@ pub async fn login(
 #[derive(Deserialize)]
 pub struct Callback {
     state: String,
-    code: String,
+    code: Option<String>,
 }
 
 pub async fn callback(
@@ -166,13 +187,27 @@ pub async fn callback(
     Query(query): Query<Callback>,
 ) -> Result<Response> {
     let binding = read_cookie(&headers, "sroster_login").ok_or_else(denied)?;
-    let (nonce,verifier): (String,String) = app.db(move |db| {
-        db.query_row("DELETE FROM oidc_attempts WHERE digest=?1 AND state=?2 AND expires>unixepoch() RETURNING nonce,verifier",
-            params![digest(&binding),query.state], |r| Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(denied)
+    let Callback { state, code } = query;
+    let (nonce, verifier, deletion_attempt) = app.db(move |db| {
+        let hash = digest(&binding);
+        if let Some((nonce, verifier, session, started)) = deletion::consume_attempt(db, &hash, &state)? {
+            return Ok((nonce, verifier, Some((session, started))));
+        }
+        db.query_row(
+            "DELETE FROM oidc_attempts WHERE digest=?1 AND state=?2 AND expires>unixepoch() RETURNING nonce,verifier",
+            params![hash,state], |r| Ok((r.get(0)?,r.get(1)?,None)),
+        ).optional()?.ok_or_else(denied)
     }).await?;
+    let Some(code) = code else {
+        return if deletion_attempt.is_some() {
+            Ok(deletion::verification_failed(&app))
+        } else {
+            Err(denied())
+        };
+    };
     let (c, http) = client(&app).await?;
     let tokens = c
-        .exchange_code(AuthorizationCode::new(query.code))
+        .exchange_code(AuthorizationCode::new(code))
         .map_err(|_| unavailable())?
         .set_pkce_verifier(PkceCodeVerifier::new(verifier))
         .request_async(&http)
@@ -184,14 +219,23 @@ pub async fn callback(
     let id_token = tokens.extra_fields().id_token().ok_or_else(denied)?;
     let project = std::env::var("SROSTER_OIDC_PROJECT_ID").ok();
     let org = std::env::var("SROSTER_OIDC_ORG_ID").map_err(|_| unavailable())?;
-    let (sub, name) = verified_profile(
+    let profile = verified_profile(
         id_token,
         c.id_token_verifier(),
         c.client_id(),
         nonce,
         project.as_deref(),
         &org,
-    )?;
+    );
+    if let Some((session, started)) = deletion_attempt {
+        let Ok((sub, _, authentication_time)) = profile else {
+            return Ok(deletion::verification_failed(&app));
+        };
+        return deletion::finish_verification(
+            &app, &headers, session, started, sub, authentication_time,
+        ).await;
+    }
+    let (sub, name, _) = profile?;
     let session = random();
     let session_hash = digest(&session);
     let old = read_cookie(&headers, "sroster_session").map(|s| digest(&s));
@@ -223,7 +267,7 @@ fn verified_profile<'a>(
     nonce: String,
     project: Option<&'a str>,
     org: &str,
-) -> Result<(String, String)> {
+) -> Result<(String, String, Option<i64>)> {
     // ZITADEL includes its owning project alongside the client ID. Trust only
     // the configured project as an additional audience. The client ID remains required.
     let verifier =
@@ -272,7 +316,7 @@ fn verified_profile<'a>(
         .chars()
         .take(255)
         .collect();
-    Ok((sub, name))
+    Ok((sub, name, claims.auth_time().map(|time| time.timestamp())))
 }
 
 #[derive(Clone, Serialize)]

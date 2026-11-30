@@ -46,8 +46,11 @@ fn signed_tokens_require_the_issuer_client_nonce_expiry_and_provisioned_organiza
     };
     assert_eq!(
         verify(claims.clone(), false).unwrap(),
-        ("player".into(), "Blade".into())
+        ("player".into(), "Blade".into(), None)
     );
+    let mut fresh = claims.clone();
+    fresh["auth_time"] = json!(now - 12);
+    assert_eq!(verify(fresh, false).unwrap().2, Some(now - 12));
     assert!(verify(claims.clone(), true).is_err());
     for (field, value) in [
         ("iss", json!("https://unrelated.example")),
@@ -85,9 +88,13 @@ fn authorization_uses_exact_callback_state_nonce_and_s256() {
         Some(ClientSecret::new("fixture".into())),
     )
     .set_redirect_uri(RedirectUrl::new(callback.into()).unwrap());
-    for select in [false, true] {
+    for (prompt, expected, max_age) in [
+        (Prompt::Default, None, None),
+        (Prompt::SelectAccount, Some("select_account"), None),
+        (Prompt::Reauthenticate, Some("login"), Some("0")),
+    ] {
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-        let (url, state, nonce) = authorization_url(&client, challenge, select);
+        let (url, state, nonce) = authorization_url(&client, challenge, prompt);
         let pairs: std::collections::HashMap<_, _> = url.query_pairs().collect();
         assert_eq!(pairs["response_type"], "code");
         assert_eq!(pairs["redirect_uri"], callback);
@@ -99,9 +106,7 @@ fn authorization_uses_exact_callback_state_nonce_and_s256() {
             URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.secret()))
         );
         assert!(!pairs.contains_key("code_verifier"));
-        assert_eq!(
-            pairs.get("prompt").map(|v| v.as_ref()),
-            select.then_some("select_account")
-        );
+        assert_eq!(pairs.get("prompt").map(|v| v.as_ref()), expected);
+        assert_eq!(pairs.get("max_age").map(|v| v.as_ref()), max_age);
     }
 }

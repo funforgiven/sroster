@@ -114,6 +114,22 @@ CREATE TABLE IF NOT EXISTS oidc_attempts (
     expires INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS oidc_deletion_attempts (
+    digest TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    nonce TEXT NOT NULL,
+    verifier TEXT NOT NULL,
+    session TEXT NOT NULL UNIQUE REFERENCES web_sessions(digest) ON DELETE CASCADE,
+    started INTEGER NOT NULL,
+    expires INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS account_deletion_proofs (
+    session TEXT PRIMARY KEY REFERENCES web_sessions(digest) ON DELETE CASCADE,
+    digest TEXT NOT NULL UNIQUE,
+    expires INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS gameplay_commands (
     id TEXT PRIMARY KEY,
     request_id TEXT NOT NULL,

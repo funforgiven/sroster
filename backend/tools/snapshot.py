@@ -37,10 +37,15 @@ def snapshot(source, destination, restore):
             db.execute("PRAGMA secure_delete=ON")
             db.execute("PRAGMA foreign_keys=ON")
             with db:
-                for table in ("web_sessions", "oidc_attempts", "django_session"):
+                for table in (
+                    "web_sessions", "oidc_attempts", "oidc_deletion_attempts",
+                    "account_deletion_proofs", "django_session",
+                ):
                     if table in tables:
                         db.execute("DELETE FROM " + table)
                 if restore:
+                    if "native_route_requests" in tables:
+                        db.execute("DELETE FROM native_route_requests")
                     if "item_picture_links" in tables:
                         db.execute("DELETE FROM item_picture_links")
                     if "alert_presence" in tables:

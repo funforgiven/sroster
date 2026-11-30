@@ -4,6 +4,7 @@ import { Button, buttonVariants } from "./components/ui/button";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
 import { BrowserSessions } from "./browser-sessions";
+import { AccountDeletion } from "./account-deletion";
 
 type Profile = { nickname: string; display_name: string };
 type Edit = { expected: string; nickname: string };
@@ -119,6 +120,7 @@ export function Account() {
           <p>Unlock your dashboard to download your data.</p>
         )}
       </section>
+      <AccountDeletion />
     </>
   );
 }
