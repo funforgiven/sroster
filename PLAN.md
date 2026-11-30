@@ -230,6 +230,618 @@ Prerequisite for this table: Connected Blade; other characters available for com
 | Pet / Attack Pet | Summon, revival, HP and fallback behavior. | Use a pet fixture to verify settings and state transitions. | Observed only |
 | Pet / Transport, Pick and Fellow | Transport status, pick-pet inventory and fellow skills/growth settings. | Verify the Blade's pick-pet inventory and cover absent transport/fellow states. | Observed only |
 
+### Individual phBot settings observed on the Blade
+
+On 2026-11-30 the subscribed character UI exposed the following 455 named settings. Each row records an **observed-only** reference control. Gameplay execution and Sroster parity are **open** for these settings. The prerequisite for each reference observation was the connected Blade and its synchronized configuration. The entry point combines the character sidebar section, tab and labeled control.
+
+For each acceptance check, use a disposable phBot profile. Read the original value, change this setting through the Sroster API, confirm it in the frontend and phBot, and reload the profile. Repeat with the other valid state, then restore the original. Verify read-only viewers cannot write and a gameplay grantee cannot target another character. The fixture below supplies the behavior-specific check. Thresholds also need tests immediately below, at and above the configured value. Where a label is abbreviated in the reference UI, read the associated field and unit before implementing the setting.
+
+<details>
+<summary>Acceptance fixtures</summary>
+
+| Fixture | Passing result |
+| --- | --- |
+| Potion use | Vary the resource, percentage and cooldown on a disposable character. Check the chosen item and use time. |
+| Socket activation | Equip a fixture socket and vary its trigger. Check that only the configured socket activates. |
+| Return condition | Replay telemetry on both sides of the configured condition. Check the resulting return, stop or disconnect decision. |
+| Pet return condition | Vary supplies and state for the relevant pet or transport. Check whether the fixture requests a return. |
+| Berserk activation | Replay the selected monster type, count or script state and a control encounter. Check the activation decision. |
+| Target selection | Offer eligible and ineligible fixture targets and compare the selected target or skill order. |
+| Spirit activation | Replay the specified encounter with spirit available and unavailable. Compare the activation decision. |
+| Scroll use | Give the fixture the listed scroll and vary botting/tracing state. Verify the exact consumption decision. |
+| Point allocation | Feed a fixture unspent stat points and check the allocation policy and remaining balance. |
+| Protection decision | Trigger the named condition in a disposable profile and inspect the resulting native action. |
+| Buff selection | Vary active buffs and available equipment in a fixture. Check cast order and weapon changes. |
+| Party buff | Move a fixture party member into and out of range. Verify casts and subsequent movement. |
+| Resurrection | Vary death, party membership, sender and attempt count. Verify the accepted or requested resurrection. |
+| Healing | Cross the configured threshold for a fixture member, group or self. Check cast target and skill. |
+| Lure decision | Replay the configured encounter and party positions. Verify lure movement, cast or termination. |
+| Town purchase | Run a fixture shopping list against a mock shop and compare item, quantity and repeat behavior. |
+| Town loop | Run a disposable town route with the named condition present. Compare stops, commands and inventory afterward. |
+| Path choice | Use a fixture route crossing the named obstacle, NPC or map. Compare the calculated path. |
+| Training decision | Replay the stated training condition in a fixture. Compare the emitted action and selected area. |
+| Script progression | Replay the specified movement, delay, death or stuck state. Verify the next script step. |
+| Flower summon | Replay a fixture training encounter with summon supplies. Check the summon decision. |
+| Pickup decision | Offer controlled ground and bag items. Verify who picks, stores or sells each selected item. |
+| Attribute storage | Give two fixture items different blue attributes. Only the item matching the selected storage rule should enter storage. |
+| Attribute sale | Give two fixture items different blue attributes. Only the item matching the selected sale rule should be sold. |
+| Storage gold | Move fixture gold above and below the configured limit. Reconcile carried, personal and guild balances. |
+| Dismantle decision | Offer items of different degree, enhancement and rarity at a fixture NPC. Verify eligibility. |
+| Condition during script | Trigger a configured condition while a fixture script is active and inspect whether its action runs. |
+| Quest transition | Vary the named level, EXP, location or completion condition. Check quest state and selected training area. |
+| Attack pet decision | Vary attack-pet status, inventory and location. Verify summon, recover, recall or combat behavior. |
+| Fellow behavior | Vary fixture fellow skills, cooldowns and available growth or recall items. Check the selected action. |
+| Trade loop | Run a fixture route with transport, town or thieves as appropriate. Check mount state and next step. |
+| Alchemy queue | Supply eligible fixture gear with known outcomes. Compare resource selection, queue progression and stopping. |
+| Academy invite | Use fixtures with allowed and unlisted applicants. Verify invitations, graduation or admission decisions. |
+| Academy matching | Vary a fixture applicant’s name, title and apprentice/assistant role. Verify the generated match. |
+| Party invite | Vary a fixture member’s name, list membership, leadership and position. Inspect the resulting invite or leave decision. |
+| Party matching | Vary fixture match title, membership and admission criteria. Verify publication and join results. |
+| Taxi expiry | Advance a fixture taxi session over its expiry or admission threshold. Check the passenger and matching state. |
+| Summon acceptance | Present a Forgotten World summon to a fixture character and inspect whether it accepts. |
+| Stall operation | Vary fixture stock and town state. Check when the stall opens or refills. |
+
+</details>
+
+<details>
+<summary>Protection · 128 settings</summary>
+
+| Tab and group | Observed control | Acceptance fixture |
+| --- | --- | --- |
+| Potions | Auto use HP | Potion use |
+| Potions | Prefer HP grains | Potion use |
+| Potions | Use HP grains | Potion use |
+| Potions | Auto use MP | Potion use |
+| Potions | Prefer MP grains | Potion use |
+| Potions | Use MP grains | Potion use |
+| Potions | Auto sit HP | Potion use |
+| Potions | Auto sit MP | Potion use |
+| Potions | Auto vigor HP | Potion use |
+| Potions | Auto vigor MP | Potion use |
+| Potions | Auto use universal pills | Potion use |
+| Potions | Auto use purification pills | Potion use |
+| Potions | Auto use Invisibility Detection | Potion use |
+| Potions | Auto heal attack pet | Potion use |
+| Potions | Auto heal transport | Potion use |
+| Potions | Auto use cure potions on pet/transport | Potion use |
+| Potions | Auto use HGP potions | Potion use |
+| Sockets | Socket Stone of Liberation | Socket activation |
+| Sockets | Socket Stone of Stamina | Socket activation |
+| Sockets | Socket Stone of Recovery | Socket activation |
+| Sockets | Socket Stone of Magic Power | Socket activation |
+| Sockets | Socket Stone of Block | Socket activation |
+| Sockets | Socket Stone of Iron Wall | Socket activation |
+| Sockets | Socket Stone of Concentration | Socket activation |
+| Sockets | Socket Stone of Rapidity | Socket activation |
+| Return / Potions / Inventory | HP potions ≤ | Return condition |
+| Return / Potions / Inventory | MP potion count threshold | Return condition |
+| Return / Potions / Inventory | Out of universal pills | Return condition |
+| Return / Potions / Inventory | Out of vigors | Return condition |
+| Return / Potions / Inventory | Out of arrows/bolts | Return condition |
+| Return / Potions / Inventory | Out of speed scrolls | Return condition |
+| Return / Potions / Inventory | Inventory is full | Return condition |
+| Return / Potions / Inventory | Weapon durability | Return condition |
+| Return / Potions / Inventory | Shield durability | Return condition |
+| Return / Potions / Inventory | Armor durability | Return condition |
+| Return / Potions / Inventory | Union Party Tickets | Return condition |
+| Return / Potions / Inventory | Energy of Life | Return condition |
+| Return / Time | Return before next hour | Return condition |
+| Return / Time | Return every | Return condition |
+| Return / Time | stop | Return condition |
+| Return / Time | Return at | Return condition |
+| Return / Time | Return/disconnect | Return condition |
+| Return / Time | Styria | Return condition |
+| Return / Time | Mo | Return condition |
+| Return / Time | Tu | Return condition |
+| Return / Time | We | Return condition |
+| Return / Time | Th | Return condition |
+| Return / Time | Fr | Return condition |
+| Return / Time | Sa | Return condition |
+| Return / Time | Su | Return condition |
+| Return / Time | Return if less than | Return condition |
+| Return / Time | Disconnect every | Return condition |
+| Return / Time | Reset play time (VTC) | Return condition |
+| Return / Training | Dead | Return condition |
+| Return / Training | Not resurrected | Return condition |
+| Return / Training | Return immediately if dead outside of the training area | Return condition |
+| Return / Training | Resurrection scroll | Return condition |
+| Return / Training | Not attacked | Return condition |
+| Return / Training | Unique spawns near you | Return condition |
+| Return / Training | Job transport dies | Return condition |
+| Return / Training | Pink status | Return condition |
+| Return / Training | Murder status (disconnect) | Return condition |
+| Return / Training | Change primary weapon if broken | Return condition |
+| Pet Return / Potions / Inventory | Pet recovery kits | Pet return condition |
+| Pet Return / Potions / Inventory | Pet revive | Pet return condition |
+| Pet Return / Potions / Inventory | Pet feed | Pet return condition |
+| Pet Return / Potions / Inventory | Abnormal state | Pet return condition |
+| Pet Return / Potions / Inventory | Transport recovery kits | Pet return condition |
+| Pet Return / Potions / Inventory | Pick pet full | Pet return condition |
+| Berserk | Monsters attacking > | Berserk activation |
+| Berserk | even if no monsters are attacking | Berserk activation |
+| Berserk | Full | Berserk activation |
+| Berserk | Giant | Berserk activation |
+| Berserk | Party General | Berserk activation |
+| Berserk | Party Champion | Berserk activation |
+| Berserk | Party Giant | Berserk activation |
+| Berserk | Titan | Berserk activation |
+| Berserk | Elite | Berserk activation |
+| Berserk | Strong | Berserk activation |
+| Berserk | Event | Berserk activation |
+| Berserk | Unique | Berserk activation |
+| Berserk | Script | Berserk activation |
+| Berserk | Pillars | Berserk activation |
+| Monster Preferences | Switch monster based on position in the list | Target selection |
+| Monster Preferences | Allow attacking quest monsters | Target selection |
+| Devil's Spirit / Monsters | Monsters attacking > | Spirit activation |
+| Devil's Spirit / Monsters | even if no monsters are attacking | Spirit activation |
+| Devil's Spirit / Monsters | Ready | Spirit activation |
+| Devil's Spirit / Monsters | Giant | Spirit activation |
+| Devil's Spirit / Monsters | Party General | Spirit activation |
+| Devil's Spirit / Monsters | Party Champion | Spirit activation |
+| Devil's Spirit / Monsters | Party Giant | Spirit activation |
+| Devil's Spirit / Monsters | Titan | Spirit activation |
+| Devil's Spirit / Monsters | Elite | Spirit activation |
+| Devil's Spirit / Monsters | Strong | Spirit activation |
+| Devil's Spirit / Monsters | Event | Spirit activation |
+| Devil's Spirit / Monsters | Unique | Spirit activation |
+| Devil's Spirit / Monsters | Pillars | Spirit activation |
+| Scrolls | Accuracy | Scroll use |
+| Scrolls | Strength | Scroll use |
+| Scrolls | Intelligence | Scroll use |
+| Scrolls | Damage Increase | Scroll use |
+| Scrolls | Damage Absorption | Scroll use |
+| Scrolls | HP Increase | Scroll use |
+| Scrolls | MP Increase | Scroll use |
+| Scrolls | Subscription Card | Scroll use |
+| Scrolls | Skill Point | Scroll use |
+| Scrolls | Evasion | Scroll use |
+| Scrolls | EXP Increase | Scroll use |
+| Scrolls | SP EXP Increase | Scroll use |
+| Scrolls | Speed | Scroll use |
+| Scrolls | Trigger | Scroll use |
+| Scrolls | EXP Tickets | Scroll use |
+| Scrolls | SP EXP Tickets | Scroll use |
+| Scrolls | Only use while botting | Scroll use |
+| Scrolls | Only use while tracing | Scroll use |
+| Stat Points | Automatically add stat points | Point allocation |
+| Misc. | Stop bot when you die > | Protection decision |
+| Misc. | Stop if you die by a Statue of Justice | Protection decision |
+| Misc. | Stop bot at 50% EXP (SilkroadR) | Protection decision |
+| Misc. | Stop bot at 0% EXP (SilkroadR) | Protection decision |
+| Misc. | Remove berserk from the game | Protection decision |
+| Misc. | Remove invisible from the game | Protection decision |
+| Misc. | Re-spawn the job transport if it dies | Protection decision |
+| Misc. | Disconnect if a GM spawns | Protection decision |
+| Misc. | Disconnect if a player attacks you while botting | Protection decision |
+| Misc. | Stop if a thief player is found in town | Protection decision |
+| Misc. | Only repair equipped items | Protection decision |
+
+</details>
+
+<details>
+<summary>Attack · 43 settings</summary>
+
+| Tab and group | Observed control | Acceptance fixture |
+| --- | --- | --- |
+| Attack | Cast skills in order | Target selection |
+| Attack | Prioritize top skills | Target selection |
+| Attack | Kill steal monsters | Target selection |
+| Attack | Don't attack monsters | Target selection |
+| Attack | Protect party members | Target selection |
+| Attack | Attack lower monsters first | Target selection |
+| Attack | Switch monster after DOT | Target selection |
+| Attack | Ignore DOT count for Giants+ | Target selection |
+| Attack | Use lower skills if skills for a specific monster type do not exist | Target selection |
+| Attack | Slower attack mode | Target selection |
+| Attack | Lagtastic | Target selection |
+| Attack | Auto select nearby uniques (must not be botting) | Target selection |
+| Attack | Auto select nearby titans (must not be botting) | Target selection |
+| Attack | Auto select attackable players (must not be botting) | Target selection |
+| Attack | Use teleport skills | Target selection |
+| Buffs | Buff while attacking monsters | Buff selection |
+| Buffs | Use Devil's Spirit / Angel's Spirit | Buff selection |
+| Buffs | Cast Mirror Reflect / Damage absorb | Buff selection |
+| Buffs | Do not switch weapons for buffing | Buff selection |
+| Buffs | Recast all buffs when one buff ends if it requires a weapon switch | Buff selection |
+| Party Options / Options | Walk back to the center after buffing | Party buff |
+| Party Options / Options | Buff all nearby players | Party buff |
+| Party Options / Options | Start party buffing if player is nearby | Party buff |
+| Party Options / Options | Stop party buffing if player is nearby | Party buff |
+| Resurrect | Resurrect all party members | Resurrection |
+| Resurrect | Resurrect try limit | Resurrection |
+| Resurrect | Accept res from other players | Resurrection |
+| Resurrect | Only accept res from party | Resurrection |
+| Healing | Heal party member when HP / MP % drops below | Healing |
+| Healing | Group heal all party members when average HP / MP % drops below | Healing |
+| Healing | Heal self when HP % drops below | Healing |
+| Lure | Walk | Lure decision |
+| Lure | Cast skill | Lure decision |
+| Lure | Buff only after lure script ends | Lure decision |
+| Lure | Stop if more than | Lure decision |
+| Lure | Stop if less than | Lure decision |
+| Lure | Stop if there are more than | Lure decision |
+| Lure | Random walk | Lure decision |
+| Lure | Walk to spawns | Lure decision |
+| Lure | Smart walk | Lure decision |
+| Lure / Script | Use lure script | Lure decision |
+| Lure / Script | Buff after each script command | Lure decision |
+| Lure / Script | Stop luring if party members are not near the training area | Lure decision |
+
+</details>
+
+<details>
+<summary>Town · 12 settings</summary>
+
+| Tab and group | Observed control | Acceptance fixture |
+| --- | --- | --- |
+| Buy | Buy Goldclad Horse once | Town purchase |
+| Buy | Buy Goldclad Horse | Town purchase |
+| Options | Skip guild storage if a guild member is nearby | Town loop |
+| Options | Stop bot if the inventory is full when buying items | Town loop |
+| Options | Do not cast speed or noise during the script | Town loop |
+| Options | Sell excess potions | Town loop |
+| Options | Sell excess arrows/bolts | Town loop |
+| Options | Drop items in town | Town loop |
+| Options | Randomize walk coordinates | Town loop |
+| Options | Do not use low level town scripts | Town loop |
+| Options | Ignore slots | Town loop |
+| Options | Smart town loop (visit only needed NPCs in optimal order) | Town loop |
+
+</details>
+
+<details>
+<summary>Bot · 39 settings</summary>
+
+| Tab and group | Observed control | Acceptance fixture |
+| --- | --- | --- |
+| Collision | Enable collision detection in the training area | Path choice |
+| Collision | Navigate around obstacles | Path choice |
+| Collision | Navigate to item drops | Path choice |
+| Collision | Disable Samarkand | Path choice |
+| Collision | Disable Alexandria | Path choice |
+| Collision | Disable Guide/Advice NPCs | Path choice |
+| Collision | Disable Taklamakan | Path choice |
+| Collision | Ignore teleport level | Path choice |
+| Options | Don't walk around | Training decision |
+| Options | Use Treasure Boxes | Training decision |
+| Options | Use Easter Egg event NPCs | Training decision |
+| Options | Equip better items | Training decision |
+| Options | Use a repair hammer | Training decision |
+| Options | Use berserker regeneration potions | Training decision |
+| Options | Use Energy of Life potions | Training decision |
+| Options | Use Energy of Life berserk regeneration | Training decision |
+| Options | Use a reverse return scroll when you die | Training decision |
+| Options | Use a reverse return scroll after returning to town | Training decision |
+| Options | Use monster summon scrolls & Pandora's Box in the training area | Training decision |
+| Options | Wait for all strong monsters to be killed before summoning | Training decision |
+| Options | Use speed drugs | Training decision |
+| Options | Only use speed drugs in the script | Training decision |
+| Options | Stay in training area | Training decision |
+| Options | Attack Statue of Justice | Training decision |
+| Options | Don't spawn a horse | Training decision |
+| Options | Retreat at low MP | Training decision |
+| Options | Maintain Pandora count | Training decision |
+| Script | Skip town script entirely | Script progression |
+| Script | Continue town scripts | Script progression |
+| Script | Return when can't continue script | Script progression |
+| Script | Avoid Statue of Justice in script | Script progression |
+| Script | Script walk delay | Script progression |
+| Script | Go back a coordinate if stuck after | Script progression |
+| Script | Return if stuck in script after | Script progression |
+| Script | Ride fellow pet to training area | Script progression |
+| Script | Remount in caves | Script progression |
+| Script | Use town NPC teleporter for last recall | Script progression |
+| Script | Use town NPC teleporter for last death | Script progression |
+| Flowers | Summon flowers in the training area | Flower summon |
+
+</details>
+
+<details>
+<summary>Pick filter · 154 settings</summary>
+
+| Tab and group | Observed control | Acceptance fixture |
+| --- | --- | --- |
+| Options | Pick items first | Pickup decision |
+| Options | Use pick pet | Pickup decision |
+| Options | Pick other player's items | Pickup decision |
+| Options | Pick party items | Pickup decision |
+| Options | Don't pick items | Pickup decision |
+| Options | Allow selling of all item types | Pickup decision |
+| Options | Only pick rare or blue items | Pickup decision |
+| Options | Only store rare or blue items | Pickup decision |
+| Options | Only store items with plus >= | Pickup decision |
+| Options | Pick even when inventory is full | Pickup decision |
+| Options | Pick with character if pet is unsummoned or full | Pickup decision |
+| Options | Do not move pet items except for storing/selling | Pickup decision |
+| Options | Do not sell items with plus >= | Pickup decision |
+| Options | Sell items with selected blues | Pickup decision |
+| Options | Sell burned items | Pickup decision |
+| Options | Do not pick items on grey bar | Pickup decision |
+| Options | Store items with Armor Damage | Attribute storage |
+| Options | Sell items with Armor Damage | Attribute sale |
+| Options | Store items with Assimilation Prevention | Attribute storage |
+| Options | Sell items with Assimilation Prevention | Attribute sale |
+| Options | Store items with Astral | Attribute storage |
+| Options | Sell items with Astral | Attribute sale |
+| Options | Store items with Attack Rate | Attribute storage |
+| Options | Sell items with Attack Rate | Attribute sale |
+| Options | Store items with Avatar Int | Attribute storage |
+| Options | Sell items with Avatar Int | Attribute sale |
+| Options | Store items with Avatar Str | Attribute storage |
+| Options | Sell items with Avatar Str | Attribute sale |
+| Options | Store items with Block | Attribute storage |
+| Options | Sell items with Block | Attribute sale |
+| Options | Store items with Critical | Attribute storage |
+| Options | Sell items with Critical | Attribute sale |
+| Options | Store items with CSMP Resist | Attribute storage |
+| Options | Sell items with CSMP Resist | Attribute sale |
+| Options | Store items with Damage Absorption | Attribute storage |
+| Options | Sell items with Damage Absorption | Attribute sale |
+| Options | Store items with Damage Increase | Attribute storage |
+| Options | Sell items with Damage Increase | Attribute sale |
+| Options | Store items with Damage Reduction | Attribute storage |
+| Options | Sell items with Damage Reduction | Attribute sale |
+| Options | Store items with Damage to HP | Attribute storage |
+| Options | Sell items with Damage to HP | Attribute sale |
+| Options | Store items with Damage to MP | Attribute storage |
+| Options | Sell items with Damage to MP | Attribute sale |
+| Options | Store items with Destruction Boss EXP | Attribute storage |
+| Options | Sell items with Destruction Boss EXP | Attribute sale |
+| Options | Store items with Destruction Monster EXP | Attribute storage |
+| Options | Sell items with Destruction Monster EXP | Attribute sale |
+| Options | Store items with Disease Resist | Attribute storage |
+| Options | Sell items with Disease Resist | Attribute sale |
+| Options | Store items with Dodge Fatal Damage | Attribute storage |
+| Options | Sell items with Dodge Fatal Damage | Attribute sale |
+| Options | Store items with Durability Decrease | Attribute storage |
+| Options | Sell items with Durability Decrease | Attribute sale |
+| Options | Store items with Durability Increase | Attribute storage |
+| Options | Sell items with Durability Increase | Attribute sale |
+| Options | Store items with Evade Block | Attribute storage |
+| Options | Sell items with Evade Block | Attribute sale |
+| Options | Store items with Evade Critical | Attribute storage |
+| Options | Sell items with Evade Critical | Attribute sale |
+| Options | Store items with Fear Resist | Attribute storage |
+| Options | Sell items with Fear Resist | Attribute sale |
+| Options | Store items with Fire Resist | Attribute storage |
+| Options | Sell items with Fire Resist | Attribute sale |
+| Options | Store items with Frostbite Resist | Attribute storage |
+| Options | Sell items with Frostbite Resist | Attribute sale |
+| Options | Store items with HP | Attribute storage |
+| Options | Sell items with HP | Attribute sale |
+| Options | Store items with HP Increase | Attribute storage |
+| Options | Sell items with HP Increase | Attribute sale |
+| Options | Store items with HP per Kill | Attribute storage |
+| Options | Sell items with HP per Kill | Attribute sale |
+| Options | Store items with HP Recovery | Attribute storage |
+| Options | Sell items with HP Recovery | Attribute sale |
+| Options | Store items with HP/MP Regeneration | Attribute storage |
+| Options | Sell items with HP/MP Regeneration | Attribute sale |
+| Options | Store items with Ignore Monster Defense | Attribute storage |
+| Options | Sell items with Ignore Monster Defense | Attribute sale |
+| Options | Store items with Immortal | Attribute storage |
+| Options | Sell items with Immortal | Attribute sale |
+| Options | Store items with Int | Attribute storage |
+| Options | Sell items with Int | Attribute sale |
+| Options | Store items with Item Reinforce | Attribute storage |
+| Options | Sell items with Item Reinforce | Attribute sale |
+| Options | Store items with Lightning Resist | Attribute storage |
+| Options | Sell items with Lightning Resist | Attribute sale |
+| Options | Store items with Luck | Attribute storage |
+| Options | Sell items with Luck | Attribute sale |
+| Options | Store items with Luck Increase | Attribute storage |
+| Options | Sell items with Luck Increase | Attribute sale |
+| Options | Store items with Max Repair | Attribute storage |
+| Options | Sell items with Max Repair | Attribute sale |
+| Options | Store items with Movement Speed | Attribute storage |
+| Options | Sell items with Movement Speed | Attribute sale |
+| Options | Store items with MP | Attribute storage |
+| Options | Sell items with MP | Attribute sale |
+| Options | Store items with MP Increase | Attribute storage |
+| Options | Sell items with MP Increase | Attribute sale |
+| Options | Store items with MP per Kill | Attribute storage |
+| Options | Sell items with MP per Kill | Attribute sale |
+| Options | Store items with MP Recovery | Attribute storage |
+| Options | Sell items with MP Recovery | Attribute sale |
+| Options | Store items with Nasrun Block Rate | Attribute storage |
+| Options | Sell items with Nasrun Block Rate | Attribute sale |
+| Options | Store items with Not Repairable | Attribute storage |
+| Options | Sell items with Not Repairable | Attribute sale |
+| Options | Store items with Parry Ratio Increase | Attribute storage |
+| Options | Sell items with Parry Ratio Increase | Attribute sale |
+| Options | Store items with Poison Resist | Attribute storage |
+| Options | Sell items with Poison Resist | Attribute sale |
+| Options | Store items with Resist All | Attribute storage |
+| Options | Sell items with Resist All | Attribute sale |
+| Options | Store items with Rune Magic Damage | Attribute storage |
+| Options | Sell items with Rune Magic Damage | Attribute sale |
+| Options | Store items with Rune Max HP | Attribute storage |
+| Options | Sell items with Rune Max HP | Attribute sale |
+| Options | Store items with Rune Max MP | Attribute storage |
+| Options | Sell items with Rune Max MP | Attribute sale |
+| Options | Store items with Rune Physical Damage | Attribute storage |
+| Options | Sell items with Rune Physical Damage | Attribute sale |
+| Options | Store items with Rune Skill Cooldown | Attribute storage |
+| Options | Sell items with Rune Skill Cooldown | Attribute sale |
+| Options | Store items with Self Party Damage Up | Attribute storage |
+| Options | Sell items with Self Party Damage Up | Attribute sale |
+| Options | Store items with Share Party Damage Up | Attribute storage |
+| Options | Sell items with Share Party Damage Up | Attribute sale |
+| Options | Store items with Sky Temple EXP | Attribute storage |
+| Options | Sell items with Sky Temple EXP | Attribute sale |
+| Options | Store items with Sleep Resist | Attribute storage |
+| Options | Sell items with Sleep Resist | Attribute sale |
+| Options | Store items with Steady | Attribute storage |
+| Options | Sell items with Steady | Attribute sale |
+| Options | Store items with Str | Attribute storage |
+| Options | Sell items with Str | Attribute sale |
+| Options | Store items with Stun Resist | Attribute storage |
+| Options | Sell items with Stun Resist | Attribute sale |
+| Options | Store items with Weapon Reflect Damage | Attribute storage |
+| Options | Sell items with Weapon Reflect Damage | Attribute sale |
+| Options | Store items with Zombie Resist | Attribute storage |
+| Options | Sell items with Zombie Resist | Attribute sale |
+| Store Gold | Gold keep amount | Storage gold |
+| Store Gold | Take gold from storage | Storage gold |
+| Store Gold | Take gold from guild storage | Storage gold |
+| Store Gold | Store gold in storage (maximum amount, 0 = no limit) | Storage gold |
+| Store Gold | Store gold in guild storage (maximum amount, 0 = no limit) | Storage gold |
+| Dismantle | White items | Dismantle decision |
+| Dismantle | Plussed items < | Dismantle decision |
+| Dismantle | Blue items | Dismantle decision |
+| Dismantle | Rare items | Dismantle decision |
+| Dismantle / Auto dismantle before... | Blacksmith | Dismantle decision |
+| Dismantle / Auto dismantle before... | Grocery trader | Dismantle decision |
+| Dismantle / Auto dismantle before... | Herbalist | Dismantle decision |
+| Dismantle / Auto dismantle before... | Storage | Dismantle decision |
+| Dismantle / Auto dismantle before... | Guild storage | Dismantle decision |
+
+</details>
+
+<details>
+<summary>Conditions · 1 settings</summary>
+
+| Tab and group | Observed control | Acceptance fixture |
+| --- | --- | --- |
+| Options | Execute conditions during scripts | Condition during script |
+
+</details>
+
+<details>
+<summary>Quest · 8 settings</summary>
+
+| Tab and group | Observed control | Acceptance fixture |
+| --- | --- | --- |
+| Options | Retrieve quests above your level | Quest transition |
+| Options | Do not turn in quests if EXP ratio is not 100% | Quest transition |
+| Options | Walk back to town from your training area to turn in quests | Quest transition |
+| Options | Do not turn in quests until all enabled quests are completed | Quest transition |
+| Options | Complete quests on the way to the training area | Quest transition |
+| Options | Complete event quests while in town | Quest transition |
+| Options | Danger mode | Quest transition |
+| Options | Change training area when quest completes | Quest transition |
+
+</details>
+
+<details>
+<summary>Pet · 15 settings</summary>
+
+| Tab and group | Observed control | Acceptance fixture |
+| --- | --- | --- |
+| Attack Pet | Don't attack monsters | Attack pet decision |
+| Attack Pet | Use attack pet | Attack pet decision |
+| Attack Pet | only in town | Attack pet decision |
+| Attack Pet | only at training area | Attack pet decision |
+| Attack Pet | Auto summon attack pet | Attack pet decision |
+| Attack Pet | only if HP potions are present | Attack pet decision |
+| Attack Pet | Auto revive attack pet | Attack pet decision |
+| Attack Pet | only if there aren't any revive items | Attack pet decision |
+| Attack Pet | Return to town when the attack pet dies | Attack pet decision |
+| Attack Pet | Auto-recall stuck attack pet | Attack pet decision |
+| Attack Pet | Protect the attack pet | Attack pet decision |
+| Fellow | Enable fellow unique skills | Fellow behavior |
+| Fellow | Enable fellow readied skills | Fellow behavior |
+| Fellow | Use Potion of Growth | Fellow behavior |
+| Fellow | Use fellow pet SP recall in town | Fellow behavior |
+
+</details>
+
+<details>
+<summary>Trade · 7 settings</summary>
+
+| Tab and group | Observed control | Acceptance fixture |
+| --- | --- | --- |
+| Options | Repeat trade loop | Trade loop |
+| Options | Attack spawned thieves | Trade loop |
+| Options | Use return scroll after loop completes | Trade loop |
+| Options | Skip town loop | Trade loop |
+| Options | Stay on transport | Trade loop |
+| Options | Stay off transport | Trade loop |
+| Options | Remount transport | Trade loop |
+
+</details>
+
+<details>
+<summary>Alchemy · 9 settings</summary>
+
+| Tab and group | Observed control | Acceptance fixture |
+| --- | --- | --- |
+| Gear | Show every item (like phBot), not only gear that takes elixirs | Alchemy queue |
+| Gear | Lucky powder / Proof | Alchemy queue |
+| Gear | Astral | Alchemy queue |
+| Gear | Steady | Alchemy queue |
+| Gear | Immortal | Alchemy queue |
+| Gear | Lucky stone | Alchemy queue |
+| Gear | Stop after attempt | Alchemy queue |
+| Gear | Move on after plus failure | Alchemy queue |
+| Gear | Stop all if destroyed | Alchemy queue |
+
+</details>
+
+<details>
+<summary>Social · 22 settings</summary>
+
+| Tab and group | Observed control | Acceptance fixture |
+| --- | --- | --- |
+| Options / Accept / Invite | Accept all party invites | Party invite |
+| Options / Accept / Invite | Accept party invites from list | Party invite |
+| Options / Accept / Invite | Invite all players | Party invite |
+| Options / Accept / Invite | Invite only from the list | Party invite |
+| Options / Accept / Invite | Leave if leader is not in the list | Party invite |
+| Options / Accept / Invite | Leave if leader is in the training area | Party invite |
+| Options / Accept / Invite | Invite other players to the party (enables invite) | Party invite |
+| Options / Accept / Invite | Only accept invites at the training area | Party invite |
+| Options / Accept / Invite | Select new spawns as a party (bots on this PC) | Party invite |
+| Options / Accept / Invite | Accept party invites from other players | Party invite |
+| Options / Accept / Invite | Allow other party members to invite players | Party invite |
+| Options / Accept / Invite | Refuse invites from players not in the list | Party invite |
+| Matching | Auto form party matching | Party matching |
+| Matching | Do not automatically remove matching | Party matching |
+| Matching | Join by name | Party matching |
+| Matching | Join by title | Party matching |
+| Matching | Block players that are not in the list (max 20) | Party matching |
+| Matching | Password | Party matching |
+| Taxi Options / Settings | Kick players from party when time is up | Taxi expiry |
+| Taxi Options / Settings | Add party matching joins to taxi | Taxi expiry |
+| Taxi Options / Settings | Blacklist after | Taxi expiry |
+| Forgotten World | Accept summons | Summon acceptance |
+
+</details>
+
+<details>
+<summary>Academy · 14 settings</summary>
+
+| Tab and group | Observed control | Acceptance fixture |
+| --- | --- | --- |
+| Options / Accept / Invite | Accept all academy invites | Academy invite |
+| Options / Accept / Invite | Accept academy invites from list | Academy invite |
+| Options / Accept / Invite | Invite all players | Academy invite |
+| Options / Accept / Invite | Invite only from the list | Academy invite |
+| Options / Accept / Invite | Accept join invitations | Academy invite |
+| Options / Accept / Invite | Invite players to the academy | Academy invite |
+| Options / Accept / Invite | Auto graduate from academy | Academy invite |
+| Options / Accept / Invite | Refuse invites from players not in the list | Academy invite |
+| Options / Accept / Invite | Password | Academy invite |
+| Matching | Auto form academy matching | Academy matching |
+| Matching | Apprentice | Academy matching |
+| Matching | Assistant | Academy matching |
+| Matching | Join by name | Academy matching |
+| Matching | Join by title | Academy matching |
+
+</details>
+
+<details>
+<summary>Economy · 3 settings</summary>
+
+| Tab and group | Observed control | Acceptance fixture |
+| --- | --- | --- |
+| Options | Automatically stall items when at least | Stall operation |
+| Options | Execute town script before opening the stall | Stall operation |
+| Options | Do not refill stall until it is empty | Stall operation |
+
+</details>
+
 ### Existing monitor baseline
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |
@@ -272,6 +884,23 @@ On 2026-11-30 the local online-backup drill recovered six characters and account
 On 2026-11-30 the map collector was reloaded on the Blade first, then the five other reporters. All six published region 25038, with 35-unit training radii and three to six nearby monsters when checked. The React map plotted their Mirror Dimension positions. The Blade moved independently of its fixed camp center. Zoom, pan, recenter, fit, character visibility, monster visibility, radius visibility and the character-detail entry passed in the owner’s browser. NPCs and pickable drops reported known empty arrays. The plot uses a game-coordinate grid. Terrain, adjacent region stitching, route planning, event positions and nonparty player sightings remain open. [phBot player-reader availability](https://plugins.phbot.org/phbot-api/players)
 
 On 2026-11-30 a future Blade Start schedule was created at 17:41 Europe/Istanbul in React, paused, edited from weekends to Saturday, resumed and removed. The next occurrence showed Saturday, December 5 at 17:41. The drill left zero schedules and zero scheduled commands. Isolated tests covered one dispatch per occurrence, current gameplay grants, skipping missed minutes after downtime, the all-owned boundary and clock changes in New York. Return to town and disconnect remain open.
+
+## Implementation milestones and dependencies
+
+A milestone closes when its Sroster API, browser and corresponding fixture or live checks pass. The reference settings register above supplies the individual native configuration controls. Its observed status records reference evidence only.
+
+| Milestone | Depends on | Completion evidence still required |
+| --- | --- | --- |
+| Identity, installation and access | Local issuer client and receiver | Repeat the future-character account grant and open-stream revocation with independent browser sessions. Rotate a real publisher credential without losing another installation. |
+| Roster and private inventory | Identity and reports | Verify customizable groups, ordering and columns. Match avatar, job equipment, sorting and the remaining nonempty containers to phBot. |
+| Events and progress | Character identity and ordered reports | Verify drops against a natural event, level durations, job progression, daily XP and botting time, storage observations and transfer-adjusted gold history. |
+| Gameplay and schedules | Current grants and exact publisher targeting | Exercise per-action settings, full recurrence, town and disconnect on isolated characters and keep a receipt for each outcome. |
+| Character configuration | Gameplay and a disposable profile with a known restore path | Read and round-trip every native setting listed above, including dependent thresholds, lists and ordering. Exercise native save, backup, failure and restoration. |
+| Maps and routes | Scoped live spatial observations | Verify terrain and region transitions, nearby actors and events, planner costs, stops, script modes and import/export. |
+| Notes, alert delivery and chat | Access control, native events and durable delivery | Finish note sharing, multi-device push, quiet hours, Discord and encrypted chat with test recipients and channel filters. |
+| Market and public features | Private inventory, current access grants and public field projections | Verify opt-in stall publication and search, share permission changes and OBS sources against an anonymous visitor. |
+| Readiness and 3D | All non-3D checks above, legacy parity and recoverability | Complete the dedicated 3D reference rows on the same game area. Verify rotation, off-site recovery, rollback and every access role before publishing. |
+| Production cutover | Completed parity and acceptance | Use the infra gateway, certificate, secret and Flux paths. Compare all six production reporters and public views before retiring the old monitor. |
 
 ## Delivery order
 
