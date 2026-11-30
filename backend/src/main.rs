@@ -2,6 +2,7 @@ mod auth;
 mod commands;
 mod containers;
 mod db;
+mod history;
 mod installations;
 mod items;
 mod live;
@@ -120,6 +121,7 @@ fn router(state: db::App) -> Router {
             "/api/notes/{id}",
             get(notes::detail).put(notes::save).delete(notes::remove),
         )
+        .route("/api/history", get(history::list))
         .route("/api/items", get(items::search))
         .route("/api/party", get(roster::party))
         .route("/api/characters/{id}", get(roster::detail))
@@ -139,6 +141,7 @@ fn publisher_routes() -> Router<db::App> {
             "/v1/containers",
             post(containers::ingest).layer(axum::extract::DefaultBodyLimit::max(1_048_576)),
         )
+        .route("/v1/events", post(history::ingest))
         .route("/v1/report", post(telemetry::ingest))
         .route("/v1/commands/next", post(commands::next))
         .route("/v1/commands/{id}/ack", post(commands::ack))

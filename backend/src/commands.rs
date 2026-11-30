@@ -152,6 +152,9 @@ pub async fn ack(
              WHERE id=?2 AND target=?3 AND installation=?4 AND status='dispatched' RETURNING action",
             params![state, cmd, id, install], |r|r.get(0)
         ).optional()?;
+        if result.success {
+            if let Some(action)=action.as_deref() {crate::history::command(&tx,id,&cmd,action)?;}
+        }
         match action.as_deref(){
             Some("stop_bot") if result.success => crate::reminders::bot_stopped(&tx,id,chrono::Utc::now().timestamp())?,
             Some(_) => {},

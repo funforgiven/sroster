@@ -182,40 +182,22 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (install,owner):(i64,i64)=tx.query_row("SELECT id,owner_id FROM sroster_installation WHERE credential_digest=?1 AND revoked_at IS NULL",
         [token_hash],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(auth::unauthenticated)?;
-    let previous: Option<(i64, i64, String, Option<i64>, Option<bool>, Option<bool>)> = tx
-        .query_row(
-            "SELECT reported_at,unixepoch(received_at),xp_samples,account_id,
-        json_extract(latest,'$.dead'),json_extract(latest,'$.botting') FROM sroster_character
-        WHERE owner_id=?1 AND server=?2 AND name=?3",
-            params![owner, report.server, report.name],
-            |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
-            },
-        )
-        .optional()?;
-    let mut samples = Vec::new();
-    let mut last_state = None;
-    if let Some((at, seen, trail, account, dead, botting)) = previous {
-        last_state = Some((account, dead, botting));
-        if report.at == at {
+    let previous = tx.query_row(
+        "SELECT reported_at,unixepoch(received_at),xp_samples,account_id,json_extract(latest,'$.dead'),
+         json_extract(latest,'$.botting'),json_extract(latest,'$.level'),CAST(json_extract(latest,'$.gold') AS INTEGER)
+         FROM sroster_character WHERE owner_id=?1 AND server=?2 AND name=?3",
+         params![owner,report.server,report.name], |r| Ok(crate::history::Previous{at:r.get(0)?,received:r.get(1)?,
+            xp_samples:r.get(2)?,account:r.get(3)?,dead:r.get(4)?,botting:r.get(5)?,level:r.get(6)?,gold:r.get(7)?})
+    ).optional()?;
+    if let Some(old) = &previous {
+        if report.at == old.at {
             return Ok(false);
         }
-        if report.at < at {
+        if report.at < old.at {
             return Err(ApiError(
                 StatusCode::CONFLICT,
                 "Report is older than the stored report.",
             ));
-        }
-        if now - seen <= 90 {
-            samples = serde_json::from_str(&trail)
-                .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Invalid XP history."))?;
         }
     }
     let account: Option<i64> = if let Some(number) = report.game_account_id {
@@ -228,6 +210,12 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     } else {
         None
     };
+    let previous_state = previous.as_ref().filter(|p| p.account == account);
+    let mut samples = match previous_state.filter(|p| now - p.received <= 90) {
+        Some(p) => serde_json::from_str(&p.xp_samples)
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Invalid XP history."))?,
+        None => Vec::new(),
+    };
     let mut measurements = clean(&report);
     experience(&mut samples, &report, &mut measurements);
     let measurements = Value::Object(measurements);
@@ -237,14 +225,22 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         account_id=excluded.account_id, reported_at=excluded.reported_at,received_at=excluded.received_at,
         latest=excluded.latest,xp_samples=excluded.xp_samples RETURNING id",
         params![owner,report.server,report.name,install,account,report.at,now,measurements.to_string(),json!(samples).to_string()],|r|r.get(0))?;
-    let previous_state = last_state.filter(|(previous_account, ..)| *previous_account == account);
+    crate::history::record_report(
+        &tx,
+        target,
+        account,
+        report.at,
+        now,
+        previous.as_ref(),
+        &measurements,
+    )?;
     crate::reminders::report(
         &tx,
         target,
         now,
         &measurements,
-        previous_state.is_some_and(|(_, dead, _)| dead == Some(false)),
-        previous_state.is_some_and(|(_, _, botting)| botting == Some(true)),
+        previous_state.is_some_and(|p| p.dead == Some(false)),
+        previous_state.is_some_and(|p| p.botting == Some(true)),
     )?;
     tx.commit()?;
     Ok(true)

@@ -149,3 +149,18 @@ CREATE TABLE IF NOT EXISTS note_reminders (
 );
 CREATE INDEX IF NOT EXISTS reminders_by_character ON note_reminders(character,kind) WHERE fired IS NULL;
 CREATE INDEX IF NOT EXISTS reminders_by_time ON note_reminders(kind,threshold) WHERE fired IS NULL;
+
+CREATE TABLE IF NOT EXISTS character_events (
+    id INTEGER PRIMARY KEY,
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    event_key TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    label TEXT,
+    amount INTEGER,
+    previous INTEGER,
+    UNIQUE(character,event_key)
+);
+CREATE INDEX IF NOT EXISTS events_by_time ON character_events(at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS events_by_character ON character_events(character,at DESC,id DESC);

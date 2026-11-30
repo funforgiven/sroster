@@ -1056,3 +1056,95 @@ async fn reminders_fire_once_at_boundaries_survive_restart_and_respect_revocatio
         404
     );
 }
+
+#[tokio::test]
+async fn history_records_transitions_once_and_checks_the_current_grant_on_every_page() {
+    use super::telemetry;
+    use serde_json::json;
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let now = chrono::Utc::now().timestamp();
+    app.db(move|db|{
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1",[&hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,received_at=datetime(?1,'unixepoch'),latest=?2 WHERE id=1",params![now-120,r#"{"level":113,"gold":50}"#])?;
+        let report=||serde_json::from_value(json!({"at":now,"version":1,"level":114,"server":"Legion","name":"Blade","gold":60})).unwrap();
+        assert!(telemetry::save(db,hash.clone(),report(),now)?);
+        assert!(!telemetry::save(db,hash.clone(),report(),now)?);
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = |events: &Value, time: i64| {
+        Request::post("/v1/events")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"name":"Blade","server":"Legion","at":time,"events":events}).to_string(),
+            ))
+            .unwrap()
+    };
+    let events:Vec<_>=(0..55).map(|_|json!({"at":now,"kind":"rare_drop","id":uuid::Uuid::new_v4(),"label":"Élixir","amount":100,"private":"hidden"})).collect();
+    let events = json!(events);
+    assert_eq!(
+        api.clone()
+            .oneshot(send(&events, now - 1))
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            api.clone()
+                .oneshot(send(&events, now))
+                .await
+                .unwrap()
+                .status(),
+            204
+        );
+    }
+    let invalid = json!([{"at":now,"kind":"private_chat","id":uuid::Uuid::new_v4()}]);
+    assert_eq!(
+        api.clone()
+            .oneshot(send(&invalid, now))
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    let history = async |query: &str| -> Value {
+        let req = Request::get(format!("/api/history?{query}"))
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty())
+            .unwrap();
+        let resp = api.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), 200);
+        serde_json::from_slice(&to_bytes(resp.into_body(), 100000).await.unwrap()).unwrap()
+    };
+    let page = history("kind=drops&q=%C3%A9LIXIR&range=all").await;
+    assert_eq!(page["events"].as_array().unwrap().len(), 50);
+    assert!(!page.to_string().contains("hidden"));
+    let again = history(&format!(
+        "kind=drops&range=all&before={}",
+        page["next"].as_str().unwrap()
+    ))
+    .await;
+    assert_eq!(again["events"].as_array().unwrap().len(), 5);
+    assert_ne!(again["events"][0]["id"], page["events"][49]["id"]);
+    assert_eq!(history("kind=gold").await["events"][0]["previous"], 50);
+    assert_eq!(history("kind=level_up").await["events"][0]["amount"], 114);
+    assert_eq!(
+        history("kind=reconnected").await["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(history("range=all").await["events"], json!([]));
+}
