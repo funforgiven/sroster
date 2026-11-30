@@ -138,6 +138,8 @@ struct DropItem {
     source: String,
     tid1: Option<u8>,
     tid2: Option<u8>,
+    #[serde(default, deserialize_with = "crate::items::Facts::deserialize")]
+    facts: Option<crate::items::Facts>,
 }
 
 impl DropItem {
@@ -262,8 +264,8 @@ pub async fn ingest(
                 }
                 if let Some(item) = e.drop_item {
                     tx.execute(
-                        "INSERT INTO drop_items(event,source,category) VALUES(?1,?2,?3)",
-                        params![id, item.source, item.category()],
+                        "INSERT INTO drop_items(event,source,category,facts) VALUES(?1,?2,?3,?4)",
+                        params![id, item.source, item.category(), item.facts.map(|facts| json!(facts).to_string())],
                     )?;
                 }
                 if let Some(attempt) = e.alchemy_attempt {
@@ -358,7 +360,7 @@ pub async fn list(
         }
     };
     let kind = kind.to_string();
-    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success
+    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         LEFT JOIN alchemy_attempts a ON a.event=e.id
         WHERE {VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
@@ -395,7 +397,14 @@ pub async fn list(
             if events.len()==50{next=last;break;}
             let id:i64=row.get(0)?;let at:i64=row.get(1)?;
             last=Some(format!("{at}.{id}"));
-            events.push(json!({"id":id,"at":at,"kind":category,"label":description,"amount":amount,"drop_item":source.map(|s|json!({"source":s,"category":item_type})),
+            let facts = row.get::<_, Option<String>>(14)?.map(|raw| serde_json::from_str::<Value>(&raw))
+                .transpose().map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Item details unavailable."))?;
+            let drop_item = source.map(|source| {
+                let mut item = json!({"source":source,"category":item_type});
+                if let Some(facts) = facts { item["facts"] = facts; }
+                item
+            });
+            events.push(json!({"id":id,"at":at,"kind":category,"label":description,"amount":amount,"drop_item":drop_item,
                 "alchemy_attempt":attempt.zip(success).map(|(slot,success)|json!({"slot":slot,"success":success})),
                 "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
         }

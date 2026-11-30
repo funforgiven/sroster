@@ -1,4 +1,5 @@
 import type { ItemCategory } from "./item-categories";
+import type { ItemFacts } from "./api";
 export const kinds = {
   all: "All events",
   drops: "All drops",
@@ -42,6 +43,7 @@ export type HistoryEvent = {
   drop_item?: {
     source: string;
     category: Exclude<ItemCategory, "all"> | null;
+    facts?: ItemFacts;
   } | null;
   character_id: number;
   character: string;

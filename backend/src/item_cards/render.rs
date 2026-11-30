@@ -80,6 +80,9 @@ pub(super) fn png(item: &Item, character: Option<&str>, theme: Theme) -> Result<
         ("Quantity", item.quantity.map(|v| v.to_string())),
         ("Enhancement", item.plus.map(|v| format!("+{v}"))),
         ("Durability", item.durability.map(|v| v.to_string())),
+        ("Item level", item.facts.as_ref().and_then(|facts| facts.level).map(|v| v.to_string())),
+        ("Max stack", item.facts.as_ref().and_then(|facts| facts.max_stack).map(|v| v.to_string())),
+        ("Cash item", item.facts.as_ref().and_then(|facts| facts.cash_item).map(|v| if v { "Yes" } else { "No" }.into())),
         ("Gold per item", item.unit_gold.map(|v| v.to_string())),
         (
             "Drop",

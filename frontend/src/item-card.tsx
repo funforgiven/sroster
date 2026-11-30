@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { lazy, Suspense, useState } from "react";
 const ItemPicture = lazy(() => import("./item-picture"));
 import { itemCategories, type ItemCategory } from "./lib/item-categories";
+import type { ItemFacts } from "./lib/api";
 
 export type CardItem = {
   name: string;
@@ -12,6 +13,7 @@ export type CardItem = {
   category?: Exclude<ItemCategory, "all"> | null;
   unit_gold?: number;
   rare?: boolean;
+  facts?: ItemFacts;
 };
 export type CardTarget = { character: number; source: string; index: number };
 
@@ -31,6 +33,9 @@ export function ItemCard({
     ["Quantity", item.quantity],
     ["Enhancement", item.plus != null ? `+${item.plus}` : null],
     ["Durability", item.durability],
+    ["Item level", item.facts?.level],
+    ["Max stack", item.facts?.max_stack],
+    ["Cash item", item.facts?.cash_item == null ? null : item.facts.cash_item ? "Yes" : "No"],
     ["Gold per item", item.unit_gold],
     ["Drop", item.rare == null ? null : item.rare ? "Rare" : "Standard"],
   ];

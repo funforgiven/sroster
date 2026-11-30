@@ -24,7 +24,9 @@ export interface Item {
   quantity?: number;
   plus?: number;
   durability?: number;
+  facts?: ItemFacts;
 }
+export type ItemFacts = { level?: number; max_stack?: number; cash_item?: boolean };
 export type SessionEvents = {
   started_at: number;
   deaths: number;

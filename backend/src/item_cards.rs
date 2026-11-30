@@ -28,6 +28,8 @@ struct Item {
     category: Option<String>,
     unit_gold: Option<u64>,
     rare: Option<bool>,
+    #[serde(default, deserialize_with = "crate::items::Facts::deserialize", skip_serializing_if = "Option::is_none")]
+    facts: Option<crate::items::Facts>,
 }
 
 #[derive(Serialize)]
@@ -68,7 +70,7 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
             params![id,index],|r|r.get(0),
         )?,
         "drop" => db.query_row(
-            "SELECT json_object('name',coalesce(e.label,'Unknown item'),'model',e.amount,'category',d.category,
+            "SELECT json_object('name',coalesce(e.label,'Unknown item'),'model',e.amount,'category',d.category,'facts',json(d.facts),
                     'rare',json(CASE e.kind WHEN 'rare_drop' THEN 'true' ELSE 'false' END))
              FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
              WHERE e.character=?1 AND e.id=?2 AND e.kind IN ('drop','rare_drop') AND (?3 OR e.account IS ?4)",

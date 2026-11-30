@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "./lib/api";
+import { api, type ItemFacts } from "./lib/api";
 import type { CardItem, CardTarget } from "./item-card";
 import { Button } from "./components/ui/button";
 import { SharePicture } from "./picture-links";
@@ -11,6 +11,16 @@ type Details = {
   can_share: boolean;
   fingerprint: string;
 };
+
+function sameItem(expected: CardItem, current: CardItem) {
+  return (Object.keys(expected) as (keyof CardItem)[]).every((key) => {
+    if (key === "facts") {
+      return (Object.keys(expected.facts ?? {}) as (keyof ItemFacts)[]).every((fact) =>
+        expected.facts?.[fact] === current.facts?.[fact]);
+    }
+    return !(key in current) || expected[key] == null || expected[key] === current[key];
+  });
+}
 
 export default function ItemPicture({
   target,
@@ -29,14 +39,7 @@ export default function ItemPicture({
     meta: { characterAccess: true },
     staleTime: 0,
   });
-  const matches =
-    !!details.data &&
-    (Object.keys(item) as (keyof CardItem)[]).every(
-      (key) =>
-        !(key in details.data!.item) ||
-        item[key] == null ||
-        item[key] === details.data!.item[key],
-    );
+  const matches = !!details.data && sameItem(item, details.data.item);
   const query = new URLSearchParams({
     theme,
     show_name: String(showName),

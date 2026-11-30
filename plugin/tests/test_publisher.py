@@ -1712,8 +1712,23 @@ class PublisherTests(unittest.TestCase):
         self.assertNotIn("observed", self.plugin.guild_container(me, empty))
         self.assertIsNone(self.plugin.guild_container(me, None))
 
+    def test_item_model_facts_are_reused_only_within_the_same_game_session(self):
+        item = {"model": 4108, "name": "Dao"}
+        with patch.object(self.plugin.phBot, "get_item", create=True, side_effect=[
+            {"level": 30, "max_stack": 1, "cash_item": False, "unused": "private"},
+            {"level": 48, "max_stack": 0, "cash_item": "false"},
+        ]) as read:
+            first = self.plugin.slot_item(6, item)
+            self.assertEqual(first["facts"], {"level": 30, "max_stack": 1, "cash_item": False})
+            self.assertEqual(self.plugin.slot_item(13, item)["facts"], first["facts"])
+            self.plugin.joined_game()
+            self.assertEqual(self.plugin.slot_item(13, item)["facts"], {"level": 48})
+            self.assertEqual(read.call_count, 2)
+
     def test_native_events_retry_without_retargeting_or_collecting_chat(self):
-        with patch.object(self.plugin.phBot, "get_item", create=True, return_value={"name":"Test bow","tid1":1,"tid2":6,"unused":"private"}):
+        with patch.object(self.plugin.phBot, "get_item", create=True, return_value={
+            "name": "Test bow", "tid1": 1, "tid2": 6, "unused": "private", "level": 70, "cash_item": False,
+        }):
             self.plugin.handle_event(5,"123")
             self.plugin.handle_event(4,"Test attacker")
             self.plugin.handle_event(1,"Fixture hunter")
@@ -1733,7 +1748,8 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual([e["kind"] for e in first], ["rare_drop","attack","hunter","thief"])
         self.assertEqual(first[0]["amount"],123)
         self.assertEqual(first[0]["label"],"Test bow")
-        self.assertEqual(first[0]["drop_item"], {"source":"equipment","tid1":1,"tid2":6})
+        self.assertEqual(first[0]["drop_item"], {"source":"equipment","tid1":1,"tid2":6,
+                                               "facts":{"level":70,"cash_item":False}})
         with patch.object(self.plugin.phBot, "get_item", create=True, side_effect=ValueError):
             self.plugin.handle_event(6,"124")
         self.assertEqual(self.plugin.event_buffer[-1][1]["drop_item"], {"source":"equipment"})

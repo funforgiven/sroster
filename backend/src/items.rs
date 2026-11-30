@@ -10,7 +10,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use rusqlite::params;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 #[derive(Deserialize)]
@@ -24,6 +24,31 @@ pub struct Search {
 
 pub(crate) const CATEGORIES: &[&str] = &["weapons", "armor", "shields", "accessories", "other"];
 const PAGE_SIZE: usize = 50;
+
+#[derive(Clone, Serialize)]
+pub(crate) struct Facts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_stack: Option<std::num::NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cash_item: Option<bool>,
+}
+
+impl Facts {
+    pub(crate) fn read(value: &Value) -> Option<Self> {
+        let level = value["level"].as_u64().and_then(|n| u8::try_from(n).ok());
+        let max_stack = value["max_stack"].as_u64().and_then(|n| u32::try_from(n).ok())
+            .and_then(std::num::NonZeroU32::new);
+        let cash_item = value["cash_item"].as_bool();
+        (level.is_some() || max_stack.is_some() || cash_item.is_some())
+            .then_some(Self { level, max_stack, cash_item })
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Self>, D::Error> {
+        Ok(Self::read(&Value::deserialize(d)?))
+    }
+}
 
 pub async fn search(
     State(app): State<App>,

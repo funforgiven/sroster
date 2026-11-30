@@ -35,6 +35,8 @@ struct Slot {
     plus: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     durability: Option<u64>,
+    #[serde(default, deserialize_with = "crate::items::Facts::deserialize", skip_serializing_if = "Option::is_none")]
+    facts: Option<crate::items::Facts>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -89,6 +91,9 @@ pub async fn ingest(
         for (kind, container) in report.containers {
             let observed_guild = kind == "guild" && container.as_ref().is_some_and(|c| c.observed || !c.items.is_empty() || c.gold.is_some_and(|g| g>0));
             let contents = container.map(|mut value| {
+                for item in value.items.iter_mut().filter(|item| item.model.is_none()) {
+                    item.facts = None;
+                }
                 value.items.sort_by_key(|item| item.slot);
                 json!(value).to_string()
             });

@@ -866,7 +866,8 @@ END;
 CREATE TABLE IF NOT EXISTS drop_items (
     event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
     source TEXT NOT NULL,
-    category TEXT
+    category TEXT,
+    facts TEXT CHECK(facts IS NULL OR json_valid(facts))
 );
 
 CREATE TABLE IF NOT EXISTS hidden_map_layers (

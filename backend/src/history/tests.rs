@@ -174,6 +174,7 @@ async fn native_drop_categories_preserve_models_unknowns_and_grant_boundaries() 
     };
     let mut bow = item("Ébène bow", 1234, 6);
     bow["kind"] = json!("rare_drop");
+    bow["drop_item"]["facts"] = json!({"level":72,"max_stack":0,"cash_item":false,"ignored":"private"});
     let mut legacy = item("Legacy", 24, 6);
     legacy.as_object_mut().unwrap().remove("drop_item");
     let events = json!([
@@ -218,6 +219,9 @@ async fn native_drop_categories_preserve_models_unknowns_and_grant_boundaries() 
         get("kind=rare_drop&item=%C3%89B").await.1["events"][0]["amount"],
         1234
     );
+    let bow = get("kind=rare_drop&item=%C3%89B").await.1;
+    assert_eq!(bow["events"][0]["drop_item"]["facts"], json!({"level":72,"cash_item":false}));
+    assert!(get("kind=drops&item=Shield").await.1["events"][0]["drop_item"].get("facts").is_none());
     assert_eq!(
         get("kind=drops&item=1234").await.1["events"][0]["label"],
         "Ébène bow"
@@ -230,6 +234,16 @@ async fn native_drop_categories_preserve_models_unknowns_and_grant_boundaries() 
     let mut bad = events[0].clone();
     bad["kind"] = json!("death");
     assert_eq!(send(json!([bad])).await, 400);
+
+    let name = "𐐀".repeat(120);
+    let many = (0..128).map(|_| {
+        let mut event = item(&name, 1234, 6);
+        event["drop_item"]["facts"] = json!({"level":255,"max_stack":u32::MAX,"cash_item":false});
+        event
+    }).collect::<Vec<_>>();
+    let batch = json!(many);
+    assert!(batch.to_string().len() > 65_536);
+    assert_eq!(send(batch).await, 204);
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant", [])?;
         Ok(())

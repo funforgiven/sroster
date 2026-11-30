@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 39;
+const SCHEMA_VERSION: i64 = 40;
 
 #[derive(Clone)]
 pub struct App {
@@ -64,6 +64,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('drop_items') WHERE name='facts'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE drop_items ADD COLUMN facts TEXT CHECK(facts IS NULL OR json_valid(facts))")?;
+    }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('roster_columns') WHERE name='widths'")?
         .exists([])?
@@ -185,6 +188,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_39_preserves_the_drop_source_and_category() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE drop_items DROP COLUMN facts;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,30,'{}','[]');
+            INSERT INTO character_events(id,character,event_key,at,kind) VALUES(1,1,'event',30,'drop');
+            INSERT INTO drop_items(event,source,category) VALUES(1,'equipment','weapons');
+            PRAGMA user_version=39;").unwrap();
+        initialize(&mut db).unwrap();
+        let drop: (String, String, Option<String>) = db.query_row(
+            "SELECT source,category,facts FROM drop_items WHERE event=1", [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(drop, ("equipment".into(), "weapons".into(), None));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_38_preserves_raw_job_progress_and_leaves_level_fractions_unavailable() {

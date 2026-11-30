@@ -97,6 +97,7 @@ EVENT_TYPES = {
 MAP_EVENT_TYPES = {"death", "drop", "rare_drop"}
 session_event_scope = None
 session_events = {}
+item_models = {}
 WEAPONS = {
     "EU_SWORD": "Warrior",
     "EU_TSWORD": "Warrior",
@@ -694,6 +695,33 @@ def equipment(item):
         return item["name"] + (f" +{item['plus']}" if item.get("plus") else "")
 
 
+def item_model(model):
+    key = (game_epoch, model)
+    if key in item_models:
+        return item_models[key]
+    native = optional_read("get_item", model)
+    if not isinstance(native, dict) or not native:
+        return {}
+    known = {field: value for field in ("tid1", "tid2")
+             if (value := social_int(native.get(field), 0, 255)) is not None}
+    native_name = native.get("name")
+    name = social_label(native_name.strip()[:120]) if isinstance(native_name, str) else None
+    if name is not None:
+        known["name"] = name
+    facts = {field: value for field, low, high in (("level", 0, 255), ("max_stack", 1, 2**32 - 1))
+             if (value := social_int(native.get(field), low, high)) is not None}
+    if type(native.get("cash_item")) is bool:
+        facts["cash_item"] = native["cash_item"]
+    if facts:
+        known["facts"] = facts
+    if not known:
+        return known
+    if len(item_models) >= 2048:
+        item_models.clear()
+    item_models[key] = known
+    return known
+
+
 def slot_item(slot, item):
     if not isinstance(item, dict):
         return None
@@ -708,6 +736,9 @@ def slot_item(slot, item):
     model = item.get("model")
     if type(model) is int and 0 < model <= 2**32 - 1:
         row["model"] = model
+        facts = item_model(model).get("facts")
+        if facts is not None:
+            row["facts"] = facts
     return row
 
 
@@ -732,11 +763,11 @@ def native_container(data, *, allow_empty=False):
     return None
 
 
-def optional_read(name):
+def optional_read(name, *args):
     reader = getattr(phBot, name, None)
     if reader:
         try:
-            return reader()
+            return reader(*args)
         except Exception:
             return None
 
@@ -1877,23 +1908,11 @@ def handle_event(t, data):
             if not 0 < model < 2**32:
                 return
             event["amount"] = model
-            lookup = getattr(phBot, "get_item", None)
-            try:
-                item = lookup(model) if lookup else None
-            except Exception:
-                item = None
+            item = item_model(model)
             # phBot callbacks 5 and 6 identify equippable drops even when the
             # current game's item database cannot resolve the model.
-            meta = {"source": "equipment"}
-            event["drop_item"] = meta
-            if isinstance(item, dict):
-                for key in ("tid1", "tid2"):
-                    value = item.get(key)
-                    if type(value) is int and 0 <= value <= 255:
-                        meta[key] = value
-                data = item.get("name")
-            else:
-                data = None
+            event["drop_item"] = {"source": "equipment", **{key: value for key, value in item.items() if key != "name"}}
+            data = item.get("name")
         if kind in ("unique","attack","gm","hunter","thief","drop","rare_drop") and isinstance(data,str):
             name = data.strip()[:120]
             if name and name.isprintable():

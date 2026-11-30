@@ -257,7 +257,8 @@ async fn publisher_identity_rotation_order_and_xp_rollover() {
         Request::post("/v1/report").header("authorization",format!("Bearer {credential}"))
         .header("content-type","application/json").body(Body::from(json!({"at":time,"level":level,"xp":xp,"max_xp":100,
         "version":1,"server":"Legion","name":"Pilot","game_account_id":991,"botting":true,"hidden":"private fixture",
-        "inventory":[{"slot":13,"name":"Potion","quantity":1,"account":"private fixture"}]}).to_string())).unwrap()
+        "inventory":[{"slot":13,"name":"Potion","model":8,"quantity":1,"account":"private fixture",
+        "facts":{"level":0,"max_stack":1000,"cash_item":false,"tag":"private fixture"}}]}).to_string())).unwrap()
     };
     assert_eq!(
         services
@@ -310,6 +311,7 @@ async fn publisher_identity_rotation_order_and_xp_rollover() {
     assert_eq!(pilot["xp_percent"], 15.0);
     assert_eq!(pilot["level_eta_seconds"], 146.0);
     assert_eq!(pilot["botting_seconds"], 60);
+    assert_eq!(pilot["inventory"][0]["facts"], json!({"level":0,"max_stack":1000,"cash_item":false}));
     let stale = app
         .db(move |db| super::roster::snapshot(db, 2, at + 170))
         .await
@@ -732,7 +734,9 @@ async fn private_containers_bind_to_the_character_report_and_current_grant() {
             .body(Body::empty())
             .unwrap()
     };
-    let snapshots = json!({"equipment":{"size":13,"items":[{"slot":6,"name":"Dao","model":4108,"plus":10,"hidden":"private"}]},
+    let snapshots = json!({"equipment":{"size":13,"items":[{"slot":6,"name":"Dao","model":4108,"plus":10,"hidden":"private",
+                       "facts":{"level":72,"max_stack":1,"cash_item":false,"hidden":"private"}},
+                       {"slot":7,"name":"Unidentified","facts":{"level":50}}]},
                    "storage":{"size":32,"items":[]},"pickup_pet":null});
     assert_eq!(
         api.clone()
@@ -790,6 +794,9 @@ async fn private_containers_bind_to_the_character_report_and_current_grant() {
         result["containers"]["equipment"]["contents"]["items"][0]["slot"],
         6
     );
+    assert_eq!(result["containers"]["equipment"]["contents"]["items"][0]["facts"],
+        json!({"level":72,"max_stack":1,"cash_item":false}));
+    assert!(result["containers"]["equipment"]["contents"]["items"][1].get("facts").is_none());
     assert_eq!(
         result["containers"]["storage"]["contents"]["items"],
         json!([])

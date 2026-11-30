@@ -351,6 +351,9 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
                 .filter(|id| (1..=u32::MAX as u64).contains(id))
             {
                 row["model"] = json!(model);
+                if let Some(facts) = crate::items::Facts::read(&item["facts"]) {
+                    row["facts"] = json!(facts);
+                }
             }
             for field in ["quantity", "plus", "durability"] {
                 if let Some(n) = item[field].as_u64().filter(|n| *n <= 1_000_000_000_000) {

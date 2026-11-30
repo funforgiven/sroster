@@ -91,6 +91,7 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
               name: event.label ?? "Unknown item",
               model: event.amount,
               category: event.drop_item?.category,
+              facts: event.drop_item?.facts,
               rare: event.kind === "rare_drop",
             }}
           />
