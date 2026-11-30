@@ -7,6 +7,7 @@ import { api, type Character } from "./lib/api";
 import { display } from "./measurements";
 import { levelDuration } from "./lib/history-events";
 import { goldAmount, useTodayGold } from "./lib/gold";
+import { displayPercent, useOverviewMetrics, type ObservedMetric, type OverviewMetrics } from "./lib/overview-metrics";
 import { galleryPath, useGalleryChange, type Adoptions, type OverviewBoard } from "./lib/layout-gallery";
 import { ShareLayout, StopUsingLayout } from "./layout-sharing";
 import { useSession } from "./lib/session";
@@ -198,14 +199,6 @@ export function OverviewLayoutPreferences() {
   </section>;
 }
 
-type ObservedMetric = Exclude<Metric, "sp_per_hour">;
-type OverviewMetrics = {
-  start: number | null;
-  at: number;
-  fresh: boolean;
-  values: (Record<ObservedMetric, number | null> & { rare_drops: number }) | null;
-};
-
 function needsMetrics(kind: TileKind | OverviewBlock["kind"]): kind is ObservedMetric {
   return isMetric(kind) && kind !== "sp_per_hour";
 }
@@ -217,13 +210,16 @@ function tileValue(
   if (!needsMetrics(kind)) {
     const current = character[kind];
     if (typeof current === "number") {
-      if (kind === "xp_percent_per_hour") return `${display(current)}%`;
+      if (kind === "xp_percent_per_hour") return displayPercent(current);
       if (kind === "level_eta_seconds" || kind === "botting_seconds") return levelDuration(current);
     }
     return display(current);
   }
   if (waiting) return "Loading…";
   const value = sample?.values?.[kind];
+  if (kind === "xp_gained") return displayPercent(sample?.values?.xp_percent_gained);
+  if (kind === "job_xp_gained") return displayPercent(sample?.values?.job_xp_percent_gained);
+  if (kind === "job_xp_per_hour") return displayPercent(sample?.values?.job_xp_percent_per_hour);
   if (value == null) return "Unavailable";
   if (kind === "in_game_time") return levelDuration(value);
   if (kind === "loot_count") return `${display(value)} · ${display(sample?.values?.rare_drops)} rare`;
@@ -251,10 +247,7 @@ export function OverviewLayout({ character, cards }: { character: Character; car
   const visible = board.filter((block) => block.visible);
   const measure = visible.some((block) => needsMetrics(block.kind)
     || block.tiles?.some((tile) => tile.visible && needsMetrics(tile.kind)));
-  const measurements = useQuery({
-    queryKey: ["overview-metrics", id], queryFn: () => api<OverviewMetrics>(`/api/characters/${id}/overview-metrics`),
-    enabled: measure, refetchInterval: measure ? 20000 : false, meta: { characterAccess: true },
-  });
+  const measurements = useOverviewMetrics(id, measure);
   const failure = save.error ?? query.error;
   if (query.isPending) return <p role="status">Loading Overview layout…</p>;
   const sample = measurements.error ? undefined : measurements.data;

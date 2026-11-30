@@ -5,7 +5,9 @@ import { buttonVariants } from "./components/ui/button";
 import { EventHistory } from "./history";
 import MarkButton from "./history-mark";
 import type { Character, CharacterDetails } from "./lib/api";
+import { goldAmount } from "./lib/gold";
 import { levelDuration } from "./lib/history-events";
+import { displayPercent, useOverviewMetrics } from "./lib/overview-metrics";
 import { display } from "./measurements";
 import { HistoryCharts, LiveExperienceChart } from "./statistics";
 
@@ -14,14 +16,17 @@ const DashboardConsole = lazy(() => import("./dashboard-console"));
 const tabs = ["Live", "History", "Events", "Drops"] as const;
 type View = (typeof tabs)[number];
 
-function percent(value: unknown) {
-  return typeof value === "number"
-    ? `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}%`
-    : "—";
-}
-
 function duration(value: unknown) {
   return levelDuration(typeof value === "number" ? value : null) ?? "—";
+}
+
+function status(character: Character) {
+  if (!character.online) return "Stale";
+  if (character.trading === true) return "Connected · Trading";
+  if (character.tracing === true) return "Connected · Tracing";
+  if (character.botting === true) return "Connected · Botting";
+  if (character.botting === false) return "Connected · Idle";
+  return "Connected";
 }
 
 function Live({ character }: { character: Character }) {
@@ -29,31 +34,41 @@ function Live({ character }: { character: Character }) {
   const stats = [
     ["Level", display(character.level)],
     ["Job level", display(character.job_level)],
-    ["EXP", percent(character.xp_percent)],
+    ["EXP", displayPercent(character.xp_percent)],
     ["SP", display(character.sp)],
     ["Kill count", display(character.kill_count)],
     ["Drops", display(counts?.drops)],
     ["Rare drops", display(counts?.rare_drops)],
     ["Botting time", duration(character.botting_seconds)],
-    ["EXP per hour", percent(character.xp_percent_per_hour)],
+    ["EXP per hour", displayPercent(character.xp_percent_per_hour)],
     ["Time to level", duration(character.level_eta_seconds)],
     ["Deaths", display(counts?.deaths)],
   ];
   const { job_xp: jobXp, job_max_xp: maxJobXp, sp_per_hour: spRate, xp_percent_per_hour: xpRate } = character;
-  const jobPercent = typeof jobXp === "number" && typeof maxJobXp === "number" && maxJobXp > 0
+  const jobPercent = typeof jobXp === "number" && typeof maxJobXp === "number" && maxJobXp > 0 && jobXp <= maxJobXp
     ? 100 * jobXp / maxJobXp : undefined;
+  const run = useOverviewMetrics(character.id);
+  const gains = run.isError ? null : run.data?.values;
   const details = [
     ["HP", `${display(character.hp)} / ${display(character.hp_max)}`],
     ["MP", `${display(character.mp)} / ${display(character.mp_max)}`],
-    ["EXP", `${display(character.xp)} / ${display(character.max_xp)}`],
+    ["EXP", displayPercent(character.xp_percent)],
     ["Job", display(character.job_type)],
-    ["Job EXP", percent(jobPercent)],
+    ["Job EXP", displayPercent(jobPercent)],
     ["Carried gold", display(character.gold)],
     ["Position", typeof character.x === "number" && typeof character.y === "number"
       ? `${display(character.x)}, ${display(character.y)}` : "—"],
-    ["EXP per minute", percent(typeof xpRate === "number" ? xpRate / 60 : undefined)],
+    ["In-game time", duration(gains?.in_game_time)],
+    ["Status", status(character)],
+    ["EXP per minute", displayPercent(typeof xpRate === "number" ? xpRate / 60 : undefined)],
     ["SP per minute", display(typeof spRate === "number" ? spRate / 60 : undefined)],
     ["SP per hour", display(spRate)],
+    ["Job EXP per hour", displayPercent(gains?.job_xp_percent_per_hour)],
+    ["EXP gained", displayPercent(gains?.xp_percent_gained)],
+    ["SP gained", display(gains?.sp_gained)],
+    ["Job EXP gained", displayPercent(gains?.job_xp_percent_gained)],
+    ["EXP ratio", displayPercent(typeof character.exp_ratio === "number" ? character.exp_ratio * 100 : undefined)],
+    ["Gold gained", goldAmount(gains?.gold_gained)],
   ];
   const seen = new Date(received * 1000);
   return <>
@@ -69,9 +84,11 @@ function Live({ character }: { character: Character }) {
     <LiveExperienceChart id={character.id} />
     <section className="panel">
       <h2>Details</h2>
+      {run.error && <p role="alert">{run.error.message}</p>}
       <dl>{details.map(([label, value]) => <div key={label}>
         <dt>{label}</dt><dd>{value}</dd>
       </div>)}</dl>
+      {gains && run.data?.start != null && <small>Elapsed time and gains observed since {new Date(run.data.start * 1000).toLocaleString()}.</small>}
     </section>
   </>;
 }
