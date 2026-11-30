@@ -16,9 +16,9 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import {
-  CalendarDays, History, LayoutTemplate, Map, NotebookPen,
+  CalendarDays, History, LayoutTemplate, Map, Newspaper, NotebookPen,
   Package, Plug, Settings, Share2, ShieldAlert, Store, Tv, Users,
 } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
@@ -30,12 +30,14 @@ import { useLiveRoster } from "./lib/live";
 import { PartyView } from "./roster";
 import { parseCharacterPanel, type CharacterPanel } from "./lib/character-panels";
 import { gallerySearch } from "./lib/layout-gallery";
+import { type NewsSearch } from "./news";
 import { ThemeFooter, ThemeMenu, useDashboardTheme } from "./theme";
 import "./app.css";
 
 const queries = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 3000 } },
 });
+const RecentNews = lazyRouteComponent(() => import("./news"), "RecentNews");
 function Layout() {
   const stream = useRouterState({
     select: (s) => s.location.pathname.replace(/\/$/, "") === "/stream",
@@ -48,6 +50,7 @@ function DashboardLayout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const marketPage = pathname.replace(/\/$/, "") === "/market";
   const galleryPage = pathname === "/layouts" || pathname.startsWith("/layouts/");
+  const newsPage = pathname === "/news" || pathname.startsWith("/news/");
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
   const online = useLiveRoster(!!user && !publicPage);
   const appearance = useAppearance(!!user);
@@ -91,6 +94,7 @@ function DashboardLayout() {
                 <Link to="/sharing"><NavigationIcon icon={Share2} tone="lilac" />Sharing</Link>
                 <Link to="/overlay"><NavigationIcon icon={Tv} tone="lilac" />Stream overlay</Link>
                 <Link to="/preferences"><NavigationIcon icon={Settings} tone="sky" />Preferences</Link>
+                <Link to="/news"><NavigationIcon icon={Newspaper} tone="gold" />News</Link>
               </nav>
               <div className="user">
                 <span className={online ? "online" : "muted"}>
@@ -116,7 +120,7 @@ function DashboardLayout() {
         {!publicPage && user?.locked && (
           <p role="status">Dashboard locked. Live views are read-only.</p>
         )}
-        {publicPage || marketPage || galleryPage ? (
+        {publicPage || marketPage || galleryPage || newsPage ? (
           <Outlet />
         ) : session.isPending ? (
           <p role="status">Opening Sroster…</p>
@@ -124,7 +128,7 @@ function DashboardLayout() {
           <p role="alert">{session.error.message}</p>
         ) : user ? (
           <Outlet key={user.locked ? "locked" : "unlocked"} />
-        ) : (
+        ) : <>
           <section className="intro">
             <p className="eyebrow">Silkroad Online</p>
             <h1>Party roster</h1>
@@ -138,7 +142,8 @@ function DashboardLayout() {
               Sign in with ZITADEL
             </a>
           </section>
-        )}
+          {pathname === "/" && <Suspense fallback={null}><RecentNews /></Suspense>}
+        </>}
       </main>
       {user && <ThemeFooter control={theme} />}
     </>
@@ -273,6 +278,28 @@ const publication = createRoute({
     return <PublishedLayout key={id} id={id} search={publication.useSearch()} />;
   },
 });
+function newsSearch(search: Record<string, unknown>): NewsSearch {
+  return typeof search.locale === "string" && search.locale.length <= 35
+    && /^[a-z]{2,8}(-[a-z0-9]{1,8})*$/i.test(search.locale)
+    ? { locale: search.locale } : {};
+}
+const NewsArchive = lazyRouteComponent(() => import("./news"), "NewsArchive");
+const NewsArticle = lazyRouteComponent(() => import("./news"), "NewsArticle");
+const news = createRoute({
+  getParentRoute: () => root,
+  path: "/news",
+  validateSearch: newsSearch,
+  component: () => <NewsArchive search={news.useSearch()} />,
+});
+const newsArticle = createRoute({
+  getParentRoute: () => root,
+  path: "/news/$slug",
+  validateSearch: newsSearch,
+  component: () => {
+    const { slug } = newsArticle.useParams();
+    return <NewsArticle key={slug} slug={slug} search={newsArticle.useSearch()} />;
+  },
+});
 const items = createRoute({
   getParentRoute: () => root,
   path: "/items",
@@ -304,6 +331,8 @@ const router = createRouter({
     market,
     gallery,
     publication,
+    news,
+    newsArticle,
     notes,
     alerts,
     notifications,

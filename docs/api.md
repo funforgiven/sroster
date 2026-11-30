@@ -1,6 +1,6 @@
 # Development API
 
-The Axum backend and Vite frontend run separately. Browser sessions use a server-managed HttpOnly cookie. Mutations require the session’s CSRF token in `X-CSRF-Token`. When an Origin header is present it must match the configured frontend origin. All application responses are private and uncached.
+The Axum backend and Vite frontend run separately. Browser sessions use a server-managed HttpOnly cookie. Mutations require the session’s CSRF token in `X-CSRF-Token`. When an Origin header is present it must match the configured frontend origin. Application responses are uncached. Public routes explicitly document what they expose.
 
 | Method | Route | Request or response |
 | --- | --- | --- |
@@ -14,6 +14,18 @@ The Axum backend and Vite frontend run separately. Browser sessions use a server
 | WebSocket | `/api/live` | Connect with the session cookie and configured Origin. Roster messages include `type: "roster"`, `data` with the HTTP roster body, and a boolean `access_changed`. The flag is true on the initial snapshot and when accessible characters, their account associations or their effective roles change. Changes for characters outside the 24-hour roster also produce a frame. On this signal, clear cached character-scoped results and reload open views. Owners also receive `{"type":"chat_changed"}` when their chat pairings or retained ciphertext change. Re-read chat over HTTP. The server rechecks grants and expiry, closes invalid sessions, and sends a fresh roster on reconnect. |
 
 Direct integration tests open an HTTP listener and WebSocket connection, then revoke a grant and invalidate the session while that socket remains open. The browser uses the same contract. The phBot protocol is authenticated separately with a per-installation bearer credential.
+
+## Public news
+
+The News routes serve the same app-authored content to anonymous and signed-in visitors. The signed-out homepage takes its recent announcements from the same archive. Articles and pictures ship with the API release. [Article source and artwork](../backend/assets/news/README.md)
+
+| Method | Route | Response |
+| --- | --- | --- |
+| GET | `/api/public/news` | `{locale, entries}` with the negotiated locale and summaries ordered by date descending, then slug ascending. Each summary has `slug`, ISO date `published`, `locale`, `title` and `summary`. |
+| GET | `/api/public/news/{slug}` | The matching summary plus `body` as plain-text paragraphs and an ordered `pictures` array. Each picture has a `url`, localized `alt` and `caption`, and pixel `width` and `height`. Unknown slugs return 404. |
+| GET | `/api/public/news/media/{id}` | The registered WebP image. Unknown IDs return 404. |
+
+The list and article routes accept `locale` or use the request’s weighted `Accept-Language`. The available locales are `en`, `tr`, `de`, `es` and `pt-BR`. Regional browser preferences match by primary language. With no supported preference or no translation for a particular article, that article uses English. The response has `Content-Language` and `Vary: Accept-Language`. Each summary and article identifies the language of its own content. Article links retain an explicit locale override.
 
 ## Account nickname
 

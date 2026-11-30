@@ -19,6 +19,7 @@ mod items;
 mod live;
 mod map;
 mod market;
+mod news;
 mod notes;
 mod organization;
 mod overlays;
@@ -222,6 +223,9 @@ fn router(state: db::App) -> Router {
             axum::routing::put(sharing::set_link_section),
         )
         .route("/api/public/profile", get(sharing::public_profile))
+        .route("/api/public/news", get(news::list))
+        .route("/api/public/news/{slug}", get(news::article))
+        .route("/api/public/news/media/{id}", get(news::media))
         .merge(publisher_routes())
         .route(
             "/api/alerts/settings",

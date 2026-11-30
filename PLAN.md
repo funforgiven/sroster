@@ -73,6 +73,10 @@ Sroster now uses the title composer as the create action, opens a responsive edi
 
 On 2026-12-01 Sroster added the account-scoped Light, Dark and System choices and a quick toggle that saves the opposite of the current palette. Schema v48 adds a System default and preserves the prior appearance revision and values. Signed-out views use System, and the OBS output keeps its independently selected palette. Verify the v47 upgrade, all three choices, a live OS change in each mode, a stale preference revision, sign-out and account switching, and a second browser using another OS palette. Compare keyboard focus, forms, tables, map overlays, charts and dialogs on both phone and desktop. [Appearance API](docs/api.md#appearance-preferences) · [Shell preferences](FEATURES.md#shell-roster-and-personalization)
 
+#### Public news — 2026-12-01
+
+Sroster now serves its own announcements through the signed-out home, News archive, and individual article routes. The API negotiates the five audited locale choices and falls back to English. The lead article includes two original illustrations with localized captions and numbered keyboard-operable tabs. Verify anonymous and signed-in responses, weighted browser preferences and explicit locale links, back navigation, unavailable slugs, keyboard and touch media selection, and picture rendering in both palettes during the final pass. The shell-wide language preference and separate changelog remain open. [News API](docs/api.md#public-news) · [Content and illustration source](backend/assets/news/README.md)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

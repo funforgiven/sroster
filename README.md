@@ -28,6 +28,8 @@ From the repository root, run `cargo run --manifest-path backend/Cargo.toml`. It
 
 Open **Layouts** to browse published Characters and Overview layouts by screen and sort order. Signed-in players can like a layout or use it as the read-only default for its screen and page. **Stop using** restores the preset. To publish a personal layout, open **Share this layout** from the roster or Overview layout controls, choose a screen and public author name, then choose gallery or link-only visibility. Later edits to the board reach adopters automatically. [Gallery API](docs/api.md#layout-gallery)
 
+**News** is public at `/news`. The signed-out home shows recent announcements. Articles use the browser’s preferred supported language, and `?locale=tr` or another supported locale makes a language-specific link. [News API](docs/api.md#public-news) · [Article and artwork source](backend/assets/news/README.md)
+
 ## Browse and publish stalls
 
 Visit `/market` to search open stalls by server, item and category or compare unit prices. It works without signing in. To share a character’s sale items, its owner opens **Stall** on the character page and selects **Publish stall to market**. **Stop publishing stall** withdraws the listings. The market accepts stall reports through the publisher API. Native stall capture on Gorgonzola is still pending.

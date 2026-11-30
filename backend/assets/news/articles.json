@@ -1,0 +1,120 @@
+[
+  {
+    "slug": "choose-what-you-share",
+    "published": "2026-12-01",
+    "pictures": ["sharing-ledger", "sharing-map"],
+    "translations": {
+      "en": {
+        "title": "Choose what a character link shares",
+        "summary": "Share a read-only character profile and choose which details a visitor can see.",
+        "body": [
+          "Open an owned character and go to Sharing to create a link. The basic profile shows the character's name, server and level. You can also choose to share equipment, location, inventory or recent activity.",
+          "Anyone holding the link can view the chosen details without signing in. You can edit those sections or revoke the link from the character's Sharing page.",
+          "For a friend who has a Sroster account, use a friend grant to give read-only or gameplay access. Friend grants have their own scope and never give the recipient control of your links or installation credentials."
+        ],
+        "pictures": [
+          {"alt": "An open travel ledger and a sealed envelope beside a compass.", "caption": "Choose which character details are visible to a link visitor."},
+          {"alt": "Two travelers point to a route on a paper map.", "caption": "Location is one of the optional sections you can share."}
+        ]
+      },
+      "tr": {
+        "title": "Karakter bağlantısında nelerin görüneceğini seçin",
+        "summary": "Salt okunur bir karakter profili paylaşın ve ziyaretçilerin görebileceği ayrıntıları seçin.",
+        "body": [
+          "Bağlantı oluşturmak için kendi karakterinizin Paylaşım sayfasını açın. Temel profilde karakterin adı, sunucusu ve seviyesi görünür. Ekipman, konum, envanter veya son etkinlikleri de paylaşabilirsiniz.",
+          "Bağlantıya sahip olan herkes oturum açmadan seçtiğiniz bilgileri görebilir. Karakterin Paylaşım sayfasından bölümleri değiştirebilir veya bağlantıyı iptal edebilirsiniz.",
+          "Arkadaşınızın bir Sroster hesabı varsa ona yalnızca görüntüleme veya oyun yönetimi izni verebilirsiniz. Bu izinler ayrı bir kapsama sahiptir ve arkadaşınıza bağlantılarınızı ya da kurulum kimlik bilgilerinizi yönetme yetkisi vermez."
+        ],
+        "pictures": [
+          {"alt": "Bir pusulanın yanında açık bir yolculuk defteri ve mühürlü bir zarf.", "caption": "Bağlantıyı açan kişilerin hangi karakter bilgilerini görebileceğini seçin."},
+          {"alt": "İki yolcu kâğıt haritada bir rotayı işaret ediyor.", "caption": "Konum, paylaşabileceğiniz isteğe bağlı bölümlerden biridir."}
+        ]
+      },
+      "de": {
+        "title": "Legen Sie fest, was ein Charakterlink zeigt",
+        "summary": "Teilen Sie ein schreibgeschütztes Charakterprofil und wählen Sie die sichtbaren Details aus.",
+        "body": [
+          "Öffnen Sie einen eigenen Charakter und erstellen Sie unter Freigaben einen Link. Das Basisprofil zeigt Name, Server und Stufe. Auf Wunsch können Sie auch Ausrüstung, Standort, Inventar oder letzte Aktivitäten freigeben.",
+          "Wer den Link hat, kann die gewählten Angaben ohne Anmeldung ansehen. Auf der Freigabeseite des Charakters können Sie die Abschnitte ändern oder den Link widerrufen.",
+          "Freunden mit einem Sroster-Konto können Sie Lesezugriff oder Zugriff auf Spielfunktionen geben. Diese Berechtigung hat einen eigenen Geltungsbereich. Ihre Links und Installationszugänge verwalten Sie weiterhin selbst."
+        ],
+        "pictures": [
+          {"alt": "Ein offenes Reisetagebuch und ein versiegelter Umschlag neben einem Kompass.", "caption": "Sie legen fest, welche Charakterdetails Besucher des Links sehen."},
+          {"alt": "Zwei Reisende zeigen auf eine Route auf einer Papierkarte.", "caption": "Der Standort ist einer der Abschnitte, die Sie freigeben können."}
+        ]
+      },
+      "es": {
+        "title": "Elige qué comparte el enlace de un personaje",
+        "summary": "Comparte un perfil de solo lectura y elige qué datos puede ver cada visitante.",
+        "body": [
+          "Abre uno de tus personajes y ve a la sección de uso compartido para crear un enlace. El perfil básico muestra el nombre, el servidor y el nivel. También puedes compartir el equipo, la ubicación, el inventario o la actividad reciente.",
+          "Cualquiera que tenga el enlace puede consultar esos datos sin iniciar sesión. Puedes editar los apartados visibles o revocar el enlace desde la página del personaje.",
+          "Si tu amistad tiene una cuenta de Sroster, puedes concederle acceso de lectura o a las funciones de juego. Ese permiso tiene su propio alcance y la gestión de los enlaces y de las credenciales de instalación sigue en tus manos."
+        ],
+        "pictures": [
+          {"alt": "Un diario de viaje abierto y un sobre sellado junto a una brújula.", "caption": "Tú decides qué datos del personaje ve quien abre el enlace."},
+          {"alt": "Dos viajeros señalan una ruta en un mapa de papel.", "caption": "La ubicación es uno de los apartados opcionales que puedes compartir."}
+        ]
+      },
+      "pt-BR": {
+        "title": "Escolha o que o link de um personagem compartilha",
+        "summary": "Compartilhe um perfil somente para leitura e escolha quais informações as pessoas podem ver.",
+        "body": [
+          "Abra um dos seus personagens e acesse a área de compartilhamento para criar um link. O perfil básico mostra nome, servidor e nível. Você também pode compartilhar equipamento, localização, inventário ou atividades recentes.",
+          "Quem tem o link pode ver as informações escolhidas sem entrar em uma conta. Você pode alterar as seções visíveis ou revogar o link na página do personagem.",
+          "Se seu amigo tem uma conta no Sroster, você pode dar acesso de leitura ou aos controles de jogo. Essa permissão tem seu próprio escopo. Você continua no controle dos links e das credenciais da instalação."
+        ],
+        "pictures": [
+          {"alt": "Um diário de viagem aberto e um envelope lacrado ao lado de uma bússola.", "caption": "Escolha quais detalhes as pessoas verão ao abrir o link."},
+          {"alt": "Dois viajantes apontam para uma rota em um mapa de papel.", "caption": "A localização é uma das seções opcionais que você pode compartilhar."}
+        ]
+      }
+    }
+  },
+  {
+    "slug": "from-phbot-to-your-roster",
+    "published": "2026-11-30",
+    "translations": {
+      "en": {
+        "title": "From phBot to your roster",
+        "summary": "See which characters are reporting and when their latest measurements arrived.",
+        "body": [
+          "Each phBot installation sends reports using its own credential. Your roster shows the characters you can access, their latest status and when the last report arrived.",
+          "Open a character to see its observed equipment, inventory and progress where available. When reports stop arriving, the roster marks that character's information as stale so you can distinguish it from a recent report."
+        ]
+      },
+      "tr": {
+        "title": "phBot’tan karakter listenize",
+        "summary": "Hangi karakterlerin rapor gönderdiğini ve son ölçümlerin ne zaman ulaştığını görün.",
+        "body": [
+          "Her phBot kurulumu kendi kimlik bilgisiyle rapor gönderir. Karakter listenizde erişebildiğiniz karakterleri, son durumlarını ve son raporun ne zaman ulaştığını görebilirsiniz.",
+          "Mevcut ekipman, envanter ve ilerleme ölçümlerini görmek için bir karakteri açın. Raporlar gelmemeye başladığında, karakterin bilgileri güncel olmadığını gösteren bir işaretle görüntülenir."
+        ]
+      },
+      "de": {
+        "title": "Von phBot zur Charakterliste",
+        "summary": "Sehen Sie, welche Charaktere Berichte senden und wann die letzten Messwerte eingetroffen sind.",
+        "body": [
+          "Jede phBot-Installation sendet Berichte mit eigenen Zugangsdaten. In Ihrer Liste sehen Sie die für Sie freigegebenen und eigenen Charaktere, ihren letzten Status und den Zeitpunkt der letzten Meldung.",
+          "Öffnen Sie einen Charakter, um verfügbare Angaben zu Ausrüstung, Inventar und Fortschritt zu sehen. Bleiben Berichte aus, kennzeichnet die Liste die zuletzt empfangenen Daten als veraltet."
+        ]
+      },
+      "es": {
+        "title": "De phBot a tu lista de personajes",
+        "summary": "Consulta qué personajes envían informes y cuándo llegaron sus últimas mediciones.",
+        "body": [
+          "Cada instalación de phBot envía informes con su propia credencial. Tu lista muestra los personajes a los que tienes acceso, su último estado y la hora del último informe.",
+          "Abre un personaje para consultar los datos disponibles de equipo, inventario y progreso. Si dejan de llegar informes, la lista marca la información anterior como desactualizada."
+        ]
+      },
+      "pt-BR": {
+        "title": "Do phBot à sua lista de personagens",
+        "summary": "Veja quais personagens enviam relatórios e quando os dados mais recentes chegaram.",
+        "body": [
+          "Cada instalação do phBot envia relatórios com sua própria credencial. A lista mostra os personagens aos quais você tem acesso, o último estado de cada um e quando chegou o último relatório.",
+          "Abra um personagem para ver os dados disponíveis de equipamento, inventário e progresso. Se os relatórios pararem de chegar, a lista indica que as informações anteriores estão desatualizadas."
+        ]
+      }
+    }
+  }
+]
