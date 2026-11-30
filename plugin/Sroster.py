@@ -555,7 +555,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
             "kill_count",
         )
     }
-    for state in ("botting", "tracing"):
+    for state in ("botting", "tracing", "trading"):
         if type(me.get(state)) is bool:
             data[state] = me[state]
     data["game_session"] = game_session_id(game_epoch)
@@ -1552,6 +1552,8 @@ OPTIONAL_ACTIONS = {
     "sort_inventory": "sort_inventory",
     "start_trace": "start_trace",
     "stop_trace": "stop_trace",
+    "start_trade": "start_trade",
+    "stop_trade": "stop_trade",
     "reverse_return": "reverse_return",
     "leave_party": "inject_joymax",
     "job_suit_on": "inject_joymax",
@@ -1882,6 +1884,28 @@ def change_trace(config, me, cmd):
     return True
 
 
+def change_trade(config, me, cmd):
+    global next_report
+    action = cmd["action"]
+    if not action_enabled(config, me, action) or not same_game_session(config, me, cmd):
+        return False
+    parameters = cmd.get("parameters")
+    if action == "start_trade":
+        profile = get_profile()
+        if (not valid_profile_name(profile) or parameters != {"expected_profile": profile}
+                or me.get("dead") is True or me.get("trading") is True):
+            return False
+        changed = phBot.start_trade()
+    else:
+        if parameters != {} or me.get("trading") is False:
+            return False
+        changed = phBot.stop_trade()
+    if changed is not True:
+        return False
+    next_report = time.monotonic() + 1
+    return True
+
+
 def valid_profile_name(name):
     return (isinstance(name, str) and len(name) <= 120 and not name.endswith((" ", "."))
             and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 or ch in '<>:"/\\|?*' for ch in name))
@@ -2021,6 +2045,8 @@ def handle_command():
                 success = change_profile(cfg, me, cmd)
             elif cmd.get("action") in ("start_trace", "stop_trace"):
                 success = change_trace(cfg, me, cmd)
+            elif cmd.get("action") in ("start_trade", "stop_trade"):
+                success = change_trade(cfg, me, cmd)
             elif cmd.get("action") == "reverse_return":
                 success = use_reverse(cfg, me, cmd)
             elif cmd.get("action") in TRANSITION_ACTIONS:
@@ -2053,7 +2079,7 @@ def handle_command():
     except Exception:
         success = False
     ack_options = {}
-    if cmd.get("action") in ("reverse_return", *TRANSITION_ACTIONS) and cmd.get("_local_session"):
+    if cmd.get("action") in ("reverse_return", "start_trade", "stop_trade", *TRANSITION_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
     threading.Thread(target=acknowledge, args=(config, target, command_id, success),
                      kwargs=ack_options, daemon=True).start()
@@ -2093,6 +2119,8 @@ def event_loop():
                     payload["disconnect_controls"] = action_enabled(active_config, me, "disconnect")
                     payload["sort_controls"] = action_enabled(active_config, me, "sort_inventory")
                     payload["stop_trace_controls"] = action_enabled(active_config, me, "stop_trace")
+                    payload["start_trade_controls"] = action_enabled(active_config, me, "start_trade")
+                    payload["stop_trade_controls"] = action_enabled(active_config, me, "stop_trade")
                     if action_enabled(active_config, me, "start_trace"):
                         choices, source = trace_targets(me)
                         payload.update(trace_targets=choices, trace_targets_source=source)

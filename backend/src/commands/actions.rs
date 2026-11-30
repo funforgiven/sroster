@@ -212,6 +212,23 @@ impl Transition {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TradeStart {
+    expected_profile: String,
+}
+
+impl TradeStart {
+    fn parse(parameters: Value) -> Result<Self> {
+        let invalid = || ApiError(StatusCode::BAD_REQUEST, "Pass the active profile for the trade loop.");
+        let start: Self = serde_json::from_value(parameters).map_err(|_| invalid())?;
+        if !crate::telemetry::profile_name(&start.expected_profile) {
+            return Err(invalid());
+        }
+        Ok(start)
+    }
+}
+
 fn transition_field(action: &str) -> Option<&'static str> {
     match action {
         "leave_party" => Some("leave_party_revision"),
@@ -230,8 +247,9 @@ pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
         "set_training_area" => Ok(serde_json::json!(AreaChange::parse(value)?)),
         "set_profile" => Ok(serde_json::json!(ProfileChange::parse(value)?)),
         "start_trace" => Ok(serde_json::json!(Trace::parse(value)?)),
+        "start_trade" => Ok(serde_json::json!(TradeStart::parse(value)?)),
         "reverse_return" => Ok(serde_json::json!(ReverseReturn::parse(value)?)),
-        "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "sort_inventory" | "stop_trace"
+        "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "sort_inventory" | "stop_trace" | "stop_trade"
             if value.as_object().is_some_and(|o| o.is_empty()) =>
         {
             Ok(value)
@@ -265,6 +283,11 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
         "sort_inventory" => report["sort_controls"] == true,
         "start_trace" => Trace::parse(parameters.clone()).is_ok_and(|trace| trace.matches(report)),
         "stop_trace" => report["stop_trace_controls"] == true,
+        "start_trade" => report["start_trade_controls"] == true && report["trading"] != true
+            && report["dead"] != true && TradeStart::parse(parameters.clone()).is_ok_and(|start| {
+                report["profile"].as_str() == Some(start.expected_profile.as_str())
+            }),
+        "stop_trade" => report["stop_trade_controls"] == true && report["trading"] != false,
         "reverse_return" => ReverseReturn::parse(parameters.clone()).is_ok_and(|command| command.matches(report)),
         "set_profile" => ProfileChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report)),
         "set_training_area" => AreaChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report)),
@@ -285,6 +308,63 @@ mod tests {
     };
     use serde_json::{Value, json};
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn trade_start_is_profile_scoped_and_stop_uses_its_own_capability() {
+        let (_tmp, app, viewer) = fixture().await;
+        let credential = format!("sroster_{}", auth::random());
+        let digest = auth::digest(&credential);
+        let report = json!({"bot_controls":true,"start_trade_controls":true,"stop_trade_controls":true,
+            "trading":false,"botting":true,"profile":""});
+        let latest = crate::telemetry::clean(114, report.as_object().unwrap());
+        assert_eq!(latest["trading"], false);
+        assert_eq!(latest["botting"], true);
+        app.db(move |db| {
+            db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+            db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [json!(latest).to_string()])?;
+            Ok(())
+        }).await.unwrap();
+        let service = router(app.clone());
+        let queue = async |action: &str, parameters: Value| {
+            service.clone().oneshot(Request::post("/api/characters/1/commands")
+                .header("cookie", format!("sroster_session={viewer}"))
+                .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+                .body(Body::from(json!({"action":action,"request_id":uuid::Uuid::new_v4(),
+                    "parameters":parameters}).to_string())).unwrap()).await.unwrap().status()
+        };
+        let claim = async || {
+            let response = service.clone().oneshot(Request::post("/v1/commands/next")
+                .header("authorization", format!("Bearer {credential}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"server":"Legion","name":"Blade"}"#)).unwrap()).await.unwrap();
+            assert_eq!(response.status(), 200);
+            serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 4096).await.unwrap())
+                .unwrap()["command"].clone()
+        };
+        assert_eq!(queue("start_trade", json!({"expected_profile":""})).await, 404);
+        app.db(|db| {
+            db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(queue("stop_trade", json!({})).await, 409);
+        assert_eq!(queue("start_trade", json!({"expected_profile":"Wrong"})).await, 409);
+        assert_eq!(queue("start_trade", json!({"expected_profile":"","route":"unexpected"})).await, 400);
+        assert_eq!(queue("start_trade", json!({"expected_profile":""})).await, 202);
+        app.db(|db| {
+            db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','Trade','$.trading',json('true')) WHERE id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert!(claim().await.is_null());
+        assert_eq!(queue("stop_trade", json!({"expected_profile":"Trade"})).await, 400);
+        assert_eq!(queue("stop_trade", json!({})).await, 202);
+        app.db(|db| {
+            db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.profile','$.trading','$.start_trade_controls') WHERE id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        let stop = claim().await;
+        assert_eq!(stop["action"], "stop_trade");
+        assert_eq!(stop["parameters"], json!({}));
+    }
 
     #[tokio::test]
     async fn party_and_suit_transitions_recheck_scope_state_and_the_action_revision() {

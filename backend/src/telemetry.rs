@@ -151,10 +151,13 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         "disconnect_controls",
         "sort_controls",
         "stop_trace_controls",
+        "start_trade_controls",
+        "stop_trade_controls",
         "route_walk",
         "route_teleports",
         "botting",
         "tracing",
+        "trading",
     ] {
         if let Some(v) = input.get(key).and_then(Value::as_bool) {
             out.insert(key.into(), json!(v));

@@ -915,6 +915,57 @@ class PublisherTests(unittest.TestCase):
             self.assertTrue(dispatch({**fresh, "expected_camp": None, "revision": no_camp["training_area_revision"]}))
             self.assertEqual(native.call_count, 2)
 
+    def test_auto_trade_rechecks_profile_and_login_and_keeps_native_state_independent(self):
+        from uuid import uuid4
+        target = {"server": "Legion", "name": "Blade"}
+        me = self.plugin.get_character_data()
+        me.update(botting=True, trading=False)
+        entry = {**target, "actions": ["start_trade"]}
+        config = {**self.config, "command_characters": [entry]}
+        scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        expected = {"expected_profile": "Default"}
+
+        def run(action, parameters, epoch=None):
+            cmd = {**target, "id": str(uuid4()), "action": action, "expires": int(time.time()) + 50,
+                   "parameters": parameters, "_local_session": (scope, self.plugin.game_epoch if epoch is None else epoch)}
+            self.plugin.CONFIG.write_text(json.dumps(config))
+            self.plugin.pending.put((config, target, cmd))
+            self.plugin.handle_command()
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+            return worker.call_args.kwargs["args"][-1]
+
+        with patch.object(self.plugin.phBot, "start_trade", create=True, return_value=False) as start, \
+             patch.object(self.plugin.phBot, "stop_trade", create=True, return_value=True) as stop, \
+             patch.object(self.plugin.threading, "Thread") as worker:
+            self.assertFalse(run("start_trade", expected, self.plugin.game_epoch + 1))
+            self.assertFalse(run("start_trade", {"expected_profile": "Past"}))
+            self.assertFalse(run("start_trade", {**expected, "script": "unexpected"}))
+            me["dead"] = True
+            self.assertFalse(run("start_trade", expected))
+            me["dead"] = False
+            self.assertFalse(run("stop_trade", {}))
+            start.assert_not_called()
+            stop.assert_not_called()
+
+            self.assertFalse(run("start_trade", expected))
+            start.assert_called_once_with()
+            start.return_value = True
+            self.assertTrue(run("start_trade", expected))
+            self.assertFalse(self.plugin.collect(me)["trading"])
+            self.assertTrue(self.plugin.collect(me)["botting"])
+
+            me["trading"] = True
+            self.assertFalse(run("start_trade", expected))
+            self.assertEqual(start.call_count, 2)
+            entry["actions"] = ["stop_trade"]
+            self.plugin.get_profile.return_value = None
+            self.assertTrue(run("stop_trade", {}))
+            del me["trading"]
+            self.assertTrue(run("stop_trade", {}))
+            self.assertEqual(stop.call_count, 2)
+            self.assertNotIn("trading", self.plugin.collect(me))
+
     def test_trace_uses_spawned_players_and_rechecks_visibility_at_dispatch(self):
         from uuid import uuid4
 
