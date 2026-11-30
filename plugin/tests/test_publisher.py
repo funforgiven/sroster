@@ -138,6 +138,31 @@ class PublisherTests(unittest.TestCase):
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
 
+    def test_saved_profile_exports_only_cataloged_gameplay_scalars_from_the_active_file(self):
+        fields = json.loads((Path(__file__).resolve().parents[2]/"backend/src/protection-fields.json").read_text())
+        self.assertEqual({key for names in self.plugin.PROTECTION_FIELDS.values() for key in names}, {f["key"] for f in fields})
+        filename="Legion_Blade.Hunt.json"
+        path=self.root/filename
+        raw={"AutoPotions":{"UseHP":True,"HPUsePercent":80.5,"HPUseDelay":1000,"SitMP":"private","UseMP":2,"MPSitPercent":101,"Unknown":"private"},"Chat":{"Name":"private"}}
+        path.write_text(json.dumps(raw),encoding="utf-8-sig")
+        selected={"UseHP":True,"HPUsePercent":80.5,"HPUseDelay":1000}
+        self.assertEqual(self.plugin.saved_protection(str(path),filename),selected)
+        self.assertIsNone(self.plugin.saved_protection(str(path),"Legion_Bard.Hunt.json"))
+        with tempfile.TemporaryDirectory() as other:
+            outside=Path(other)/filename
+            outside.write_text(json.dumps(raw))
+            self.assertIsNone(self.plugin.saved_protection(str(outside),filename))
+        data=self.plugin.collect(self.plugin.get_character_data())
+        data["profile"]="Hunt"
+        with patch.object(self.plugin,"post") as post, patch.object(self.plugin.time,"monotonic",side_effect=[101,121,141]):
+            self.plugin.publish(self.config,data,{},protection=(str(path),filename))
+            self.plugin.publish(self.config,data,{},protection=(str(path),filename))
+            path.write_text("incomplete")
+            self.plugin.publish(self.config,data,{},protection=(str(path),filename))
+            frames=[call.args[1] for call in post.call_args_list if len(call.args)==3 and call.args[2]=="protection"]
+            self.assertEqual([frame["values"] for frame in frames],[selected,None])
+            self.assertNotIn("private",json.dumps(frames))
+
     def test_invalid_destinations_or_credentials_never_open_a_connection(self):
         with patch.object(self.plugin.request, "build_opener") as build:
             for url in ("http://example.org", "https://x:y@example.org/path", "https://example.org/?token=x"):

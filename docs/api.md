@@ -152,3 +152,9 @@ The private roster, character detail and WebSocket include `xp_percent`, `xp_per
 
 
 A fresh report arms one offline alert after more than 90 seconds without another accepted report. A subsequent report re-arms it. Revoked publishers do not generate overdue alerts, and restoring a database clears outstanding offline timers until reporting resumes. A continuously reporting, unchanged installation can produce an `observed_bot_stop` on a running-to-stopped transition. Successful or still-unconfirmed Sroster stop commands overlapping the observation window suppress that alert. Both kinds are available in private history filters. A bot-stop note reminder can also fire on the same transition.
+
+## Saved protection settings
+
+The plugin sends a separate `POST /v1/protection` for the report’s exact server, name and timestamp. The envelope adds the matching `profile` and `values`. Read the saved protection settings at `GET /api/characters/{id}/protection` with a session and current character access. The response includes the active profile, sample time, field catalog, and a map of observed values. A null map means the saved profile was unavailable. An absent key means that particular value was unavailable. Each field has a section, native key, display label and unit. The current catalog covers 32 potion and 13 socket-stone controls.
+
+The adapter reads only the active character/profile file in the phBot configuration directory. Only named booleans, percentages from 0 to 100 and integer delays from 0 to 600,000 ms can be published. Changes and unavailable snapshots are sent on the next report, with a full refresh at least every five minutes while publishing. The API hides a snapshot when the active profile, account or installation no longer matches. These saved values can lag a change in phBot’s own window until it saves the file. The private endpoint is the only reader for the settings.

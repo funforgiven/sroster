@@ -89,6 +89,63 @@ WEAPONS = {
 }
 
 
+# Only explicitly selected gameplay scalars from the active saved profile may leave the PC.
+PROTECTION_FIELDS = {
+    "toggle": (
+        "UseHP", "UseHPGrains", "Prefer HP Grains",
+        "SitHP", "UseVigorHP", "UseMP",
+        "UseMPGrains", "Prefer MP Grains", "SitMP",
+        "UseVigorMP", "UseUni", "UsePurification",
+        "UseInvisibleDetect", "UseRecoveryPet", "UseRecoveryHorse",
+        "TransportCure", "HGP", "Socket Stone of Liberation",
+        "Socket Stone of Stamina", "Socket Stone of Recovery", "Socket Stone of Magic Power",
+        "Socket Stone of Block", "Socket Stone of Iron Wall", "Socket Stone of Concentration",
+        "Socket Stone of Rapidity",
+    ),
+    "percent": (
+        "HPUsePercent", "HPSitPercent", "VigorHPUsePercent",
+        "MPUsePercent", "MPSitPercent", "VigorMPUsePercent",
+        "RecoveryPetPercent", "RecoveryHorsePercent", "HGP At Amount",
+        "Socket Stone of Stamina Percent", "Socket Stone of Recovery Percent", "Socket Stone of Magic Power Percent",
+        "Socket Stone of Block Percent", "Socket Stone of Iron Wall Percent",
+    ),
+    "ms": (
+        "HPUseDelay", "VigorHPDelay", "MPUseDelay",
+        "VigorMPDelay", "UniversalDelay", "PurificationDelay",
+    ),
+}
+last_protection = None
+
+
+def saved_protection(native, expected):
+    if not isinstance(native, str) or not native:
+        return None
+    try:
+        root = CONFIG.parent.resolve()
+        path = Path(native).resolve(strict=True)
+        if path.parent != root or path.name.casefold() != expected.casefold():
+            return None
+        # Bound the read even if phBot replaces its file between stat and open.
+        with path.open("rb") as stream:
+            raw = stream.read(4_194_305)
+        if len(raw) > 4_194_304:
+            return None
+        section = json.loads(raw.decode("utf-8-sig")).get("AutoPotions")
+        if not isinstance(section, dict):
+            return None
+        values = {}
+        for unit, fields in PROTECTION_FIELDS.items():
+            for key in fields:
+                v = section.get(key)
+                if ((unit == "toggle" and type(v) is bool)
+                        or (unit == "percent" and type(v) in (int, float) and 0 <= v <= 100)
+                        or (unit == "ms" and type(v) is int and 0 <= v <= 600000)):
+                    values[key] = v
+        return values
+    except (OSError, ValueError, AttributeError, TypeError, KeyError, RecursionError):
+        return None
+
+
 def equipment(item):
     if item and item.get("name"):
         return item["name"] + (f" +{item['plus']}" if item.get("plus") else "")
@@ -416,8 +473,8 @@ def publish_events(config, report):
         event_buffer.extend(kept)
 
 
-def publish(config, data, containers, nearby=None):
-    global last_containers
+def publish(config, data, containers, nearby=None, protection=None):
+    global last_containers, last_protection
     send(config, data)
     if outcome != "sent":
         last_containers = None
@@ -435,6 +492,15 @@ def publish(config, data, containers, nearby=None):
     prior = {}
     if last_containers and last_containers[0] == identity and now < last_containers[1]:
         prior = last_containers[2]
+    if protection is not None:
+        values = saved_protection(*protection)
+        sample = (identity, data.get("profile"), values)
+        if last_protection is None or sample != last_protection[0] or now >= last_protection[1]:
+            try:
+                post(config, dict(envelope, profile=data["profile"], values=values), "protection")
+                last_protection = (sample, now + 300)
+            except (OSError, ValueError):
+                last_protection = None
     changed = {k: v for k, v in containers.items() if k not in prior or prior[k] != v}
     if not changed:
         return
@@ -555,7 +621,12 @@ def event_loop():
                     payload = collect(me, containers, nearby)
                     payload["bot_controls"] = matches(active_config.get("command_characters"), me)
                     payload["radius_controls"] = radius_enabled(active_config, me)
-                    worker = threading.Thread(target=publish, args=(active_config, payload, containers, nearby), daemon=True)
+                    protection = None
+                    if isinstance(payload.get("profile"), str):
+                        profile = payload["profile"]
+                        expected = me["server"] + "_" + me["name"] + ("." + profile if profile else "") + ".json"
+                        protection = (optional_read("get_config_path"), expected)
+                    worker = threading.Thread(target=publish, args=(active_config, payload, containers, nearby, protection), daemon=True)
                     worker.start()
         except Exception as exc:
             active_config = None

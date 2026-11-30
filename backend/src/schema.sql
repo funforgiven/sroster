@@ -268,3 +268,12 @@ CREATE TABLE IF NOT EXISTS alert_presence (
     due INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS alert_presence_by_due ON alert_presence(due);
+
+CREATE TABLE IF NOT EXISTS protection_frames (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id),
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    profile TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    settings TEXT CHECK(settings IS NULL OR json_valid(settings))
+);
