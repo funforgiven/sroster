@@ -1,0 +1,104 @@
+use super::*;
+use openidconnect::core::{CoreJsonWebKey, CoreJsonWebKeySet};
+use rsa::{
+    RsaPrivateKey,
+    pkcs1v15::SigningKey,
+    signature::{SignatureEncoding, Signer},
+    traits::PublicKeyParts,
+};
+
+#[test]
+fn signed_tokens_require_the_issuer_client_nonce_expiry_and_provisioned_organization() {
+    let key = RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap();
+    let public:CoreJsonWebKey=serde_json::from_value(json!({
+        "kty":"RSA", "alg":"RS256", "use":"sig", "kid":"fixture",
+        "n":URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()), "e":URL_SAFE_NO_PAD.encode(key.e().to_bytes_be())
+    })).unwrap();
+    let signing_key = SigningKey::<Sha256>::new(key);
+    let verifier = CoreIdTokenVerifier::new_public_client(
+        ClientId::new("local".into()),
+        IssuerUrl::new(ISSUER.into()).unwrap(),
+        CoreJsonWebKeySet::new(vec![public]),
+    );
+    let now = chrono::Utc::now().timestamp();
+    let claims = json!({"iss":ISSUER,"aud":["local","project"],"azp":"local","sub":"player","name":"Blade",
+        "exp":now+300,"iat":now,"nonce":"attempt","urn:zitadel:iam:user:resourceowner:id":"players"});
+    let verify = |claims: Value, bad_signature: bool| {
+        let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","kid":"fixture"}"#);
+        let input = format!("{header}.{}", URL_SAFE_NO_PAD.encode(claims.to_string()));
+        let mut signature = signing_key.sign(input.as_bytes()).to_vec();
+        if bad_signature {
+            signature[0] ^= 1;
+        }
+        let token: CoreIdToken = serde_json::from_value(json!(format!(
+            "{input}.{}",
+            URL_SAFE_NO_PAD.encode(signature)
+        )))
+        .unwrap();
+        verified_profile(
+            &token,
+            verifier.clone(),
+            "attempt".into(),
+            Some("project"),
+            "players",
+        )
+    };
+    assert_eq!(
+        verify(claims.clone(), false).unwrap(),
+        ("player".into(), "Blade".into())
+    );
+    assert!(verify(claims.clone(), true).is_err());
+    for (field, value) in [
+        ("iss", json!("https://unrelated.example")),
+        ("aud", json!(["project"])),
+        ("aud", json!(["local", "unrelated"])),
+        ("nonce", json!("other")),
+        ("exp", json!(now - 300)),
+        (
+            "urn:zitadel:iam:user:resourceowner:id",
+            json!("another-org"),
+        ),
+        ("sub", json!("")),
+    ] {
+        let mut invalid = claims.clone();
+        invalid[field] = value;
+        assert!(verify(invalid, false).is_err(), "accepted invalid {field}");
+    }
+}
+
+#[test]
+fn authorization_uses_exact_callback_state_nonce_and_s256() {
+    let metadata: CoreProviderMetadata = serde_json::from_value(json!({
+        "issuer":ISSUER,"authorization_endpoint":format!("{ISSUER}/authorize"),
+        "token_endpoint":format!("{ISSUER}/token"),"jwks_uri":format!("{ISSUER}/keys"),
+        "response_types_supported":["code"],"subject_types_supported":["public"],
+        "id_token_signing_alg_values_supported":["RS256"]
+    }))
+    .unwrap();
+    let callback = "http://localhost:8000/auth/callback";
+    let client = CoreClient::from_provider_metadata(
+        metadata,
+        ClientId::new("local".into()),
+        Some(ClientSecret::new("fixture".into())),
+    )
+    .set_redirect_uri(RedirectUrl::new(callback.into()).unwrap());
+    for select in [false, true] {
+        let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
+        let (url, state, nonce) = authorization_url(&client, challenge, select);
+        let pairs: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(pairs["response_type"], "code");
+        assert_eq!(pairs["redirect_uri"], callback);
+        assert_eq!(pairs["state"].as_ref(), state.secret());
+        assert_eq!(pairs["nonce"].as_ref(), nonce.secret());
+        assert_eq!(pairs["code_challenge_method"], "S256");
+        assert_eq!(
+            pairs["code_challenge"],
+            URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.secret()))
+        );
+        assert!(!pairs.contains_key("code_verifier"));
+        assert_eq!(
+            pairs.get("prompt").map(|v| v.as_ref()),
+            select.then_some("select_account")
+        );
+    }
+}

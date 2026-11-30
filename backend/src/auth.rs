@@ -8,7 +8,10 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet, EndpointNotSet,
     EndpointSet, IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope,
-    core::{CoreAuthPrompt, CoreAuthenticationFlow, CoreClient, CoreProviderMetadata},
+    core::{
+        CoreAuthPrompt, CoreAuthenticationFlow, CoreClient, CoreIdToken, CoreIdTokenVerifier,
+        CoreProviderMetadata,
+    },
     reqwest,
 };
 use rand::RngCore;
@@ -101,12 +104,11 @@ pub struct LoginOptions {
     select_account: bool,
 }
 
-pub async fn login(
-    State(app): State<App>,
-    Query(options): Query<LoginOptions>,
-) -> Result<Response> {
-    let (client, _) = client(&app).await?;
-    let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
+fn authorization_url(
+    client: &Client,
+    challenge: PkceCodeChallenge,
+    select_account: bool,
+) -> (url::Url, CsrfToken, Nonce) {
     let mut authorization = client
         .authorize_url(
             CoreAuthenticationFlow::AuthorizationCode,
@@ -116,10 +118,19 @@ pub async fn login(
         .add_scope(Scope::new("profile".into()))
         .add_scope(Scope::new("urn:zitadel:iam:user:resourceowner".into()))
         .set_pkce_challenge(challenge);
-    if options.select_account {
+    if select_account {
         authorization = authorization.add_prompt(CoreAuthPrompt::SelectAccount);
     }
-    let (url, state, nonce) = authorization.url();
+    authorization.url()
+}
+
+pub async fn login(
+    State(app): State<App>,
+    Query(options): Query<LoginOptions>,
+) -> Result<Response> {
+    let (client, _) = client(&app).await?;
+    let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
+    let (url, state, nonce) = authorization_url(&client, challenge, options.select_account);
     let binding = random();
     let hash = digest(&binding);
     app.db(move |db| {
@@ -169,12 +180,50 @@ pub async fn callback(
             denied()
         })?;
     let id_token = tokens.extra_fields().id_token().ok_or_else(denied)?;
+    let project = std::env::var("SROSTER_OIDC_PROJECT_ID").ok();
+    let org = std::env::var("SROSTER_OIDC_ORG_ID").map_err(|_| unavailable())?;
+    let (sub, name) = verified_profile(
+        id_token,
+        c.id_token_verifier(),
+        nonce,
+        project.as_deref(),
+        &org,
+    )?;
+    let session = random();
+    let session_hash = digest(&session);
+    let old = read_cookie(&headers, "sroster_session").map(|s| digest(&s));
+    app.db(move |db| {
+        let tx=db.transaction()?;
+        let id:i64=tx.query_row("INSERT INTO sroster_player (issuer,subject,display_name,friend_code) VALUES (?1,?2,?3,?4)
+            ON CONFLICT(issuer,subject) DO UPDATE SET display_name=excluded.display_name RETURNING id",
+            params![ISSUER,sub,name,uuid::Uuid::new_v4().simple().to_string()], |r|r.get(0))?;
+        tx.execute("DELETE FROM web_sessions WHERE digest=?1 OR expires <= unixepoch()",[old])?;
+        tx.execute("INSERT INTO web_sessions VALUES (?1,?2,?3,unixepoch()+28800)",params![session_hash,id,random()])?;
+        tx.commit()?; Ok(())
+    }).await?;
+    let mut response = Redirect::to("/").into_response();
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        cookie(&app, "sroster_login", "", 0, "/auth"),
+    );
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        cookie(&app, "sroster_session", &session, 28800, "/"),
+    );
+    Ok(response)
+}
+
+fn verified_profile<'a>(
+    id_token: &CoreIdToken,
+    verifier: CoreIdTokenVerifier<'a>,
+    nonce: String,
+    project: Option<&'a str>,
+    org: &str,
+) -> Result<(String, String)> {
     // ZITADEL includes its owning project alongside the client ID. Trust only
     // the configured project as an additional audience. The client ID remains required.
-    let project = std::env::var("SROSTER_OIDC_PROJECT_ID").ok();
-    let verifier = c
-        .id_token_verifier()
-        .set_other_audience_verifier_fn(move |aud| project.as_deref() == Some(aud.as_str()));
+    let verifier =
+        verifier.set_other_audience_verifier_fn(move |aud| project == Some(aud.as_str()));
     let claims = id_token
         .claims(&verifier, &Nonce::new(nonce))
         .map_err(|error| {
@@ -198,9 +247,8 @@ pub async fn callback(
         .nth(1)
         .and_then(|s| URL_SAFE_NO_PAD.decode(s).ok())
         .ok_or_else(denied)?;
-    let org = std::env::var("SROSTER_OIDC_ORG_ID").map_err(|_| unavailable())?;
     let values: Value = serde_json::from_slice(&payload).map_err(|_| denied())?;
-    if org.is_empty() || values["urn:zitadel:iam:user:resourceowner:id"].as_str() != Some(&org) {
+    if org.is_empty() || values["urn:zitadel:iam:user:resourceowner:id"].as_str() != Some(org) {
         return Err(denied());
     }
     let sub = claims.subject().to_string();
@@ -214,28 +262,7 @@ pub async fn callback(
         .chars()
         .take(255)
         .collect();
-    let session = random();
-    let session_hash = digest(&session);
-    let old = read_cookie(&headers, "sroster_session").map(|s| digest(&s));
-    app.db(move |db| {
-        let tx=db.transaction()?;
-        let id:i64=tx.query_row("INSERT INTO sroster_player (issuer,subject,display_name,friend_code) VALUES (?1,?2,?3,?4)
-            ON CONFLICT(issuer,subject) DO UPDATE SET display_name=excluded.display_name RETURNING id",
-            params![ISSUER,sub,name,uuid::Uuid::new_v4().simple().to_string()], |r|r.get(0))?;
-        tx.execute("DELETE FROM web_sessions WHERE digest=?1 OR expires <= unixepoch()",[old])?;
-        tx.execute("INSERT INTO web_sessions VALUES (?1,?2,?3,unixepoch()+28800)",params![session_hash,id,random()])?;
-        tx.commit()?; Ok(())
-    }).await?;
-    let mut response = Redirect::to("/").into_response();
-    response.headers_mut().append(
-        header::SET_COOKIE,
-        cookie(&app, "sroster_login", "", 0, "/auth"),
-    );
-    response.headers_mut().append(
-        header::SET_COOKIE,
-        cookie(&app, "sroster_session", &session, 28800, "/"),
-    );
-    Ok(response)
+    Ok((sub, name))
 }
 
 #[derive(Clone, Serialize)]
@@ -300,3 +327,6 @@ pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Respon
     );
     Ok(response)
 }
+
+#[cfg(test)]
+mod tests;

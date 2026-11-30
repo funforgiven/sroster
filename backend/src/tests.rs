@@ -709,3 +709,72 @@ async fn item_search_filters_current_visibility_unicode_names_sources_and_pages(
         serde_json::from_slice(&to_bytes(reply.into_body(), 2000).await.unwrap()).unwrap();
     assert_eq!(value["items"], json!([]));
 }
+
+#[tokio::test]
+async fn roster_time_boundaries_and_identity_survive_the_receiver_migration() {
+    use super::{
+        roster::snapshot,
+        telemetry::{self, Report},
+    };
+    use serde_json::json;
+    let (_temp, app, _friend) = fixture().await;
+    app.db(|db|{
+        let now=chrono::Utc::now().timestamp();
+        let submit=|db:&mut rusqlite::Connection,at:i64,received:i64,server:&str,xp:i64| {
+            let report:Report=serde_json::from_value(json!({"version":1,"level":20,"name":"Twin","server":server,"at":at,"xp":xp,"max_xp":100})).unwrap();
+            telemetry::save(db,"test".into(),report,received)
+        };
+        submit(db,now,now,"A",10)?;
+        submit(db,now,now,"B",70)?;
+        submit(db,now+60,now+60,"A",25)?;
+        assert!(!submit(db,now+60,now+70,"A",90)?);
+        let entries=|db:&rusqlite::Connection,t|->super::db::Result<Vec<Value>>{
+            Ok(snapshot(db,1,t)?["members"].as_array().unwrap().iter().filter(|v|v["name"]=="Twin").cloned().collect())
+        };
+        let twins=entries(db,now+150)?;
+        assert_eq!(twins.len(),2);assert_ne!(twins[0]["id"],twins[1]["id"]);
+        assert_eq!(twins[0]["xp_rate"],15.0);assert_eq!(twins[0]["online"],true);assert_eq!(twins[1]["online"],false);
+        assert_eq!(entries(db,now+151)?[0]["online"],false);
+        submit(db,now+160,now+160,"A",60)?;
+        assert!(entries(db,now+160)?[0]["xp_rate"].is_null());
+        assert_eq!(entries(db,now+86400)?.len(),2);
+        assert_eq!(entries(db,now+86401)?.len(),1);
+        assert!(entries(db,now+86561)?.is_empty());
+        assert!(!snapshot(db,2,now)?["members"].to_string().contains("Twin"));
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn unknown_oidc_callback_cannot_create_or_replace_a_session() {
+    let (_tmp, app, known) = fixture().await;
+    let api = router(app.clone());
+    let response = api
+        .oneshot(
+            Request::get("/auth/callback?code=fixture&state=wrong")
+                .header(
+                    "cookie",
+                    format!("sroster_session={known}; sroster_login={}", auth::random()),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 403);
+    assert!(response.headers().get("set-cookie").is_none());
+    let (sessions, profiles) = app
+        .db(|db| {
+            Ok((
+                db.query_row("SELECT count(*) FROM web_sessions", [], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+                db.query_row("SELECT count(*) FROM sroster_player", [], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!((sessions, profiles), (1, 2));
+}

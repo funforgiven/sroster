@@ -2316,6 +2316,7 @@ dependencies = [
  "futures-util",
  "openidconnect",
  "rand 0.8.8",
+ "rsa",
  "rusqlite",
  "serde",
  "serde_json",
