@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS gameplay_commands (
     actor INTEGER NOT NULL REFERENCES sroster_player(id),
     target INTEGER NOT NULL REFERENCES sroster_character(id),
     installation INTEGER NOT NULL REFERENCES sroster_installation(id),
-    action TEXT NOT NULL CHECK (action IN ('start_bot','stop_bot','set_training_radius','return_to_town','disconnect','sort_inventory','set_profile','set_training_area','start_trace','stop_trace','reverse_return','leave_party','job_suit_on','job_suit_off','start_trade','stop_trade','add_alchemy_plus','start_alchemy','stop_alchemy','clear_alchemy_queue','set_auto_mastery','set_protection','set_attack','set_town','set_party')),
+    action TEXT NOT NULL CHECK (action IN ('start_bot','stop_bot','set_training_radius','return_to_town','disconnect','sort_inventory','set_profile','set_training_area','start_trace','stop_trace','reverse_return','leave_party','job_suit_on','job_suit_off','start_trade','stop_trade','add_alchemy_plus','start_alchemy','stop_alchemy','clear_alchemy_queue','set_auto_mastery','set_protection','set_attack','set_town','set_party','set_training')),
     parameters TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(parameters) AND json_type(parameters)='object'),
     status TEXT NOT NULL CHECK (status IN ('queued','dispatched','done','failed','cancelled')),
     created INTEGER NOT NULL,
@@ -631,6 +631,17 @@ CREATE TABLE IF NOT EXISTS party_settings_frames (
     at INTEGER NOT NULL,
     settings TEXT CHECK(settings IS NULL OR json_valid(settings)),
     revision TEXT
+);
+
+CREATE TABLE IF NOT EXISTS training_frames (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id),
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    profile TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    settings TEXT CHECK(settings IS NULL OR json_valid(settings)),
+    revision TEXT,
+    areas TEXT CHECK(areas IS NULL OR json_valid(areas))
 );
 
 CREATE TABLE IF NOT EXISTS overlay_preview_samples (

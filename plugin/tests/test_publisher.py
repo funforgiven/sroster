@@ -1012,6 +1012,47 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(worker.call_args.kwargs["args"], (config, target, stale["id"], False))
             self.assertEqual(json.loads(base.read_text())["Auto Mastery"]["Gap"], 8)
 
+    def test_training_settings_and_saved_areas_keep_native_paths_and_conditions_local(self):
+        fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "training-fields.json"
+        catalog = json.loads(fields_path.read_text())
+        self.assertEqual(
+            {field["key"]: (field["unit"], field.get("max")) for field in catalog},
+            {f"loop.{key}": rule for key, rule in self.plugin.TRAINING_FIELDS["loop"].items()},
+        )
+        loop = {
+            "Collision Detection": True, "DontWalkAround": False, "Skip Town Script": False,
+            "Only Repair Equipped": True, "Conditions": [{"private": True}],
+            "Script": {
+                "West": {"Enabled": False, "Region": -1, "X": 15, "Y": -72, "Z": 0,
+                         "Radius": 35, "Pick Radius": 12, "Path": "C:/private/route.txt", "Data": ["private"]},
+                "East": {"Enabled": True, "X": 0, "Path": "", "Radius": True},
+            },
+        }
+        native = {"Loop": loop, "Other": {"unmapped": 7}}
+        self.assertEqual(self.plugin.saved_training_areas(native), [
+            {"name": "East", "enabled": True, "x": 0.0, "has_script": False},
+            {"name": "West", "enabled": False, "region": 65535, "x": 15.0, "y": -72.0, "z": 0.0,
+             "radius": 35.0, "pick_radius": 12.0, "has_script": True},
+        ])
+        self.assertEqual(self.plugin.saved_training_areas({"Loop": {"Script": {}}}), [])
+        self.assertIsNone(self.plugin.saved_training_areas({"Loop": {"Script": []}}))
+        current = self.plugin.training_fields(native)
+        changes = {"loop.Collision Detection": False, "loop.DontWalkAround": True, "loop.Skip Town Script": True}
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        revision = self.plugin.training_revision(session, "Hunt", current)
+        command = {"action": "set_training", "parameters": {
+            "profile": "Hunt", "expected_revision": revision, "changes": changes,
+        }}
+        desired, updated = self.plugin.prepare_profile_edit(self.config, {}, command, native)
+        self.assertEqual(desired, {**current, **changes})
+        self.assertEqual(updated["Loop"]["Script"], loop["Script"])
+        self.assertEqual(updated["Loop"]["Conditions"], loop["Conditions"])
+        self.assertTrue(updated["Loop"]["Only Repair Equipped"])
+        self.assertEqual(updated["Other"], native["Other"])
+        self.assertIsNone(self.plugin.edit_training(native, current, {"loop.Collision Detection": 0}))
+        self.assertIsNone(self.plugin.edit_training(native, current, {"loop.Use Reverse Return Dead": True}))
+        self.assertIsNone(self.plugin.prepare_profile_edit(self.config, {}, command, updated))
+
     def test_party_settings_preserve_native_lists_flags_and_unrelated_values(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "party-fields.json"
         catalog = json.loads(fields_path.read_text())

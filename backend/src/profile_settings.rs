@@ -16,6 +16,8 @@ use crate::{
     telemetry::{ReportTarget, hex_revision, installation_hash, profile_name},
 };
 
+mod training;
+
 #[derive(Serialize, Deserialize)]
 struct Field {
     section: String,
@@ -53,6 +55,9 @@ static TOWN: LazyLock<Vec<Field>> = LazyLock::new(|| {
 static PARTY: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("party-fields.json")).expect("valid party field catalog")
 });
+static TRAINING: LazyLock<Vec<Field>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("training-fields.json")).expect("valid training field catalog")
+});
 
 #[derive(Clone, Copy)]
 pub(crate) enum Panel {
@@ -60,6 +65,7 @@ pub(crate) enum Panel {
     Attack,
     Town,
     Party,
+    Training,
 }
 
 impl Panel {
@@ -69,6 +75,7 @@ impl Panel {
             Self::Attack => &ATTACK,
             Self::Town => &TOWN,
             Self::Party => &PARTY,
+            Self::Training => &TRAINING,
         }
     }
 
@@ -82,6 +89,7 @@ impl Panel {
             Self::Attack => ("attack_frames", "attack_edit_revision", "attack_edit_keys"),
             Self::Town => ("town_frames", "town_edit_revision", "town_edit_keys"),
             Self::Party => ("party_settings_frames", "party_edit_revision", "party_edit_keys"),
+            Self::Training => ("training_frames", "training_edit_revision", "training_edit_keys"),
         }
     }
 
@@ -91,6 +99,7 @@ impl Panel {
             "set_attack" => Some(Self::Attack),
             "set_town" => Some(Self::Town),
             "set_party" => Some(Self::Party),
+            "set_training" => Some(Self::Training),
             _ => None,
         }
     }
@@ -101,6 +110,7 @@ impl Panel {
             "attack" => Some(Self::Attack),
             "town" => Some(Self::Town),
             "party_settings" => Some(Self::Party),
+            "training_settings" => Some(Self::Training),
             _ => None,
         }
     }
@@ -128,6 +138,7 @@ pub struct Frame {
     profile: String,
     values: Option<Map<String, Value>>,
     revision: Option<String>,
+    areas: Option<Vec<training::SavedArea>>,
 }
 
 pub(crate) fn valid(panel: Panel, key: &str, value: &Value) -> bool {
@@ -243,7 +254,7 @@ fn party_list_edit(previous: &Value, value: &Value, unit: &str) -> bool {
 }
 
 pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64, parameters: &Value) -> Result<bool> {
-    let Some(panel @ (Panel::Attack | Panel::Town | Panel::Party)) = Panel::for_action(action) else {
+    let Some(panel @ (Panel::Attack | Panel::Town | Panel::Party | Panel::Training)) = Panel::for_action(action) else {
         return Ok(true);
     };
     let (table, _, _) = panel.storage();
@@ -281,6 +292,7 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
         || frame.revision.as_deref().is_some_and(|revision| {
             !hex_revision(revision) || frame.values.as_ref().is_none_or(Map::is_empty)
         })
+        || frame.areas.as_ref().is_some_and(|areas| !matches!(panel, Panel::Training) || !training::valid(areas))
     {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -306,6 +318,10 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
             ON CONFLICT(character) DO UPDATE SET installation=excluded.installation,account=excluded.account,
                 profile=excluded.profile,at=excluded.at,settings=excluded.settings,revision=excluded.revision"),
             params![character,installation,account,frame.profile,frame.target.at,frame.values.map(|o|Value::Object(o).to_string()),frame.revision])?;
+        if matches!(panel, Panel::Training) {
+            let areas = frame.areas.map(|areas| json!(areas).to_string());
+            tx.execute("UPDATE training_frames SET areas=?1 WHERE character=?2", params![areas, character])?;
+        }
         tx.commit()?;Ok(())
     }).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -315,13 +331,22 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
     let user = auth::user(&app, &headers).await?;
     let (table, revision_key, _) = panel.storage();
     let result=app.db(move|db|{
+        let training = matches!(panel, Panel::Training);
+        let areas_column = if training { "p.areas" } else { "NULL" };
         let sql=format!("SELECT json_extract(c.latest,'$.profile'),p.at,p.settings,
-            CASE WHEN p.revision=json_extract(c.latest,'$.{revision_key}') THEN p.revision END FROM sroster_character c LEFT JOIN {table} p
+            CASE WHEN p.revision=json_extract(c.latest,'$.{revision_key}') THEN p.revision END,
+            {areas_column} FROM sroster_character c LEFT JOIN {table} p
             ON p.character=c.id AND p.installation=c.installation_id AND p.account IS c.account_id AND p.profile=json_extract(c.latest,'$.profile')
             WHERE {VISIBLE} AND c.id=?2");
-        let (profile,at,settings,revision):(Option<String>,Option<i64>,Option<String>,Option<String>)=db.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+        let (profile,at,settings,revision,areas):(Option<String>,Option<i64>,Option<String>,Option<String>,Option<String>)=db.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
         let values:Option<Value>=settings.map(|raw|serde_json::from_str(&raw)).transpose().map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Profile settings unavailable."))?;
-        Ok(json!({"profile":profile,"at":at,"values":values,"revision":revision,"fields":panel.fields()}))
+        let mut result=json!({"profile":profile,"at":at,"values":values,"revision":revision,"fields":panel.fields()});
+        if training {
+            let areas=areas.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()
+                .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Saved training areas unavailable."))?;
+            result["areas"]=json!(areas);
+        }
+        Ok(result)
     }).await?;
     Ok(Json(result))
 }
@@ -342,6 +367,10 @@ pub async fn party(State(app): State<App>, Path(id): Path<i64>, headers: HeaderM
     get(Panel::Party, app, id, headers).await
 }
 
+pub async fn training_settings(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    get(Panel::Training, app, id, headers).await
+}
+
 pub async fn ingest_protection(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Protection, app, headers, frame).await
 }
@@ -356,6 +385,10 @@ pub async fn ingest_town(State(app): State<App>, headers: HeaderMap, Json(frame)
 
 pub async fn ingest_party(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Party, app, headers, frame).await
+}
+
+pub async fn ingest_training(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest(Panel::Training, app, headers, frame).await
 }
 
 #[cfg(test)]

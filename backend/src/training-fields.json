@@ -1,0 +1,10 @@
+[
+  {"section":"Collision","key":"loop.Collision Detection","label":"Enable collision detection in the training area","unit":"toggle"},
+  {"section":"Collision","key":"loop.Navigate Obstacles","label":"Navigate around obstacles","unit":"toggle"},
+  {"section":"Collision","key":"loop.Nav Disable Guide","label":"Disable Guide and Advice NPCs","unit":"toggle"},
+  {"section":"Options","key":"loop.DontWalkAround","label":"Don't walk around","unit":"toggle"},
+  {"section":"Options","key":"loop.StayInTrainingArea","label":"Stay in the training area","unit":"toggle"},
+  {"section":"Options","key":"loop.Use Reverse Return Dead","label":"Use a reverse return scroll after dying","unit":"toggle"},
+  {"section":"Options","key":"loop.Use Reverse Return Loop","label":"Use a reverse return scroll after returning to town","unit":"toggle"},
+  {"section":"Script","key":"loop.Skip Town Script","label":"Skip the town script entirely","unit":"toggle"}
+]

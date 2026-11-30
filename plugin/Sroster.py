@@ -379,6 +379,14 @@ TOWN_FIELDS = {
     },
 }
 
+TRAINING_SECTIONS = {"loop": "Loop"}
+TRAINING_FIELDS = {
+    "loop": {key: ("toggle", None) for key in (
+        "Collision Detection", "Navigate Obstacles", "Nav Disable Guide", "DontWalkAround",
+        "StayInTrainingArea", "Use Reverse Return Dead", "Use Reverse Return Loop", "Skip Town Script",
+    )},
+}
+
 PARTY_SECTIONS = {"party": "Party"}
 PARTY_FIELDS = {
     "party": {
@@ -435,6 +443,10 @@ def town_fields(profile):
     return read_profile_fields(profile, TOWN_SECTIONS, TOWN_FIELDS)
 
 
+def training_fields(profile):
+    return read_profile_fields(profile, TRAINING_SECTIONS, TRAINING_FIELDS)
+
+
 def party_fields(profile):
     native = profile.get("Party") if isinstance(profile, dict) else None
     if not isinstance(native, dict):
@@ -460,6 +472,10 @@ def town_revision(session, profile, values):
 
 def party_revision(session, profile, values):
     return mastery_revision(session, "party:" + profile, values)
+
+
+def training_revision(session, profile, values):
+    return mastery_revision(session, "training:" + profile, values)
 
 
 def valid_party_list_edit(previous, desired, unit):
@@ -501,6 +517,10 @@ def edit_attack(saved, current, changes):
 
 def edit_town(saved, current, changes):
     return edit_profile_fields(saved, current, changes, TOWN_SECTIONS, TOWN_FIELDS)
+
+
+def edit_training(saved, current, changes):
+    return edit_profile_fields(saved, current, changes, TRAINING_SECTIONS, TRAINING_FIELDS)
 
 
 def edit_party(saved, current, changes):
@@ -546,9 +566,37 @@ def training_snapshot(profile, area):
     return snapshot
 
 
+def saved_training_definitions(profile):
+    loop = profile.get("Loop") if isinstance(profile, dict) else None
+    return loop.get("Script") if isinstance(loop, dict) else None
+
+
+def saved_training_areas(profile):
+    definitions = saved_training_definitions(profile)
+    if not isinstance(definitions, dict) or len(definitions) > 128:
+        return None
+    areas = []
+    for name, source in definitions.items():
+        if not valid_label(name) or not isinstance(source, dict) or type(source.get("Enabled")) is not bool:
+            return None
+        area = {"name": name, "enabled": source["Enabled"]}
+        region = source.get("Region")
+        if type(region) is int and -32768 <= region <= 65535:
+            area["region"] = region % 65536
+        for field, key, minimum, maximum in (("x", "X", -1e6, 1e6), ("y", "Y", -1e6, 1e6),
+                                               ("z", "Z", -1e6, 1e6), ("radius", "Radius", 0, 1e16),
+                                               ("pick_radius", "Pick Radius", 0, 1e16)):
+            value = source.get(key)
+            if type(value) in (int, float) and minimum <= value <= maximum:
+                area[field] = float(value)
+        if isinstance(source.get("Path"), str):
+            area["has_script"] = bool(source["Path"].strip())
+        areas.append(area)
+    return sorted(areas, key=lambda area: area["name"])
+
+
 def training_choices(profile, snapshot):
-    loop = profile.get("Loop") if profile is not None else None
-    scripts = loop.get("Script") if isinstance(loop, dict) else None
+    scripts = saved_training_definitions(profile)
     if not isinstance(scripts, dict) or not 1 <= len(scripts) <= 128:
         return None
     areas = {name: definition for name, definition in scripts.items()
@@ -1960,7 +2008,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     for panel, reader, fingerprint in (("protection", protection_fields, protection_revision),
                                         ("attack", attack_fields, attack_revision),
                                         ("town", town_fields, town_revision),
-                                        ("party", party_fields, party_revision)):
+                                        ("party", party_fields, party_revision),
+                                        ("training", training_fields, training_revision)):
         values = reader(profile)
         revision = None
         if (values and writable_profile and data.get("bot_controls") is True
@@ -2000,13 +2049,14 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         prior = last_containers[2]
     if protection is not None:
         for panel, (values, revision) in frames.items():
-            sample = (identity, data.get("game_session"), active_profile, values, revision, scope[-1])
+            extra = {"areas": saved_training_areas(profile)} if panel == "training" else {}
+            sample = (identity, data.get("game_session"), active_profile, values, revision, extra, scope[-1])
             prior_frame = last_profile_settings.get(panel)
-            if panel != "protection" and values is None and prior_frame is None:
+            if panel != "protection" and values is None and extra.get("areas") is None and prior_frame is None:
                 continue
             if prior_frame is None or sample != prior_frame[0] or now >= prior_frame[1]:
                 try:
-                    post(config, dict(envelope, profile=active_profile, values=values, revision=revision),
+                    post(config, dict(envelope, profile=active_profile, values=values, revision=revision, **extra),
                          panel, scope[-1])
                     last_profile_settings[panel] = (sample, now + 300)
                 except (OSError, ValueError):
@@ -2790,12 +2840,14 @@ PROFILE_WRITES = {
     "set_attack": ("attack", "changes"),
     "set_town": ("town", "changes"),
     "set_party": ("party", "changes"),
+    "set_training": ("training", "changes"),
 }
 PROFILE_FIELD_WRITES = {
     "set_protection": (protection_fields, protection_revision, edit_protection),
     "set_attack": (attack_fields, attack_revision, edit_attack),
     "set_town": (town_fields, town_revision, edit_town),
     "set_party": (party_fields, party_revision, edit_party),
+    "set_training": (training_fields, training_revision, edit_training),
 }
 
 
