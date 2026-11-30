@@ -2,7 +2,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     roster::VISIBLE,
-    telemetry::{installation_hash, label},
+    telemetry::{Previous, installation_hash, label},
 };
 use axum::{
     Json,
@@ -13,20 +13,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
-
-#[derive(Default)]
-pub struct Previous {
-    pub account: Option<i64>,
-    pub at: i64,
-    pub received: i64,
-    pub xp_samples: String,
-    pub dead: Option<bool>,
-    pub botting: Option<bool>,
-    pub level: Option<i64>,
-    pub gold: Option<i64>,
-    pub job_level: Option<i64>,
-    pub job_type: Option<String>,
-}
 
 pub fn record_report(
     db: &Connection,

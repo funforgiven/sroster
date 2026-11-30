@@ -76,7 +76,7 @@ async fn public_sources_have_independent_scopes_and_revocation() {
     let data = response(api.clone().oneshot(get(panel)).await.unwrap()).await;
     assert_eq!(
         data["panels"][0],
-        json!({"name":"Character 1","level":114,"xp":123,"job_level":4,"job_xp":15,"session":{"deaths":0,"drops":1,"carried_gold_change":null}})
+        json!({"name":"Character 1","level":114,"xp":123,"job_level":4,"job_xp":15,"session":{"deaths":0,"drops":1,"carried_gold_change":null,"xp_change":null,"kills":null}})
     );
     assert_eq!(data["drops"], json!([]));
     let cards = response(api.clone().oneshot(get(drops)).await.unwrap()).await;

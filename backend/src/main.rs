@@ -9,6 +9,7 @@ mod live;
 mod map;
 mod notes;
 mod overlays;
+mod progress;
 mod reminders;
 mod roster;
 mod schedules;
@@ -154,6 +155,7 @@ fn router(state: db::App) -> Router {
             "/api/schedules/{id}",
             axum::routing::put(schedules::save).delete(schedules::remove),
         )
+        .route("/api/history/summary", get(progress::daily))
         .route("/api/history", get(history::list))
         .route("/api/items", get(items::search))
         .route("/api/party", get(roster::party))

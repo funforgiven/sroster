@@ -1,7 +1,4 @@
-use crate::{
-    db::App,
-    history::{Previous, record_report},
-};
+use crate::{db::App, history::record_report, telemetry::Previous};
 use serde_json::json;
 
 #[tokio::test]

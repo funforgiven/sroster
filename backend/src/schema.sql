@@ -214,3 +214,19 @@ CREATE TABLE IF NOT EXISTS character_level_times (
     event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
     elapsed INTEGER NOT NULL CHECK(elapsed>0)
 );
+
+CREATE TABLE IF NOT EXISTS progress_intervals (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    at INTEGER NOT NULL,
+    since INTEGER,
+    from_level INTEGER,
+    level INTEGER NOT NULL,
+    xp_gain REAL,
+    levels_gain REAL,
+    sp_change REAL,
+    gold_change INTEGER,
+    kills INTEGER,
+    bot_seconds INTEGER,
+    PRIMARY KEY(character, at)
+);

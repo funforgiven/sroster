@@ -205,6 +205,24 @@ fn experience(samples: &mut Vec<Sample>, report: &Report, values: &mut Map<Strin
     }
 }
 
+#[derive(Default)]
+pub struct Previous {
+    pub account: Option<i64>,
+    pub at: i64,
+    pub received: i64,
+    pub xp_samples: String,
+    pub dead: Option<bool>,
+    pub botting: Option<bool>,
+    pub level: Option<i64>,
+    pub gold: Option<i64>,
+    pub job_level: Option<i64>,
+    pub job_type: Option<String>,
+    pub xp: Option<f64>,
+    pub max_xp: Option<f64>,
+    pub sp: Option<f64>,
+    pub kills: Option<i64>,
+}
+
 pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -> Result<bool> {
     if report.version != 1
         || report.at.abs_diff(now) > 75
@@ -219,11 +237,18 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     let publisher = crate::installations::Publisher::for_report(&tx, &token_hash, now)?;
     let (install, owner) = (publisher.id, publisher.owner);
     let previous = tx.query_row(
-        "SELECT reported_at,unixepoch(received_at),xp_samples,account_id,json_extract(latest,'$.dead'),
-         json_extract(latest,'$.botting'),json_extract(latest,'$.level'),CAST(json_extract(latest,'$.gold') AS INTEGER),json_extract(latest,'$.job_level'),json_extract(latest,'$.job_type')
-         FROM sroster_character WHERE owner_id=?1 AND server=?2 AND name=?3",
-         params![owner,report.server,report.name], |r| Ok(crate::history::Previous{at:r.get(0)?,received:r.get(1)?,
-            xp_samples:r.get(2)?,account:r.get(3)?,dead:r.get(4)?,botting:r.get(5)?,level:r.get(6)?,gold:r.get(7)?,job_level:r.get(8)?,job_type:r.get(9)?})
+        "SELECT reported_at,unixepoch(received_at),xp_samples,account_id,latest FROM sroster_character
+         WHERE owner_id=?1 AND server=?2 AND name=?3",
+        params![owner,report.server,report.name], |r| {
+            let raw:String=r.get(4)?;
+            let latest:Value=serde_json::from_str(&raw).map_err(|e|rusqlite::Error::FromSqlConversionFailure(4,rusqlite::types::Type::Text,Box::new(e)))?;
+            Ok(Previous{at:r.get(0)?,received:r.get(1)?,xp_samples:r.get(2)?,account:r.get(3)?,
+                dead:latest["dead"].as_bool(),botting:latest["botting"].as_bool(),
+                level:latest["level"].as_i64(),gold:latest["gold"].as_i64(),
+                job_level:latest["job_level"].as_i64(),job_type:latest["job_type"].as_str().map(str::to_owned),
+                xp:latest["xp"].as_f64(),max_xp:latest["max_xp"].as_f64(),
+                sp:latest["sp"].as_f64(),kills:latest["kill_count"].as_i64()})
+        }
     ).optional()?;
     if let Some(old) = &previous {
         if report.at == old.at {
@@ -268,6 +293,14 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         report.at,
         now,
         previous.as_ref(),
+        &measurements,
+    )?;
+    crate::progress::record(
+        &tx,
+        target,
+        account,
+        report.at,
+        previous_state.filter(|p| now - p.received <= 90),
         &measurements,
     )?;
     crate::reminders::report(

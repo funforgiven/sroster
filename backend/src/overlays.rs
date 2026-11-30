@@ -215,8 +215,10 @@ fn data(
                     count(*) FILTER (WHERE kind IN ('drop','rare_drop')),sum(amount-previous) FILTER (WHERE kind='gold')
                     FROM character_events WHERE character=?1 AND account IS ?2 AND id>?4 AND at>=?3",
                     params![id,account,started,after_event],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-                panel["session"] =
-                    json!({"deaths":deaths,"drops":items,"carried_gold_change":gold});
+                let (xp,kills):(Option<f64>,Option<i64>)=db.query_row(
+                    "SELECT sum(xp_gain),sum(kills) FROM progress_intervals WHERE character=?1 AND account IS ?2 AND since>=?3",
+                    params![id,account,started],|r|Ok((r.get(0)?,r.get(1)?)))?;
+                panel["session"] = json!({"deaths":deaths,"drops":items,"carried_gold_change":gold,"xp_change":xp,"kills":kills});
             }
             panels.push(panel);
         }
