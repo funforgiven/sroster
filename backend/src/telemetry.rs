@@ -218,6 +218,9 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         }
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true) {
+        if let Some(revision) = input.get("mastery_edit_revision").and_then(Value::as_str).filter(|v| hex_revision(v)) {
+            out.insert("mastery_edit_revision".into(), json!(revision));
+        }
         for field in ["leave_party_revision", "job_suit_on_revision", "job_suit_off_revision"] {
             if let Some(revision) = input.get(field).and_then(Value::as_str).filter(|v| hex_revision(v)) {
                 out.insert(field.into(), json!(revision));

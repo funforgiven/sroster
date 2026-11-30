@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE, telemetry::label};
+use crate::commands::mastery::AutoMastery;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +49,72 @@ struct Pet {
 struct Observation {
     quests: Option<Vec<Quest>>,
     pets: Option<Vec<Pet>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mastery: Option<Mastery>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Discipline {
+    id: NonZeroU32,
+    name: String,
+    level: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LearnedSkill {
+    id: NonZeroU32,
+    name: String,
+    mastery: Option<NonZeroU32>,
+    level: Option<u8>,
+    active: Option<bool>,
+    can_cast: Option<bool>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SkillBook {
+    id: NonZeroU32,
+    mastery: NonZeroU32,
+    series: Option<u16>,
+    name: String,
+    required_level: u8,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Mastery {
+    profile: Option<String>,
+    disciplines: Option<Vec<Discipline>>,
+    skills: Option<Vec<LearnedSkill>>,
+    catalog: Option<Vec<SkillBook>>,
+    auto: Option<AutoMastery>,
+    edit_revision: Option<String>,
+}
+
+impl Mastery {
+    fn valid(&self) -> bool {
+        let mut disciplines = HashSet::new();
+        let mut learned = HashSet::new();
+        let mut books = HashSet::new();
+        self.profile.as_deref().is_none_or(crate::telemetry::profile_name)
+            && self.disciplines.as_ref().is_none_or(|rows| rows.len() <= 32 && rows.iter().all(|row| {
+                disciplines.insert(row.id) && label(&row.name, 120) && optional_label(&row.category)
+            }))
+            && self.skills.as_ref().is_none_or(|rows| rows.len() <= 512 && rows.iter().all(|row| {
+                learned.insert(row.id) && label(&row.name, 120)
+            }))
+            && self.catalog.as_ref().is_none_or(|rows| rows.len() <= 768 && rows.iter().all(|row| {
+                books.insert(row.id) && label(&row.name, 120) && row.required_level > 0
+            }))
+            && self.auto.as_ref().is_none_or(|value| value.valid(false))
+            && self.edit_revision.as_deref().is_none_or(|value| {
+                self.profile.is_some() && self.auto.is_some() && crate::telemetry::hex_revision(value)
+            })
+    }
 }
 
 fn optional_label(value: &Option<String>) -> bool {
@@ -66,7 +133,7 @@ impl Observation {
         })) && self.pets.as_ref().is_none_or(|rows| rows.len() <= 16 && rows.iter().all(|pet| {
             optional_label(&pet.name) && optional_label(&pet.code) && pet.level != Some(0)
                 && pet.hp.zip(pet.hp_max).is_none_or(|(hp, max)| hp <= max.get())
-        }))
+        })) && self.mastery.as_ref().is_none_or(Mastery::valid)
     }
 }
 

@@ -1,5 +1,6 @@
 mod actions;
 pub(crate) mod alchemy;
+pub(crate) mod mastery;
 pub mod batch;
 use crate::{
     auth,

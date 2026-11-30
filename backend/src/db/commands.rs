@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 24 {
+    if version >= 25 {
         return Ok((false, false));
     }
     let commands = tx
@@ -95,14 +95,15 @@ mod tests {
 
     #[test]
     fn upgrading_keeps_queue_order_schedule_links_and_original_accounts() {
-        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23] {
+        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24] {
             check_command_upgrade(version);
         }
     }
 
     fn check_command_upgrade(version: i64) {
         let mut db = Connection::open_in_memory().unwrap();
-        let schema = include_str!("../schema.sql").replace(",'add_alchemy_plus','start_alchemy','stop_alchemy','clear_alchemy_queue'", "");
+        let schema = include_str!("../schema.sql").replace(",'set_auto_mastery'", "");
+        let schema = if version < 24 { schema.replace(",'add_alchemy_plus','start_alchemy','stop_alchemy','clear_alchemy_queue'", "") } else { schema };
         let schema = if version < 22 { schema.replace(",'start_trade','stop_trade'", "") } else { schema };
         let schema = if version < 21 { schema.replace(",'leave_party','job_suit_on','job_suit_off'", "") } else { schema };
         let schema = if version < 20 { schema.replace(",'reverse_return'", "") } else { schema };
@@ -137,9 +138,13 @@ mod tests {
                 VALUES('previous-leave','req-10',1,1,1,'leave_party','done',0,60),
                       ('previous-suit','req-11',1,1,1,'job_suit_on','dispatched',0,60);").unwrap();
         }
-        if version == 23 {
+        if version >= 23 {
             db.execute_batch("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
                 VALUES('previous-trade','req-14',1,1,1,'start_trade','done',0,60);").unwrap();
+        }
+        if version == 24 {
+            db.execute_batch("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES('previous-alchemy','req-16',1,1,1,'add_alchemy_plus','dispatched',0,60);").unwrap();
         }
         initialize(&mut db).unwrap();
         assert_eq!(
@@ -184,6 +189,8 @@ mod tests {
                   ('trade-stop','req-13',1,1,1,'stop_trade','queued',0,60);
             INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
             VALUES('alchemy','req-15',1,1,1,'add_alchemy_plus','queued',0,60);
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('auto-mastery','req-17',1,1,1,'set_auto_mastery','queued',0,60);
             UPDATE schedules SET action='disconnect';").unwrap();
         if version >= 19 {
             assert_eq!(db.query_row("SELECT action FROM gameplay_commands WHERE id='previous-trace'", [], |r| r.get::<_, String>(0)).unwrap(), "stop_trace");
@@ -195,8 +202,11 @@ mod tests {
             assert_eq!(db.query_row("SELECT status FROM gameplay_commands WHERE id='previous-suit'", [], |r| r.get::<_, String>(0)).unwrap(), "dispatched");
             assert_eq!(db.query_row("SELECT count(*) FROM command_accounts WHERE command IN ('previous-leave','previous-suit') AND account=2", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
         }
-        if version == 23 {
+        if version >= 23 {
             assert_eq!(db.query_row("SELECT a.account FROM command_accounts a JOIN gameplay_commands g ON g.id=a.command WHERE g.id='previous-trade' AND g.status='done'", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        }
+        if version == 24 {
+            assert_eq!(db.query_row("SELECT status FROM gameplay_commands WHERE id='previous-alchemy'", [], |r| r.get::<_,String>(0)).unwrap(), "dispatched");
         }
         assert_eq!(
             db.query_row(
@@ -217,7 +227,7 @@ mod tests {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
                 .unwrap(),
-            24
+            25
         );
     }
 }

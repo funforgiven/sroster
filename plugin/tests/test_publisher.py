@@ -915,6 +915,103 @@ class PublisherTests(unittest.TestCase):
             self.assertTrue(dispatch({**fresh, "expected_camp": None, "revision": no_camp["training_area_revision"]}))
             self.assertEqual(native.call_count, 2)
 
+    def test_mastery_catalog_joins_unlearned_books_only_from_matching_local_game_data(self):
+        import sqlite3
+        config_dir = self.root / "Config"
+        data_dir = self.root / "Data"
+        config_dir.mkdir()
+        data_dir.mkdir()
+        connector = sqlite3.connect(data_dir / "Legion.db3")
+        try:
+            connector.executescript("""
+                CREATE TABLE mastery(id INTEGER, type TEXT);
+                CREATE TABLE skills(id INTEGER, group_id INTEGER, mastery INTEGER, skillgroup INTEGER,
+                                    name TEXT, level INTEGER, servername TEXT);
+                INSERT INTO mastery VALUES(3,'Force');
+                INSERT INTO skills VALUES(100,20,3,1,'Aura ',20,'KNOWN'),(101,20,3,1,'Aura ',24,'MORE'),
+                    (201,30,3,2,'Future skill',55,'LATER'),(202,35,9,1,'Wrong class',20,'OTHER');
+            """)
+        finally:
+            connector.close()
+        with patch.object(self.plugin, "CONFIG", config_dir / "Sroster.json"):
+            cfg = {"mastery_catalogs": {"Legion": "Legion.db3"}}
+            native = {100: {"name": "Aura ", "mastery": 3, "level": 20, "servername": "KNOWN"}}
+            snapshot = self.plugin.mastery_observation(cfg, {"server": "Legion"}, {3: {"name": "Fire", "level": 22}}, native)
+            self.assertEqual(snapshot["disciplines"][0]["category"], "Force")
+            self.assertEqual(snapshot["catalog"], [
+                {"id": 20, "mastery": 3, "series": 1, "name": "Aura ", "required_level": 20},
+                {"id": 30, "mastery": 3, "series": 2, "name": "Future skill", "required_level": 55},
+            ])
+            native[100]["servername"] = "INCOMPATIBLE"
+            self.assertIsNone(self.plugin.read_mastery_catalog(cfg, "Legion", [3], native))
+            cfg["mastery_catalogs"]["Legion"] = "../Legion.db3"
+            self.assertIsNone(self.plugin.read_mastery_catalog(cfg, "Legion", [3], native))
+
+    def test_mastery_handoff_merges_only_supported_settings_into_the_flushed_profile(self):
+        from uuid import uuid4
+        target = {"server": "Legion", "name": "Blade"}
+        me = self.plugin.get_character_data()
+        config = {**self.config, "command_characters": [{**target, "settings": ["auto_mastery"]}]}
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        self.plugin.get_profile.return_value = ""
+        base = self.root / "Legion_Blade.json"
+        hold = self.root / "Legion_Blade.SrosterMasteryWrite.json"
+        initial = {"Auto Mastery": {"Gap": 0, "Mastery": ["Fire"], "Skill": ["Shield"], "Other": 3},
+                   "Other Settings": {"threshold": 42}}
+        base.write_text(json.dumps(initial))
+
+        def switch(profile):
+            if profile == self.plugin.MASTERY_HOLD:
+                flushed = json.loads(base.read_text())
+                flushed["Other Settings"]["threshold"] = 50
+                base.write_text(json.dumps(flushed))
+            self.plugin.get_profile.return_value = profile
+            native_path.return_value = str(hold if profile == self.plugin.MASTERY_HOLD else base)
+            return True
+
+        with patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(base)) as native_path, \
+             patch.object(self.plugin.phBot, "get_skills", create=True, return_value={24: {"name": "Shield"}, 25: {"name": "Aura "}}), \
+             patch.object(self.plugin.phBot, "set_profile", create=True, side_effect=switch) as toggle, \
+             patch.object(self.plugin.threading, "Thread") as worker:
+            old = self.plugin.saved_mastery(initial)
+            revision = self.plugin.mastery_revision(self.plugin.game_session_id(self.plugin.game_epoch), "", old)
+            desired = {"gap": 3, "masteries": ["Fire"], "skills": ["Aura ", "Shield"]}
+            command = {**target, "action": "set_auto_mastery", "id": str(uuid4()), "expires": int(time.time()) + 50,
+                       "_local_session": (scope, self.plugin.game_epoch),
+                       "parameters": {"profile": "", "expected_revision": revision, "settings": desired}}
+            self.plugin.pending.put((config, target, command))
+            self.plugin.handle_command()
+            toggle.assert_called_once_with(self.plugin.MASTERY_HOLD)
+            worker.assert_not_called()
+            self.assertTrue(self.plugin.mastery_writer.tick())
+            self.assertFalse(self.plugin.mastery_writer.tick())
+            self.assertEqual(worker.call_args.kwargs["args"], (config, target, command["id"], True))
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+            current = json.loads(base.read_text())
+            self.assertEqual(self.plugin.saved_mastery(current), desired)
+            self.assertEqual(current["Auto Mastery"]["Other"], 3)
+            self.assertEqual(current["Other Settings"]["threshold"], 50)
+            self.assertEqual(self.plugin.saved_mastery(json.loads(base.with_suffix(".json.sroster.bak").read_text())), old)
+            self.assertFalse(hold.exists())
+
+            worker.reset_mock()
+            self.plugin.mastery_writer.next_restore = 0
+            revision = self.plugin.mastery_revision(self.plugin.game_session_id(self.plugin.game_epoch), "", desired)
+            stale = {**command, "id": str(uuid4()), "parameters": {
+                "profile": "", "expected_revision": revision, "settings": {**desired, "gap": 4},
+            }}
+            self.plugin.pending.put((config, target, stale))
+            self.plugin.handle_command()
+            current = json.loads(base.read_text())
+            current["Auto Mastery"]["Gap"] = 8
+            base.write_text(json.dumps(current))
+            self.assertTrue(self.plugin.mastery_writer.tick())
+            self.assertFalse(self.plugin.mastery_writer.tick())
+            self.assertEqual(worker.call_args.kwargs["args"], (config, target, stale["id"], False))
+            self.assertEqual(json.loads(base.read_text())["Auto Mastery"]["Gap"], 8)
+
     def test_alchemy_queue_revalidates_item_and_tracks_only_confirmed_native_commands(self):
         from uuid import uuid4
         target = {"server": "Legion", "name": "Blade"}

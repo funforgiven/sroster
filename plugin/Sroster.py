@@ -32,6 +32,7 @@ import os
 import re
 import queue
 import ssl
+import tempfile
 import threading
 import time
 import uuid
@@ -497,6 +498,110 @@ def pet_observations(native):
     return sorted(rows, key=lambda pet: (pet["kind"], pet["model"] or 0, pet["name"] or "")) if rows or not native else None
 
 
+AUTO_MASTERY_FIELDS = {"gap": "Gap", "masteries": "Mastery", "skills": "Skill"}
+MASTERY_KEY = os.urandom(32)
+mastery_catalog_cache = None
+
+
+def mastery_settings(values, unique=False):
+    if not isinstance(values, dict) or set(values) != set(AUTO_MASTERY_FIELDS):
+        return None
+    if social_int(values["gap"], 0, 9) is None:
+        return None
+    for key, limit in (("masteries", 32), ("skills", 256)):
+        rows = values[key]
+        if not isinstance(rows, list) or len(rows) > limit or not all(valid_label(name) for name in rows):
+            return None
+        if unique and len(set(rows)) != len(rows):
+            return None
+    return values
+
+
+def saved_mastery(profile):
+    part = profile.get("Auto Mastery") if isinstance(profile, dict) else None
+    if isinstance(part, dict):
+        return mastery_settings({key: part.get(native) for key, native in AUTO_MASTERY_FIELDS.items()})
+    return None
+
+
+def mastery_revision(session, profile, settings):
+    raw = json.dumps([session, profile, settings], sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+    return hashlib.blake2s(raw.encode("ascii"), key=MASTERY_KEY).hexdigest()
+
+
+def read_mastery_catalog(config, server, ids, native_skills):
+    global mastery_catalog_cache
+    sources = config.get("mastery_catalogs")
+    filename = sources.get(server) if isinstance(sources, dict) else None
+    if not isinstance(filename, str) or not re.fullmatch(r"[a-zA-Z0-9_. -]{1,120}\.db3", filename) or not ids:
+        return None
+    try:
+        import sqlite3
+    except ImportError:
+        return None
+    try:
+        root = (CONFIG.parent.resolve().parent / "Data").resolve(strict=True)
+        path = (root / filename).resolve(strict=True)
+        if path.parent != root or not path.is_file():
+            return None
+        info = path.stat()
+        known = []
+        if isinstance(native_skills, dict):
+            for skill_id, skill in native_skills.items():
+                if (social_int(skill_id, 1, 2**32 - 1) is not None and isinstance(skill, dict)
+                        and skill.get("mastery") in ids and valid_label(skill.get("servername"))):
+                    known.append((skill_id, skill["servername"]))
+        signature = (path, info.st_mtime_ns, info.st_size, tuple(ids), tuple(sorted(known)[:12]))
+        if mastery_catalog_cache is not None and mastery_catalog_cache[0] == signature:
+            return mastery_catalog_cache[1]
+        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+        try:
+            for skill_id, code in signature[-1]:
+                if db.execute("SELECT servername FROM skills WHERE id=?", (skill_id,)).fetchone() != (code,):
+                    return None
+            binds = ",".join("?" for _ in ids)
+            categories = dict(db.execute("SELECT id,type FROM mastery WHERE id IN (" + binds + ")", ids))
+            books = {}
+            for group, mastery, series, name, level in db.execute(
+                "SELECT group_id,mastery,skillgroup,name,level FROM skills WHERE mastery IN (" + binds + ")"
+                " AND level BETWEEN 1 AND 255 AND group_id>0 ORDER BY level,id LIMIT 25000", ids
+            ):
+                if social_int(group, 1, 2**32 - 1) is not None and valid_label(name) and group not in books:
+                    books[group] = {"id": group, "mastery": mastery, "series": social_int(series, 0, 65535),
+                                    "name": name, "required_level": level}
+                    if len(books) > 768:
+                        return None
+            result = categories, list(books.values())
+        finally:
+            db.close()
+        mastery_catalog_cache = signature, result
+        return result
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        return None
+
+
+def mastery_observation(config, me, native_masteries, native_skills):
+    disciplines = None
+    if isinstance(native_masteries, dict) and len(native_masteries) <= 32:
+        disciplines = [{"id": key, "name": row["name"], "level": social_int(row.get("level"), 0, 255)}
+                       for key, row in sorted(native_masteries.items(), key=lambda pair: str(pair[0]))
+                       if social_int(key, 1, 2**32 - 1) is not None and isinstance(row, dict) and valid_label(row.get("name"))]
+    learned = None
+    if isinstance(native_skills, dict) and len(native_skills) <= 512:
+        learned = [{"id": key, "name": row["name"], "mastery": social_int(row.get("mastery"), 1, 2**32 - 1),
+                    "level": social_int(row.get("level"), 0, 255), "active": social_flag(row.get("active")),
+                    "can_cast": social_flag(row.get("can_cast"))}
+                   for key, row in native_skills.items()
+                   if social_int(key, 1, 2**32 - 1) is not None and isinstance(row, dict) and valid_label(row.get("name"))]
+    catalog = read_mastery_catalog(config, me["server"], [row["id"] for row in disciplines or []], native_skills)
+    books = None
+    if catalog is not None:
+        categories, books = catalog
+        for row in disciplines:
+            row["category"] = social_label(categories.get(row["id"]))
+    return {"disciplines": disciplines, "skills": learned, "catalog": books}
+
+
 def map_markers(objects, me):
     if not isinstance(objects, dict):
         return None
@@ -559,7 +664,7 @@ def gold_merchant(npcs, me):
 UNREAD_AREA = object()
 
 
-def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social=None):
+def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social=None, mastery_config=None):
     bag = get_inventory() or {}
     slots = bag.get("items") or []
     weapon = slots[6] if len(slots) > 6 else None
@@ -575,6 +680,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     )
     area = (get_training_area() if native_area is UNREAD_AREA else native_area) or {}
     native_party = get_party()
+    native_masteries = get_mastery()
     party = {p["name"].strip() for p in native_party.values()
              if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"].strip()} if isinstance(native_party, dict) else set()
     if social is not None:
@@ -631,7 +737,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
         party_size=len(party | {me["name"]}),
         masteries={
             v["name"]: v["level"]
-            for v in (get_mastery() or {}).values()
+            for v in (native_masteries or {}).values()
             if v.get("name") and v.get("level")
         },
         buffs=sorted(
@@ -689,6 +795,8 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
         containers.update(collect_containers(me, slots, storage, pets))
         data["activity"] = {"quests": quest_observations(optional_read("get_quests"), npcs),
                             "pets": pet_observations(pets)}
+        if mastery_config is not None:
+            data["activity"]["mastery"] = mastery_observation(mastery_config, me, native_masteries, optional_read("get_skills"))
     return data
 
 
@@ -739,7 +847,12 @@ def post(config, data, route="report", expected_credential=None):
     body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and "activity" in data:
         # Keep the existing report limit and roster delivery even with a large quest dictionary.
-        body = payload_bytes({**data, "activity": {**data["activity"], "quests": None}})
+        activity = {**data["activity"]}
+        if isinstance(activity.get("mastery"), dict):
+            activity["mastery"] = {**activity["mastery"], "catalog": None}
+            body = payload_bytes({**data, "activity": activity})
+        if len(body) > 65536:
+            body = payload_bytes({**data, "activity": {**activity, "quests": None}})
         if len(body) > 65536:
             body = payload_bytes({key: value for key, value in data.items() if key != "activity"})
     req = request.Request(endpoint, body,
@@ -1423,9 +1536,16 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         if evidence is not None:
             data.update(evidence)
     training_read = training is not None and protection is not None
-    profile = read_native_profile(*protection) if training_read else None
+    profile = read_native_profile(*protection) if protection is not None else None
     if training_read:
         data.update(training_choices(profile, training) or {})
+    mastery = data.get("activity", {}).get("mastery")
+    if mastery is not None and valid_profile_name(data.get("profile")):
+        settings = saved_mastery(profile)
+        mastery.update(profile=data["profile"], auto=settings)
+        if settings is not None and data["profile"] != MASTERY_HOLD and setting_enabled(config, data, "auto_mastery", "set_profile"):
+            revision = mastery_revision(data["game_session"], data["profile"], settings)
+            mastery["edit_revision"] = data["mastery_edit_revision"] = revision
     send(config, data, scope[-1])
     if outcome != "sent":
         last_containers = None
@@ -1456,7 +1576,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     if last_containers and last_containers[0] == identity and now < last_containers[1]:
         prior = last_containers[2]
     if protection is not None:
-        values = protection_fields(profile if training_read else read_native_profile(*protection))
+        values = protection_fields(profile)
         sample = (identity, data.get("profile"), values)
         if last_protection is None or sample != last_protection[0] or now >= last_protection[1]:
             try:
@@ -2192,7 +2312,7 @@ def profile_filename(me, profile):
 def available_profiles(config, me, current):
     if not setting_enabled(config, me, "profile", "set_profile"):
         return []
-    if not valid_profile_name(current):
+    if not valid_profile_name(current) or current == MASTERY_HOLD:
         return []
     stem = me["server"] + "_" + me["name"]
     if not stem or any(ch in '<>:"/\\|?*' for ch in stem):
@@ -2217,7 +2337,7 @@ def available_profiles(config, me, current):
                     options.add("")
                 elif name[:len(prefix)].casefold() == prefix.casefold():
                     profile = name[len(prefix):-5]
-                    if profile and valid_profile_name(profile):
+                    if profile and profile.casefold() != MASTERY_HOLD.casefold() and valid_profile_name(profile):
                         options.add(profile)
                 if len(options) > 128:
                     return []
@@ -2229,6 +2349,208 @@ def available_profiles(config, me, current):
 def same_game_session(config, me, cmd):
     scope = event_scope(config, me["server"], me["name"], me.get("account_id"))
     return active_game_frame and active_game_frame[0] == scope and cmd.get("_local_session") == (scope, game_epoch)
+
+
+MASTERY_HOLD = "SrosterMasteryWrite"
+
+
+def mastery_files(me, profile):
+    root = CONFIG.parent.resolve()
+    base = root / profile_filename(me, profile)
+    hold = root / profile_filename(me, MASTERY_HOLD)
+    if base.parent != root or hold.parent != root or base == hold or not base.is_file() or base.is_symlink():
+        return None
+    return base, hold, hold.with_suffix(".sroster-recovery")
+
+
+def active_profile_is(profile, path):
+    native = optional_read("get_config_path")
+    return get_profile() == profile and isinstance(native, str) and not path.is_symlink() and Path(native).resolve() == path
+
+
+def replace_profile(path, profile):
+    handle, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".sroster-", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(profile, stream, ensure_ascii=False, allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def mastery_marker(path, me):
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 2048:
+            return None
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or any(record.get(key) != me.get(key) for key in ("server", "name", "account_id")):
+        return None
+    profile = record.get("profile")
+    return profile if valid_profile_name(profile) and profile.casefold() != MASTERY_HOLD.casefold() else None
+
+
+def mastery_saved_options(config, me, desired, current):
+    snapshot = mastery_observation(config, me, optional_read("get_mastery"), optional_read("get_skills"))
+    for field, rows in (("masteries", snapshot["disciplines"] or []),
+                        ("skills", (snapshot["skills"] or []) + (snapshot["catalog"] or []))):
+        known = {row["name"] for row in rows} | set(current[field])
+        if not set(desired[field]).issubset(known):
+            return False
+    return True
+
+
+class MasteryWriter:
+    def __init__(self):
+        self.job = None
+        self.next_restore = 0
+        self.recover_until = None
+
+    def start(self, config, target, me, command):
+        if self.job or not setting_enabled(config, me, "auto_mastery", "set_profile") or not same_game_session(config, me, command):
+            return False
+        parameters = command.get("parameters")
+        if not isinstance(parameters, dict) or set(parameters) != {"profile", "expected_revision", "settings"}:
+            return False
+        profile = parameters["profile"]
+        desired = mastery_settings(parameters["settings"], unique=True)
+        if not valid_profile_name(profile) or profile.casefold() == MASTERY_HOLD.casefold() or desired is None:
+            return False
+        paths = mastery_files(me, profile)
+        if paths is None or not active_profile_is(profile, paths[0]):
+            return False
+        base, hold, marker = paths
+        saved = read_native_profile(str(base), base.name)
+        current = saved_mastery(saved)
+        revision = parameters["expected_revision"]
+        if (current is None or current == desired or revision != mastery_revision(game_session_id(game_epoch), profile, current)
+                or not mastery_saved_options(config, me, desired, current)):
+            return False
+        if marker.exists() and mastery_marker(marker, me) is not None:
+            self.cleanup(hold, marker)
+        if hold.exists() or hold.is_symlink() or marker.exists() or marker.is_symlink():
+            return False
+        with marker.open("x", encoding="utf-8") as stream:
+            json.dump({**target, "account_id": me.get("account_id"), "profile": profile}, stream)
+        created = False
+        try:
+            with hold.open("x", encoding="utf-8") as stream:
+                created = True
+                json.dump(saved, stream, ensure_ascii=False, allow_nan=False)
+        except (OSError, ValueError):
+            if created:
+                hold.unlink(missing_ok=True)
+            marker.unlink()
+            raise
+        self.job = {"config": config, "target": target, "command": command, "profile": profile, "base": base, "hold": hold,
+                    "marker": marker, "stage": "hold", "success": False, "until": time.monotonic() + 15}
+        try:
+            phBot.set_profile(MASTERY_HOLD)
+        except Exception:
+            pass  # Use the observed profile to decide whether the handoff happened.
+        return None
+
+    def cleanup(self, hold, marker):
+        if not hold.is_symlink() and not marker.is_symlink():
+            hold.unlink(missing_ok=True)
+            marker.unlink(missing_ok=True)
+
+    def patch(self, job, me):
+        config = read_config()
+        command = job["command"]
+        if (config != job["config"] or time.time() >= command["expires"] or not same_game_session(config, me, command)
+                or not setting_enabled(config, me, "auto_mastery", "set_profile")):
+            return False
+        base = job["base"]
+        saved = read_native_profile(str(base), base.name)
+        current = saved_mastery(saved)
+        parameters = command["parameters"]
+        if (current is None or parameters["expected_revision"] != mastery_revision(game_session_id(game_epoch), job["profile"], current)
+                or not mastery_saved_options(config, me, parameters["settings"], current)):
+            return False
+        replace_profile(base.with_suffix(base.suffix + ".sroster.bak"), saved)
+        if read_native_profile(str(base), base.name) != saved or not active_profile_is(MASTERY_HOLD, job["hold"]):
+            return False
+        saved["Auto Mastery"].update({field: parameters["settings"][key] for key, field in AUTO_MASTERY_FIELDS.items()})
+        replace_profile(base, saved)
+        return True
+
+    def restore(self, profile):
+        now = time.monotonic()
+        if now >= self.next_restore:
+            self.next_restore = now + 2
+            try:
+                phBot.set_profile(profile)
+            except Exception:
+                pass
+
+    def tick(self):
+        global next_report
+        job = self.job
+        if game_loading:
+            self.job = None
+            return False
+        if job is None:
+            if get_profile() != MASTERY_HOLD:
+                self.recover_until = None
+                return False
+            me = optional_read("get_character_data") or {}
+            if not me.get("server") or not me.get("name"):
+                return False
+            hold = CONFIG.parent.resolve() / profile_filename(me, MASTERY_HOLD)
+            if hold.parent != CONFIG.parent.resolve() or not active_profile_is(MASTERY_HOLD, hold):
+                return False
+            profile = mastery_marker(hold.with_suffix(".sroster-recovery"), me)
+            if profile is not None and mastery_files(me, profile) is not None:
+                if self.recover_until is None:
+                    self.recover_until = time.monotonic() + 15
+                self.restore(profile)
+                return time.monotonic() < self.recover_until
+            return False
+        me = optional_read("get_character_data") or {}
+        if not me.get("server") or not me.get("name") or not same_game_session(job["config"], me, job["command"]):
+            self.job = None
+            return False
+        if active_profile_is(MASTERY_HOLD, job["hold"]):
+            if job["stage"] == "hold":
+                if time.monotonic() < job["until"]:
+                    try:
+                        job["success"] = self.patch(job, me)
+                    except (OSError, ValueError, RuntimeError):
+                        job["success"] = False
+                job["stage"] = "restore"
+                job["until"] = time.monotonic() + 15
+            self.restore(job["profile"])
+            if time.monotonic() >= job["until"]:
+                self.job = None  # The marker allows recovery on a later tick or reload.
+            return True
+        original_active = active_profile_is(job["profile"], job["base"])
+        current = get_profile()
+        if (job["stage"] == "hold" and current in (None, job["profile"], MASTERY_HOLD)
+                and time.monotonic() < job["until"]):
+            return True
+        if not original_active and current in (None, MASTERY_HOLD):
+            if time.monotonic() >= job["until"]:
+                self.job = None
+            return True
+        self.job = None
+        self.cleanup(job["hold"], job["marker"])
+        command = job["command"]
+        observed = saved_mastery(read_native_profile(str(job["base"]), job["base"].name)) if original_active else None
+        success = job["success"] and observed == command["parameters"]["settings"]
+        next_report = 0
+        if time.time() >= command["expires"]:
+            return False
+        threading.Thread(target=acknowledge, args=(job["config"], job["target"], command["id"], success),
+                         kwargs={"expected_credential": command["_local_session"][0][-1]}, daemon=True).start()
+        return False
+
+
+mastery_writer = MasteryWriter()
 
 
 def change_profile(config, me, cmd):
@@ -2317,6 +2639,10 @@ def handle_command():
                 success = change_training_area(cfg, me, cmd)
             elif cmd.get("action") == "set_profile":
                 success = change_profile(cfg, me, cmd)
+            elif cmd.get("action") == "set_auto_mastery":
+                success = mastery_writer.start(cfg, target, me, cmd)
+                if success is None:
+                    return
             elif cmd.get("action") in ("start_trace", "stop_trace"):
                 success = change_trace(cfg, me, cmd)
             elif cmd.get("action") in ("start_trade", "stop_trade"):
@@ -2357,7 +2683,7 @@ def handle_command():
     except Exception:
         success = False
     ack_options = {}
-    if cmd.get("action") in ("reverse_return", "start_trade", "stop_trade", *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
+    if cmd.get("action") in ("set_auto_mastery", "reverse_return", "start_trade", "stop_trade", *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
     threading.Thread(target=acknowledge, args=(config, target, command_id, success),
                      kwargs=ack_options, daemon=True).start()
@@ -2370,7 +2696,16 @@ def event_loop():
     if disconnect_request is not None and time.time() >= disconnect_request[3]:
         disconnect_request = None
     check_native_transitions()
+    try:
+        if mastery_writer.tick():
+            return
+    except (OSError, ValueError, RuntimeError):
+        if mastery_writer.job is not None:
+            mastery_writer.job = None
+            return
     handle_command()
+    if mastery_writer.job:
+        return
     handle_route()
     chat_capture.dispatch_send()
     now = time.monotonic()
@@ -2388,7 +2723,7 @@ def event_loop():
                     nearby = {}
                     social = {}
                     native_area = get_training_area()
-                    payload = collect(me, containers, nearby, native_area=native_area, social=social)
+                    payload = collect(me, containers, nearby, native_area=native_area, social=social, mastery_config=active_config)
                     observe_game_frame(active_config, payload)
                     chat_capture.advertise_send(active_config, me, payload)
                     payload["bot_controls"] = matches(active_config.get("command_characters"), me)
