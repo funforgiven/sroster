@@ -1,0 +1,113 @@
+use crate::{auth, db::App, router, tests::fixture};
+use axum::{body::{Body, to_bytes}, http::Request};
+use rusqlite::params;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+async fn read(app: &App, session: &str, path: &str) -> (u16, Value) {
+    let response = router(app.clone()).oneshot(Request::get(path)
+        .header("cookie", format!("sroster_session={session}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    let status = response.status().as_u16();
+    let body = to_bytes(response.into_body(), 128_000).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+const MARKERS: &str = "/api/characters/1/map/events";
+
+#[tokio::test]
+async fn event_positions_keep_the_original_point_and_current_viewer_scope() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let now = chrono::Utc::now().timestamp();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1",[digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,latest=json_object('region',12) WHERE id=1",[now])?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples) VALUES
+            (2,'Bard','Legion',1,1,CURRENT_TIMESTAMP,?1,'{\"region\":13}','[]'),
+            (3,'Cleric','Legion',1,1,CURRENT_TIMESTAMP,?1,'{\"region\":12}','[]'),
+            (4,'Blade','Another server',1,1,CURRENT_TIMESTAMP,?1,'{\"region\":12}','[]')", [now])?;
+        db.execute_batch("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2),('read',4,2);
+            INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(10,'Legion',15,1);")?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let publish = async |name: &str, server: &str, events: Vec<Value>| {
+        service.clone().oneshot(Request::post("/v1/events")
+            .header("authorization",format!("Bearer {token}")).header("content-type","application/json")
+            .body(Body::from(json!({"name":name,"server":server,"at":now,"events":events}).to_string()))
+            .unwrap()).await.unwrap().status()
+    };
+    let event = |kind:&str, time:i64, region:u16, x:f64| json!({
+        "id":Uuid::new_v4(),"kind":kind,"at":time,"position":{"region":region,"x":x,"y":40},
+    });
+    let death = event("death",now-10,12,22.5);
+    let mut retry = death.clone();
+    retry["position"]["x"] = json!(999);
+    assert_eq!(publish("Blade","Legion",vec![death,event("drop",now-3610,12,32.0),
+        event("drop",now-10,14,31.0)]).await,204);
+    assert_eq!(publish("Blade","Legion",vec![retry]).await,204);
+    assert_eq!(publish("Bard","Legion",vec![event("rare_drop",now-12,12,17.0)]).await,204);
+    assert_eq!(publish("Cleric","Legion",vec![event("death",now-12,12,900.0)]).await,204);
+    assert_eq!(publish("Blade","Another server",vec![event("death",now-12,12,901.0)]).await,204);
+    assert_eq!(publish("Blade","Legion",vec![event("attack",now-12,12,77.0)]).await,400);
+    assert_eq!(publish("Blade","Legion",vec![event("death",now-12,12,1_000_001.0)]).await,400);
+    let legacy = json!({"id":Uuid::new_v4(),"kind":"death","at":now-12});
+    assert_eq!(publish("Blade","Legion",vec![legacy]).await,204);
+
+    assert_eq!(read(&app,"",MARKERS).await.0,401);
+    assert_eq!(read(&app,&friend,"/api/characters/3/map/events").await.0,404);
+    assert_eq!(read(&app,&friend,&format!("{MARKERS}?hours=2")).await.0,400);
+    let initial = read(&app,&friend,MARKERS).await.1;
+    assert_eq!((initial["server"].as_str(),initial["region"].as_u64()),(Some("Legion"),Some(12)));
+    assert_eq!(initial["markers"].as_array().unwrap().len(),2);
+    assert_eq!(initial["markers"][0]["x"],22.5);
+    assert_eq!(initial["markers"][1]["character"],"Bard");
+    assert_eq!(initial["markers"][1]["x"],17.0);
+    assert!(initial["markers"][1]["account"].is_null());
+    let equipment = read(&app,&friend,&format!("{MARKERS}?hours=6&deaths=false&rares=false")).await.1;
+    assert_eq!(equipment["markers"].as_array().unwrap().len(),1);
+    assert_eq!(equipment["markers"][0]["kind"],"drop");
+
+    app.db(move |db| {
+        db.execute("UPDATE sroster_character SET account_id=10 WHERE id=2", [])?;
+        db.execute("INSERT INTO character_events(character,event_key,at,kind) VALUES(1,'expired-map',?1,'death')", [now-86401])?;
+        db.execute("INSERT INTO map_event_positions VALUES(?1,1,12,10,11)",[db.last_insert_rowid()])?;
+        super::prune(db, now)?;
+        assert_eq!(db.query_row("SELECT count(*) FROM character_events WHERE event_key='expired-map'",[],|r|r.get::<_,i64>(0))?,1);
+        assert_eq!(db.query_row("SELECT count(*) FROM map_event_positions WHERE event IN (
+            SELECT id FROM character_events WHERE event_key='expired-map')",[],|r|r.get::<_,i64>(0))?,0);
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&app,&friend,MARKERS).await.1["markers"].as_array().unwrap().len(),1);
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    assert_eq!(read(&app,&friend,MARKERS).await.0,404);
+}
+
+#[tokio::test]
+async fn event_filters_are_personal_and_independent() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let hash = auth::digest(&owner);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", params![hash])?;
+        Ok(())
+    }).await.unwrap();
+    let initial = read(&app,&friend,"/api/map/preferences").await.1;
+    assert_eq!(initial["events"],json!({"visible":false,"hours":1,"deaths":true,"rares":true,"equipment":true}));
+    let put = async |change: Value, csrf: &str| router(app.clone()).oneshot(Request::put("/api/map/preferences/events")
+        .header("cookie",format!("sroster_session={friend}")).header("content-type","application/json").header("x-csrf-token",csrf)
+        .body(Body::from(change.to_string())).unwrap()).await.unwrap().status();
+    assert_eq!(put(json!({"hours":1}),"incorrect").await,403);
+    assert_eq!(put(json!({"hours":2}),"fixture-csrf").await,400);
+    assert_eq!(put(json!({}),"fixture-csrf").await,400);
+    let (a,b) = tokio::join!(put(json!({"visible":true,"hours":12}),"fixture-csrf"),put(json!({"deaths":false}),"fixture-csrf"));
+    assert_eq!((a.as_u16(),b.as_u16()),(200,200));
+    assert_eq!(read(&app,&friend,"/api/map/preferences").await.1["events"],
+        json!({"visible":true,"hours":12,"deaths":false,"rares":true,"equipment":true}));
+    assert_eq!(read(&app,&owner,"/api/map/preferences").await.1,initial);
+    app.db(|db| { db.execute("INSERT INTO dashboard_pins(player,encoded) VALUES(2,'test')", [])?; Ok(()) }).await.unwrap();
+    assert_eq!(put(json!({"equipment":false}),"fixture-csrf").await,423);
+}

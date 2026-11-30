@@ -122,6 +122,7 @@ struct Event {
     amount: Option<i64>,
     drop_item: Option<DropItem>,
     alchemy_attempt: Option<AlchemyAttempt>,
+    position: Option<crate::map::events::Position>,
 }
 
 #[derive(Deserialize)]
@@ -206,6 +207,7 @@ pub async fn ingest(
                             .is_some_and(|model| (1..=i64::from(u32::MAX)).contains(&model))
                 })
                 || (e.kind == "alchemy_attempt") != e.alchemy_attempt.is_some()
+                || e.position.as_ref().is_some_and(|position| !position.valid(&e.kind))
                 || e.alchemy_attempt.as_ref().is_some_and(|attempt| {
                     attempt.slot < 13 || e.amount.is_some_and(|plus| !(0..=255).contains(&plus))
                 })
@@ -224,7 +226,7 @@ pub async fn ingest(
         // report for this exact publisher and character.
         let disconnect_only =
             !batch.events.is_empty() && batch.events.iter().all(|e| e.kind == "game_disconnect");
-        let (target, _, account) = if disconnect_only {
+        let (target, installation, account) = if disconnect_only {
             batch.target.resolve_with_age(&tx, &hash, 86400)?
         } else {
             batch.target.resolve(&tx, &hash)?
@@ -255,6 +257,9 @@ pub async fn ingest(
             )?;
             if inserted == 1 {
                 let id = tx.last_insert_rowid();
+                if let Some(position) = e.position {
+                    position.save(&tx, id, installation)?;
+                }
                 if let Some(item) = e.drop_item {
                     tx.execute(
                         "INSERT INTO drop_items(event,source,category) VALUES(?1,?2,?3)",

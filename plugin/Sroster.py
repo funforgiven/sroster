@@ -94,6 +94,7 @@ EVENT_TYPES = {
     0: "unique", 1: "hunter", 2: "thief", 3: "transport_death", 4: "attack", 5: "rare_drop",
     6: "drop", 7: "death", 8: "alchemy", 9: "gm",
 }
+MAP_EVENT_TYPES = {"death", "drop", "rare_drop"}
 WEAPONS = {
     "EU_SWORD": "Warrior",
     "EU_TSWORD": "Warrior",
@@ -1360,6 +1361,11 @@ def handle_event(t, data):
         if not config or not me.get("name") or not me.get("server") or not selected(config, me):
             return
         event = {"id": str(uuid.uuid4()), "at": int(time.time()), "kind": kind}
+        if kind in MAP_EVENT_TYPES:
+            region = social_region(me.get("region"))
+            x, y = me.get("x"), me.get("y")
+            if region is not None and all(type(n) in (float, int) and -1_000_000 <= n <= 1_000_000 for n in (x, y)):
+                event["position"] = {"region": region, "x": x, "y": y}
         if kind in ("drop", "rare_drop"):
             model = int(data)
             if not 0 < model < 2**32:

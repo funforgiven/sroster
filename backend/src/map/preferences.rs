@@ -20,12 +20,12 @@ const LAYERS: &[&str] = &[
     "drops",
 ];
 
-fn selection(db: &Connection, player: i64) -> Result<Json<Value>> {
+pub(super) fn selection(db: &Connection, player: i64) -> Result<Json<Value>> {
     let hidden = db
         .prepare("SELECT layer FROM hidden_map_layers WHERE player=?1 ORDER BY layer")?
         .query_map([player], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(Json(json!({"layers":LAYERS,"hidden":hidden})))
+    Ok(Json(json!({"layers":LAYERS,"hidden":hidden,"events":super::events::preferences(db,player)?})))
 }
 
 pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {

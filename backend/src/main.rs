@@ -124,6 +124,7 @@ async fn clock(app: db::App) {
             if app
                 .db(move |db| {
                     gold::prune(db, now)?;
+                    map::events::prune(db, now)?;
                     db.execute("DELETE FROM item_picture_links WHERE expires_at<=?1", [now])?;
                     db.execute("DELETE FROM oidc_deletion_attempts WHERE expires<=?1", [now])?;
                     db.execute("DELETE FROM account_deletion_proofs WHERE expires<=?1", [now])?;
@@ -351,6 +352,8 @@ fn router(state: db::App) -> Router {
         .route("/api/characters/{id}/protection", get(protection::get))
         .route("/api/characters/{id}/containers", get(containers::list))
         .route("/api/map/preferences", get(map::preferences::get))
+        .route("/api/map/preferences/events", axum::routing::put(map::events::set_preferences))
+        .route("/api/characters/{id}/map/events", get(map::events::list))
         .route(
             "/api/map/preferences/{layer}",
             axum::routing::put(map::preferences::set),

@@ -1432,6 +1432,28 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.plugin.event_buffer[-1][1]["drop_item"], {"source":"equipment"})
         self.assertEqual(self.plugin.event_buffer[-1][1]["amount"], 124)
 
+    def test_map_events_snapshot_the_reporter_at_the_callback(self):
+        me = self.plugin.get_character_data.return_value
+        me.update(region=-32761, x=-542.5, y=14)
+        self.plugin.handle_event(7, "")
+        me.update(region=25000, x=10, y=20)
+        self.plugin.handle_event(6, "123")
+        self.plugin.handle_event(5, "456")
+        self.plugin.handle_event(4, "Nearby fixture")
+        me.update(x=float("nan"))
+        self.plugin.handle_event(7, "")
+        me.update(x=500, y=100)
+        report = self.plugin.collect(me)
+        with patch.object(self.plugin, "post") as post:
+            self.plugin.publish_events(self.config, report)
+            sent = post.call_args.args[1]["events"]
+        self.assertEqual([event["kind"] for event in sent], ["death", "drop", "rare_drop", "attack", "death"])
+        self.assertEqual(sent[0]["position"], {"region": 32775, "x": -542.5, "y": 14})
+        self.assertEqual(sent[1]["position"], {"region": 25000, "x": 10, "y": 20})
+        self.assertEqual(sent[2]["position"], sent[1]["position"])
+        self.assertNotIn("position", sent[3])
+        self.assertNotIn("position", sent[4])
+
     def test_disconnect_retries_offline_and_recovery_requires_the_same_selected_identity(self):
         plugin = self.plugin
         report = plugin.collect(plugin.get_character_data())

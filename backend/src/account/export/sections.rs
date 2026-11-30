@@ -37,6 +37,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         l.elapsed AS level_elapsed,d.source AS drop_source,d.category AS drop_category
         FROM character_events e LEFT JOIN character_level_times l ON l.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         WHERE e.id IN events ORDER BY e.id", &[]),
+    ("map_event_positions", "SELECT event,installation,region,x,y FROM map_event_positions
+        WHERE event IN events ORDER BY event", &[]),
     ("alchemy_attempts", "SELECT event,slot,success FROM alchemy_attempts WHERE event IN events ORDER BY event", &[]),
     ("gold", "SELECT character,account,at,balance FROM gold_samples WHERE character IN (SELECT id FROM owned)
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
@@ -85,6 +87,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("layout_adoptions", "SELECT publication,surface,device FROM layout_gallery_uses WHERE player=?1
         ORDER BY surface,device", &[]),
     ("hidden_map_layers", "SELECT layer FROM hidden_map_layers WHERE player=?1 ORDER BY layer", &[]),
+    ("map_event_preferences", "SELECT visible,hours,deaths,rares,equipment FROM map_event_preferences WHERE player=?1", &[]),
     ("alert_preferences", "SELECT revision,in_app,shared,kinds,no_progress_minutes FROM alert_preferences WHERE player=?1", &["kinds"]),
     ("quiet_hours", "SELECT revision,enabled,timezone,starts,ends,exceptions FROM alert_quiet_hours WHERE player=?1", &["exceptions"]),
     ("discord_delivery", "SELECT revision,enabled,webhook IS NOT NULL AS configured FROM discord_alert_settings WHERE player=?1", &[]),

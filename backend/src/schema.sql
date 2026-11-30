@@ -203,6 +203,15 @@ CREATE TABLE IF NOT EXISTS character_events (
 CREATE INDEX IF NOT EXISTS events_by_time ON character_events(at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS events_by_character ON character_events(character,at DESC,id DESC);
 
+CREATE TABLE IF NOT EXISTS map_event_positions (
+    event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    region INTEGER NOT NULL CHECK(region BETWEEN 0 AND 65535),
+    x REAL NOT NULL CHECK(x BETWEEN -1000000 AND 1000000),
+    y REAL NOT NULL CHECK(y BETWEEN -1000000 AND 1000000)
+);
+CREATE INDEX IF NOT EXISTS map_event_positions_by_region ON map_event_positions(region,event);
+
 CREATE TABLE IF NOT EXISTS chat_pairings (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
     installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
@@ -813,6 +822,15 @@ CREATE TABLE IF NOT EXISTS hidden_map_layers (
     player INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
     layer TEXT NOT NULL,
     PRIMARY KEY(player,layer)
+);
+
+CREATE TABLE IF NOT EXISTS map_event_preferences (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    visible INTEGER NOT NULL CHECK(visible IN (0,1)),
+    hours INTEGER NOT NULL CHECK(hours IN (1,6,12,24)),
+    deaths INTEGER NOT NULL CHECK(deaths IN (0,1)),
+    rares INTEGER NOT NULL CHECK(rares IN (0,1)),
+    equipment INTEGER NOT NULL CHECK(equipment IN (0,1))
 );
 
 CREATE TABLE IF NOT EXISTS saved_route_scripts (
