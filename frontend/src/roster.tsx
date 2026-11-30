@@ -189,7 +189,7 @@ export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
         id={id}
         csrf={csrf}
         canWrite={result.data.access !== "read" && m.bot_controls === true}
-        online={m.online}
+        character={m}
       />
       <CharacterInventory id={id} bag={m.inventory} />
       {result.data.access === "owner" && <CharacterLinks id={id} csrf={csrf} />}
