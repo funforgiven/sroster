@@ -391,3 +391,12 @@ body:has(.stream-page) {
   align-items: center;
   gap: 0.4rem;
 }
+
+.profile-settings summary {
+  cursor: pointer;
+  font-size: 1.1rem;
+  font-weight: 650;
+}
+.profile-settings .actions {
+  margin: 0.75rem 0;
+}

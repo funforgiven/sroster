@@ -932,6 +932,63 @@ For each acceptance check, use a disposable phBot profile. Read the original val
 
 </details>
 
+### Saved protection comparisons on 2026-11-30
+
+Each field below was compared between the private Sroster character view and the corresponding SROverseer control. All 45 matched on the Blade. All six publishers delivered complete field sets after the Blade-first rollout. The setting values are available in the authenticated application. Native file writes remain a separate acceptance check.
+
+<details>
+<summary>32 potion and 13 socket-stone comparisons</summary>
+
+| Section | Field | Read comparison | Remaining acceptance check |
+| --- | --- | --- | --- |
+| Potions | Auto use HP | Matched | Edit and restore on a disposable profile. |
+| Potions | HP potion threshold | Matched | Edit and restore on a disposable profile. |
+| Potions | HP potion delay | Matched | Edit and restore on a disposable profile. |
+| Potions | Use HP grains | Matched | Edit and restore on a disposable profile. |
+| Potions | Prefer HP grains | Matched | Edit and restore on a disposable profile. |
+| Potions | Auto sit HP | Matched | Edit and restore on a disposable profile. |
+| Potions | HP sit threshold | Matched | Edit and restore on a disposable profile. |
+| Potions | Auto vigor HP | Matched | Edit and restore on a disposable profile. |
+| Potions | HP vigor threshold | Matched | Edit and restore on a disposable profile. |
+| Potions | HP vigor delay | Matched | Edit and restore on a disposable profile. |
+| Potions | Auto use MP | Matched | Edit and restore on a disposable profile. |
+| Potions | MP potion threshold | Matched | Edit and restore on a disposable profile. |
+| Potions | MP potion delay | Matched | Edit and restore on a disposable profile. |
+| Potions | Use MP grains | Matched | Edit and restore on a disposable profile. |
+| Potions | Prefer MP grains | Matched | Edit and restore on a disposable profile. |
+| Potions | Auto sit MP | Matched | Edit and restore on a disposable profile. |
+| Potions | MP sit threshold | Matched | Edit and restore on a disposable profile. |
+| Potions | Auto vigor MP | Matched | Edit and restore on a disposable profile. |
+| Potions | MP vigor threshold | Matched | Edit and restore on a disposable profile. |
+| Potions | MP vigor delay | Matched | Edit and restore on a disposable profile. |
+| Potions | Auto use universal pills | Matched | Edit and restore on a disposable profile. |
+| Potions | Universal pill delay | Matched | Edit and restore on a disposable profile. |
+| Potions | Auto use purification pills | Matched | Edit and restore on a disposable profile. |
+| Potions | Purification pill delay | Matched | Edit and restore on a disposable profile. |
+| Potions | Auto use Invisibility Detection | Matched | Edit and restore on a disposable profile. |
+| Potions | Auto heal attack pet | Matched | Edit and restore on a disposable profile. |
+| Potions | Attack pet heal threshold | Matched | Edit and restore on a disposable profile. |
+| Potions | Auto heal transport | Matched | Edit and restore on a disposable profile. |
+| Potions | Transport heal threshold | Matched | Edit and restore on a disposable profile. |
+| Potions | Auto use cure potions on pet/transport | Matched | Edit and restore on a disposable profile. |
+| Potions | Auto use HGP potions | Matched | Edit and restore on a disposable profile. |
+| Potions | HGP threshold | Matched | Edit and restore on a disposable profile. |
+| Sockets | Socket Stone of Liberation | Matched | Edit and restore on a disposable profile. |
+| Sockets | Socket Stone of Stamina | Matched | Edit and restore on a disposable profile. |
+| Sockets | Stamina threshold | Matched | Edit and restore on a disposable profile. |
+| Sockets | Socket Stone of Recovery | Matched | Edit and restore on a disposable profile. |
+| Sockets | Recovery threshold | Matched | Edit and restore on a disposable profile. |
+| Sockets | Socket Stone of Magic Power | Matched | Edit and restore on a disposable profile. |
+| Sockets | Magic Power threshold | Matched | Edit and restore on a disposable profile. |
+| Sockets | Socket Stone of Block | Matched | Edit and restore on a disposable profile. |
+| Sockets | Block threshold | Matched | Edit and restore on a disposable profile. |
+| Sockets | Socket Stone of Iron Wall | Matched | Edit and restore on a disposable profile. |
+| Sockets | Iron Wall threshold | Matched | Edit and restore on a disposable profile. |
+| Sockets | Socket Stone of Concentration | Matched | Edit and restore on a disposable profile. |
+| Sockets | Socket Stone of Rapidity | Matched | Edit and restore on a disposable profile. |
+
+</details>
+
 ### Existing monitor baseline
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |
@@ -1009,7 +1066,7 @@ A milestone closes when its Sroster API, browser and corresponding fixture or li
 | Roster and private inventory | Identity and reports | Personal group membership, collapse and character ordering passed. Verify column choices and dashboard layouts. Match avatar, job equipment, sorting and the remaining nonempty containers to phBot. |
 | Events and progress | Character identity and ordered reports | Verify drops against a natural event, level durations, job progression, daily XP and botting time, storage observations and transfer-adjusted gold history. |
 | Gameplay and schedules | Current grants and exact publisher targeting | Exercise per-action settings, full recurrence, town and disconnect on isolated characters and keep a receipt for each outcome. |
-| Character configuration | Gameplay and a disposable profile with a known restore path | Read and round-trip every native setting listed above, including dependent thresholds, lists and ordering. Exercise native save, backup, failure and restoration. |
+| Character configuration | Gameplay and a disposable profile with a known restore path | 45 saved potion and socket readings matched the reference. Round-trip each remaining setting, including dependent thresholds, lists and ordering. Exercise native save, backup, failure and restoration. |
 | Maps and routes | Scoped live spatial observations | Verify terrain and region transitions, nearby actors and events, planner costs, stops, script modes and import/export. |
 | Notes, alert delivery and chat | Access control, native events and durable delivery | Finish note sharing, multi-device push, quiet hours, Discord and encrypted chat with test recipients and channel filters. |
 | Market and public features | Private inventory, current access grants and public field projections | Verify opt-in stall publication and search, share permission changes and OBS sources against an anonymous visitor. |

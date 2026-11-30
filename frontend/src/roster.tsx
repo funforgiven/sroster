@@ -1,3 +1,4 @@
+import { SavedProtection } from "./protection";
 import { OrganizedRoster } from "./roster-organization";
 import { Gameplay } from "./gameplay";
 import { display, CharacterInventory } from "./measurements";
@@ -146,6 +147,7 @@ export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
         canWrite={result.data.access !== "read" && m.bot_controls === true}
         character={m}
       />
+      <SavedProtection key={id} id={id} />
       <CharacterInventory id={id} bag={m.inventory} />
       {result.data.access === "owner" && <CharacterLinks id={id} csrf={csrf} />}
     </>
