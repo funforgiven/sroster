@@ -108,3 +108,13 @@ CREATE TABLE IF NOT EXISTS gameplay_commands (
     UNIQUE (actor, request_id)
 );
 CREATE INDEX IF NOT EXISTS commands_by_target ON gameplay_commands(target, created);
+
+CREATE TABLE IF NOT EXISTS inventory_containers (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id),
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    at INTEGER NOT NULL,
+    contents TEXT CHECK (contents IS NULL OR json_valid(contents)),
+    PRIMARY KEY(character,kind)
+);

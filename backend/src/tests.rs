@@ -524,3 +524,121 @@ async fn commands_require_current_gameplay_scope_and_exact_publisher_target() {
         );
     }
 }
+
+#[tokio::test]
+async fn private_containers_bind_to_the_character_report_and_current_grant() {
+    use serde_json::json;
+    let (_temp, app, friend) = fixture().await;
+    let api = router(app.clone());
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp();
+    app.db(move |db| {
+        db.execute(
+            "UPDATE sroster_installation SET credential_digest=?1 WHERE id=1",
+            [hash],
+        )?;
+        db.execute(
+            "UPDATE sroster_character SET reported_at=?1 WHERE id=1",
+            [at],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let publish = |time: i64, containers: Value| {
+        Request::post("/v1/containers")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"at":time,"name":"Blade","server":"Legion","containers":containers})
+                    .to_string(),
+            ))
+            .unwrap()
+    };
+    let read = || {
+        Request::get("/api/characters/1/containers")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let snapshots = json!({"equipment":{"size":13,"items":[{"slot":6,"name":"Dao","plus":10,"hidden":"private"}]},
+                   "storage":{"size":32,"items":[]},"pickup_pet":null});
+    assert_eq!(
+        api.clone()
+            .oneshot(publish(at - 1, snapshots.clone()))
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    assert_eq!(
+        api.clone()
+            .oneshot(publish(at, snapshots.clone()))
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert_eq!(
+        api.clone()
+            .oneshot(publish(at, json!({"equipment":null})))
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert_eq!(
+        api.clone()
+            .oneshot(publish(
+                at,
+                json!({"guild":{"size":1,"items":[{"slot":1,"name":"invalid"}]}})
+            ))
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(
+        api.clone()
+            .oneshot(publish(at, json!({"chat":{"size":1,"items":[]}})))
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    let reply = api.clone().oneshot(read()).await.unwrap();
+    assert_eq!(reply.status(), 200);
+    let result: Value =
+        serde_json::from_slice(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap();
+    assert!(!result.to_string().contains("private"));
+    assert_eq!(
+        result["containers"]["equipment"]["contents"]["items"][0]["slot"],
+        6
+    );
+    assert_eq!(
+        result["containers"]["storage"]["contents"]["items"],
+        json!([])
+    );
+    assert!(result["containers"]["pickup_pet"]["contents"].is_null());
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(api.clone().oneshot(read()).await.unwrap().status(), 404);
+    app.db(|db| {
+        db.execute(
+            "UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        api.oneshot(publish(at, snapshots)).await.unwrap().status(),
+        401
+    );
+}
