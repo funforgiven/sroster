@@ -1,5 +1,6 @@
 use crate::{
     auth,
+    commands::RECEIPT_STATUS,
     db::{ApiError, App, Result},
     roster::VISIBLE,
 };
@@ -55,8 +56,7 @@ pub async fn list(
         WHERE ?3 AND (c.owned OR e.account IS c.account_id) AND e.at>=unixepoch()-86400 AND e.kind NOT IN ('bot_start','bot_stop')
         UNION ALL
         SELECT g.rowid*2+1,coalesce(g.completed,g.created),c.id,c.name,c.server,'command',g.action,NULL,NULL,NULL,
-        CASE WHEN g.expires<=unixepoch() AND g.status='queued' THEN 'expired'
-             WHEN g.expires<=unixepoch() AND g.status='dispatched' THEN 'unconfirmed' ELSE g.status END,NULL
+        {RECEIPT_STATUS},NULL
         FROM visible c JOIN gameplay_commands g ON g.target=c.id LEFT JOIN command_accounts a ON a.command=g.id
         WHERE ?4 AND (c.owned OR (a.command IS NOT NULL AND a.account IS c.account_id))
           AND coalesce(g.completed,g.created)>=unixepoch()-86400

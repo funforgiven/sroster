@@ -103,8 +103,44 @@ function LocalClock() {
   );
 }
 
+interface ScheduleReceipt {
+  id: string;
+  name: string;
+  server: string;
+  action: string;
+  status: string;
+}
+
+function ScheduleReceipts({ id, at }: { id: string; at: number }) {
+  const result = useQuery({
+    meta: { characterAccess: true },
+    queryKey: ["schedule-receipts", id, at],
+    queryFn: () =>
+      api<{ at: number | null; commands: ScheduleReceipt[] }>(
+        `/api/schedules/${id}/receipts`,
+      ),
+    refetchInterval: 5000,
+  });
+  if (result.isError) return <p role="alert">{result.error.message}</p>;
+  if (!result.data || result.data.at !== at)
+    return <p role="status">Loading results…</p>;
+  if (result.data.commands.length === 0)
+    return <p>No command results available for this run.</p>;
+  return (
+    <ul aria-label="Command results">
+      {result.data.commands.map((command) => (
+        <li key={command.id}>
+          {command.server} · {command.name} — {actions[command.action]} (
+          {command.status})
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function Schedules({ csrf }: { csrf: string }) {
   const [draft, setDraft] = useState<Draft>(blank);
+  const [expanded, setExpanded] = useState<string | null>(null);
   const client = useQueryClient();
   const [notice, setNotice] = useState("");
   const result = useQuery({
@@ -343,6 +379,24 @@ export function Schedules({ csrf }: { csrf: string }) {
                       {s.last_at === null
                         ? "—"
                         : `${when(s.last_at, s.timezone)} · ${s.last_count} queued`}
+                      {s.last_at !== null && s.available && (
+                        <div>
+                          <Button
+                            variant="outline"
+                            aria-expanded={expanded === s.id}
+                            onClick={() =>
+                              setExpanded(expanded === s.id ? null : s.id)
+                            }
+                          >
+                            {expanded === s.id
+                              ? "Hide results"
+                              : "Show results"}
+                          </Button>
+                          {expanded === s.id && (
+                            <ScheduleReceipts id={s.id} at={s.last_at} />
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td>
                       <div className="actions">

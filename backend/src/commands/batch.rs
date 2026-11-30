@@ -1,4 +1,4 @@
-use super::enqueue;
+use super::{RECEIPT_STATUS, enqueue};
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -103,9 +103,7 @@ pub async fn receipts(
     }
     let receipts=app.db(move |db| {
         let tx=db.transaction()?;
-        let mut query=tx.prepare(&format!("SELECT g.id,c.id,g.action,
-            CASE WHEN g.expires<=unixepoch() AND g.status='queued' THEN 'expired'
-                 WHEN g.expires<=unixepoch() AND g.status='dispatched' THEN 'unconfirmed' ELSE g.status END
+        let mut query=tx.prepare(&format!("SELECT g.id,c.id,g.action,{RECEIPT_STATUS}
             FROM gameplay_commands g JOIN sroster_character c ON c.id=g.target
             WHERE {} AND g.id=?2 AND (c.owner_id=?1 OR EXISTS(
               SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS c.account_id))",crate::roster::VISIBLE))?;

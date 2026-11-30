@@ -221,6 +221,7 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/public/stream", get(overlays::public))
         .route("/api/schedules", get(schedules::list))
+        .route("/api/schedules/{id}/receipts", get(schedules::receipts))
         .route(
             "/api/schedules/{id}",
             axum::routing::put(schedules::save).delete(schedules::remove),

@@ -1,6 +1,6 @@
 use crate::{
     auth,
-    commands::PLAY,
+    commands::{PLAY, RECEIPT_STATUS},
     db::{ApiError, App, Result},
 };
 use axum::{
@@ -94,6 +94,46 @@ fn cancel_pending(db: &Connection, id: &str) -> Result<()> {
     db.execute("UPDATE gameplay_commands SET status='cancelled', completed=unixepoch() WHERE status='queued'
         AND id IN (SELECT command FROM schedule_commands WHERE schedule=?1)", [id])?;
     Ok(())
+}
+
+pub async fn receipts(
+    State(app): State<App>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let actor = auth::user(&app, &headers).await?.id;
+    let id = id.to_string();
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        let last: Option<i64> = tx.query_row(
+            "SELECT last_at FROM schedules WHERE id=?1 AND actor=?2",
+            params![id, actor],
+            |row| row.get(0),
+        )?;
+        let Some(at) = last else {
+            return Ok(Json(json!({"at": null, "commands": []})));
+        };
+        let mut query = tx.prepare(&format!(
+            "SELECT g.id,c.id,c.name,c.server,g.action,{RECEIPT_STATUS},g.completed
+             FROM gameplay_commands g JOIN schedule_commands s ON s.command=g.id
+             JOIN sroster_character c ON c.id=g.target
+             JOIN command_accounts a ON a.command=g.id AND a.account IS c.account_id
+             WHERE g.actor=?1 AND g.request_id GLOB ?2 AND s.schedule=?3 AND {PLAY}
+             ORDER BY c.server,c.name,c.id"
+        ))?;
+        let commands = query
+            .query_map(params![actor, format!("schedule/{id}/{at}/*"), id], |row| {
+                Ok(
+                    json!({"id":row.get::<_,String>(0)?, "character":row.get::<_,i64>(1)?,
+                "name":row.get::<_,String>(2)?, "server":row.get::<_,String>(3)?,
+                "action":row.get::<_,String>(4)?, "status":row.get::<_,String>(5)?,
+                "completed":row.get::<_,Option<i64>>(6)?}),
+                )
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Json(json!({"at": at, "commands": commands})))
+    })
+    .await
 }
 
 pub async fn save(

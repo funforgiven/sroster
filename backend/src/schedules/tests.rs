@@ -253,3 +253,100 @@ async fn travel_schedules_dispatch_only_for_the_matching_action_and_current_gran
         Ok(())
     }).await.unwrap();
 }
+
+#[tokio::test]
+async fn receipts_follow_the_last_run_and_current_target_access() {
+    let (_temp, app, friend) = fixture().await;
+    let service = router(app.clone());
+    let selected = Uuid::new_v4();
+    let all_owned = Uuid::new_v4();
+    let owner = auth::random();
+    let owner_hash = auth::digest(&owner);
+    let now = chrono::Utc::now().timestamp();
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_hash])?;
+        db.execute_batch("UPDATE sroster_friendgrant SET access='play';
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',101,1);
+            UPDATE sroster_character SET account_id=1,latest=json_object('bot_controls',1);
+            INSERT INTO sroster_installation VALUES(2,'Other PC','other',CURRENT_TIMESTAMP,NULL,2);")?;
+        for (schedule,target) in [(selected,Some(1)),(all_owned,None)] {
+            db.execute("INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
+                VALUES(?1,2,?2,'start_bot',0,127,'UTC',1,1,?3)",params![schedule.to_string(),target,now])?;
+        }
+        Ok(())
+    }).await.unwrap();
+    let read = |id: Uuid, session: &str| {
+        let request = Request::get(format!("/api/schedules/{id}/receipts"))
+            .header("cookie", format!("sroster_session={session}"))
+            .body(Body::empty())
+            .unwrap();
+        service.clone().oneshot(request)
+    };
+    let results = |id: Uuid| {
+        let reply = read(id, &friend);
+        async move {
+            let reply = reply.await.unwrap();
+            assert_eq!(reply.status(), 200);
+            serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 8192).await.unwrap())
+                .unwrap()
+        }
+    };
+    assert_eq!(results(selected).await, json!({"at":null,"commands":[]}));
+    assert_eq!(read(selected, &owner).await.unwrap().status(), 404);
+    app.db(move |db| {
+        // Both characters joined after the all-owned schedule was created.
+        for (name, enabled) in [("New arrival",true),("Disabled",false)] {
+            db.execute("INSERT INTO sroster_character(server,name,reported_at,received_at,latest,xp_samples,owner_id,installation_id)
+                VALUES('Legion',?1,?2,CURRENT_TIMESTAMP,json_object('bot_controls',?3),'[]',2,2)",
+                params![name,now,enabled])?;
+        }
+        tick(db,now)?;
+        Ok(())
+    }).await.unwrap();
+    let first = results(selected).await;
+    assert_eq!(first["commands"].as_array().unwrap().len(), 1);
+    assert_eq!(first["commands"][0]["name"], "Blade");
+    assert_eq!(first["commands"][0]["status"], "queued");
+    let owned = results(all_owned).await;
+    assert_eq!(owned["commands"].as_array().unwrap().len(), 1);
+    assert_eq!(owned["commands"][0]["name"], "New arrival");
+    app.db(move |db| {
+        db.execute(
+            "UPDATE gameplay_commands SET status='done',completed=?1",
+            [now],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(results(selected).await["commands"][0]["completed"], now);
+    app.db(move |db| {
+        db.execute("UPDATE schedules SET next_at=?1", [now + 1])?;
+        tick(db, now + 1)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let second = results(selected).await;
+    assert_eq!(second["at"], now + 1);
+    assert_eq!(second["commands"].as_array().unwrap().len(), 1);
+    assert_ne!(second["commands"][0]["id"], first["commands"][0]["id"]);
+    app.db(|db| {
+        db.execute(
+            "UPDATE sroster_character SET account_id=NULL WHERE id=1",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(results(selected).await["commands"], json!([]));
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET account_id=1 WHERE id=1", [])?;
+        db.execute("UPDATE sroster_friendgrant SET access='read'", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(results(selected).await["commands"], json!([]));
+}

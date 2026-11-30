@@ -16,6 +16,9 @@ use serde_json::{Value, json};
 
 pub(crate) const PLAY:&str="(c.owner_id=?1 OR EXISTS(SELECT 1 FROM active_friend_grants g WHERE g.grantee_id=?1 AND g.access='play'
     AND (g.character_id=c.id OR g.account_id=c.account_id)))";
+pub(crate) const RECEIPT_STATUS: &str =
+    "CASE WHEN g.expires<=unixepoch() AND g.status='queued' THEN 'expired'
+          WHEN g.expires<=unixepoch() AND g.status='dispatched' THEN 'unconfirmed' ELSE g.status END";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,10 +57,9 @@ pub async fn list(
     Ok(Json(app.db(move|db|{
         let tx=db.transaction()?;
         let (owner,account):(i64,Option<i64>)=tx.query_row(&format!("SELECT c.owner_id,c.account_id FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let mut q=tx.prepare("SELECT id,action,CASE WHEN expires<=unixepoch() AND status='queued' THEN 'expired'
-            WHEN expires<=unixepoch() AND status='dispatched' THEN 'unconfirmed' ELSE status END,
+        let mut q=tx.prepare(&format!("SELECT id,action,{RECEIPT_STATUS},
             created,completed,parameters FROM gameplay_commands g WHERE target=?1 AND (?2 OR EXISTS
-              (SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS ?3)) ORDER BY rowid DESC LIMIT 20")?;
+              (SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS ?3)) ORDER BY rowid DESC LIMIT 20"))?;
         let rows=q.query_map(params![id,user.id==owner,account],|r|Ok(json!({"id":r.get::<_,String>(0)?,"action":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,
             "created":r.get::<_,i64>(3)?,"completed":r.get::<_,Option<i64>>(4)?,"parameters":stored_json(r.get(5)?)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"commands":rows}))
