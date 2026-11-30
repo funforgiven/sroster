@@ -198,8 +198,8 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         return Err(bad());
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let (install,owner):(i64,i64)=tx.query_row("SELECT id,owner_id FROM sroster_installation WHERE credential_digest=?1 AND revoked_at IS NULL",
-        [token_hash],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(auth::unauthenticated)?;
+    let publisher = crate::installations::Publisher::for_report(&tx, &token_hash, now)?;
+    let (install, owner) = (publisher.id, publisher.owner);
     let previous = tx.query_row(
         "SELECT reported_at,unixepoch(received_at),xp_samples,account_id,json_extract(latest,'$.dead'),
          json_extract(latest,'$.botting'),json_extract(latest,'$.level'),CAST(json_extract(latest,'$.gold') AS INTEGER)
@@ -260,6 +260,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         previous_state.is_some_and(|p| p.dead == Some(false)),
         previous_state.is_some_and(|p| p.botting == Some(true)),
     )?;
+    publisher.accept(&tx, &token_hash, now)?;
     tx.commit()?;
     Ok(true)
 }

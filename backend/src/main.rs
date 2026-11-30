@@ -121,6 +121,10 @@ fn router(state: db::App) -> Router {
             post(installations::revoke),
         )
         .route(
+            "/api/installations/{id}/rotation",
+            post(installations::rotate).delete(installations::cancel_rotation),
+        )
+        .route(
             "/api/grants",
             get(sharing::list_grants).post(sharing::grant),
         )

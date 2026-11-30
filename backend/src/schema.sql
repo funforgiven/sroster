@@ -202,3 +202,10 @@ CREATE TABLE IF NOT EXISTS stream_overlays (
     session_at INTEGER NOT NULL,
     session_event INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS installation_rotations (
+    installation INTEGER PRIMARY KEY REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    pending_digest TEXT UNIQUE,
+    expires INTEGER NOT NULL,
+    completed INTEGER
+);

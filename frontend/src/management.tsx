@@ -5,7 +5,13 @@ import { Button } from "./components/ui/button";
 import { api, post, type Item } from "./lib/api";
 import { display, Inventory } from "./measurements";
 
-type Installation = { id: number; name: string; revoked_at: number | null };
+type Installation = {
+  id: number;
+  name: string;
+  revoked_at: number | null;
+  rotation_expires: number | null;
+  rotated_at: number | null;
+};
 type PublicLink = {
   id: number;
   label: string;
@@ -64,11 +70,86 @@ function Revoke({
   );
 }
 
+function Rotation({
+  installation,
+  csrf,
+}: {
+  installation: Installation;
+  csrf: string;
+}) {
+  const client = useQueryClient();
+  const path = `/api/installations/${installation.id}/rotation`;
+  const issue = useWrite<{ token: string; expires: number }>(path, csrf, [
+    "installations",
+  ]);
+  const cancel = useMutation({
+    mutationFn: () =>
+      api(path, { method: "DELETE", headers: { "X-CSRF-Token": csrf } }),
+    onSuccess: async () => {
+      issue.reset();
+      await client.invalidateQueries({ queryKey: ["installations"] });
+    },
+  });
+  return (
+    <div>
+      {installation.rotation_expires ? (
+        <>
+          <p>
+            Replace the credential file on this PC before{" "}
+            {new Date(
+              installation.rotation_expires * 1000,
+            ).toLocaleTimeString()}
+            . Its next new report activates the replacement.
+          </p>
+          {issue.data && (
+            <>
+              <code className="secret">{issue.data.token}</code>
+              <Button variant="outline" onClick={() => issue.reset()}>
+                Hide replacement
+              </Button>
+            </>
+          )}
+          <Button
+            variant="outline"
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate()}
+          >
+            Cancel rotation
+          </Button>
+        </>
+      ) : (
+        <>
+          {installation.rotated_at && (
+            <small>
+              Last rotated{" "}
+              {new Date(installation.rotated_at * 1000).toLocaleString()}
+            </small>
+          )}
+          <Button
+            variant="outline"
+            disabled={issue.isPending}
+            onClick={() => issue.mutate({})}
+          >
+            Rotate credential
+          </Button>
+        </>
+      )}
+      {(issue.error || cancel.error) && (
+        <p role="alert">{(issue.error || cancel.error)?.message}</p>
+      )}
+    </div>
+  );
+}
+
 export function Installations({ csrf }: { csrf: string }) {
   const key = ["installations"];
   const list = useQuery({
     queryKey: key,
     queryFn: () => api<{ installations: Installation[] }>("/api/installations"),
+    refetchInterval: (query) =>
+      query.state.data?.installations.some((i) => i.rotation_expires !== null)
+        ? 3000
+        : false,
   });
   const issue = useWrite<{ id: number; token: string }>(
     "/api/installations",
@@ -96,6 +177,7 @@ export function Installations({ csrf }: { csrf: string }) {
               <br />
               <small>{i.revoked_at ? "Revoked" : "Credential active"}</small>
             </div>
+            {!i.revoked_at && <Rotation installation={i} csrf={csrf} />}
             {!i.revoked_at && (
               <Revoke
                 path={`/api/installations/${i.id}/revoke`}

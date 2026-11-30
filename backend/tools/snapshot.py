@@ -40,6 +40,8 @@ def snapshot(source, destination, restore):
                     if table in tables:
                         db.execute("DELETE FROM " + table)
                 if restore:
+                    if "installation_rotations" in tables:
+                        db.execute("UPDATE installation_rotations SET pending_digest=NULL")
                     if "stream_overlays" in tables:
                         db.execute("UPDATE stream_overlays SET panel_digest=NULL,drops_digest=NULL,revision=revision+1 WHERE panel_digest IS NOT NULL OR drops_digest IS NOT NULL")
                     if "schedules" in tables:
