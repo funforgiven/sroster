@@ -1,7 +1,9 @@
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./lib/api";
 import { Button } from "./components/ui/button";
+import { FlowCardsEditor, type FlowBlock } from "./flow-cards-editor";
+import { useLayoutDevice } from "./lib/layout-device";
 
 import {
   DashboardGrid,
@@ -14,7 +16,7 @@ import {
   type Mode,
 } from "./dashboard-grid";
 
-type Block = { kind: Kind; width: 1 | 2; visible: boolean };
+type Block = FlowBlock<Kind>;
 type Devices = Record<Device, Block[]>;
 type Layout = { id: string; name: string; devices: Devices; grid: Grids };
 type Settings = {
@@ -28,103 +30,12 @@ type Response = {
 };
 const key = ["dashboard-layouts"];
 const path = "/api/roster/layouts";
-const phone = window.matchMedia("(max-width: 760px)");
-function watchPhone(changed: () => void) {
-  phone.addEventListener("change", changed);
-  return () => phone.removeEventListener("change", changed);
-}
 function nextName(layouts: Layout[], base: string) {
   let name = base;
   for (let n = 2; layouts.some((l) => l.name === name); n++)
     name = base.slice(0, 72) + " " + n;
   return name;
 }
-function MoveBlocks({
-  blocks,
-  update,
-  saving,
-}: {
-  blocks: Block[];
-  update: (blocks: Block[]) => void;
-  saving: boolean;
-}) {
-  const [drag, setDrag] = useState<Kind | null>(null);
-  function move(from: Kind, to: Kind) {
-    if (saving || from === to) return;
-    const next = [...blocks];
-    const index = next.findIndex((b) => b.kind === from);
-    const target = next.findIndex((b) => b.kind === to);
-    if (index < 0 || target < 0) return;
-    const [block] = next.splice(index, 1);
-    next.splice(target, 0, block);
-    update(next);
-  }
-  function change(kind: Kind, patch: Partial<Block>) {
-    update(blocks.map((b) => (b.kind === kind ? { ...b, ...patch } : b)));
-  }
-  return (
-    <ol className="layout-blocks" aria-label="Dashboard blocks">
-      {blocks.map((b, i) => (
-        <li
-          key={b.kind}
-          draggable={!saving}
-          onDragStart={(e) => {
-            setDrag(b.kind);
-            e.dataTransfer.setData("text/plain", b.kind);
-            e.dataTransfer.effectAllowed = "move";
-          }}
-          onDragEnd={() => setDrag(null)}
-          onDragOver={(e) => {
-            if (drag) e.preventDefault();
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            if (drag) move(drag, b.kind);
-            setDrag(null);
-          }}
-        >
-          <strong>{titles[b.kind]}</strong>
-          <div className="actions">
-            <Button
-              variant="outline"
-              disabled={saving || i === 0}
-              aria-label={"Move " + titles[b.kind] + " up"}
-              onClick={() => move(b.kind, blocks[i - 1].kind)}
-            >
-              ↑
-            </Button>
-            <Button
-              variant="outline"
-              disabled={saving || i === blocks.length - 1}
-              aria-label={"Move " + titles[b.kind] + " down"}
-              onClick={() => move(b.kind, blocks[i + 1].kind)}
-            >
-              ↓
-            </Button>
-            <Button
-              variant="outline"
-              disabled={saving}
-              aria-label={
-                titles[b.kind] + ": " + b.width + " of 2 columns wide"
-              }
-              onClick={() => change(b.kind, { width: b.width === 2 ? 1 : 2 })}
-            >
-              {b.width}/2
-            </Button>
-            <Button
-              variant="outline"
-              disabled={saving}
-              onClick={() => change(b.kind, { visible: !b.visible })}
-            >
-              {(b.visible ? "Hide " : "Show ") + titles[b.kind]}
-            </Button>
-          </div>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
 export default function DashboardLayout({
   csrf,
   panels,
@@ -137,7 +48,7 @@ export default function DashboardLayout({
   const [edit, setEdit] = useState(false);
   const [device, setDevice] = useState<Device>("computer");
   const [remove, setRemove] = useState(false);
-  const isPhone = useSyncExternalStore(watchPhone, () => phone.matches);
+  const isPhone = useLayoutDevice() === "phone";
   const change = useMutation({
     mutationFn: (
       settings: Settings & {
@@ -340,7 +251,9 @@ export default function DashboardLayout({
               />
             </>
           ) : (
-            <MoveBlocks
+            <FlowCardsEditor
+              label="Dashboard blocks"
+              titles={titles}
               blocks={blocks}
               saving={saving}
               update={(next) =>

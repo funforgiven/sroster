@@ -11,6 +11,8 @@ import { display, CharacterInventory } from "./measurements";
 import { Gameplay } from "./gameplay";
 import { SavedProtection } from "./protection";
 import { CharacterLinks, GrantForm } from "./management";
+import { OverviewLayout } from "./overview-layouts";
+import { describe, type HistoryEvent } from "./lib/history-events";
 
 const CharacterMap = lazy(() => import("./map").then((m) => ({ default: m.CharacterMap })));
 const CharacterStall = lazy(() => import("./market").then((m) => ({ default: m.CharacterStall })));
@@ -19,6 +21,7 @@ const Statistics = lazy(() => import("./statistics"));
 const MarkButton = lazy(() => import("./history-mark"));
 const GuildStorage = lazy(() => import("./guild-storage"));
 const GameChat = lazy(() => import("./chat"));
+const DashboardConsole = lazy(() => import("./dashboard-console"));
 
 const vitals = {
   hp: "HP", hp_max: "Max HP", mp: "MP", mp_max: "Max MP", dead: "Dead",
@@ -33,6 +36,51 @@ const training = {
   radius: "Radius", pick_radius: "Pickup radius", party_size: "Party size", mobs: "Nearby monsters",
 };
 const supplies = { gold: "Gold", bank_gold: "Storage gold", free_slots: "Free slots", potions: "Potions", scrolls: "Scrolls" };
+const pace = { xp_per_hour: "XP per hour", sp_per_hour: "SP per hour", gold_per_hour: "Gold per hour", kills_per_hour: "Kills per hour" };
+
+function RecentCharacterEvents({ id, kind }: { id: number; kind: "drops" | "death" }) {
+  const drops = kind === "drops";
+  const params = new URLSearchParams({ character: String(id), kind, range: "24h" });
+  const result = useQuery({
+    queryKey: ["overview-events", id, kind], meta: { characterAccess: true },
+    queryFn: () => api<{ events: HistoryEvent[] }>("/api/history?" + params),
+    refetchInterval: 15000,
+  });
+  const events = result.data?.events;
+  return <section className="panel">
+    <h2>{drops ? "Last drops" : "Last deaths"}</h2>
+    {result.error ? <p role="alert">{result.error.message}</p>
+      : !events ? <p role="status">Loading recent events…</p>
+      : events.length ? <ul>{events.slice(0, 5).map((event) => {
+        const at = new Date(event.at * 1000);
+        return <li key={event.id}>
+          <time dateTime={at.toISOString()}>{at.toLocaleString()}</time>
+          {drops && ` · ${event.label ?? describe(event)}`}
+        </li>;
+      })}</ul> : <p>No {drops ? "drops" : "deaths"} recorded in the last 24 hours.</p>}
+  </section>;
+}
+
+function PetOverview({ id }: { id: string }) {
+  const result = useQuery({
+    queryKey: ["containers", id], meta: { characterAccess: true },
+    queryFn: () => api<{ containers: Partial<Record<"pickup_pet" | "transport", {
+      contents: { items: unknown[] } | null;
+    }>> }>(`/api/characters/${encodeURIComponent(id)}/containers`),
+    refetchInterval: 15000,
+  });
+  const containers = result.data?.containers;
+  return <section className="panel">
+    <h2>Pet and transport</h2>
+    {result.error ? <p role="alert">{result.error.message}</p>
+      : !containers ? <p role="status">Loading pet and transport…</p>
+      : <dl>{([["pickup_pet", "Pickup pet"], ["transport", "Transport"]] as const).map(([kind, label]) => {
+        const count = containers[kind]?.contents?.items.length;
+        return <div key={kind}><dt>{label}</dt><dd>{count == null ? "Unavailable" : `${count} occupied slots`}</dd></div>;
+      })}</dl>}
+    <Link to="/characters/$id" params={{ id }} search={{ panel: "inventory" }}>Open inventory</Link>
+  </section>;
+}
 
 function Fields({ title, character, fields, showGold = false }: {
   title: string; character: Character; fields: Record<string, string>; showGold?: boolean;
@@ -140,13 +188,36 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
 
   function renderPanel() {
     switch (active) {
-      case "overview": return <div className="columns">
-        <Fields title="Now" character={character} fields={vitals} />
-        <Fields title="Supplies" character={character} fields={supplies} showGold />
-        <Fields title="Training area" character={character} fields={training} />
-        <Fields title="Job" character={character} fields={job} />
-        <Fields title="Equipment and skills" character={character} fields={equipment} />
-      </div>;
+      case "overview": return <OverviewLayout id={character.id} cards={{
+        now: <Fields title="Now" character={character} fields={vitals} />,
+        map: <Suspense fallback={<p role="status">Opening live map…</p>}>
+          <CharacterMap member={{ ...character, access }} draft={mapDraft} onDraft={setMapDraft} />
+        </Suspense>,
+        pace: <Fields title="Pace" character={character} fields={pace} />,
+        drops: <RecentCharacterEvents id={character.id} kind="drops" />,
+        deaths: <RecentCharacterEvents id={character.id} kind="death" />,
+        controls: <section className="panel">
+          <h2>Controls</h2>
+          <div className="actions">
+            <Link to="/characters/$id" params={{ id }} search={{ panel: "training" }}>Open bot controls</Link>
+            <Link to="/characters/$id" params={{ id }} search={{ panel: "players" }}>Nearby players</Link>
+          </div>
+        </section>,
+        supplies: <Fields title="Supplies" character={character} fields={supplies} showGold />,
+        training: <Fields title="Training area" character={character} fields={training} />,
+        party: <Fields title="Party" character={character} fields={{ party_size: "Reported party size" }} />,
+        stall: <Suspense fallback={<p role="status">Opening stall…</p>}>
+          <CharacterStall id={character.id} csrf={csrf} canPublish={owner && unlocked} />
+        </Suspense>,
+        pets: <PetOverview id={id} />,
+        details: <div className="stack">
+          <Fields title="Job" character={character} fields={job} />
+          <Fields title="Equipment and skills" character={character} fields={equipment} />
+        </div>,
+        console: <Suspense fallback={<p role="status">Opening console…</p>}>
+          <DashboardConsole character={character.id} members={[{ ...character, access }]} />
+        </Suspense>,
+      }} />;
       case "statistics": return <>
         {unlocked && <MarkButton characters={[character.id]} csrf={csrf} />}
         <Statistics id={character.id} expanded />

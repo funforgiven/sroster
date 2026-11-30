@@ -6,6 +6,7 @@ import { api } from "./lib/api";
 import { useSession } from "./lib/session";
 import { goldAmount, goldComponents, todayGoldKey, useTodayGold, type GoldSelection } from "./lib/gold";
 import { appearanceKey, appearancePath, useAppearance, type Appearance } from "./lib/appearance";
+import { OverviewLayoutPreferences } from "./overview-layouts";
 
 type Selection = {
   revision: number;
@@ -38,7 +39,10 @@ export function Preferences() {
           Features
         </Link>
       </nav>
-      {section === "appearance" ? <AppearanceSettings /> : <GoldSettings />}
+      {section === "appearance" ? <>
+        <AppearanceSettings />
+        <OverviewLayoutPreferences />
+      </> : <GoldSettings />}
     </>
   );
 }

@@ -34,8 +34,10 @@ function message(e: Entry) {
 
 export default function DashboardConsole({
   members,
+  character,
 }: {
   members: Character[];
+  character?: number;
 }) {
   const [selected, setSelected] = useState("");
   const [kind, setKind] = useState("all");
@@ -43,9 +45,12 @@ export default function DashboardConsole({
   const [open, setOpen] = useState(true);
   const [tab, setTab] = useState<"log" | "chat">("log");
   const [chatCharacter, setChatCharacter] = useState("");
-  const owners = members.filter((character) => character.access === "owner");
+  const owners = members.filter((member) => member.access === "owner" && (character == null || member.id === character));
   const ownsSelection = owners.find((character) => String(character.id) === chatCharacter) ?? owners[0];
-  const target = members.some((c) => String(c.id) === selected) ? selected : "";
+  const activeTab = character != null && !ownsSelection ? "log" : tab;
+  const target = character == null
+    ? (members.some((c) => String(c.id) === selected) ? selected : "")
+    : String(character);
   const params = new URLSearchParams({ source: kind });
   if (target) params.set("character", target);
   if (after) params.set("after", after);
@@ -53,8 +58,8 @@ export default function DashboardConsole({
     queryKey: ["dashboard-console", target, kind, after],
     meta: { characterAccess: true },
     queryFn: () => api<{ events: Entry[] }>("/api/console?" + params),
-    enabled: open && tab === "log",
-    refetchInterval: open && tab === "log" ? 5000 : false,
+    enabled: open && activeTab === "log",
+    refetchInterval: open && activeTab === "log" ? 5000 : false,
   });
   const rows = events.data?.events ?? [];
   return (
@@ -71,31 +76,33 @@ export default function DashboardConsole({
       </div>
       {open && (
         <div className="actions" role="group" aria-label="Console view">
-          <Button variant="outline" aria-pressed={tab === "log"} onClick={() => setTab("log")}>Log</Button>
-          <Button variant="outline" aria-pressed={tab === "chat"} onClick={() => setTab("chat")}>Chat</Button>
+          <Button variant="outline" aria-pressed={activeTab === "log"} onClick={() => setTab("log")}>Log</Button>
+          {(character == null || ownsSelection?.id === character) && (
+            <Button variant="outline" aria-pressed={activeTab === "chat"} onClick={() => setTab("chat")}>Chat</Button>
+          )}
         </div>
       )}
-      {open && tab === "chat" && (
+      {open && activeTab === "chat" && (
         ownsSelection ? (
           <>
-            <label className="actions">
+            {character == null && <label className="actions">
               Character
               <select value={ownsSelection.id} onChange={(event) => setChatCharacter(event.target.value)}>
                 {owners.map((character) => (
                   <option key={character.id} value={character.id}>{character.server} · {character.name}</option>
                 ))}
               </select>
-            </label>
+            </label>}
             <Suspense fallback={<p role="status">Opening game chat…</p>}>
               <GameChat key={ownsSelection.id} character={String(ownsSelection.id)} compact />
             </Suspense>
           </>
         ) : <p>Connect one of your characters to view its chat.</p>
       )}
-      {open && tab === "log" && (
+      {open && activeTab === "log" && (
         <>
           <div className="actions">
-            <label>
+            {character == null && <label>
               Character{" "}
               <select
                 value={target}
@@ -108,7 +115,7 @@ export default function DashboardConsole({
                   </option>
                 ))}
               </select>
-            </label>
+            </label>}
             <label>
               Show{" "}
               <select value={kind} onChange={(e) => setKind(e.target.value)}>
