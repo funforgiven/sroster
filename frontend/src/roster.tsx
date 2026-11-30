@@ -85,6 +85,7 @@ const groups: Record<string, Record<string, string>> = {
     y: "Y",
     camp: "Camp",
     radius: "Radius",
+    pick_radius: "Pickup radius",
     party_size: "Party size",
     mobs: "Nearby monsters",
   },

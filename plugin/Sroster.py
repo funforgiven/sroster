@@ -225,6 +225,7 @@ def collect(me, containers=None, nearby=None):
         camp_x=area.get("x"),
         camp_y=area.get("y"),
         radius=area.get("radius"),
+        pick_radius=area.get("pick_radius"),
         zone=get_zone_name(me["region"]),
         role=role,
         weapon=equipment(weapon),
@@ -501,7 +502,7 @@ def change_radius(config, me, parameters):
     region = area.get("region")
     if type(region) is not int or not -32768 <= region <= 65535:
         return False
-    current = {"profile": get_profile(), "camp": area.get("name"), "camp_region": region % 65536,
+    current = {"profile": get_profile(), "camp": area.get("name") or None, "camp_region": region % 65536,
                "camp_x": area.get("x"), "camp_y": area.get("y"), "radius": area.get("radius")}
     if expected != current:
         return False

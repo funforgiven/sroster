@@ -80,7 +80,7 @@ function RadiusEditor({
         Apply radius
       </Button>
       <p>
-        {area.camp ?? area.profile} · Reported radius {area.radius}
+        {area.camp || area.profile || "Default profile"} · Reported radius {area.radius}
       </p>
     </form>
   );

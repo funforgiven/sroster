@@ -33,7 +33,6 @@ impl RadiusChange {
         let area = &change.expected;
         if !change.radius.is_finite()
             || change.radius <= 0.0
-            || area.profile.is_empty()
             || area.profile.chars().count() > 120
             || area.camp.as_ref().is_some_and(|c| c.chars().count() > 120)
             || area.radius < 0.0

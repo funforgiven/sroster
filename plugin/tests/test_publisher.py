@@ -28,7 +28,7 @@ class PublisherTests(unittest.TestCase):
         fixtures = {
             "get_config_dir": str(self.root), "get_character_data": me,
             "get_inventory": {"items": slots, "size": 16}, "get_profile": "Default",
-            "get_training_area": {"name": "Field", "radius": 35, "x": 129.25, "y": -5, "region": -17}, "get_zone_name": "Zone",
+            "get_training_area": {"name": "Field", "radius": 35, "pick_radius":30, "x": 129.25, "y": -5, "region": -17}, "get_zone_name": "Zone",
             "get_party": {1: {"name": "Blade"}, 2: {"name": "Bard"}},
             "get_active_skills": {4: {"name": "Shield"}},
             "get_mastery": {3: {"name": "Fire", "level": 51}},
@@ -67,7 +67,7 @@ class PublisherTests(unittest.TestCase):
         expected = {"role": "Blade", "weapon": "Dao +7", "xp": 20, "max_xp": 100,
                     "party_size": 2, "masteries": {"Fire": 51}, "buffs": ["Shield"],
                     "potions": {"hp": 19, "mp": 0}, "free_slots": 2, "durability": 98,
-                    "mobs": ["Wolf"], "bank_gold": 1000, "region": 12, "camp_region": -17, "camp_x":129.25,"camp_y":-5, "job_level":5, "job_xp":110, "job_max_xp":200, "kill_count":32}
+                    "mobs": ["Wolf"], "bank_gold": 1000, "region": 12, "camp_region": -17, "camp_x":129.25,"camp_y":-5,"pick_radius":30, "job_level":5, "job_xp":110, "job_max_xp":200, "kill_count":32}
         for field, value in expected.items():
             self.assertEqual(data[field], value, field)
         self.assertEqual(data["inventory"][0]["slot"], 13)
@@ -100,6 +100,7 @@ class PublisherTests(unittest.TestCase):
             db.execute("INSERT INTO sroster_player (id,issuer,subject,display_name,friend_code) VALUES(1,'fixture','owner','Owner','owner')")
             db.execute("INSERT INTO sroster_installation (name,credential_digest,created_at,owner_id) VALUES ('fixture',?,CURRENT_TIMESTAMP,1)",
                        [hashlib.sha256(self.token.encode()).hexdigest()])
+        self.plugin.get_profile.return_value = ""
         captures, nearby = {}, {}
         data = self.plugin.collect(self.plugin.get_character_data(), captures, nearby)
         for route, body in (("report", data), ("map", {**{k:data[k] for k in ("server","name","at")}, "layers":nearby}), ("containers", {"name":data["name"], "server":data["server"], "at":data["at"], "containers":captures})):
@@ -110,6 +111,8 @@ class PublisherTests(unittest.TestCase):
         latest, number = db.execute("SELECT c.latest,a.number FROM sroster_character c JOIN sroster_gameaccount a ON a.id=c.account_id").fetchone()
         layers = json.loads(db.execute("SELECT layers FROM map_frames").fetchone()[0])
         self.assertEqual(layers, {"npcs":None, "drops":None, "monsters":[{"name":"Wolf","region":65519,"x":10,"y":20}]})
+        self.assertEqual(json.loads(latest)["profile"],"")
+        self.assertEqual(json.loads(latest)["pick_radius"],30)
         self.assertEqual(number,17)
         self.assertEqual(json.loads(latest)["camp_region"],65519)
         self.assertNotIn("game_account_id",json.loads(latest))
@@ -188,6 +191,10 @@ class PublisherTests(unittest.TestCase):
             run(opt_in,cmd)
             native.assert_called_once_with(36.0)
             self.assertTrue(worker.call_args.kwargs["args"][-1])
+            self.plugin.get_profile.return_value = ""
+            self.plugin.get_training_area.return_value["name"] = ""
+            run(opt_in,{**cmd,"parameters":{"expected":{**expected,"profile":"","camp":None},"radius":37}})
+            native.assert_called_with(37.0)
 
     def test_container_snapshots_distinguish_empty_unavailable_and_changed(self):
         with patch.object(self.plugin.phBot, "get_pets", create=True, return_value={

@@ -63,6 +63,13 @@ fn clean(report: &Report) -> Map<String, Value> {
             out.insert(key.into(), v.clone());
         }
     }
+    if let Some(radius) = input
+        .get("pick_radius")
+        .and_then(Value::as_f64)
+        .filter(|r| r.is_finite() && *r >= 0.0)
+    {
+        out.insert("pick_radius".into(), json!(radius));
+    }
     for key in ["job_xp", "job_max_xp", "kill_count"] {
         if let Some(v) = input
             .get(key)
@@ -98,7 +105,7 @@ fn clean(report: &Report) -> Map<String, Value> {
         }
     }
     for key in [
-        "profile", "weapon", "shield", "zone", "camp", "role", "job_name", "job_type",
+        "weapon", "shield", "zone", "camp", "role", "job_name", "job_type",
     ] {
         if let Some(v) = input
             .get(key)
@@ -107,6 +114,14 @@ fn clean(report: &Report) -> Map<String, Value> {
         {
             out.insert(key.into(), json!(v));
         }
+    }
+    // phBot names its default profile with the empty string.
+    if let Some(profile) = input
+        .get("profile")
+        .and_then(Value::as_str)
+        .filter(|p| p.is_empty() || label(p, 120))
+    {
+        out.insert("profile".into(), json!(profile));
     }
     for key in ["dead", "bot_controls", "radius_controls", "botting"] {
         if let Some(v) = input.get(key).and_then(Value::as_bool) {
