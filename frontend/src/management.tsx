@@ -1,0 +1,438 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "./components/ui/button";
+import { api, post, type Item } from "./lib/api";
+import { display, Inventory } from "./measurements";
+
+type Installation = { id: number; name: string; revoked_at: number | null };
+type PublicLink = {
+  id: number;
+  label: string;
+  sections: string[];
+  revoked_at: number | null;
+};
+type Target = {
+  id: number;
+  name?: string;
+  server: string;
+  characters?: string[];
+};
+type Grant = {
+  id: number;
+  recipient: string;
+  scope: "account" | "character";
+  target: number;
+  access: "read" | "play";
+};
+type GrantSettings = {
+  accounts: Target[];
+  characters: Target[];
+  grants: Grant[];
+};
+
+function useWrite<T>(path: string, csrf: string, refresh: readonly unknown[]) {
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: (body: unknown) => post<T>(path, csrf, body),
+    onSuccess: () => queries.invalidateQueries({ queryKey: refresh }),
+  });
+}
+function Revoke({
+  path,
+  csrf,
+  refresh,
+  label,
+}: {
+  path: string;
+  csrf: string;
+  refresh: readonly unknown[];
+  label: string;
+}) {
+  const mutation = useWrite<void>(path, csrf, refresh);
+  return (
+    <div>
+      <Button
+        variant="outline"
+        disabled={mutation.isPending}
+        onClick={() => mutation.mutate({})}
+      >
+        {label}
+      </Button>
+      {mutation.error && <p role="alert">{mutation.error.message}</p>}
+    </div>
+  );
+}
+
+export function Installations({ csrf }: { csrf: string }) {
+  const key = ["installations"];
+  const list = useQuery({
+    queryKey: key,
+    queryFn: () => api<{ installations: Installation[] }>("/api/installations"),
+  });
+  const issue = useWrite<{ id: number; token: string }>(
+    "/api/installations",
+    csrf,
+    key,
+  );
+  function create(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    issue.mutate(
+      { name: new FormData(form).get("name") },
+      { onSuccess: () => form.reset() },
+    );
+  }
+  return (
+    <>
+      <h1>Installations</h1>
+      {list.isError ? (
+        <p role="alert">{list.error.message}</p>
+      ) : (
+        list.data?.installations.map((i) => (
+          <section className="panel row" key={i.id}>
+            <div>
+              <strong>{i.name}</strong>
+              <br />
+              <small>{i.revoked_at ? "Revoked" : "Credential active"}</small>
+            </div>
+            {!i.revoked_at && (
+              <Revoke
+                path={`/api/installations/${i.id}/revoke`}
+                csrf={csrf}
+                refresh={key}
+                label="Revoke credential"
+              />
+            )}
+          </section>
+        ))
+      )}
+      <section className="panel">
+        <h2>Connect a PC</h2>
+        <form className="stack" onSubmit={create}>
+          <label>
+            PC name <input type="text" name="name" required maxLength={100} />
+          </label>
+          <Button type="submit" disabled={issue.isPending}>
+            Create plugin credential
+          </Button>
+        </form>
+        {issue.error && <p role="alert">{issue.error.message}</p>}
+        {issue.data && (
+          <div>
+            <p>
+              Save this credential in the private file configured for this PC.
+            </p>
+            <code className="secret">{issue.data.token}</code>
+            <Button variant="outline" onClick={() => issue.reset()}>
+              Hide credential
+            </Button>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
+  const key = ["links", id];
+  const path = `/api/characters/${encodeURIComponent(id)}/links`;
+  const list = useQuery({
+    queryKey: key,
+    queryFn: () =>
+      api<{ links: PublicLink[]; available_sections: string[] }>(path),
+  });
+  const issue = useWrite<{ url: string }>(path, csrf, key);
+  function create(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const data = new FormData(form);
+    issue.mutate(
+      { label: data.get("label"), sections: data.getAll("sections") },
+      { onSuccess: () => form.reset() },
+    );
+  }
+  return (
+    <section className="panel">
+      <h2>Public links</h2>
+      {list.error && <p role="alert">{list.error.message}</p>}
+      {list.data?.links.map((l) => (
+        <div key={l.id} className="row">
+          <p>
+            <strong>{l.label}</strong> · Basic profile
+            {l.sections.map((s) => ", " + s).join("")}
+            {l.revoked_at && " · Revoked"}
+          </p>
+          {!l.revoked_at && (
+            <Revoke
+              path={`/api/links/${l.id}/revoke`}
+              csrf={csrf}
+              refresh={key}
+              label="Revoke link"
+            />
+          )}
+        </div>
+      ))}
+      <form onSubmit={create} className="stack">
+        <label>
+          Link name <input name="label" type="text" required maxLength={80} />
+        </label>
+        <fieldset>
+          <legend>Include with basic profile</legend>
+          {list.data?.available_sections.map((s) => (
+            <label key={s}>
+              <input name="sections" value={s} type="checkbox" /> {s}
+            </label>
+          ))}
+        </fieldset>
+        <Button type="submit" disabled={issue.isPending}>
+          Create read-only link
+        </Button>
+      </form>
+      {issue.error && <p role="alert">{issue.error.message}</p>}
+      {issue.data && (
+        <div>
+          <p>
+            Copy this link now. Anyone with it can read the selected sections.
+          </p>
+          <a
+            className="secret"
+            target="_blank"
+            rel="noreferrer"
+            href={issue.data.url}
+          >
+            {issue.data.url}
+          </a>
+          <Button variant="outline" onClick={() => issue.reset()}>
+            Hide link
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function targetName(target: Target) {
+  return `${target.server} · ${target.name ?? (target.characters?.join(", ") || "No current characters")}`;
+}
+function GrantForm({
+  scope,
+  targets,
+  csrf,
+}: {
+  scope: Grant["scope"];
+  targets: Target[];
+  csrf: string;
+}) {
+  const save = useWrite<void>("/api/grants", csrf, ["grants"]);
+  const [message, setMessage] = useState("");
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const fields = new FormData(form);
+    setMessage("");
+    save.mutate(
+      {
+        scope,
+        access: fields.get("access"),
+        targets: fields.getAll("targets").map(Number),
+        friend_code: fields.get("friend_code"),
+      },
+      {
+        onSuccess: () => {
+          form.reset();
+          setMessage("Access saved.");
+        },
+      },
+    );
+  }
+  return (
+    <section className="panel">
+      <h2>
+        {scope === "account"
+          ? "Share whole accounts"
+          : "Share selected characters"}
+      </h2>
+      {scope === "account" && (
+        <p>Access includes future characters on the same Silkroad account.</p>
+      )}
+      <form className="stack" onSubmit={submit}>
+        <fieldset>
+          <legend>{scope === "account" ? "Accounts" : "Characters"}</legend>
+          {targets.map((t) => (
+            <label key={t.id}>
+              <input type="checkbox" name="targets" value={t.id} />{" "}
+              {targetName(t)}
+            </label>
+          ))}
+        </fieldset>
+        <label>
+          Recipient’s friend code{" "}
+          <input
+            type="text"
+            name="friend_code"
+            autoComplete="off"
+            required
+            maxLength={36}
+          />
+        </label>
+        <label>
+          Access{" "}
+          <select name="access">
+            <option value="read">Read only</option>
+            <option value="play">Full gameplay</option>
+          </select>
+        </label>
+        <Button type="submit" disabled={save.isPending}>
+          Save access
+        </Button>
+      </form>
+      {save.error && <p role="alert">{save.error.message}</p>}
+      {message && <p role="status">{message}</p>}
+    </section>
+  );
+}
+
+export function Friends({
+  csrf,
+  friendCode,
+}: {
+  csrf: string;
+  friendCode: string;
+}) {
+  const query = useQuery({
+    queryKey: ["grants"],
+    queryFn: () => api<GrantSettings>("/api/grants"),
+  });
+  const settings = query.data;
+  return (
+    <>
+      <h1>Friend access</h1>
+      <section className="panel">
+        <h2>Your friend code</h2>
+        <p>
+          Give this code to a player who wants to share characters with you.
+        </p>
+        <code className="secret">{friendCode}</code>
+      </section>
+      {query.error && <p role="alert">{query.error.message}</p>}
+      {!!settings?.grants.length && (
+        <section className="panel">
+          <h2>Granted access</h2>
+          {settings.grants.map((g) => {
+            const target = (
+              g.scope === "account" ? settings.accounts : settings.characters
+            ).find((t) => t.id === g.target);
+            return (
+              <div className="row" key={g.id}>
+                <p>
+                  <strong>{g.recipient}</strong> ·{" "}
+                  {g.access === "play" ? "Full gameplay" : "Read only"}
+                  <br />
+                  {target && targetName(target)}
+                </p>
+                <Revoke
+                  path={`/api/grants/${g.id}/revoke`}
+                  csrf={csrf}
+                  refresh={["grants"]}
+                  label="Revoke access"
+                />
+              </div>
+            );
+          })}
+        </section>
+      )}
+      {settings && (
+        <div className="columns">
+          {!!settings.characters.length && (
+            <GrantForm
+              scope="character"
+              targets={settings.characters}
+              csrf={csrf}
+            />
+          )}
+          {!!settings.accounts.length && (
+            <GrantForm
+              scope="account"
+              targets={settings.accounts}
+              csrf={csrf}
+            />
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+interface PublicProfile {
+  character: { name: string; server: string; level: number; role?: string };
+  sections: {
+    equipment?: Record<string, unknown>;
+    location?: Record<string, unknown>;
+    activity?: Record<string, unknown>;
+    inventory?: Item[] | null;
+  };
+}
+export function SharedCharacter() {
+  const [token, setToken] = useState(() => location.hash.slice(1));
+  // React is mounted directly at the sharing URL, including for signed-out visitors.
+  useHashChange(setToken);
+  const valid = /^[A-Za-z0-9_-]{43}$/.test(token);
+  const q = useQuery({
+    queryKey: ["public-profile", token],
+    enabled: valid,
+    gcTime: 0,
+    retry: false,
+    refetchInterval: 10000,
+    queryFn: () =>
+      api<PublicProfile>("/api/public/profile", {
+        credentials: "omit",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        headers: { Authorization: "Bearer " + token },
+      }),
+  });
+  if (!valid || q.isError)
+    return <p role="status">This sharing link is unavailable.</p>;
+  if (!q.data) return <p role="status">Opening shared character…</p>;
+  const { character: m, sections } = q.data;
+  return (
+    <>
+      <p className="eyebrow">Shared character</p>
+      <h1>{m.name}</h1>
+      <p>
+        {m.server} · Level {m.level}
+        {m.role && ` · ${m.role}`}
+      </p>
+      <div className="columns">
+        {(["equipment", "location", "activity"] as const).map(
+          (section) =>
+            sections[section] && (
+              <section className="panel" key={section}>
+                <h2>{section[0].toUpperCase() + section.slice(1)}</h2>
+                <dl>
+                  {Object.entries(sections[section]).map(([k, v]) => (
+                    <div key={k}>
+                      <dt>
+                        {k === "xp_rate"
+                          ? "XP/min"
+                          : k[0].toUpperCase() + k.slice(1)}
+                      </dt>
+                      <dd>{display(v)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ),
+        )}
+      </div>
+      {"inventory" in sections && <Inventory items={sections.inventory} />}
+    </>
+  );
+}
+function useHashChange(set: (value: string) => void) {
+  useEffect(() => {
+    const update = () => set(location.hash.slice(1));
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, [set]);
+}

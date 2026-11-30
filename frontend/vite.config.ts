@@ -1,9 +1,9 @@
-import { fileURLToPath, URL } from "node:url"
-import tailwindcss from "@tailwindcss/vite"
-import react from "@vitejs/plugin-react"
-import { defineConfig } from "vite"
+import { fileURLToPath, URL } from "node:url";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
 
-const backend = process.env.SROSTER_API_ORIGIN ?? "http://127.0.0.1:8001"
+const backend = process.env.SROSTER_API_ORIGIN ?? "http://127.0.0.1:8001";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -15,7 +15,7 @@ export default defineConfig({
     proxy: {
       "/api": { target: backend, ws: true },
       "/auth": { target: backend },
-      "/healthz": { target: backend }
-    }
-  }
-})
+      "/healthz": { target: backend },
+    },
+  },
+});

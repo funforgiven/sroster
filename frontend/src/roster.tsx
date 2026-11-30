@@ -1,61 +1,181 @@
-import { Link } from "@tanstack/react-router"
-import { useQuery } from "@tanstack/react-query"
-import { api, type Character, type CharacterDetails, type Item, type Party } from "./lib/api"
+import { display, Inventory } from "./measurements";
+import { CharacterLinks } from "./management";
+import { Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import {
+  api,
+  type Character,
+  type CharacterDetails,
+  type Party,
+} from "./lib/api";
 
-const numeric = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1})
-export function display(value: unknown): string {
-  if (value == null) return "—"
-  if (typeof value === "number") return numeric.format(value)
-  if (typeof value === "boolean") return value ? "Yes" : "No"
-  if (Array.isArray(value)) return value.join(", ") || "—"
-  if (typeof value === "object") return Object.entries(value).map(([k,v]) => `${k} ${v}`).join(", ") || "—"
-  return String(value)
-}
-export function Status({online}: {online: boolean}) {
-  return <span className={online ? "online" : "stale"}>{online ? "Online" : "Stale"}</span>
+export function Status({ online }: { online: boolean }) {
+  return (
+    <span className={online ? "online" : "stale"}>
+      {online ? "Online" : "Stale"}
+    </span>
+  );
 }
 
 export function PartyView() {
-  const roster = useQuery({queryKey: ["party"], queryFn: () => api<Party>("/api/party"), refetchInterval: 15000})
-  if (roster.isPending) return <p role="status">Loading character reports…</p>
-  if (roster.error) return <p role="alert">{roster.error.message}</p>
-  const {online, members, mean_rate, now} = roster.data
-  return <>
-    <h1>Party roster</h1>
-    {members.length ? <>
-      <p className="summary">{online} of {members.length} online{mean_rate != null && <> · Average {numeric.format(Math.round(mean_rate))} XP/min</>}</p>
-      <div className="table-scroll"><table><thead><tr>{["Character","Server","Status","Level","HP","XP/min","Camp","Last report"].map(col=><th key={col}>{col}</th>)}</tr></thead>
-      <tbody>{members.map(m=><tr key={m.id}>
-        <td><Link to="/characters/$id" params={{id:String(m.id)}}>{m.name}</Link></td>
-        <td>{m.server}</td><td><Status online={m.online}/></td><td>{m.level}</td><td>{display(m.hp)} / {display(m.hp_max)}</td>
-        <td>{display(m.xp_rate == null ? null : Math.round(m.xp_rate))}</td><td>{m.camp ?? "—"}</td><td>{Math.max(0, now - m.received_at)}s ago</td>
-      </tr>)}</tbody></table></div>
-    </> : <section className="panel empty"><h2>Waiting for character reports</h2><p>Connect a phBot installation to see its characters here. The roster shows the last 24 hours.</p></section>}
-  </>
+  const roster = useQuery({
+    queryKey: ["party"],
+    queryFn: () => api<Party>("/api/party"),
+    refetchInterval: 15000,
+  });
+  if (roster.isPending) return <p role="status">Loading character reports…</p>;
+  if (roster.error) return <p role="alert">{roster.error.message}</p>;
+  const { online, members, mean_rate, now } = roster.data;
+  return (
+    <>
+      <h1>Party roster</h1>
+      {members.length ? (
+        <>
+          <p className="summary">
+            {online} of {members.length} online
+            {mean_rate != null && (
+              <> · Average {display(Math.round(mean_rate))} XP/min</>
+            )}
+          </p>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  {[
+                    "Character",
+                    "Server",
+                    "Status",
+                    "Level",
+                    "HP",
+                    "XP/min",
+                    "Camp",
+                    "Last report",
+                  ].map((col) => (
+                    <th key={col}>{col}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {members.map((m) => (
+                  <tr key={m.id}>
+                    <td>
+                      <Link to="/characters/$id" params={{ id: String(m.id) }}>
+                        {m.name}
+                      </Link>
+                    </td>
+                    <td>{m.server}</td>
+                    <td>
+                      <Status online={m.online} />
+                    </td>
+                    <td>{m.level}</td>
+                    <td>
+                      {display(m.hp)} / {display(m.hp_max)}
+                    </td>
+                    <td>
+                      {display(
+                        m.xp_rate == null ? null : Math.round(m.xp_rate),
+                      )}
+                    </td>
+                    <td>{m.camp ?? "—"}</td>
+                    <td>{Math.max(0, now - m.received_at)}s ago</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : (
+        <section className="panel empty">
+          <h2>Waiting for character reports</h2>
+          <p>
+            Connect a phBot installation to see its characters here. The roster
+            shows the last 24 hours.
+          </p>
+        </section>
+      )}
+    </>
+  );
 }
-const groups: Record<string, Record<string,string>> = {
-  Character: {level:"Level",hp:"HP",hp_max:"Max HP",mp:"MP",mp_max:"Max MP",dead:"Dead",xp:"XP",max_xp:"Next level",xp_rate:"XP/min",sp:"SP"},
-  "Equipment and skills": {weapon:"Weapon",shield:"Shield",durability:"Lowest durability",masteries:"Masteries",buffs:"Active buffs"},
-  Training: {profile:"Profile",zone:"Zone",x:"X",y:"Y",camp:"Camp",radius:"Radius",party_size:"Party size",mobs:"Nearby monsters"},
-  Supplies: {gold:"Gold",bank_gold:"Storage gold",free_slots:"Free slots",potions:"Potions",scrolls:"Scrolls"}
-}
-export function Inventory({items}: {items?: Item[] | null}) {
-  return <section className="panel"><h2>Inventory</h2>
-    {items?.length ? <div className="table-scroll"><table><thead><tr>{["Slot","Item","Quantity","Plus","Durability"].map(h=><th key={h}>{h}</th>)}</tr></thead>
-    <tbody>{items.map(i=><tr key={i.slot}><td>{i.slot}</td><td>{i.name}</td><td>{display(i.quantity)}</td><td>{display(i.plus)}</td><td>{display(i.durability)}</td></tr>)}</tbody></table></div>
-    : <p>{items ? "Bag is empty." : "Waiting for an inventory report."}</p>}
-  </section>
-}
-export function CharacterView({id}: {id:string}) {
-  const result=useQuery({queryKey:["character",id],queryFn:()=>api<CharacterDetails>(`/api/characters/${encodeURIComponent(id)}`),refetchInterval:10000,retry:false})
-  if(result.isError) return <p role="alert">{result.error.message}</p>
-  if(!result.data) return <p role="status">Loading character…</p>
-  const m:Character=result.data.character
-  return <>
-    <Link to="/" className="back">← Party roster</Link><p className="eyebrow">{m.server}{m.role && ` · ${m.role}`}</p>
-    <h1>{m.name}</h1><p><Status online={m.online}/> · Last report {new Date(m.received_at*1000).toLocaleString()}</p>
-    <div className="columns">{Object.entries(groups).map(([heading,fields])=><section className="panel" key={heading}><h2>{heading}</h2>
-      <dl>{Object.entries(fields).map(([key,label])=><div key={key}><dt>{label}</dt><dd>{display(m[key])}</dd></div>)}</dl>
-    </section>)}</div><Inventory items={m.inventory}/>
-  </>
+const groups: Record<string, Record<string, string>> = {
+  Character: {
+    level: "Level",
+    hp: "HP",
+    hp_max: "Max HP",
+    mp: "MP",
+    mp_max: "Max MP",
+    dead: "Dead",
+    xp: "XP",
+    max_xp: "Next level",
+    xp_rate: "XP/min",
+    sp: "SP",
+  },
+  "Equipment and skills": {
+    weapon: "Weapon",
+    shield: "Shield",
+    durability: "Lowest durability",
+    masteries: "Masteries",
+    buffs: "Active buffs",
+  },
+  Training: {
+    profile: "Profile",
+    zone: "Zone",
+    x: "X",
+    y: "Y",
+    camp: "Camp",
+    radius: "Radius",
+    party_size: "Party size",
+    mobs: "Nearby monsters",
+  },
+  Supplies: {
+    gold: "Gold",
+    bank_gold: "Storage gold",
+    free_slots: "Free slots",
+    potions: "Potions",
+    scrolls: "Scrolls",
+  },
+};
+export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
+  const result = useQuery({
+    queryKey: ["character", id],
+    queryFn: () =>
+      api<CharacterDetails>(`/api/characters/${encodeURIComponent(id)}`),
+    refetchInterval: 10000,
+    retry: false,
+  });
+  if (result.isError) return <p role="alert">{result.error.message}</p>;
+  if (!result.data) return <p role="status">Loading character…</p>;
+  const m: Character = result.data.character;
+  return (
+    <>
+      <Link to="/" className="back">
+        ← Party roster
+      </Link>
+      <p className="eyebrow">
+        {m.server}
+        {m.role && ` · ${m.role}`}
+      </p>
+      <h1>{m.name}</h1>
+      <p>
+        <Status online={m.online} /> · Last report{" "}
+        {new Date(m.received_at * 1000).toLocaleString()}
+      </p>
+      <div className="columns">
+        {Object.entries(groups).map(([heading, fields]) => (
+          <section className="panel" key={heading}>
+            <h2>{heading}</h2>
+            <dl>
+              {Object.entries(fields).map(([key, label]) => (
+                <div key={key}>
+                  <dt>{label}</dt>
+                  <dd>{display(m[key])}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </div>
+      <Inventory items={m.inventory} />
+      {result.data.access === "owner" && <CharacterLinks id={id} csrf={csrf} />}
+    </>
+  );
 }
