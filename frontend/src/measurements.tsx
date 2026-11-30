@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "./components/ui/button";
 import { api, type Item } from "./lib/api";
 import type { CardTarget } from "./item-card";
 import { InventorySort } from "./inventory-sort";
@@ -64,14 +65,52 @@ interface Snapshot {
   contents: { size: number; items: Item[] } | null;
 }
 
+function RefreshContainer({ id, kind }: { id: string; kind: Kind }) {
+  const client = useQueryClient();
+  const refresh = useMutation({
+    mutationFn: async () => {
+      const keys =
+        kind === "carried" ? [["character", id]] : [["containers", id]];
+      if (kind === "guild") keys.push(["guild-storage", id]);
+      await Promise.all(
+        keys.map((queryKey) =>
+          client.refetchQueries(
+            { queryKey, exact: true, type: "active" },
+            { throwOnError: true },
+          ),
+        ),
+      );
+    },
+  });
+  return (
+    <>
+      <Button
+        variant="outline"
+        onClick={() => refresh.mutate()}
+        disabled={refresh.isPending}
+      >
+        {refresh.isPending ? "Refreshing…" : "Refresh"}
+      </Button>
+      {refresh.isSuccess && (
+        <span role="status">
+          Fetched the latest report for {containerNames[kind].toLowerCase()}.
+        </span>
+      )}
+      {refresh.isError && <span role="alert">{refresh.error.message}</span>}
+    </>
+  );
+}
+
 export function CharacterInventory({
   id,
   bag,
   canSort,
+  receivedAt,
 }: {
   id: string;
   bag?: Item[];
   canSort: boolean;
+  receivedAt: number;
 }) {
   const [kind, setKind] = useState<Kind>("carried");
   const query = useQuery({
@@ -129,6 +168,10 @@ export function CharacterInventory({
           ))}
         </select>
       </label>
+      <RefreshContainer key={kind} id={id} kind={kind} />
+      {carried && bag && (
+        <p>Last reported {new Date(receivedAt * 1000).toLocaleString()}</p>
+      )}
       {canSort && (
         <div hidden={!carried}>
           <InventorySort character={id} />

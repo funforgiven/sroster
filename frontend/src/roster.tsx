@@ -205,6 +205,7 @@ export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
         key={id}
         id={id}
         bag={m.inventory}
+        receivedAt={m.received_at}
         canSort={
           result.data.access !== "read" &&
           m.online &&
