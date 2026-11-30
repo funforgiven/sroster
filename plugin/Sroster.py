@@ -1531,33 +1531,48 @@ def read_quest_catalog(config, server, active):
 
 PICK_RULE_LIMIT = 40_000
 PICK_RULE_BYTES = 8 * 1024 * 1024
+PICK_RULE_EDIT_LIMIT = 100
+PICK_RULE_COLUMNS = {
+    "pick": "pick", "pet_pick": "pet", "sell": "sell", "store": "store", "store_guild": "storeguild",
+}
+
+
+def pick_rule_path(server, name):
+    if not server or not name or not valid_profile_name(server) or not valid_profile_name(name):
+        return None
+    root = CONFIG.parent.resolve(strict=True)
+    source = root / (server + "_" + name + ".db3")
+    if source.is_symlink() or not source.is_file() or source.resolve(strict=True).parent != root:
+        return None
+    return source
 
 
 def read_pick_rules(server, name):
-    if not server or not name or not valid_profile_name(server) or not valid_profile_name(name):
-        return None
     try:
         import sqlite3
     except ImportError:
         return None
     try:
-        root = CONFIG.parent.resolve(strict=True)
-        source = root / (server + "_" + name + ".db3")
-        if source.is_symlink() or not source.is_file() or source.resolve(strict=True).parent != root:
+        source = pick_rule_path(server, name)
+        if source is None:
             return None
         db = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=0.2)
         try:
-            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pickfilter'").fetchone() is None:
-                return None
-            records = db.execute(
-                """SELECT id,CASE WHEN length(name)<=120 THEN name END,CASE WHEN length(type)<=120 THEN type END,
-                          level,tid1,tid2,tid3,rare,pick,pet,sell,store,storeguild
-                   FROM pickfilter ORDER BY id LIMIT ?""", (PICK_RULE_LIMIT + 1,),
-            ).fetchall()
+            return project_pick_rules(db)
         finally:
             db.close()
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         return None
+
+
+def project_pick_rules(db):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pickfilter'").fetchone() is None:
+        return None
+    records = db.execute(
+        """SELECT id,CASE WHEN length(name)<=120 THEN name END,CASE WHEN length(type)<=120 THEN type END,
+                  level,tid1,tid2,tid3,rare,pick,pet,sell,store,storeguild
+           FROM pickfilter ORDER BY id LIMIT ?""", (PICK_RULE_LIMIT + 1,),
+    ).fetchall()
     if len(records) > PICK_RULE_LIMIT:
         return None
     rows = []
@@ -1574,8 +1589,63 @@ def read_pick_rules(server, name):
     return rows
 
 
+def pick_rules_revision(session, rows):
+    encoded = payload_bytes(rows) if rows is not None else b""
+    if encoded and len(encoded) <= PICK_RULE_BYTES - 2048:
+        return mastery_revision(session, "pick-rules", hashlib.sha256(encoded).hexdigest())
+    return None
+
+
+def can_edit_pick_rules(config, me, saved):
+    return (isinstance(saved, dict) and saved.get("Shared Pick Filter") is False
+            and matches(config.get("pick_rule_characters"), me)
+            and setting_enabled(config, me, "pick_rules", "get_config_path"))
+
+
+def save_pick_rules(source, session, params):
+    try:
+        import sqlite3
+    except ImportError:
+        return False
+    ids = params["item_ids"]
+    changes = params["changes"]
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= PICK_RULE_EDIT_LIMIT
+            or any(social_int(item, 1, 2**32 - 1) is None for item in ids) or len(set(ids)) != len(ids)
+            or not isinstance(changes, dict) or not changes or not changes.keys() <= PICK_RULE_COLUMNS.keys()
+            or any(type(value) is not bool for value in changes.values())):
+        return False
+    db = sqlite3.connect(source.as_uri() + "?mode=rw", uri=True, timeout=0.2)
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name='pickfilter'").fetchone():
+                return False
+            rows = project_pick_rules(db)
+            revision = pick_rules_revision(session, rows)
+            if rows is None or revision is None or revision != params["expected_revision"]:
+                return False
+            wanted = set(ids)
+            selected_rows = [row for row in rows if row["id"] in wanted]
+            if (len(selected_rows) != len(ids) or any(row[key] is None for row in selected_rows for key in changes)
+                    or all(row[key] == value for row in selected_rows for key, value in changes.items())):
+                return False
+            names = [PICK_RULE_COLUMNS[key] for key in changes]
+            markers = ",".join("?" for _ in ids)
+            assignments = ",".join(name + "=?" for name in names)
+            values = tuple(int(value) for value in changes.values())
+            changed = db.execute(f"UPDATE pickfilter SET {assignments} WHERE id IN ({markers})", values + tuple(ids))
+            readback = db.execute(f"SELECT {','.join(names)} FROM pickfilter WHERE id IN ({markers})", ids)
+            if changed.rowcount != len(ids) or readback.fetchall() != [values] * len(ids):
+                db.rollback()
+                return False
+        return True
+    finally:
+        db.close()
+
+
 class PickRulePublisher:
     def __init__(self):
+        self.dirty = threading.Event()
         self.reset(None)
 
     def reset(self, identity):
@@ -1584,8 +1654,9 @@ class PickRulePublisher:
         self.snapshot = None
         self.delivered = None
 
-    def observe(self, config, data, scope):
+    def observe(self, config, data, scope, saved):
         data.pop("pick_rules_revision", None)
+        data.pop("pick_rules_edit", None)
         session = data.get("game_session")
         if not session or not matches(config.get("pick_rule_characters"), data):
             if self.identity is not None:
@@ -1595,12 +1666,12 @@ class PickRulePublisher:
         if self.identity != identity:
             self.reset(identity)
         now = time.monotonic()
-        if now >= self.next_read:
+        if now >= self.next_read or self.dirty.is_set():
+            self.dirty.clear()
             self.next_read = now + 60
             rows = read_pick_rules(data["server"], data["name"])
-            encoded = payload_bytes(rows) if rows is not None else b""
-            if encoded and len(encoded) <= PICK_RULE_BYTES - 2048:
-                revision = mastery_revision(session, "pick-rules", hashlib.sha256(encoded).hexdigest())
+            revision = pick_rules_revision(session, rows)
+            if revision is not None:
                 self.snapshot = revision, rows
             else:
                 self.next_read = now + 20
@@ -1608,6 +1679,10 @@ class PickRulePublisher:
                 self.delivered = None
         if self.snapshot is not None:
             data["pick_rules_revision"] = self.snapshot[0]
+            profile = data.get("profile")
+            if (data.get("bot_controls") is True and valid_profile_name(profile)
+                    and profile.casefold() != PROFILE_HOLD.casefold() and can_edit_pick_rules(config, data, saved)):
+                data["pick_rules_edit"] = True
 
     def send(self, config, envelope, credential):
         if self.snapshot is None:
@@ -2862,7 +2937,6 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         evidence = gold_log.read(log_source[0], scope, log_source[1], data, console=console_log)
         if evidence is not None:
             data.update(evidence)
-    pick_rules.observe(config, data, scope)
     catalog = read_quest_catalog(config, data["server"], data.get("activity", {}).get("quests"))
     if catalog is not None:
         data["quest_catalog_revision"] = catalog[0]
@@ -2871,6 +2945,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         last_quest_catalog = None
     training_read = training is not None and protection is not None
     profile = read_native_profile(*protection) if protection is not None else None
+    pick_rules.observe(config, data, scope, profile)
     if training_read:
         data.update(training_choices(profile, training) or {})
     active_profile = data.get("profile")
@@ -3731,6 +3806,26 @@ def same_game_session(config, me, cmd):
     return active_game_frame and active_game_frame[0] == scope and cmd.get("_local_session") == (scope, game_epoch)
 
 
+def change_pick_rules(config, me, cmd):
+    global next_report
+    params = cmd.get("parameters")
+    if (not isinstance(params, dict) or params.keys() != {"profile", "expected_revision", "item_ids", "changes"}
+            or not same_game_session(config, me, cmd)):
+        return False
+    profile = params["profile"]
+    if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold() or get_profile() != profile:
+        return False
+    saved = read_native_profile(optional_read("get_config_path"), profile_filename(me, profile))
+    if not can_edit_pick_rules(config, me, saved):
+        return False
+    source = pick_rule_path(me["server"], me["name"])
+    if source is None or not save_pick_rules(source, game_session_id(game_epoch), params):
+        return False
+    pick_rules.dirty.set()
+    next_report = 0
+    return True
+
+
 # Retain the native name so earlier versions' interrupted handoffs can recover.
 PROFILE_HOLD = "SrosterMasteryWrite"
 PROFILE_WRITES = {
@@ -4172,6 +4267,8 @@ def handle_command():
                 success = assign_training_script(cfg, me, cmd)
             elif cmd.get("action") == "set_profile":
                 success = change_profile(cfg, me, cmd)
+            elif cmd.get("action") == "edit_pick_rules":
+                success = change_pick_rules(cfg, me, cmd)
             elif cmd.get("action") in PROFILE_WRITES:
                 success = profile_writer.start(cfg, target, me, cmd)
                 if success is None:
@@ -4216,7 +4313,7 @@ def handle_command():
     except Exception:
         success = False
     ack_options = {}
-    if cmd.get("action") in (*PROFILE_WRITES, "reverse_return", "start_trade", "stop_trade", "assign_training_script",
+    if cmd.get("action") in (*PROFILE_WRITES, "edit_pick_rules", "reverse_return", "start_trade", "stop_trade", "assign_training_script",
                              *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
     threading.Thread(target=acknowledge, args=(config, target, command_id, success),

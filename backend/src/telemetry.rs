@@ -199,6 +199,12 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         }
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
+        && out.contains_key("profile") && out.contains_key("pick_rules_revision")
+        && input.get("pick_rules_edit").and_then(Value::as_bool) == Some(true)
+    {
+        out.insert("pick_rules_edit".into(), json!(true));
+    }
+    if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
         && out.get("profile").and_then(Value::as_str).is_some_and(profile_name)
         && let Some(revision) = input
             .get("training_area_revision")

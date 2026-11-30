@@ -1813,6 +1813,84 @@ class PublisherTests(unittest.TestCase):
             self.assertNotIn("pick_rules_revision", data)
         self.assertEqual(connection.execute("SELECT message FROM chat").fetchone(), ("private chat fixture",))
 
+    def test_item_rule_command_rechecks_the_saved_personal_catalog_and_updates_only_selected_columns(self):
+        from uuid import uuid4
+
+        database = self.root / "Legion_Blade.db3"
+        profile = self.root / "Legion_Blade.Hunt.json"
+        connection = sqlite3.connect(database)
+        self.addCleanup(connection.close)
+        connection.executescript("""
+            CREATE TABLE pickfilter(id INTEGER PRIMARY KEY, name TEXT, type TEXT, level INTEGER,
+                tid1 INTEGER, tid2 INTEGER, tid3 INTEGER, rare BOOLEAN, pick BOOLEAN, pet BOOLEAN,
+                sell BOOLEAN, store BOOLEAN, storeguild BOOLEAN, sound TEXT);
+            CREATE TABLE chat(message TEXT);
+            INSERT INTO chat VALUES('private chat fixture');
+            INSERT INTO pickfilter(id,pick,pet,sell,store,storeguild,sound)
+            VALUES (18,1,0,0,1,0,'private path'),(22,0,1,0,0,1,NULL),(31,1,0,NULL,1,0,NULL);
+        """)
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "pick_rule_characters": [target],
+                  "command_characters": [{**target, "settings": ["pick_rules"]}]}
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        me = self.plugin.get_character_data()
+        self.plugin.get_profile.return_value = "Hunt"
+        scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        session = (scope, self.plugin.game_epoch)
+        native_path = (str(profile), profile.name)
+
+        def report():
+            data = self.plugin.collect(me)
+            data["bot_controls"] = True
+            self.plugin.publish(config, data, {}, protection=native_path)
+            return data
+
+        def dispatch(params, claim=session):
+            job = {**target, "id": str(uuid4()), "action": "edit_pick_rules",
+                   "expires": int(time.time()) + 50, "parameters": params, "_local_session": claim}
+            self.plugin.pending.put((config, target, job))
+            self.plugin.handle_command()
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+            return worker.call_args.kwargs["args"][-1]
+
+        with patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(profile)), \
+             patch.object(self.plugin, "post"), patch.object(self.plugin.time, "monotonic", return_value=20), \
+             patch.object(self.plugin.threading, "Thread") as worker:
+            profile.write_text(json.dumps({"Shared Pick Filter": False}))
+            initial = report()
+            self.assertTrue(initial["pick_rules_edit"])
+            params = {"profile": "Hunt", "expected_revision": initial["pick_rules_revision"],
+                      "item_ids": [18, 22], "changes": {"pick": False, "sell": True, "store_guild": True}}
+            for update in ({"profile": "Other"}, {"expected_revision": "0" * 64}, {"item_ids": [18, 18]},
+                           {"item_ids": [18, 31]}, {"item_ids": [18, 99]}, {"item_ids": [True]},
+                           {"changes": {"sound": True}}, {"changes": {"pick": 0}}):
+                self.assertFalse(dispatch({**params, **update}))
+            self.assertFalse(dispatch(params, (scope, session[1] + 1)))
+
+            profile.write_text(json.dumps({"Shared Pick Filter": True}))
+            self.assertNotIn("pick_rules_edit", report())
+            self.assertFalse(dispatch(params))
+            profile.write_text(json.dumps({"Shared Pick Filter": False}))
+
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                self.assertFalse(dispatch(params))
+            finally:
+                connection.rollback()
+            self.assertEqual(connection.execute("SELECT id,pick,sell FROM pickfilter ORDER BY id").fetchall(),
+                             [(18, 1, 0), (22, 0, 0), (31, 1, None)])
+            self.assertTrue(dispatch(params))
+            self.assertEqual(connection.execute(
+                "SELECT id,pick,pet,sell,store,storeguild,sound FROM pickfilter ORDER BY id"
+            ).fetchall(), [(18, 0, 0, 1, 1, 1, "private path"), (22, 0, 1, 1, 0, 1, None), (31, 1, 0, None, 1, 0, None)])
+            self.assertEqual(connection.execute("SELECT message FROM chat").fetchone(), ("private chat fixture",))
+            self.assertFalse(dispatch(params))
+            updated = report()
+            self.assertTrue(updated["pick_rules_edit"])
+            self.assertNotEqual(updated["pick_rules_revision"], initial["pick_rules_revision"])
+            self.assertFalse(dispatch({**params, "expected_revision": updated["pick_rules_revision"]}))
+
     def test_attack_projection_and_edits_preserve_exact_native_order_and_profile_scope(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "attack-fields.json"
         catalog = json.loads(fields_path.read_text())

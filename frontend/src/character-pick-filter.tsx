@@ -34,7 +34,7 @@ export default function CharacterPickFilter(settings: Settings) {
         </Button>
       ))}
     </div>}
-    {showsItems && <PickRuleTable id={settings.id} revision={settings.character.pick_rules_revision} />}
+    {showsItems && <PickRuleTable key={`${settings.id}:${settings.canWrite}`} {...settings} />}
     <SavedProfileSettings {...settings} panel="pick_filter" section={storesGold || showsItems ? "Options" : active.section}
       visible={!storesGold && !showsItems} />
     <SavedProfileSettings {...settings} panel="town" section="Gold storage" visible={storesGold} />

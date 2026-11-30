@@ -115,7 +115,7 @@ fn enqueue(
         return Err(ApiError(StatusCode::CONFLICT, "Request ID already used."));
     }
     if age > 90 || !active || !actions::enabled(action, parameters, &latest)
-        || !crate::profile_settings::matches_saved_frame(db, action, character, parameters)?
+        || !matches_saved_frame(db, action, character, parameters)?
     {
         return Err(ApiError(
             StatusCode::CONFLICT,
@@ -136,6 +136,13 @@ fn stored_json(raw: String) -> rusqlite::Result<Value> {
     serde_json::from_str(&raw).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
     })
+}
+
+fn matches_saved_frame(db: &Connection, action: &str, character: i64, parameters: &Value) -> Result<bool> {
+    if action == crate::pick_rules::EDIT_ACTION {
+        return crate::pick_rules::matches_saved_edit(db, character, parameters);
+    }
+    crate::profile_settings::matches_saved_frame(db, action, character, parameters)
 }
 
 pub(crate) fn target(db: &Connection, hash: &str, server: &str, name: &str) -> Result<(i64, i64)> {
@@ -178,7 +185,7 @@ pub async fn next(
                 AND EXISTS(SELECT 1 FROM command_accounts a WHERE a.command=?3 AND a.account IS c.account_id)"),
                 params![actor,id,cmd],|r|stored_json(r.get(0)?)).optional()?;
             if !latest.is_some_and(|report|actions::enabled(&action,&parameters,&report))
-                || !crate::profile_settings::matches_saved_frame(&tx, &action, id, &parameters)?
+                || !matches_saved_frame(&tx, &action, id, &parameters)?
             {
                 tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
                 continue;

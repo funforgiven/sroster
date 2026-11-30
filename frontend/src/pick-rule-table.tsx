@@ -1,7 +1,9 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api } from "./lib/api";
+import { api, type Character } from "./lib/api";
+import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
+import { profileLabel } from "./native-selection";
 
 const categories = {
   "": "All items", weapons: "Weapons", shields: "Shields", armor: "Armor",
@@ -14,21 +16,40 @@ const flags = {
 const sorts = { id: "Item ID", name: "Name", level: "Level" };
 const columns = ["pick", "pet_pick", "sell", "store", "store_guild"] as const;
 const pageSize = 50;
+const selectionLimit = 100;
+type Column = (typeof columns)[number];
+type RuleChanges = Partial<Record<Column, boolean>>;
 
 type PickRule = {
   id: number;
   name: string | null;
   code: string | null;
   level: number | null;
-} & Record<(typeof columns)[number], boolean | null>;
+} & Record<Column, boolean | null>;
 
 type Page = {
   status: "unavailable" | "waiting" | "ready";
   at: number | null;
   fresh: boolean;
+  revision: string | null;
+  edit_profile: string | null;
   total: number;
   rows: PickRule[];
   next_offset: number | null;
+};
+
+type EditDraft = {
+  revision: string;
+  profile: string;
+  rows: Map<number, PickRule>;
+  changes: RuleChanges;
+  review: boolean;
+};
+
+type SaveRequest = {
+  action: "edit_pick_rules";
+  request_id: string;
+  parameters: { profile: string; expected_revision: string; item_ids: number[]; changes: RuleChanges };
 };
 
 function flagLabel(value: boolean | null) {
@@ -36,25 +57,86 @@ function flagLabel(value: boolean | null) {
   return value ? "On" : "Off";
 }
 
-export function PickRuleTable({ id, revision }: { id: string; revision: unknown }) {
+function itemLabel(row: PickRule) {
+  return row.name ?? row.code ?? `Item ${row.id}`;
+}
+
+export function PickRuleTable({ id, character, csrf, canWrite }: {
+  id: string; character: Character; csrf: string; canWrite: boolean;
+}) {
   const [draft, setDraft] = useState("");
   const [term, setTerm] = useState("");
   const [category, setCategory] = useState("");
   const [flag, setFlag] = useState("");
   const [sort, setSort] = useState("id");
   const [offset, setOffset] = useState(0);
+  const [editing, setEditing] = useState<EditDraft | null>(null);
+  const client = useQueryClient();
+  const save = useProfileSave<SaveRequest>(id, csrf, canWrite);
   const filter = new URLSearchParams({ offset: String(offset), limit: String(pageSize), sort });
   if (term) filter.set("q", term);
   if (category) filter.set("category", category);
   if (flag) filter.set("flag", flag);
   const search = filter.toString();
   const request = useQuery({
-    queryKey: ["pick-rules", id, revision, search],
+    queryKey: ["pick-rules", id, character.pick_rules_revision, character.pick_rules_edit, character.profile, search],
     meta: { characterAccess: true },
     queryFn: () => api<Page>(`/api/characters/${encodeURIComponent(id)}/pick-rules?${search}`),
     refetchInterval: 30000,
   });
   const page = request.data;
+  const editProfile = page?.status === "ready" && page.fresh && !request.error && character.online && canWrite && csrf
+    && typeof page.edit_profile === "string" && page.edit_profile === character.profile
+    && page.revision === character.pick_rules_revision
+    ? page.edit_profile : null;
+  const editRevision = editProfile !== null ? page?.revision ?? null : null;
+  const draftEdit = editing && editing.revision === editRevision && editing.profile === editProfile ? editing : null;
+  const selected = draftEdit ? [...draftEdit.rows.values()] : [];
+  const changes = columns.flatMap((column) => {
+    const value = draftEdit?.changes[column];
+    return value === undefined ? [] : [{ column, value }];
+  });
+  const changed = changes.some(({ column, value }) => selected.some((row) => row[column] !== value));
+  const pageSelection = page?.rows.filter((row) => !draftEdit?.rows.has(row.id)) ?? [];
+
+  useEffect(() => {
+    if (save.status === "done") void client.invalidateQueries({ queryKey: ["pick-rules", id] });
+  }, [client, id, save.status]);
+
+  function select(rows: PickRule[], enabled: boolean) {
+    if (editRevision === null || typeof editProfile !== "string" || save.blocked) return;
+    const next = new Map(draftEdit?.rows);
+    for (const row of rows) {
+      if (enabled) next.set(row.id, row);
+      else next.delete(row.id);
+    }
+    if (next.size <= selectionLimit) {
+      setEditing({ revision: editRevision, profile: editProfile, rows: next, changes: {}, review: false });
+    }
+  }
+
+  function editFlag(column: Column, value: string) {
+    if (!draftEdit || save.blocked) return;
+    const next = { ...draftEdit.changes };
+    if (value === "") delete next[column];
+    else next[column] = value === "true";
+    setEditing({ ...draftEdit, changes: next, review: false });
+  }
+
+  function confirm() {
+    if (!draftEdit?.review || !changed || save.blocked) return;
+    save.submit({
+      action: "edit_pick_rules",
+      request_id: crypto.randomUUID(),
+      parameters: {
+        profile: draftEdit.profile,
+        expected_revision: draftEdit.revision,
+        item_ids: [...draftEdit.rows.keys()],
+        changes: draftEdit.changes,
+      },
+    });
+    setEditing(null);
+  }
 
   return <section className="panel stack" aria-label="Saved item rules">
     <form className="actions" onSubmit={(event) => {
@@ -91,14 +173,28 @@ export function PickRuleTable({ id, revision }: { id: string; revision: unknown 
         {page.at !== null && <p className="muted">{page.fresh ? "Observed" : "Last observed · reporter stale"}{" "}
           <time dateTime={new Date(page.at * 1000).toISOString()}>{new Date(page.at * 1000).toLocaleString()}</time>
         </p>}
+        {editRevision !== null && <div className="actions" aria-label="Item rule selection" role="group">
+          <span>{selected.length} selected · up to {selectionLimit}</span>
+          <Button type="button" variant="outline" disabled={save.blocked || pageSelection.length === 0
+            || selected.length + pageSelection.length > selectionLimit} onClick={() => select(page.rows, true)}>
+            Select page
+          </Button>
+          <Button type="button" variant="outline" disabled={save.blocked || !selected.length}
+            onClick={() => setEditing(null)}>Clear selection</Button>
+        </div>}
         {page.rows.length ? <div className="table-scroll">
           <table aria-label="Pick filter item rules">
             <thead><tr>
+              {editRevision !== null && <th scope="col">Select</th>}
               <th>Item</th><th>ID</th><th>Level</th>
               {columns.map((column) => <th key={column}>{flags[column]}</th>)}
             </tr></thead>
             <tbody>{page.rows.map((row) => <tr key={row.id}>
-              <th scope="row" title={row.code ?? undefined}>{row.name ?? row.code ?? `Item ${row.id}`}</th>
+              {editRevision !== null && <td><input type="checkbox" aria-label={`Select ${itemLabel(row)} (${row.id})`}
+                checked={draftEdit?.rows.has(row.id) ?? false}
+                disabled={save.blocked || (selected.length >= selectionLimit && !draftEdit?.rows.has(row.id))}
+                onChange={(event) => select([row], event.target.checked)} /></td>}
+              <th scope="row" title={row.code ?? undefined}>{itemLabel(row)}</th>
               <td>{row.id}</td><td>{row.level ?? "—"}</td>
               {columns.map((column) => <td key={column}>{flagLabel(row[column])}</td>)}
             </tr>)}</tbody>
@@ -112,6 +208,34 @@ export function PickRuleTable({ id, revision }: { id: string; revision: unknown 
             if (page.next_offset !== null) setOffset(page.next_offset);
           }}>Next</Button>
         </div>}
+        {draftEdit && selected.length > 0 && <section className="stack" aria-label="Edit selected item rules">
+          <h3>Change selected rules</h3>
+          <div className="actions">
+            {columns.map((column) => <label key={column}>{flags[column]}{" "}<select
+              value={draftEdit.changes[column] === undefined ? "" : String(draftEdit.changes[column])}
+              disabled={save.blocked || selected.some((row) => row[column] === null)}
+              onChange={(event) => editFlag(column, event.target.value)}>
+              <option value="">Keep current</option><option value="true">On</option><option value="false">Off</option>
+            </select></label>)}
+          </div>
+          {draftEdit.review ? <>
+            <p>Save to {character.name} on {character.server} using {profileLabel(draftEdit.profile)}.
+              The receipt confirms the database save. Verify the active filter in phBot before relying on the change.</p>
+            <ul>{selected.map((row) => <li key={row.id}>{itemLabel(row)} ({row.id}) · {changes
+              .filter(({ column, value }) => row[column] !== value)
+              .map(({ column, value }) => `${flags[column]} ${flagLabel(row[column])} → ${flagLabel(value)}`)
+              .join(", ") || "No change"}</li>)}</ul>
+            <div className="actions">
+              <Button disabled={save.blocked || !changed} onClick={confirm}>Confirm save</Button>
+              <Button variant="outline" onClick={() => setEditing({ ...draftEdit, review: false })}>Cancel review</Button>
+            </div>
+          </> : <div className="actions">
+            <Button disabled={save.blocked || !changed} onClick={() => setEditing({ ...draftEdit, review: true })}>
+              Review changes
+            </Button>
+          </div>}
+        </section>}
       </>}
+    {canWrite && <ProfileSaveFeedback save={save} label="Item rule save" />}
   </section>;
 }

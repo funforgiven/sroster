@@ -1,5 +1,7 @@
+use std::collections::BTreeMap;
+
 use axum::{Json, extract::{Path, Query, State}, http::{HeaderMap, StatusCode}};
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -7,10 +9,12 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     roster::VISIBLE,
-    telemetry::{ReportTarget, hex_revision, installation_hash, label},
+    telemetry::{ReportTarget, hex_revision, installation_hash, label, profile_name},
 };
 
 const MAX_ROWS: usize = 40_000;
+const MAX_EDIT_ITEMS: usize = 100;
+pub(crate) const EDIT_ACTION: &str = "edit_pick_rules";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -84,7 +88,7 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
 #[serde(rename_all = "snake_case")]
 enum Category { Weapons, Shields, Armor, Accessories, Other }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 enum Flag { Configured, Pick, PetPick, Sell, Store, StoreGuild }
 
@@ -118,16 +122,74 @@ impl Rule {
         }
     }
 
-    fn has(&self, flag: Flag) -> bool {
+    fn flag(&self, flag: Flag) -> Option<bool> {
         match flag {
-            Flag::Configured => [self.pick, self.pet_pick, self.sell, self.store, self.store_guild].contains(&Some(true)),
-            Flag::Pick => self.pick == Some(true),
-            Flag::PetPick => self.pet_pick == Some(true),
-            Flag::Sell => self.sell == Some(true),
-            Flag::Store => self.store == Some(true),
-            Flag::StoreGuild => self.store_guild == Some(true),
+            Flag::Configured => Some([self.pick, self.pet_pick, self.sell, self.store, self.store_guild].contains(&Some(true))),
+            Flag::Pick => self.pick,
+            Flag::PetPick => self.pet_pick,
+            Flag::Sell => self.sell,
+            Flag::Store => self.store,
+            Flag::StoreGuild => self.store_guild,
         }
     }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Edit {
+    profile: String,
+    expected_revision: String,
+    item_ids: Vec<u32>,
+    changes: BTreeMap<Flag, bool>,
+}
+
+impl Edit {
+    pub(crate) fn parse(value: Value) -> Result<Self> {
+        let invalid = || ApiError(StatusCode::BAD_REQUEST, "Invalid item rules, IDs or revision.");
+        let mut edit: Self = serde_json::from_value(value).map_err(|_| invalid())?;
+        edit.item_ids.sort_unstable();
+        if !profile_name(&edit.profile) || !hex_revision(&edit.expected_revision)
+            || edit.item_ids.is_empty() || edit.item_ids.len() > MAX_EDIT_ITEMS
+            || edit.item_ids[0] == 0 || edit.item_ids.windows(2).any(|pair| pair[0] == pair[1])
+            || edit.changes.is_empty() || edit.changes.contains_key(&Flag::Configured)
+        {
+            return Err(invalid());
+        }
+        Ok(edit)
+    }
+
+    pub(crate) fn matches(&self, report: &Value) -> bool {
+        report["pick_rules_edit"] == true
+            && report["pick_rules_revision"].as_str() == Some(self.expected_revision.as_str())
+            && report["profile"].as_str() == Some(self.profile.as_str())
+    }
+}
+
+pub(crate) fn matches_saved_edit(db: &Connection, character: i64, parameters: &Value) -> Result<bool> {
+    let edit = Edit::parse(parameters.clone())?;
+    let raw: Option<String> = db.query_row(
+        "SELECT f.rules FROM pick_rule_frames f JOIN sroster_character c ON c.id=f.character
+         AND c.installation_id=f.installation AND c.account_id IS f.account
+         WHERE c.id=?1 AND f.revision=?2",
+        params![character, edit.expected_revision],
+        |row| row.get(0),
+    ).optional()?;
+    let Some(raw) = raw else { return Ok(false) };
+    let rows = decode_rows(&raw)?;
+    let mut different = false;
+    for id in edit.item_ids {
+        let Ok(index) = rows.binary_search_by_key(&id, |row| row.id) else { return Ok(false) };
+        for (&flag, &value) in &edit.changes {
+            let Some(previous) = rows[index].flag(flag) else { return Ok(false) };
+            different |= previous != value;
+        }
+    }
+    Ok(different)
+}
+
+fn decode_rows(raw: &str) -> Result<Vec<Rule>> {
+    serde_json::from_str(raw)
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Pick filter unavailable."))
 }
 
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap, Query(filter): Query<Filter>) -> Result<Json<Value>> {
@@ -144,26 +206,27 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let model = term.parse::<u32>().ok();
     let term = term.to_lowercase();
     app.db(move |db| {
-        let (expected, at, raw, fresh): (Option<String>, Option<i64>, Option<String>, bool) = db.query_row(
+        let (expected, at, raw, fresh, edit_profile): (Option<String>, Option<i64>, Option<String>, bool, Option<String>) = db.query_row(
             &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL
                  THEN json_extract(c.latest,'$.pick_rules_revision') END,
-                 f.at,f.rules,unixepoch(c.received_at)>=unixepoch()-90
+                 f.at,f.rules,unixepoch(c.received_at)>=unixepoch()-90,
+                 CASE WHEN {play} AND json_extract(c.latest,'$.pick_rules_edit')=1
+                 THEN json_extract(c.latest,'$.profile') END
              FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
              LEFT JOIN pick_rule_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
                  AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.pick_rules_revision')
-             WHERE c.id=?2 AND {VISIBLE}"),
-            params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
+             WHERE c.id=?2 AND {VISIBLE}", play=crate::commands::PLAY),
+            params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
         )?;
         let Some(raw) = raw else {
             let status = if expected.is_some() { "waiting" } else { "unavailable" };
             return Ok(Json(json!({"status":status,"at":null,"fresh":false,"revision":expected,
-                "total":0,"rows":[],"next_offset":null})));
+                "edit_profile":null,"total":0,"rows":[],"next_offset":null})));
         };
-        let mut rows: Vec<Rule> = serde_json::from_str(&raw)
-            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Pick filter unavailable."))?;
+        let mut rows = decode_rows(&raw)?;
         rows.retain(|row| {
             filter.category.is_none_or(|category| row.category() == category)
-                && filter.flag.is_none_or(|flag| row.has(flag))
+                && filter.flag.is_none_or(|flag| row.flag(flag) == Some(true))
                 && if numeric {
                     model == Some(row.id)
                 } else {
@@ -183,7 +246,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         let next_offset = (offset + limit < total).then_some(offset + limit);
         let page: Vec<_> = rows.into_iter().skip(offset).take(limit).collect();
         Ok(Json(json!({"status":"ready","at":at,"fresh":fresh,"revision":expected,"total":total,
-            "rows":page,"next_offset":next_offset})))
+            "edit_profile":edit_profile.filter(|_| fresh),"rows":page,"next_offset":next_offset})))
     }).await
 }
 
