@@ -1060,9 +1060,18 @@ async fn notes_are_private_versioned_and_hide_revoked_character_links() {
             .body(Body::empty())
             .unwrap()
     };
+    let mark = |token: &str, csrf: &str, revision, done| {
+        Request::patch(&path)
+            .header("cookie", format!("sroster_session={token}"))
+            .header("x-csrf-token", csrf)
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"revision":revision,"done":done}).to_string()))
+            .unwrap()
+    };
     let todo = json!({"id":uuid::Uuid::new_v4(),"text":"Check shield","done":false});
-    let original =
-        json!({"revision":0,"title":"Gear","body":"Bag notes","characters":[1],"todos":[todo]});
+    let reminder = uuid::Uuid::new_v4();
+    let original = json!({"revision":0,"title":"Gear","body":"Bag notes","characters":[1],"todos":[todo],
+        "reminders":[{"id":reminder,"kind":"time","threshold":253402300799_i64}]});
     let api = router(app.clone());
     let as_json = async |reply: axum::response::Response| -> Value {
         serde_json::from_slice(&to_bytes(reply.into_body(), 65536).await.unwrap()).unwrap()
@@ -1136,6 +1145,32 @@ async fn notes_are_private_versioned_and_hide_revoked_character_links() {
     .await;
     assert_eq!(filtered["notes"][0]["revision"], 2);
     assert_eq!(filtered["notes"][0]["todos"][0]["done"], true);
+    let unlinked = "/api/notes?character=none&done=false";
+    assert_eq!(
+        api.clone().oneshot(mark(&friend, "wrong", 2, false)).await.unwrap().status(),
+        403
+    );
+    assert_eq!(
+        api.clone().oneshot(mark(&other, "fixture-csrf", 2, false)).await.unwrap().status(),
+        404
+    );
+    let reply = api.clone().oneshot(mark(&friend, "fixture-csrf", 2, false)).await.unwrap();
+    assert_eq!(reply.status(), 200);
+    let reopened = as_json(reply).await;
+    assert_eq!(reopened["revision"], 3);
+    assert_eq!(reopened["done"], false);
+    assert_eq!(reopened["body"], "Bag notes");
+    assert_eq!(reopened["todos"][0]["done"], true);
+    assert_eq!(reopened["characters"][0]["id"], 1);
+    assert_eq!(reopened["reminders"][0]["id"], json!(reminder));
+    assert_eq!(
+        api.clone().oneshot(mark(&friend, "fixture-csrf", 2, true)).await.unwrap().status(),
+        409
+    );
+    let same = as_json(api.clone().oneshot(mark(&friend, "fixture-csrf", 3, false)).await.unwrap()).await;
+    assert_eq!(same["revision"], 3);
+    let current = as_json(api.clone().oneshot(read(&friend, unlinked)).await.unwrap()).await;
+    assert_eq!(current["notes"], json!([]));
     assert_eq!(
         api.clone()
             .oneshot(delete(&friend, 1))
@@ -1153,6 +1188,9 @@ async fn notes_are_private_versioned_and_hide_revoked_character_links() {
     let after = as_json(api.clone().oneshot(read(&friend, &path)).await.unwrap()).await;
     assert_eq!(after["characters"], json!([]));
     assert_eq!(after["body"], "Bag notes");
+    let unlinked_result = as_json(api.clone().oneshot(read(&friend, unlinked)).await.unwrap()).await;
+    assert_eq!(unlinked_result["notes"][0]["id"], json!(id));
+    assert_eq!(unlinked_result["notes"][0]["characters"], json!([]));
     let targets = as_json(
         api.clone()
             .oneshot(read(&friend, "/api/notes/characters"))
@@ -1165,7 +1203,7 @@ async fn notes_are_private_versioned_and_hide_revoked_character_links() {
         api.clone()
             .oneshot(write(
                 &friend,
-                json!({"revision":2,"title":"Unlinked","characters":[1]})
+                json!({"revision":3,"title":"Unlinked","characters":[1]})
             ))
             .await
             .unwrap()
@@ -1174,7 +1212,7 @@ async fn notes_are_private_versioned_and_hide_revoked_character_links() {
     );
     assert_eq!(
         api.clone()
-            .oneshot(delete(&other, 2))
+            .oneshot(delete(&other, 3))
             .await
             .unwrap()
             .status(),
@@ -1182,7 +1220,7 @@ async fn notes_are_private_versioned_and_hide_revoked_character_links() {
     );
     assert_eq!(
         api.clone()
-            .oneshot(delete(&friend, 2))
+            .oneshot(delete(&friend, 3))
             .await
             .unwrap()
             .status(),
@@ -1192,6 +1230,34 @@ async fn notes_are_private_versioned_and_hide_revoked_character_links() {
         api.oneshot(read(&friend, &path)).await.unwrap().status(),
         404
     );
+}
+
+#[tokio::test]
+async fn note_limits_accept_reference_lengths_and_protect_existing_long_bodies() {
+    use serde_json::json;
+    let (_temp, app, author) = fixture().await;
+    let id = uuid::Uuid::new_v4();
+    let path = format!("/api/notes/{id}");
+    let api = router(app.clone());
+    let save = async |revision, length| {
+        let body = json!({"revision":revision,"title":"t".repeat(200),"body":"b".repeat(length),
+            "todos":[{"id":uuid::Uuid::new_v4(),"text":"t".repeat(300)}]});
+        api.clone().oneshot(Request::put(&path)
+            .header("cookie", format!("sroster_session={author}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+    };
+    assert_eq!(save(0, 5001).await, 400);
+    assert_eq!(save(0, 5000).await, 201);
+    app.db(move |db| {
+        db.execute("UPDATE notes SET body=?2 WHERE id=?1", params![id.to_string(), "b".repeat(7000)])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(save(1, 7001).await, 400);
+    assert_eq!(save(1, 7000).await, 200);
+    assert_eq!(save(2, 6000).await, 200);
+    assert_eq!(save(3, 6001).await, 400);
 }
 
 #[tokio::test]

@@ -15,6 +15,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
+const BODY_LIMIT: usize = 5000;
+const LEGACY_BODY_LIMIT: usize = 16000;
+
 #[derive(Serialize, Deserialize)]
 pub struct Todo {
     id: Uuid,
@@ -41,13 +44,20 @@ pub struct Filter {
     #[serde(default)]
     q: String,
     done: Option<bool>,
-    character: Option<i64>,
+    character: Option<String>,
     #[serde(default)]
     offset: u32,
 }
 #[derive(Deserialize)]
 pub struct Version {
     revision: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Completion {
+    revision: u32,
+    done: bool,
 }
 
 fn columns() -> String {
@@ -112,14 +122,25 @@ pub async fn list(
     if filter.q.chars().count() > 200 || filter.offset > 1_000_000 {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid note search."));
     }
+    let (character, unlinked) = match filter.character.as_deref() {
+        None => (None, false),
+        Some("none") => (None, true),
+        Some(id) => {
+            let id = id.parse::<i64>().ok().filter(|id| *id > 0)
+                .ok_or(ApiError(StatusCode::BAD_REQUEST, "Invalid note character filter."))?;
+            (Some(id), false)
+        }
+    };
     let needle = filter.q.trim().to_lowercase();
-    let sql=format!("SELECT {} FROM notes n WHERE n.owner=?1 AND (?2 IS NULL OR n.done=?2)
-        AND (?3 IS NULL OR EXISTS(SELECT 1 FROM note_characters nc JOIN sroster_character c ON c.id=nc.character
-        WHERE nc.note=n.id AND c.id=?3 AND {VISIBLE})) ORDER BY n.updated DESC,n.id",columns());
+    let linked = format!("EXISTS(SELECT 1 FROM note_characters nc JOIN sroster_character c ON c.id=nc.character
+        WHERE nc.note=n.id AND (?3 IS NULL OR c.id=?3) AND {VISIBLE})");
+    let sql = format!("SELECT {} FROM notes n WHERE n.owner=?1 AND (?2 IS NULL OR n.done=?2)
+        AND CASE WHEN ?4 THEN NOT {linked} ELSE (?3 IS NULL OR {linked}) END
+        ORDER BY n.updated DESC,n.id", columns());
     let data = app
         .db(move |db| {
             let mut stmt = db.prepare(&sql)?;
-            let mut rows = stmt.query(params![user.id, filter.done, filter.character])?;
+            let mut rows = stmt.query(params![user.id, filter.done, character, unlinked])?;
             let mut notes = Vec::new();
             let mut skip = filter.offset;
             let mut next = None;
@@ -167,14 +188,15 @@ pub async fn save(
 ) -> Result<(StatusCode, Json<Value>)> {
     let user = auth::writer(&app, &headers).await?;
     let mut ids = BTreeSet::new();
-    if !label(edit.title.trim(), 180)
-        || edit.body.chars().count() > 16000
+    let body_length = edit.body.chars().count();
+    if !label(edit.title.trim(), 200)
+        || body_length > LEGACY_BODY_LIMIT
         || edit.characters.len() > 100
         || edit.todos.len() > 100
         || edit
             .todos
             .iter()
-            .any(|t| !label(t.text.trim(), 240) || !ids.insert(t.id))
+            .any(|t| !label(t.text.trim(), 300) || !ids.insert(t.id))
     {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -184,11 +206,18 @@ pub async fn save(
     let id = id.to_string();
     let (created,value)=app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let prior:Option<u32>=tx.query_row("SELECT revision FROM notes WHERE owner=?1 AND id=?2",params![user.id,id],|r|r.get(0)).optional()?;
-        match prior {
-            Some(current) if current!=edit.revision=>return Err(conflict()),
+        let prior: Option<(u32, String)> = tx.query_row(
+            "SELECT revision,body FROM notes WHERE owner=?1 AND id=?2", params![user.id,id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?;
+        match &prior {
+            Some((current, _)) if *current!=edit.revision=>return Err(conflict()),
             None if edit.revision!=0=>return Err(ApiError(StatusCode::NOT_FOUND,"Note unavailable.")),
             _=>{}
+        }
+        let body_limit = prior.as_ref().map_or(BODY_LIMIT, |(_, body)| body.chars().count().max(BODY_LIMIT));
+        if body_length > body_limit {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Note text exceeds its length limit."));
         }
         for cid in &edit.characters {
             let sql=format!("SELECT c.id FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}");
@@ -216,6 +245,33 @@ pub async fn save(
         },
         Json(value),
     ))
+}
+
+pub async fn complete(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(completion): Json<Completion>,
+) -> Result<Json<Value>> {
+    let user = auth::writer(&app, &headers).await?;
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let id = id.to_string();
+        let (revision, done): (u32, bool) = tx.query_row(
+            "SELECT revision,done FROM notes WHERE owner=?1 AND id=?2",
+            params![user.id, id], |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        if revision != completion.revision {
+            return Err(conflict());
+        }
+        if done != completion.done {
+            tx.execute("UPDATE notes SET done=?3,revision=revision+1,updated=unixepoch()
+                WHERE owner=?1 AND id=?2", params![user.id, id, completion.done])?;
+        }
+        let saved = get(&tx, user.id, &id)?;
+        tx.commit()?;
+        Ok(Json(saved))
+    }).await
 }
 pub async fn remove(
     State(app): State<App>,

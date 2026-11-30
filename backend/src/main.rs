@@ -246,7 +246,7 @@ fn router(state: db::App) -> Router {
         .route("/api/notes", get(notes::list))
         .route(
             "/api/notes/{id}",
-            get(notes::detail).put(notes::save).delete(notes::remove),
+            get(notes::detail).put(notes::save).patch(notes::complete).delete(notes::remove),
         )
         .route("/api/overlay", get(overlays::manage).put(overlays::save))
         .route("/api/overlay/links", post(overlays::issue))

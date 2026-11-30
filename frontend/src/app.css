@@ -722,6 +722,53 @@ body:has(.stream-page) {
   overflow: auto;
 }
 
+.notes-composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .6rem;
+}
+.notes-filters {
+  align-items: end;
+}
+.notes-page button,
+.notes-dialog button,
+.note-delete-dialog button {
+  min-height: 2.75rem;
+}
+.notes-filters label,
+.notes-page input,
+.notes-page select,
+.notes-dialog input,
+.notes-dialog select {
+  min-width: 0;
+  max-width: 100%;
+}
+.notes-list {
+  list-style: none;
+  padding: 0;
+}
+.notes-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .75rem;
+  overflow-wrap: anywhere;
+}
+.notes-list-row h2 button { text-align: start; }
+.notes-dialog {
+  width: min(38rem, calc(100vw - 2rem));
+}
+.note-task {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: .55rem;
+  align-items: center;
+  margin-block: .4rem;
+}
+.note-delete-backdrop { z-index: 7; }
+.note-delete-dialog { z-index: 8; overflow-wrap: anywhere; }
+
 .gold-chart { display: flex; position: relative; gap: 2px; height: 8rem; margin: 1rem 0 0; }
 .gold-chart::before { content: ""; position: absolute; inset: 50% 0 auto; border-top: 1px solid currentColor; opacity: .32; }
 .gold-chart-day { flex: 1; position: relative; }

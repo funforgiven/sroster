@@ -178,11 +178,14 @@ Personal notes belong to the signed-in player. Linking a character adds context 
 
 | Method | Route | Contract |
 | --- | --- | --- |
-| GET | `/api/notes` | Optional `q` searches title, body and task text. Optional `done`, `character` and `offset` filter results. Returns up to 50 notes, newest change first, with `next_offset`. |
+| GET | `/api/notes` | Optional `q` searches title, body and task text. Optional `done`, `character` and `offset` filter results. Supply a positive character ID or `character=none` for notes without currently visible character links. Returns up to 50 notes, newest change first, with `next_offset`. |
 | GET | `/api/notes/characters` | Lists currently accessible character IDs, names and servers, including characters whose last report is older than 24 hours. Use this list for note links and character filters. |
 | GET | `/api/notes/{uuid}` | Read the author's note including revision, title, body, done, tasks and currently visible character links. |
-| PUT | `/api/notes/{uuid}` | Send `revision`, `title`, `body`, `done`, `todos` (UUID, text and done) and `characters` (character IDs). Revision 0 creates the client-generated UUID. Each successful edit increments the revision. An obsolete revision returns 409. An inaccessible character rejects the whole edit. |
-| DELETE | `/api/notes/{uuid}?revision=N` | Author and CSRF required. Deletes the matching revision and character links. |
+| PUT | `/api/notes/{uuid}` | Send `revision`, `title`, `body`, `done`, `todos` (UUID, text and done) and `characters` (character IDs). Revision 0 creates the client-generated UUID. Only `revision` and `title` are needed for quick creation. Each successful edit increments the revision. An obsolete revision returns 409. An inaccessible character rejects the whole edit. |
+| PATCH | `/api/notes/{uuid}` | Author and CSRF required. Send `revision` and `done` to complete or reopen an existing note. Returns the note with its current visible links. A changed status increments the revision. Resending the current status at the current revision leaves it unchanged. An obsolete revision returns 409. The operation preserves the checklist, character links and reminder delivery state. |
+| DELETE | `/api/notes/{uuid}?revision=N` | Author and CSRF required. Deletes the matching revision, checklist, character links and reminders. |
+
+Titles accept up to 200 characters, body text up to 5000 and individual to-dos up to 300. A body saved under the earlier length limit can be edited up to the length currently stored. The normal limit applies once the body is 5000 characters or shorter.
 
 ### Note reminders and notifications
 

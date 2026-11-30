@@ -69,6 +69,8 @@ In the signed-in browser on `v2026.11.30-1745`, the main agent opened Notes at 1
 
 The footer quick theme control changed the observed dark System palette to explicit Light, then explicit Dark. Dark survived reload. Restored System through Account and verified it after reload. The Language menu changed Notes to German in place and set the document language to `de`. The two tabs reflected German after reload in the same browser. Restored English and verified `en` in both. Check separate browsers, locale fallback and live OS palette changes with their own fixtures. [Shell and personalization](FEATURES.md#shell-roster-and-personalization)
 
+Sroster now uses the title composer as the create action, opens a responsive editor for the saved note and offers a revision-checked Done or Reopen command in the list. Open is the initial status filter. No character means no currently visible links, including after a grant is revoked. The editor exposes the six conditional reminder forms and retains Sroster’s optional character context for clock reminders. Earlier long note bodies can be kept or shortened. The final pass should check lost-response creation retry, scroll and focus on desktop and phone, Cancel after creation, edit and delete conflicts across two sessions, a character-filter revocation while the editor holds unsaved text, and one-shot reminder state across Done and Reopen. [Notes API](docs/api.md#personal-notes) · [Notes UI inventory](FEATURES.md#contextual-website-settings)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

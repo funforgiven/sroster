@@ -41,6 +41,7 @@ export function ReminderFields({
 }) {
   const [kind, setKind] = useState<Kind>("time");
   const [target, setTarget] = useState("");
+  const [clockTarget, setClockTarget] = useState("");
   const [amount, setAmount] = useState("");
   const [time, setTime] = useState(() => {
     const local = new Date(Date.now() + 3_600_000);
@@ -48,17 +49,17 @@ export function ReminderFields({
       .toISOString()
       .slice(0, 16);
   });
-  const selected = characters.find((c) => String(c.id) === target)?.id ?? null;
+  const requested = kind === "time" ? clockTarget : target;
+  const matched = characters.find((c) => String(c.id) === requested)?.id;
+  const selected = matched ?? (kind === "time" ? null : characters[0]?.id ?? null);
   const number =
     kind === "time"
       ? new Date(time).getTime() / 1000
-      : amount === ""
-        ? NaN
-        : Number(amount);
+      : /^[0-9]+$/.test(amount.trim()) ? Number(amount) : NaN;
   const numeric = kind === "level" || kind === "gold";
   const valid =
     kind === "time"
-      ? Number.isSafeInteger(number) && number > 0
+      ? Number.isSafeInteger(number) && number > 0 && number <= 253402300799
       : selected !== null &&
         (!numeric ||
           (Number.isSafeInteger(number) &&
@@ -116,22 +117,20 @@ export function ReminderFields({
             ))}
           </select>
         </label>
-        <label>
-          Reminder character{" "}
-          <select
-            value={selected ?? ""}
-            onChange={(e) => setTarget(e.target.value)}
-          >
-            <option value="">
-              {kind === "time" ? "Any" : "Select a linked character"}
-            </option>
-            {characters.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.server} · {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {characters.length > 0 && (
+          <label>
+            {kind === "time" ? "Character (optional)" : "Reminder character"}{" "}
+            <select value={selected ?? ""} onChange={(e) => {
+              if (kind === "time") setClockTarget(e.target.value);
+              else setTarget(e.target.value);
+            }}>
+              {kind === "time" && <option value="">No character</option>}
+              {characters.map((c) => (
+                <option key={c.id} value={c.id}>{c.server} · {c.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
         {kind === "time" && (
           <label>
             Local date and time{" "}
@@ -142,14 +141,11 @@ export function ReminderFields({
             />
           </label>
         )}
-        {numeric && (
+        {numeric && selected !== null && (
           <label>
             {kind === "level" ? "Level" : "Gold"}{" "}
             <input
-              type="number"
-              min={kind === "level" ? 1 : 0}
-              max={kind === "level" ? 255 : undefined}
-              step={1}
+              inputMode="numeric"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
             />
@@ -167,6 +163,10 @@ export function ReminderFields({
       {kind !== "time" && !characters.length && (
         <p>Link a character to use this trigger.</p>
       )}
+      <p className="muted">
+        Times use {Intl.DateTimeFormat().resolvedOptions().timeZone}. Each reminder fires once.
+        An already reached level or gold threshold is checked on the next report.
+      </p>
     </fieldset>
   );
 }
