@@ -62,6 +62,8 @@
 }
 .theme-menu-item[data-highlighted] { background: var(--table-surface); }
 .theme-menu-item[data-disabled] { opacity: .65; cursor: default; }
+.quest-review-rows { max-block-size: 22rem; overflow: auto; }
+[data-quest-selected] > * { background: color-mix(in srgb, var(--mint) 12%, var(--table-surface)); }
 .theme-indicator { display: inline-flex; width: 1rem; color: var(--mint); }
 .theme-menu-item:not([data-checked]) .theme-indicator { visibility: hidden; }
 

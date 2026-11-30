@@ -485,7 +485,7 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/pet", post(profile_settings::ingest_pet))
         .route("/v1/quest_options", post(profile_settings::ingest_quest_options))
         .route("/v1/quest-catalog", post(quest_catalog::ingest).layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)))
-        .route("/v1/quest-rules", post(quest_catalog::rules::ingest))
+        .route("/v1/quest-rules", post(quest_catalog::rules::ingest).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/v1/report", post(telemetry::ingest))
         .route("/v1/chat/binding", post(chat::publisher_binding))
         .route("/v1/chat/messages", post(chat::ingest))

@@ -221,6 +221,9 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         && input.get("quest_rules_edit").and_then(Value::as_bool) == Some(true)
     {
         out.insert("quest_rules_edit".into(), json!(true));
+        if input.get("quest_rules_bulk").and_then(Value::as_bool) == Some(true) {
+            out.insert("quest_rules_bulk".into(), json!(true));
+        }
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
         && out.get("profile").and_then(Value::as_str).is_some_and(profile_name)

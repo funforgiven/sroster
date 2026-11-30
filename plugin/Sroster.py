@@ -2102,7 +2102,6 @@ class CharacterRulePublisher:
 
 QUEST_RULE_FLAGS = {"enabled", "return_scroll"}
 QUEST_RULE_LIMIT = 8192
-QUEST_RULE_EDIT_LIMIT = 100
 
 
 def project_quest_rules(db):
@@ -2134,7 +2133,7 @@ def save_quest_rules(source, session, params, script_path=None):
     except ImportError:
         return False
     targets, changes = params["quests"], params["changes"]
-    if (not isinstance(targets, list) or not 1 <= len(targets) <= QUEST_RULE_EDIT_LIMIT
+    if (not isinstance(targets, list) or not 1 <= len(targets) <= QUEST_RULE_LIMIT
             or any(not isinstance(target, dict) or target.keys() != {"id", "code"}
                    or social_int(target["id"], 0, 2**32 - 1) is None or not valid_label(target["code"])
                    for target in targets)
@@ -3448,6 +3447,9 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     pick_rules.observe(config, data, scope, profile)
     town_buy.observe(config, data, scope, profile)
     quest_rules.observe(config, data, scope, profile)
+    data.pop("quest_rules_bulk", None)
+    if catalog is not None and data.get("quest_rules_edit") is True:
+        data["quest_rules_bulk"] = True
     if training_read:
         data.update(training_choices(profile, training) or {})
     active_profile = data.get("profile")
@@ -4441,7 +4443,8 @@ def change_quest_rules(config, me, cmd):
     global next_report
     params = cmd.get("parameters")
     if (not isinstance(params, dict)
-            or params.keys() - {"script"} != {"profile", "catalog_revision", "expected_revision", "quests", "changes"}
+            or params.keys() - {"script", "quests", "quest_ids"} != {"profile", "catalog_revision", "expected_revision", "changes"}
+            or ("quests" in params) == ("quest_ids" in params)
             or not same_game_session(config, me, cmd) or not can_edit_quest_rules(config, me)
             or not valid_profile_name(params["profile"]) or get_profile() != params["profile"]
             or params["profile"].casefold() == PROFILE_HOLD.casefold()):
@@ -4449,6 +4452,13 @@ def change_quest_rules(config, me, cmd):
     catalog = read_quest_catalog(config, me["server"], None)
     if catalog is None or catalog[0] != params["catalog_revision"]:
         return False
+    if "quest_ids" in params:
+        ids = params["quest_ids"]
+        codes = {row["id"]: row["code"] for row in catalog[1]}
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= QUEST_RULE_LIMIT
+                or any(type(quest_id) is not int or quest_id not in codes for quest_id in ids)):
+            return False
+        params = {**params, "quests": [{"id": quest_id, "code": codes[quest_id]} for quest_id in ids]}
     session = game_session_id(game_epoch)
     script_path = None
     if "script" in params:

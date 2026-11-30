@@ -1,5 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Dialog } from "@base-ui/react/dialog";
+import { Menu } from "@base-ui/react/menu";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { profileLabel } from "./native-selection";
@@ -7,14 +9,15 @@ import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 
 type QuestTarget = { code: string; name: string | null };
 type QuestAutomation = { enabled: boolean | null; return_scroll: boolean | null; has_script: boolean | null };
-type CatalogQuest = { id: number; code: string; name: string; level: number | null;
-  npcs: QuestTarget[]; monsters: QuestTarget[]; automation?: QuestAutomation };
-type CatalogPage = {
+type QuestSelection = { id: number; code: string; name: string; automation?: QuestAutomation };
+type CatalogQuest = QuestSelection & { level: number | null; npcs: QuestTarget[]; monsters: QuestTarget[] };
+type CatalogPage<Row = CatalogQuest> = {
   status: "unavailable" | "waiting" | "ready";
   at: number | null; revision: string | null; fresh: boolean;
-  total: number; rows: CatalogQuest[]; next_offset: number | null;
+  total: number; rows: Row[]; next_offset: number | null;
   rules_revision: string | null; edit_profile: string | null;
   script_choices: { id: string; label: string }[] | null;
+  bulk_selection: boolean;
 };
 const columns = { id: "ID", name: "Name", npc: "NPC", monster: "Monster", level: "Level",
   enabled: "Enabled", return_scroll: "Return", script: "Script" };
@@ -23,12 +26,22 @@ const editableFlags = ["enabled", "return_scroll"] as const;
 type Flag = (typeof editableFlags)[number];
 type Changes = Partial<Record<Flag, boolean>>;
 type ScriptEdit = { kind: "clear" } | { kind: "local"; id: string };
-type Draft = { scope: string; rows: Map<number, CatalogQuest>; changes: Changes; script?: string; review: boolean };
+type Draft = { scope: string; rows: Map<number, QuestSelection>; changes: Changes; script?: string; review: boolean };
 type SaveRequest = { action: "edit_quest_rules"; request_id: string; parameters: {
   profile: string; catalog_revision: string; expected_revision: string;
-  quests: { id: number; code: string }[]; changes: Changes; script?: ScriptEdit;
-} };
-const selectionLimit = 100;
+  changes: Changes; script?: ScriptEdit;
+} & ({ quests: { id: number; code: string }[] } | { quest_ids: number[] }) };
+type SelectionMode = "replace" | "add" | "remove";
+type SelectionLoad = { key: string; error?: string };
+type ScriptPicker = { scope: string; targets: QuestSelection[]; chosen: string };
+const legacySelectionLimit = 100;
+const catalogSelectionLimit = 8192;
+
+function questRange(rows: QuestSelection[], start: number, end: number) {
+  const first = rows.findIndex((row) => row.id === start);
+  const last = rows.findIndex((row) => row.id === end);
+  return first < 0 || last < 0 ? null : rows.slice(Math.min(first, last), Math.max(first, last) + 1);
+}
 
 export function targetLabel(targets: QuestTarget[]) {
   return targets.map((target) => target.name ?? target.code).join(", ");
@@ -38,7 +51,7 @@ export function useQuestCatalog(id: string, filter: Record<string, string>, char
   const query = new URLSearchParams(filter).toString();
   return useQuery({
     queryKey: ["quest-catalog", id, query, character?.quest_catalog_revision, character?.quest_rules_revision,
-      character?.quest_rules_edit, character?.profile],
+      character?.quest_rules_edit, character?.quest_rules_bulk, character?.profile],
     queryFn: ({ signal }) => api<CatalogPage>(`/api/characters/${encodeURIComponent(id)}/quest-catalog?${query}`, { signal }),
     meta: { characterAccess: true },
     refetchInterval: 10000,
@@ -58,9 +71,17 @@ export function AllQuests({ id, character, csrf, canWrite }: {
   const [direction, setDirection] = useState<"asc" | "desc">("asc");
   const [offset, setOffset] = useState(0);
   const [editing, setEditing] = useState<Draft | null>(null);
+  const [anchor, setAnchor] = useState<{ id: number; listing: string } | null>(null);
+  const [selectionLoad, setSelectionLoad] = useState<SelectionLoad | null>(null);
+  const [openMenu, setOpenMenu] = useState<{ id: number; anchor?: Element } | null>(null);
+  const [detailsId, setDetailsId] = useState<number | null>(null);
+  const [scriptPicker, setScriptPicker] = useState<ScriptPicker | null>(null);
+  const selectionRead = useRef<AbortController | null>(null);
+  const reviewHeading = useRef<HTMLHeadingElement | null>(null);
   const client = useQueryClient();
   const catalog = useQuestCatalog(id, { q: search, sort, direction, offset: String(offset) }, character);
   const page = catalog.data;
+  const details = catalog.error ? null : page?.rows.find((row) => row.id === detailsId) ?? null;
   const save = useProfileSave<SaveRequest>(id, csrf, canWrite);
   const editProfile = page?.status === "ready" && page.fresh && !catalog.error && character.online && canWrite && csrf
     && typeof page.edit_profile === "string" && page.edit_profile === character.profile
@@ -68,6 +89,11 @@ export function AllQuests({ id, character, csrf, canWrite }: {
     ? page.edit_profile : null;
   const scope = editProfile != null && page?.revision && page.rules_revision
     ? JSON.stringify([editProfile, page.revision, page.rules_revision]) : null;
+  const listing = JSON.stringify([scope, search, sort, direction]);
+  const bulkSelection = scope !== null && page?.bulk_selection === true;
+  const selectionLimit = bulkSelection ? catalogSelectionLimit : legacySelectionLimit;
+  const load = selectionLoad?.key === listing ? selectionLoad : null;
+  const selecting = load !== null && load.error === undefined;
   const activeEdit = editing && editing.scope === scope ? editing : null;
   const selected = activeEdit ? [...activeEdit.rows.values()] : [];
   const scriptChoices = page?.script_choices;
@@ -81,24 +107,107 @@ export function AllQuests({ id, character, csrf, canWrite }: {
   const scriptEdit: ScriptEdit | undefined = scriptAvailable && scriptChoice ? { kind: "local", id: scriptChoice.id }
     : activeEdit?.script === "clear" && canClearScript ? { kind: "clear" } : undefined;
   const changed = activeEdit?.script === undefined ? flagChanged : scriptEdit !== undefined;
+  const picker = scriptPicker?.scope === scope ? scriptPicker : null;
 
   useEffect(() => {
     if (save.status === "done") void client.invalidateQueries({ queryKey: ["quest-catalog", id] });
   }, [client, id, save.status]);
+  useEffect(() => () => selectionRead.current?.abort(), [listing]);
+  useEffect(() => {
+    if (activeEdit?.review) reviewHeading.current?.focus();
+  }, [activeEdit?.review]);
 
-  function canSelect(row: CatalogQuest) {
+  function canSelect(row: QuestSelection) {
     return editableFlags.some((flag) => row.automation?.[flag] != null)
       || (scriptChoices != null && row.automation?.has_script != null);
   }
 
-  function select(rows: CatalogQuest[], enabled: boolean) {
+  function cancelSelectionRead() {
+    selectionRead.current?.abort();
+    selectionRead.current = null;
+    setSelectionLoad(null);
+  }
+
+  function setRows(rows: QuestSelection[], mode: SelectionMode) {
     if (scope === null || save.blocked) return;
-    const next = new Map(activeEdit?.rows);
+    const next = new Map(mode === "replace" ? undefined : activeEdit?.rows);
     for (const row of rows) {
-      if (enabled) next.set(row.id, row);
-      else next.delete(row.id);
+      if (mode === "remove") next.delete(row.id);
+      else next.set(row.id, row);
     }
     if (next.size <= selectionLimit) setEditing({ scope, rows: next, changes: {}, review: false });
+  }
+
+  function select(rows: QuestSelection[], mode: SelectionMode, anchorId?: number) {
+    cancelSelectionRead();
+    setRows(rows, mode);
+    if (anchorId !== undefined) setAnchor({ id: anchorId, listing });
+  }
+
+  async function selectResults(range?: { start: number; end: number; mode: SelectionMode }) {
+    if (!bulkSelection || scope === null || save.blocked) return;
+    cancelSelectionRead();
+    const controller = new AbortController();
+    selectionRead.current = controller;
+    setSelectionLoad({ key: listing });
+    try {
+      const query = new URLSearchParams({ q: search, sort, direction, selection: "true" });
+      const results = await api<CatalogPage<QuestSelection>>(
+        `/api/characters/${encodeURIComponent(id)}/quest-catalog?${query}`, { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      if (!results.bulk_selection || JSON.stringify([results.edit_profile, results.revision, results.rules_revision]) !== scope) {
+        throw new Error("The quest catalog changed. Refresh it before selecting again.");
+      }
+      const rows = range ? questRange(results.rows, range.start, range.end) : results.rows;
+      if (rows === null) throw new Error("The selected range is no longer available.");
+      setRows(rows, range?.mode ?? "replace");
+      if (!range) setAnchor(null);
+      setSelectionLoad(null);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setSelectionLoad({ key: listing, error: error instanceof Error ? error.message : "Quest selection failed." });
+      }
+    } finally {
+      if (selectionRead.current === controller) {
+        selectionRead.current = null;
+        if (controller.signal.aborted) setSelectionLoad((previous) => previous?.key === listing ? null : previous);
+      }
+    }
+  }
+
+  function selectRow(row: QuestSelection, shift: boolean, extend: boolean, checkbox?: boolean) {
+    if (scope === null || save.blocked || !canSelect(row)) return;
+    if (shift && anchor?.listing === listing) {
+      const rows = questRange(availableRows, anchor.id, row.id);
+      const mode = extend ? "add" : "replace";
+      if (rows !== null) select(rows, mode);
+      else if (bulkSelection) void selectResults({ start: anchor.id, end: row.id, mode });
+      else select([row], mode, row.id);
+      return;
+    }
+    const mode = checkbox !== undefined ? checkbox ? "add" : "remove"
+      : extend ? activeEdit?.rows.has(row.id) ? "remove" : "add" : "replace";
+    select([row], mode, row.id);
+  }
+
+  function clickRow(row: CatalogQuest, event: MouseEvent<HTMLTableRowElement>) {
+    if (!(event.target instanceof Element) || event.target.closest("button, input, [role=menuitem]")) return;
+    if (event.shiftKey || event.ctrlKey || event.metaKey) event.preventDefault();
+    selectRow(row, event.shiftKey, event.ctrlKey || event.metaKey);
+  }
+
+  function openRowMenu(row: CatalogQuest, anchor?: Element) {
+    setOpenMenu({ id: row.id, anchor });
+    if (scope !== null && !save.blocked && canSelect(row) && !activeEdit?.rows.has(row.id)) {
+      select([row], "replace", row.id);
+    }
+  }
+
+  function reviewRows(rows: QuestSelection[], changes: Changes, script?: string) {
+    if (scope === null || save.blocked || !rows.length) return;
+    cancelSelectionRead();
+    setEditing({ scope, rows: new Map(rows.map((row) => [row.id, row])), changes, script, review: true });
   }
 
   function editFlag(flag: Flag, value: string) {
@@ -110,20 +219,25 @@ export function AllQuests({ id, character, csrf, canWrite }: {
   }
 
   function confirm() {
-    if (!activeEdit?.review || !changed || save.blocked || editProfile === null || !page?.revision || !page.rules_revision) return;
+    if (!activeEdit?.review || !changed || save.blocked || selecting || editProfile === null
+      || !page?.revision || !page.rules_revision) return;
     save.submit({ action: "edit_quest_rules", request_id: crypto.randomUUID(), parameters: {
       profile: editProfile, catalog_revision: page.revision, expected_revision: page.rules_revision,
-      quests: selected.map(({ id, code }) => ({ id, code })), changes: activeEdit.changes,
+      ...(bulkSelection ? { quest_ids: selected.map(({ id }) => id) }
+        : { quests: selected.map(({ id, code }) => ({ id, code })) }),
+      changes: activeEdit.changes,
       ...(scriptEdit ? { script: scriptEdit } : {}),
     } });
     setEditing(null);
   }
   function applySearch(event: FormEvent) {
     event.preventDefault();
+    cancelSelectionRead();
     setSearch(draft.trim());
     setOffset(0);
   }
   function changeSort(column: Sort) {
+    cancelSelectionRead();
     setDirection(sort === column && direction === "asc" ? "desc" : "asc");
     setSort(column);
     setOffset(0);
@@ -137,6 +251,7 @@ export function AllQuests({ id, character, csrf, canWrite }: {
       </label>
       <Button type="submit">Search</Button>
       <Button type="button" variant="outline" disabled={!draft && !search} onClick={() => {
+        cancelSelectionRead();
         setDraft("");
         setSearch("");
         setOffset(0);
@@ -154,9 +269,17 @@ export function AllQuests({ id, character, csrf, canWrite }: {
         {scope !== null && <div className="actions" aria-label="Quest selection">
           <Button variant="outline" disabled={save.blocked || !unselectedRows.length
             || selected.length + unselectedRows.length > selectionLimit}
-            onClick={() => select(unselectedRows, true)}>Select page</Button>
-          <Button variant="outline" disabled={save.blocked || !selected.length} onClick={() => setEditing(null)}>Clear selection</Button>
-          {selected.length > 0 && <span>{selected.length} selected</span>}
+            onClick={() => select(unselectedRows, "add")}>Select page</Button>
+          {bulkSelection && <Button variant="outline" disabled={save.blocked || selecting || page.total === 0}
+            aria-keyshortcuts="Control+A Meta+A" onClick={() => void selectResults()}>Select all results</Button>}
+          <Button variant="outline" disabled={save.blocked || (!selected.length && !selecting)} onClick={() => {
+            cancelSelectionRead();
+            setEditing(null);
+            setAnchor(null);
+          }}>Clear selection</Button>
+          {selected.length > 0 && <span role="status">{selected.length.toLocaleString()} selected</span>}
+          {selecting && <span role="status">Selecting quests…</span>}
+          {load?.error && <span role="alert">{load.error}</span>}
         </div>}
         {activeEdit && selected.length > 0 && <div className="stack">
           <div className="actions">
@@ -175,41 +298,78 @@ export function AllQuests({ id, character, csrf, canWrite }: {
               <option value="clear" disabled={!canClearScript}>Clear assignment</option>
               {scriptChoices?.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
             </select></label>}
-            {!activeEdit.review && <Button disabled={!changed || save.blocked}
+            {!activeEdit.review && <Button disabled={!changed || save.blocked || selecting}
               onClick={() => setEditing({ ...activeEdit, review: true })}>Review changes</Button>}
           </div>
           {activeEdit.review && <section aria-label="Review quest changes" className="stack">
-            <h3>Review quest changes</h3>
+            <h3 ref={reviewHeading} tabIndex={-1}>Review quest changes</h3>
             <p>Save to {character.name} on {character.server} with {profileLabel(editProfile ?? "")} active.</p>
-            <ul>{selected.map((row) => <li key={row.id}>{row.name} ({row.id})
+            <ul className="quest-review-rows">{selected.map((row) => <li key={row.id}>{row.name} ({row.id})
               {editableFlags.map((flag) => activeEdit.changes[flag] === undefined ? null : <span key={flag}>
                 {` · ${columns[flag]} ${flagLabel(row.automation?.[flag])} → ${flagLabel(activeEdit.changes[flag])}`}
               </span>)}
               {scriptEdit && <span>{` · Script ${flagLabel(row.automation?.has_script, "Assigned", "None")} → ${scriptChoice?.label ?? "None"}`}</span>}
             </li>)}</ul>
             <div className="actions">
-              <Button disabled={!changed || save.blocked} onClick={confirm}>Confirm save</Button>
+              <Button disabled={!changed || save.blocked || selecting} onClick={confirm}>Confirm save</Button>
               <Button variant="outline" onClick={() => setEditing({ ...activeEdit, review: false })}>Cancel review</Button>
             </div>
           </section>}
         </div>}
-        {page.rows.length ? <div className="table-scroll"><table>
+        {page.rows.length ? <div className="table-scroll"><table onKeyDown={(event) => {
+          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a" && bulkSelection && !save.blocked) {
+            event.preventDefault();
+            void selectResults();
+          }
+        }}>
           <thead><tr>{scope !== null && <th scope="col">Select</th>}{(Object.keys(columns) as Sort[]).map((column) => (
             <th key={column} scope="col" aria-sort={sort === column ? direction === "asc" ? "ascending" : "descending" : undefined}>
               <button type="button" className="item-name" onClick={() => changeSort(column)}>{columns[column]}</button>
             </th>
-          ))}</tr></thead>
-          <tbody>{page.rows.map((quest) => <tr key={quest.id}>
-            {scope !== null && <td><input type="checkbox" aria-label={`Select ${quest.name} (${quest.id})`}
-              checked={activeEdit?.rows.has(quest.id) ?? false}
-              disabled={save.blocked || !canSelect(quest)
-                || (selected.length >= selectionLimit && !activeEdit?.rows.has(quest.id))}
-              onChange={(event) => select([quest], event.target.checked)} /></td>}
-            <td>{quest.id}</td><th scope="row" title={quest.code}>{quest.name}</th>
-            <td>{targetLabel(quest.npcs) || "—"}</td><td>{targetLabel(quest.monsters) || "—"}</td><td>{quest.level ?? "—"}</td>
-            <td>{flagLabel(quest.automation?.enabled)}</td><td>{flagLabel(quest.automation?.return_scroll)}</td>
-            <td>{flagLabel(quest.automation?.has_script, "Assigned", "None")}</td>
-          </tr>)}</tbody>
+          ))}<th scope="col">Actions</th></tr></thead>
+          <tbody>{page.rows.map((quest) => {
+            const isSelected = activeEdit?.rows.has(quest.id) ?? false;
+            const menu = openMenu?.id === quest.id ? openMenu : null;
+            const targets = !menu ? [] : isSelected ? selected : canSelect(quest) ? [quest] : [];
+            const canUseScript = targets.length > 0 && scriptChoices != null
+              && targets.every((row) => row.automation?.has_script != null);
+            return <tr key={quest.id} data-quest-selected={isSelected ? "true" : undefined}
+              onClick={(event) => clickRow(quest, event)} onContextMenu={(event) => {
+                event.preventDefault();
+                openRowMenu(quest, event.target instanceof Element ? event.target : event.currentTarget);
+              }}>
+              {scope !== null && <td><input type="checkbox" aria-label={`Select ${quest.name} (${quest.id})`}
+                checked={isSelected}
+                disabled={save.blocked || !canSelect(quest)
+                  || (selected.length >= selectionLimit && !isSelected)}
+                onClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => {
+                  if (event.key === " " && event.shiftKey) {
+                    event.preventDefault();
+                    selectRow(quest, true, event.ctrlKey || event.metaKey);
+                  }
+                }}
+                onChange={(event) => {
+                  const native = event.nativeEvent;
+                  const extend = ("ctrlKey" in native && native.ctrlKey === true)
+                    || ("metaKey" in native && native.metaKey === true);
+                  selectRow(quest, "shiftKey" in native && native.shiftKey === true, extend, event.target.checked);
+                }} /></td>}
+              <td>{quest.id}</td><th scope="row" title={quest.code}>{quest.name}</th>
+              <td>{targetLabel(quest.npcs) || "—"}</td><td>{targetLabel(quest.monsters) || "—"}</td><td>{quest.level ?? "—"}</td>
+              <td>{flagLabel(quest.automation?.enabled)}</td><td>{flagLabel(quest.automation?.return_scroll)}</td>
+              <td>{flagLabel(quest.automation?.has_script, "Assigned", "None")}</td>
+              <td><QuestRowMenu quest={quest} open={menu !== null} anchor={menu?.anchor} onOpenChange={(open) => {
+                if (open) openRowMenu(quest);
+                else setOpenMenu((current) => current?.id === quest.id ? null : current);
+              }} onView={() => setDetailsId(quest.id)} editable={scope !== null} pending={save.blocked || selecting}
+                targets={targets} canPickScript={canUseScript && Boolean(scriptChoices?.length)}
+                canClearScript={canUseScript && targets.some((row) => row.automation?.has_script === true)}
+                onScript={() => { if (scope !== null) setScriptPicker({ scope, targets, chosen: "" }); }}
+                onClearScript={() => reviewRows(targets, {}, "clear")}
+                onFlag={(flag, value) => reviewRows(targets, { [flag]: value })} /></td>
+            </tr>;
+          })}</tbody>
         </table></div> : <p>{search ? "No quests match this search."
           : offset ? "No quests on this page." : "No quests reported in this catalog."}</p>}
         {(offset > 0 || page.next_offset !== null) && <div className="actions">
@@ -220,5 +380,94 @@ export function AllQuests({ id, character, csrf, canWrite }: {
         </div>}
       </>}
     {canWrite && <ProfileSaveFeedback save={save} label="Quest rule save" />}
+    <QuestDetails quest={details} close={() => setDetailsId(null)} />
+    <Dialog.Root open={picker !== null} onOpenChange={(open) => { if (!open) setScriptPicker(null); }}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="pin-backdrop" />
+        <Dialog.Popup className="panel pin-dialog stack">
+          <Dialog.Title>Walk script</Dialog.Title>
+          {picker && <>
+            <Dialog.Description>Choose a script configured on the phBot PC for the {picker.targets.length.toLocaleString()}
+              {picker.targets.length === 1 ? " selected quest." : " selected quests."}</Dialog.Description>
+            <label>Walk script{" "}<select value={picker.chosen} onChange={(event) => {
+              setScriptPicker({ ...picker, chosen: event.target.value });
+            }}>
+              <option value="">Choose a script</option>
+              {scriptChoices?.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+            </select></label>
+            <div className="actions">
+              <Button disabled={save.blocked || !scriptChoices?.some((choice) => choice.id === picker.chosen)} onClick={() => {
+                reviewRows(picker.targets, {}, picker.chosen);
+                setScriptPicker(null);
+              }}>Review changes</Button>
+              <Dialog.Close render={<Button variant="outline" />}>Cancel</Dialog.Close>
+            </div>
+          </>}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   </section>;
+}
+
+function QuestRowMenu({ quest, open, anchor, onOpenChange, onView, editable, pending, targets,
+  canPickScript, canClearScript, onScript, onClearScript, onFlag }: {
+  quest: CatalogQuest; open: boolean; anchor?: Element; onOpenChange: (open: boolean) => void; onView: () => void;
+  editable: boolean; pending: boolean; targets: QuestSelection[];
+  canPickScript: boolean; canClearScript: boolean; onScript: () => void; onClearScript: () => void;
+  onFlag: (flag: Flag, value: boolean) => void;
+}) {
+  const triggerId = useId();
+  function cannotSet(flag: Flag, value: boolean) {
+    return pending || targets.some((row) => row.automation?.[flag] == null)
+      || targets.every((row) => row.automation?.[flag] === value);
+  }
+  return <Menu.Root open={open} triggerId={triggerId} onOpenChange={onOpenChange} modal={false}>
+    <Menu.Trigger id={triggerId} render={<Button variant="outline" size="sm"
+      aria-label={`Actions for ${quest.name} (${quest.id})`} />}>Actions</Menu.Trigger>
+    <Menu.Portal>
+      <Menu.Positioner className="theme-positioner" anchor={anchor} align="end" sideOffset={8}>
+        <Menu.Popup className="theme-menu" aria-label={`Quest actions for ${quest.name}`}>
+          <Menu.Item className="theme-menu-item" onClick={onView}>View</Menu.Item>
+          {editable && <>
+            <Menu.Item className="theme-menu-item" disabled={cannotSet("enabled", true)}
+              onClick={() => onFlag("enabled", true)}>Enable</Menu.Item>
+            <Menu.Item className="theme-menu-item" disabled={cannotSet("return_scroll", true)}
+              onClick={() => onFlag("return_scroll", true)}>Use Return Scroll</Menu.Item>
+            <Menu.Item className="theme-menu-item" disabled={pending || !canPickScript}
+              onClick={onScript}>Set Walk Script…</Menu.Item>
+            <Menu.Item className="theme-menu-item" disabled={cannotSet("enabled", false)}
+              onClick={() => onFlag("enabled", false)}>Disable</Menu.Item>
+            <Menu.Item className="theme-menu-item" disabled={cannotSet("return_scroll", false)}
+              onClick={() => onFlag("return_scroll", false)}>Don't Use a Return Scroll</Menu.Item>
+            <Menu.Item className="theme-menu-item" disabled={pending || !canClearScript}
+              onClick={onClearScript}>Clear Walk Script</Menu.Item>
+          </>}
+        </Menu.Popup>
+      </Menu.Positioner>
+    </Menu.Portal>
+  </Menu.Root>;
+}
+
+function QuestDetails({ quest, close }: { quest: CatalogQuest | null; close: () => void }) {
+  return <Dialog.Root open={quest !== null} onOpenChange={(open) => { if (!open) close(); }}>
+    <Dialog.Portal>
+      <Dialog.Backdrop className="pin-backdrop" />
+      <Dialog.Popup className="panel pin-dialog stack">
+        {quest && <>
+          <Dialog.Title>{quest.name}</Dialog.Title>
+          <dl>
+            <dt>ID</dt><dd>{quest.id}</dd>
+            <dt>Code</dt><dd>{quest.code}</dd>
+            <dt>Level</dt><dd>{quest.level ?? "—"}</dd>
+            <dt>NPC</dt><dd>{targetLabel(quest.npcs) || "—"}</dd>
+            <dt>Monster</dt><dd>{targetLabel(quest.monsters) || "—"}</dd>
+            <dt>Enabled</dt><dd>{flagLabel(quest.automation?.enabled)}</dd>
+            <dt>Return scroll</dt><dd>{flagLabel(quest.automation?.return_scroll)}</dd>
+            <dt>Walk script</dt><dd>{flagLabel(quest.automation?.has_script, "Assigned", "None")}</dd>
+          </dl>
+          <Dialog.Close render={<Button variant="outline" />}>Close</Dialog.Close>
+        </>}
+      </Dialog.Popup>
+    </Dialog.Portal>
+  </Dialog.Root>;
 }

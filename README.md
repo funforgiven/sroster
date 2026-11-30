@@ -170,7 +170,7 @@ Under a saved area’s actions, use **Enable** to review a switch to that area, 
 
 **Economy → Quest → All** reads the quest catalog from an explicitly mapped phBot `Data` file. Add a `"quest_catalogs"` object to `Config/Sroster.json`, with the exact server name as key and the filename of its native `.db3` file as value. The publisher opens that file read-only and sends catalog rows. In **Active**, the catalog can supply NPC and monster labels for matching quest IDs and codes. [Quest catalog API](docs/api.md#quest-catalog)
 
-For saved Enabled, Return and Script status, include the character in `quest_rule_characters`. Add `"quest_rules"` to its `command_characters` settings for reviewed changes to Enabled and Return. The catalog shows whether a quest has a script assigned. [Per-quest rules API](docs/api.md#per-quest-rules)
+For saved Enabled, Return and Script status, include the character in `quest_rule_characters`. Add `"quest_rules"` to its `command_characters` settings for reviewed changes to Enabled and Return. Open **Actions** on a row to view its details or prepare an edit. With a current publisher, use **Select all results** for the whole filtered list, or Shift-select a range across pages. [Per-quest rules API](docs/api.md#per-quest-rules)
 
 Add `quest_script_files` to the same command entry to give gameplay users labeled PC-local walk files to assign in the quest catalog. Users can also clear a saved assignment. Script paths and contents remain on the PC. [Quest walk scripts API](docs/api.md#quest-walk-scripts)
 

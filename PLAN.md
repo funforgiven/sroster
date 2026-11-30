@@ -323,6 +323,12 @@ The signed-in All tab loaded 751 quests. Right-click opened View, Enable, Use Re
 
 Verify v66 upgrade with an existing rule frame, label and profile scope, read versus gameplay access, stale and removed file choices, script-only and combined edits, and clearing without deleting the file. Use a disposable phBot quest and script to check that its native UI recognizes the written absolute path, turn-in follows documented behavior, configured relative names resolve to the expected file, and unrecognized encodings remain unavailable. Compare exact menu and keyboard selection on desktop and phone. Individual training-area assignment remains a separate native fixture.
 
+#### Quest catalog selection and row menu — 2026-12-01
+
+The reference’s Quest All help describes Ctrl, Shift and Ctrl+A. The signed-in table confirmed an inclusive Shift range and selection on right-click. Sroster adds these controls, Command as the macOS modifier, explicit full-filter selection and an Actions button for keyboard or touch. Its View dialog uses the current native catalog row and personal rule flags. The reference View outcome is still unverified. Mutating menu actions open a review for the exact selection. The walk-script picker remains limited to publisher-validated PC files. [Reference observations](FEATURES.md#character-page-layout-and-nested-controls) · [Quest catalog API](docs/api.md#quest-catalog)
+
+The full-selection API uses the same native search and sort as the paged table. A capable publisher accepts compact native IDs bound to the active profile and both revisions. The receiver and publisher resolve the IDs against the native catalog and confirm each personal row’s code. Older publishers still accept explicit ID/code pairs. The route for personal observations now accepts up to 8 MiB, which covers 751 rows and leaves room for the supported 8,192. Regression cases cover the 751-row upload and local save, code mismatches, ID zero, range ordering inputs, permissions and the publisher command response bound. Run them in the final pass. Exercise full selection on the live-sized catalog, Shift in both directions across page boundaries, keyboard and touch menus, changed search and profile mid-selection, revoked access during review, and native readback and rollback on a disposable character.
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

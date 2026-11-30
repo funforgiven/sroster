@@ -2579,6 +2579,45 @@ class PublisherTests(unittest.TestCase):
             ])
             self.assertEqual(db.execute("SELECT value FROM unrelated").fetchone(), ("preserved",))
 
+    def test_compact_quest_edit_matches_the_full_native_catalog_before_saving(self):
+        source = self.root / "Legion_Blade.db3"
+        catalog = [{"id": index, "code": f"Q_NATIVE_{index}"} for index in range(751)]
+        with sqlite3.connect(source) as db:
+            db.execute("""CREATE TABLE quest(id INTEGER PRIMARY KEY, quest_servername TEXT,
+                enabled BOOLEAN, return_scroll BOOLEAN, script TEXT)""")
+            db.executemany("INSERT INTO quest VALUES(?,?,0,0,'')", [(row["id"], row["code"]) for row in catalog])
+        me = self.plugin.get_character_data()
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "quest_rule_characters": [target],
+                  "command_characters": [{**target, "settings": ["quest_rules"]}]}
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        rows = self.plugin.read_quest_rules("Legion", "Blade")
+        params = {"profile": "Hunt", "catalog_revision": "a" * 64, "quest_ids": list(range(751)),
+                  "expected_revision": self.plugin.character_rules_revision(session, "quest-rules", rows),
+                  "changes": {"enabled": True}}
+        self.plugin.get_profile.return_value = "Hunt"
+
+        def change(overrides):
+            return self.plugin.change_quest_rules(config, me, {"parameters": {**params, **overrides}})
+
+        with patch.object(self.plugin, "same_game_session", return_value=True), \
+             patch.object(self.plugin.phBot, "get_config_path", create=True), \
+             patch.object(self.plugin, "read_quest_catalog", return_value=("a" * 64, catalog)):
+            self.assertFalse(change({"catalog_revision": "b" * 64}))
+            self.assertFalse(change({"quest_ids": [751]}))
+            self.assertFalse(change({"quest_ids": [0, 0]}))
+            self.assertFalse(change({"quests": []}))
+            original = catalog[-1]["code"]
+            catalog[-1]["code"] = "Q_WRONG"
+            self.assertFalse(change({}))
+            self.assertEqual(self.plugin.read_quest_rules("Legion", "Blade"), rows)
+            catalog[-1]["code"] = original
+            self.assertTrue(change({}))
+            self.assertFalse(change({}))
+        with sqlite3.connect(source) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM quest WHERE enabled=1 AND return_scroll=0 AND script=''")
+                             .fetchone(), (751,))
+
     def test_town_buy_catalog_and_save_keep_other_items_and_tables_unchanged(self):
         from uuid import uuid4
 

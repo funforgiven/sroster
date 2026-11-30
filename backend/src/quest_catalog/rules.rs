@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::Quest;
+use super::{MAX_QUESTS, Quest};
 use crate::{
     db::{ApiError, App, Result},
     profile_settings::training::{LocalScript, valid_local_scripts},
@@ -42,7 +42,7 @@ pub(super) struct ScriptCatalog {
 
 pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
-    if !hex_revision(&frame.revision) || frame.rows.len() > 8192
+    if !hex_revision(&frame.revision) || frame.rows.len() > MAX_QUESTS
         || !frame.rows.windows(2).all(|pair| pair[0].id < pair[1].id)
         || !frame.rows.iter().all(|row| label(&row.code, 120))
         || frame.script_catalog.as_ref().is_some_and(|catalog| {
@@ -100,7 +100,10 @@ pub(crate) struct Edit {
     profile: String,
     catalog_revision: String,
     expected_revision: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     quests: Vec<QuestKey>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    quest_ids: Vec<u32>,
     #[serde(default)]
     changes: BTreeMap<Flag, bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,12 +113,19 @@ pub(crate) struct Edit {
 impl Edit {
     pub(crate) fn parse(value: Value) -> Result<Self> {
         let invalid = || ApiError(StatusCode::BAD_REQUEST, "Invalid quest settings, selection or revision.");
+        if value.get("quests").is_some() == value.get("quest_ids").is_some() {
+            return Err(invalid());
+        }
         let mut edit: Self = serde_json::from_value(value).map_err(|_| invalid())?;
         edit.quests.sort_unstable_by_key(|quest| quest.id);
+        edit.quest_ids.sort_unstable();
         if !profile_name(&edit.profile) || !hex_revision(&edit.expected_revision) || !hex_revision(&edit.catalog_revision)
-            || edit.quests.is_empty() || edit.quests.len() > 100 || (edit.changes.is_empty() && edit.script.is_none())
+            || (edit.quests.is_empty() && edit.quest_ids.is_empty())
+            || edit.quests.len() > 100 || edit.quest_ids.len() > MAX_QUESTS
+            || (edit.changes.is_empty() && edit.script.is_none())
             || matches!(&edit.script, Some(ScriptEdit::Local { id }) if !hex_revision(id))
             || edit.quests.windows(2).any(|pair| pair[0].id == pair[1].id)
+            || edit.quest_ids.windows(2).any(|pair| pair[0] == pair[1])
             || !edit.quests.iter().all(|quest| label(&quest.code, 120))
         {
             return Err(invalid());
@@ -125,6 +135,7 @@ impl Edit {
 
     pub(crate) fn matches(&self, report: &Value) -> bool {
         report["quest_rules_edit"] == true
+            && (self.quest_ids.is_empty() || report["quest_rules_bulk"] == true)
             && report["quest_rules_revision"].as_str() == Some(self.expected_revision.as_str())
             && report["quest_catalog_revision"].as_str() == Some(self.catalog_revision.as_str())
             && report["profile"].as_str() == Some(self.profile.as_str())
@@ -136,7 +147,7 @@ pub(super) fn decode(raw: &str) -> Result<Vec<Rule>> {
 }
 
 pub(crate) fn matches_saved_edit(db: &Connection, character: i64, parameters: &Value) -> Result<bool> {
-    let edit = Edit::parse(parameters.clone())?;
+    let mut edit = Edit::parse(parameters.clone())?;
     let data: Option<(String, String, Option<String>)> = db.query_row("SELECT r.rules,q.quests,r.script_catalog FROM sroster_character c
         JOIN quest_rule_frames r ON r.character=c.id AND r.installation=c.installation_id AND r.account IS c.account_id
         JOIN quest_catalog_frames q ON q.character=c.id AND q.installation=c.installation_id AND q.account IS c.account_id
@@ -155,6 +166,10 @@ pub(crate) fn matches_saved_edit(db: &Connection, character: i64, parameters: &V
     let quests: Vec<Quest> = serde_json::from_str(&quests)
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Quest catalog unavailable."))?;
     let catalog: BTreeMap<_, _> = quests.iter().map(|quest| (quest.id, quest.code.as_str())).collect();
+    for id in edit.quest_ids {
+        let Some(code) = catalog.get(&id) else { return Ok(false) };
+        edit.quests.push(QuestKey { id, code: (*code).to_owned() });
+    }
     let mut different = false;
     for quest in edit.quests {
         if catalog.get(&quest.id).copied() != Some(quest.code.as_str()) { return Ok(false) }
