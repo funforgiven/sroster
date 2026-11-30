@@ -4,6 +4,7 @@ import { api, post } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { QuietHours } from "./quiet-hours";
 import { DiscordAlerts } from "./discord-alerts";
+import { PushAlerts } from "./push-alerts";
 
 type Settings = {
   revision: number;
@@ -155,6 +156,7 @@ export function Alerts({ csrf }: { csrf: string }) {
       )}
       <QuietHours labels={names} />
       <DiscordAlerts />
+      <PushAlerts />
       <section>
         <h2>
           Recent alerts
