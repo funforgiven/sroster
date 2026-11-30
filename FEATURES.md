@@ -204,8 +204,8 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | LAYOUT-GALLERY-STOP-USING | Adopted card or Layout menu → Stop using | The reference release notes say stopping removes the adopted layout from personal choices and restores the preset for that view. | Stop using an active adoption from each entry point. Check the affected layout selection, remaining independent selections, revision conflicts and another player's active adoption. | Documented · control and fallback. Written · gallery and layout controls, idempotent removal and independent fallback. Final browser checks pending. |
 | LAYOUT-OVERVIEW-METRIC-CARDS | Overview → Edit layout → add extra cards | The editor directly exposed eight add options. See `UI-CHARACTER-OVERVIEW-TILES` for the exact labels and visible defaults. Release notes describe using extra metrics as standalone cards or as tiles in Pace and Now. | Add each metric in both placements. Verify existing layouts keep their initial visibility, a card or tile uses the same private time range and read model, and absence of a measurement has an explicit state. Reload with two devices and an individual-character override. | Written · all eight placements and reads. The reference metric windows and native timing need a populated comparison. Sroster uses its observed current login span for the new counters. [Measurements](docs/api.md#private-overview-measurements) |
 | LAYOUT-OVERVIEW-METRIC-TILES | Overview → Edit layout → Pace or Now | The follow-up directly recorded the tile order and available Hide controls on Computer and Phone. Release notes describe moving, hiding and restoring tiles. See `UI-CHARACTER-OVERVIEW-TILES`. | Change tile order and visibility independently in Now and Pace and restore a hidden tile without changing the other card. Verify persistence, keyboard and touch access, and recipient updates for a published layout. | Written · ordered independent tile lists, device-scoped editing, compatibility with saved boards and direct API regressions. Published-layout propagation is open. |
-| SITE-NEWS | Shell → News → article | A dated list presents linked feature summaries. The inspected article offers All news and a main image with two numbered picture selectors. Release notes also mention localizations and recent articles on the signed-out home. | Render Sroster-authored announcements in a list and deep-linked detail. Check accessible media selection, back navigation, locale fallback and the public list without access to private game data. | Direct · list and article controls. Documented · localized and home surfaces. Written · public home and archive, deep links, five content locales and keyboard picture tabs. Final browser comparison remains. [News API](docs/api.md#public-news) |
-| SITE-CHANGELOG | Shell → Changelog | All, Site and Plugin radios filter ten dated entries per page, newest first. Entries show type, date, build and a list of changes. Newer and Older retain the filter and add a page query parameter. Switching the filter returns to the first page. In German the controls, type and date changed while the entry text stayed English. | Verify filtered and unfiltered paging, disabled endpoints, a one-page filter, keyboard and touch navigation, reload and back/forward through a filtered URL. Compare locale formatting and the same public response from an anonymous and signed-in browser. | Direct · filter, paging, URL and German fallback exercised on the reference. Written · curated Sroster timeline, public API, URL state and localized controls. Sroster browser verification remains. [Changelog API](docs/api.md#public-changelog) |
+| SITE-NEWS | Shell → News → article | The News heading precedes dated story cards, with one visible in the inspected index. The inspected article has All news above its heading and Picture 1 and Picture 2 buttons below the main image. Enter on Picture 2 selected it and cleared Picture 1’s pressed state. Enter on Picture 1 restored the original selection. Release notes also mention localizations and recent articles on the signed-out home. | Render Sroster-authored announcements in a list and deep-linked detail. Check accessible media selection, back navigation, locale fallback and the public list without access to private game data. | Direct · signed-in list, article order and keyboard selection with pressed states. Documented · localized and home surfaces. Written · public home and archive, deep links, five content locales and keyboard picture tabs. Final browser comparison remains. [News API](docs/api.md#public-news) |
+| SITE-CHANGELOG | Shell → Changelog | What is new heads the page. All, Site and Plugin radios filter ten dated entries per page, newest first. Entries show type, date, build and a list of changes. Newer and Older retain the filter. From Plugin, Older opened `/changelog?kind=plugin&page=2` with both paging actions enabled. Newer returned to `/changelog?kind=plugin`, retained Plugin and became disabled. Switching the filter returns to the first page. In the earlier German comparison the controls, type and date changed while the entry text stayed English. | Verify filtered and unfiltered paging, disabled endpoints, a one-page filter, keyboard and touch navigation, reload and back/forward through a filtered URL. Compare locale formatting and the same public response from an anonymous and signed-in browser. | Direct · filter, paging, URL and German fallback exercised on the reference. Written · curated Sroster timeline, public API, URL state and localized controls. Sroster browser verification remains. [Changelog API](docs/api.md#public-changelog) |
 
 ## Commands and recurring schedules
 
@@ -575,7 +575,7 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | --- | --- | --- | --- | --- |
 | CONFIG-TRAINING-AREA-TRAINING | Training area / Training | Area creation, current position, radius and pick radius controls. | Compare saved and active areas independently. Create the first and a later circular area. Exercise last reported position, manual cave coordinates, independent radii, duplicate names, partial geometry, an assigned script and a concurrent native edit. Verify save and reload on an isolated profile with read-only and gameplay users. | Partial · saved list, circular area creation and geometry edits, live selection, live radius and active-camp script assignment written. Polygon geometry, rename and delete, inactive assignment, clearing an assigned script and native round-trip remain. [Training API](docs/api.md#saved-training-areas-and-settings) |
 | CONFIG-TRAINING-AREA-RADIUS | Training area / Radius | The Blade’s active Overnight camp showed a 35-unit radius and a separate 30-unit pickup radius. | Require explicit radius permission for this character. Change 35 to 36, observe a fresh native report, then restore 35. Keep the pickup radius and party controls intact. | Verified · historical Sroster coverage for the stated slice. Use the dated audit result for environment and scope. |
-| CONFIG-TRAINING-AREA-CONDITIONS | Training area / Conditions | Add condition opens Level, Time, Not Attacked and Script Finished with a saved area selector. Clear is disabled on an empty list. | Round-trip level rules in native order and verify what changes when a condition is met. Record the other three native encodings separately. | Partial · scoped level rules and reviewed add, replace, remove and clear written. Other types and native effects remain. [Dated evidence](PLAN.md#saved-training-conditions-and-execution-switch--2026-12-01) |
+| CONFIG-TRAINING-AREA-CONDITIONS | Training area / Conditions | Add condition opens Level, Time, Not Attacked and Script Finished with a saved area selector. The condition-specific inputs and empty-list states are recorded at `UI-TRAINING-AREA-CONDITIONS`. | Round-trip level rules in native order and verify what changes when a condition is met. Record the other three native encodings separately. | Partial · scoped level rules and reviewed add, replace, remove and clear written. Other types and native effects remain. [Dated evidence](PLAN.md#saved-training-conditions-and-execution-switch--2026-12-01) |
 | CONFIG-TRAINING-AREA-COLLISION | Training area / Collision | Collision detection, obstacle and drop navigation, and location exclusions. | Compare configuration round-trip with the native profile and test behavior with and without navmesh data. | Partial · collision detection, obstacle navigation and Guide/Advice NPC settings written. Other navigation and exclusions remain. |
 | CONFIG-TRAINING-AREA-OPTIONS | Training area / Options | Movement, event objects, equipment and repair options. | Read and round-trip one reversible option per group. | Partial · movement and two automatic Reverse Return settings written. The remaining options and native effects need verification. |
 | CONFIG-TRAINING-AREA-SCRIPT | Training area / Script | Town script continuation, failure behavior, avoidance and walk delay. | Verify a harmless script setting using an isolated profile, then make competing edits to Skip town script from both Training and Town. | Partial · Skip town script shares its native setting with Town Options. Continue, failure, delay, remount and other script settings remain. |
@@ -596,7 +596,7 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | CONFIG-TOWN-OPTIONS | Town / Options | Guild storage, full bags, script and excess-supply behavior. | Verify saved options against a test profile. | Partial · saved town script skip, equipped repair and personal gold storage written. Other options and live checks remain. |
 | CONFIG-PICK-FILTER-MAIN-AND-EZ | Pick filter / main and EZ | The main filter has category, name or ID, Change and Refresh. EZ has 14 group rows and the Pick, Pet pick, Sell, Store and Store guild columns, each with an every-row control. | Compare saved rules, filters and the result of selected-item and group patches against a disposable native database. Verify reload and untouched rows. | Partial · private read-only per-item catalog and search written. Native rule editing, refresh and EZ apply remain. [Dated evidence](PLAN.md#saved-per-item-pick-rule-catalog--2026-12-01) |
 | CONFIG-PICK-FILTER-OPTIONS-STORE-GOLD-DISMANTLE | Pick filter / Options, Store Gold, Dismantle | Options has 18 general values and separate 62-attribute groups for storage and sale. Store Gold has eight values. Dismantle has 10 rules and degrees 1–20. | Verify separate settings, threshold boundaries, both gold scopes and item eligibility on a disposable profile. | Written · 172 Pick fields and eight shared gold fields. Native effects and readback remain. [Field catalog](backend/src/pick-filter-fields.json) · [Dated evidence](PLAN.md#pick-filter-options-gold-storage-and-dismantle--2026-12-01) |
-| CONFIG-CONDITIONS-LIST-BUILDER-AND-OPTIONS | Conditions / list, builder and options | An empty private list links to Builder. Builder starts with Current level, `>`, an empty value, And if and Add an action. Build stays disabled until a value and an action are present. Options has the execution switch. | Construct an all-of rule with ordered actions on a disposable fixture and verify execution during and outside scripts. | Partial · execution switch written. A populated standalone rule fixture is still needed. |
+| CONFIG-CONDITIONS-LIST-BUILDER-AND-OPTIONS | Conditions / list, builder and options | An empty private list links to Builder. The builder’s form, validation and options are recorded at `UI-BOT-CONDITIONS-BUILDER`. | Construct an all-of rule with ordered actions on a disposable fixture and verify execution during and outside scripts. | Partial · execution switch written. A populated standalone rule fixture is still needed. |
 | CONFIG-AUTO-CONFIGURE | Auto configure | Profile selection, backup restore, per-town-loop configuration, shared locale filter, attacks and buffs only, and script buffs. | Compare two disposable profiles before and after switching. Round-trip the per-town-loop value and confirm the native reload. Restore a backup and verify other profiles are unaffected. | Partial · profile selector and Boolean per-town-loop setting written. Final native round-trip, three remaining switches and backup restore remain. [Auto configure API](docs/api.md#saved-auto-configure-settings) |
 | CONFIG-BOT-NOTIFICATIONS | Bot notifications | Per-event notifications, log visibility and local logging preferences. | Save values across all three groups on a disposable profile, verify readback, then replay events and compare native output and independent Sroster delivery. | Written · 23 mapped Boolean fields, scoped reads, opt-in profile edits and owner export. Native save and event effects remain. [Field catalog](backend/src/bot-notification-fields.json) · [Dated evidence](PLAN.md#saved-bot-notification-settings--2026-12-01) |
 | CONFIG-SOCIAL-PARTY | Social / Party | Roster with player, guild, level, HP/MP, location and per-member actions. | Compare all six members and their state against the game party, including unspawned member positions. Check each per-member list patch, stale observation and current grant revocation. | Written · scoped party read, Overview roster and seven member-list actions. Live position labels, native list readback and exact clear scope remain for qualification. |
@@ -1436,7 +1436,7 @@ Sroster uses its own Base UI components, typography, icons and composition. Keep
 
 ### Navigation and evidence index
 
-Follow the visible path in the first column and use the ID to locate the full options, observed state and Sroster acceptance. Where a prefix is shown, it refers to every matching row in the linked section. The last column points to cases that need a particular browser state or a disposable fixture. Use those cases to verify a change without walking the whole site again. [Layout reference](#layout-reference) · [December 1 signed-in follow-up](#signed-in-read-only-follow-up--2026-12-01)
+Follow the visible path in the first column and use the ID to locate the full options, observed state and Sroster acceptance. Where a prefix is shown, it refers to every matching row in the linked section. The last column points to cases that need a particular browser state or a disposable fixture. Use those cases to verify a change without walking the whole site again. [Layout reference](#layout-reference) · [Coverage by observation type](#coverage-by-observation-type) · [December 1 signed-in follow-up](#signed-in-read-only-follow-up--2026-12-01)
 
 | Reference path | Catalog location and IDs | Coverage and remaining evidence |
 | --- | --- | --- |
@@ -1446,7 +1446,7 @@ Follow the visible path in the first column and use the ID to locate the full op
 | Preferences → Appearance or Features | [Shell, roster and personalization](#shell-roster-and-personalization), `UI-PREFERENCES-*`, `UI-CHARACTER-SIMPLE-MORE` | Icon styles, both character modes, per-device layout selectors, tours, five gold components, grouping, exclusions and expiry choices recorded. Icons, warning threshold and Simple mode were changed and restored. Remaining cross-device persistence and dependent outcomes need `BROWSER-PREFERENCES`. |
 | Characters or character Overview → Layout, and sidebar → Layouts | [Roster, layouts and preferences](#roster-layouts-and-preferences), `LAYOUT-PRESETS`; [character layout](#character-page-layout-and-nested-controls), `UI-CHARACTER-OVERVIEW-*`; [gallery and publication](#layout-gallery-and-publication), `LAYOUT-GALLERY-*`, `LAYOUT-OVERVIEW-*` | Preset and editor entry, device scope, default board and tile order, create/fallback, gallery choices, publication form and published preview recorded. Two identities and disposable layouts are needed to verify publication, adoption and propagation in `BROWSER-LAYOUTS`. |
 | Character header → Monitor → Overview, Statistics, Map & 3D, Inventory and Chat | [Character layout and nested controls](#character-page-layout-and-nested-controls), `UI-CHARACTER-HEADER*`, `UI-CHARACTER-OVERVIEW*`, `UI-CHARACTER-MAP-TOOLBAR`, `UI-CHARACTER-REVERSE*`, `UI-STATISTICS-*`, `UI-INVENTORY-*`; [Inventory and items](#inventory-item-search-and-item-cards) | Header, layout, ordered cards, reverse modes and visible Legion places, statistical charts and filters, map layers, inventory tab order and conditional toolbar and empty states recorded. Native actions, populated filters, shares, pairing and 3D need their respective fixtures. See `BROWSER-ROSTER`, `BROWSER-ITEMS`, `BROWSER-ACCESS`, `BROWSER-CHAT`, `BROWSER-3D`. |
-| Character header → Bot → Training area, Attack, Protection, Town, Pick filter, Conditions, Auto configure, Notifications | [Character layout and nested controls](#character-page-layout-and-nested-controls), `UI-CHARACTER-BOT`, `UI-CHARACTER-TRAINING-TABS`, `UI-BOT-*`; [native settings](#character-configuration-and-native-settings), `CFG-*`, `READ-*` | Both the live and gated route states are recorded, including the ordered subpanels and the settings they expose. Same-reporter gate recovery, exact write encodings and save/reload require `BROWSER-NATIVE`. |
+| Character header → Bot → Training area, Attack, Protection, Town, Pick filter, Conditions, Auto configure, Notifications | [Character layout and nested controls](#character-page-layout-and-nested-controls), `UI-CHARACTER-BOT`, `UI-CHARACTER-TRAINING-TABS`, `UI-TRAINING-AREA-*`, `UI-BOT-*`; [native settings](#character-configuration-and-native-settings), `CFG-*`, `READ-*` | Both the live and gated route states are recorded, including the ordered subpanels and the settings they expose. Same-reporter gate recovery, exact write encodings and save/reload require `BROWSER-NATIVE`. [Standalone builder choices](#standalone-conditions-builder-choices) |
 | Character header → Social → Party, Union party, Players, Guild, Academy | [Character layout and nested controls](#character-page-layout-and-nested-controls), `UI-CHARACTER-SOCIAL`, `UI-CHARACTER-PARTY-TABS`, `UI-PARTY-*`, `UI-SOCIAL-*`; [native settings](#character-configuration-and-native-settings) | Party’s tabs and controls are recorded alongside Union party, Players, Guild and Academy settings. Populated or changed native data and permission differences need `BROWSER-NATIVE`. |
 | Character header → Economy → Stall, Trade, Alchemy, Masteries, Quest, Pet | [Character layout and nested controls](#character-page-layout-and-nested-controls), `UI-CHARACTER-ECONOMY`, `UI-CHARACTER-STALL-TABS`, `UI-STALL-*`, `UI-TRADE-*`, `UI-ALCHEMY-*`, `UI-MASTERY-*`, `UI-QUEST-*`, `UI-PET-*` | Nested routes and observed form choices are listed, including Stall and its empty states, all visible transport choices, alchemy modes, masteries, quest options and pet empty states. Remaining populated, dependent or save outcomes need `BROWSER-NATIVE` and `BROWSER-ITEMS`. |
 | Account → profile, browser sessions, lock, data, characters and sharing; character header → Share | [Account, sharing and integrations](#account-sharing-and-integrations), `UI-ACCOUNT-*`, `UI-SHARING-*`; [identity and access](#identity-account-and-sharing) | Card order, observed inputs, empty and disabled states, five sharing presets, each custom permission and duration recorded. Confirm pending, populated and revoked grants, anonymous exposure, session changes and destructive outcomes with `BROWSER-ACCESS`. |
@@ -1473,6 +1473,18 @@ Use these layouts to place each task and its feedback where users can find them.
 | Manage identity or lock access | Identity cards share a row, access controls span a row, and data actions pair before character and sharing groups. | Stack cards in reading order. Give the PIN form the usable width, focus its first input and retain a visible Close action. Restore focus to the triggering control. | `UI-ACCOUNT-CARDS`, `UI-ACCOUNT-LOCK` |
 | Configure delivery or a stream overlay | Alerts puts delivery ahead of rules and history. The overlay places publication scope and content before its preview. | Stack individual alert channels and overlay cards without page-level horizontal scrolling. Keep the overlay address concealed and every relevant option reachable. | `UI-ALERTS-DELIVERY`, `UI-OVERLAY-EDITOR`, `UI-CONTEXTUAL-PHONE-DELIVERY` |
 | Browse, filter or schedule | History, Items, Market, Schedules, route planning and Layouts pair their local choices with results, empty states or previews. | Preserve the active task and filtering context. Contain wide results within a panel and retain contextual controls on a narrow view. Gallery filter controls wrap above a reachable preview. The Items table scrolls inside its panel. Use the linked entries to distinguish measured behavior from remaining compact fixtures. | `UI-HISTORY-FILTERS`, `UI-ITEMS-FILTERS`, `UI-ITEMS-RESULTS`, `UI-MARKET-FILTERS`, `UI-SCHEDULES-FORM`, `UI-MAP-ROUTE-PLANNER`, `LAYOUT-GALLERY-FILTERS`, `LAYOUT-GALLERY-PREVIEW`, `BROWSER-TOUCH` |
+
+### Coverage by observation type
+
+Use this crosswalk to choose a reference fixture for a specific gap. The [navigation index](#navigation-and-evidence-index) connects each route to the controls and acceptance rows. The [dated follow-up](#signed-in-read-only-follow-up--2026-12-01) identifies who operated the signed-in browser and what was visible in that account.
+
+| Observation | Recorded coverage | Remaining verification |
+| --- | --- | --- |
+| Desktop composition and settings | Shell, roster and group controls, character panels and editors, both Preferences tabs, Account, layout gallery and contextual page headings and controls. [Layout reference](#layout-reference) | Open a specific reachable conditional form when its values or initial focus affect implementation. See `BROWSER-ROSTER` and `BROWSER-PREFERENCES`. |
+| Measured compact viewport | Header, bottom navigation, the character section and panel bars, roster, gallery, Account/PIN, Alerts, Overlay and contained Items table. `UI-RESPONSIVE-EVIDENCE` gives the breakpoint and sampled widths. | Real input, install and browser behavior need `BROWSER-TOUCH`. A phone-width pointer action is its own observation. |
+| Eligible and gated read states | The eight Bot pages were observed with live controls and with the shared prerequisite gate. Inventory, History, Notes, Schedules and Market include populated or explicitly empty/unavailable states as listed. `UI-BOT-LIVE-NAVIGATION`, `UI-BOT-UNAVAILABLE` | Pair each missing result with its named population or access prerequisite in `BROWSER-NATIVE`, `BROWSER-HISTORY`, `BROWSER-SCHEDULES`, `BROWSER-NOTES` and `BROWSER-ITEMS`. |
+| Settings changes and private or public scope | Individual entries distinguish an opened control, a changed selection, saved state after reload and a restored test state. The layout, sharing and identity entries identify where each selection applies. | Use isolated authors, recipients and installations for publication, permissions, credentials, state transitions and cross-device persistence. See `BROWSER-LAYOUTS`, `BROWSER-ACCESS`, `BROWSER-INSTALL`, `BROWSER-PREFERENCES` and `BROWSER-NEWS`. |
+| External effects and conditional gameplay | Read-only views record controls and prerequisites for delivery, chat, the stream overlay, route planning and 3D, including the one authorized scene. | A dedicated target or native fixture is required for `BROWSER-DELIVERY`, `BROWSER-CHAT`, `BROWSER-OVERLAY`, `BROWSER-MAP` and `BROWSER-3D`. |
 
 ### Shell, roster and personalization
 
@@ -1549,7 +1561,10 @@ The sidebar navigation exposes these settings and page entry points. [Characters
 | UI-CHARACTER-BOT | Bot contains Training area, Attack, Protection, Town, Pick filter, Conditions, Auto configure and Notifications. | Render supported settings in a consistent scoped editor and show their character/profile/native connection context. Keep Auto configure and Notifications explicit because they have wider effects than one field. See [Editable settings contract](#editable-settings-contract). | Direct · group and tabs. |
 | UI-BOT-UNAVAILABLE | The visible Bot routes are ordered Training area, Attack, Protection, Town, Pick filter, Conditions, Auto configure and Notifications. In the December 1 signed-in follow-up every route on the offline Blade opened its titled page and displayed the same plugin 1.0.0 and in-game prerequisite. The inner controls were hidden. The in-game Bard displayed controls on the same eight routes in the same browser session. | Keep route title and navigation reachable when a bot panel lacks fresh context or a supported publisher. Verify each route independently, provide an accessible prerequisite state, and reveal scoped native controls after an eligible reporter reconnects. Keep the earlier available-panel evidence and all typed native mappings. | Direct · compared the gated and eligible routes on two reporters. Same-reporter reconnection recovery remains a fixture. |
 | UI-BOT-LIVE-NAVIGATION | The in-game Bot pages keep the character and Bot navigation above a local tab row. Training area has Training, Conditions, Collision, Options, Script and Flowers. Attack has Attack, Buffs, Party, Party Options, Resurrect, Healing and Lure. Protection has Potions, Sockets, Return, Pet Return, Berserk, Monster Preferences, Devil's Spirit, Scrolls, Stat Points and Misc. Town has Buy and Options. Pick filter has Pick Filter, EZ Filter, Options, Store Gold and Dismantle. Conditions has Conditions, Builder and Options. Auto configure and Notifications render their controls directly. | Keep the character, route and local panel independently identifiable. Verify both Conditions entry points, keyboard traversal across the tab row, phone overflow and preservation of the selected panel when data refreshes. Exercise every native permission and eligibility state against the individual configuration rows. | Direct · eight in-game routes opened. The selected panels were Training, Lure, Sockets, Options, Dismantle and Options respectively. Those are observed selections. Fresh-session defaults and persistence remain open. |
-| UI-BOT-AUTO-CONFIGURE | Auto configure orders Profile, Restore config and Restore, then Auto configure before each town loop (off), Use shared pick filter (locale based) (off), Only attacks and buffs (on), and Buffs as script buffs (off). Profile changes the active phBot profile. Restore uses daily copies under Config/Backup. Help identifies Configure, class build, New, Rename and Delete as phBot-only. | Keep native profile context visible and gate operations separately. Verify every dependent switch and distinguish a missing backup from a usable one. Test restore on a disposable profile with a confirmed native reread and unrelated settings unchanged. See `CONFIG-AUTO-CONFIGURE`. | Direct · exact order, controls, observed values and native-only boundaries. Written · scoped profile selection and per-town-loop control. Restore and the three other switches remain. |
+| UI-BOT-CONDITIONS-BUILDER | The standalone Bot → Conditions opens Conditions, Builder and Options. The empty Conditions list points to Builder. The rule help says all If rows must match and Then rows run in their listed order. The Builder shows If (all of them), initially Current level, `>` and a blank Value, then And if…. Then (in this order) has Add an action…, a live sentence preview and Build disabled with “Missing: a value for ‘if’ 1, an action.” Options shows unchecked Execute conditions during scripts. Predicate and action selectors are searchable. All 104 condition choices, six operators and 75 actions are listed in the [standalone builder inventory](#standalone-conditions-builder-choices). | Keep the rule list, draft and execution policy distinct. Verify true all-of evaluation, Then order, disabled/empty validation, independently scoped Options and no draft changes to existing rules until confirmation. | Direct · December 1 empty list, builder groups, default draft, validation, selectors and Options. Persisted rules and execution remain fixtures. |
+| UI-BOT-CONDITIONS-IF-FIELDS | Time showed a comparison and HH:MM. Not attacked (minutes) showed a comparison and decimal Value. Player in range showed a comparison and Player. Item count showed decimal Count, comparison and Item. Quest completed showed a comparison and Quest. Party full and Monday showed no comparison or value. Party member HP % showed Player, comparison and decimal Value. And if… added another initial Current level, `>`, Value row, after which both rows exposed Remove. | Treat each predicate as its own typed statement. Validate presence, comparators, field formats, added and removed rows and all-of rule behavior per predicate. Verify saved vectors independently in a disposable native profile. | Direct · sampled unsaved If fields and additional-row behavior. Other parameter schemas and saved encodings remain fixtures. |
+| UI-BOT-CONDITIONS-THEN-FIELDS | Wait (ms) showed decimal Milliseconds, Chat party showed Message, Walk showed x,y, Change training area showed Training area, Reverse (location) showed Location, Enable quest showed Quest, Use item showed Item and Stop bot showed no argument. Each action row has Move up, Move down and Remove, with the first move-up disabled. | Gate each action on capability and current permissions. Preserve typed arguments, order and boundary actions. Compare validation and references before saving with a disposable native profile. | Direct · eight unsaved samples and action row controls. Left before Build. Other parameter schemas and execution remain fixtures. |
+| UI-BOT-AUTO-CONFIGURE | Auto configure orders Profile, Restore config and Restore, then Auto configure before each town loop (off), Use shared pick filter (locale based) (off), Only attacks and buffs (on), and Buffs as script buffs (off). Profile changes the active phBot profile. Restore uses daily copies under `Config/Backup`. The opened Profile menu showed four choices with the active one marked. Restore config showed three daily JSON backups, one selected, with Restore enabled. Help identifies Configure, class build, New, Rename and Delete as phBot-only. | Keep native profile context visible and gate operations separately. Verify every dependent switch and distinguish a missing backup from a usable one. Test restore on a disposable profile with a confirmed native reread and unrelated settings unchanged. See `CONFIG-AUTO-CONFIGURE`. | Direct · exact order, values, menu counts and native-only boundaries. Both menus were dismissed without selecting a different entry. Written · scoped profile selection and per-town-loop control. Restore and the three other switches remain. |
 | UI-BOT-NOTIFICATIONS | The Notifications switches are Drop, Character died, Level up, Disconnect, Private message, GM spawned, Stall item sold, Rare, Quest completed, Select character, Alchemy finished, PvP kills, PvP kills in game, Combine PvP kills, Joined game, Hide EXP/SP logs, Hide gold logs, Hide walk logs, Hide mastery/skill level up logs and Hide return reason, in that order. Only Combine PvP kills was checked. Options follows with Chat logging and Notification logging, both unchecked. The page links to Alerts for phone and Discord and describes adjacent configuration backups. | Keep native event visibility, log suppression and local recording discoverable. Link to Sroster Alerts for delivery. Verify switch combinations, rendered unavailable states, independent history and preservation of the selected native profile. See `CONFIG-BOT-NOTIFICATIONS`. | Direct · 20 native switches, both Options switches and observed states. Written · Events, Log visibility, Options and Alerts link. The native `Hide Condition Skill Logs` field is also mapped. Native persistence and delivery effects remain unexercised. |
 | UI-CHARACTER-SOCIAL | Social contains Party, Union party, Players, Guild and Academy. | Authorize social data separately from eligible actions. Keep character names scoped, clearly distinguish party membership from nearby players, and make unsupported native actions evident without impersonating a command. | Direct · group and tabs. |
 | UI-SOCIAL-UNION-PARTY | Union party shows unchecked Accept union party invites and Invite players to the union party, a Type selector, then separate empty Invite list (regex) and Accept list (regex) sections. Each has Player name and disabled Add while blank. Help identifies union party rosters and Dismiss / Leave as outside phBot’s plugin API. | Keep independent invite and accept policies and typed list scope on the active profile. Verify role and eligibility, error and unavailable states and the Type choices before enabling writes. See `UI-SOCIAL-UNION-TYPES`. | Direct · visible panel, controls and unavailable native operations. Native encoding and round-trip edits remain. |
@@ -1598,6 +1613,11 @@ The sidebar navigation exposes these settings and page entry points. [Characters
 | UI-PET-PICK-TRANSPORT-FELLOW | Transport showed no transport or horse. Pick showed a summoned unnamed pet with 0/28 slots and an empty Inventory. Fellow split unique/readied skills from growth potion and town SP recall, showed no summoned fellow and explained the skills cast only while clientless. | Distinguish absent, unavailable, summoned with no name, and summoned with empty or populated stock. Match fellow casting constraints before enabling writes. | Direct · observed states and options. Sroster reads each native pet category and checks stock separately. |
 | UI-CHARACTER-TRAINING-TABS | Training area subroutes are Training, Conditions, Collision, Options, Script and Flowers. | Preserve active profile context and appropriate disabled/empty states per panel. Compare the same setting via form and API and require a confirmed native reread before claiming a change took effect. | Direct · nested navigation. Written · Training, Collision, Options and Script views. Conditions, Flowers and final browser checks remain. |
 
+| UI-TRAINING-AREA-CONDITIONS | Training area → Conditions showed an empty list with Add condition enabled and Clear disabled. The modal explains that a matching condition changes the training area. Condition receives initial focus. Level is the initial choice with Level set to 1. Time shows Time (minutes) set to 1. Not Attacked and Script Finished show no extra value field. Every choice retains Change to with an existing area selected, and Cancel, Add and Close. | Keep each typed condition’s visible value and target requirements independent. Verify disabled empty-list actions, exact modal focus, cancellation and same-profile rule order. Use a disposable profile for save and readback. See `CONFIG-TRAINING-AREA-CONDITIONS`. | Direct · all four modal variants observed, then canceled. Rule changes and native outcomes remain fixtures. |
+| UI-TRAINING-AREA-SCRIPT | The in-game Script panel shows, in order: Skip town script entirely, Continue town scripts, Return when can't continue script, Avoid Statue of Justice in script, Script walk delay (ms), Go back a coordinate if stuck after (s), Return if stuck in script after (s), Ride fellow pet to training area, Remount in caves, Use town NPC teleporter for last recall, Use town NPC teleporter for last death. | Verify calls and dependent fields individually under the active profile. Keep shared town-script state consistent across relevant routes. See `CONFIG-TRAINING-AREA-SCRIPT`. | Direct · all 11 labels, order and visible units. Exact mappings and native changes remain. |
+| UI-TRAINING-AREA-FLOWERS | Flowers shows an unchecked master toggle, five numbered slot rows and Edit. Each row showed No flower, Not set and Off. The map marks the current character in orange and uses faded markers for off slots. Wheel zoom and dragging are described. | Distinguish configured positions from unset slots. Verify independent active state, master switch, map scope and cancel behavior in a disposable profile. See `CONFIG-TRAINING-AREA-FLOWERS`. | Direct · controls and initial five-slot state. Saving and native summoning remain unverified. |
+| UI-TRAINING-AREA-FLOWER-EDITOR | Edit exposes each slot’s enable checkbox, flower picker, X and Y coordinates, Here, Map and No spot. The first picker listed No flower, Evil Scented Flower, Illusion Flower, Life Flower, Energy Flower and Whirling Snow Flower in that order. Help describes dragging the numbered dot or choosing Map for one slot and selecting a location. | Verify each field, one active slot during map selection, coordinate selection and explicit removal, and cancellation without persisting a change. Use a disposable profile for submitted updates and effect verification. | Direct · exact fields, first picker order and map guidance. Escape dismissed the menu and Cancel exited editing without changes. |
+
 The Trade transport list appeared in this order for the observed Legion reporter. Repeated labels are separate visible options.
 
 1. Donkey, Dino, Thoroughbred, White Horse, Arabian camel, Bactrian camel, Indian camel, Ironclad trade Horse, Silverclad trade Horse, Goldclad trade Horse.
@@ -1610,6 +1630,220 @@ The Reverse picker listed 40 places for the observed Legion reporter, in this or
 2. Lost Town, Shepherd Town, Wind Town, Niya Remains, Mysterious Death Desert, Fertility Temple, Hotan, Grassland Road, Karakoram Cross Road, Ancient Remains.
 3. Spider Forest, Black Robber Den, Tarim Basin, Donwhang, Hyungno Homeland, Jangan, Grassland, Bandit's Mountain Stronghold, Donwhang Stone Cave, Tomb of Qin-Shi Emperor lv.2.
 4. Tomb of Qin-Shi Emperor lv.3, East Snake Cave (Re), West Snake Cave (Re), South Snake Cave (Re), North Snake Cave (Re), Tomb of Qin-Shi Emperor lv.4, Alexandria (South), Alexandria (North), Red ground, Salt Desert.
+
+### Standalone Conditions builder choices
+
+The main agent opened the two searchable selectors in the signed-in browser on December 1. This is the visible order of all 104 conditions, six comparison operators and 75 actions. The form’s layout and validation are in `UI-BOT-CONDITIONS-BUILDER`, with sampled fields in `UI-BOT-CONDITIONS-IF-FIELDS` and `UI-BOT-CONDITIONS-THEN-FIELDS`. The condition and action tables list all inputs displayed by the inspected draft. Comparison includes the initially shown operator. A parenthesized decimal label marks the observed input mode. An em dash means the draft displayed no fields. Every choice was inspected in an unsaved draft. Each action was removed before the next was added. Input validation rules, saved encoding, permissions and gameplay effects require `BROWSER-NATIVE`. Use typed, individually allowed operations in Sroster and keep native Python configuration managed in phBot.
+
+#### Comparison operators
+
+| ID | Visible choice |
+| --- | --- |
+| BUILDER-OPERATOR-GREATER | `>` |
+| BUILDER-OPERATOR-GREATER-OR-EQUAL | `>=` |
+| BUILDER-OPERATOR-EQUAL | `==` |
+| BUILDER-OPERATOR-LESS | `<` |
+| BUILDER-OPERATOR-LESS-OR-EQUAL | `<=` |
+| BUILDER-OPERATOR-NOT-EQUAL | `!=` |
+
+#### Condition choices
+
+<details>
+<summary>104 condition choices and their fields in selector order</summary>
+
+| ID | Visible choice | Comparison and inputs in display order |
+| --- | --- | --- |
+| BUILDER-CONDITION-PLAYER-IN-TRAINING-AREA | Player in training area | Comparison (`>`), Player |
+| BUILDER-CONDITION-PLAYER-NOT-IN-TRAINING-AREA | Player not in training area | Comparison (`>`), Player |
+| BUILDER-CONDITION-PLAYER-IN-RANGE | Player in range | Comparison (`>`), Player |
+| BUILDER-CONDITION-PLAYER-NOT-IN-RANGE | Player not in range | Comparison (`>`), Player |
+| BUILDER-CONDITION-PLAYER-IN-PARTY | Player in party | Comparison (`>`), Player |
+| BUILDER-CONDITION-PLAYER-NOT-IN-PARTY | Player not in party | Comparison (`>`), Player |
+| BUILDER-CONDITION-PLAYER-IN-GUILD | Player in guild | Comparison (`>`), Player |
+| BUILDER-CONDITION-PLAYER-NOT-IN-GUILD | Player not in guild | Comparison (`>`), Player |
+| BUILDER-CONDITION-PLAYER-IN-ACADEMY | Player in academy | Comparison (`>`), Player |
+| BUILDER-CONDITION-PLAYER-NOT-IN-ACADEMY | Player not in academy | Comparison (`>`), Player |
+| BUILDER-CONDITION-PYTHON | Python | Comparison (`>`), Value |
+| BUILDER-CONDITION-IN-TRAINING-AREA | In training area | — |
+| BUILDER-CONDITION-BOTTING | Botting | — |
+| BUILDER-CONDITION-TRACING | Tracing | — |
+| BUILDER-CONDITION-CURRENT-LEVEL | Current level | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-BOTTING-TIME-MINUTES | Botting time (minutes) | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-NOT-ATTACKED-MINUTES | Not attacked (minutes) | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-TIME-ELAPSED-SECONDS | Time Elapsed (seconds) | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-SKILL-ACTIVE | Skill active | Comparison (`>`), Skill |
+| BUILDER-CONDITION-SKILL-NOT-ACTIVE | Skill not active | Comparison (`>`), Skill |
+| BUILDER-CONDITION-ITEM-EXISTS | Item exists | Comparison (`>`), Item |
+| BUILDER-CONDITION-ITEM-COUNT | Item count | Count (decimal), Comparison (`>`), Item |
+| BUILDER-CONDITION-EXP | EXP | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-EXP-PERCENT | EXP % | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-SP | SP | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-MONSTER-COUNT | Monster count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-MONSTER-GENERAL-COUNT | Monster general count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-MONSTER-CHAMPION-COUNT | Monster champion count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-MONSTER-GIANT-COUNT | Monster giant count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-MONSTER-PARTY-COUNT | Monster party count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-MONSTER-PARTY-CHAMPION-COUNT | Monster party champion count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-MONSTER-PARTY-GIANT-COUNT | Monster party giant count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-MONSTER-TITAN-COUNT | Monster titan count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-MONSTER-ELITE-COUNT | Monster elite count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-MONSTER-UNIQUE-COUNT | Monster unique count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-MONSTER-STRONG-COUNT | Monster strong count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-MONSTER-EVENT-COUNT | Monster event count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-MONSTER-ATTACKING-COUNT | Monster attacking count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-PARTY-MEMBER-COUNT | Party member count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-PARTY-MEMBER-DEAD-COUNT | Party member dead count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-PLAYERS-NEARBY-COUNT | Players nearby count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-QUEST-COMPLETED | Quest completed | Comparison (`>`), Quest |
+| BUILDER-CONDITION-PARTY-FULL | Party full | — |
+| BUILDER-CONDITION-IN-TOWN | In town | — |
+| BUILDER-CONDITION-DEAD | Dead | — |
+| BUILDER-CONDITION-PLAYER-IN-UNION-PARTY | Player in union party | Comparison (`>`), Player |
+| BUILDER-CONDITION-PLAYER-NOT-IN-UNION-PARTY | Player not in union party | Comparison (`>`), Player |
+| BUILDER-CONDITION-TIME | Time | Comparison (`>`), HH:MM |
+| BUILDER-CONDITION-TOWN | Town | Comparison (`>`), Town |
+| BUILDER-CONDITION-NOT-TOWN | Not Town | Comparison (`>`), Town |
+| BUILDER-CONDITION-EXP-RATIO | EXP Ratio | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-NOT-IN-TRAINING-AREA | Not in training area | — |
+| BUILDER-CONDITION-JOB-SUIT-EQUIPPED | Job suit equipped | — |
+| BUILDER-CONDITION-JOB-SUIT-NOT-EQUIPPED | Job suit not equipped | — |
+| BUILDER-CONDITION-TRANSPORT-SUMMONED | Transport summoned | — |
+| BUILDER-CONDITION-TRANSPORT-NOT-SUMMONED | Transport not summoned | — |
+| BUILDER-CONDITION-GM-NEARBY | GM nearby | — |
+| BUILDER-CONDITION-JOB-LEVEL | Job level | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-NOT-BOTTING | Not botting | — |
+| BUILDER-CONDITION-NOT-TRACING | Not tracing | — |
+| BUILDER-CONDITION-PET-MOUNTED | Pet mounted | — |
+| BUILDER-CONDITION-PET-DISMOUNTED | Pet dismounted | — |
+| BUILDER-CONDITION-PARTY-MEMBER-HP-PERCENT | Party member HP % | Player, Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-NOT-ATTACKING-MINUTES | Not attacking (minutes) | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-INVENTORY-FULL | Inventory full | — |
+| BUILDER-CONDITION-PICK-PET-INVENTORY-FULL | Pick pet inventory full | — |
+| BUILDER-CONDITION-AVERAGE-PARTY-HP-PERCENT | Average party HP % | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-AVERAGE-PARTY-MP-PERCENT | Average party MP % | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-IN-GAME-TIME-MINUTES | In game time (minutes) | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-ANY-UNIQUE-ATTACKING | Any unique attacking | — |
+| BUILDER-CONDITION-PARTY-MEMBER-MP-PERCENT | Party member MP % | Player, Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-SELF-HP-PERCENT | Self HP % | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-SELF-MP-PERCENT | Self MP % | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-PARTY-MEMBER-NEARBY-COUNT | Party member nearby count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-JOB-POUCH-FULL | Job pouch full | — |
+| BUILDER-CONDITION-SUNDAY | Sunday | — |
+| BUILDER-CONDITION-MONDAY | Monday | — |
+| BUILDER-CONDITION-TUESDAY | Tuesday | — |
+| BUILDER-CONDITION-WEDNESDAY | Wednesday | — |
+| BUILDER-CONDITION-THURSDAY | Thursday | — |
+| BUILDER-CONDITION-FRIDAY | Friday | — |
+| BUILDER-CONDITION-SATURDAY | Saturday | — |
+| BUILDER-CONDITION-PARTY-UNION-COUNT | Party union count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-PARTY-UNION-MEMBER-COUNT | Party union member count | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-TRADING | Trading | — |
+| BUILDER-CONDITION-NOT-TRADING | Not trading | — |
+| BUILDER-CONDITION-PRIMARY-WEAPON-DURABILITY | Primary weapon durability | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-SECONDARY-WEAPON-DURABILITY | Secondary weapon durability | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-SHIELD-DURABILITY | Shield durability | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-ARMOR-DURABILITY | Armor durability | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-UNIQUE-NEARBY | Unique nearby | Comparison (`>`), Unique |
+| BUILDER-CONDITION-UNIQUE-ATTACKING | Unique attacking | Comparison (`>`), Unique |
+| BUILDER-CONDITION-MONSTER-NEARBY | Monster nearby | Comparison (`>`), Value |
+| BUILDER-CONDITION-WOLF-DEAD | Wolf dead | — |
+| BUILDER-CONDITION-FELLOW-DEAD | Fellow dead | — |
+| BUILDER-CONDITION-GUILD-MEMBER-ONLINE | Guild member online | Comparison (`>`), Player |
+| BUILDER-CONDITION-GUILD-MEMBER-OFFLINE | Guild member offline | Comparison (`>`), Player |
+| BUILDER-CONDITION-DIMENSION-HOLE-RE-ENTRY-COOLDOWN-SECONDS | Dimension Hole re-entry cooldown (seconds) | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-UNIQUE-HP-PERCENT | Unique HP % | Comparison (`>`), Value (decimal) |
+| BUILDER-CONDITION-ALIVE | Alive | — |
+| BUILDER-CONDITION-STALLING | Stalling | — |
+| BUILDER-CONDITION-NOT-STALLING | Not stalling | — |
+| BUILDER-CONDITION-QUEST-ENABLED | Quest enabled | Comparison (`>`), Quest |
+| BUILDER-CONDITION-QUEST-DISABLED | Quest disabled | Comparison (`>`), Quest |
+
+</details>
+
+#### Action choices
+
+<details>
+<summary>75 action choices and their fields in selector order</summary>
+
+| ID | Visible choice | Inputs in display order |
+| --- | --- | --- |
+| BUILDER-ACTION-STOP-BOT | Stop bot | — |
+| BUILDER-ACTION-STOP-TRACE | Stop trace | — |
+| BUILDER-ACTION-START-ATTACK | Start attack | — |
+| BUILDER-ACTION-STOP-ATTACK | Stop attack | — |
+| BUILDER-ACTION-START-LURE | Start lure | — |
+| BUILDER-ACTION-STOP-LURE | Stop lure | — |
+| BUILDER-ACTION-START-ITEM-PICK | Start item pick | — |
+| BUILDER-ACTION-STOP-ITEM-PICK | Stop item pick | — |
+| BUILDER-ACTION-START-PARTY-ITEM-PICK | Start party item pick | — |
+| BUILDER-ACTION-STOP-PARTY-ITEM-PICK | Stop party item pick | — |
+| BUILDER-ACTION-START-OTHER-PLAYER-ITEM-PICK | Start other player item pick | — |
+| BUILDER-ACTION-STOP-OTHER-PLAYER-ITEM-PICK | Stop other player item pick | — |
+| BUILDER-ACTION-START-PET-PICK | Start pet pick | — |
+| BUILDER-ACTION-STOP-PET-PICK | Stop pet pick | — |
+| BUILDER-ACTION-CAST-RECAST | Cast (recast) | Skill |
+| BUILDER-ACTION-RETURN-TO-TOWN | Return to town | — |
+| BUILDER-ACTION-PYTHON | Python | Function |
+| BUILDER-ACTION-CHANGE-SCRIPT | Change script | Script |
+| BUILDER-ACTION-CHANGE-TRAINING-AREA | Change training area | Training area |
+| BUILDER-ACTION-CHAT-GENERAL | Chat general | Message |
+| BUILDER-ACTION-WAIT-MS | Wait (ms) | Milliseconds (decimal) |
+| BUILDER-ACTION-PARTY-INVITE | Party Invite | Player |
+| BUILDER-ACTION-GUILD-INVITE | Guild Invite | Player |
+| BUILDER-ACTION-ACADEMY-INVITE | Academy Invite | Player |
+| BUILDER-ACTION-KICK-FROM-PARTY | Kick from party | Player |
+| BUILDER-ACTION-TERMINATE | Terminate | — |
+| BUILDER-ACTION-DISCONNECT | Disconnect | — |
+| BUILDER-ACTION-ENABLE-RELOG | Enable relog | — |
+| BUILDER-ACTION-DISABLE-RELOG | Disable relog | — |
+| BUILDER-ACTION-WALK | Walk | x,y |
+| BUILDER-ACTION-LEAVE-PARTY | Leave party | — |
+| BUILDER-ACTION-START-BOT | Start bot | — |
+| BUILDER-ACTION-START-TRACE | Start trace | — |
+| BUILDER-ACTION-EXECUTE-SCRIPT | Execute script | Script |
+| BUILDER-ACTION-REVERSE-PLAYER | Reverse (player) | Player |
+| BUILDER-ACTION-REVERSE-LOCATION | Reverse (location) | Location |
+| BUILDER-ACTION-REVERSE-LAST-RETURN | Reverse (last return) | — |
+| BUILDER-ACTION-REVERSE-LAST-DEATH | Reverse (last death) | — |
+| BUILDER-ACTION-PROFILE | Profile | Profile |
+| BUILDER-ACTION-PLAY-SOUND | Play Sound | Sound file |
+| BUILDER-ACTION-REVERSE-PARTY-LEADER | Reverse (party leader) | — |
+| BUILDER-ACTION-CHANGE-RADIUS | Change radius | Radius (decimal) |
+| BUILDER-ACTION-CHANGE-PICK-RADIUS | Change pick radius | Radius (decimal) |
+| BUILDER-ACTION-CAST-INACTIVE | Cast (inactive) | Skill |
+| BUILDER-ACTION-EQUIP-JOB-SUIT | Equip job suit | — |
+| BUILDER-ACTION-UNEQUIP-JOB-SUIT | Unequip job suit | — |
+| BUILDER-ACTION-SUMMON-TRANSPORT | Summon transport | — |
+| BUILDER-ACTION-TERMINATE-TRANSPORT | Terminate transport | — |
+| BUILDER-ACTION-CHAT-PARTY | Chat party | Message |
+| BUILDER-ACTION-CHAT-GUILD | Chat guild | Message |
+| BUILDER-ACTION-DISABLE | Disable | — |
+| BUILDER-ACTION-USE-DEVIL-S-SPIRIT | Use Devil's Spirit | — |
+| BUILDER-ACTION-AUTO-CONFIGURE | Auto configure | — |
+| BUILDER-ACTION-CHAT-UNION | Chat union | Message |
+| BUILDER-ACTION-FOLLOW | Follow | Player |
+| BUILDER-ACTION-FOLLOW-GAME-TRACE | Follow (game trace) | Player |
+| BUILDER-ACTION-UNSUMMON-ATTACK-PET | Unsummon attack pet | — |
+| BUILDER-ACTION-UNSUMMON-PICK-PET | Unsummon pick pet | — |
+| BUILDER-ACTION-CANCEL-BUFF | Cancel buff | Skill |
+| BUILDER-ACTION-CAST-BUFF-ON-PLAYER | Cast buff on player | Buff, Player |
+| BUILDER-ACTION-SUMMON-FLOWER | Summon flower | — |
+| BUILDER-ACTION-MONSTER-SUMMON | Monster summon | Monster |
+| BUILDER-ACTION-ENABLE-QUEST | Enable quest | Quest |
+| BUILDER-ACTION-DISABLE-QUEST | Disable quest | Quest |
+| BUILDER-ACTION-ABANDON-QUEST | Abandon quest | Quest |
+| BUILDER-ACTION-LEAVE-UNION-PARTY | Leave union party | — |
+| BUILDER-ACTION-CHAT-ACADEMY | Chat academy | Message |
+| BUILDER-ACTION-START-TRADING | Start trading | — |
+| BUILDER-ACTION-STOP-TRADING | Stop trading | — |
+| BUILDER-ACTION-USE-ITEM | Use item | Item |
+| BUILDER-ACTION-RESET-PLAY-TIME | Reset play time | — |
+| BUILDER-ACTION-WALK-TO-TRAINING-AREA | Walk to training area | — |
+| BUILDER-ACTION-ENABLE-ALL | Enable all | — |
+| BUILDER-ACTION-DISABLE-ALL | Disable all | — |
+| BUILDER-ACTION-APPOINT-PARTY-LEADER | Appoint party leader | Player |
+
+</details>
 
 ### Account, sharing and integrations
 
@@ -1674,7 +1908,7 @@ These settings and filters are reached from their page rather than a global form
 | UI-NOTES-REMINDER-TARGET | A character-dependent reminder defaults to the sole linked character. With two linked characters the Character picker offered just those two and allowed selection of either. The time-zone helper states that reminders fire once in the bell and an already-reached level or gold condition fires on the next update. | Keep the reminder target within current authorized note links. Check the result of unlinking or revoking the selected target while editing and after save. Verify existing-threshold delivery, one-shot behavior and notification focus with controlled reports. | Direct · one- and two-character target menus. One-shot and next-update behavior are visible help. Written · serialized linked-target choice and browser time-zone hint. Final authorization and delivery checks remain. |
 | UI-NOTES-DISCARD-AND-DELETE | Cancel discarded the draft checklist, character links and reminder selection while retaining the note created by the page composer. Reopening restored the initial editor fields. Delete opened a separate confirmation naming the note, with Cancel initially focused and a description covering its checklist and reminders. Confirming removed the temporary note, and the empty state survived reload. | Preserve the saved note when discarding editor changes. Verify cancellation and explicit confirmation, deletion across two sessions, stale revisions and any reminder or notification retention required by the API. | Direct · cancel, reopen, scoped delete and reload. Written · separate confirmation and revision checks. Concurrent deletion and stored reminder handling remain open. |
 | UI-ITEMS-FILTERS | Items has search and Everywhere / Carried / Storage / Guild / Stall filters. Everywhere was selected. Idle help asks for at least two letters and says every word must match, with sun blade as its example. | Keep query and selected container type keyboard-accessible. Count authorized results across pages and preserve stale storage observation time. Recheck item-card scope on revocation. | Direct · search and scope controls. Prior · results and item-card behavior. |
-| UI-ITEMS-RESULTS | A read-only search yielded Item, Qty, Character, Where and Seen on desktop and at 390×844 CSS px. On desktop, the item icon and name showed a help cursor, and Character linked to the reporter. At phone width the 640 px table scrolled inside a 330 px wrapper. Document client and scroll widths both measured 375 px. A pointer click on the icon at phone width left the result visible without opening a detail card. | Keep result columns and reporter links available while containing table overflow. Verify actual hover, touch and keyboard detail behavior on a populated, scoped fixture. See `ITEMS-ANCHORED-DETAIL-CARD` and `BROWSER-ITEMS`. | Direct · populated results and measured inner scrolling. Detail composition and actual touch remain unverified. |
+| UI-ITEMS-RESULTS | A read-only search yielded Item, Qty, Character, Where and Seen on desktop and at 390×844 CSS px. On desktop, the item icon and name showed a help cursor, and Character linked to the reporter. Tab moved from Search to Everywhere and then to the first Character link. The item icon and name were outside this focus path, and no detail card opened. At phone width the 640 px table scrolled inside a 330 px wrapper. Document client and scroll widths both measured 375 px. A pointer click on the icon at phone width left the result visible without opening a detail card. | Keep result columns and reporter links available while containing table overflow. Verify actual hover, touch and keyboard detail behavior on a populated, scoped fixture. See `ITEMS-ANCHORED-DETAIL-CARD` and `BROWSER-ITEMS`. | Direct · populated results, measured inner scrolling and desktop Tab path. Hover detail composition and actual touch remain unverified. |
 | UI-MARKET-FILTERS | Market shows a server picker, Search items, All / Weapons / Armor / Shields / Accessories / Other categories and then sort. The opened menu showed Cheapest (selected), Dearest and By name, in that order. | Exercise each option with publicly opted-in fixture stock, an empty server, search and multiple pages. Confirm sorting never selects a private listing. | Direct · page order, exact sort choices and selected state; Escape dismissed the menu. |
 | UI-MARKET-EMPTY | Below the Market title and description, server and item search precede categories and sort. In the inspected state it reports that no listed stall is open on this server, while keeping all search controls available. | Give an empty server its own message and verify the distinction from no matching items and temporarily unavailable data. Preserve the server and filters while moving among real results and empty states. | Direct · empty Legion server and control order. Filtered-empty results with a live public listing remain open. |
 | UI-3D-SETTINGS | In Map & 3D, the ready viewer’s Effects button opens Settings. The tabs are Video, Names and SROverseer. Each keeps Default, Cancel and Done below the tab contents. The 3D catalog records all 37 field choices or toggle states and their groups. | Preserve the settings scope, keyboard access separate from canvas input, and preview, reset and persistence semantics. Keep the scene consent boundary at the load action. Implement after non-3D gates. See `3D-SETTINGS-DEFAULTS` and `RELEASE-NON3D`. | Direct · all tabs and their controls opened in the authorized scene. Cancel dismissed without changing values. |
@@ -1693,11 +1927,13 @@ The main agent opened each route below in the signed-in browser. The background 
 | World map and Schedules | World map showed six offline reporters and disabled focus. Schedules showed the full form above an empty list with its available choices. | `UI-MAP-LAYERS`, `UI-SCHEDULES-FORM` and `BROWSER-MAP` / `BROWSER-SCHEDULES`. |
 | Layout, phone delivery and Today destinations | At 390×844 CSS px Account cards stacked and the PIN form used its available width. Alerts and Overlay stacked their groups without document-level horizontal overflow. The desktop New group dialog was opened and dismissed without creating a group. Both Today shortcuts opened their exact scoped tabs. | [Layout reference](#layout-reference), `UI-ROSTER-NEW-GROUP`, `UI-DASHBOARD-TODAY`, `UI-ACCOUNT-LOCK`, `UI-CONTEXTUAL-PHONE-DELIVERY` and `BROWSER-TOUCH`. |
 | Characters → roster and selection | Reconfirmed the toolbar with six offline reporters. Pick every character showed six picked and zero in game. Native commands were disabled, while Mark now, Share and Clear stayed available. Clear restored the original view. | `UI-DASHBOARD-TOOLBAR`, `UI-ROSTER-BULK-OFFLINE` and `BROWSER-ROSTER`. |
-| Notes, Items, History and Market | Notes showed Add disabled and Open selected on an empty list. Items showed Everywhere selected and a populated search table at desktop and phone widths. Phone overflow stayed within the table wrapper. History had Events and 7 days selected. Market showed its empty-server result with filters visible. Opened all three sort choices and dismissed with Escape. | `UI-NOTES-FILTERS`, `UI-ITEMS-FILTERS`, `UI-ITEMS-RESULTS`, `UI-HISTORY-FILTERS`, `UI-MARKET-FILTERS` and `BROWSER-NOTES` / `BROWSER-HISTORY` / `BROWSER-ITEMS`. |
+| Notes, Items, History and Market | Notes showed Add disabled and Open selected on an empty list. Items showed Everywhere selected and a populated search table at desktop and phone widths. Phone overflow stayed within the table wrapper. On desktop, Tab reached Everywhere then a Character link without opening an item card. History had Events and 7 days selected. Market showed its empty-server result with filters visible. Opened all three sort choices and dismissed with Escape. | `UI-NOTES-FILTERS`, `UI-ITEMS-FILTERS`, `UI-ITEMS-RESULTS`, `UI-HISTORY-FILTERS`, `UI-MARKET-FILTERS` and `BROWSER-NOTES` / `BROWSER-HISTORY` / `BROWSER-ITEMS`. |
 | Layouts gallery and Connect phBot | Reconfirmed the Layouts gallery heading, Computer and Phone filters, Most liked (pressed), Newest and Most used, and a public computer card with Use this layout and Like. In the compact view, filters wrapped above the card, the dedicated preview fit the document width, and All layouts returned with all three selections. Connect phBot showed Chat key and outbound-interface help with credentials concealed. | `LAYOUT-GALLERY-ENTRY`, `LAYOUT-GALLERY-PREVIEW`, `UI-INTEGRATION-INSTALL`, `UI-INTEGRATION-EGRESS` and `BROWSER-LAYOUTS` / `BROWSER-INSTALL`. |
 | Account → Characters selection | Selecting all six rows showed separate bulk actions for deletion and deletion with ignore. Clearing restored the unselected card. | `UI-ACCOUNT-CHARACTER-DELETE-MODES` and `BROWSER-ACCESS`. |
 | Preferences → Gold and layout selectors | Measured the side-by-side device selectors. Features exposed the daily component amounts and total. Escape closed the exclusion menu and returned focus to its trigger. | `UI-PREFERENCES-LAYOUT`, `UI-PREFERENCES-GOLD-READOUT` and `UI-PREFERENCES-GOLD-AGGREGATION`. |
-| In-game character → Bot | Reopened the eight routes on an in-game reporter. All rendered their native controls. The six tabbed pages each showed their ordered local tabs and selected panel. No configuration control was activated. | `UI-BOT-LIVE-NAVIGATION`, `UI-BOT-UNAVAILABLE` and `BROWSER-NATIVE`. |
+| In-game character → Bot | Reopened the eight routes on an in-game reporter. The six tabbed pages showed their ordered local tabs and selected panels. | `UI-BOT-LIVE-NAVIGATION`, `UI-BOT-UNAVAILABLE` and `BROWSER-NATIVE`. |
+| Training area Conditions, Script and Flowers; Bot Conditions; Auto configure | Opened the four training-rule variants and canceled the draft, enumerated the separate standalone builder choices and every displayed dependent field, recorded the 11 script controls and inspected the five flower slots and their editor. Opened and dismissed the profile and Restore pickers. | `UI-TRAINING-AREA-CONDITIONS`, `UI-TRAINING-AREA-SCRIPT`, `UI-TRAINING-AREA-FLOWER-EDITOR`, [standalone builder choices](#standalone-conditions-builder-choices), `UI-BOT-AUTO-CONFIGURE` and `BROWSER-NATIVE`. |
+| News and Changelog | Inspected the signed-in News index and article. Enter selected each labeled picture and exposed the pressed state. Plugin → Older → Newer kept the filter, produced the two recorded URLs and reset the Newer disabled state. All was restored. | `SITE-NEWS`, `SITE-CHANGELOG` and `BROWSER-NEWS`. |
 
 ### Remaining browser fixtures
 
