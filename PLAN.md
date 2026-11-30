@@ -329,6 +329,12 @@ The reference’s Quest All help describes Ctrl, Shift and Ctrl+A. The signed-in
 
 The full-selection API uses the same native search and sort as the paged table. A capable publisher accepts compact native IDs bound to the active profile and both revisions. The receiver and publisher resolve the IDs against the native catalog and confirm each personal row’s code. Older publishers still accept explicit ID/code pairs. The route for personal observations now accepts up to 8 MiB, which covers 751 rows and leaves room for the supported 8,192. Regression cases cover the 751-row upload and local save, code mismatches, ID zero, range ordering inputs, permissions and the publisher command response bound. Run them in the final pass. Exercise full selection on the live-sized catalog, Shift in both directions across page boundaries, keyboard and touch menus, changed search and profile mid-selection, revoked access during review, and native readback and rollback on a disposable character.
 
+#### Native quest descriptions — 2026-12-01
+
+Opened View from both Active and All on the same signed-in Blade quest. Both reference dialogs showed the native code and the Objective, Reward, Format and NPC sections. A second quest showed different heading labels and a multi-line Scenario. The unnamed event guide fell back to its code and displayed a message about missing game text. Two read-only Legion phBot Data snapshots confirmed 749 descriptions for 751 quests. The `quest_speech` table associates the description by exact quest code and its `SN_PAYCON_` key. The `SN_CON_` entries are separate objective strings whose `%d` placeholders carry no live progress. Sroster now uses the game descriptions in All → View and queries them only for the opened ID. [Description contract](docs/api.md#quest-catalog) · [phBot Quest View](https://guide.phbot.org/phbot/quest#view)
+
+Run the added description parity regressions in the final pass. Confirm the actual 751 results, personal rule and game-catalog identity, one quest with closed paragraphs, one with a multi-line scenario, a missing notice, another server or language, and a read grant revoked while View is open. Compare both list routes and ensure previous publishers and missing optional tables still keep the basic catalog usable.
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |

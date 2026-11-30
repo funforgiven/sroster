@@ -892,6 +892,10 @@ body:has(.stream-page) {
   max-height: calc(100dvh - 2rem);
   overflow: auto;
 }
+.quest-details-dialog { width: min(36rem, calc(100vw - 2rem)); }
+.quest-notice { white-space: pre-wrap; overflow-wrap: anywhere; }
+.quest-details-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .25rem .8rem; }
+.quest-details-facts dd { margin: 0; overflow-wrap: anywhere; }
 
 .notes-composer {
   display: grid;

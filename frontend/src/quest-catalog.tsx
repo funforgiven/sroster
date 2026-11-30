@@ -10,7 +10,7 @@ import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 type QuestTarget = { code: string; name: string | null };
 type QuestAutomation = { enabled: boolean | null; return_scroll: boolean | null; has_script: boolean | null };
 type QuestSelection = { id: number; code: string; name: string; automation?: QuestAutomation };
-type CatalogQuest = QuestSelection & { level: number | null; npcs: QuestTarget[]; monsters: QuestTarget[] };
+type CatalogQuest = QuestSelection & { level: number | null; npcs: QuestTarget[]; monsters: QuestTarget[]; notice?: string };
 type CatalogPage<Row = CatalogQuest> = {
   status: "unavailable" | "waiting" | "ready";
   at: number | null; revision: string | null; fresh: boolean;
@@ -47,13 +47,14 @@ export function targetLabel(targets: QuestTarget[]) {
   return targets.map((target) => target.name ?? target.code).join(", ");
 }
 
-export function useQuestCatalog(id: string, filter: Record<string, string>, character?: Character) {
+export function useQuestCatalog(id: string, filter: Record<string, string>, character?: Character, enabled = true) {
   const query = new URLSearchParams(filter).toString();
   return useQuery({
     queryKey: ["quest-catalog", id, query, character?.quest_catalog_revision, character?.quest_rules_revision,
       character?.quest_rules_edit, character?.quest_rules_bulk, character?.profile],
     queryFn: ({ signal }) => api<CatalogPage>(`/api/characters/${encodeURIComponent(id)}/quest-catalog?${query}`, { signal }),
     meta: { characterAccess: true },
+    enabled,
     refetchInterval: 10000,
   });
 }
@@ -380,7 +381,7 @@ export function AllQuests({ id, character, csrf, canWrite }: {
         </div>}
       </>}
     {canWrite && <ProfileSaveFeedback save={save} label="Quest rule save" />}
-    <QuestDetails quest={details} close={() => setDetailsId(null)} />
+    <QuestDetails id={id} character={character} quest={details} close={() => setDetailsId(null)} />
     <Dialog.Root open={picker !== null} onOpenChange={(open) => { if (!open) setScriptPicker(null); }}>
       <Dialog.Portal>
         <Dialog.Backdrop className="pin-backdrop" />
@@ -448,22 +449,36 @@ function QuestRowMenu({ quest, open, anchor, onOpenChange, onView, editable, pen
   </Menu.Root>;
 }
 
-function QuestDetails({ quest, close }: { quest: CatalogQuest | null; close: () => void }) {
+export function QuestDetails({ id, character, quest, active, close }: {
+  id: string; character: Character;
+  quest: { id: number; code: string | null; name: string } | null; active?: boolean; close: () => void;
+}) {
+  const filter: Record<string, string> = quest ? { quest_id: String(quest.id) } : {};
+  if (active) filter.active = "true";
+  const canRead = quest?.code != null;
+  const result = useQuestCatalog(id, filter, character, canRead);
+  const details = result.error ? undefined : result.data?.rows.find((row) => row.id === quest?.id && row.code === quest?.code);
   return <Dialog.Root open={quest !== null} onOpenChange={(open) => { if (!open) close(); }}>
     <Dialog.Portal>
       <Dialog.Backdrop className="pin-backdrop" />
-      <Dialog.Popup className="panel pin-dialog stack">
+      <Dialog.Popup className="panel pin-dialog quest-details-dialog stack">
         {quest && <>
           <Dialog.Title>{quest.name}</Dialog.Title>
-          <dl>
+          {details?.notice ? <p className="quest-notice">{details.notice}</p>
+            : canRead && result.isPending ? <p role="status">Loading game description…</p>
+            : canRead && result.error ? <p role="alert">{result.error.message}</p>
+            : <p className="muted">Game description unavailable.</p>}
+          <dl className="quest-details-facts">
             <dt>ID</dt><dd>{quest.id}</dd>
-            <dt>Code</dt><dd>{quest.code}</dd>
-            <dt>Level</dt><dd>{quest.level ?? "—"}</dd>
-            <dt>NPC</dt><dd>{targetLabel(quest.npcs) || "—"}</dd>
-            <dt>Monster</dt><dd>{targetLabel(quest.monsters) || "—"}</dd>
-            <dt>Enabled</dt><dd>{flagLabel(quest.automation?.enabled)}</dd>
-            <dt>Return scroll</dt><dd>{flagLabel(quest.automation?.return_scroll)}</dd>
-            <dt>Walk script</dt><dd>{flagLabel(quest.automation?.has_script, "Assigned", "None")}</dd>
+            {quest.code && <><dt>Code</dt><dd>{quest.code}</dd></>}
+            {details && <>
+              <dt>Level</dt><dd>{details.level ?? "—"}</dd>
+              <dt>NPC</dt><dd>{targetLabel(details.npcs) || "—"}</dd>
+              <dt>Monster</dt><dd>{targetLabel(details.monsters) || "—"}</dd>
+              <dt>Enabled</dt><dd>{flagLabel(details.automation?.enabled)}</dd>
+              <dt>Return scroll</dt><dd>{flagLabel(details.automation?.return_scroll)}</dd>
+              <dt>Walk script</dt><dd>{flagLabel(details.automation?.has_script, "Assigned", "None")}</dd>
+            </>}
           </dl>
           <Dialog.Close render={<Button variant="outline" />}>Close</Dialog.Close>
         </>}

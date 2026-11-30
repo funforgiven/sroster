@@ -44,7 +44,8 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
         {"id":0,"code":"Q_GACHA","name":"Zulu fixture","level":0,"npcs":[],"monsters":[]},
         {"id":44,"code":"Q_ALPHA","name":"Alpha fixture","level":120,
             "npcs":[{"code":"NPC_TEST","name":"Quest Manager"}],
-            "monsters":[{"code":"MOB_TEST","name":"Test Shade"}]},
+            "monsters":[{"code":"MOB_TEST","name":"Test Shade"}],
+            "notice":"◆ Objective\nFind the fixture.\n\n◆ Reward\n100 gold"},
         {"id":71,"code":"Q_LOCAL","name":"Third fixture","level":115,"npcs":[],"monsters":[]}
     ]);
     let frame = |at, revision: &str, quests: Value| json!({
@@ -64,7 +65,14 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     assert_eq!(read("?limit=2").await.1["rows"][0]["id"], 0);
     assert_eq!(read("?q=quest%20manager").await.1["total"], 1);
     assert_eq!(read("?q=TEST%20SHADE").await.1["total"], 1);
-    assert_eq!(read("?active=true").await.1["rows"], json!([quests[1]]));
+    let active = read("?active=true").await.1;
+    assert_eq!(active["total"], 1);
+    assert_eq!(active["rows"][0]["id"], 44);
+    assert!(active["rows"][0].get("notice").is_none());
+    assert_eq!(read("?active=true&quest_id=44").await.1["rows"], json!([quests[1]]));
+    assert_eq!(read("?active=true&quest_id=71").await.1["rows"], json!([]));
+    assert_eq!(read("?quest_id=0").await.1["rows"], json!([quests[0]]));
+    assert_eq!(read("?quest_id=44&selection=true").await.0, 400);
     assert_eq!(read("?limit=0").await.0, 400);
     let mut rules = vec![
         json!({"id":0,"code":"Q_GACHA","enabled":false,"return_scroll":false,"has_script":true}),
@@ -179,6 +187,7 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
         Ok(())
     }).await.unwrap();
     assert_eq!(read("").await.0, 404);
+    assert_eq!(read("?quest_id=44").await.0, 404);
 }
 
 #[test]

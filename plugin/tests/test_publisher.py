@@ -1410,11 +1410,17 @@ class PublisherTests(unittest.TestCase):
                     npc_start TEXT, npc_end TEXT, level INTEGER);
                 CREATE TABLE monsters(id INTEGER, servername TEXT, name TEXT);
                 CREATE TABLE quest_monsters(quest_servername TEXT, location TEXT);
-                INSERT INTO quest VALUES(0,'Q_EVENT','Event Quest','','',0),
-                    (44,'Q_ART','Art Quest','NPC_START','NPC_END',12);
+                CREATE TABLE quest_speech(quest_servername TEXT, servername TEXT, notice TEXT);
+                INSERT INTO quest VALUES(0,'Q_EVENT',NULL,'','',0),
+                    (44,'Q_ART','Art Quest','NPC_START','NPC_END',12), (45,'Q_DUP','Ambiguous text','','',3);
                 INSERT INTO monsters VALUES(10,'NPC_START','Guide'),(12,'MOB_WOLF','Wolf');
                 INSERT INTO quest_monsters VALUES('Q_ART','MOB_WOLF,MOB_WOLF,MOB_UNKNOWN'),
                     ('Q_ART','location-area');
+                INSERT INTO quest_speech VALUES('Q_ART','SN_PAYCON_Q_ART',
+                    '<sml2><strong>◇ Goal</strong><br>Find &amp; bring the fragment.<br/><br/> <font color="255">◇ Reward</font><br>100 gold</sml2>'),
+                    ('Q_ART','SN_CON_Q_ART_01','Progress: %d'),
+                    ('Q_EVENT','SN_PAYCON_Q_ART','Wrong quest'),
+                    ('Q_DUP','SN_PAYCON_Q_DUP','Duplicate one'), ('Q_DUP','SN_PAYCON_Q_DUP','Duplicate two');
             """)
         finally:
             db.close()
@@ -1424,6 +1430,10 @@ class PublisherTests(unittest.TestCase):
             self.assertRegex(manifest, r"^[a-f0-9]{64}$")
             self.assertEqual(rows[0]["id"], 0)
             self.assertEqual(rows[0]["level"], 0)
+            self.assertEqual(rows[0]["name"], "Q_EVENT")
+            self.assertNotIn("notice", rows[0])
+            self.assertEqual(rows[1]["notice"], "◇ Goal\nFind & bring the fragment.\n\n◇ Reward\n100 gold")
+            self.assertNotIn("notice", rows[2])
             self.assertEqual(rows[1]["npcs"], [{"code": "NPC_START", "name": "Guide"},
                                                {"code": "NPC_END", "name": None}])
             self.assertEqual(rows[1]["monsters"], [{"code": "MOB_WOLF", "name": "Wolf"},

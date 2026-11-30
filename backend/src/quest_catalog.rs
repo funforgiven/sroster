@@ -31,6 +31,8 @@ struct Quest {
     level: Option<u8>,
     npcs: Vec<Target>,
     monsters: Vec<Target>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -55,6 +57,10 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
     if !hex_revision(&frame.revision) || frame.quests.len() > MAX_QUESTS || !frame.quests.iter().all(|quest| {
         ids.insert(quest.id) && label(&quest.code, 120) && label(&quest.name, 200)
             && valid_targets(&quest.npcs, 16) && valid_targets(&quest.monsters, 32)
+            && quest.notice.as_deref().is_none_or(|notice| {
+                !notice.trim().is_empty() && notice.chars().count() <= 4096
+                    && !notice.chars().any(|ch| ch.is_control() && ch != '\n')
+            })
     }) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid quest catalog."));
     }
@@ -113,6 +119,7 @@ pub struct Filter {
     direction: Option<Direction>,
     active: Option<bool>,
     selection: Option<bool>,
+    quest_id: Option<u32>,
     offset: Option<usize>,
     limit: Option<usize>,
 }
@@ -134,11 +141,13 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let term = filter.q.as_deref().unwrap_or_default().trim();
     let limit = filter.limit.unwrap_or(50);
     let offset = filter.offset.unwrap_or_default();
-    if term.chars().count() > 160 || term.chars().any(char::is_control) || !(1..=128).contains(&limit) || offset > MAX_QUESTS {
+    let selection = filter.selection == Some(true);
+    if term.chars().count() > 160 || term.chars().any(char::is_control) || !(1..=128).contains(&limit)
+        || offset > MAX_QUESTS || (selection && filter.quest_id.is_some())
+    {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid quest catalog filter."));
     }
     let term = term.to_lowercase();
-    let selection = filter.selection == Some(true);
     app.db(move |db| {
         let (expected, at, raw, active, fresh, rule_revision, native_rules, edit_profile, scripts, bulk): (
             Option<String>, Option<i64>, Option<String>, Option<String>, bool,
@@ -192,7 +201,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
             }).collect();
             quests.retain(|quest| active.contains(&(quest.id, quest.code.as_str())));
         }
-        quests.retain(|quest| matches(quest, &term));
+        quests.retain(|quest| filter.quest_id.is_none_or(|id| quest.id == id) && matches(quest, &term));
         if selection {
             quests.retain(|quest| rule_for(quest).is_some_and(|rule| {
                 rule.enabled.is_some() || rule.return_scroll.is_some()
@@ -215,10 +224,11 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         if descending { quests.reverse(); }
         let total = quests.len();
         let (offset, limit) = if selection { (0, MAX_QUESTS) } else { (offset, limit) };
-        let rows: Vec<_> = quests.into_iter().skip(offset).take(limit).map(|quest| {
+        let rows: Vec<_> = quests.into_iter().skip(offset).take(limit).map(|mut quest| {
             let automation = rule_for(&quest).map(|row| json!({
                 "enabled": row.enabled, "return_scroll": row.return_scroll, "has_script": row.has_script,
             }));
+            if filter.quest_id.is_none() { quest.notice = None; }
             let mut row = if selection { json!({"id":quest.id,"code":quest.code,"name":quest.name}) } else { json!(quest) };
             if let Some(automation) = automation { row["automation"] = automation; }
             row

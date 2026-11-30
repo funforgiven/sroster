@@ -45,6 +45,7 @@ from collections import Counter, deque, namedtuple
 from copy import deepcopy
 from datetime import date
 from functools import lru_cache, partial
+from html.parser import HTMLParser
 from http.client import HTTPSConnection
 from pathlib import Path
 from urllib import error, parse, request
@@ -1763,6 +1764,39 @@ def quest_target_codes(value):
     return (code for part in value.split(",") if (code := social_label(part))) if isinstance(value, str) else ()
 
 
+class QuestNoticeParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "br":
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        self.parts.append(data.replace("\r", " ").replace("\n", " "))
+
+
+def quest_notices(db):
+    columns = {row[1] for row in db.execute("PRAGMA table_info(quest_speech)")}
+    if not {"quest_servername", "servername", "notice"} <= columns:
+        return {}
+    notices = {}
+    for code, markup in db.execute("""SELECT quest_servername, notice FROM quest_speech
+        WHERE servername='SN_PAYCON_'||quest_servername GROUP BY quest_servername
+        HAVING count(*)=1 AND length(notice) BETWEEN 1 AND 16384 ORDER BY quest_servername LIMIT 8193"""):
+        if not isinstance(markup, str):
+            continue
+        parser = QuestNoticeParser()
+        parser.feed(markup)
+        parser.close()
+        lines = [" ".join(line.split()) for line in "".join(parser.parts).split("\n")]
+        notice = "\n".join(lines).strip()
+        if 0 < len(notice) <= 4096 and all(not line or line.isprintable() for line in lines):
+            notices[code] = notice
+    return notices
+
+
 def catalog_quests(db):
     records = db.execute("SELECT id,quest_servername,quest_name,npc_start,npc_end,level FROM quest ORDER BY id LIMIT 8193").fetchall()
     if len(records) > 8192:
@@ -1781,21 +1815,29 @@ def catalog_quests(db):
     def targets(codes):
         return [{"code": code, "name": names.get(code)} for code in codes]
 
+    notices = quest_notices(db)
     rows = []
     ids = {}
     for quest_id, raw_code, raw_name, start, end, level in records:
-        code, name = social_label(raw_code), social_label(raw_name, 200)
-        if social_int(quest_id, 0, 2**32 - 1) is None or code is None or name is None:
+        code = social_label(raw_code)
+        if social_int(quest_id, 0, 2**32 - 1) is None or code is None:
             continue
         if quest_id in ids:
             return None
         ids[quest_id] = code
         npcs = list(dict.fromkeys((*quest_target_codes(start), *quest_target_codes(end))))[:16]
-        rows.append({"id": quest_id, "code": code, "name": name, "level": social_int(level, 0, 255),
-                     "npcs": targets(npcs), "monsters": targets(mob_codes.get(raw_code, ()))})
+        row = {"id": quest_id, "code": code, "name": social_label(raw_name, 200) or code,
+               "level": social_int(level, 0, 255), "npcs": targets(npcs), "monsters": targets(mob_codes.get(raw_code, ()))}
+        if notice := notices.get(raw_code):
+            row["notice"] = notice
+        rows.append(row)
     if records and not rows:
         return None
     encoded = payload_bytes(rows)
+    if len(encoded) > 4 * 1024 * 1024 - 2048 and notices:
+        for row in rows:
+            row.pop("notice", None)
+        encoded = payload_bytes(rows)
     if len(encoded) > 4 * 1024 * 1024 - 2048:
         return None
     return hashlib.sha256(encoded).hexdigest(), rows, ids
