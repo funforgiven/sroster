@@ -1,5 +1,6 @@
 mod account;
 mod activity;
+mod quest_catalog;
 mod appearance;
 mod admissions;
 mod alerts;
@@ -375,6 +376,7 @@ fn router(state: db::App) -> Router {
         .route("/api/characters/{id}/nearby", get(map::nearby))
         .route("/api/characters/{id}/social", get(social::get))
         .route("/api/characters/{id}/activity", get(activity::get))
+        .route("/api/characters/{id}/quest-catalog", get(quest_catalog::get))
         .route("/api/characters/{id}/alchemy", get(commands::alchemy::summary))
         .route(
             "/api/characters/{id}/cards/{source}/{item}",
@@ -441,6 +443,7 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/party", post(profile_settings::ingest_party))
         .route("/v1/training", post(profile_settings::ingest_training))
         .route("/v1/trace", post(profile_settings::ingest_trace))
+        .route("/v1/quest-catalog", post(quest_catalog::ingest).layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)))
         .route("/v1/report", post(telemetry::ingest))
         .route("/v1/chat/binding", post(chat::publisher_binding))
         .route("/v1/chat/messages", post(chat::ingest))

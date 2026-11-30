@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 45;
+const SCHEMA_VERSION: i64 = 46;
 
 #[derive(Clone)]
 pub struct App {
@@ -194,6 +194,30 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_45_adds_an_empty_catalog_and_preserves_active_quests() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE quest_catalog_frames;
+            INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,30,'{}','[]');
+            INSERT INTO activity_frames(character,at,observations)
+            VALUES(1,30,'{\"quests\":[{\"id\":1044,\"code\":\"QNO_NEWBIE_1\"}]}');
+            PRAGMA user_version=45;").unwrap();
+
+        initialize(&mut db).unwrap();
+
+        let code: String = db.query_row(
+            "SELECT json_extract(observations,'$.quests[0].code') FROM activity_frames WHERE character=1",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(code, "QNO_NEWBIE_1");
+        assert!(!db.prepare("SELECT 1 FROM quest_catalog_frames").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_43_adds_an_empty_console_log_and_preserves_chat_preferences() {

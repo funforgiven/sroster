@@ -1101,6 +1101,43 @@ class PublisherTests(unittest.TestCase):
             self.assertTrue(dispatch({**fresh, "expected_camp": None, "revision": no_camp["training_area_revision"]}))
             self.assertEqual(native.call_count, 2)
 
+    def test_quest_catalog_reads_game_tables_and_requires_matching_active_codes(self):
+        import sqlite3
+        config_dir = self.root / "Config"
+        data_dir = self.root / "Data"
+        config_dir.mkdir()
+        data_dir.mkdir()
+        catalog = data_dir / "Legion.db3"
+        db = sqlite3.connect(catalog)
+        try:
+            db.executescript("""
+                CREATE TABLE quest(id INTEGER, quest_servername TEXT, quest_name TEXT,
+                    npc_start TEXT, npc_end TEXT, level INTEGER);
+                CREATE TABLE monsters(id INTEGER, servername TEXT, name TEXT);
+                CREATE TABLE quest_monsters(quest_servername TEXT, location TEXT);
+                INSERT INTO quest VALUES(0,'Q_EVENT','Event Quest','','',0),
+                    (44,'Q_ART','Art Quest','NPC_START','NPC_END',12);
+                INSERT INTO monsters VALUES(10,'NPC_START','Guide'),(12,'MOB_WOLF','Wolf');
+                INSERT INTO quest_monsters VALUES('Q_ART','MOB_WOLF,MOB_WOLF,MOB_UNKNOWN'),
+                    ('Q_ART','location-area');
+            """)
+        finally:
+            db.close()
+        config = {"quest_catalogs": {"Legion": "Legion.db3"}}
+        with patch.object(self.plugin, "CONFIG", config_dir / "Sroster.json"):
+            manifest, rows = self.plugin.read_quest_catalog(config, "Legion", [{"id": 44, "code": "Q_ART"}])
+            self.assertRegex(manifest, r"^[a-f0-9]{64}$")
+            self.assertEqual(rows[0]["id"], 0)
+            self.assertEqual(rows[0]["level"], 0)
+            self.assertEqual(rows[1]["npcs"], [{"code": "NPC_START", "name": "Guide"},
+                                               {"code": "NPC_END", "name": None}])
+            self.assertEqual(rows[1]["monsters"], [{"code": "MOB_WOLF", "name": "Wolf"},
+                                                   {"code": "MOB_UNKNOWN", "name": None}])
+            self.assertEqual(self.plugin.read_quest_catalog(config, "Legion", []), (manifest, rows))
+            self.assertIsNone(self.plugin.read_quest_catalog(config, "Legion", [{"id": 44, "code": "Q_OTHER"}]))
+            self.assertIsNone(self.plugin.read_quest_catalog(config, "Other", []))
+            self.assertIsNone(self.plugin.read_quest_catalog({"quest_catalogs": {"Legion": "../Legion.db3"}}, "Legion", []))
+
     def test_mastery_catalog_joins_unlearned_books_only_from_matching_local_game_data(self):
         import sqlite3
         config_dir = self.root / "Config"

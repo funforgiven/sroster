@@ -75,6 +75,7 @@ next_reverse = 0
 active_config = None
 last_containers = None
 last_social = None
+last_quest_catalog = None
 observed_guild_scope = None
 event_buffer = deque(maxlen=1024)
 event_lock = threading.Lock()
@@ -1106,6 +1107,7 @@ def pet_observations(native):
 AUTO_MASTERY_FIELDS = {"gap": "Gap", "masteries": "Mastery", "skills": "Skill"}
 MASTERY_KEY = os.urandom(32)
 mastery_catalog_cache = None
+quest_catalog_cache = None
 
 
 def mastery_settings(values, unique=False):
@@ -1134,20 +1136,27 @@ def mastery_revision(session, profile, settings):
     return hashlib.blake2s(raw.encode("ascii"), key=MASTERY_KEY).hexdigest()
 
 
+def native_catalog_path(config, key, server):
+    sources = config.get(key)
+    filename = sources.get(server) if isinstance(sources, dict) else None
+    if not isinstance(filename, str) or not re.fullmatch(r"[a-zA-Z0-9_. -]{1,120}\.db3", filename):
+        return None
+    root = (CONFIG.parent.resolve().parent / "Data").resolve(strict=True)
+    path = (root / filename).resolve(strict=True)
+    return path if path.parent == root and path.is_file() else None
+
+
 def read_mastery_catalog(config, server, ids, native_skills):
     global mastery_catalog_cache
-    sources = config.get("mastery_catalogs")
-    filename = sources.get(server) if isinstance(sources, dict) else None
-    if not isinstance(filename, str) or not re.fullmatch(r"[a-zA-Z0-9_. -]{1,120}\.db3", filename) or not ids:
+    if not ids or not config.get("mastery_catalogs"):
         return None
     try:
         import sqlite3
     except ImportError:
         return None
     try:
-        root = (CONFIG.parent.resolve().parent / "Data").resolve(strict=True)
-        path = (root / filename).resolve(strict=True)
-        if path.parent != root or not path.is_file():
+        path = native_catalog_path(config, "mastery_catalogs", server)
+        if path is None:
             return None
         info = path.stat()
         known = []
@@ -1181,6 +1190,82 @@ def read_mastery_catalog(config, server, ids, native_skills):
             db.close()
         mastery_catalog_cache = signature, result
         return result
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        return None
+
+
+def quest_target_codes(value):
+    return (code for part in value.split(",") if (code := social_label(part))) if isinstance(value, str) else ()
+
+
+def catalog_quests(db):
+    records = db.execute("SELECT id,quest_servername,quest_name,npc_start,npc_end,level FROM quest ORDER BY id LIMIT 8193").fetchall()
+    if len(records) > 8192:
+        return None
+    names = {}
+    for code, name in db.execute("SELECT servername,name FROM monsters ORDER BY id LIMIT 100001"):
+        if social_label(code) and social_label(name):
+            names.setdefault(code, social_label(name))
+    mob_codes = {}
+    for quest, value in db.execute("SELECT quest_servername,location FROM quest_monsters ORDER BY quest_servername,location LIMIT 32769"):
+        codes = mob_codes.setdefault(quest, {})
+        for code in quest_target_codes(value):
+            if len(codes) < 32 and code.startswith("MOB_"):
+                codes[code] = None
+
+    def targets(codes):
+        return [{"code": code, "name": names.get(code)} for code in codes]
+
+    rows = []
+    ids = {}
+    for quest_id, raw_code, raw_name, start, end, level in records:
+        code, name = social_label(raw_code), social_label(raw_name, 200)
+        if social_int(quest_id, 0, 2**32 - 1) is None or code is None or name is None:
+            continue
+        if quest_id in ids:
+            return None
+        ids[quest_id] = code
+        npcs = list(dict.fromkeys((*quest_target_codes(start), *quest_target_codes(end))))[:16]
+        rows.append({"id": quest_id, "code": code, "name": name, "level": social_int(level, 0, 255),
+                     "npcs": targets(npcs), "monsters": targets(mob_codes.get(raw_code, ()))})
+    if records and not rows:
+        return None
+    encoded = payload_bytes(rows)
+    if len(encoded) > 4 * 1024 * 1024 - 2048:
+        return None
+    return hashlib.sha256(encoded).hexdigest(), rows, ids
+
+
+def read_quest_catalog(config, server, active):
+    global quest_catalog_cache
+    if not config.get("quest_catalogs"):
+        return None
+    try:
+        import sqlite3
+    except ImportError:
+        return None
+    try:
+        path = native_catalog_path(config, "quest_catalogs", server)
+        if path is None:
+            return None
+        info = path.stat()
+        signature = (path, info.st_mtime_ns, info.st_size)
+        if quest_catalog_cache is None or quest_catalog_cache[0] != signature:
+            db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+            try:
+                db.execute("BEGIN")
+                result = catalog_quests(db)
+            finally:
+                db.close()
+            after = path.stat()
+            if (after.st_mtime_ns, after.st_size) != signature[1:] or result is None:
+                return None
+            quest_catalog_cache = signature, result
+        revision, rows, ids = quest_catalog_cache[1]
+        for quest in active or ():
+            if quest.get("code") is not None and ids.get(quest["id"]) != quest["code"]:
+                return None
+        return revision, rows
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         return None
 
@@ -2281,7 +2366,7 @@ gold_log = GoldLog()
 
 def publish(config, data, containers, nearby=None, protection=None, log_source=None, training=None, social=None,
             script_target=None):
-    global last_containers, last_social, last_confirmed_game_frame, outcome
+    global last_containers, last_social, last_quest_catalog, last_confirmed_game_frame, outcome
     try:
         scope = event_scope(config, data["server"], data["name"], data.get("game_account_id"))
     except (OSError, ValueError, KeyError) as exc:
@@ -2292,6 +2377,12 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         evidence = gold_log.read(log_source[0], scope, log_source[1], data, console=console_log)
         if evidence is not None:
             data.update(evidence)
+    catalog = read_quest_catalog(config, data["server"], data.get("activity", {}).get("quests"))
+    if catalog is not None:
+        data["quest_catalog_revision"] = catalog[0]
+    else:
+        data.pop("quest_catalog_revision", None)
+        last_quest_catalog = None
     training_read = training is not None and protection is not None
     profile = read_native_profile(*protection) if protection is not None else None
     if training_read:
@@ -2341,6 +2432,16 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     if log_source is not None and config.get("chat_characters"):
         chat_capture.accept_report(config, envelope, (scope, log_source[1]))
     publish_events(config, data, scope)
+    if catalog is not None:
+        revision, quests = catalog
+        identity = (scope, revision)
+        now = time.monotonic()
+        if last_quest_catalog is None or last_quest_catalog[0] != identity or now >= last_quest_catalog[1]:
+            try:
+                post(config, dict(envelope, revision=revision, quests=quests), "quest-catalog", scope[-1])
+                last_quest_catalog = (identity, now + 300)
+            except (OSError, ValueError):
+                last_quest_catalog = None
     if social is not None:
         snapshot = (scope, data["game_session"], data.get("guild"), social)
         now = time.monotonic()

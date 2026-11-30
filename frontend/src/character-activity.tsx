@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { display, ItemTable, useCharacterContainers } from "./measurements";
+import { AllQuests, targetLabel, useQuestCatalog } from "./quest-catalog";
 
 type Quest = {
   id: number;
@@ -69,14 +70,41 @@ function questState(quest: Quest) {
 }
 
 export function CharacterQuests({ id }: { id: string }) {
+  const [view, setView] = useState<"Active" | "All">("Active");
+  return <div className="stack">
+    <div className="actions" role="group" aria-label="Quest views">
+      {(["Active", "All"] as const).map((name) => <Button key={name} type="button"
+        variant={view === name ? "default" : "outline"} aria-pressed={view === name}
+        onClick={() => setView(name)}>{name}</Button>)}
+    </div>
+    {view === "Active" ? <ActiveQuests id={id} /> : <AllQuests id={id} />}
+  </div>;
+}
+
+function ActiveQuests({ id }: { id: string }) {
   const result = useActivity(id);
+  const catalog = useQuestCatalog(id, { active: "true", limit: "128" });
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [order, setOrder] = useState("name");
   const quests = result.data?.observations?.quests;
+  const targets = new Map((catalog.error ? [] : catalog.data?.rows ?? []).map((quest) => [quest.id, quest]));
+  function details(quest: Quest) {
+    const row = targets.get(quest.id);
+    return row?.code === quest.code ? row : undefined;
+  }
+  function npcLabel(quest: Quest) {
+    return quest.npcs.some((npc) => npc.name) || !details(quest)?.npcs.length
+      ? quest.npcs.map((npc) => npc.name ?? `Model ${npc.model}`).join(", ")
+      : targetLabel(details(quest)?.npcs ?? []);
+  }
+  function monsterLabel(quest: Quest) {
+    return targetLabel(details(quest)?.monsters ?? []);
+  }
   const term = search.trim().toLocaleLowerCase();
   const visible = quests?.filter((quest) => (!status || questState(quest) === status)
-    && (!term || [quest.name, quest.code, String(quest.id), ...quest.npcs.flatMap((npc) => [npc.name, String(npc.model)])]
+    && (!term || [quest.name, quest.code, String(quest.id), npcLabel(quest), monsterLabel(quest),
+      ...quest.npcs.map((npc) => String(npc.model))]
       .some((value) => value?.toLocaleLowerCase().includes(term))))
     .sort((a, b) => (order === "name" ? a.name.localeCompare(b.name) : 0) || a.id - b.id);
 
@@ -87,7 +115,7 @@ export function CharacterQuests({ id }: { id: string }) {
       : quests.length === 0 ? <p>No active quests reported.</p>
       : <>
         <div className="actions">
-          <label>Search quests <input value={search} placeholder="Name, NPC or ID" onChange={(e) => setSearch(e.target.value)} /></label>
+          <label>Search quests <input value={search} placeholder="Name, NPC, monster or ID" onChange={(e) => setSearch(e.target.value)} /></label>
           <label>State <select value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">All states</option>
             {questStates.map((state) => <option key={state}>{state}</option>)}
@@ -97,10 +125,10 @@ export function CharacterQuests({ id }: { id: string }) {
           </select></label>
         </div>
         {visible?.length ? <div className="table-scroll"><table>
-          <thead><tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">NPC</th><th scope="col">Quest ID</th></tr></thead>
+          <thead><tr><th scope="col">State</th><th scope="col">Name</th><th scope="col">NPC</th><th scope="col">Monster</th><th scope="col">Quest ID</th></tr></thead>
           <tbody>{visible.map((quest) => <tr key={quest.id}>
-            <th scope="row">{quest.name}</th><td>{questState(quest)}</td>
-            <td>{quest.npcs.map((npc) => npc.name ?? `Model ${npc.model}`).join(", ") || "—"}</td><td>{quest.id}</td>
+            <td>{questState(quest)}</td><th scope="row">{quest.name}</th>
+            <td>{npcLabel(quest) || "—"}</td><td>{monsterLabel(quest) || "—"}</td><td>{quest.id}</td>
           </tr>)}</tbody>
         </table></div> : <p>No matching active quests.</p>}
       </>)}
