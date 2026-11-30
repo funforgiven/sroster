@@ -2505,6 +2505,49 @@ class PublisherTests(unittest.TestCase):
             self.assertNotEqual(updated["pick_rules_revision"], initial["pick_rules_revision"])
             self.assertFalse(dispatch({**params, "expected_revision": updated["pick_rules_revision"]}))
 
+    def test_quest_walk_script_choices_and_assignment_use_local_validated_files(self):
+        source = self.root / "Legion_Blade.db3"
+        with sqlite3.connect(source) as db:
+            db.executescript("CREATE TABLE quest(id INTEGER PRIMARY KEY, quest_servername TEXT, enabled BOOLEAN,"
+                             "return_scroll BOOLEAN, script TEXT); INSERT INTO quest VALUES(0,'Q_ZERO',0,1,'');")
+        route = self.root / "fixture-quest.txt"
+        route.write_text("walk,10,20,0\nquest,Çoban,Quest from phBot,safe\n", encoding="utf-8")
+        other = self.root / "unknown.txt"
+        other.write_text("walk,10,20,0\nDoScript\n", encoding="utf-8")
+        me = self.plugin.get_character_data()
+        config = {**self.config, "quest_rule_characters": [{"server": "Legion", "name": "Blade"}],
+                  "command_characters": [{"server": "Legion", "name": "Blade", "settings": ["quest_rules"],
+                                          "quest_script_files": {"Turn in quest": route.name, "Unknown": other.name}}]}
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        choices = list(self.plugin.local_quest_scripts(config, me, session, "Hunt"))
+        self.assertEqual(len(choices), 1)
+        token, label, path = choices[0]
+        self.assertEqual((label, path), ("Turn in quest", route))
+        self.assertNotEqual(token, list(self.plugin.local_quest_scripts(config, me, session, "Camp"))[0][0])
+        self.assertIsNone(self.plugin.read_local_training_script(route.name))
+        rules = self.plugin.read_quest_rules("Legion", "Blade")
+        params = {"profile": "Hunt", "catalog_revision": "a" * 64, "quests": [{"id": 0, "code": "Q_ZERO"}],
+                  "expected_revision": self.plugin.character_rules_revision(session, "quest-rules", rules), "changes": {},
+                  "script": {"kind": "local", "id": token}}
+        self.plugin.get_profile.return_value = "Hunt"
+        with patch.object(self.plugin, "same_game_session", return_value=True), \
+             patch.object(self.plugin.phBot, "get_config_path", create=True), \
+             patch.object(self.plugin, "read_quest_catalog", return_value=("a" * 64, [])):
+            self.assertTrue(self.plugin.change_quest_rules(config, me, {"parameters": params}))
+            rules = self.plugin.read_quest_rules("Legion", "Blade")
+            self.assertTrue(rules[0]["has_script"])
+            self.assertNotIn(str(route), json.dumps(rules))
+            with sqlite3.connect(source) as db:
+                self.assertEqual(db.execute("SELECT enabled,return_scroll,script FROM quest").fetchone(), (0, 1, str(route)))
+            params["expected_revision"] = self.plugin.character_rules_revision(session, "quest-rules", rules)
+            route.write_text("walk,21,20,0\nquest,Çoban,Quest from phBot,safe\n", encoding="utf-8")
+            self.assertFalse(self.plugin.change_quest_rules(config, me, {"parameters": params}))
+            params["script"] = {"kind": "clear"}
+            self.assertTrue(self.plugin.change_quest_rules(config, me, {"parameters": params}))
+        with sqlite3.connect(source) as db:
+            self.assertEqual(db.execute("SELECT script FROM quest").fetchone(), ("",))
+        self.assertTrue(route.exists())
+
     def test_quest_rule_edits_bind_ids_and_codes_and_preserve_native_scripts(self):
         source = self.root / "Legion_Blade.db3"
         with sqlite3.connect(source) as db:

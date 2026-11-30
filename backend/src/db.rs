@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 66;
+const SCHEMA_VERSION: i64 = 67;
 
 #[derive(Clone)]
 pub struct App {
@@ -142,6 +142,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if !tx.prepare("SELECT 1 FROM pragma_table_info('training_frames') WHERE name='flower_revision'")?.exists([])? {
         tx.execute_batch("ALTER TABLE training_frames ADD COLUMN flower_revision TEXT")?;
     }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('quest_rule_frames') WHERE name='script_catalog'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE quest_rule_frames ADD COLUMN script_catalog TEXT
+            CHECK(script_catalog IS NULL OR json_type(script_catalog)='object')")?;
+    }
     if !tx
         .prepare(
             "SELECT 1 FROM pragma_table_info('history_mark_targets') WHERE name='last_report'",
@@ -231,6 +235,23 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_66_adds_nullable_script_choices_to_existing_quest_rules() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE quest_rule_frames DROP COLUMN script_catalog;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO quest_rule_frames(character,installation,at,revision,rules) VALUES(1,1,12,'fixture','[]');
+            PRAGMA user_version=66;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM quest_rule_frames WHERE character=1 AND revision='fixture'
+            AND rules='[]' AND script_catalog IS NULL").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_65_adds_quest_rules_and_keeps_quest_option_commands() {

@@ -76,11 +76,19 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     assert_eq!(publish("/v1/quest-rules", rule_frame(private)).await, 422);
     assert_eq!(publish("/v1/quest-rules", rule_frame(rules.clone())).await, 204);
     assert_eq!(publish("/v1/quest-rules", rule_frame(json!([]))).await, 409);
+    let script_id = "d".repeat(64);
+    let choices = json!([{ "id":script_id,"label":"Turn in quest" }]);
+    let mut script_frame = rule_frame(rules.clone());
+    script_frame["script_catalog"] = json!({"profile":"Other","choices":choices});
+    assert_eq!(publish("/v1/quest-rules", script_frame.clone()).await, 409);
+    script_frame["script_catalog"]["profile"] = json!("Hunt");
+    assert_eq!(publish("/v1/quest-rules", script_frame.clone()).await, 204);
     let saved = read("?sort=enabled&direction=desc").await.1;
     assert_eq!(saved["rows"][0]["id"], 44);
     assert_eq!(saved["rows"][1]["automation"]["has_script"], true);
     assert!(saved["rows"][2]["automation"].is_null());
     assert!(saved["edit_profile"].is_null());
+    assert!(saved["script_choices"].is_null());
     let queue = async |targets: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
         .header("cookie", format!("sroster_session={viewer}"))
         .header("x-csrf-token", "fixture-csrf")
@@ -96,6 +104,7 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
         Ok(())
     }).await.unwrap();
     assert_eq!(read("").await.1["edit_profile"], "Hunt");
+    assert_eq!(read("").await.1["script_choices"], choices);
     assert_eq!(queue(json!([{"id":71,"code":"Q_LOCAL"}])).await, 409);
     assert_eq!(queue(json!([{"id":0,"code":"Q_GACHA"},{"id":0,"code":"Q_GACHA"}])).await, 400);
     assert_eq!(queue(targets.clone()).await, 202);
@@ -107,6 +116,28 @@ async fn catalog_is_revision_scoped_and_matches_active_ids_and_codes() {
     let claimed: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 32768).await.unwrap()).unwrap();
     assert_eq!(claimed["command"]["action"], "edit_quest_rules");
     assert_eq!(claimed["command"]["parameters"]["quests"], targets);
+    let queue_script = async |script: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={viewer}"))
+        .header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"edit_quest_rules","request_id":uuid::Uuid::new_v4(),"parameters":{
+            "profile":"Hunt","catalog_revision":rev,"expected_revision":rule_rev,"quests":[{"id":0,"code":"Q_GACHA"}],
+            "script":script,
+        }}).to_string())).unwrap()).await.unwrap().status();
+    let local = json!({"kind":"local","id":script_id});
+    assert_eq!(queue_script(json!({"kind":"local","id":"other"})).await, 400);
+    assert_eq!(queue_script(json!({"kind":"local","id":"e".repeat(64)})).await, 409);
+    assert_eq!(queue_script(local.clone()).await, 202);
+    script_frame["script_catalog"]["choices"] = json!([]);
+    assert_eq!(publish("/v1/quest-rules", script_frame).await, 204);
+    let expired_choice = api.clone().oneshot(Request::post("/v1/commands/next")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"server":"Legion","name":"Blade"}).to_string())).unwrap()).await.unwrap();
+    let body: Value = serde_json::from_slice(&to_bytes(expired_choice.into_body(), 32768).await.unwrap()).unwrap();
+    assert!(body["command"].is_null());
+    assert_eq!(queue_script(local).await, 409);
+    assert_eq!(queue_script(json!({"kind":"clear"})).await, 202);
     assert_eq!(publish("/v1/report", report(now + 1, None)).await, 204);
     assert_eq!(read("").await.1["status"], "unavailable");
     assert_eq!(publish("/v1/quest-catalog", frame(now, &rev, quests)).await, 409);

@@ -137,14 +137,15 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     }
     let term = term.to_lowercase();
     app.db(move |db| {
-        let (expected, at, raw, active, fresh, rule_revision, native_rules, edit_profile): (
-            Option<String>, Option<i64>, Option<String>, Option<String>, bool, Option<String>, Option<String>, Option<String>,
+        let (expected, at, raw, active, fresh, rule_revision, native_rules, edit_profile, scripts): (
+            Option<String>, Option<i64>, Option<String>, Option<String>, bool,
+            Option<String>, Option<String>, Option<String>, Option<String>,
         ) = db.query_row(
             &format!("SELECT CASE WHEN i.revoked_at IS NULL AND i.id IS NOT NULL
                  THEN json_extract(c.latest,'$.quest_catalog_revision') END,
                  f.at,f.quests,json_extract(a.observations,'$.quests'),unixepoch(c.received_at)>=unixepoch()-90,
                  r.revision,r.rules, CASE WHEN {play} AND json_extract(c.latest,'$.quest_rules_edit')=1
-                     THEN json_extract(c.latest,'$.profile') END
+                     THEN json_extract(c.latest,'$.profile') END,r.script_catalog
              FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
              LEFT JOIN quest_catalog_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
                  AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.quest_catalog_revision')
@@ -153,13 +154,13 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
                  AND r.account IS c.account_id AND r.revision=json_extract(c.latest,'$.quest_rules_revision')
              WHERE c.id=?2 AND {VISIBLE}", play=crate::commands::PLAY),
             params![viewer, id, filter.active.unwrap_or(false)], |row| {
-                Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?))
+                Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?))
             },
         )?;
         let Some(raw) = raw else {
             let status = if expected.is_some() { "waiting" } else { "unavailable" };
             return Ok(Json(json!({"status":status,"at":null,"fresh":false,"revision":expected,
-                "total":0,"rows":[],"next_offset":null,"rules_revision":null,"edit_profile":null})));
+                "total":0,"rows":[],"next_offset":null,"rules_revision":null,"edit_profile":null,"script_choices":null})));
         };
         let mut quests: Vec<Quest> = serde_json::from_str(&raw)
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Quest catalog unavailable."))?;
@@ -199,8 +200,16 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         }).collect();
         let next_offset = (offset + rows.len() < total).then_some(offset + rows.len());
         let edit_profile = edit_profile.filter(|_| fresh && rule_revision.is_some());
+        let script_choices = match (edit_profile.as_deref(), scripts.as_deref()) {
+            (Some(profile), Some(raw)) => {
+                let catalog = rules::decode_scripts(raw)?;
+                (catalog.profile == profile).then_some(catalog.choices)
+            }
+            _ => None,
+        };
         Ok(Json(json!({"status":"ready","at":at,"fresh":fresh,"revision":expected,"total":total,
-            "rows":rows,"next_offset":next_offset,"rules_revision":rule_revision,"edit_profile":edit_profile})))
+            "rows":rows,"next_offset":next_offset,"rules_revision":rule_revision,"edit_profile":edit_profile,
+            "script_choices":script_choices})))
     }).await
 }
 

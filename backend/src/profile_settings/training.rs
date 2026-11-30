@@ -18,12 +18,12 @@ pub(crate) const EDIT_ACTION: &str = "edit_training_area";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct LocalScript {
-    id: String,
+pub(crate) struct LocalScript {
+    pub(crate) id: String,
     label: String,
 }
 
-pub(super) fn valid_local_scripts(scripts: &[LocalScript]) -> bool {
+pub(crate) fn valid_local_scripts(scripts: &[LocalScript]) -> bool {
     let mut ids = BTreeSet::new();
     scripts.len() <= 64 && scripts.iter().all(|script| {
         hex_revision(&script.id) && ids.insert(script.id.as_str())

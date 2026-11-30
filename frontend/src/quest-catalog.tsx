@@ -14,6 +14,7 @@ type CatalogPage = {
   at: number | null; revision: string | null; fresh: boolean;
   total: number; rows: CatalogQuest[]; next_offset: number | null;
   rules_revision: string | null; edit_profile: string | null;
+  script_choices: { id: string; label: string }[] | null;
 };
 const columns = { id: "ID", name: "Name", npc: "NPC", monster: "Monster", level: "Level",
   enabled: "Enabled", return_scroll: "Return", script: "Script" };
@@ -21,10 +22,11 @@ type Sort = keyof typeof columns;
 const editableFlags = ["enabled", "return_scroll"] as const;
 type Flag = (typeof editableFlags)[number];
 type Changes = Partial<Record<Flag, boolean>>;
-type Draft = { scope: string; rows: Map<number, CatalogQuest>; changes: Changes; review: boolean };
+type ScriptEdit = { kind: "clear" } | { kind: "local"; id: string };
+type Draft = { scope: string; rows: Map<number, CatalogQuest>; changes: Changes; script?: string; review: boolean };
 type SaveRequest = { action: "edit_quest_rules"; request_id: string; parameters: {
   profile: string; catalog_revision: string; expected_revision: string;
-  quests: { id: number; code: string }[]; changes: Changes;
+  quests: { id: number; code: string }[]; changes: Changes; script?: ScriptEdit;
 } };
 const selectionLimit = 100;
 
@@ -68,14 +70,26 @@ export function AllQuests({ id, character, csrf, canWrite }: {
     ? JSON.stringify([editProfile, page.revision, page.rules_revision]) : null;
   const activeEdit = editing && editing.scope === scope ? editing : null;
   const selected = activeEdit ? [...activeEdit.rows.values()] : [];
-  const availableRows = page?.rows.filter((row) => editableFlags.some((flag) => row.automation?.[flag] != null)) ?? [];
+  const scriptChoices = page?.script_choices;
+  const availableRows = page?.rows.filter(canSelect) ?? [];
   const unselectedRows = availableRows.filter((row) => !activeEdit?.rows.has(row.id));
-  const changed = activeEdit !== null && editableFlags.some((flag) => activeEdit.changes[flag] !== undefined
+  const flagChanged = activeEdit !== null && editableFlags.some((flag) => activeEdit.changes[flag] !== undefined
     && selected.some((row) => row.automation?.[flag] !== activeEdit.changes[flag]));
+  const scriptAvailable = scriptChoices != null && selected.every((row) => row.automation?.has_script != null);
+  const canClearScript = scriptAvailable && selected.some((row) => row.automation?.has_script === true);
+  const scriptChoice = scriptChoices?.find((choice) => choice.id === activeEdit?.script);
+  const scriptEdit: ScriptEdit | undefined = scriptAvailable && scriptChoice ? { kind: "local", id: scriptChoice.id }
+    : activeEdit?.script === "clear" && canClearScript ? { kind: "clear" } : undefined;
+  const changed = activeEdit?.script === undefined ? flagChanged : scriptEdit !== undefined;
 
   useEffect(() => {
     if (save.status === "done") void client.invalidateQueries({ queryKey: ["quest-catalog", id] });
   }, [client, id, save.status]);
+
+  function canSelect(row: CatalogQuest) {
+    return editableFlags.some((flag) => row.automation?.[flag] != null)
+      || (scriptChoices != null && row.automation?.has_script != null);
+  }
 
   function select(rows: CatalogQuest[], enabled: boolean) {
     if (scope === null || save.blocked) return;
@@ -100,6 +114,7 @@ export function AllQuests({ id, character, csrf, canWrite }: {
     save.submit({ action: "edit_quest_rules", request_id: crypto.randomUUID(), parameters: {
       profile: editProfile, catalog_revision: page.revision, expected_revision: page.rules_revision,
       quests: selected.map(({ id, code }) => ({ id, code })), changes: activeEdit.changes,
+      ...(scriptEdit ? { script: scriptEdit } : {}),
     } });
     setEditing(null);
   }
@@ -150,6 +165,16 @@ export function AllQuests({ id, character, csrf, canWrite }: {
               disabled={save.blocked || selected.some((row) => row.automation?.[flag] == null)}>
               <option value="">Keep current</option><option value="true">Yes</option><option value="false">No</option>
             </select></label>)}
+            {(scriptAvailable || activeEdit.script) && <label>Walk script{" "}<select value={activeEdit.script ?? ""}
+              disabled={save.blocked} onChange={(event) => {
+                setEditing({ ...activeEdit, script: event.target.value || undefined, review: false });
+              }}>
+              <option value="">Keep current</option>
+              {activeEdit.script && activeEdit.script !== "clear" && !scriptChoice
+                && <option value={activeEdit.script} disabled>Selected script unavailable</option>}
+              <option value="clear" disabled={!canClearScript}>Clear assignment</option>
+              {scriptChoices?.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+            </select></label>}
             {!activeEdit.review && <Button disabled={!changed || save.blocked}
               onClick={() => setEditing({ ...activeEdit, review: true })}>Review changes</Button>}
           </div>
@@ -160,6 +185,7 @@ export function AllQuests({ id, character, csrf, canWrite }: {
               {editableFlags.map((flag) => activeEdit.changes[flag] === undefined ? null : <span key={flag}>
                 {` · ${columns[flag]} ${flagLabel(row.automation?.[flag])} → ${flagLabel(activeEdit.changes[flag])}`}
               </span>)}
+              {scriptEdit && <span>{` · Script ${flagLabel(row.automation?.has_script, "Assigned", "None")} → ${scriptChoice?.label ?? "None"}`}</span>}
             </li>)}</ul>
             <div className="actions">
               <Button disabled={!changed || save.blocked} onClick={confirm}>Confirm save</Button>
@@ -176,7 +202,7 @@ export function AllQuests({ id, character, csrf, canWrite }: {
           <tbody>{page.rows.map((quest) => <tr key={quest.id}>
             {scope !== null && <td><input type="checkbox" aria-label={`Select ${quest.name} (${quest.id})`}
               checked={activeEdit?.rows.has(quest.id) ?? false}
-              disabled={save.blocked || !editableFlags.some((flag) => quest.automation?.[flag] != null)
+              disabled={save.blocked || !canSelect(quest)
                 || (selected.length >= selectionLimit && !activeEdit?.rows.has(quest.id))}
               onChange={(event) => select([quest], event.target.checked)} /></td>}
             <td>{quest.id}</td><th scope="row" title={quest.code}>{quest.name}</th>

@@ -502,7 +502,8 @@ CREATE TABLE IF NOT EXISTS quest_rule_frames (
     account INTEGER REFERENCES sroster_gameaccount(id),
     at INTEGER NOT NULL,
     revision TEXT NOT NULL,
-    rules TEXT NOT NULL CHECK(json_type(rules)='array')
+    rules TEXT NOT NULL CHECK(json_type(rules)='array'),
+    script_catalog TEXT CHECK(script_catalog IS NULL OR json_type(script_catalog)='object')
 );
 
 CREATE TABLE IF NOT EXISTS quest_catalog_frames (

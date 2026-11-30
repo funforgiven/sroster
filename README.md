@@ -172,6 +172,8 @@ Under a saved area’s actions, use **Enable** to review a switch to that area, 
 
 For saved Enabled, Return and Script status, include the character in `quest_rule_characters`. Add `"quest_rules"` to its `command_characters` settings for reviewed changes to Enabled and Return. The catalog shows whether a quest has a script assigned. [Per-quest rules API](docs/api.md#per-quest-rules)
 
+Add `quest_script_files` to the same command entry to give gameplay users labeled PC-local walk files to assign in the quest catalog. Users can also clear a saved assignment. Script paths and contents remain on the PC. [Quest walk scripts API](docs/api.md#quest-walk-scripts)
+
 **Economy → Quest → Options** shows the active profile’s quest retrieval, turn-in, event, danger, and training-area behavior. Add `"quest_options"` to the character's `command_characters` entry under `settings` to enable reviewed saves. [Quest Options API](docs/api.md#saved-quest-options)
 
 **Training area → Script** and **Change script** in a saved area’s actions assign a compatible walk script from your library for the character’s server. Enable `"training_script"` under that character’s publisher `settings`. Choose an active or inactive area, or choose **No script** to clear an existing assignment. Review the area, character and profile before saving. Keep `Config/SrosterTrainingScripts` when migrating an installation made with the older active-area assignment. [Script assignment API](docs/api.md#assign-a-saved-walk-script)

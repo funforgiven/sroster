@@ -2085,16 +2085,17 @@ class CharacterRulePublisher:
                     and profile.casefold() != PROFILE_HOLD.casefold() and self.can_edit(config, data, saved)):
                 data[self.edit_field] = True
 
-    def send(self, config, envelope, credential):
+    def send(self, config, envelope, credential, extra=None):
         if self.snapshot is None:
             return
         revision, rows = self.snapshot
+        identity = (revision, extra)
         now = time.monotonic()
-        if self.delivered is not None and revision == self.delivered[0] and now < self.delivered[1]:
+        if self.delivered is not None and identity == self.delivered[0] and now < self.delivered[1]:
             return
         try:
-            post(config, dict(envelope, revision=revision, **{self.payload_key: rows}), self.route, credential)
-            self.delivered = revision, now + 300
+            post(config, dict(envelope, revision=revision, **{self.payload_key: rows}, **(extra or {})), self.route, credential)
+            self.delivered = identity, now + 300
         except (OSError, ValueError):
             self.delivered = None
 
@@ -2127,7 +2128,7 @@ def can_edit_quest_rules(config, me, _saved=None):
             and setting_enabled(config, me, "quest_rules", "get_config_path"))
 
 
-def save_quest_rules(source, session, params):
+def save_quest_rules(source, session, params, script_path=None):
     try:
         import sqlite3
     except ImportError:
@@ -2137,7 +2138,7 @@ def save_quest_rules(source, session, params):
             or any(not isinstance(target, dict) or target.keys() != {"id", "code"}
                    or social_int(target["id"], 0, 2**32 - 1) is None or not valid_label(target["code"])
                    for target in targets)
-            or not isinstance(changes, dict) or not changes or not changes.keys() <= QUEST_RULE_FLAGS
+            or not isinstance(changes, dict) or (not changes and script_path is None) or not changes.keys() <= QUEST_RULE_FLAGS
             or any(type(value) is not bool for value in changes.values())):
         return False
     wanted = {target["id"]: target["code"] for target in targets}
@@ -2156,11 +2157,19 @@ def save_quest_rules(source, session, params):
             selected = [row for row in rows if row["id"] in wanted]
             if (len(selected) != len(wanted) or any(row["code"] != wanted[row["id"]] for row in selected)
                     or any(row[key] is None for row in selected for key in changes)
-                    or all(row[key] == value for row in selected for key, value in changes.items())):
+                    or (script_path is not None and any(row["has_script"] is None for row in selected))):
                 return False
-            assignments = ",".join(key + "=?" for key in changes)
-            values = tuple(int(value) for value in changes.values())
-            fields = ",".join(changes)
+            differs = any(row[key] != value for row in selected for key, value in changes.items())
+            native_changes = {key: int(value) for key, value in changes.items()}
+            if script_path is not None:
+                native_changes["script"] = script_path
+                differs |= any(db.execute("SELECT script FROM quest WHERE id=? AND quest_servername=?", (quest_id, code)).fetchone()
+                               != (script_path,) for quest_id, code in wanted.items())
+            if not differs:
+                return False
+            assignments = ",".join(key + "=?" for key in native_changes)
+            values = tuple(native_changes.values())
+            fields = ",".join(native_changes)
             for quest_id, code in wanted.items():
                 where = (quest_id, code)
                 changed = db.execute(f"UPDATE quest SET {assignments} WHERE id=? AND quest_servername=?", values + where)
@@ -3540,7 +3549,12 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 last_quest_catalog = None
     pick_rules.send(config, envelope, scope[-1])
     town_buy.send(config, envelope, scope[-1])
-    quest_rules.send(config, envelope, scope[-1])
+    script_catalog = None
+    if catalog is not None and data.get("quest_rules_edit") is True:
+        choices = [{"id": token, "label": label} for token, label, _ in
+                   local_quest_scripts(config, data, data["game_session"], active_profile)]
+        script_catalog = {"script_catalog": {"profile": active_profile, "choices": choices}}
+    quest_rules.send(config, envelope, scope[-1], script_catalog)
     if social is not None:
         snapshot = (scope, data["game_session"], data.get("guild"), social)
         now = time.monotonic()
@@ -4427,7 +4441,7 @@ def change_quest_rules(config, me, cmd):
     global next_report
     params = cmd.get("parameters")
     if (not isinstance(params, dict)
-            or params.keys() != {"profile", "catalog_revision", "expected_revision", "quests", "changes"}
+            or params.keys() - {"script"} != {"profile", "catalog_revision", "expected_revision", "quests", "changes"}
             or not same_game_session(config, me, cmd) or not can_edit_quest_rules(config, me)
             or not valid_profile_name(params["profile"]) or get_profile() != params["profile"]
             or params["profile"].casefold() == PROFILE_HOLD.casefold()):
@@ -4435,8 +4449,22 @@ def change_quest_rules(config, me, cmd):
     catalog = read_quest_catalog(config, me["server"], None)
     if catalog is None or catalog[0] != params["catalog_revision"]:
         return False
+    session = game_session_id(game_epoch)
+    script_path = None
+    if "script" in params:
+        script = params["script"]
+        if script == {"kind": "clear"}:
+            script_path = ""
+        elif isinstance(script, dict) and script.keys() == {"kind", "id"} and script["kind"] == "local":
+            selected = next((path for token, _, path in local_quest_scripts(config, me, session, params["profile"])
+                             if token == script["id"]), None)
+            if selected is None:
+                return False
+            script_path = str(selected)
+        else:
+            return False
     source = character_db_path(me["server"], me["name"])
-    if source is None or not save_quest_rules(source, game_session_id(game_epoch), params):
+    if source is None or not save_quest_rules(source, session, params, script_path):
         return False
     quest_rules.dirty.set()
     next_report = 0
@@ -4793,8 +4821,20 @@ def native_route_coordinate(value):
             and abs(float(value)) <= 1e6)
 
 
-def training_script_bytes(script):
-    if not isinstance(script, str) or not script.isascii() or len(script) > 65536 or not script.endswith("\n"):
+def valid_quest_script_step(operation, args):
+    if operation == "quest":
+        return (len(args) in (2, 3) and all(valid_label(name, 200) for name in args[:2])
+                and (len(args) == 2 or args[2] in ("safe", "danger")))
+    if operation == "cast":
+        return len(args) == 1 and valid_label(args[0], 200)
+    if operation == "mount":
+        return not args or args in (["fellow"], ["transport"])
+    return operation == "dismount" and not args
+
+
+def training_script_bytes(script, quest=False):
+    if (not isinstance(script, str) or (not quest and not script.isascii())
+            or len(script) > 65536 or not script.endswith("\n")):
         return None
     lines = script[:-1].split("\n")
     if not 1 <= len(lines) <= 1024:
@@ -4804,7 +4844,10 @@ def training_script_bytes(script):
         operation, *args = line.split(",")
         if operation == "wait" and len(args) == 1 and native_route_integer(args[0], 0, 2**32 - 1):
             continue
-        if operation == "teleport" and len(args) == 2 and all(re.fullmatch(r"[A-Za-z0-9_]{1,80}", gate) for gate in args):
+        if operation == "teleport" and len(args) == 2 and all(
+                valid_label(gate, 120) if quest else re.fullmatch(r"[A-Za-z0-9_]{1,80}", gate) for gate in args):
+            continue
+        if quest and valid_quest_script_step(operation, args):
             continue
         if operation != "walk" or not 3 <= len(args) <= 5 or not all(native_route_coordinate(value) for value in args[-3:]):
             return None
@@ -4813,7 +4856,7 @@ def training_script_bytes(script):
         if len(args) == 5 and not all(native_route_integer(value, 0, 255) for value in args[:2]):
             return None
         walked = True
-    return script.encode("ascii") if walked else None
+    return script.encode("utf-8" if quest else "ascii") if walked else None
 
 
 def materialize_training_script(payload):
@@ -4841,7 +4884,7 @@ def materialize_training_script(payload):
     return path
 
 
-def read_local_training_script(filename):
+def read_local_training_script(filename, quest=False):
     if (not isinstance(filename, str) or not 1 <= len(filename) <= 1024 or "\0" in filename
             or filename.startswith(("//", "\\\\"))):
         return None
@@ -4868,20 +4911,20 @@ def read_local_training_script(filename):
             line = line.strip()
             if line and not line.startswith("#"):
                 operation, *args = (part.strip() for part in line.split(","))
-                lines.append(",".join([operation.lower(), *args]))
-        if training_script_bytes("\n".join(lines) + "\n") is None:
+                lines.append(",".join([operation if quest else operation.lower(), *args]))
+        if training_script_bytes("\n".join(lines) + "\n", quest) is None:
             return None
         return path, hashlib.sha256(raw).hexdigest()
     except (OSError, RuntimeError, ValueError):
         return None
 
 
-def local_training_scripts(config, me, session, profile):
+def local_script_choices(config, me, session, profile, setting, files_key, quest=False):
     choices = {}
     for entry in config.get("command_characters") or []:
-        if not matches([entry], me) or not isinstance(entry.get("settings"), list) or "training_script" not in entry["settings"]:
+        if not matches([entry], me) or not isinstance(entry.get("settings"), list) or setting not in entry["settings"]:
             continue
-        files = entry.get("training_script_files")
+        files = entry.get(files_key)
         if not isinstance(files, dict):
             continue
         for label, filename in files.items():
@@ -4890,11 +4933,21 @@ def local_training_scripts(config, me, session, profile):
             if valid_label(label) and label.strip() == label:
                 choices.setdefault(label, filename)
     for label in sorted(choices, key=str.casefold):
-        selected = read_local_training_script(choices[label])
+        selected = read_local_training_script(choices[label], quest)
         if selected is not None:
             path, digest = selected
-            token = mastery_revision(session, "local-training-script:" + profile, [label, str(path), digest])
-            yield token, label, path
+            if not quest or len(str(path)) <= 1024:
+                purpose = "local-quest-script:" if quest else "local-training-script:"
+                token = mastery_revision(session, purpose + profile, [label, str(path), digest])
+                yield token, label, path
+
+
+def local_training_scripts(config, me, session, profile):
+    return local_script_choices(config, me, session, profile, "training_script", "training_script_files")
+
+
+def local_quest_scripts(config, me, session, profile):
+    return local_script_choices(config, me, session, profile, "quest_rules", "quest_script_files", quest=True)
 
 
 def prepare_saved_training_script(config, me, command, saved, session):
