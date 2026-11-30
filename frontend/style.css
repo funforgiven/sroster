@@ -352,3 +352,9 @@ select {
   padding: .45rem;
   font: inherit;
 }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .6rem;
+}

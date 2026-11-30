@@ -1,3 +1,4 @@
+import { Gameplay } from "./gameplay";
 import { display, Inventory } from "./measurements";
 import { CharacterLinks } from "./management";
 import { Link } from "@tanstack/react-router";
@@ -174,6 +175,12 @@ export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
           </section>
         ))}
       </div>
+      <Gameplay
+        id={id}
+        csrf={csrf}
+        canWrite={result.data.access !== "read" && m.bot_controls === true}
+        online={m.online}
+      />
       <Inventory items={m.inventory} />
       {result.data.access === "owner" && <CharacterLinks id={id} csrf={csrf} />}
     </>
