@@ -190,7 +190,7 @@ pub async fn daily(
         .db(move |db| {
             let tx = db.transaction()?;
             let characters = characters_for_day(&tx, viewer, start, end)?;
-            let gold = crate::gold::for_day(&tx, viewer, day.date, tz, (start, end), now.timestamp())?;
+            let gold = crate::gold::for_day(&tx, viewer, day.date, tz, (start, end), now.timestamp(), None)?;
             Ok((characters, gold))
         })
         .await?;

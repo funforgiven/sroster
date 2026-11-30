@@ -392,7 +392,8 @@ CREATE TABLE IF NOT EXISTS gold_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,
     aggregation TEXT NOT NULL CHECK(aggregation IN ('summed','by_group')),
-    excluded TEXT NOT NULL CHECK(json_valid(excluded))
+    excluded TEXT NOT NULL CHECK(json_valid(excluded)),
+    components TEXT NOT NULL DEFAULT '{"picked_up":true,"other":true}' CHECK(json_valid(components))
 );
 
 CREATE TABLE IF NOT EXISTS alert_preferences (

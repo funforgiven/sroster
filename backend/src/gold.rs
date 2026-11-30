@@ -8,7 +8,7 @@ use axum::{
 use chrono::{DateTime, Days, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use rusqlite::{Connection, params};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -21,7 +21,7 @@ use crate::{
 };
 
 pub mod preferences;
-use preferences::Aggregation;
+use preferences::{Aggregation, Components};
 
 const RETENTION: i64 = 30 * 86400;
 
@@ -117,6 +117,19 @@ enum Basis {
     #[default]
     Carried,
     Adjusted,
+    Selected,
+}
+
+#[derive(Clone, Copy)]
+struct Measure {
+    basis: Basis,
+    components: Components,
+}
+
+impl Measure {
+    fn selected(self) -> bool {
+        matches!(self.basis, Basis::Selected)
+    }
 }
 
 pub fn prune(db: &Connection, now: i64) -> Result<()> {
@@ -208,12 +221,14 @@ impl Calendar {
 struct Balance {
     carried: i64,
     deposits: i128,
+    picked_up: i128,
 }
 
 #[derive(Default, Clone)]
 struct BalanceDay {
     first: Option<Balance>,
     last: Option<Balance>,
+    last_at: Option<i64>,
     samples: usize,
 }
 
@@ -223,9 +238,34 @@ struct DayResult {
     confirmed_deposits: Option<i64>,
     samples: usize,
     partial_baseline: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    components: Option<Amounts>,
 }
 
-fn differences(days: &[BalanceDay], basis: Basis) -> Vec<DayResult> {
+#[derive(Clone, Copy, Default)]
+struct Amounts {
+    picked_up: i128,
+    other: i128,
+}
+
+impl Amounts {
+    fn selected(self, components: Components) -> i128 {
+        let picked_up = if components.picked_up { self.picked_up } else { 0 };
+        let other = if components.other { self.other } else { 0 };
+        picked_up + other
+    }
+}
+
+impl Serialize for Amounts {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        json!({
+            "picked_up": i64::try_from(self.picked_up).ok(),
+            "other": i64::try_from(self.other).ok(),
+        }).serialize(serializer)
+    }
+}
+
+fn differences(days: &[BalanceDay], measure: Measure) -> Vec<DayResult> {
     days.windows(2)
         .map(|pair| {
             let current = &pair[1];
@@ -233,19 +273,28 @@ fn differences(days: &[BalanceDay], basis: Basis) -> Vec<DayResult> {
             let opening = prior.or(current.first.filter(|_| current.samples > 1));
             let interval = current.last.zip(opening);
             let deposits = interval.map(|(end, start)| end.deposits - start.deposits);
+            let mut components = None;
             let change = interval.and_then(|(end, start)| {
                 let wallet = i128::from(end.carried) - i128::from(start.carried);
-                let adjusted = match basis {
+                let adjusted = wallet + end.deposits - start.deposits;
+                let change = match measure.basis {
                     Basis::Carried => wallet,
-                    Basis::Adjusted => wallet + end.deposits - start.deposits,
+                    Basis::Adjusted => adjusted,
+                    Basis::Selected => {
+                        let picked_up = end.picked_up - start.picked_up;
+                        let amounts = Amounts { picked_up, other: adjusted - picked_up };
+                        components = Some(amounts);
+                        amounts.selected(measure.components)
+                    }
                 };
-                i64::try_from(adjusted).ok()
+                i64::try_from(change).ok()
             });
             DayResult {
                 change,
                 confirmed_deposits: deposits.and_then(|n| i64::try_from(n).ok()),
                 samples: current.samples,
                 partial_baseline: current.samples > 0 && prior.is_none(),
+                components,
             }
         })
         .collect()
@@ -277,6 +326,7 @@ struct Character {
     server: String,
     days: Vec<BalanceDay>,
     deposits: i128,
+    picked_up: i128,
 }
 
 struct Series {
@@ -291,6 +341,7 @@ struct FleetDay {
     gold: i128,
     measured: usize,
     partial: usize,
+    components: Option<Amounts>,
 }
 impl FleetDay {
     fn change(&self) -> Option<i64> {
@@ -306,6 +357,11 @@ impl FleetDay {
             self.measured += 1;
             self.partial += usize::from(day.partial_baseline);
         }
+        if let Some(amounts) = day.components {
+            let total = self.components.get_or_insert_with(Amounts::default);
+            total.picked_up += amounts.picked_up;
+            total.other += amounts.other;
+        }
     }
 }
 
@@ -315,7 +371,7 @@ fn series(
     scope: Scope,
     calendar: &Calendar,
     now: i64,
-    basis: Basis,
+    measure: Measure,
     excluded: &[i64],
 ) -> Result<Vec<Series>> {
     let members = match scope.group {
@@ -327,19 +383,26 @@ fn series(
     };
     let mut stmt = db.prepare(&format!(
         "WITH visible AS (
-            SELECT c.id,c.name,c.server,c.account_id FROM sroster_character c WHERE {VISIBLE}
+            SELECT c.id,c.name,c.server,c.account_id,c.reported_at,c.latest FROM sroster_character c WHERE {VISIBLE}
             AND (?4 IS NULL OR c.id IN (SELECT value FROM json_each(?4)))
             AND (?5 IS NULL OR c.id=?5)
             AND c.id NOT IN (SELECT value FROM json_each(?6))
          ), observed AS (
-            SELECT s.character,s.at,s.balance,NULL AS deposit FROM visible c JOIN gold_samples s ON s.character=c.id
+            SELECT s.character,s.at,s.balance,NULL AS deposit,NULL AS pickup FROM visible c JOIN gold_samples s ON s.character=c.id
             AND s.account IS c.account_id AND s.at>=?2 AND s.at<?3
             UNION ALL
-            SELECT e.character,e.at,NULL,e.amount FROM visible c JOIN character_events e ON e.character=c.id
+            SELECT e.character,e.at,NULL,e.amount,NULL FROM visible c JOIN character_events e ON e.character=c.id
             AND e.account IS c.account_id AND e.kind='storage_deposit' AND e.at>=?2 AND e.at<?3
+            UNION ALL
+            SELECT p.character,p.at,p.balance,NULL,p.amount FROM visible c JOIN gold_pickups p ON p.character=c.id
+            AND p.account IS c.account_id AND p.at>=?2 AND p.at<?3 WHERE ?7
+            UNION ALL
+            SELECT c.id,c.reported_at,json_extract(c.latest,'$.gold'),NULL,NULL FROM visible c
+            WHERE ?7 AND c.reported_at>=?2 AND c.reported_at<?3
+            AND json_type(c.latest,'$.gold')='integer' AND json_extract(c.latest,'$.gold')>=0
          )
-         SELECT c.id,c.name,c.server,o.at,o.balance,o.deposit FROM visible c LEFT JOIN observed o ON o.character=c.id
-         ORDER BY c.server,c.name,c.id,o.at,o.deposit DESC"))?;
+         SELECT c.id,c.name,c.server,o.at,o.balance,o.deposit,o.pickup FROM visible c LEFT JOIN observed o ON o.character=c.id
+         ORDER BY c.server,c.name,c.id,o.at,o.deposit DESC,o.pickup DESC"))?;
     let mut rows = stmt.query(params![
         viewer,
         calendar.bounds[0].max(now - RETENTION),
@@ -347,6 +410,7 @@ fn series(
         members,
         scope.character,
         json!(excluded).to_string(),
+        measure.selected(),
     ])?;
     let mut characters: Vec<Character> = Vec::new();
     while let Some(row) = rows.next()? {
@@ -355,6 +419,7 @@ fn series(
             characters.push(Character {
                 id,
                 deposits: 0,
+                picked_up: 0,
                 name: row.get(1)?,
                 server: row.get(2)?,
                 days: vec![BalanceDay::default(); calendar.dates.len()],
@@ -367,13 +432,21 @@ fn series(
                 character.deposits += i128::from(deposit);
                 continue;
             }
+            if let Some(picked_up) = row.get::<_, Option<i64>>(6)? {
+                character.picked_up += i128::from(picked_up);
+            }
             let day = &mut character.days[index];
+            if day.last_at == Some(at) {
+                continue;
+            }
             let balance = Balance {
                 carried: row.get(4)?,
                 deposits: character.deposits,
+                picked_up: character.picked_up,
             };
             day.first.get_or_insert(balance);
             day.last = Some(balance);
+            day.last_at = Some(at);
             day.samples += 1;
         }
     }
@@ -386,7 +459,7 @@ fn series(
             id: c.id,
             name: c.name,
             server: c.server,
-            days: differences(&c.days, basis),
+            days: differences(&c.days, measure),
         })
         .collect())
 }
@@ -399,12 +472,10 @@ fn summarize(
     now: i64,
     basis: Basis,
 ) -> Result<Value> {
-    let exclusions = if scope.character.is_some() {
-        Vec::new()
-    } else {
-        preferences::load(db, viewer)?.excluded
-    };
-    let characters = series(db, viewer, scope, calendar, now, basis, &exclusions)?;
+    let prefs = preferences::load(db, viewer)?;
+    let exclusions: &[i64] = if scope.character.is_some() { &[] } else { &prefs.excluded };
+    let measure = Measure { basis, components: prefs.components };
+    let characters = series(db, viewer, scope, calendar, now, measure, exclusions)?;
     let mut rows = Vec::new();
     let mut daily = vec![FleetDay::default(); calendar.dates.len() - 1];
     for character in characters {
@@ -417,7 +488,8 @@ fn summarize(
     }
     let changes: Vec<_> = daily.iter().map(FleetDay::change).collect();
     let days: Vec<_> = calendar.dates[1..].iter().zip(&daily).map(|(date, day)| {
-        json!({"date":date,"change":day.change(),"measured_characters":day.measured,"partial_baselines":day.partial})
+        json!({"date":date,"change":day.change(),"measured_characters":day.measured,"partial_baselines":day.partial,
+            "components":day.components})
     }).collect();
     Ok(json!({"basis":basis,"days":days,"summary":overview(&changes),"characters":rows}))
 }
@@ -466,6 +538,7 @@ pub(super) fn for_day(
     zone: Tz,
     bounds: (i64, i64),
     now: i64,
+    character: Option<i64>,
 ) -> Result<Value> {
     let prior = date.pred_opt().ok_or_else(bad_filter)?;
     let calendar = Calendar {
@@ -473,14 +546,20 @@ pub(super) fn for_day(
         bounds: vec![day_start(prior, NaiveTime::MIN, zone)?, bounds.0, bounds.1.min(now + 1)],
     };
     let prefs = preferences::load(db, viewer)?;
+    let measure = Measure { basis: Basis::Selected, components: prefs.components };
+    let (exclusions, aggregation) = if character.is_some() {
+        (&[][..], Aggregation::Summed)
+    } else {
+        (prefs.excluded.as_slice(), prefs.aggregation)
+    };
     let rows = series(
-        db, viewer, Scope::default(), &calendar, now, Basis::Adjusted, &prefs.excluded,
+        db, viewer, Scope { group: None, character }, &calendar, now, measure, exclusions,
     )?;
     let mut fleet = FleetDay::default();
     for row in &rows {
         fleet.add(&row.days[0]);
     }
-    let groups = if prefs.aggregation == Aggregation::ByGroup {
+    let groups = if aggregation == Aggregation::ByGroup {
         groups_for_day(db, viewer, &rows)?
     } else {
         Vec::new()
@@ -492,10 +571,34 @@ pub(super) fn for_day(
         "change": fleet.change(),
         "measured_characters": fleet.measured,
         "partial_baselines": fleet.partial,
-        "aggregation": prefs.aggregation,
+        "aggregation": aggregation,
+        "components": fleet.components,
         "groups": groups,
         "characters": characters,
     }))
+}
+
+#[derive(Deserialize)]
+pub struct Today {
+    timezone: String,
+    character: Option<i64>,
+}
+
+pub async fn today(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<Today>,
+) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    let zone: Tz = query.timezone.parse().map_err(|_| bad_filter())?;
+    let now = Utc::now();
+    let date = now.with_timezone(&zone).date_naive();
+    let start = day_start(date, NaiveTime::MIN, zone)?;
+    let gold = app.db(move |db| {
+        let tx = db.transaction()?;
+        for_day(&tx, viewer, date, zone, (start, now.timestamp() + 1), now.timestamp(), query.character)
+    }).await?;
+    Ok(Json(gold))
 }
 
 pub async fn history(

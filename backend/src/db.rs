@@ -50,7 +50,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=OFF;")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    const SCHEMA_VERSION: i64 = 12;
+    const SCHEMA_VERSION: i64 = 13;
     if version > SCHEMA_VERSION {
         return Err(ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -86,6 +86,13 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if new_gold_samples {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
+    }
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('gold_preferences') WHERE name='components'")?
+        .exists([])?
+    {
+        tx.execute_batch(r#"ALTER TABLE gold_preferences ADD COLUMN components TEXT NOT NULL
+            DEFAULT '{"picked_up":true,"other":true}' CHECK(json_valid(components));"#)?;
     }
     commands::restore(&tx, staged)?;
     grants::restore(&tx, staged_grants)?;
@@ -141,6 +148,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gold_components_upgrade_preserves_existing_grouping_and_exclusions() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE gold_preferences;
+            CREATE TABLE gold_preferences(player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+                revision INTEGER NOT NULL, aggregation TEXT NOT NULL, excluded TEXT NOT NULL);
+            INSERT INTO sroster_player VALUES(1,'issuer','user','name','friend');
+            INSERT INTO gold_preferences VALUES(1,7,'by_group','[42]');
+            PRAGMA user_version=12;").unwrap();
+        initialize(&mut db).unwrap();
+        let actual = db.query_row(
+            "SELECT revision,aggregation,excluded,json_extract(components,'$.picked_up'),
+                json_extract(components,'$.other') FROM gold_preferences WHERE player=1",
+            [], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
+                        r.get::<_,bool>(3)?,r.get::<_,bool>(4)?)),
+        ).unwrap();
+        assert_eq!(actual,(7,"by_group".to_string(),"[42]".to_string(),true,true));
+    }
 
     #[test]
     fn upgrades_existing_alert_rules_with_the_default_wait() {

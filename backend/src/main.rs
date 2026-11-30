@@ -293,6 +293,7 @@ fn router(state: db::App) -> Router {
             get(organization::layouts::get).put(organization::layouts::save),
         )
         .route("/api/history/gold", get(gold::history))
+        .route("/api/history/gold/today", get(gold::today))
         .route(
             "/api/preferences/gold",
             get(gold::preferences::get).put(gold::preferences::save),

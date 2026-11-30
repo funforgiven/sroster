@@ -64,8 +64,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         WHERE n.actor=?1 AND n.expires>unixepoch()-900 ORDER BY n.created,n.id", &["destination"]),
     ("roster_groups", "SELECT revision,organization FROM roster_organization WHERE player=?1", &["organization"]),
     ("roster_columns", "SELECT revision,visible FROM roster_columns WHERE player=?1", &["visible"]),
-    ("gold_preferences", "SELECT revision,aggregation,(SELECT json_group_array(e.value) FROM json_each(p.excluded) e
-        WHERE e.value IN (SELECT id FROM owned)) AS excluded FROM gold_preferences p WHERE p.player=?1", &["excluded"]),
+    ("gold_preferences", "SELECT revision,aggregation,components,(SELECT json_group_array(e.value) FROM json_each(p.excluded) e
+        WHERE e.value IN (SELECT id FROM owned)) AS excluded FROM gold_preferences p WHERE p.player=?1", &["components","excluded"]),
     ("dashboard_layout", "SELECT revision,settings FROM dashboard_layouts WHERE player=?1", &["settings"]),
     ("hidden_map_layers", "SELECT layer FROM hidden_map_layers WHERE player=?1 ORDER BY layer", &[]),
     ("alert_preferences", "SELECT revision,in_app,shared,kinds,no_progress_minutes FROM alert_preferences WHERE player=?1", &["kinds"]),

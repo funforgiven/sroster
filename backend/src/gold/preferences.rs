@@ -24,18 +24,42 @@ pub(super) enum Aggregation {
     ByGroup,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Components {
+    pub picked_up: bool,
+    pub other: bool,
+}
+
+impl Default for Components {
+    fn default() -> Self {
+        Self { picked_up: true, other: true }
+    }
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Preferences {
     revision: i64,
     pub(super) aggregation: Aggregation,
     pub(super) excluded: Vec<i64>,
+    pub(super) components: Components,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Update {
+    revision: i64,
+    aggregation: Aggregation,
+    excluded: Vec<i64>,
+    components: Option<Components>,
 }
 
 pub(super) fn load(db: &Connection, viewer: i64) -> Result<Preferences> {
     let saved = db
         .query_row(
-            "SELECT json_object('revision',revision,'aggregation',aggregation,'excluded',json(excluded))
+            "SELECT json_object('revision',revision,'aggregation',aggregation,
+                     'excluded',json(excluded),'components',json(components))
              FROM gold_preferences WHERE player=?1",
             [viewer],
             |r| r.get::<_, String>(0),
@@ -75,7 +99,7 @@ pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Valu
 pub async fn save(
     State(app): State<App>,
     headers: HeaderMap,
-    Json(mut input): Json<Preferences>,
+    Json(input): Json<Update>,
 ) -> Result<Json<Preferences>> {
     let viewer = auth::writer(&app, &headers).await?.id;
     let excluded: BTreeSet<_> = input.excluded.iter().copied().collect();
@@ -84,7 +108,8 @@ pub async fn save(
     }
     Ok(Json(app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if load(&tx, viewer)?.revision != input.revision {
+        let previous = load(&tx, viewer)?;
+        if previous.revision != input.revision {
             return Err(ApiError(StatusCode::CONFLICT, "Gold preferences changed in another session. Reload to edit."));
         }
         if !excluded.is_empty() {
@@ -93,14 +118,20 @@ pub async fn save(
                 return Err(ApiError(StatusCode::NOT_FOUND, "Character unavailable."));
             }
         }
-        input.revision += 1;
-        input.excluded = excluded.into_iter().collect();
+        let saved = Preferences {
+            revision: input.revision + 1,
+            aggregation: input.aggregation,
+            excluded: excluded.into_iter().collect(),
+            components: input.components.unwrap_or(previous.components),
+        };
         tx.execute(
-            "INSERT INTO gold_preferences(player,revision,aggregation,excluded) VALUES(?1,?2,?3,?4)
-             ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,aggregation=excluded.aggregation,excluded=excluded.excluded",
-            params![viewer, input.revision, json!(input.aggregation).as_str(), json!(input.excluded).to_string()],
+            "INSERT INTO gold_preferences(player,revision,aggregation,excluded,components) VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,aggregation=excluded.aggregation,
+             excluded=excluded.excluded,components=excluded.components",
+            params![viewer, saved.revision, json!(saved.aggregation).as_str(),
+                json!(saved.excluded).to_string(), json!(saved.components).to_string()],
         )?;
         tx.commit()?;
-        Ok(input)
+        Ok(saved)
     }).await?))
 }

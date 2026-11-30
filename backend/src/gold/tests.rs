@@ -179,6 +179,63 @@ async fn confirmed_deposits_correct_only_wallet_changes_between_the_actual_sampl
 }
 
 #[tokio::test]
+async fn selected_gold_reconciles_exact_pickups_with_untagged_changes_and_storage() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let now: DateTime<Utc> = "2026-11-30T12:00:00Z".parse().unwrap();
+        let zone = chrono_tz::UTC;
+        let calendar = Calendar::new(now, zone, NaiveTime::MIN, 7)?;
+        let midnight = calendar.bounds[7];
+        db.execute_batch("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(3,'Legion',7,1);
+            UPDATE sroster_character SET account_id=3 WHERE id=1;")?;
+        let prior = Previous { at: midnight+5, account: Some(3), gold: Some(1000), bank_gold: Some(800), ..Default::default() };
+        let close = midnight+25;
+        let values = json!({"gold":870,"bank_gold":900});
+        let exact = json!({"from_at":prior.at,"amount":250});
+        sample(db,1,prior.account,midnight-10,1000)?;
+        sample(db,1,prior.account,prior.at,1000)?;
+        for (at, report, evidence) in [
+            (close, &values, json!({"from_at":prior.at-1,"amount":777})),
+            (close, &values, json!({"from_at":prior.at,"amount":0})),
+            (prior.at+91, &values, exact.clone()),
+        ] {
+            record_pickup(db,1,at,&prior,report,&evidence)?;
+        }
+        record_pickup(db,1,close,&prior,&json!({}),&exact)?;
+        assert_eq!(db.query_row("SELECT count(*) FROM gold_pickups",[],|r|r.get::<_,i64>(0))?,0);
+        record_pickup(db,1,close,&prior,&values,&exact)?;
+        record_pickup(db,1,close,&prior,&values,&json!({"from_at":prior.at,"amount":999}))?;
+        confirm_deposit(db,1,close,&prior,&values,&json!({"from_at":prior.at,"amount":100}))?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,latest=?2 WHERE id=1",
+            params![close,json!({"gold":870}).to_string()])?;
+        let read = |basis| summarize(db, 2, Scope::default(), &calendar, now.timestamp(), basis);
+        let same_sample = read(Basis::Selected)?;
+        assert_eq!(same_sample["characters"][0]["days"][6]["samples"],2);
+        assert_eq!(same_sample["summary"]["today"],-30);
+        db.execute("UPDATE sroster_character SET reported_at=?1,latest=?2 WHERE id=1",
+            params![midnight+45,json!({"gold":900}).to_string()])?;
+        let selected = read(Basis::Selected)?;
+        assert_eq!(selected["summary"]["today"], 0);
+        assert_eq!(selected["days"][6]["components"],json!({"picked_up":250,"other":-250}));
+        assert_eq!(read(Basis::Carried)?["summary"]["today"],0);
+        assert_eq!(read(Basis::Adjusted)?["characters"][0]["days"][6]["confirmed_deposits"],0);
+        db.execute("INSERT INTO gold_preferences(player,revision,aggregation,excluded,components)
+            VALUES(2,1,'summed','[]',?1)", [json!({"picked_up":true,"other":false}).to_string()])?;
+        assert_eq!(read(Basis::Selected)?["summary"]["today"],250);
+        let today = for_day(db,2,calendar.dates[7],zone,(midnight,now.timestamp()+1),now.timestamp(),Some(1))?;
+        assert_eq!(today["change"],250);
+        for (picked_up, other, expected) in [(false,true,-250),(false,false,0)] {
+            db.execute("UPDATE gold_preferences SET components=?1 WHERE player=2",
+                [json!({"picked_up":picked_up,"other":other}).to_string()])?;
+            assert_eq!(read(Basis::Selected)?["summary"]["today"],expected);
+        }
+        db.execute("UPDATE sroster_character SET account_id=NULL WHERE id=1",[])?;
+        assert_eq!(read(Basis::Selected)?["summary"]["today"],Value::Null);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn personal_gold_preferences_align_the_dashboard_and_history_and_respect_revocation() {
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();
@@ -233,6 +290,7 @@ async fn personal_gold_preferences_align_the_dashboard_and_history_and_respect_r
     let read = |url: &str| request("GET", url, &friend, "", Value::Null);
     let initial = send(read(prefs)).await.1;
     assert_eq!(initial["aggregation"], "summed");
+    assert_eq!(initial["components"], json!({"picked_up":true,"other":true}));
     assert_eq!(initial["characters"].as_array().unwrap().len(), 5);
     let initial_day = send(read(&summary)).await.1;
     assert_eq!(initial_day["gold"]["groups"], json!([]));
@@ -266,6 +324,8 @@ async fn personal_gold_preferences_align_the_dashboard_and_history_and_respect_r
     assert_eq!(roster["characters"].as_array().unwrap().len(), 4);
     let individual = format!("{history}&character=1");
     assert_eq!(send(read(&individual)).await.1["summary"]["today"], 100);
+    let today = "/api/history/gold/today?timezone=UTC&character=1";
+    assert_eq!(send(read(today)).await.1["change"], 100);
     let group = format!("{history}&group={first_group}");
     assert_eq!(send(read(&group)).await.1["summary"]["today"], 20);
     assert_eq!(send(read(&format!("{group}&character=1"))).await.0, StatusCode::BAD_REQUEST);
@@ -275,10 +335,24 @@ async fn personal_gold_preferences_align_the_dashboard_and_history_and_respect_r
         Ok(())
     }).await.unwrap();
     assert_eq!(send(read(&individual)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(send(read(today)).await.0, StatusCode::NOT_FOUND);
     let revoked = send(read(prefs)).await.1;
     assert_eq!(revoked["excluded"], json!([]));
     assert_eq!(revoked["characters"].as_array().unwrap().len(), 4);
     let regrouped = send(read(&summary)).await.1;
     assert_eq!(regrouped["gold"]["groups"][0]["id"], 2);
     assert_eq!(regrouped["gold"]["change"], 30);
+
+    let neither = json!({"picked_up":false,"other":false});
+    let change = request("PUT", prefs, &friend, "fixture-csrf", json!({
+        "revision":1,"aggregation":"summed","excluded":[],"components":neither,
+    }));
+    assert_eq!(send(change).await.0, StatusCode::OK);
+    let older_client = request("PUT", prefs, &friend, "fixture-csrf", json!({
+        "revision":2,"aggregation":"by_group","excluded":[],
+    }));
+    assert_eq!(send(older_client).await.1["components"], neither);
+    assert_eq!(send(read(&summary)).await.1["gold"]["change"], 0);
+    assert_eq!(send(read("/api/history/gold?timezone=UTC&basis=selected")).await.1["summary"]["today"], 0);
+    assert_eq!(send(read(history)).await.1["summary"]["today"], 30);
 }
