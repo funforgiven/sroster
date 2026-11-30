@@ -1,6 +1,6 @@
 # Sroster
 
-Sroster is a local-first development project for a free Silkroad Online dashboard. The product rules are in [AGENTS.md](AGENTS.md), and the live reference audit and release criteria are in [PLAN.md](PLAN.md).
+Sroster is a local-first development project for a free Silkroad Online dashboard. The product rules are in [AGENTS.md](AGENTS.md), the reference features and website layouts are in [FEATURES.md](FEATURES.md), and the release criteria and dated evidence are in [PLAN.md](PLAN.md).
 
 ## Repository layout
 
@@ -11,6 +11,7 @@ Sroster is a local-first development project for a free Silkroad Online dashboar
 | `plugin/` | phBot's Python publisher and game-side integration. |
 | `docs/` | Shared HTTP, WebSocket and publisher contracts. |
 | [AGENTS.md](AGENTS.md) | Standing product, security, development and engineering rules. |
+| [FEATURES.md](FEATURES.md) | Parity catalog with signed-in desktop and phone layouts, exact setting choices and acceptance checks. |
 | [PLAN.md](PLAN.md) | Live reference audit, verified development status, migration milestones and production acceptance. |
 
 Keep each feature’s business rules in the backend and expose its full behavior through a documented API. Tests at the API boundary and in the browser establish parity. Apply SOLID, KISS and YAGNI when choosing module boundaries and adding dependencies. Keep local development and live plugin testing separate from the production rollout.
