@@ -295,6 +295,7 @@ fn router(state: db::App) -> Router {
         )
         .route("/api/history/gold", get(gold::history))
         .route("/api/history/gold/today", get(gold::today))
+        .route("/api/preferences/overview-layouts", get(organization::overviews::get).put(organization::overviews::save))
         .route(
             "/api/preferences/appearance",
             get(appearance::get).put(appearance::save),

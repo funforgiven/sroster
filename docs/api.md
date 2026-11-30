@@ -274,6 +274,14 @@ The OBS session projection also returns `xp_change` and `kills` from observed in
 
 `GET /api/preferences/appearance` returns the signed-in player’s `revision` and `character_page` (`full` or `simple`). A new player starts at revision 0 with `full`. `PUT /api/preferences/appearance` takes those two fields, requires an unlocked session and CSRF, and returns the next revision. A stale revision returns 409. All sessions for the same player read their saved choice. A friend’s display preference applies to their own browser view of a shared character. Character and gameplay APIs continue to enforce the current grant independently of the layout. Account exports include this preference.
 
+### Character Overview layouts
+
+`GET /api/preferences/overview-layouts` returns `settings` and the immutable `preset` named `As it comes`. `PUT /api/preferences/overview-layouts` replaces `settings` with the expected `revision` and returns the same response with the next revision. The write requires CSRF and an unlocked session. A stale revision returns 409.
+
+`settings` contains `defaults: {computer, phone}`, `layouts` and `overrides`. Defaults are layout UUIDs or null for the preset. Each layout has a UUID `id`, a `name`, and separate ordered `devices.computer` and `devices.phone` arrays. Each device board has one row per card with `kind`, `width` (1 or 2 columns) and `visible`. Hidden cards retain their order and width. Use the response’s `preset.devices` when creating or restoring a board. The supported identifiers are `now`, `map`, `pace`, `drops`, `deaths`, `controls`, `supplies`, `training`, `party`, `stall`, `pets`, `details` and `console`.
+
+An override is `{character_id, device, layout}`. Missing overrides follow the matching device default. An explicit null requests the preset for that character and device. Overrides require current character access, and revoked targets are omitted on reads. A friend sets their own layout and overrides. The owner’s settings and the character projections are unaffected by those choices. Deleting a named layout requires removing its references in the same request. Account exports include the layout library and overrides for owned characters.
+
 ## Personal roster organization
 
 `GET /api/roster/organization` returns the signed-in player’s `revision`, ordered character IDs in `order`, and an ordered array of `groups`. Each group has a UUID `id`, `name`, `members` (character IDs) and `collapsed`. A new user starts at revision 0 with empty arrays. Characters outside the saved order follow the roster's normal sort. A character may belong to one group. Empty groups are valid.

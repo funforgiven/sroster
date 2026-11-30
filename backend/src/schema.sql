@@ -402,6 +402,11 @@ CREATE TABLE IF NOT EXISTS appearance_preferences (
     character_page TEXT NOT NULL CHECK(character_page IN ('full','simple'))
 );
 
+CREATE TABLE IF NOT EXISTS overview_layouts (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    settings TEXT NOT NULL CHECK(json_valid(settings))
+);
+
 CREATE TABLE IF NOT EXISTS alert_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,
