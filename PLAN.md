@@ -123,6 +123,7 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | Notes / add task | Added a to-do to the note. | Save a named task and read it back with its identifier. | Exercised |
 | Notes / complete task | A task has a completion control. | Mark the task complete, reopen and verify its saved state. | Observed only in reference; exercised in Sroster |
 | Notes / link character | The note editor retained the Blade selection. | Link the Blade, then verify a revoked character grant removes that link from subsequent reads. | Exercised |
+| Notes / privacy | On 2026-11-30 the reference editor offered title, text, tasks, character links, reminders and completion. No recipient or note-sharing action appeared in the editor or list. The audit note was deleted. | Verify the author retains a personal note when the character grant changes and a friend cannot open it by ID. | Reference controls inspected, Sroster author isolation tested |
 | Notes / mark done | The completed note appeared in Done. | Mark done and filter the list by completion status. | Exercised |
 | Notes / reopen | Switching the note back to open restored it to the open list. | Reopen a completed note, repeat both filters and verify task state survives. | Exercised |
 | Notes / search | The notes page offers text search. | Search title, body and task text and verify private notes from other users stay hidden. | Observed only |
@@ -1081,7 +1082,7 @@ A milestone closes when its Sroster API, browser and corresponding fixture or li
 | Gameplay and schedules | Current grants and exact publisher targeting | Exercise per-action settings, full recurrence, town and disconnect on isolated characters and keep a receipt for each outcome. |
 | Character configuration | Gameplay and a disposable profile with a known restore path | 45 saved potion and socket readings matched the reference. Round-trip each remaining setting, including dependent thresholds, lists and ordering. Exercise native save, backup, failure and restoration. |
 | Maps and routes | Scoped live spatial observations | Verify terrain and region transitions, nearby actors and events, planner costs, stops, script modes and import/export. |
-| Notes, alert delivery and chat | Access control, native events and durable delivery | Finish note sharing, multi-device push, quiet hours, Discord and encrypted chat with test recipients and channel filters. |
+| Notes, alert delivery and chat | Access control, native events and durable delivery | Exercise note privacy under character grants and finish multi-device push, quiet hours, Discord and encrypted chat with test recipients and channel filters. |
 | Market and public features | Private inventory, current access grants and public field projections | Verify opt-in stall publication and search, share permission changes and OBS sources against an anonymous visitor. |
 | Readiness and 3D | All non-3D checks above, legacy parity and recoverability | Complete the dedicated 3D reference rows on the same game area. Verify rotation, off-site recovery, rollback and every access role before publishing. |
 | Production cutover | Completed parity and acceptance | Use the infra gateway, certificate, secret and Flux paths. Compare all six production reporters and public views before retiring the old monitor. |
