@@ -668,6 +668,25 @@ def training_choices(profile, snapshot):
     return {"training_area_options": sorted(areas), "training_area_revision": revision}
 
 
+def training_script_target(profile, area):
+    snapshot = training_snapshot(profile, area)
+    path = area.get("path") if isinstance(area, dict) else None
+    if snapshot and snapshot["camp"] is not None and isinstance(path, str) and "\0" not in path:
+        return snapshot, path
+    return None
+
+
+def training_script_revision(session, profile, target):
+    if target is None:
+        return None
+    snapshot, path = target
+    choices = training_choices(profile, snapshot)
+    if choices is None:
+        return None
+    return mastery_revision(session, "training-script:" + snapshot["profile"],
+                            [choices["training_area_revision"], path])
+
+
 def equipment(item):
     if item and item.get("name"):
         return item["name"] + (f" +{item['plus']}" if item.get("plus") else "")
@@ -2035,7 +2054,8 @@ class GoldLog:
 gold_log = GoldLog()
 
 
-def publish(config, data, containers, nearby=None, protection=None, log_source=None, training=None, social=None):
+def publish(config, data, containers, nearby=None, protection=None, log_source=None, training=None, social=None,
+            script_target=None):
     global last_containers, last_social, last_confirmed_game_frame, outcome
     try:
         scope = event_scope(config, data["server"], data["name"], data.get("game_account_id"))
@@ -2052,6 +2072,10 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         data.update(training_choices(profile, training) or {})
     active_profile = data.get("profile")
     writable_profile = valid_profile_name(active_profile) and active_profile.casefold() != PROFILE_HOLD.casefold()
+    if script_target is not None and writable_profile:
+        script_revision = training_script_revision(data["game_session"], profile, script_target)
+        if script_revision:
+            data["training_script_revision"] = script_revision
     areas = saved_training_areas(profile)
     area_revision = None
     if (areas is not None and writable_profile and data.get("bot_controls") is True
@@ -3176,6 +3200,108 @@ def change_training_area(config, me, cmd):
     return True
 
 
+def native_route_integer(value, minimum, maximum):
+    pattern = r"\+?[0-9]+" if minimum >= 0 else r"[+-]?[0-9]+"
+    try:
+        return re.fullmatch(pattern, value) is not None and minimum <= int(value) <= maximum
+    except ValueError:
+        return False
+
+
+def native_route_coordinate(value):
+    return (re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value) is not None
+            and abs(float(value)) <= 1e6)
+
+
+def training_script_bytes(script):
+    if not isinstance(script, str) or not script.isascii() or len(script) > 65536 or not script.endswith("\n"):
+        return None
+    lines = script[:-1].split("\n")
+    if not 1 <= len(lines) <= 1024:
+        return None
+    walked = False
+    for line in lines:
+        operation, *args = line.split(",")
+        if operation == "wait" and len(args) == 1 and native_route_integer(args[0], 0, 2**32 - 1):
+            continue
+        if operation == "teleport" and len(args) == 2 and all(re.fullmatch(r"[A-Za-z0-9_]{1,80}", gate) for gate in args):
+            continue
+        if operation != "walk" or not 3 <= len(args) <= 5 or not all(native_route_coordinate(value) for value in args[-3:]):
+            return None
+        if len(args) == 4 and not native_route_integer(args[0], -32768, 65535):
+            return None
+        if len(args) == 5 and not all(native_route_integer(value, 0, 255) for value in args[:2]):
+            return None
+        walked = True
+    return script.encode("ascii") if walked else None
+
+
+def materialize_training_script(payload):
+    directory = CONFIG.parent.resolve(strict=True) / "SrosterTrainingScripts"
+    directory.mkdir(exist_ok=True)
+    if directory.is_symlink() or directory.resolve(strict=True) != directory:
+        return None
+    path = directory / (hashlib.sha256(payload).hexdigest() + ".txt")
+    if path.is_symlink():
+        return None
+    if path.exists():
+        if not path.is_file() or path.stat().st_size != len(payload):
+            return None
+        with path.open("rb") as stream:
+            return path if stream.read(len(payload) + 1) == payload else None
+    handle, temporary = tempfile.mkstemp(dir=str(directory), prefix=".sroster-", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+    return path
+
+
+def same_training_script(path, expected):
+    return bool(path) and Path(path).resolve() == expected
+
+
+def assign_training_script(config, me, cmd):
+    global next_report
+    if (not setting_enabled(config, me, "training_script", "set_training_script")
+            or not same_game_session(config, me, cmd)):
+        return False
+    parameters = cmd.get("parameters")
+    if (not isinstance(parameters, dict) or parameters.keys() != {"profile", "camp", "script_id", "expected_revision"}
+            or type(parameters["script_id"]) is not int or parameters["script_id"] <= 0):
+        return False
+    profile = get_profile()
+    if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold() or parameters["profile"] != profile:
+        return False
+    target = training_script_target(profile, get_training_area())
+    if target is None or target[0]["camp"] != parameters["camp"]:
+        return False
+    filename = profile_filename(me, profile)
+    saved = read_native_profile(optional_read("get_config_path"), filename)
+    revision = training_script_revision(game_session_id(game_epoch), saved, target)
+    if revision is None or revision != parameters["expected_revision"]:
+        return False
+    payload = training_script_bytes(cmd.get("script"))
+    path = materialize_training_script(payload) if payload is not None else None
+    if path is None or time.time() >= cmd["expires"] or not same_game_session(config, me, cmd):
+        return False
+    if get_profile() != profile or training_script_target(profile, get_training_area()) != target:
+        return False
+    saved = read_native_profile(optional_read("get_config_path"), filename)
+    if training_script_revision(game_session_id(game_epoch), saved, target) != revision:
+        return False
+    if same_training_script(target[1], path):
+        return True
+    changed = phBot.set_training_script(str(path))
+    next_report = 0
+    after = training_script_target(get_profile(), get_training_area())
+    return changed is True and after is not None and after[0] == target[0] and same_training_script(after[1], path)
+
+
 def change_radius(config, me, parameters):
     if not radius_enabled(config, me) or not isinstance(parameters, dict):
         return False
@@ -3218,6 +3344,8 @@ def handle_command():
                 success = change_radius(cfg, me, cmd.get("parameters"))
             elif cmd.get("action") == "set_training_area":
                 success = change_training_area(cfg, me, cmd)
+            elif cmd.get("action") == "assign_training_script":
+                success = assign_training_script(cfg, me, cmd)
             elif cmd.get("action") == "set_profile":
                 success = change_profile(cfg, me, cmd)
             elif cmd.get("action") in PROFILE_WRITES:
@@ -3264,7 +3392,8 @@ def handle_command():
     except Exception:
         success = False
     ack_options = {}
-    if cmd.get("action") in (*PROFILE_WRITES, "reverse_return", "start_trade", "stop_trade", *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
+    if cmd.get("action") in (*PROFILE_WRITES, "reverse_return", "start_trade", "stop_trade", "assign_training_script",
+                             *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
     threading.Thread(target=acknowledge, args=(config, target, command_id, success),
                      kwargs=ack_options, daemon=True).start()
@@ -3327,6 +3456,7 @@ def event_loop():
                     payload["route_teleports"] = route_enabled(active_config, me, "allow_teleports")
                     protection = None
                     training = None
+                    script_target = None
                     if isinstance(payload.get("profile"), str):
                         profile = payload["profile"]
                         profiles = available_profiles(active_config, me, profile)
@@ -3335,9 +3465,12 @@ def event_loop():
                         protection = (optional_read("get_config_path"), profile_filename(me, profile))
                         if setting_enabled(active_config, me, "training_area", "set_training_area"):
                             training = training_snapshot(profile, native_area)
+                        if setting_enabled(active_config, me, "training_script", "set_training_script"):
+                            script_target = training_script_target(profile, native_area)
                     log_source = (optional_read("get_log_dir"), game_epoch)
                     worker = threading.Thread(target=publish,
                                               args=(active_config, payload, containers, nearby, protection, log_source, training, social),
+                                              kwargs={"script_target": script_target},
                                               daemon=True)
                     worker.start()
                 else:

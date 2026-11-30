@@ -1,4 +1,5 @@
 mod actions;
+mod training_script;
 pub(crate) mod alchemy;
 pub(crate) mod mastery;
 pub mod batch;
@@ -121,6 +122,9 @@ fn enqueue(
             "The target is offline, the control is disabled, or the setting has changed.",
         ));
     }
+    if action == training_script::ACTION {
+        training_script::source(db, actor, character, parameters)?;
+    }
     let cmd = uuid::Uuid::new_v4().to_string();
     db.execute("INSERT INTO gameplay_commands (id,request_id,actor,target,installation,action,parameters,status,created,expires)
         VALUES (?1,?2,?3,?4,?5,?6,?7,'queued',unixepoch(),unixepoch()+60)",
@@ -179,9 +183,23 @@ pub async fn next(
                 tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
                 continue;
             }
+            let script = if action == training_script::ACTION {
+                match training_script::source(&tx, actor, id, &parameters) {
+                    Ok(script) => Some(script),
+                    Err(error) if matches!(error.0, StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND) => {
+                        tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else { None };
             tx.execute("UPDATE gameplay_commands SET status='dispatched' WHERE id=?1",[&cmd])?;
             tx.commit()?;
-            return Ok(json!({"id":cmd,"action":action,"parameters":parameters,"expires":expires,"server":me.server,"name":me.name}));
+            let mut result=json!({"id":cmd,"action":action,"parameters":parameters,"expires":expires,"server":me.server,"name":me.name});
+            if let Some(script) = script {
+                result["script"]=json!(script);
+            }
+            return Ok(result);
         }
     }).await?;
     Ok(Json(json!({"command":command})))

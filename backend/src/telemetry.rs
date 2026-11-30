@@ -234,6 +234,13 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true) {
         if out.get("profile").and_then(Value::as_str).is_some_and(profile_name)
+            && out.get("camp").and_then(Value::as_str).is_some()
+            && let Some(revision) = input.get("training_script_revision")
+                .and_then(Value::as_str).filter(|v| hex_revision(v))
+        {
+            out.insert("training_script_revision".into(), json!(revision));
+        }
+        if out.get("profile").and_then(Value::as_str).is_some_and(profile_name)
             && let Some(revision) = input.get("training_area_edit_revision")
                 .and_then(Value::as_str).filter(|v| hex_revision(v))
         {

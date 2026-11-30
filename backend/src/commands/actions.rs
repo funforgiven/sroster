@@ -249,6 +249,7 @@ pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
         return Ok(serde_json::json!(Transition::parse(value)?));
     }
     match action {
+        super::training_script::ACTION => super::training_script::parameters(value),
         crate::profile_settings::training::EDIT_ACTION => crate::profile_settings::training::parameters(value),
         "set_auto_mastery" => super::mastery::parameters(value),
         "set_training_radius" => Ok(serde_json::json!(RadiusChange::parse(value)?)),
@@ -291,6 +292,8 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
         });
     }
     match action {
+        super::training_script::ACTION => super::training_script::Assignment::parse(parameters.clone())
+            .is_ok_and(|assignment| assignment.matches(report)),
         crate::profile_settings::training::EDIT_ACTION => {
             crate::profile_settings::training::Edit::parse(parameters.clone())
                 .is_ok_and(|edit| edit.matches(report))

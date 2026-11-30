@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 36 {
+    if version >= 37 {
         return Ok((false, false));
     }
     let commands = tx
@@ -95,14 +95,15 @@ mod tests {
 
     #[test]
     fn upgrading_keeps_queue_order_schedule_links_and_original_accounts() {
-        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35] {
+        for version in [1, 2, 3, 4, 5, 6, 19, 20, 21, 23, 24, 25, 31, 32, 33, 34, 35, 36] {
             check_command_upgrade(version);
         }
     }
 
     fn check_command_upgrade(version: i64) {
         let mut db = Connection::open_in_memory().unwrap();
-        let schema = include_str!("../schema.sql").replace(",'edit_training_area'", "");
+        let schema = include_str!("../schema.sql").replace(",'assign_training_script'", "");
+        let schema = if version < 36 { schema.replace(",'edit_training_area'", "") } else { schema };
         let schema = if version < 35 { schema.replace(",'set_training'", "") } else { schema };
         let schema = if version < 34 { schema.replace(",'set_party'", "") } else { schema };
         let schema = if version < 33 { schema.replace(",'set_town'", "") } else { schema };
@@ -182,6 +183,11 @@ mod tests {
                 VALUES('previous-training','req-28',1,1,1,'set_training','done',0,60);
                 INSERT INTO training_frames VALUES(1,1,2,'Hunt',1,'{}',NULL,'[]');").unwrap();
         }
+        if version == 36 {
+            db.execute_batch("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES('previous-training-area','req-30',1,1,1,'edit_training_area','done',0,60);
+                INSERT INTO training_frames VALUES(1,1,2,'Hunt',1,'{}',NULL,'[]','revision');").unwrap();
+        }
         initialize(&mut db).unwrap();
         if version == 32 {
             let (status, account): (String, i64) = db.query_row(
@@ -214,7 +220,15 @@ mod tests {
                 [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
             ).unwrap();
             assert_eq!(previous, (String::from("done"), 2, String::from("[]"), None));
-            assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 36);
+        }
+        if version == 36 {
+            let prior: (String, i64, String) = db.query_row(
+                "SELECT g.status,f.account,f.area_revision FROM gameplay_commands g
+                 JOIN training_frames f ON f.character=g.target WHERE g.id='previous-training-area'",
+                [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+            ).unwrap();
+            assert_eq!(prior, (String::from("done"), 2, String::from("revision")));
+            assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 37);
         }
         assert_eq!(
             db.query_row(
@@ -272,6 +286,8 @@ mod tests {
             VALUES('training','req-25',1,1,1,'set_training','queued',0,60);
             INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
             VALUES('training-area-edit','req-27',1,1,1,'edit_training_area','queued',0,60);
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('script-assignment','req-29',1,1,1,'assign_training_script','queued',0,60);
             UPDATE schedules SET action='disconnect';").unwrap();
         if version >= 19 {
             assert_eq!(db.query_row("SELECT action FROM gameplay_commands WHERE id='previous-trace'", [], |r| r.get::<_, String>(0)).unwrap(), "stop_trace");

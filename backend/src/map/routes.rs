@@ -147,6 +147,43 @@ pub(super) fn parse(script: &str) -> Result<Preview> {
     Ok(result)
 }
 
+pub(crate) fn training_script(script: &str) -> Result<String> {
+    let unsupported = || ApiError(
+        StatusCode::BAD_REQUEST, "Training scripts accept walk, wait and teleport only.",
+    );
+    if !parse(script)?.is_native_route(true) {
+        return Err(unsupported());
+    }
+    let mut native = String::new();
+    for line in script.lines() {
+        let line = line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with("//") || line.starts_with('#') {
+            continue;
+        }
+        if !line.is_ascii() || line.bytes().any(|byte| byte.is_ascii_control()) {
+            return Err(unsupported());
+        }
+        let mut fields = line.split(',').map(str::trim);
+        let command = fields.next().expect("split yields a command").to_ascii_lowercase();
+        let args: Vec<_> = fields.collect();
+        if command == "teleport" && args.iter().any(|gate| {
+            gate.len() > 80 || !gate.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        }) {
+            return Err(unsupported());
+        }
+        native.push_str(&command);
+        for arg in args {
+            native.push(',');
+            native.push_str(arg);
+        }
+        native.push('\n');
+    }
+    if native.len() > 64 * 1024 {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Training script is larger than 64 KiB."));
+    }
+    Ok(native)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DraftPoint { x: f64, y: f64, z: f64 }

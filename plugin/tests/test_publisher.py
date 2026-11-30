@@ -856,6 +856,55 @@ class PublisherTests(unittest.TestCase):
             }))
             native.assert_called_with("")
 
+    def test_training_script_assignment_uses_verified_local_file_and_active_camp(self):
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "command_characters": [{**target, "settings": ["training_script"]}]}
+        self.plugin.CONFIG.write_text(json.dumps(config))
+        active = self.root / "Legion_Blade.Default.json"
+        saved = {"Loop": {"Script": {"Field": {"Enabled": True, "Path": ""}}}}
+        active.write_text(json.dumps(saved))
+        area = self.plugin.get_training_area.return_value
+        area["path"] = ""
+        scope = self.plugin.event_scope(config, "Legion", "Blade", 17)
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        script = "walk,15,-8,0\nwait,300\nteleport,GATE_CH,GATE_WC\nwalk,-1,20,40,0\n"
+
+        def assignment():
+            return {"parameters": {"profile": "Default", "camp": "Field", "script_id": 1,
+                                   "expected_revision": self.plugin.training_script_revision(
+                                       self.plugin.game_session_id(self.plugin.game_epoch), saved,
+                                       self.plugin.training_script_target("Default", area))},
+                    "script": script, "_local_session": (scope, self.plugin.game_epoch),
+                    "expires": int(time.time()) + 30}
+
+        def native_assign(path):
+            area["path"] = path
+            return True
+
+        me = self.plugin.get_character_data()
+        with patch.object(self.plugin.phBot, "set_training_script", create=True, side_effect=native_assign) as assign, \
+             patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(active)):
+            command = assignment()
+            self.assertFalse(self.plugin.assign_training_script(config, me, {**command, "script": script + "custom,1\n"}))
+            self.assertFalse(self.plugin.assign_training_script(config, me, {**command, "script": script + "teleport,../../x,GATE_CH\n"}))
+            self.assertFalse(self.plugin.assign_training_script(config, me, {
+                **command, "_local_session": (scope, self.plugin.game_epoch + 1),
+            }))
+            area["pick_radius"] += 1
+            self.assertFalse(self.plugin.assign_training_script(config, me, command))
+            area["pick_radius"] -= 1
+            assign.assert_not_called()
+            self.assertTrue(self.plugin.assign_training_script(config, me, command))
+            file = Path(assign.call_args.args[0])
+            self.assertEqual(file.parent, self.root / "SrosterTrainingScripts")
+            self.assertEqual(file.read_text(), script)
+            self.assertEqual(area["radius"], 35)
+            self.assertTrue(self.plugin.assign_training_script(config, me, assignment()))
+            assign.assert_called_once()
+            file.write_text("changed")
+            self.assertFalse(self.plugin.assign_training_script(config, me, assignment()))
+            self.assertEqual(file.read_text(), "changed")
+
     def test_training_area_command_rechecks_saved_definitions_current_camp_and_game_session(self):
         from uuid import uuid4
 

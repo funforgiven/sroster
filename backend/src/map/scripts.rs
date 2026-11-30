@@ -1,4 +1,4 @@
-use super::routes::{parse, visible_server};
+use super::routes::{parse, training_script, visible_server};
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -64,7 +64,8 @@ pub async fn load(
             params![player.id, server, id],
             |row| Ok((summary(row)?, row.get(3)?)),
         )?;
-        Ok(Json(json!({"entry":entry,"script":script})))
+        let training_compatible = training_script(&script).is_ok();
+        Ok(Json(json!({"entry":entry,"script":script,"training_compatible":training_compatible})))
     })
     .await
 }
