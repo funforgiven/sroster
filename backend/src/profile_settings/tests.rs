@@ -623,10 +623,14 @@ async fn town_commands_bind_to_the_independent_saved_profile_frame() {
     let attack = "b".repeat(64);
     let changes = json!({"loop.Only Repair Equipped":false,"gold.GoldKeepAmount":0,
         "gold.TakeGoldStorage":true,"gold.TakeGoldGuildStorage":false,"gold.GoldStorage":1000,
-        "gold.StoreGoldGuildStorage":true,"gold.GoldGuildStorage":0});
+        "gold.StoreGoldGuildStorage":true,"gold.GoldGuildStorage":0,
+        "town.Guild Storage Skip Nearby":true,"town.Guild Storage Enter Retry":100,
+        "town.Ignore Slots Count":200,"loop.Randomize Walk Amount":0,"loop.Drop Items Town":true});
     let values = json!({"loop.Only Repair Equipped":true,"gold.GoldKeepAmount":500,
         "gold.TakeGoldStorage":false,"gold.TakeGoldGuildStorage":true,"gold.GoldStorage":0,
-        "gold.StoreGoldGuildStorage":false,"gold.GoldGuildStorage":9_007_199_254_740_991_u64});
+        "gold.StoreGoldGuildStorage":false,"gold.GoldGuildStorage":9_007_199_254_740_991_u64,
+        "town.Guild Storage Skip Nearby":false,"town.Guild Storage Enter Retry":0,
+        "town.Ignore Slots Count":0,"loop.Randomize Walk Amount":100,"loop.Drop Items Town":false});
     let keys: Vec<_> = values.as_object().unwrap().keys().collect();
     assert_eq!(publisher("/v1/report", json!({"version":1,"server":"Legion","name":"Blade",
         "at":at,"level":114,"profile":"Hunt","bot_controls":true,
@@ -641,6 +645,7 @@ async fn town_commands_bind_to_the_independent_saved_profile_frame() {
     assert_eq!(reply.status(), 200);
     let frame: Value = serde_json::from_slice(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap();
     assert_eq!(frame["values"], values);
+    assert_eq!(frame["fields"].as_array().unwrap().len(), 23);
     assert_eq!(edit(&town, changes.clone()).await, 404);
     app.db(|db| {
         db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
@@ -650,6 +655,11 @@ async fn town_commands_bind_to_the_independent_saved_profile_frame() {
     assert_eq!(edit(&town, json!({"gold.GoldKeepAmount":9_007_199_254_740_992_u64})).await, 400);
     assert_eq!(edit(&town, json!({"gold.GoldStorage":-1})).await, 400);
     assert_eq!(edit(&town, json!({"gold.TakeGoldGuildStorage":1})).await, 400);
+    assert_eq!(edit(&town, json!({"town.Ignore Slots Count":201})).await, 400);
+    assert_eq!(edit(&town, json!({"town.Guild Storage Enter Retry":101})).await, 400);
+    assert_eq!(edit(&town, json!({"loop.Randomize Walk Amount":0.5})).await, 400);
+    assert_eq!(edit(&town, json!({"town.Guild Storage Skip Nearby":1})).await, 400);
+    assert_eq!(edit(&town, json!({"town.Smart Town Loop":true})).await, 409);
     assert_eq!(edit(&town, json!({"loop.Skip Town Script":true})).await, 409);
     assert_eq!(edit(&town, changes.clone()).await, 202);
     let claim = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;

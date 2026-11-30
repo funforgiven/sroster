@@ -1824,22 +1824,37 @@ class PublisherTests(unittest.TestCase):
              for key, rule in fields.items()},
         )
         native = {
-            "Loop": {"Skip Town Script": False, "Only Repair Equipped": True, "Script": {"Private": {}}},
+            "Loop": {"Skip Town Script": False, "Only Repair Equipped": True, "Script": {"Private": {}},
+                     "Randomize Walk": False, "Randomize Walk Amount": 2, "Sell Excess Potions": True},
+            "Town": {"Guild Storage Skip Nearby": False, "Guild Storage Enter Retry": 3,
+                     "Ignore Slots": False, "Ignore Slots Count": 0, "Smart Town Loop": False,
+                     "Return": {"Unrelated": True}},
             "GoldStorage": {"GoldKeep": True, "GoldKeepAmount": 50, "StoreGoldStorage": True, "Other": 3,
                             "TakeGoldStorage": False, "GoldStorage": 80, "StoreGoldGuildStorage": False,
                             "TakeGoldGuildStorage": True, "GoldGuildStorage": 0},
         }
         current = self.plugin.town_fields(native)
         changes = {"loop.Skip Town Script": True, "gold.GoldKeepAmount": 0, "gold.TakeGoldStorage": True,
-                   "gold.GoldStorage": 0, "gold.StoreGoldGuildStorage": True, "gold.GoldGuildStorage": 100}
+                   "gold.GoldStorage": 0, "gold.StoreGoldGuildStorage": True, "gold.GoldGuildStorage": 100,
+                   "town.Guild Storage Skip Nearby": True, "town.Guild Storage Enter Retry": 100,
+                   "town.Ignore Slots Count": 200, "town.Smart Town Loop": True, "loop.Randomize Walk Amount": 0}
         desired, saved = self.plugin.edit_town(native, current, changes)
         self.assertEqual(desired, {**current, **changes})
-        self.assertEqual(saved["Loop"]["Script"], native["Loop"]["Script"])
+        self.assertEqual(saved["Loop"], {**native["Loop"], "Skip Town Script": True, "Randomize Walk Amount": 0})
+        self.assertEqual(saved["Town"], {**native["Town"], "Guild Storage Skip Nearby": True,
+                                         "Guild Storage Enter Retry": 100, "Ignore Slots Count": 200,
+                                         "Smart Town Loop": True})
         self.assertEqual(saved["GoldStorage"], {**native["GoldStorage"], "GoldKeepAmount": 0, "TakeGoldStorage": True,
                                                 "GoldStorage": 0, "StoreGoldGuildStorage": True, "GoldGuildStorage": 100})
         self.assertIsNone(self.plugin.edit_town(native, current, {"gold.GoldKeepAmount": 2**53}))
         self.assertIsNone(self.plugin.edit_town(native, current, {"gold.GoldKeepAmount": False}))
         self.assertIsNone(self.plugin.edit_town(native, current, {"loop.Script": {}}))
+        self.assertIsNone(self.plugin.edit_town(native, current, {"town.Ignore Slots Count": 201}))
+        self.assertIsNone(self.plugin.edit_town(native, current, {"town.Guild Storage Enter Retry": -1}))
+        self.assertIsNone(self.plugin.edit_town(native, current, {"loop.Randomize Walk Amount": 2.5}))
+        self.assertIsNone(self.plugin.edit_town(native, current, {"town.Smart Town Loop": 1}))
+        self.assertEqual(self.plugin.town_fields({"Loop": {"Only Repair Equipped": False}, "Town": []}),
+                         {"loop.Only Repair Equipped": False})
 
     def test_pick_filter_changes_preserve_sibling_rules_and_unobserved_native_data(self):
         path = Path(__file__).resolve().parents[2] / "backend" / "src" / "pick-filter-fields.json"

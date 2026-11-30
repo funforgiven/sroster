@@ -593,7 +593,7 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | CONFIG-PROTECTION-MONSTER-PREFERENCES | Protection / Monster Preferences | Ordered monster ID, name and preference records, a list-position switch and a quest-monster switch. | Change a test ordering and inspect the list and independent target switches. | Partial · both saved switches written. A populated native list fixture is still needed. |
 | CONFIG-PROTECTION-SCROLLS-STAT-POINTS-AND-MISC | Protection / Scrolls, Stat Points and Misc. | Consumable switches, point allocation, death and transport settings. Scrolls offers Enable all, Disable all and independent timing switches. | Verify each read and save on a disposable profile. Verify bulk scope, the 0–1000 death count, shared equipped repair and independent Add, Strength and Intelligence. | Written · mapped settings and reviewed bulk scroll changes. The native Premium flag is individually available. Native effects remain. [Dated evidence](PLAN.md#protection-scrolls-miscellaneous-controls-and-targeting-switches--2026-12-01) |
 | CONFIG-TOWN-BUY | Town / Buy | Item search, quantity, item level, activation level, once and buy flags. | Compare exact native item IDs and duplicate names, then change and reload a test shopping rule. | Written · saved character catalog, exact ID and text search, reviewed writes and nearby NPC goods. Native reload and purchase outcomes remain. [Town Buy API](docs/api.md#saved-town-buy-rules) |
-| CONFIG-TOWN-OPTIONS | Town / Options | Guild storage, full bags, script and excess-supply behavior. | Verify saved options against a test profile. | Partial · saved town script skip, equipped repair and personal gold storage written. Other options and live checks remain. |
+| CONFIG-TOWN-OPTIONS | Town / Options | Guild storage, full bags, script and excess-supply behavior. | Verify saved options against a test profile. | Written · all observed Town Options and eight gold settings. Native effects remain. |
 | CONFIG-PICK-FILTER-MAIN-AND-EZ | Pick filter / main and EZ | The main filter has category, name or ID, Change and Refresh. EZ has 14 group rows and the Pick, Pet pick, Sell, Store and Store guild columns, each with an every-row control. | Compare saved rules, filters and the result of selected-item and group patches against a disposable native database. Verify reload and untouched rows. | Partial · private catalog, search and reviewed saves of selected item flags are written. Native refresh, active filter behavior and EZ group application remain. [Dated evidence](PLAN.md#selected-personal-pick-rule-edits--2026-12-01) |
 | CONFIG-PICK-FILTER-OPTIONS-STORE-GOLD-DISMANTLE | Pick filter / Options, Store Gold, Dismantle | Options has 18 general values and separate 62-attribute groups for storage and sale. Store Gold has eight values. Dismantle has 10 rules and degrees 1–20. | Verify separate settings, threshold boundaries, both gold scopes and item eligibility on a disposable profile. | Written · 172 Pick fields and eight shared gold fields. Native effects and readback remain. [Field catalog](backend/src/pick-filter-fields.json) · [Dated evidence](PLAN.md#pick-filter-options-gold-storage-and-dismantle--2026-12-01) |
 | CONFIG-CONDITIONS-LIST-BUILDER-AND-OPTIONS | Conditions / list, builder and options | An empty private list links to Builder. The builder’s form, validation and options are recorded at `UI-BOT-CONDITIONS-BUILDER`. | Construct an all-of rule with ordered actions on a disposable fixture and verify execution during and outside scripts. | Partial · execution switch written. A populated standalone rule fixture is still needed. |
@@ -864,22 +864,22 @@ The first Attack editor reads the active profile’s verified `Skills`, `Auto Re
 
 Use item ID, quantities, activation level and request order. Keep private shopping rules separate from public stall listing. A stale shop observation must not trigger a purchase.
 
-Sroster’s Town panel reads the saved Buy catalog by exact item ID, with a separate nearby goods observation by merchant, page and slot. Its Options editor covers two verified `Loop` settings and eight `GoldStorage` settings. The app can save the cataloged Buy values. The other native Options controls listed below and live Buy behavior remain open. [Town API](docs/api.md#town-settings-and-nearby-goods) · [NPC goods API](https://plugins.phbot.org/phbot-api/npc)
+Sroster’s Town panel reads the saved Buy catalog by exact item ID, with a separate nearby goods observation by merchant, page and slot. Its Options editor covers 23 saved `Town`, `Loop` and `GoldStorage` settings. Native behavior for the cataloged settings and Buy rules remains to qualify. [Town API](docs/api.md#town-settings-and-nearby-goods) · [NPC goods API](https://plugins.phbot.org/phbot-api/npc)
 
 | ID | Tab/group | Observed control | Acceptance fixture | Read availability |
 | --- | --- | --- | --- | --- |
 | CFG-TOWN-BUY-BUY-GOLDCLAD-HORSE-ONCE | Buy | Buy Goldclad Horse once | FIXTURE-TOWN-PURCHASE | Written · independent native `town.buy_once` flag. |
 | CFG-TOWN-BUY-BUY-GOLDCLAD-HORSE | Buy | Buy Goldclad Horse | FIXTURE-TOWN-PURCHASE | Written · native `town.enabled` for the exact item ID. |
-| CFG-TOWN-OPTIONS-SKIP-GUILD-STORAGE-IF-A-GUILD-MEMBER-IS-NEARBY | Options | Skip guild storage if a guild member is nearby | FIXTURE-TOWN-LOOP | Open mapping |
-| CFG-TOWN-OPTIONS-STOP-BOT-IF-THE-INVENTORY-IS-FULL-WHEN-BUYING-ITEMS | Options | Stop bot if the inventory is full when buying items | FIXTURE-TOWN-LOOP | Open mapping |
-| CFG-TOWN-OPTIONS-DO-NOT-CAST-SPEED-OR-NOISE-DURING-THE-SCRIPT | Options | Do not cast speed or noise during the script | FIXTURE-TOWN-LOOP | Open mapping |
-| CFG-TOWN-OPTIONS-SELL-EXCESS-POTIONS | Options | Sell excess potions | FIXTURE-TOWN-LOOP | Open mapping |
-| CFG-TOWN-OPTIONS-SELL-EXCESS-ARROWS-BOLTS | Options | Sell excess arrows/bolts | FIXTURE-TOWN-LOOP | Open mapping |
-| CFG-TOWN-OPTIONS-DROP-ITEMS-IN-TOWN | Options | Drop items in town | FIXTURE-TOWN-LOOP | Open mapping |
-| CFG-TOWN-OPTIONS-RANDOMIZE-WALK-COORDINATES | Options | Randomize walk coordinates | FIXTURE-TOWN-LOOP | Open mapping |
-| CFG-TOWN-OPTIONS-DO-NOT-USE-LOW-LEVEL-TOWN-SCRIPTS | Options | Do not use low level town scripts | FIXTURE-TOWN-LOOP | Open mapping |
-| CFG-TOWN-OPTIONS-IGNORE-SLOTS | Options | Ignore slots | FIXTURE-TOWN-LOOP | Open mapping |
-| CFG-TOWN-OPTIONS-SMART-TOWN-LOOP-VISIT-ONLY-NEEDED-NPCS-IN-OPTIMAL-ORDER | Options | Smart town loop (visit only needed NPCs in optimal order) | FIXTURE-TOWN-LOOP | Open mapping |
+| CFG-TOWN-OPTIONS-SKIP-GUILD-STORAGE-IF-A-GUILD-MEMBER-IS-NEARBY | Options | Skip guild storage if a guild member is nearby | FIXTURE-TOWN-LOOP | Written · `town.Guild Storage Skip Nearby` and `town.Guild Storage Enter Retry` (0–100). |
+| CFG-TOWN-OPTIONS-STOP-BOT-IF-THE-INVENTORY-IS-FULL-WHEN-BUYING-ITEMS | Options | Stop bot if the inventory is full when buying items | FIXTURE-TOWN-LOOP | Written · `town.Stop Bot Buy Full`. |
+| CFG-TOWN-OPTIONS-DO-NOT-CAST-SPEED-OR-NOISE-DURING-THE-SCRIPT | Options | Do not cast speed or noise during the script | FIXTURE-TOWN-LOOP | Written · `town.DontCastSpeedNoise`. |
+| CFG-TOWN-OPTIONS-SELL-EXCESS-POTIONS | Options | Sell excess potions | FIXTURE-TOWN-LOOP | Written · `loop.Sell Excess Potions`. |
+| CFG-TOWN-OPTIONS-SELL-EXCESS-ARROWS-BOLTS | Options | Sell excess arrows/bolts | FIXTURE-TOWN-LOOP | Written · `loop.Sell Excess Arrows`. |
+| CFG-TOWN-OPTIONS-DROP-ITEMS-IN-TOWN | Options | Drop items in town | FIXTURE-TOWN-LOOP | Written · `loop.Drop Items Town`. |
+| CFG-TOWN-OPTIONS-RANDOMIZE-WALK-COORDINATES | Options | Randomize walk coordinates | FIXTURE-TOWN-LOOP | Written · `loop.Randomize Walk` and `loop.Randomize Walk Amount` (0–100). |
+| CFG-TOWN-OPTIONS-DO-NOT-USE-LOW-LEVEL-TOWN-SCRIPTS | Options | Do not use low level town scripts | FIXTURE-TOWN-LOOP | Written · `town.SkipFreeTown`. |
+| CFG-TOWN-OPTIONS-IGNORE-SLOTS | Options | Ignore slots | FIXTURE-TOWN-LOOP | Written · `town.Ignore Slots` and `town.Ignore Slots Count` (0–200). |
+| CFG-TOWN-OPTIONS-SMART-TOWN-LOOP-VISIT-ONLY-NEEDED-NPCS-IN-OPTIMAL-ORDER | Options | Smart town loop (visit only needed NPCs in optimal order) | FIXTURE-TOWN-LOOP | Written · `town.Smart Town Loop`. |
 
 
 #### Bot settings

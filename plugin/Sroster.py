@@ -437,11 +437,22 @@ ATTACK_FIELDS = {
 }
 
 
-TOWN_SECTIONS = {"loop": "Loop", "gold": "GoldStorage"}
+TOWN_SECTIONS = {"loop": "Loop", "town": "Town", "gold": "GoldStorage"}
 TOWN_FIELDS = {
     "loop": {
-        "Skip Town Script": ("toggle", None),
-        "Only Repair Equipped": ("toggle", None),
+        **{name: ("toggle", None) for name in (
+            "Skip Town Script", "Only Repair Equipped", "Sell Excess Potions", "Sell Excess Arrows",
+            "Drop Items Town", "Randomize Walk",
+        )},
+        "Randomize Walk Amount": ("count", 100),
+    },
+    "town": {
+        **{name: ("toggle", None) for name in (
+            "Guild Storage Skip Nearby", "Stop Bot Buy Full", "DontCastSpeedNoise", "SkipFreeTown",
+            "Ignore Slots", "Smart Town Loop",
+        )},
+        "Guild Storage Enter Retry": ("count", 100),
+        "Ignore Slots Count": ("count", 200),
     },
     "gold": {
         "GoldKeep": ("toggle", None),
