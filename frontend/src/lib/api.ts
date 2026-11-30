@@ -1,5 +1,10 @@
 export interface Session {
-  user: { name: string; friend_code: string } | null;
+  user: {
+    name: string;
+    friend_code: string;
+    pin_configured: boolean;
+    locked: boolean;
+  } | null;
   csrf_token: string | null;
 }
 

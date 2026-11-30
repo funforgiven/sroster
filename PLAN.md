@@ -41,7 +41,7 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | Roster / edit group | The actions menu offers Edit group. | Rename a group, add and remove a member, and retain the changes after reload. | Exercised in Sroster |
 | Roster / delete group | Deleting the audit group requested confirmation and returned the Blade to the six-character roster. | Delete a group and preserve every member's identity, reports and grants. | Exercised in reference and Sroster |
 | Roster / movement | Each character has up and down actions. The first row disables up and the last disables down. | Move a character, reload, restore its position and confirm boundary buttons. | Exercised in Sroster |
-| Roster / PIN lock | The Lock dialog asks for a 4–8 digit PIN entered twice. It describes read-only display until unlock for commands, phBot settings and account changes. Closed without configuring the reference account. | Test server-enforced write refusal for a locked session, throttled PIN verification and independent sessions in an isolated account. | Observed only |
+| Roster / PIN lock | The Lock dialog asks for a 4–8 digit PIN entered twice. It describes read-only display until unlock for commands, phBot settings and account changes. Closed without configuring the reference account. | Test server-enforced write refusal for a locked session, throttled PIN verification and independent sessions in an isolated account. | Exercised in the isolated Sroster browser and API |
 | Layout / default and editing | As it comes was the only default. Edit layout created an editable account layout named Layout 1. | Keep the initial preset available, edit and switch between named layouts. | Exercised in reference |
 | Layout / Simple | Today, Characters, Live panel and Console can be reordered, hidden or resized across two columns. | Reorder, resize and hide each block, reload, and restore defaults. | Observed only |
 | Layout / Advanced | The editor offers free placement and resizing on a twelve-column grid with row heights. | Move and resize two blocks and verify collision handling and persistence. | Observed only |
@@ -1066,6 +1066,9 @@ On 2026-11-30 the native connection and job-sighting collector was reloaded on t
 On 2026-11-30 the private React preview showed two sample characters, a Seal of Star sample and a second card with two blue attributes. All four disappeared from the open page after their 20-second timers. The API fixture checked owner isolation, split OBS sources and unchanged character-event counts. The reference describes its preview as live with the newest drop held in view. Whether its sample buttons also affect an active stream remains unverified.
 
 The owner’s light-theme sample panel measured 54, 72, 89 and 108 pixels tall at 75%, 100%, 125% and 150% in the private preview. Each stayed within the canvas at its selected corner. Persistent drops survived a reload, then the original top-left, dark, 100%, drop-card-off settings were restored. The backend tested all four reference durations and the existing 15-second setting, latest-drop retention in the private preview, and session reset boundaries.
+
+A disposable Sroster owner set a PIN in the browser, kept reading live data and received a write refusal on its test alert. Entering the correct PIN enabled the write. The fixture received exactly one alert and removed its PIN. API tests also covered new sign-ins, independent existing sessions, account-wide attempt throttling, locked commands and installation management, and sign-out while locked. The real operator and SROverseer accounts were left without a newly configured PIN.
+
 
 
 

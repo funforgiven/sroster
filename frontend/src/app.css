@@ -408,3 +408,19 @@ body:has(.stream-page) {
 .profile-settings .actions {
   margin: 0.75rem 0;
 }
+.pin-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  background: #080d11ac;
+}
+.pin-dialog {
+  position: fixed;
+  z-index: 6;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  width: min(28rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+}

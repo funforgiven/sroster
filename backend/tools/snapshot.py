@@ -35,6 +35,7 @@ def snapshot(source, destination, restore):
             tables = verify(db)
             db.execute("PRAGMA journal_mode=DELETE")
             db.execute("PRAGMA secure_delete=ON")
+            db.execute("PRAGMA foreign_keys=ON")
             with db:
                 for table in ("web_sessions", "oidc_attempts", "django_session"):
                     if table in tables:

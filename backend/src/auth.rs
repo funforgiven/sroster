@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::db::{ApiError, App, Result};
+pub mod dashboard_lock;
 
 const ISSUER: &str = "https://auth.cloud.fahrican.com";
 type Client = CoreClient<
@@ -281,18 +282,36 @@ pub struct User {
     pub friend_code: String,
     #[serde(skip)]
     pub csrf: String,
+    #[serde(skip)]
+    session: String,
+    pub pin_configured: bool,
+    pub locked: bool,
 }
 
 pub async fn user(app: &App, headers: &HeaderMap) -> Result<User> {
     let hash = digest(&read_cookie(headers, "sroster_session").ok_or_else(unauthenticated)?);
     app.db(move |db| {
-        db.query_row("SELECT p.id,p.display_name,p.friend_code,s.csrf FROM web_sessions s JOIN sroster_player p ON p.id=s.player
-            WHERE s.digest=?1 AND s.expires>unixepoch()",[hash],|r| Ok(User{id:r.get(0)?,name:r.get(1)?,friend_code:r.get(2)?,csrf:r.get(3)?}))
+        db.query_row("SELECT p.id,p.display_name,p.friend_code,s.csrf,pin.player IS NOT NULL,
+            pin.player IS NOT NULL AND u.session IS NULL FROM web_sessions s JOIN sroster_player p ON p.id=s.player
+            LEFT JOIN dashboard_pins pin ON pin.player=p.id LEFT JOIN dashboard_unlocks u ON u.session=s.digest
+            WHERE s.digest=?1 AND s.expires>unixepoch()",[&hash],|r| Ok(User{id:r.get(0)?,name:r.get(1)?,friend_code:r.get(2)?,csrf:r.get(3)?,
+            session:hash.clone(),pin_configured:r.get(4)?,locked:r.get(5)?}))
             .optional()?.ok_or_else(unauthenticated)
     }).await
 }
 
 pub async fn writer(app: &App, headers: &HeaderMap) -> Result<User> {
+    let user = csrf_user(app, headers).await?;
+    if user.locked {
+        return Err(ApiError(
+            StatusCode::LOCKED,
+            "Unlock this dashboard to make changes.",
+        ));
+    }
+    Ok(user)
+}
+
+async fn csrf_user(app: &App, headers: &HeaderMap) -> Result<User> {
     let u = user(app, headers).await?;
     if let Some(origin) = headers.get(header::ORIGIN) {
         if origin.as_bytes() != app.origin.as_bytes() {
@@ -320,7 +339,7 @@ pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<
 }
 
 pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response> {
-    writer(&app, &headers).await?;
+    csrf_user(&app, &headers).await?;
     let hash = digest(&read_cookie(&headers, "sroster_session").ok_or_else(unauthenticated)?);
     app.db(move |db| {
         db.execute("DELETE FROM web_sessions WHERE digest=?1", [hash])?;

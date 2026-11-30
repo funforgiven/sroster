@@ -25,6 +25,8 @@ class SnapshotTest(unittest.TestCase):
                     INSERT INTO installation_rotations VALUES(1,'pending-replacement',unixepoch()+600,NULL);
                     INSERT INTO stream_overlays VALUES(1,1,'{}','panel','drops',unixepoch(),0);
                     INSERT INTO web_sessions VALUES('private',1,'csrf',unixepoch()+60);
+                    INSERT INTO dashboard_pins(player,encoded) VALUES(1,'fixture-digest');
+                    INSERT INTO dashboard_unlocks(session) VALUES('private');
                     INSERT INTO oidc_attempts VALUES('private','state','nonce','secret',unixepoch()+60);
                     INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires,completed) VALUES
                         ('1','a',1,1,1,'start_bot','queued',unixepoch(),unixepoch()+60,NULL),
@@ -37,8 +39,9 @@ class SnapshotTest(unittest.TestCase):
             for path in (backup, restored):
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                 with closing(sqlite3.connect(path)) as db:
-                    for table in ("web_sessions", "oidc_attempts"):
+                    for table in ("web_sessions", "oidc_attempts", "dashboard_unlocks"):
                         self.assertEqual(db.execute("SELECT count(*) FROM " + table).fetchone(), (0,))
+                    self.assertEqual(db.execute("SELECT count(*) FROM dashboard_pins").fetchone(), (1,))
             with closing(sqlite3.connect(restored)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM alert_presence").fetchone(),(0,))
                 self.assertEqual(db.execute("SELECT pending_digest FROM installation_rotations").fetchone(),(None,))

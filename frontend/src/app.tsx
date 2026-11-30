@@ -1,4 +1,5 @@
 import { Alerts } from "./alerts";
+import { DashboardLock } from "./dashboard-lock";
 import { Notifications, NotificationLink } from "./reminders";
 import { WorldMap } from "./map";
 import { Overlay, StreamSource } from "./overlay";
@@ -35,6 +36,7 @@ function useSession() {
   return useQuery({
     queryKey: ["session"],
     queryFn: () => api<Session>("/api/session"),
+    refetchInterval: (q) => (q.state.data?.user ? 5000 : false),
   });
 }
 function Layout() {
@@ -89,6 +91,7 @@ function DashboardLayout() {
                   {online ? "Live" : "Connecting"}
                 </span>
                 <span>{user.name}</span>
+                <DashboardLock user={user} csrf={session.data!.csrf_token!} />
                 <a href="/auth/login?select_account=true">Switch account</a>
                 <Button variant="outline" onClick={signOut}>
                   Sign out
@@ -100,6 +103,9 @@ function DashboardLayout() {
       </header>
       <main>
         {failure && <p role="alert">{failure}</p>}
+        {!publicPage && user?.locked && (
+          <p role="status">Dashboard locked. Live views are read-only.</p>
+        )}
         {publicPage ? (
           <Outlet />
         ) : session.isPending ? (
@@ -107,7 +113,7 @@ function DashboardLayout() {
         ) : session.isError && !session.data ? (
           <p role="alert">{session.error.message}</p>
         ) : user ? (
-          <Outlet />
+          <Outlet key={user.locked ? "locked" : "unlocked"} />
         ) : (
           <section className="intro">
             <p className="eyebrow">Silkroad Online</p>

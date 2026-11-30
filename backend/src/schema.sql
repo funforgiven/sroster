@@ -284,3 +284,13 @@ CREATE TABLE IF NOT EXISTS overlay_preview_samples (
     started INTEGER NOT NULL,
     PRIMARY KEY(owner,kind)
 );
+
+CREATE TABLE IF NOT EXISTS dashboard_pins (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    encoded TEXT NOT NULL,
+    failures INTEGER NOT NULL DEFAULT 0,
+    next_try INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS dashboard_unlocks (
+    session TEXT PRIMARY KEY REFERENCES web_sessions(digest) ON DELETE CASCADE
+);

@@ -7,13 +7,19 @@ The Axum backend and Vite frontend run separately. Browser sessions use a server
 | GET | `/healthz` | Returns `{"status":"ok"}`. |
 | GET | `/auth/login` | Starts the provisioned ZITADEL authorization-code flow with PKCE. Pass `select_account=true` to choose an account at the issuer. The callback rotates the existing local session. |
 | GET | `/auth/callback` | Checks the callback attempt, signed ID token, nonce, issuer, audience, authorized party and organization. Sets a new server session and redirects to the frontend. |
-| GET | `/api/session` | Returns `user` (name and friend code) and `csrf_token`. Both are null when signed out. |
+| GET | `/api/session` | Returns `user` (name, friend code, `pin_configured` and `locked`) and `csrf_token`. Both are null when signed out. |
 | POST | `/auth/logout` | Expires the server session. Returns 204. |
 | GET | `/api/party` | Returns `now` (Unix seconds), `members`, `online` and `mean_rate` (XP/min or null). Only owned and currently granted characters are included. |
 | GET | `/api/characters/{id}` | Returns `character` with measurements and `access` (`owner`, `play` or `read`). Unknown and inaccessible characters return 404. |
 | WebSocket | `/api/live` | Connect with the session cookie and configured Origin. Each text message is `{"type":"roster","data":...}` with the same body as the HTTP roster. The server sends changes, rechecks grants and expiry, and closes on invalid sessions. Reconnects begin with a fresh snapshot. |
 
 Direct integration tests open an HTTP listener and WebSocket connection, then revoke a grant and invalidate the session while that socket remains open. The browser uses the same contract. The phBot protocol is authenticated separately with a per-installation bearer credential.
+
+## Dashboard PIN
+
+All four routes require an existing ZITADEL-backed session and its CSRF token. `POST /api/session/lock/setup` takes `{"pin":"<4–8 digits>"}`, configures the optional account PIN and locks the calling session. Other existing sessions keep their access. Subsequent sign-ins start locked. `POST /api/session/lock` locks just the current session. A locked session can read, receive live updates, sign out or post its PIN to `/api/session/unlock`. Other browser writes return 423, including commands, settings, sharing and installation credentials.
+
+`POST /api/session/lock/remove` requires an unlocked session and the correct PIN. Removing the PIN signs out other locked sessions. These operations succeed with 204. An incorrect PIN returns 403. The fifth unsuccessful attempt starts a 30-second delay across all of the player's sessions. Subsequent failures double the delay up to 16 minutes. Requests during a delay return 429. The server stores a salted Argon2id verifier. The lock controls new browser requests. Previously authorized schedules and native publishers continue running. [OWASP password storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 
 ## Plugin installations and reports
 

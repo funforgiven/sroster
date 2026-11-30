@@ -123,6 +123,13 @@ fn router(state: db::App) -> Router {
         .route("/auth/callback", get(auth::callback))
         .route("/auth/logout", post(auth::logout))
         .route("/api/session", get(auth::session))
+        .route("/api/session/lock/setup", post(auth::dashboard_lock::setup))
+        .route("/api/session/lock", post(auth::dashboard_lock::lock))
+        .route("/api/session/unlock", post(auth::dashboard_lock::unlock))
+        .route(
+            "/api/session/lock/remove",
+            post(auth::dashboard_lock::remove),
+        )
         .route(
             "/api/installations",
             get(installations::list).post(installations::create),
