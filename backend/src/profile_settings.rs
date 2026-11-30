@@ -89,6 +89,9 @@ static QUEST_OPTIONS: LazyLock<Vec<Field>> = LazyLock::new(|| {
 static TRADE_OPTIONS: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("trade-option-fields.json")).expect("valid trade options catalog")
 });
+static STALL_OPTIONS: LazyLock<Vec<Field>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("stall-option-fields.json")).expect("valid stall options catalog")
+});
 
 #[derive(Clone, Copy)]
 pub(crate) enum Panel {
@@ -104,6 +107,7 @@ pub(crate) enum Panel {
     Pet,
     QuestOptions,
     TradeOptions,
+    StallOptions,
 }
 
 impl Panel {
@@ -121,6 +125,7 @@ impl Panel {
             Self::Pet => &PET,
             Self::QuestOptions => &QUEST_OPTIONS,
             Self::TradeOptions => &TRADE_OPTIONS,
+            Self::StallOptions => &STALL_OPTIONS,
         }
     }
 
@@ -142,6 +147,7 @@ impl Panel {
             Self::Pet => ("pet_settings_frames", "pet_edit_revision", "pet_edit_keys"),
             Self::QuestOptions => ("quest_option_frames", "quest_options_edit_revision", "quest_options_edit_keys"),
             Self::TradeOptions => ("trade_option_frames", "trade_options_edit_revision", "trade_options_edit_keys"),
+            Self::StallOptions => ("stall_option_frames", "stall_options_edit_revision", "stall_options_edit_keys"),
         }
     }
 
@@ -159,6 +165,7 @@ impl Panel {
             "set_pet" => Some(Self::Pet),
             "set_quest_options" => Some(Self::QuestOptions),
             "set_trade_options" => Some(Self::TradeOptions),
+            "set_stall_options" => Some(Self::StallOptions),
             _ => None,
         }
     }
@@ -177,6 +184,7 @@ impl Panel {
             "pet_settings" => Some(Self::Pet),
             "quest_options" => Some(Self::QuestOptions),
             "trade_options" => Some(Self::TradeOptions),
+            "stall_options" => Some(Self::StallOptions),
             _ => None,
         }
     }
@@ -595,6 +603,10 @@ pub async fn trade_options(State(app): State<App>, Path(id): Path<i64>, headers:
     get(Panel::TradeOptions, app, id, headers).await
 }
 
+pub async fn stall_options(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    get(Panel::StallOptions, app, id, headers).await
+}
+
 pub async fn ingest_protection(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Protection, app, headers, frame).await
 }
@@ -641,6 +653,10 @@ pub async fn ingest_quest_options(State(app): State<App>, headers: HeaderMap, Js
 
 pub async fn ingest_trade_options(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::TradeOptions, app, headers, frame).await
+}
+
+pub async fn ingest_stall_options(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest(Panel::StallOptions, app, headers, frame).await
 }
 
 #[cfg(test)]

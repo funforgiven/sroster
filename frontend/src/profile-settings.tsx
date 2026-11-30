@@ -7,13 +7,13 @@ import { profileLabel } from "./native-selection";
 type Setting = number | boolean | string | string[];
 type Draft = string | boolean | string[];
 type Panel = "protection" | "attack" | "town" | "pick_filter" | "party" | "training" | "trace"
-  | "auto_configure" | "bot_notifications" | "pet" | "quest_options" | "trade_options";
+  | "auto_configure" | "bot_notifications" | "pet" | "quest_options" | "trade_options" | "stall_options";
 
 const panelTitles: Record<Panel, string> = {
   attack: "Attack", protection: "Protection", town: "Town", party: "Party",
   pick_filter: "Pick filter",
   training: "Training", trace: "Trace", auto_configure: "Auto configure",
-  bot_notifications: "Bot notifications", pet: "Pet", quest_options: "Quest", trade_options: "Trade",
+  bot_notifications: "Bot notifications", pet: "Pet", quest_options: "Quest", trade_options: "Trade", stall_options: "Stall",
 };
 
 type Field = {
@@ -242,6 +242,8 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
       const readOnly = field.unit === "choice" && !field.choices?.some((choice) => !choice.read_only);
       const needsPassword = field.key === "party.Require Password" && previous === false
         && data.values?.["party.password_status"] !== "configured";
+      const inactiveMinimum = field.key === "stall.Count"
+        && (draft["stall.Automatic Stall"] ?? data.values?.["stall.Automatic Stall"]) !== true;
       return previous === undefined || readOnly ? displayValue(field, previous) : Array.isArray(previous) ? (
         <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending}
           onChange={(names) => change(field.key, names)} />
@@ -272,7 +274,7 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
           <input type="number" aria-label={unit ? `${field.label} (${unit})` : field.label}
             min={minimum(field)} max={maximum(field)} step={fractional(field) ? "any" : "1"}
             aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
-            value={typeof raw === "string" ? raw : previous} disabled={pending}
+            value={typeof raw === "string" ? raw : previous} disabled={pending || inactiveMinimum}
             onChange={(event) => change(field.key, event.target.value)} />
           {unit}
         </label>
@@ -383,7 +385,7 @@ export function SavedProfileSettings({
     attack: "Attack", protection: "Potions", town: "Options", party: "Options", training: "Collision", trace: "Options",
     pick_filter: "Options",
     auto_configure: "Options",
-    bot_notifications: "Events", pet: "Attack pet", quest_options: "Options", trade_options: "Options",
+    bot_notifications: "Events", pet: "Attack pet", quest_options: "Options", trade_options: "Options", stall_options: "Options",
   }[panel]);
   const section = externalSection ?? localSection;
   const observe = visible && (open || externalSection !== undefined);

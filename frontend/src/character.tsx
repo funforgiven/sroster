@@ -24,7 +24,7 @@ import { OverviewLayout } from "./overview-layouts";
 import { describe, type HistoryEvent } from "./lib/history-events";
 
 const CharacterMap = lazy(() => import("./map").then((m) => ({ default: m.CharacterMap })));
-const CharacterStall = lazy(() => import("./market").then((m) => ({ default: m.CharacterStall })));
+const CharacterStall = lazy(() => import("./character-stall"));
 const CharacterTrade = lazy(() => import("./character-trade"));
 const CharacterTown = lazy(() => import("./character-town"));
 const CharacterPickFilter = lazy(() => import("./character-pick-filter"));
@@ -247,7 +247,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           <PartyRoster id={id} reportedCount={partyCount} compact />
         </Suspense>,
         stall: <Suspense fallback={<p role="status">Opening stall…</p>}>
-          <CharacterStall id={character.id} csrf={csrf} canPublish={owner && unlocked} />
+          <CharacterStall {...gameplay} canPublish={owner && unlocked} compact />
         </Suspense>,
         pets: <Suspense fallback={<p role="status">Opening pets…</p>}>
           <CharacterPets key={id} id={id} compact />
@@ -307,7 +307,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           <CharacterLinks id={id} csrf={csrf} />
         </fieldset>
       </>;
-      case "stall": return <CharacterStall id={character.id} csrf={csrf} canPublish={owner && unlocked} />;
+      case "stall": return <CharacterStall key={`${id}:${canWrite}`} {...gameplay} canPublish={owner && unlocked} />;
       case "trade": return <CharacterTrade {...gameplay} />;
       case "alchemy": return <CharacterAlchemy key={`${id}:${canWrite}`} {...gameplay} />;
       case "quest": return <CharacterQuests key={`${id}:${canWrite}`} {...gameplay} />;

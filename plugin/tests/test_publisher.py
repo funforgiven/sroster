@@ -1932,6 +1932,48 @@ class PublisherTests(unittest.TestCase):
                         {"trade.Repeat Trade Loop Count": False}, {"trade.Loop": []}):
             self.assertIsNone(self.plugin.edit_trade_options(native, observed, invalid))
 
+    def test_stall_options_publish_only_observed_fields_and_preserve_native_rules(self):
+        fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "stall-option-fields.json"
+        catalog = json.loads(fields_path.read_text())
+        self.assertEqual({field["key"]: (field["unit"], field.get("max")) for field in catalog},
+                         {f"stall.{key}": rule for key, rule in self.plugin.STALL_OPTION_FIELDS["stall"].items()})
+        native = {"Stall": {"Automatic Stall": False, "Count": 0, "Title": "Fixture title", "Greeting": "",
+                            "ChatMessage": "", "Execute Script First": False, "Stall No Refill": False,
+                            "Items": {"private-fixture": True}, "Consignment": {"local-fixture": 1}},
+                  "Auction": {"AutoListStall": True}}
+        self.plugin.get_profile.return_value = "Hunt"
+        path = self.root / "Legion_Blade.Hunt.json"
+        path.write_text(json.dumps(native))
+        config = {**self.config, "command_characters": [
+            {"server": "Legion", "name": "Blade", "settings": ["stall_options"]},
+        ]}
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report = self.plugin.collect(self.plugin.get_character_data())
+            report["bot_controls"] = True
+            self.plugin.publish(config, report, {}, protection=(str(path), path.name))
+            frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "stall_options")
+        observed = self.plugin.stall_option_fields(native)
+        self.assertEqual(frame["values"], observed)
+        self.assertEqual(set(observed), {field["key"] for field in catalog})
+        self.assertEqual(report["stall_options_edit_keys"], sorted(observed))
+        self.assertEqual(frame["revision"], report["stall_options_edit_revision"])
+        self.assertNotIn("private-fixture", json.dumps(frame))
+        self.assertNotIn("local-fixture", json.dumps(frame))
+        changes = {"stall.Automatic Stall": True, "stall.Count": 1000, "stall.Title": ""}
+        command = {"action": "set_stall_options", "parameters": {
+            "profile": "Hunt", "expected_revision": frame["revision"], "changes": changes,
+        }}
+        desired, updated = self.plugin.prepare_profile_edit(config, {}, command, native)
+        self.assertEqual(desired, {**observed, **changes})
+        self.assertEqual(updated, {**native, "Stall": {**native["Stall"], "Automatic Stall": True,
+                                                        "Count": 1000, "Title": ""}})
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, {}, command, updated))
+        for invalid in ({"stall.Count": 1001}, {"stall.Count": False}, {"stall.Items": {}},
+                        {"stall.Greeting": "🧪" * 128}, {"stall.ChatMessage": "line\nbreak"}):
+            self.assertIsNone(self.plugin.edit_stall_options(native, observed, invalid))
+        self.assertEqual(self.plugin.stall_option_fields({"Stall": {"Count": "0", "Title": ""}}),
+                         {"stall.Title": ""})
+
     def test_pet_settings_publish_and_edit_active_native_sections(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "pet-fields.json"
         catalog = json.loads(fields_path.read_text())

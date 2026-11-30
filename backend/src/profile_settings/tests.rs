@@ -966,6 +966,72 @@ async fn trade_options_expose_only_reported_fields_and_cancel_after_profile_chan
 }
 
 #[tokio::test]
+async fn stall_options_are_private_and_bind_reviewed_edits_to_observed_fields() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 1;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let values = json!({"stall.Automatic Stall":false,"stall.Count":0,"stall.Title":"Fixture title",
+        "stall.Greeting":"Fixture greeting","stall.ChatMessage":""});
+    let keys: Vec<_> = values.as_object().unwrap().keys().collect();
+    let revision = "a".repeat(64);
+    assert_eq!(publish("/v1/report", json!({"version":1,"server":"Legion","name":"Blade","at":at,
+        "level":114,"profile":"Hunt","bot_controls":true,"stall_options_edit_revision":revision,
+        "stall_options_edit_keys":keys})).await.status(), 204);
+    assert_eq!(publish("/v1/stall_options", json!({"server":"Legion","name":"Blade","at":at,
+        "profile":"Hunt","revision":revision,"values":values})).await.status(), 204);
+    let read = api.clone().oneshot(Request::get("/api/characters/1/stall_options")
+        .header("cookie", format!("sroster_session={friend}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(read.status(), 200);
+    let frame: Value = serde_json::from_slice(&to_bytes(read.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(frame["values"], values);
+    assert_eq!(frame["fields"].as_array().unwrap().len(), 7);
+    let queue = async |changes: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}"))
+        .header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"set_stall_options","request_id":uuid::Uuid::new_v4(),
+            "parameters":{"profile":"Hunt","expected_revision":revision,"changes":changes}}).to_string())).unwrap())
+        .await.unwrap().status();
+    let changes = json!({"stall.Automatic Stall":true,"stall.Count":1000,"stall.Title":""});
+    assert_eq!(queue(changes.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    for invalid in [json!({"stall.Count":1001}),json!({"stall.Items":[]}),
+        json!({"stall.Greeting":"🧪".repeat(128)}),json!({"stall.ChatMessage":"line\nbreak"})] {
+        assert_eq!(queue(invalid).await, 400);
+    }
+    assert_eq!(queue(json!({"stall.Stall No Refill":true})).await, 409);
+    assert_eq!(queue(changes.clone()).await, 202);
+    let target = json!({"server":"Legion","name":"Blade"});
+    let claim = publish("/v1/commands/next", target.clone()).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(claim["command"]["action"], "set_stall_options");
+    assert_eq!(claim["command"]["parameters"]["changes"], changes);
+    assert_eq!(queue(changes).await, 202);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='read' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let claim = publish("/v1/commands/next", target).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(claim["command"].is_null());
+}
+
+#[tokio::test]
 async fn town_commands_bind_to_the_independent_saved_profile_frame() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

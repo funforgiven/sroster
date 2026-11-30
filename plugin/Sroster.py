@@ -597,6 +597,13 @@ TRADE_TRANSPORT_FLAGS = {
 }
 TRADE_TRANSPORT_MODE = "trade.transport_mode"
 
+STALL_OPTION_SECTIONS = {"stall": "Stall"}
+STALL_OPTION_FIELDS = {"stall": {
+    **{name: ("toggle", None) for name in ("Automatic Stall", "Execute Script First", "Stall No Refill")},
+    "Count": ("count", 1000),
+    **{name: ("text", 255) for name in ("Title", "Greeting", "ChatMessage")},
+}}
+
 PET_SECTIONS = {"attack": "Attack Pet", "fellow": "Fellow Pet"}
 PET_FIELDS = {
     "attack": {
@@ -758,6 +765,10 @@ def trade_option_fields(profile):
     return values or None
 
 
+def stall_option_fields(profile):
+    return read_profile_fields(profile, STALL_OPTION_SECTIONS, STALL_OPTION_FIELDS)
+
+
 def party_fields(profile):
     values = read_profile_fields(profile, PARTY_SECTIONS, PARTY_FIELDS) or {}
     native = profile_section(profile, PARTY_SECTIONS["party"])
@@ -823,6 +834,10 @@ def quest_option_revision(session, profile, values):
 
 def trade_option_revision(session, profile, values):
     return mastery_revision(session, "trade_options:" + profile, values)
+
+
+def stall_option_revision(session, profile, values):
+    return mastery_revision(session, "stall_options:" + profile, values)
 
 
 def valid_member_list_edit(previous, desired, unit):
@@ -917,6 +932,10 @@ def edit_trade_options(saved, current, changes):
         updated["Trade"].update({key: candidate == mode for candidate, key in TRADE_TRANSPORT_FLAGS.items()})
     result = trade_option_fields(updated)
     return (result, updated) if result != current else None
+
+
+def edit_stall_options(saved, current, changes):
+    return edit_profile_fields(saved, current, changes, STALL_OPTION_SECTIONS, STALL_OPTION_FIELDS)
 
 
 def edit_party(saved, current, changes):
@@ -3701,7 +3720,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                                         ("bot_notifications", bot_notification_fields, bot_notification_revision),
                                         ("pet", pet_fields, pet_revision),
                                         ("quest_options", quest_option_fields, quest_option_revision),
-                                        ("trade_options", trade_option_fields, trade_option_revision)):
+                                        ("trade_options", trade_option_fields, trade_option_revision),
+                                        ("stall_options", stall_option_fields, stall_option_revision)):
         values = reader(profile)
         revision = None
         if (values and writable_profile and data.get("bot_controls") is True
@@ -4695,6 +4715,7 @@ PROFILE_WRITES = {
     "set_pet": ("pet", "changes"),
     "set_quest_options": ("quest_options", "changes"),
     "set_trade_options": ("trade_options", "changes"),
+    "set_stall_options": ("stall_options", "changes"),
     "edit_training_area": ("training_area_edit", "changes"),
     "edit_training_condition": ("training_conditions", "changes"),
     "edit_training_flowers": ("training_flowers", "changes"),
@@ -4713,6 +4734,7 @@ PROFILE_FIELD_WRITES = {
     "set_pet": (pet_fields, pet_revision, edit_pet),
     "set_quest_options": (quest_option_fields, quest_option_revision, edit_quest_options),
     "set_trade_options": (trade_option_fields, trade_option_revision, edit_trade_options),
+    "set_stall_options": (stall_option_fields, stall_option_revision, edit_stall_options),
     "edit_training_area": (editable_training_areas, training_area_edit_revision, edit_training_area),
     "edit_training_condition": (training_condition_state, training_condition_revision, edit_training_condition),
     "edit_training_flowers": (training_flower_state, training_flower_revision, edit_training_flowers),

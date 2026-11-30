@@ -1,0 +1,9 @@
+[
+  {"section":"Options","group":"Automatic stalling","key":"stall.Automatic Stall","label":"Automatically open a stall in town","unit":"toggle"},
+  {"section":"Options","group":"Automatic stalling","key":"stall.Count","label":"Minimum eligible items","unit":"count","max":1000},
+  {"section":"Options","group":"Automatic stalling","key":"stall.Execute Script First","label":"Execute town script before opening the stall","unit":"toggle"},
+  {"section":"Options","group":"Automatic stalling","key":"stall.Stall No Refill","label":"Wait until the stall is empty before refilling","unit":"toggle"},
+  {"section":"Options","group":"Messages","key":"stall.Title","label":"Title","unit":"text","max":255},
+  {"section":"Options","group":"Messages","key":"stall.Greeting","label":"Greeting","unit":"text","max":255},
+  {"section":"Options","group":"Messages","key":"stall.ChatMessage","label":"Chat message","unit":"text","max":255}
+]
