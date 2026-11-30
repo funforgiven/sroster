@@ -168,6 +168,27 @@ class PublisherTests(unittest.TestCase):
             self.plugin.handle_command()
             self.plugin.stop_bot.assert_called_once()
 
+    def test_radius_changes_only_for_the_opted_in_character_and_unchanged_camp(self):
+        from uuid import uuid4
+        me = {"name": "Blade", "server": "Legion"}
+        expected = {"profile":"Default","camp":"Field","camp_region":65519,"camp_x":129.25,"camp_y":-5,"radius":35}
+        cmd = {**me,"id":str(uuid4()),"action":"set_training_radius","parameters":{"radius":36.0,"expected":expected},"expires":int(time.time())+30}
+        def run(entry, command):
+            cfg = {**self.config,"command_characters":[entry]}
+            self.plugin.CONFIG.write_text(json.dumps(cfg))
+            self.plugin.pending.put((cfg,me,command))
+            self.plugin.handle_command()
+        with patch.object(self.plugin.phBot, "set_training_radius",create=True,return_value=True) as native, patch.object(self.plugin.threading,"Thread") as worker:
+            opt_in = {**me,"settings":["training_radius"]}
+            run(me,cmd)
+            run({**opt_in,"name":"Other"},cmd)
+            run(opt_in,{**cmd,"parameters":{"expected":{**expected,"radius":34},"radius":36}})
+            run(opt_in,{**cmd,"parameters":{"expected":{**expected,"profile":"Other"},"radius":36}})
+            native.assert_not_called()
+            run(opt_in,cmd)
+            native.assert_called_once_with(36.0)
+            self.assertTrue(worker.call_args.kwargs["args"][-1])
+
     def test_container_snapshots_distinguish_empty_unavailable_and_changed(self):
         with patch.object(self.plugin.phBot, "get_pets", create=True, return_value={
             5: {"type":"pick", "items":[None, {"name":"Elixir","quantity":3,"secret":"private"}]}

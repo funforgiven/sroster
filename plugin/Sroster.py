@@ -481,6 +481,33 @@ def acknowledge(config, target, command_id, success):
                 time.sleep(1)
 
 
+def radius_enabled(config, me):
+    return callable(getattr(phBot, "set_training_radius", None)) and any(
+        matches([entry], me) and isinstance(entry.get("settings"), list)
+        and "training_radius" in entry["settings"]
+        for entry in (config.get("command_characters") or [])
+    )
+
+
+def change_radius(config, me, parameters):
+    if not radius_enabled(config, me) or not isinstance(parameters, dict):
+        return False
+    if set(parameters) != {"expected", "radius"}:
+        return False
+    expected, radius = parameters["expected"], parameters["radius"]
+    if type(radius) not in (int, float) or not math.isfinite(radius) or not 0 < radius <= 3.402824e38:
+        return False
+    area = get_training_area() or {}
+    region = area.get("region")
+    if type(region) is not int or not -32768 <= region <= 65535:
+        return False
+    current = {"profile": get_profile(), "camp": area.get("name"), "camp_region": region % 65536,
+               "camp_x": area.get("x"), "camp_y": area.get("y"), "radius": area.get("radius")}
+    if expected != current:
+        return False
+    return bool(phBot.set_training_radius(float(radius)))
+
+
 def handle_command():
     try:
         config, target, cmd = pending.get_nowait()
@@ -497,9 +524,12 @@ def handle_command():
         actions = {"start_bot": start_bot, "stop_bot": stop_bot}
         action = actions.get(cmd.get("action"))
         if (cfg == config and matches(cfg.get("command_characters"), me) and same_character and selected(cfg, me)
-                and action and type(cmd.get("expires")) is int and time.time() < cmd["expires"]):
+                and type(cmd.get("expires")) is int and time.time() < cmd["expires"]):
             # phBot's native API must run on the plugin's event thread.
-            success = bool(action())
+            if cmd.get("action") == "set_training_radius":
+                success = change_radius(cfg, me, cmd.get("parameters"))
+            elif action and cmd.get("parameters", {}) == {}:
+                success = bool(action())
     except Exception:
         success = False
     threading.Thread(target=acknowledge, args=(config, target, command_id, success), daemon=True).start()
@@ -523,6 +553,7 @@ def event_loop():
                     nearby = {}
                     payload = collect(me, containers, nearby)
                     payload["bot_controls"] = matches(active_config.get("command_characters"), me)
+                    payload["radius_controls"] = radius_enabled(active_config, me)
                     worker = threading.Thread(target=publish, args=(active_config, payload, containers, nearby), daemon=True)
                     worker.start()
         except Exception as exc:

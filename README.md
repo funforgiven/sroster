@@ -88,7 +88,7 @@ Copy the public CA certificate to phBot and reference it in the plugin configura
 
 ### Enable gameplay controls for a character
 
-Set `command_characters` in `Config/Sroster.json` to an explicit array of server/name pairs. Only listed reporters advertise bot controls, claim commands, or call the native game API. The plugin checks the current character again immediately before execution. Leave this list empty for telemetry-only characters. During live development, enable controls only for Rooftrollen, the Blade.
+Set `command_characters` in `Config/Sroster.json` to an explicit array of server/name pairs. Only listed reporters advertise bot controls, claim commands, or call the native game API. The plugin checks the current character again immediately before execution. Leave this list empty for telemetry-only characters. During live development, enable controls only for Rooftrollen, the Blade. On a command-enabled character entry, add `"settings": ["training_radius"]` to allow an owner or gameplay friend to change its active training radius. The plugin checks the active profile, camp, center and previous radius immediately before calling phBot.
 
 Use [plugin/update.py](plugin/update.py) with the pinned SSH configuration, Windows phBot directory and previously installed SHA-256 to stage updates. Reload the Blade first and verify its reports before reloading other instances.
 

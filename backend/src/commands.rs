@@ -1,3 +1,4 @@
+mod training;
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -16,10 +17,17 @@ pub(crate) const PLAY:&str="(c.owner_id=?1 OR EXISTS(SELECT 1 FROM sroster_frien
     AND (g.character_id=c.id OR g.account_id=c.account_id)))";
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewCommand {
     action: String,
     request_id: uuid::Uuid,
+    #[serde(default = "empty_parameters")]
+    parameters: Value,
 }
+fn empty_parameters() -> Value {
+    json!({})
+}
+
 #[derive(Deserialize)]
 pub struct Target {
     server: String,
@@ -46,9 +54,9 @@ pub async fn list(
         db.query_row(&format!("SELECT c.id FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),params![user.id,id],|_|Ok(()))?;
         let mut q=db.prepare("SELECT id,action,CASE WHEN expires<=unixepoch() AND status='queued' THEN 'expired'
             WHEN expires<=unixepoch() AND status='dispatched' THEN 'unconfirmed' ELSE status END,
-            created,completed FROM gameplay_commands WHERE target=?1 ORDER BY rowid DESC LIMIT 20")?;
+            created,completed,parameters FROM gameplay_commands WHERE target=?1 ORDER BY rowid DESC LIMIT 20")?;
         let rows=q.query_map([id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"action":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,
-            "created":r.get::<_,i64>(3)?,"completed":r.get::<_,Option<i64>>(4)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            "created":r.get::<_,i64>(3)?,"completed":r.get::<_,Option<i64>>(4)?,"parameters":stored_json(r.get(5)?)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"commands":rows}))
     }).await?))
 }
@@ -60,30 +68,40 @@ pub async fn queue(
     Json(req): Json<NewCommand>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let user = auth::writer(&app, &headers).await?;
-    if !matches!(req.action.as_str(), "start_bot" | "stop_bot") {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            "Unknown gameplay command.",
-        ));
-    }
+    let parameters = training::parameters(&req.action, req.parameters)?;
     let key = req.request_id.to_string();
-    let command=app.db(move|db|{
-        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let q=format!("SELECT c.installation_id,unixepoch()-unixepoch(c.received_at),(i.revoked_at IS NULL AND coalesce(json_extract(c.latest,'$.bot_controls'),0)=1) FROM sroster_character c
-            JOIN sroster_installation i ON i.id=c.installation_id WHERE {PLAY} AND c.id=?2");
-        let (installation,age,active):(i64,i64,bool)=tx.query_row(&q,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or_else(hidden)?;
-        let prior:Option<(String,i64,String)>=tx.query_row("SELECT id,target,action FROM gameplay_commands WHERE actor=?1 AND request_id=?2",
-            params![user.id,key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-        if let Some((old,target,action))=prior{
-            return if target==id && req.action==action {Ok(old)}else{Err(ApiError(StatusCode::CONFLICT,"Request ID already used."))};
+    let command = app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let sql = format!("SELECT c.installation_id,unixepoch()-unixepoch(c.received_at),i.revoked_at IS NULL,c.latest
+            FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id WHERE {PLAY} AND c.id=?2");
+        let (installation, age, active, latest): (i64, i64, bool, Value) = tx
+            .query_row(&sql, params![user.id, id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, stored_json(r.get(3)?)?)))
+            .optional()?.ok_or_else(hidden)?;
+        let prior = tx.query_row("SELECT id,target,action,parameters FROM gameplay_commands WHERE actor=?1 AND request_id=?2",
+            params![user.id, key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, stored_json(r.get(3)?)?))).optional()?;
+        if let Some((old, target, action, old_parameters)) = prior {
+            if target == id && req.action == action && parameters == old_parameters {
+                return Ok(old);
+            }
+            return Err(ApiError(StatusCode::CONFLICT, "Request ID already used."));
         }
-        if age>90||!active{return Err(ApiError(StatusCode::CONFLICT,"The target is offline or has not enabled bot controls."));}
-        let cmd=uuid::Uuid::new_v4().to_string();
-        tx.execute("INSERT INTO gameplay_commands (id,request_id,actor,target,installation,action,status,created,expires)
-            VALUES (?1,?2,?3,?4,?5,?6,'queued',unixepoch(),unixepoch()+60)",params![cmd,key,user.id,id,installation,req.action])?;
-        tx.commit()?;Ok(cmd)
+        if age > 90 || !active || !training::enabled(&req.action, &parameters, &latest) {
+            return Err(ApiError(StatusCode::CONFLICT, "The target is offline, the control is disabled, or the setting has changed."));
+        }
+        let cmd = uuid::Uuid::new_v4().to_string();
+        tx.execute("INSERT INTO gameplay_commands (id,request_id,actor,target,installation,action,parameters,status,created,expires)
+            VALUES (?1,?2,?3,?4,?5,?6,?7,'queued',unixepoch(),unixepoch()+60)",
+            params![cmd, key, user.id, id, installation, req.action, parameters.to_string()])?;
+        tx.commit()?;
+        Ok(cmd)
     }).await?;
     Ok((StatusCode::ACCEPTED, Json(json!({"id":command}))))
+}
+
+fn stored_json(raw: String) -> rusqlite::Result<Value> {
+    serde_json::from_str(&raw).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+    })
 }
 
 fn target(db: &Connection, hash: &str, server: &str, name: &str) -> Result<(i64, i64)> {
@@ -118,19 +136,19 @@ pub async fn next(
         let (installation,id)=target(&tx,&hash,&me.server,&me.name)?;
         // Failed deliveries never re-run. A later request can explicitly queue a new command.
         loop{
-            let row:Option<(String,String,i64,i64)>=tx.query_row("SELECT id,action,actor,expires FROM gameplay_commands
+            let row:Option<(String,String,i64,i64,Value)>=tx.query_row("SELECT id,action,actor,expires,parameters FROM gameplay_commands
                 WHERE target=?1 AND installation=?2 AND status='queued' AND expires>unixepoch() ORDER BY rowid LIMIT 1",
-                params![id,installation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
-            let Some((cmd,action,actor,expires))=row else {tx.commit()?; return Ok(Value::Null);};
-            let permitted=tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM sroster_character c WHERE {PLAY} AND c.id=?2 AND coalesce(json_extract(c.latest,'$.bot_controls'),0)=1)"),
-                params![actor,id],|r|r.get::<_,bool>(0))?;
-            if !permitted{
+                params![id,installation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,stored_json(r.get(4)?)?))).optional()?;
+            let Some((cmd,action,actor,expires,parameters))=row else {tx.commit()?; return Ok(Value::Null);};
+            let latest=tx.query_row(&format!("SELECT c.latest FROM sroster_character c WHERE {PLAY} AND c.id=?2"),
+                params![actor,id],|r|stored_json(r.get(0)?)).optional()?;
+            if !latest.is_some_and(|report|training::enabled(&action,&parameters,&report)){
                 tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
                 continue;
             }
             tx.execute("UPDATE gameplay_commands SET status='dispatched' WHERE id=?1",[&cmd])?;
             tx.commit()?;
-            return Ok(json!({"id":cmd,"action":action,"expires":expires,"server":me.server,"name":me.name}));
+            return Ok(json!({"id":cmd,"action":action,"parameters":parameters,"expires":expires,"server":me.server,"name":me.name}));
         }
     }).await?;
     Ok(Json(json!({"command":command})))

@@ -5,7 +5,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
@@ -41,6 +41,46 @@ impl From<rusqlite::Error> for ApiError {
     }
 }
 
+fn initialize(db: &mut Connection) -> Result<()> {
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=OFF;")?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version > 1 {
+        return Err(ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Database requires a newer Sroster version.",
+        ));
+    }
+    // Rebuild the original command CHECK constraint while preserving schedule
+    // references, actor idempotency keys, and the rowid used for claim order.
+    let legacy: bool = version == 0 && tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('gameplay_commands')) AND
+            NOT EXISTS(SELECT 1 FROM pragma_table_info('gameplay_commands') WHERE name='parameters')", [], |row|row.get(0))?;
+    if legacy {
+        tx.execute_batch("CREATE TEMP TABLE old_commands AS SELECT rowid AS position,
+            id,request_id,actor,target,installation,action,status,created,expires,completed FROM gameplay_commands;
+            DROP TABLE gameplay_commands;")?;
+    }
+    tx.execute_batch(include_str!("schema.sql"))?;
+    if legacy {
+        tx.execute_batch("INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires,completed)
+            SELECT position,id,request_id,actor,target,installation,action,status,created,expires,completed FROM old_commands;
+            DROP TABLE old_commands;")?;
+    }
+    if version == 0 {
+        if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
+            return Err(ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Schema migration failed its reference check.",
+            ));
+        }
+        tx.pragma_update(None, "user_version", 1)?;
+    }
+    tx.commit()?;
+    db.pragma_update(None, "foreign_keys", true)?;
+    Ok(())
+}
+
 impl App {
     pub async fn new(path: PathBuf, origin: String) -> Result<Self> {
         let (changes, _) = watch::channel(0);
@@ -49,13 +89,7 @@ impl App {
             origin: origin.into(),
             changes,
         };
-        app.db(|db| {
-            db.execute_batch("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;")?;
-            db.execute_batch(include_str!("schema.sql"))?;
-            db.execute_batch("COMMIT")?;
-            Ok(())
-        })
-        .await?;
+        app.db(initialize).await?;
         Ok(app)
     }
 
@@ -77,5 +111,39 @@ impl App {
     pub fn notify(&self) {
         self.changes
             .send_modify(|version| *version = version.wrapping_add(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_legacy_receipts_row_order_and_schedule_links() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON;
+            INSERT INTO sroster_player VALUES(1,'issuer','user','name','friend');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character VALUES(1,'test','char',0,CURRENT_TIMESTAMP,'{}','[]',1,1,NULL);
+            INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
+                VALUES('wake',1,1,'start_bot',60,3,'UTC',1,1,unixepoch()+120);
+            DROP TABLE gameplay_commands;
+            CREATE TABLE gameplay_commands(id TEXT PRIMARY KEY,request_id TEXT,actor INTEGER,target INTEGER,installation INTEGER,
+                action TEXT CHECK(action IN ('start_bot','stop_bot')),status TEXT,created INTEGER,expires INTEGER,completed INTEGER);
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires,completed)
+                VALUES(42,'a','k',1,1,1,'start_bot','done',1,2,2),(61,'b','l',1,1,1,'stop_bot','queued',3,4,NULL);
+            INSERT INTO schedule_commands VALUES('wake','a');").unwrap();
+        initialize(&mut db).unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.query_row("SELECT EXISTS(SELECT 1 FROM schedule_commands s JOIN gameplay_commands g ON s.command=g.id
+            WHERE s.schedule='wake' AND g.rowid=42 AND g.completed=2 AND g.parameters='{}')",[],|r|r.get::<_,bool>(0)).unwrap());
+        assert!(db.query_row("SELECT EXISTS(SELECT 1 FROM gameplay_commands WHERE rowid=61 AND status='queued' AND request_id='l')",[],|r|r.get::<_,bool>(0)).unwrap());
+        assert!(
+            !db.prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
     }
 }

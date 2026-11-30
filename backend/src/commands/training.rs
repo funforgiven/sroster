@@ -1,0 +1,220 @@
+use super::{ApiError, Result};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TrainingArea {
+    profile: String,
+    camp: Option<String>,
+    camp_region: u16,
+    camp_x: f64,
+    camp_y: f64,
+    radius: f64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RadiusChange {
+    expected: TrainingArea,
+    radius: f32,
+}
+
+impl RadiusChange {
+    pub(super) fn parse(value: Value) -> Result<Self> {
+        let invalid = || {
+            ApiError(
+                StatusCode::BAD_REQUEST,
+                "Invalid training radius or active camp.",
+            )
+        };
+        let change: Self = serde_json::from_value(value).map_err(|_| invalid())?;
+        let area = &change.expected;
+        if !change.radius.is_finite()
+            || change.radius <= 0.0
+            || area.profile.is_empty()
+            || area.profile.chars().count() > 120
+            || area.camp.as_ref().is_some_and(|c| c.chars().count() > 120)
+            || area.radius < 0.0
+            || area.camp_x.abs() > 1_000_000.0
+            || area.camp_y.abs() > 1_000_000.0
+        {
+            return Err(invalid());
+        }
+        Ok(change)
+    }
+
+    fn matches(&self, report: &Value) -> bool {
+        let area = &self.expected;
+        report["profile"].as_str() == Some(&area.profile)
+            && report["camp"].as_str() == area.camp.as_deref()
+            && report["camp_region"].as_u64() == Some(u64::from(area.camp_region))
+            && report["camp_x"].as_f64() == Some(area.camp_x)
+            && report["camp_y"].as_f64() == Some(area.camp_y)
+            && report["radius"].as_f64() == Some(area.radius)
+    }
+}
+
+pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
+    match action {
+        "set_training_radius" => Ok(serde_json::json!(RadiusChange::parse(value)?)),
+        "start_bot" | "stop_bot" if value.as_object().is_some_and(|o| o.is_empty()) => Ok(value),
+        _ => Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Unknown gameplay command or parameters.",
+        )),
+    }
+}
+
+pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool {
+    if report["bot_controls"] != true {
+        return false;
+    }
+    match action {
+        "start_bot" | "stop_bot" => true,
+        "set_training_radius" => {
+            report["radius_controls"] == true
+                && RadiusChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report))
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{auth, router, tests::fixture};
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn radius_write_requires_gameplay_scope_opt_in_and_matching_live_camp() {
+        let (_tmp, app, friend) = fixture().await;
+        let service = router(app.clone());
+        let credential = format!("sroster_{}", auth::random());
+        let hash = auth::digest(&credential);
+        let expected = json!({"radius":35,"profile":"Training","camp":"Camp","camp_x":123.0,"camp_y":12.5,"camp_region":162});
+        let mut latest = expected.clone();
+        latest["bot_controls"] = json!(true);
+        app.db(move |db| {
+            db.execute(
+                "UPDATE sroster_character SET latest=?1 WHERE id=1",
+                [latest.to_string()],
+            )?;
+            db.execute(
+                "UPDATE sroster_installation SET credential_digest=?1",
+                [hash],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let send = |id, radius: f64| {
+            Request::post("/api/characters/1/commands")
+            .header("cookie",format!("sroster_session={friend}")).header("x-csrf-token","fixture-csrf")
+            .header("content-type","application/json").body(Body::from(json!({"request_id":id,"action":"set_training_radius","parameters":{"expected":expected,"radius":radius}}).to_string())).unwrap()
+        };
+        let claim = || {
+            Request::post("/v1/commands/next")
+                .header("authorization", format!("Bearer {credential}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"name":"Blade","server":"Legion"}"#))
+                .unwrap()
+        };
+        let id = uuid::Uuid::new_v4();
+        assert_eq!(
+            service
+                .clone()
+                .oneshot(send(id, 36.0))
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+        app.db(|db| {
+            db.execute("UPDATE sroster_friendgrant SET access='play'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            service
+                .clone()
+                .oneshot(send(id, 36.0))
+                .await
+                .unwrap()
+                .status(),
+            409
+        );
+        app.db(|db| {db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.radius_controls',json('true'))",[])?; Ok(())}).await.unwrap();
+        assert_eq!(
+            service
+                .clone()
+                .oneshot(send(id, 0.0))
+                .await
+                .unwrap()
+                .status(),
+            400
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                service
+                    .clone()
+                    .oneshot(send(id, 36.0))
+                    .await
+                    .unwrap()
+                    .status(),
+                202
+            );
+        }
+        assert_eq!(
+            service
+                .clone()
+                .oneshot(send(id, 37.0))
+                .await
+                .unwrap()
+                .status(),
+            409
+        );
+        app.db(|db| {
+            db.execute(
+                "UPDATE sroster_character SET latest=json_set(latest,'$.camp','Other')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let response = service.clone().oneshot(claim()).await.unwrap();
+        let result: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert!(result["command"].is_null());
+        app.db(|db| {
+            db.execute(
+                "UPDATE sroster_character SET latest=json_set(latest,'$.camp','Camp')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            service
+                .clone()
+                .oneshot(send(uuid::Uuid::new_v4(), 36.0))
+                .await
+                .unwrap()
+                .status(),
+            202
+        );
+        let response = service.clone().oneshot(claim()).await.unwrap();
+        let result: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(result["command"]["parameters"]["radius"], 36.0);
+        assert_eq!(result["command"]["parameters"]["expected"]["camp"], "Camp");
+    }
+}

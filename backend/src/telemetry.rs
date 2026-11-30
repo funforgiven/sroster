@@ -108,7 +108,7 @@ fn clean(report: &Report) -> Map<String, Value> {
             out.insert(key.into(), json!(v));
         }
     }
-    for key in ["dead", "bot_controls", "botting"] {
+    for key in ["dead", "bot_controls", "radius_controls", "botting"] {
         if let Some(v) = input.get(key).and_then(Value::as_bool) {
             out.insert(key.into(), json!(v));
         }

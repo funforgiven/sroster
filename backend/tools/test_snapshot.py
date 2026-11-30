@@ -25,7 +25,7 @@ class SnapshotTest(unittest.TestCase):
                     INSERT INTO stream_overlays VALUES(1,1,'{}','panel','drops',unixepoch(),0);
                     INSERT INTO web_sessions VALUES('private',1,'csrf',unixepoch()+60);
                     INSERT INTO oidc_attempts VALUES('private','state','nonce','secret',unixepoch()+60);
-                    INSERT INTO gameplay_commands VALUES
+                    INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires,completed) VALUES
                         ('1','a',1,1,1,'start_bot','queued',unixepoch(),unixepoch()+60,NULL),
                         ('2','b',1,1,1,'stop_bot','dispatched',unixepoch(),unixepoch()+60,NULL),
                         ('3','c',1,1,1,'start_bot','done',unixepoch(),unixepoch()+60,unixepoch());
