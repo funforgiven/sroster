@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { api, post } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { QuietHours } from "./quiet-hours";
+import { DiscordAlerts } from "./discord-alerts";
 
 type Settings = {
   revision: number;
@@ -153,6 +154,7 @@ export function Alerts({ csrf }: { csrf: string }) {
         </section>
       )}
       <QuietHours labels={names} />
+      <DiscordAlerts />
       <section>
         <h2>
           Recent alerts

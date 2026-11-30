@@ -112,6 +112,10 @@ Use [plugin/update.py](plugin/update.py) with the pinned SSH configuration, Wind
 
 Set `route_characters` to an explicit array of server/name pairs to offer native route calculations. This is independent of bot controls. The dashboard can request a walking-only path within the current region or an itinerary that allows teleports. It opens the result as a map preview and script. The publisher calls phBot's pathfinding functions while the selected character is in game. [phBot Paths API](https://plugins.phbot.org/phbot-api/paths)
 
+## Configure Discord alert delivery
+
+Discord delivery is available when the backend has `SROSTER_ALERT_KEY`, a secret 32-byte key encoded as unpadded base64url. Configure it independently for local and production environments. Players add a webhook from an intended channel in Alerts, enable Discord, and can send a test from there. Even encrypted webhook credentials are excluded from snapshots, so a restored instance needs a new webhook to resume delivery.
+
 ## Back up and restore the local database
 
 Use SQLite’s online backup while the API is running. Choose a private destination directory on a protected volume. The tool checks database integrity and foreign keys, strips browser sessions and pending sign-ins, and writes a new owner-readable file. The example paths below refer to a private directory you control.
