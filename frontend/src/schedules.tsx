@@ -1,0 +1,369 @@
+import { useState, type FormEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "./components/ui/button";
+import { api } from "./lib/api";
+
+interface Target {
+  id: number;
+  name: string;
+  server: string;
+}
+interface Schedule {
+  id: string;
+  revision: number;
+  character: number | null;
+  all_owned: boolean;
+  available: boolean;
+  action: string;
+  time: string;
+  days: number[];
+  timezone: string;
+  enabled: boolean;
+  next_at: number | null;
+  last_at: number | null;
+  last_count: number | null;
+}
+type Draft = Pick<
+  Schedule,
+  "id" | "revision" | "action" | "time" | "days" | "timezone" | "enabled"
+> & { target: string };
+const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const presets: Record<string, number[]> = {
+  "Every day": [1, 2, 3, 4, 5, 6, 7],
+  Weekdays: [1, 2, 3, 4, 5],
+  Weekends: [6, 7],
+};
+const actions: Record<string, string> = {
+  start_bot: "Start bot",
+  stop_bot: "Stop bot",
+};
+function blank(): Draft {
+  return {
+    id: crypto.randomUUID(),
+    revision: 0,
+    action: "start_bot",
+    time: "00:00",
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    days: [...presets["Every day"]],
+    enabled: true,
+    target: "",
+  };
+}
+function fromSchedule(s: Schedule): Draft {
+  return {
+    id: s.id,
+    revision: s.revision,
+    action: s.action,
+    time: s.time,
+    days: s.days,
+    timezone: s.timezone,
+    enabled: s.enabled,
+    target: s.all_owned
+      ? "all"
+      : s.character === null
+        ? ""
+        : String(s.character),
+  };
+}
+function recurrence(days: number[]) {
+  return (
+    Object.entries(presets).find(
+      ([, list]) => list.join() === days.join(),
+    )?.[0] ?? days.map((d) => weekdays[d - 1]).join(", ")
+  );
+}
+function when(at: number, timezone: string) {
+  return new Intl.DateTimeFormat(undefined, {
+    timeZone: timezone,
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    month: "short",
+    day: "numeric",
+  }).format(at * 1000);
+}
+
+export function Schedules({ csrf }: { csrf: string }) {
+  const [draft, setDraft] = useState<Draft>(blank);
+  const client = useQueryClient();
+  const [notice, setNotice] = useState("");
+  const result = useQuery({
+    queryKey: ["schedules"],
+    queryFn: () =>
+      api<{ schedules: Schedule[]; characters: Target[] }>("/api/schedules"),
+    refetchInterval: 10000,
+  });
+  const headers = { "Content-Type": "application/json", "X-CSRF-Token": csrf };
+  const change = useMutation({
+    mutationFn: async (
+      action:
+        { kind: "save"; data: Draft } | { kind: "delete"; data: Schedule },
+    ) => {
+      const { data } = action;
+      if (action.kind === "delete") {
+        await api(`/api/schedules/${data.id}?revision=${data.revision}`, {
+          method: "DELETE",
+          headers,
+        });
+        return "Schedule removed.";
+      }
+      const d = action.data;
+      await api(`/api/schedules/${d.id}`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          revision: d.revision,
+          scope: d.target === "all" ? "all_owned" : "character",
+          character: d.target === "all" ? null : Number(d.target),
+          action: d.action,
+          time: d.time,
+          days: d.days,
+          timezone: d.timezone,
+          enabled: d.enabled,
+        }),
+      });
+      return d.revision ? "Schedule updated." : "Schedule added.";
+    },
+    onSuccess: async (message, action) => {
+      setNotice(message);
+      if (action.data.id === draft.id) setDraft(blank());
+      await client.invalidateQueries({ queryKey: ["schedules"] });
+    },
+    onError: () => client.invalidateQueries({ queryKey: ["schedules"] }),
+  });
+  function patch(values: Partial<Draft>) {
+    setDraft((d) => ({ ...d, ...values }));
+    setNotice("");
+  }
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (draft.target && draft.days.length)
+      change.mutate({ kind: "save", data: draft });
+  }
+  const preset =
+    Object.keys(presets).find((p) => presets[p].join() === draft.days.join()) ??
+    "Custom";
+  return (
+    <>
+      <h1>Schedules</h1>
+      <form onSubmit={submit} className="panel schedule-form">
+        <h2>{draft.revision ? "Edit schedule" : "New schedule"}</h2>
+        <div className="schedule-fields">
+          <label>
+            Who
+            <select
+              value={draft.target}
+              required
+              onChange={(e) => patch({ target: e.target.value })}
+            >
+              <option value="">Choose a target</option>
+              <option value="all">Every owned character</option>
+              {result.data?.characters.map((c) => (
+                <option key={c.id} value={String(c.id)}>
+                  {c.server} · {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            What
+            <select
+              value={draft.action}
+              onChange={(e) => patch({ action: e.target.value })}
+            >
+              {Object.entries(actions).map(([k, name]) => (
+                <option key={k} value={k}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            At
+            <input
+              type="text"
+              pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
+              placeholder="HH:MM"
+              title="24-hour time, HH:MM"
+              maxLength={5}
+              required
+              value={draft.time}
+              onChange={(e) => patch({ time: e.target.value })}
+            />
+          </label>
+          <label>
+            Time zone
+            <input
+              required
+              maxLength={100}
+              value={draft.timezone}
+              onChange={(e) => patch({ timezone: e.target.value })}
+            />
+          </label>
+        </div>
+        <fieldset>
+          <legend>Repeat</legend>
+          <label>
+            Days
+            <select
+              value={preset}
+              onChange={(e) => {
+                if (presets[e.target.value])
+                  patch({ days: [...presets[e.target.value]] });
+              }}
+            >
+              {Object.keys(presets).map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+              <option disabled>Custom</option>
+            </select>
+          </label>
+          <div className="actions schedule-days">
+            {weekdays.map((day, i) => (
+              <label key={day}>
+                <input
+                  type="checkbox"
+                  checked={draft.days.includes(i + 1)}
+                  onChange={(e) =>
+                    patch({
+                      days: e.target.checked
+                        ? [...draft.days, i + 1].sort((a, b) => a - b)
+                        : draft.days.filter((d) => d !== i + 1),
+                    })
+                  }
+                />
+                {day}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <label className="schedule-enabled">
+          <input
+            type="checkbox"
+            checked={draft.enabled}
+            onChange={(e) => patch({ enabled: e.target.checked })}
+          />{" "}
+          Enabled
+        </label>
+        <div className="actions">
+          <Button
+            type="submit"
+            disabled={change.isPending || !draft.target || !draft.days.length}
+          >
+            {draft.revision ? "Save changes" : "Add schedule"}
+          </Button>
+          {draft.revision > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDraft(blank())}
+            >
+              Cancel edit
+            </Button>
+          )}
+        </div>
+      </form>
+      {notice && <p role="status">{notice}</p>}
+      {change.error && <p role="alert">{change.error.message}</p>}
+      <h2>My schedules</h2>
+      {result.isError ? (
+        <p role="alert">{result.error.message}</p>
+      ) : result.isPending ? (
+        <p role="status">Loading schedules…</p>
+      ) : !result.data.schedules.length ? (
+        <p>No schedules yet.</p>
+      ) : (
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                {[
+                  "Character",
+                  "Action",
+                  "When",
+                  "Status",
+                  "Last occurrence",
+                  "Manage",
+                ].map((h) => (
+                  <th key={h}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {result.data.schedules.map((s) => {
+                const c = result.data.characters.find(
+                  (c) => c.id === s.character,
+                );
+                const name = s.all_owned
+                  ? "Every owned character"
+                  : c
+                    ? `${c.server} · ${c.name}`
+                    : "Character unavailable";
+                return (
+                  <tr key={s.id}>
+                    <td>{name}</td>
+                    <td>{actions[s.action]}</td>
+                    <td>
+                      {recurrence(s.days)} · {s.time}
+                      <br />
+                      <small>{s.timezone}</small>
+                    </td>
+                    <td>
+                      {s.enabled ? "Enabled" : "Paused"}
+                      {s.next_at !== null && (
+                        <>
+                          <br />
+                          <small>Next {when(s.next_at, s.timezone)}</small>
+                        </>
+                      )}
+                    </td>
+                    <td>
+                      {s.last_at === null
+                        ? "—"
+                        : `${when(s.last_at, s.timezone)} · ${s.last_count} queued`}
+                    </td>
+                    <td>
+                      <div className="actions">
+                        <Button
+                          variant="outline"
+                          disabled={!s.available || change.isPending}
+                          onClick={() => {
+                            setDraft(fromSchedule(s));
+                            setNotice("");
+                          }}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          variant="outline"
+                          disabled={!s.available || change.isPending}
+                          onClick={() =>
+                            change.mutate({
+                              kind: "save",
+                              data: { ...fromSchedule(s), enabled: !s.enabled },
+                            })
+                          }
+                        >
+                          {s.enabled ? "Pause" : "Resume"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          disabled={change.isPending}
+                          onClick={() =>
+                            change.mutate({ kind: "delete", data: s })
+                          }
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}

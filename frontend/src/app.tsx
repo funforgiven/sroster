@@ -1,5 +1,6 @@
 import { Notifications, NotificationLink } from "./reminders";
 import { WorldMap } from "./map";
+import { Schedules } from "./schedules";
 import { History } from "./history";
 import { Notes } from "./notes";
 import { ItemSearch } from "./items";
@@ -67,6 +68,7 @@ function Layout() {
                 <Link to="/map">World map</Link>
                 <Link to="/items">Items</Link>
                 <Link to="/history">History</Link>
+                <Link to="/schedules">Schedules</Link>
                 <Link to="/notes">Notes</Link>
                 <NotificationLink />
                 <Link to="/installations">Installations</Link>
@@ -169,6 +171,11 @@ const mapRoute = createRoute({
     return <WorldMap key={character ?? "fleet"} character={character} />;
   },
 });
+const schedules = createRoute({
+  getParentRoute: () => root,
+  path: "/schedules",
+  component: () => <Schedules csrf={useSession().data?.csrf_token ?? ""} />,
+});
 const history = createRoute({
   getParentRoute: () => root,
   path: "/history",
@@ -189,6 +196,7 @@ const router = createRouter({
     party,
     character,
     mapRoute,
+    schedules,
     history,
     items,
     notes,

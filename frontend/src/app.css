@@ -133,3 +133,37 @@
     flex-wrap: wrap;
   }
 }
+.schedule-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 1rem;
+}
+.schedule-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.schedule-form fieldset {
+  border: 0;
+  margin: 1rem 0;
+  padding: 0;
+}
+.schedule-form fieldset > label {
+  max-width: 12rem;
+}
+.schedule-form legend {
+  font-weight: 650;
+  margin-bottom: 0.4rem;
+}
+.schedule-days {
+  margin-top: 0.6rem;
+}
+.schedule-days label,
+.schedule-form .schedule-enabled {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.45rem;
+}
+.schedule-enabled {
+  margin: 1rem 0;
+}
