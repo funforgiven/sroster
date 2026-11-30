@@ -17,6 +17,7 @@ Include 3D in feature parity. Audit its behavior with the other features, and st
 - Apply SOLID where it helps the reader identify who owns a behavior. Keep transport, authorization rules, persistence and presentation responsibilities distinct. Introduce a trait or replaceable adapter when a second implementation or a concrete test boundary needs it.
 - Apply KISS and YAGNI. Prefer the simplest implementation that passes the current feature’s acceptance tests. Reuse an established component before adding a dependency, framework, abstraction, service or directory. Keep features small enough to review from input to output.
 - Record newly agreed product, architecture and operational decisions in the appropriate repository document as work proceeds. Use this file for standing rules, `README.md` for layout and running the project, and `PLAN.md` for dated evidence, gaps and acceptance checks. Keep secret values and personal authentication inputs out of all three.
+- Use [FEATURES.md](FEATURES.md) as the detailed implementation and acceptance catalog. Start with the relevant feature IDs and reuse recorded reference evidence across changes. Reopen the reference for a specific unknown when its answer affects the implementation. Update the catalog state alongside each feature and record dated verification in the plan.
 
 ## Development and operations
 

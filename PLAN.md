@@ -1,5 +1,7 @@
 # Sroster parity and release plan
 
+[FEATURES.md](FEATURES.md) is the detailed implementation catalog assembled from the signed-in audit, current source and project requirements. Use its stable feature IDs to choose work and track acceptance. This plan keeps the dated observations, operational evidence, sequencing and cutover criteria.
+
 ## Setup record — 2026-11-30
 
 | Check | Finding | Next verification |
