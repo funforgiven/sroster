@@ -597,6 +597,43 @@ body:has(.stream-page) {
 .roster-columns {
   margin: 0.7rem 0;
 }
+.roster-data-table {
+  table-layout: fixed;
+  white-space: normal;
+}
+.roster-data-table :is(th, td) {
+  overflow-wrap: anywhere;
+}
+.roster-data-table th.resizable-column {
+  position: relative;
+  padding-inline-end: 1.5rem;
+}
+.roster-column-resize {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 1.5rem;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.roster-column-resize::after {
+  content: "";
+  position: absolute;
+  inset-block: 0.6rem;
+  inset-inline-end: 0.4rem;
+  border-inline-end: 2px solid var(--line);
+}
+.roster-column-resize:is(:hover, :focus-visible)::after {
+  border-color: var(--mint);
+}
+.roster-column-resize:focus-visible {
+  outline: 1px solid var(--mint);
+  outline-offset: -2px;
+}
+.roster-column-resize[aria-disabled="true"] {
+  cursor: wait;
+}
 .roster-columns summary {
   color: var(--mint);
   cursor: pointer;

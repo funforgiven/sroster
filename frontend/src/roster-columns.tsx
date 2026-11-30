@@ -1,7 +1,10 @@
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
+import { defaultColumnWidth, withColumnWidth, type ColumnWidthLimits } from "./lib/roster-column-widths";
+import { useSession } from "./lib/session";
 import { display } from "./measurements";
 
 const path = "/api/roster/columns";
@@ -49,30 +52,54 @@ type Preferences = {
   required: string[];
   available: string[];
   defaults: string[];
+  widths?: Record<string, number>;
+  width_limits?: ColumnWidthLimits;
 };
 
 export function useRosterColumns(csrf: string) {
   const client = useQueryClient();
+  const locked = useSession().data?.user?.locked;
+  const editable = !!csrf && !locked;
+  const [preview, setPreview] = useState<{ column: string; width: number; revision: number } | null>(null);
+  useEffect(() => {
+    if (!editable) setPreview(null);
+  }, [editable]);
   const query = useQuery({
     queryKey: key,
     queryFn: () => api<Preferences>(path),
   });
   const save = useMutation({
-    mutationFn: ({
-      visible,
-      revision,
-    }: {
-      visible: string[];
-      revision: number;
-    }) =>
+    mutationFn: (settings: { visible: string[]; revision: number; widths?: Record<string, number> }) =>
       api<Preferences>(path, {
         method: "PUT",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-        body: JSON.stringify({ visible, revision }),
+        body: JSON.stringify(settings),
       }),
     onSuccess: (updated) => client.setQueryData(key, updated),
+    onSettled: () => setPreview(null),
   });
-  return { query, save };
+  const settings = query.data;
+  const savedWidths = settings?.widths ?? {};
+  const visiblePreview = editable && preview?.revision === settings?.revision ? preview : null;
+  const widths = visiblePreview ? { ...savedWidths, [visiblePreview.column]: visiblePreview.width } : savedWidths;
+  function previewWidth(column: string, width: number | null, revision: number) {
+    if (width === null) setPreview((previous) => previous?.column === column ? null : previous);
+    else if (editable && !save.isPending && settings?.revision === revision) setPreview({ column, width, revision });
+  }
+  function commitWidth(column: string, width: number | null, revision: number) {
+    if (!editable || save.isPending || !settings?.width_limits || settings.revision !== revision) {
+      previewWidth(column, null, revision);
+      return;
+    }
+    const updated = withColumnWidth(savedWidths, column, width);
+    if (updated[column] === savedWidths[column]) {
+      previewWidth(column, null, revision);
+      return;
+    }
+    setPreview({ column, width: updated[column] ?? defaultColumnWidth(column), revision });
+    save.mutate({ revision, visible: settings.visible, widths: updated });
+  }
+  return { query, save, editable, widths, previewWidth, commitWidth, previewing: visiblePreview !== null };
 }
 
 export function ColumnPicker({
@@ -84,10 +111,12 @@ export function ColumnPicker({
   const settings = query.data;
   if (!settings)
     return query.error ? <p role="alert">{query.error.message}</p> : null;
+  const disabled = !controls.editable || save.isPending || controls.previewing;
   return (
+    <>
     <details className="roster-columns">
       <summary>Columns</summary>
-      <fieldset disabled={save.isPending}>
+      <fieldset disabled={disabled}>
         <legend>Visible columns</legend>
         {settings.available.map((key) => {
           const checked = settings.visible.includes(key);
@@ -111,33 +140,34 @@ export function ColumnPicker({
           );
         })}
       </fieldset>
-      <Button
-        variant="outline"
-        disabled={save.isPending}
-        onClick={() =>
-          save.mutate({
+      <div className="actions">
+        <Button variant="outline" disabled={disabled} onClick={() => save.mutate({
+          revision: settings.revision,
+          visible: settings.defaults,
+        })}>Restore default columns</Button>
+        {settings.widths && Object.keys(settings.widths).length > 0 &&
+          <Button variant="outline" disabled={disabled} onClick={() => save.mutate({
             revision: settings.revision,
-            visible: settings.defaults,
-          })
-        }
-      >
-        Restore default columns
-      </Button>
-      {save.error && (
-        <p role="alert">
-          {save.error.message}{" "}
-          <Button
-            variant="outline"
-            onClick={() => {
-              save.reset();
-              void query.refetch();
-            }}
-          >
-            Reload columns
-          </Button>
-        </p>
-      )}
+            visible: settings.visible,
+            widths: {},
+          })}>Reset column widths</Button>}
+      </div>
     </details>
+    {save.error && (
+      <p role="alert">
+        {save.error.message}{" "}
+        <Button
+          variant="outline"
+          onClick={() => {
+            save.reset();
+            void query.refetch();
+          }}
+        >
+          Reload columns
+        </Button>
+      </p>
+    )}
+    </>
   );
 }
 

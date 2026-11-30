@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { GrantForm } from "./management";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -8,6 +8,8 @@ import {
   columnTitle,
   columnCell,
 } from "./roster-columns";
+import { ColumnResize } from "./roster-column-resize";
+import { defaultColumnWidth } from "./lib/roster-column-widths";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 
@@ -59,23 +61,43 @@ function RosterTable({
   members,
   now,
   move,
-  columns,
+  controls,
   selection,
 }: {
   members: Character[];
   now: number;
-  columns: string[];
+  controls: ReturnType<typeof useRosterColumns>;
   selection?: Selection;
   move?: (first: number, second: number) => void;
 }) {
+  const tableId = useId();
+  const settings = controls.query.data;
+  const limits = settings?.width_limits;
+  const dimensions = (settings?.visible ?? initialColumns).map((column) => ({
+    column, width: controls.widths[column] ?? defaultColumnWidth(column),
+  }));
+  const width = dimensions.reduce((sum, track) => sum + track.width, 0) + (selection ? 44 : 0) + (move ? 112 : 0);
   return (
     <div className="table-scroll">
-      <table>
+      <table id={tableId} className="roster-data-table" style={{ width }}>
+        <colgroup>
+          {selection && <col style={{ width: 44 }} />}
+          {dimensions.map(({ column, width }) => <col key={column} style={{ width }} />)}
+          {move && <col style={{ width: 112 }} />}
+        </colgroup>
         <thead>
           <tr>
             {selection && <th scope="col" aria-label="Selection" />}
-            {columns.map((key) => (
-              <th key={key}>{columnTitle(key)}</th>
+            {dimensions.map(({ column, width }) => (
+              <th key={column} scope="col" className={controls.editable && limits ? "resizable-column" : undefined}>
+                {columnTitle(column)}
+                {controls.editable && settings && limits && <ColumnResize
+                  label={columnTitle(column)} table={tableId} width={width} limits={limits}
+                  revision={settings.revision} disabled={controls.save.isPending}
+                  preview={(next, revision) => controls.previewWidth(column, next, revision)}
+                  commit={(next, revision) => controls.commitWidth(column, next, revision)}
+                />}
+              </th>
             ))}
             {move && <th>Order</th>}
           </tr>
@@ -92,8 +114,8 @@ function RosterTable({
                   />
                 </td>
               )}
-              {columns.map((key) => (
-                <td key={key}>{columnCell(key, m, now)}</td>
+              {dimensions.map(({ column }) => (
+                <td key={column}>{columnCell(column, m, now)}</td>
               ))}
               {move && (
                 <td className="move-controls">
@@ -198,7 +220,6 @@ export function OrganizedRoster({
 }) {
   const queries = useQueryClient();
   const controls = useRosterColumns(csrf);
-  const columns = controls.query.data?.visible ?? initialColumns;
   const current = useQuery({
     meta: { characterAccess: true },
     queryKey,
@@ -255,7 +276,7 @@ export function OrganizedRoster({
     return (
       <>
         {current.error && <p role="alert">{current.error.message}</p>}
-        <RosterTable columns={columns} members={members} now={now} />
+        <RosterTable controls={controls} members={members} now={now} />
       </>
     );
   const rank = new Map(org.order.map((id, i) => [id, i]));
@@ -494,7 +515,7 @@ export function OrganizedRoster({
             {!group.collapsed &&
               (rows.length ? (
                 <RosterTable
-                  columns={columns}
+                  controls={controls}
                   members={rows}
                   selection={selection}
                   now={now}
@@ -510,7 +531,7 @@ export function OrganizedRoster({
         <>
           {org.groups.length > 0 && <h2>Ungrouped</h2>}
           <RosterTable
-            columns={columns}
+            controls={controls}
             members={ungrouped}
             selection={selection}
             now={now}

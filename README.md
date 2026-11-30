@@ -116,6 +116,8 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Training area → Script** can assign a compatible walk script from your saved library for the character’s server. Enable `"training_script"` under that character’s publisher `settings`. Review the script, character, active camp and profile before sending it. Keep the publisher’s `Config/SrosterTrainingScripts` folder with phBot’s profiles when migrating a PC that uses these assignments. [Script assignment API](docs/api.md#assign-a-saved-walk-script)
 
+On the **Characters** roster, drag a column heading’s handle to resize it. Focus a handle and use the left and right arrows for keyboard adjustments. Double-click or press Enter on a handle to reset that column. **Columns → Reset column widths** resets all widths. Widths follow the signed-in player across groups and devices. [Roster API](docs/api.md#roster-columns-and-progress-estimates)
+
 ## Character sharing
 
 Open your display name in the header to set an **Account** nickname. People sharing characters with you see it in their grant list. Clearing the nickname restores the display name supplied by ZITADEL.
