@@ -613,6 +613,63 @@ class PublisherTests(unittest.TestCase):
             self.plugin.disconnected()
             worker.assert_not_called()
 
+    def test_reverse_checks_current_scrolls_destinations_and_session_before_using_native_api(self):
+        from uuid import uuid4
+        me = {"server": "Legion", "name": "Blade"}
+        entry = {**me, "reverse_party": True, "reverse_places": ["Hotan", "Jangan"]}
+        config = {**self.config, "command_characters": [entry]}
+        scope = self.plugin.event_scope(config, "Legion", "Blade", 17)
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        inventory = self.plugin.get_inventory.return_value["items"]
+        inventory[14] = {"name": "Localized scroll", "servername": self.plugin.REVERSE_SCROLL, "quantity": 3}
+        inventory[15] = {"servername": "ITEM_ETC_SCROLL_RETURN_02", "quantity": 7}
+        party = self.plugin.get_party.return_value
+        party[2].update(player_id=0, hp_percent=7)
+        party[3] = {"name": "Down", "hp_percent": 0}
+
+        def run(mode, *, count=3, epoch=None, **target):
+            command = {**me, "id": str(uuid4()), "action": "reverse_return", "expires": int(time.time()) + 50,
+                       "_local_session": (scope, self.plugin.game_epoch if epoch is None else epoch),
+                       "parameters": {"mode": mode, "expected_scrolls": count, **target}}
+            self.plugin.CONFIG.write_text(json.dumps(config))
+            self.plugin.pending.put((config, me, command))
+            self.plugin.handle_command()
+            self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+            return worker.call_args.kwargs["args"][-1]
+
+        with patch.object(self.plugin.phBot, "reverse_return", create=True, return_value=False) as native, \
+             patch.object(self.plugin.threading, "Thread") as worker:
+            self.assertEqual(self.plugin.reverse_options(config, me), {})
+            self.assertFalse(run("last_return"))
+            entry["actions"] = ["reverse_return"]
+            self.assertEqual(self.plugin.reverse_options(config, me),
+                             {"reverse_scrolls": 3, "reverse_busy": False,
+                              "reverse_party_targets": ["Bard"], "reverse_places": ["Hotan", "Jangan"]})
+            self.assertFalse(run("last_return", epoch=self.plugin.game_epoch + 1))
+            self.assertFalse(run("last_return", count=7))
+            self.assertFalse(run("last_death", target="Hotan"))
+            self.assertFalse(run("party_member", target="Down"))
+            self.assertFalse(run("place", target="Samarkand"))
+            native.assert_not_called()
+            self.assertFalse(run("last_return"))
+            native.assert_called_with(0, "")
+            self.assertFalse(run("last_death"))
+            native.assert_called_with(1, "")
+            self.assertFalse(run("party_member", target="Bard"))
+            native.assert_called_with(2, "Bard")
+            native.return_value = True
+            self.assertTrue(run("place", target="Hotan"))
+            native.assert_called_with(3, "Hotan")
+            self.assertTrue(self.plugin.reverse_options(config, me)["reverse_busy"])
+            self.assertFalse(run("last_return"))
+            self.assertEqual(native.call_count, 4)
+            self.plugin.next_reverse = 0
+            del party[2]
+            self.assertFalse(run("party_member", target="Bard"))
+            inventory[14]["quantity"] = 2
+            self.assertFalse(run("place", target="Hotan"))
+            self.assertEqual(native.call_count, 4)
+
     def test_sort_requires_current_character_opt_in_and_reports_slots_after_ack(self):
         from uuid import uuid4
 

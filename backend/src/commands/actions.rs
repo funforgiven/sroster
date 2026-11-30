@@ -142,12 +142,66 @@ impl Trace {
     }
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ReverseMode {
+    LastReturn,
+    LastDeath,
+    PartyMember,
+    Place,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ReverseReturn {
+    mode: ReverseMode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
+    expected_scrolls: u32,
+}
+
+impl ReverseReturn {
+    fn parse(parameters: Value) -> Result<Self> {
+        let invalid = || {
+            ApiError(StatusCode::BAD_REQUEST, "Choose a valid reverse destination and scroll count.")
+        };
+        let command: Self = serde_json::from_value(parameters).map_err(|_| invalid())?;
+        let valid_target = match (command.mode, command.target.as_deref()) {
+            (ReverseMode::LastReturn | ReverseMode::LastDeath, None) => true,
+            (ReverseMode::PartyMember, Some(name)) => crate::telemetry::trace_player(name),
+            (ReverseMode::Place, Some(place)) => crate::telemetry::label(place, 120) && place == place.trim(),
+            _ => false,
+        };
+        if !valid_target || command.expected_scrolls == 0 {
+            return Err(invalid());
+        }
+        Ok(command)
+    }
+
+    fn matches(&self, report: &Value) -> bool {
+        if report["dead"] == true || report["reverse_busy"] != false
+            || report["reverse_scrolls"].as_u64() != Some(u64::from(self.expected_scrolls))
+        {
+            return false;
+        }
+        let choices = match self.mode {
+            ReverseMode::LastReturn | ReverseMode::LastDeath => return true,
+            ReverseMode::PartyMember => &report["reverse_party_targets"],
+            ReverseMode::Place => &report["reverse_places"],
+        };
+        choices.as_array().is_some_and(|choices| {
+            choices.iter().filter_map(Value::as_str).any(|name| Some(name) == self.target.as_deref())
+        })
+    }
+}
+
 pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
     match action {
         "set_training_radius" => Ok(serde_json::json!(RadiusChange::parse(value)?)),
         "set_training_area" => Ok(serde_json::json!(AreaChange::parse(value)?)),
         "set_profile" => Ok(serde_json::json!(ProfileChange::parse(value)?)),
         "start_trace" => Ok(serde_json::json!(Trace::parse(value)?)),
+        "reverse_return" => Ok(serde_json::json!(ReverseReturn::parse(value)?)),
         "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "sort_inventory" | "stop_trace"
             if value.as_object().is_some_and(|o| o.is_empty()) =>
         {
@@ -171,6 +225,7 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
         "sort_inventory" => report["sort_controls"] == true,
         "start_trace" => Trace::parse(parameters.clone()).is_ok_and(|trace| trace.matches(report)),
         "stop_trace" => report["stop_trace_controls"] == true,
+        "reverse_return" => ReverseReturn::parse(parameters.clone()).is_ok_and(|command| command.matches(report)),
         "set_profile" => ProfileChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report)),
         "set_training_area" => AreaChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report)),
         "set_training_radius" => {

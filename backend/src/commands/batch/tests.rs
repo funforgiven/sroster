@@ -8,6 +8,90 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 #[tokio::test]
+async fn reverse_batches_validate_each_scroll_count_and_recheck_eligible_targets() {
+    let (_tmp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let measurements = json!({"bot_controls":true,"reverse_scrolls":3,"reverse_busy":false,
+        "reverse_party_targets":["Bard","Bard"," Unknown",""],"reverse_places":["Hotan","Jangan"]});
+    let blade = crate::telemetry::clean(50, measurements.as_object().unwrap());
+    assert_eq!(blade["reverse_party_targets"], json!(["Bard"]));
+    assert_eq!(blade["reverse_places"], json!(["Hotan","Jangan"]));
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [json!(blade).to_string()])?;
+        db.execute_batch(r#"
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Bard','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),
+                '{"bot_controls":true,"reverse_scrolls":1,"reverse_busy":false,"reverse_places":["Hotan"]}','[]');
+            INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('play',2,2);
+        "#)?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let send = async |path: &str, data: Value| {
+        service.clone().oneshot(Request::post(path)
+            .header("cookie", format!("sroster_session={viewer}"))
+            .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+            .body(Body::from(data.to_string())).unwrap()).await.unwrap()
+    };
+    let claim = async |name: &str| {
+        let result = service.clone().oneshot(Request::post("/v1/commands/next")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"server":"Legion","name":name}).to_string())).unwrap()).await.unwrap();
+        assert_eq!(result.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(result.into_body(), 8192).await.unwrap())
+            .unwrap()["command"].clone()
+    };
+    let single = "/api/characters/1/commands";
+    let batch = "/api/commands/batch";
+    let command = |parameters: Value| json!({"action":"reverse_return","request_id":Uuid::new_v4(),"parameters":parameters});
+    assert_eq!(send(single, command(json!({"mode":"last_return","expected_scrolls":3}))).await.status(), 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    for invalid in [json!({"mode":"last_death","expected_scrolls":3,"target":"Bard"}),
+        json!({"mode":"place","expected_scrolls":3}), json!({"mode":"last_death","expected_scrolls":0})] {
+        assert_eq!(send(single, command(invalid)).await.status(), 400);
+    }
+    let party = |target: &str| command(json!({"mode":"party_member","target":target,"expected_scrolls":3}));
+    assert_eq!(send(single, party("Visitor")).await.status(), 409);
+    assert_eq!(send(single, party("Bard")).await.status(), 202);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.reverse_party_targets') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert!(claim("Blade").await.is_null());
+
+    let data = json!({"action":"reverse_return","targets":[
+        {"character":1,"request_id":Uuid::new_v4(),"parameters":{"mode":"place","target":"Hotan","expected_scrolls":3}},
+        {"character":2,"request_id":Uuid::new_v4(),"parameters":{"mode":"place","target":"Hotan","expected_scrolls":1}}
+    ]});
+    let mut stale = data.clone();
+    stale["targets"][1]["parameters"]["expected_scrolls"] = json!(3);
+    assert_eq!(send(batch, stale).await.status(), 409);
+    assert!(claim("Blade").await.is_null());
+    let accepted = send(batch, data.clone()).await;
+    let replay = send(batch, data.clone()).await;
+    assert_eq!(accepted.status(), 202);
+    assert_eq!(replay.status(), 202);
+    assert_eq!(to_bytes(accepted.into_body(), 8192).await.unwrap(),
+        to_bytes(replay.into_body(), 8192).await.unwrap());
+
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.reverse_busy',json('true')) WHERE id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert!(claim("Bard").await.is_null());
+    let dispatched = claim("Blade").await;
+    assert_eq!(dispatched["action"], "reverse_return");
+    assert_eq!(dispatched["parameters"], data["targets"][0]["parameters"]);
+    assert!(claim("Blade").await.is_null());
+}
+
+#[tokio::test]
 async fn training_area_batches_use_each_current_profile_camp_and_revision() {
     let (_tmp, app, viewer) = fixture().await;
     let field = "a".repeat(64);

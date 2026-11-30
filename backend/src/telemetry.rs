@@ -198,6 +198,22 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         out.insert("trace_targets".into(), json!(targets));
         out.insert("trace_targets_source".into(), json!(source));
     }
+    if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
+        && let Some(scrolls) = input.get("reverse_scrolls").and_then(Value::as_u64)
+            .filter(|&n| u32::try_from(n).is_ok())
+        && let Some(busy) = input.get("reverse_busy").and_then(Value::as_bool)
+    {
+        out.insert("reverse_scrolls".into(), json!(scrolls));
+        out.insert("reverse_busy".into(), json!(busy));
+        for (key, limit) in [("reverse_party_targets", 64), ("reverse_places", 120)] {
+            if let Some(values) = input.get(key).and_then(Value::as_array) {
+                let names = values.iter().take(128).filter_map(Value::as_str)
+                    .filter(|name| label(name, limit) && *name == name.trim())
+                    .collect::<BTreeSet<_>>();
+                out.insert(key.into(), json!(names));
+            }
+        }
+    }
     for key in ["buffs", "mobs"] {
         if let Some(list) = input.get(key).and_then(Value::as_array) {
             out.insert(

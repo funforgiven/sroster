@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 7 {
+    if version >= 20 {
         return Ok((false, false));
     }
     let commands = tx
@@ -95,14 +95,15 @@ mod tests {
 
     #[test]
     fn upgrading_keeps_queue_order_schedule_links_and_original_accounts() {
-        for version in [1, 2, 3, 4, 5, 6] {
+        for version in [1, 2, 3, 4, 5, 6, 19] {
             check_command_upgrade(version);
         }
     }
 
     fn check_command_upgrade(version: i64) {
         let mut db = Connection::open_in_memory().unwrap();
-        let schema = include_str!("../schema.sql").replace(",'start_trace','stop_trace'", "");
+        let schema = include_str!("../schema.sql").replace(",'reverse_return'", "");
+        let schema = if version < 7 { schema.replace(",'start_trace','stop_trace'", "") } else { schema };
         let schema = if version < 6 { schema.replace(",'set_training_area'", "") } else { schema };
         let schema = if version < 5 { schema.replace(",'set_profile'", "") } else { schema };
         let schema = if version < 3 { schema.replace(",'sort_inventory'", "") } else { schema };
@@ -120,6 +121,10 @@ mod tests {
             INSERT INTO schedules VALUES('daily',1,1,'start_bot',600,127,'UTC',1,4,36000,10,1);
             INSERT INTO schedule_commands VALUES('daily','scoped');").unwrap();
         db.pragma_update(None, "user_version", version).unwrap();
+        if version == 19 {
+            db.execute_batch("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES('previous-trace','req-4',1,1,1,'stop_trace','queued',0,60);").unwrap();
+        }
         initialize(&mut db).unwrap();
         assert_eq!(
             db.query_row(
@@ -152,7 +157,12 @@ mod tests {
         assert_eq!(db.query_row("SELECT s.revision FROM schedules s JOIN schedule_commands x ON x.schedule=s.id WHERE x.command='scoped'",[],|r|r.get::<_,i64>(0)).unwrap(),4);
         db.execute_batch("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
             VALUES('next','req-3',1,1,1,'start_trace','queued',0,60);
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('reverse','req-5',1,1,1,'reverse_return','queued',0,60);
             UPDATE schedules SET action='disconnect';").unwrap();
+        if version == 19 {
+            assert_eq!(db.query_row("SELECT action FROM gameplay_commands WHERE id='previous-trace'", [], |r| r.get::<_, String>(0)).unwrap(), "stop_trace");
+        }
         assert_eq!(
             db.query_row(
                 "SELECT account FROM command_accounts WHERE command='next'",
@@ -172,7 +182,7 @@ mod tests {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
                 .unwrap(),
-            19
+            20
         );
     }
 }

@@ -69,6 +69,7 @@ route_worker = None
 pending_route = queue.Queue(maxsize=1)
 next_route_poll = 0
 last_route_attempt = float("-inf")
+next_reverse = 0
 active_config = None
 last_containers = None
 last_social = None
@@ -1549,14 +1550,92 @@ OPTIONAL_ACTIONS = {
     "sort_inventory": "sort_inventory",
     "start_trace": "start_trace",
     "stop_trace": "stop_trace",
+    "reverse_return": "reverse_return",
 }
 
 
+def action_entry(config, me, action):
+    characters = config.get("command_characters")
+    if not isinstance(characters, list) or not callable(getattr(phBot, OPTIONAL_ACTIONS[action], None)):
+        return None
+    return next((
+        entry for entry in characters
+        if matches([entry], me) and isinstance(entry.get("actions"), list) and action in entry["actions"]
+    ), None)
+
+
 def action_enabled(config, me, action):
-    return callable(getattr(phBot, OPTIONAL_ACTIONS[action], None)) and any(
-        matches([entry], me) and isinstance(entry.get("actions"), list) and action in entry["actions"]
-        for entry in (config.get("command_characters") or [])
-    )
+    return action_entry(config, me, action) is not None
+
+
+# phBot's reverse API takes these native modes and exact party or place names.
+REVERSE_MODES = {"last_return": 0, "last_death": 1, "party_member": 2, "place": 3}
+REVERSE_SCROLL = "ITEM_MALL_REVERSE_RETURN_SCROLL"
+REVERSE_WAIT = 90
+
+
+def reverse_options(config, me):
+    entry = action_entry(config, me, "reverse_return")
+    if entry is None:
+        return {}
+    bag = optional_read("get_inventory")
+    if not isinstance(bag, dict) or not isinstance(bag.get("items"), list):
+        return {}
+    count = 0
+    for item in bag["items"]:
+        if isinstance(item, dict) and item.get("servername") == REVERSE_SCROLL:
+            quantity = item.get("quantity")
+            if type(quantity) is not int or quantity <= 0:
+                return {}
+            count += quantity
+    if count > 2**32 - 1:
+        return {}
+    result = {"reverse_scrolls": count, "reverse_busy": time.monotonic() < next_reverse}
+    places = entry.get("reverse_places")
+    if isinstance(places, list) and 0 < len(places) <= 128 and all(
+        valid_label(place) and place == place.strip() for place in places
+    ):
+        result["reverse_places"] = sorted(set(places))
+    if entry.get("reverse_party") is True:
+        party = optional_read("get_party")
+        if isinstance(party, dict):
+            names = [player.get("name") for player in party.values()
+                     if isinstance(player, dict) and player.get("hp_percent") != 0]
+            result["reverse_party_targets"] = sorted({name for name in names
+                if valid_label(name, 64) and name == name.strip() and name != me["name"]})[:128]
+    return result
+
+
+def use_reverse(config, me, cmd):
+    global next_reverse, next_report
+    parameters = cmd.get("parameters")
+    if not isinstance(parameters, dict) or me.get("dead") is True:
+        return False
+    mode = parameters.get("mode")
+    if not isinstance(mode, str) or mode not in REVERSE_MODES:
+        return False
+    target_key = {"party_member": "reverse_party_targets", "place": "reverse_places"}.get(mode)
+    keys = {"mode", "expected_scrolls"}
+    if target_key is not None:
+        keys.add("target")
+    expected = parameters.get("expected_scrolls")
+    if set(parameters) != keys or type(expected) is not int or expected <= 0:
+        return False
+    current = reverse_options(config, me)
+    if (current.get("reverse_busy") is not False or current.get("reverse_scrolls") != expected
+            or not same_game_session(config, me, cmd)):
+        return False
+    target = parameters.get("target", "")
+    if target_key is not None and target not in current.get(target_key, []):
+        return False
+    now = time.monotonic()
+    # An accepted or uncertain native call can spend a scroll before inventory catches up.
+    next_reverse = now + REVERSE_WAIT
+    next_report = now + 1
+    result = phBot.reverse_return(REVERSE_MODES[mode], target)
+    if result is False:
+        next_reverse = 0
+    return result is True
 
 
 def trace_targets(me):
@@ -1757,6 +1836,8 @@ def handle_command():
                 success = change_profile(cfg, me, cmd)
             elif cmd.get("action") in ("start_trace", "stop_trace"):
                 success = change_trace(cfg, me, cmd)
+            elif cmd.get("action") == "reverse_return":
+                success = use_reverse(cfg, me, cmd)
             elif cmd.get("parameters", {}) == {}:
                 name = cmd.get("action")
                 if action:
@@ -1782,7 +1863,11 @@ def handle_command():
                             return
     except Exception:
         success = False
-    threading.Thread(target=acknowledge, args=(config, target, command_id, success), daemon=True).start()
+    ack_options = {}
+    if cmd.get("action") == "reverse_return" and cmd.get("_local_session"):
+        ack_options["expected_credential"] = cmd["_local_session"][0][-1]
+    threading.Thread(target=acknowledge, args=(config, target, command_id, success),
+                     kwargs=ack_options, daemon=True).start()
 
 
 def event_loop():
@@ -1821,6 +1906,7 @@ def event_loop():
                     if action_enabled(active_config, me, "start_trace"):
                         choices, source = trace_targets(me)
                         payload.update(trace_targets=choices, trace_targets_source=source)
+                    payload.update(reverse_options(active_config, me))
                     payload["route_walk"] = route_enabled(active_config, me, "walking")
                     payload["route_teleports"] = route_enabled(active_config, me, "allow_teleports")
                     protection = None
