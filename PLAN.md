@@ -216,7 +216,7 @@ The following rows use the Blade’s authorized Mirror Dimension scene. The plug
 
 | Viewer entry or behavior | Reference outcome | Sroster acceptance after the non-3D milestones | Evidence |
 | --- | --- | --- | --- |
-| Asset loading | The images stage showed 134 ready files and 53% progress, then the terrain appeared. | Load a new test area, verify progress, reopen a cached area and compare the two paths. | Exercised |
+| Asset loading | On first open the images stage showed 134 ready files at 53%, then the terrain appeared. On two later opens of the same authorized Mirror Dimension scene, progress reached 67% and the viewer reported 196 ready files, waiting for the server. The second check ended by returning to Map. | Verify first-load progress, cached reopens and recovery when the asset server stops advancing. | First render exercised. Cached reopen attempted twice, neither returned to terrain during observation. |
 | Local character HUD | Name, level, HP, MP and active buff icons appeared over the canvas. | Reconcile the four measurements and buff list with the same live character report. | Exercised |
 | Party rendering | Party members had distinct labels and moving models over the terrain. Guild names and animated rings were visible. | Compare same-tick positions, nameplates and effects for two party members. | Exercised |
 | Owned and shared appearance | The viewer describes real equipment for owned and shared characters. | Compare worn items for an owned character and an explicitly shared character. | Observed only |
