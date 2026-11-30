@@ -12,6 +12,8 @@ export default defineConfig({
     host: "localhost",
     port: 8000,
     strictPort: true,
+    // Editors and formatters can issue several writes for one saved module.
+    watch: { awaitWriteFinish: { stabilityThreshold: 180, pollInterval: 30 } },
     proxy: {
       "/api": { target: backend, ws: true },
       "/auth": { target: backend },
