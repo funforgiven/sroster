@@ -1,3 +1,4 @@
+mod alerts;
 mod auth;
 mod commands;
 mod containers;
@@ -138,6 +139,13 @@ fn router(state: db::App) -> Router {
         .route("/api/links/{id}/revoke", post(sharing::revoke_link))
         .route("/api/public/profile", get(sharing::public_profile))
         .merge(publisher_routes())
+        .route(
+            "/api/alerts/settings",
+            get(alerts::settings).put(alerts::save),
+        )
+        .route("/api/alerts", get(alerts::inbox))
+        .route("/api/alerts/{id}/read", post(alerts::read))
+        .route("/api/alerts/test", post(alerts::test_delivery))
         .route("/api/notifications", get(reminders::notifications))
         .route("/api/notifications/read", post(reminders::mark_read))
         .route("/api/notes", get(notes::list))

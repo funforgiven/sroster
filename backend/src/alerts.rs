@@ -1,0 +1,224 @@
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+use crate::{
+    auth,
+    db::{ApiError, App, Result},
+    roster::VISIBLE,
+};
+
+const KINDS: &[&str] = &[
+    "level_up",
+    "death",
+    "repeated_deaths",
+    "transport_death",
+    "attack",
+    "gm",
+    "unique",
+    "alchemy",
+    "rare_drop",
+    "drop",
+];
+const DEFAULTS: &[&str] = &[
+    "level_up",
+    "death",
+    "repeated_deaths",
+    "transport_death",
+    "attack",
+    "gm",
+    "unique",
+    "rare_drop",
+];
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preferences {
+    revision: i64,
+    in_app: bool,
+    shared: bool,
+    kinds: Vec<String>,
+}
+
+fn preferences(db: &Connection, player: i64) -> Result<Preferences> {
+    let row = db
+        .query_row(
+            "SELECT revision,in_app,shared,kinds FROM alert_preferences WHERE player=?1",
+            [player],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, bool>(1)?,
+                    r.get::<_, bool>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((revision, in_app, shared, raw)) = row else {
+        return Ok(Preferences {
+            revision: 0,
+            in_app: true,
+            shared: false,
+            kinds: DEFAULTS.iter().map(|s| s.to_string()).collect(),
+        });
+    };
+    Ok(Preferences {
+        revision,
+        in_app,
+        shared,
+        kinds: serde_json::from_str(&raw).map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Alert settings unavailable.",
+            )
+        })?,
+    })
+}
+
+pub async fn settings(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let player = auth::user(&app, &headers).await?;
+    let prefs = app.db(move |db| preferences(db, player.id)).await?;
+    Ok(Json(json!({"settings":prefs,"available":KINDS})))
+}
+pub async fn save(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(mut prefs): Json<Preferences>,
+) -> Result<Json<Value>> {
+    let user = auth::writer(&app, &headers).await?;
+    let mut unique = HashSet::new();
+    if prefs
+        .kinds
+        .iter()
+        .any(|k| !KINDS.contains(&k.as_str()) || !unique.insert(k))
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Unknown or duplicate alert rule.",
+        ));
+    }
+    let saved=app.db(move|db|{
+        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let previous=preferences(&tx,user.id)?;
+        if previous.revision!=prefs.revision {return Err(ApiError(StatusCode::CONFLICT,"Alert settings changed in another session."));}
+        prefs.revision+=1;
+        tx.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES(?1,?2,?3,?4,?5)
+            ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,in_app=excluded.in_app,shared=excluded.shared,kinds=excluded.kinds",
+            params![user.id,prefs.revision,prefs.in_app,prefs.shared,json!(prefs.kinds).to_string()])?;
+        tx.commit()?;Ok(prefs)
+    }).await?;
+    Ok(Json(json!({"settings":saved,"available":KINDS})))
+}
+
+/// Run inside the transaction that first accepted the source event.
+pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
+    if !KINDS.contains(&kind) {
+        return Ok(());
+    }
+    deliver(db, event, kind)?;
+    if kind == "death" {
+        let repeated:bool=db.query_row("SELECT (SELECT count(*) FROM character_events d WHERE d.character=e.character
+            AND d.account IS e.account AND d.kind='death' AND d.at BETWEEN e.at-1800 AND e.at)>=3 FROM character_events e WHERE id=?1",
+            [event],|r|r.get(0))?;
+        if repeated {
+            deliver(db, event, "repeated_deaths")?;
+        }
+    }
+    Ok(())
+}
+
+fn deliver(db: &Connection, event: i64, kind: &str) -> Result<()> {
+    // Select recipients at delivery time. Shared events use an opt-in and
+    // the same account/character scope as private history.
+    db.execute("WITH source AS (
+        SELECT e.id,e.at,e.account,c.id AS character,c.owner_id,c.account_id FROM character_events e
+        JOIN sroster_character c ON c.id=e.character WHERE e.id=?1
+    ), recipients AS (
+        SELECT s.owner_id AS recipient FROM source s
+        UNION SELECT g.grantee_id FROM source s JOIN sroster_friendgrant g ON (g.character_id=s.character OR g.account_id=s.account_id)
+          JOIN alert_preferences p ON p.player=g.grantee_id AND p.shared=1 WHERE s.account IS s.account_id
+    )
+    INSERT INTO gameplay_alerts(recipient,event,kind,at)
+    SELECT r.recipient,s.id,?2,s.at FROM recipients r CROSS JOIN source s LEFT JOIN alert_preferences p ON p.player=r.recipient
+    WHERE coalesce(p.in_app,1)=1 AND EXISTS(SELECT 1 FROM json_each(coalesce(p.kinds,?3)) WHERE value=?2)
+        AND (?2!='repeated_deaths' OR NOT EXISTS(SELECT 1 FROM gameplay_alerts a JOIN character_events d ON d.id=a.event
+           WHERE a.recipient=r.recipient AND a.kind=?2 AND d.character=s.character AND d.account IS s.account AND abs(d.at-s.at)<1800))
+    ON CONFLICT(recipient,event,kind) DO NOTHING",params![event,kind,json!(DEFAULTS).to_string()])?;
+    Ok(())
+}
+
+fn visible() -> String {
+    format!(
+        "a.recipient=?1 AND (a.event IS NULL OR ({VISIBLE} AND (c.owner_id=?1 OR e.account IS c.account_id)))"
+    )
+}
+const SOURCES: &str = "FROM gameplay_alerts a LEFT JOIN character_events e ON e.id=a.event LEFT JOIN sroster_character c ON c.id=e.character";
+
+pub async fn inbox(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = auth::user(&app, &headers).await?;
+    Ok(Json(app.db(move|db|{
+        let tx=db.transaction()?;
+        let scope=visible();
+        let unread:i64=tx.query_row(&format!("SELECT count(*) {SOURCES} WHERE {scope} AND a.read_at IS NULL"),[user.id],|r|r.get(0))?;
+        let mut query=tx.prepare(&format!("SELECT a.id,a.kind,a.at,a.read_at IS NOT NULL,c.id,c.name,c.server,e.label,e.amount
+            {SOURCES} WHERE {scope} ORDER BY a.at DESC,a.id DESC LIMIT 100"))?;
+        let rows=query.query_map([user.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?,
+            "read":r.get::<_,bool>(3)?,"character":r.get::<_,Option<i64>>(4)?,"name":r.get::<_,Option<String>>(5)?,"server":r.get::<_,Option<String>>(6)?,
+            "label":r.get::<_,Option<String>>(7)?,"amount":r.get::<_,Option<i64>>(8)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!({"unread":unread,"alerts":rows}))
+    }).await?))
+}
+
+pub async fn read(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<StatusCode> {
+    let user = auth::writer(&app, &headers).await?;
+    app.db(move |db| {
+        let changed = db.execute(
+            &format!(
+                "UPDATE gameplay_alerts SET read_at=coalesce(read_at,unixepoch()) WHERE id IN (
+            SELECT a.id {SOURCES} WHERE a.id=?2 AND {})",
+                visible()
+            ),
+            params![user.id, id],
+        )?;
+        if changed == 0 {
+            return Err(ApiError(StatusCode::NOT_FOUND, "Alert unavailable."));
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+pub async fn test_delivery(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode> {
+    let user = auth::writer(&app, &headers).await?;
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !preferences(&tx, user.id)?.in_app {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "In-app alerts are disabled.",
+            ));
+        }
+        tx.execute(
+            "INSERT INTO gameplay_alerts(recipient,kind,at) VALUES(?1,'test',unixepoch())",
+            [user.id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
+    .await?;
+    Ok(StatusCode::CREATED)
+}
+
+#[cfg(test)]
+mod tests;

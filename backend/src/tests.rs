@@ -1120,6 +1120,27 @@ async fn history_records_transitions_once_and_checks_the_current_grant_on_every_
             204
         );
     }
+    app.db(|db| {
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM gameplay_alerts WHERE recipient=1 AND kind='rare_drop'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            55
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM gameplay_alerts WHERE recipient=1 AND kind='level_up'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            1
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
     let invalid = json!([{"at":now,"kind":"private_chat","id":uuid::Uuid::new_v4()}]);
     assert_eq!(
         api.clone()

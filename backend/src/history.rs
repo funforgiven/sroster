@@ -24,7 +24,7 @@ pub fn record_report(
     values: &Value,
 ) -> Result<()> {
     let add = |kind: &str, amount: Option<i64>, prior: Option<i64>| -> Result<()> {
-        db.execute(
+        let inserted = db.execute(
             "INSERT INTO character_events(character,account,event_key,at,kind,amount,previous)
            VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING",
             params![
@@ -37,6 +37,9 @@ pub fn record_report(
                 prior
             ],
         )?;
+        if inserted == 1 {
+            crate::alerts::event(db, db.last_insert_rowid(), kind)?;
+        }
         Ok(())
     };
     let previous = old.filter(|old| old.account == account);
@@ -162,7 +165,7 @@ pub async fn ingest(
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let (target, _, account) = batch.target.resolve(&tx, &hash)?;
         for e in batch.events {
-            tx.execute(
+            let inserted = tx.execute(
                 "INSERT INTO character_events(character,account,event_key,at,kind,label,amount)
                 VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(character,event_key) DO NOTHING",
                 params![
@@ -175,6 +178,9 @@ pub async fn ingest(
                     e.amount
                 ],
             )?;
+            if inserted == 1 {
+                crate::alerts::event(&tx, tx.last_insert_rowid(), &e.kind)?;
+            }
         }
         tx.commit()?;
         Ok(())

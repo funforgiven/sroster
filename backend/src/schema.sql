@@ -243,3 +243,22 @@ CREATE TABLE IF NOT EXISTS roster_columns (
     revision INTEGER NOT NULL,
     visible TEXT NOT NULL CHECK(json_valid(visible))
 );
+
+CREATE TABLE IF NOT EXISTS alert_preferences (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    in_app INTEGER NOT NULL,
+    shared INTEGER NOT NULL,
+    kinds TEXT NOT NULL CHECK(json_valid(kinds))
+);
+
+CREATE TABLE IF NOT EXISTS gameplay_alerts (
+    id INTEGER PRIMARY KEY,
+    recipient INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    event INTEGER REFERENCES character_events(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    read_at INTEGER,
+    UNIQUE(recipient,event,kind)
+);
+CREATE INDEX IF NOT EXISTS alerts_by_recipient ON gameplay_alerts(recipient,at DESC,id DESC);
