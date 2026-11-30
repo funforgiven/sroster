@@ -15,18 +15,20 @@ import {
   type NativeChoiceParameters,
   type NativeSelection,
 } from "./native-selection";
+import { ReverseCommand, reverseDestination, type ReverseParameters } from "./reverse-command";
 
 interface Command {
   id: string;
   action: string;
   status: string;
   created: number;
-  parameters?: { radius?: number; profile?: string; area?: string; player?: string };
+  parameters?: { radius?: number; profile?: string; area?: string; player?: string; mode?: string; target?: string };
 }
 const labels: Record<string, string> = {
   ...botActions,
   sort_inventory: "Sort carried inventory",
   stop_trace: "Stop trace",
+  reverse_return: "Reverse return",
   ...nativeSelectionLabels,
 };
 function commandLabel({ action, parameters }: Command) {
@@ -43,6 +45,9 @@ function commandLabel({ action, parameters }: Command) {
       break;
     case "start_trace":
       if (parameters?.player) return `Trace ${parameters.player}`;
+      break;
+    case "reverse_return":
+      if (parameters?.mode) return `Reverse return · ${reverseDestination(parameters.mode, parameters.target)}`;
       break;
   }
   return labels[action] ?? action;
@@ -131,21 +136,24 @@ export function Gameplay({
   csrf: string;
   canWrite: boolean;
   character: Character;
-  variant: "compact" | "training" | "players";
+  variant: "compact" | "overview" | "training" | "players";
 }) {
   const compact = variant === "compact";
+  const overview = variant === "overview";
   const training = variant === "training";
   const players = variant === "players";
+  const recentOnly = compact || overview;
   const queries = useQueryClient();
   const area = trainingArea(character);
   const [confirm, setConfirm] = useState<BotAction | null>(null);
   const [lastSent, setLastSent] = useState<string | null>(null);
+  const [reverseAttempt, setReverseAttempt] = useState<{ parameters: ReverseParameters; request_id: string } | null>(null);
   const path = `/api/characters/${encodeURIComponent(id)}/commands`;
   const key = ["commands", id];
   const history = useQuery({
     meta: { characterAccess: true },
     queryKey: key,
-    enabled: !compact || lastSent !== null,
+    enabled: !recentOnly || lastSent !== null,
     queryFn: () => api<{ commands: Command[] }>(path),
     refetchInterval: (query) =>
       query.state.data?.commands.some((c) =>
@@ -162,9 +170,10 @@ export function Gameplay({
     }: {
       action: string;
       request_id: string;
-      parameters?: { expected: NonNullable<typeof area>; radius: number } | NativeChoiceParameters;
+      parameters?: { expected: NonNullable<typeof area>; radius: number } | NativeChoiceParameters | ReverseParameters;
     }) => post<{ id: string }>(path, csrf, { action, request_id, parameters }),
-    onSuccess: (result) => {
+    onSuccess: (result, request) => {
+      if (request.action === "reverse_return") setReverseAttempt(null);
       setLastSent(result.id);
       return queries.invalidateQueries({ queryKey: key });
     },
@@ -178,17 +187,17 @@ export function Gameplay({
     );
   });
   const receipts = history.data?.commands.filter(
-    (cmd) => !compact || cmd.id === lastSent,
+    (cmd) => !recentOnly || cmd.id === lastSent,
   );
   function select(action: NativeSelection, parameters: NativeChoiceParameters) {
     submit.mutate({ action, request_id: crypto.randomUUID(), parameters });
   }
   return (
     <section
-      className={compact ? "map-bot-controls" : "panel"}
+      className={compact ? "map-bot-controls" : overview ? "stack" : "panel"}
       aria-label={players ? "Player tracking" : "Bot controls"}
     >
-      {!compact && <h2>{players ? "Nearby players" : "Bot controls"}</h2>}
+      {!recentOnly && <h2>{players ? "Nearby players" : "Bot controls"}</h2>}
       {!players && canWrite && (
         <div className="actions">
           {actions.map((action) => (
@@ -253,6 +262,24 @@ export function Gameplay({
             }}
           />
         ))}
+      {overview && canWrite && (
+        <>
+          <NativeSelectionCommand action="set_profile" members={[character]}
+            disabled={!csrf || submit.isPending}
+            send={([change]) => { if (change) select("set_profile", change.parameters); }} />
+          <NativeSelectionCommand action="start_trace" members={[character]}
+            disabled={!csrf || submit.isPending}
+            send={([change]) => { if (change) select("start_trace", change.parameters); }} />
+          <ReverseCommand members={[character]} disabled={!csrf || submit.isPending}
+            send={([change]) => {
+              if (!change) return;
+              const request = reverseAttempt && JSON.stringify(reverseAttempt.parameters) === JSON.stringify(change.parameters)
+                ? reverseAttempt : { parameters: change.parameters, request_id: crypto.randomUUID() };
+              setReverseAttempt(request);
+              submit.mutate({ action: "reverse_return", ...request });
+            }} />
+        </>
+      )}
       {players && (typeof character.tracing === "boolean" ||
         Array.isArray(character.trace_targets) || character.stop_trace_controls === true) && (
         <section aria-label="Nearby players">
@@ -302,13 +329,13 @@ export function Gameplay({
           {receipts.map((cmd) => (
             <li key={cmd.id}>
               {commandLabel(cmd)}{" "}
-              · {cmd.status} ·{" "}
+              · {cmd.action === "reverse_return" && cmd.status === "done" ? "Requested in phBot" : cmd.status} ·{" "}
               {new Date(cmd.created * 1000).toLocaleTimeString()}
             </li>
           ))}
         </ul>
       ) : (
-        !compact && history.isSuccess && <p>No recent commands.</p>
+        !recentOnly && history.isSuccess && <p>No recent commands.</p>
       )}
     </section>
   );

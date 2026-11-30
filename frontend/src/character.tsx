@@ -202,6 +202,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         deaths: <RecentCharacterEvents id={character.id} kind="death" />,
         controls: <section className="panel">
           <h2>Controls</h2>
+          {canWrite && <Gameplay key={id} {...gameplay} variant="overview" />}
           <div className="actions">
             <Link to="/characters/$id" params={{ id }} search={{ panel: "training" }}>Open bot controls</Link>
             <Link to="/characters/$id" params={{ id }} search={{ panel: "players" }}>Nearby players</Link>

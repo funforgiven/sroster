@@ -23,11 +23,13 @@ const actionNames: Record<string, string> = {
   set_training_area: "Change training area",
   start_trace: "Trace",
   stop_trace: "Stop trace",
+  reverse_return: "Reverse return",
   set_profile: "Change profile",
 };
 function message(e: Entry) {
   if (e.source === "command")
-    return (actionNames[e.kind] ?? e.kind) + " · " + e.status;
+    return (actionNames[e.kind] ?? e.kind) + " · " +
+      (e.kind === "reverse_return" && e.status === "done" ? "Requested in phBot" : e.status);
   const detail = describe(e);
   return (kinds[e.kind] ?? e.kind) + (detail === "—" ? "" : " · " + detail);
 }

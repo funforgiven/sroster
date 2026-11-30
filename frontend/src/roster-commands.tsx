@@ -15,11 +15,12 @@ import {
   type NativeChoiceTarget,
   type NativeSelection,
 } from "./native-selection";
+import { ReverseCommand, type ReverseParameters, type ReverseTarget } from "./reverse-command";
 
-type Action = BotAction | NativeSelection | "stop_trace";
+type Action = BotAction | NativeSelection | "stop_trace" | "reverse_return";
 type Request = {
   action: Action;
-  targets: { character: number; request_id: string; parameters?: NativeChoiceParameters }[];
+  targets: { character: number; request_id: string; parameters?: NativeChoiceParameters | ReverseParameters }[];
 };
 type Accepted = { character: number; id: string };
 type Receipt = Accepted & { action: Action; status: string };
@@ -29,6 +30,7 @@ const receiptLabels: Record<Action, string> = {
   start_bot: "Start",
   stop_bot: "Stop",
   stop_trace: "Stop trace",
+  reverse_return: "Reverse return",
 };
 
 export function RosterCommands({
@@ -85,7 +87,7 @@ export function RosterCommands({
     setAttempt(request);
     send.mutate(request);
   }
-  function queueSelection(action: NativeSelection, changes: NativeChoiceTarget[]) {
+  function queueSelection(action: NativeSelection | "reverse_return", changes: (NativeChoiceTarget | ReverseTarget)[]) {
     const same =
       attempt?.action === action &&
       attempt.targets.length === changes.length &&
@@ -173,6 +175,8 @@ export function RosterCommands({
           send={(changes) => queueSelection(action, changes)}
         />
       ))}
+      <ReverseCommand members={members} disabled={!csrf || !enabled || send.isPending}
+        send={(changes) => queueSelection("reverse_return", changes)} />
       {send.error && <p role="alert">{send.error.message}</p>}
       {receipts.error && <p role="alert">{receipts.error.message}</p>}
       {accepted.length > 0 && !receipts.data && !receipts.error && (
@@ -184,7 +188,7 @@ export function RosterCommands({
             <li key={receipt.id}>
               {members.find((m) => m.id === receipt.character)?.name} ·{" "}
               {receiptLabels[receipt.action]}{" "}
-              · {receipt.status}
+              · {receipt.action === "reverse_return" && receipt.status === "done" ? "Requested in phBot" : receipt.status}
             </li>
           ))}
         </ul>
