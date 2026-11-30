@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { RosterCommands } from "./roster-commands";
 import { GrantForm } from "./management";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,6 +11,8 @@ import {
 } from "./roster-columns";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
+
+const MarkButton = lazy(() => import("./history-mark"));
 
 type Group = {
   id: string;
@@ -364,6 +366,15 @@ export function OrganizedRoster({
             csrf={csrf}
           />
         )}
+      {selected.length > 0 && (
+        <Suspense fallback={null}>
+          <MarkButton
+            key={selected.map((c) => c.id).join(",")}
+            characters={selected.map((c) => c.id)}
+            csrf={csrf}
+          />
+        </Suspense>
+      )}
       {sharing && allOwned && (
         <GrantForm
           scope="character"

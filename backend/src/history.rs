@@ -1,3 +1,4 @@
+pub mod marks;
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -228,6 +229,7 @@ pub struct Filter {
     character: Option<i64>,
     q: Option<String>,
     before: Option<String>,
+    mark: Option<Uuid>,
 }
 fn bad_filter() -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, "Invalid history filter.")
@@ -277,10 +279,16 @@ pub async fn list(
         AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop'))
         OR (?6='levels' AND e.kind IN ('level_up','job_level_up')) OR (?6='connection' AND e.kind IN
         ('first_report','reconnected','offline','game_disconnect','back_in_game','observed_bot_stop','bot_start','bot_stop')))
+        AND (?7 IS NULL OR (EXISTS(SELECT 1 FROM history_mark_targets mt WHERE mt.mark=?7
+            AND mt.character=e.character AND mt.account IS e.account AND mt.account IS c.account_id)
+            AND NOT EXISTS(SELECT 1 FROM history_mark_existing mx WHERE mx.mark=?7 AND mx.event=e.id)))
         ORDER BY e.at DESC,e.id DESC");
     let data=app.db(move|db|{
-        let mut stmt=db.prepare(&sql)?;
-        let mut rows=stmt.query(params![user.id,start,cursor.0,cursor.1,f.character,kind])?;
+        let tx=db.transaction()?;
+        let mark=f.mark.map(|id|id.to_string());
+        let from=match &mark {Some(id)=>marks::start(&tx,user.id,id)?,None=>start};
+        let mut stmt=tx.prepare(&sql)?;
+        let mut rows=stmt.query(params![user.id,from,cursor.0,cursor.1,f.character,kind,mark])?;
         let mut events=Vec::new();
         let mut last=None;
         let mut next=None;

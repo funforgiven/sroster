@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { WorldMap } from "./map";
+const MarkButton = lazy(() => import("./history-mark"));
 const DashboardLayout = lazy(() => import("./dashboard-layout"));
 const DashboardConsole = lazy(() => import("./dashboard-console"));
 const TodayPanel = lazy(() =>
@@ -175,6 +176,9 @@ export function CharacterView({ id, csrf }: { id: string; csrf: string }) {
           </section>
         ))}
       </div>
+      <Suspense fallback={null}>
+        <MarkButton key={id} characters={[m.id]} csrf={csrf} />
+      </Suspense>
       <Gameplay
         id={id}
         csrf={csrf}

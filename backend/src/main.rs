@@ -202,6 +202,14 @@ fn router(state: db::App) -> Router {
         .route("/api/history/summary", get(progress::daily))
         .route("/api/console", get(console::list))
         .route("/api/history", get(history::list))
+        .route(
+            "/api/history/marks",
+            get(history::marks::list).post(history::marks::create),
+        )
+        .route(
+            "/api/history/marks/{id}",
+            axum::routing::delete(history::marks::remove),
+        )
         .route("/api/items", get(items::search))
         .route("/api/party", get(roster::party))
         .route("/api/commands/batch", post(commands::batch::queue))

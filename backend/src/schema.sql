@@ -330,3 +330,24 @@ CREATE TABLE IF NOT EXISTS dashboard_layouts (
     revision INTEGER NOT NULL,
     settings TEXT NOT NULL CHECK(json_valid(settings))
 );
+
+CREATE TABLE IF NOT EXISTS history_marks (
+    id TEXT PRIMARY KEY,
+    author INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS history_marks_by_author ON history_marks(author,at DESC);
+CREATE TABLE IF NOT EXISTS history_mark_targets (
+    mark TEXT NOT NULL REFERENCES history_marks(id) ON DELETE CASCADE,
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    PRIMARY KEY(mark,character)
+);
+-- Some publishers report a few seconds ahead of the server. Remember already
+-- received events at the time boundary so marking never surfaces an older event.
+CREATE TABLE IF NOT EXISTS history_mark_existing (
+    mark TEXT NOT NULL REFERENCES history_marks(id) ON DELETE CASCADE,
+    event INTEGER NOT NULL REFERENCES character_events(id) ON DELETE CASCADE,
+    PRIMARY KEY(mark,event)
+);

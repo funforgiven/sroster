@@ -17,14 +17,11 @@ import {
   RouterProvider,
   useRouterState,
 } from "@tanstack/react-router";
-import {
-  QueryClient,
-  QueryClientProvider,
-  useQuery,
-} from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button, buttonVariants } from "./components/ui/button";
-import { api, post, type Session } from "./lib/api";
+import { post } from "./lib/api";
+import { useSession } from "./lib/session";
 import { useLiveRoster } from "./lib/live";
 import { CharacterView, PartyView } from "./roster";
 import "./app.css";
@@ -32,13 +29,6 @@ import "./app.css";
 const queries = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 3000 } },
 });
-function useSession() {
-  return useQuery({
-    queryKey: ["session"],
-    queryFn: () => api<Session>("/api/session"),
-    refetchInterval: (q) => (q.state.data?.user ? 5000 : false),
-  });
-}
 function Layout() {
   const stream = useRouterState({
     select: (s) => s.location.pathname.replace(/\/$/, "") === "/stream",
@@ -200,6 +190,11 @@ const schedules = createRoute({
 const history = createRoute({
   getParentRoute: () => root,
   path: "/history",
+  validateSearch: (search: Record<string, unknown>): { mark?: string } =>
+    typeof search.mark === "string" &&
+    /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(search.mark)
+      ? { mark: search.mark }
+      : {},
   component: lazyRouteComponent(() => import("./history"), "History"),
 });
 const items = createRoute({

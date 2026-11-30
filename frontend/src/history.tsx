@@ -4,9 +4,11 @@ const DailySummary = lazy(() =>
   import("./daily-summary").then((m) => ({ default: m.DailySummary })),
 );
 import { useState, type FormEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { api, type Party } from "./lib/api";
+import type { Mark } from "./history-mark";
+import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
 
 import { kinds, describe, type HistoryEvent } from "./lib/history-events";
@@ -44,6 +46,37 @@ export function History() {
 }
 
 function EventHistory() {
+  const { mark } = useSearch({ from: "/history" });
+  const navigate = useNavigate();
+  const session = useSession();
+  const cache = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const marks = useQuery({
+    queryKey: ["history-marks"],
+    meta: { characterAccess: true },
+    queryFn: () => api<{ marks: Mark[] }>("/api/history/marks"),
+  });
+  const selectedMark = marks.data?.marks.find((m) => m.id === mark);
+  function chooseMark(mark?: string) {
+    setPages([]);
+    setConfirm(false);
+    void navigate({
+      to: "/history",
+      search: mark ? { mark } : {},
+      replace: true,
+    });
+  }
+  const remove = useMutation({
+    mutationFn: (id: string) =>
+      api<void>("/api/history/marks/" + id, {
+        method: "DELETE",
+        headers: { "X-CSRF-Token": session.data?.csrf_token ?? "" },
+      }),
+    onSuccess: () => {
+      chooseMark();
+      void cache.invalidateQueries({ queryKey: ["history-marks"] });
+    },
+  });
   const [range, setRange] = useState("7d");
   const [kind, setKind] = useState("all");
   const [character, setCharacter] = useState("");
@@ -52,11 +85,12 @@ function EventHistory() {
   const [pages, setPages] = useState<string[]>([]);
   const cursor = pages[pages.length - 1];
   const params = new URLSearchParams({ range, kind, q });
+  if (mark) params.set("mark", mark);
   if (character) params.set("character", character);
   if (cursor) params.set("before", cursor);
   const history = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["history", range, kind, character, q, cursor ?? ""],
+    queryKey: ["history", range, mark ?? "", kind, character, q, cursor ?? ""],
     queryFn: () =>
       api<{ events: HistoryEvent[]; next: string | null }>(
         "/api/history?" + params,
@@ -78,16 +112,32 @@ function EventHistory() {
         <label>
           Period{" "}
           <select
-            value={range}
+            value={mark ?? range}
             onChange={(e) => {
-              setRange(e.target.value);
-              setPages([]);
+              if (marks.data?.marks.some((m) => m.id === e.target.value))
+                chooseMark(e.target.value);
+              else {
+                setRange(e.target.value);
+                chooseMark();
+              }
             }}
           >
             <option value="24h">24 hours</option>
             <option value="7d">7 days</option>
             <option value="30d">30 days</option>
             <option value="all">All time</option>
+            {mark && !selectedMark && (
+              <option value={mark}>Selected mark</option>
+            )}
+            {!!marks.data?.marks.length && (
+              <optgroup label="Since mark">
+                {marks.data.marks.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} · {new Date(m.at * 1000).toLocaleString()}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </label>
         <label>
@@ -134,6 +184,30 @@ function EventHistory() {
         </label>
         <Button type="submit">Search</Button>
       </form>
+      {marks.error && <p role="alert">{marks.error.message}</p>}
+      {selectedMark && (
+        <div className="actions">
+          <p>
+            Since {selectedMark.name} ·{" "}
+            {selectedMark.characters.map((c) => c.name).join(", ")}
+          </p>
+          <Button
+            variant="outline"
+            disabled={remove.isPending}
+            onClick={() =>
+              confirm ? remove.mutate(selectedMark.id) : setConfirm(true)
+            }
+          >
+            {confirm ? "Confirm mark deletion" : "Delete mark"}
+          </Button>
+          {confirm && (
+            <Button variant="outline" onClick={() => setConfirm(false)}>
+              Cancel
+            </Button>
+          )}
+          {remove.error && <span role="alert">{remove.error.message}</span>}
+        </div>
+      )}
       {history.isError ? (
         <p role="alert">{history.error.message}</p>
       ) : history.isPending ? (
