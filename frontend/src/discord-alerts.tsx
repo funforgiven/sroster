@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, post } from "./lib/api";
+import { deliveryCopy, deliveryStateLabel, discordCopy } from "./lib/alert-delivery-copy";
+import { ApiError, api, post } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 
 type Receipt = { id: number; kind: string; state: string; created: number };
@@ -17,24 +19,17 @@ type Edit = { revision: number; enabled: boolean; webhook?: string };
 
 const path = "/api/alerts/discord";
 const key = ["discord-alerts"];
-const states: Record<string, string> = {
-  queued: "Queued",
-  sending: "Sending",
-  sent: "Sent",
-  muted: "Muted during quiet hours",
-  cancelled: "Cancelled",
-  expired: "Expired",
-  failed: "Delivery failed",
-  unconfirmed: "Delivery unconfirmed",
-};
 
 export function DiscordAlerts() {
+  const t = useCopy(discordCopy);
+  const delivery = useCopy(deliveryCopy);
+  const locale = useLocale();
   const cache = useQueryClient();
   const session = useSession();
   const csrf = session.data?.csrf_token ?? "";
   const [editing, setEditing] = useState(false);
   const [savingWebhook, setSavingWebhook] = useState(false);
-  const [webhookError, setWebhookError] = useState("");
+  const [webhookError, setWebhookError] = useState<ApiError | "requestFailed" | null>(null);
   const query = useQuery({
     queryKey: key,
     queryFn: () => api<Settings>(path),
@@ -76,7 +71,7 @@ export function DiscordAlerts() {
   const prefs = query.data;
   const busy = !csrf || !!session.data?.user?.locked
     || savingWebhook || save.isPending || remove.isPending || send.isPending;
-  const problem = webhookError || (save.error ?? remove.error ?? send.error)?.message;
+  const problem = webhookError ?? save.error ?? remove.error ?? send.error;
 
   async function saveWebhook(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -85,13 +80,13 @@ export function DiscordAlerts() {
     const webhook = String(new FormData(form).get("webhook") ?? "").trim();
     if (!webhook) return;
     form.reset();
-    setWebhookError("");
+    setWebhookError(null);
     setSavingWebhook(true);
     try {
       update(await write({ revision: prefs.revision, enabled: prefs.enabled, webhook }));
       setEditing(false);
     } catch (error) {
-      setWebhookError((error as Error).message);
+      setWebhookError(error instanceof ApiError ? error : "requestFailed");
     } finally {
       setSavingWebhook(false);
     }
@@ -100,52 +95,50 @@ export function DiscordAlerts() {
   return (
     <section className="panel alert-settings">
       <h2>Discord</h2>
-      {query.isPending && <p role="status">Loading Discord delivery…</p>}
-      {query.error && <p role="alert">{query.error.message}</p>}
+      {query.isPending && <p role="status">{t("loading")}</p>}
+      {query.error && (query.error instanceof ApiError ? <p role="alert" lang="en">{query.error.message}</p>
+        : <p role="alert">{t("requestFailed")}</p>)}
       {problem && (
         <p role="alert">
-          {problem}{" "}
+          {problem instanceof ApiError ? <span lang="en">{problem.message}</span> : t("requestFailed")}{" "}
           <Button variant="outline" onClick={() => {
-            setWebhookError("");
+            setWebhookError(null);
             save.reset();
             remove.reset();
             send.reset();
             void query.refetch();
-          }}>Reload Discord settings</Button>
+          }}>{t("reload")}</Button>
         </p>
       )}
       {prefs && (
         <>
-          {!prefs.available && <p>Discord delivery is unavailable on this deployment.</p>}
-          <p>
-            Choose a Discord channel where these alerts can be posted.
-            Gameplay alerts include the character name, server and a link to Sroster.
-          </p>
+          {!prefs.available && <p>{t("unavailable")}</p>}
+          <p>{t("help")}</p>
           <div className="actions">
             <Button
               variant="outline"
               disabled={busy || !prefs.available || editing}
-              onClick={() => { save.reset(); setWebhookError(""); setEditing(true); }}
+              onClick={() => { save.reset(); setWebhookError(null); setEditing(true); }}
             >
-              {prefs.configured ? "Replace webhook" : "Add webhook"}
+              {t(prefs.configured ? "replace" : "add")}
             </Button>
             {prefs.configured && (
               <Button variant="outline" disabled={busy || editing} onClick={() => remove.mutate(prefs.revision)}>
-                Remove webhook
+                {t("remove")}
               </Button>
             )}
           </div>
           {editing && (
             <form className="stack" onSubmit={saveWebhook}>
               <label>
-                Discord webhook URL
+                {t("url")}
                 <input name="webhook" type="password" maxLength={512} autoComplete="off"
                   spellCheck={false} disabled={busy} required />
               </label>
               <div className="actions">
-                <Button type="submit" disabled={busy}>Save webhook</Button>
+                <Button type="submit" disabled={busy}>{t("save")}</Button>
                 <Button type="button" variant="outline" disabled={busy} onClick={() => setEditing(false)}>
-                  Cancel
+                  {t("cancel")}
                 </Button>
               </div>
             </form>
@@ -155,14 +148,14 @@ export function DiscordAlerts() {
               <input type="checkbox" checked={prefs.enabled}
                 disabled={busy || editing || !prefs.configured || (!prefs.available && !prefs.enabled)}
                 onChange={(event) => save.mutate({ revision: prefs.revision, enabled: event.target.checked })} />
-              Receive Discord alerts
+              {t("enable")}
             </label>
             <Button variant="outline" disabled={busy || editing || !prefs.available || !prefs.enabled}
-              onClick={() => send.mutate()}>Send Discord test alert</Button>
+              onClick={() => send.mutate()}>{t("sendTest")}</Button>
           </div>
-          {prefs.last_test && <p role="status">Test alert · {states[prefs.last_test.state]}</p>}
+          {prefs.last_test && <p role="status">{delivery("test")} · {deliveryStateLabel(prefs.last_test.state, "discord", locale)}</p>}
           {prefs.last_delivery && prefs.last_delivery.kind !== "test" && (
-            <p>Latest delivery · {states[prefs.last_delivery.state]}</p>
+            <p>{delivery("latest")} · {deliveryStateLabel(prefs.last_delivery.state, "discord", locale)}</p>
           )}
         </>
       )}

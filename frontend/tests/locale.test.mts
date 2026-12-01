@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountCopy, deletionWord } from "../src/lib/account-copy.ts";
-import { alertAge, alertCopy, alertGroupCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle, quietHoursCopy } from "../src/lib/alert-copy.ts";
+import { alertAge, alertCopy, alertGroupCopy, alertGuideCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle, quietHoursCopy } from "../src/lib/alert-copy.ts";
+import { deliveryCopy, deliveryStateCopy, deliveryStateLabel, discordCopy, pushCopy } from "../src/lib/alert-delivery-copy.ts";
 import { allChatCategories } from "../src/lib/chat-categories.ts";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-copy.ts";
 import { chatSendChannels } from "../src/lib/chat-crypto.ts";
@@ -49,7 +50,8 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
     dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy,
     consoleCopy, consoleLogCategories, nativeLogCopy, commandActionCopy, commandStatusCopy,
     chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy,
-    alertCopy, alertGroupCopy, alertKindCopy, quietHoursCopy]) {
+    alertCopy, alertGroupCopy, alertGuideCopy, alertKindCopy, quietHoursCopy,
+    deliveryCopy, deliveryStateCopy, discordCopy, pushCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {
@@ -86,6 +88,24 @@ test("Alert formatting preserves native zone text, numeric region IDs, and zero"
   assert.equal(alertKindLabel("toString", "de"), "Spielwarnung");
   assert.equal(alertAge(1000, 1120, "de"), "vor 2 Minuten");
   assert.equal(alertAge(1200, 1100, "de"), "jetzt");
+});
+
+test("Delivery receipts cover both queues and distinguish push provider acceptance", () => {
+  const schema = readFileSync(new URL("../../backend/src/schema.sql", import.meta.url), "utf8");
+  for (const channel of ["push", "discord"] as const) {
+    const table = schema.split(`CREATE TABLE IF NOT EXISTS ${channel}_alert_deliveries (`)[1];
+    const states = table?.match(/CHECK\(state IN \(([^)]+)\)\)/)?.[1];
+    assert.ok(states, channel);
+    const ids = [...states.matchAll(/'([a-z_]+)'/g)].map(([, id]) => id);
+    assert.deepEqual(Object.keys(deliveryStateCopy).sort(), ids.sort(), channel);
+    for (const locale of Object.keys(localeNames) as Locale[]) {
+      assert.notEqual(deliveryStateLabel("sent", channel, locale), deliveryStateLabel("unconfirmed", channel, locale));
+    }
+  }
+  assert.equal(deliveryStateLabel("sent", "push", "de"), "Vom Push-Dienst angenommen");
+  assert.equal(deliveryStateLabel("sent", "discord", "de"), "Gesendet");
+  assert.equal(deliveryStateLabel("muted", "discord", "pt-BR"), "Silenciado durante o horário de silêncio");
+  assert.equal(deliveryStateLabel("toString", "push", "es"), "Estado de entrega no disponible");
 });
 
 test("History descriptions localize measured values and preserve names, model IDs and zero", () => {

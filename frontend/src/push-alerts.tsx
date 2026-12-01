@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, post } from "./lib/api";
+import { deliveryCopy, deliveryStateLabel, pushCopy } from "./lib/alert-delivery-copy";
+import { ApiError, api, post } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 
 type Device = {
@@ -14,18 +16,9 @@ type Device = {
   last_test: { state: string; created: number } | null;
 };
 type Settings = { public_key: string | null; devices: Device[] };
+type PushIssue = ApiError | "startFailed" | "permissionDenied" | "enrollFailed" | "removeFailed" | "resetFailed";
 const path = "/api/alerts/push";
 const key = ["push-alerts"];
-const status: Record<string, string> = {
-  queued: "Queued",
-  sending: "Sending",
-  sent: "Accepted by the push service",
-  muted: "Muted",
-  expired: "Expired",
-  cancelled: "Cancelled",
-  failed: "Delivery failed",
-  unconfirmed: "Delivery unconfirmed",
-};
 
 function bytes(base64url: string) {
   const normalized = base64url.replace(/-/g, "+").replace(/_/g, "/");
@@ -33,13 +26,17 @@ function bytes(base64url: string) {
 }
 
 export function PushAlerts() {
+  const t = useCopy(pushCopy);
+  const delivery = useCopy(deliveryCopy);
+  const locale = useLocale();
   const cache = useQueryClient();
   const session = useSession();
   const csrf = session.data?.csrf_token ?? "";
-  const [name, setName] = useState("This browser");
+  const [nameDraft, setName] = useState<string | null>(null);
+  const name = nameDraft ?? t("thisBrowser");
   const [registration, setRegistration] = useState<ServiceWorkerRegistration | null>(null);
   const [busy, setBusy] = useState(false);
-  const [issue, setIssue] = useState("");
+  const [issue, setIssue] = useState<PushIssue | null>(null);
   const ready =
     window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const query = useQuery({
@@ -61,7 +58,7 @@ export function PushAlerts() {
     ).then((worker) => {
       if (active) setRegistration(worker);
     }).catch(() => {
-      if (active) setIssue("This browser could not start push notifications.");
+      if (active) setIssue("startFailed");
     });
     return () => { active = false; };
   }, [ready, publicKey]);
@@ -75,10 +72,10 @@ export function PushAlerts() {
   async function add() {
     if (!registration || !publicKey || disabled) return;
     if (Notification.permission === "denied") {
-      setIssue("Allow notifications for Sroster in the browser settings.");
+      setIssue("permissionDenied");
       return;
     }
-    setIssue("");
+    setIssue(null);
     setBusy(true);
     try {
       // Safari requires the subscription call directly from the button gesture.
@@ -94,14 +91,14 @@ export function PushAlerts() {
       });
       cache.setQueryData(key, settings);
     } catch (error) {
-      setIssue((error as Error).message || "This device could not be enrolled.");
+      setIssue(error instanceof ApiError ? error : "enrollFailed");
     } finally {
       setBusy(false);
     }
   }
 
   async function remove(device: Device) {
-    setIssue("");
+    setIssue(null);
     setBusy(true);
     try {
       await api(`${path}/${encodeURIComponent(device.id)}`, {
@@ -114,7 +111,7 @@ export function PushAlerts() {
         await local?.unsubscribe();
       }
     } catch (error) {
-      setIssue((error as Error).message);
+      setIssue(error instanceof ApiError ? error : "removeFailed");
     } finally {
       setBusy(false);
     }
@@ -122,7 +119,7 @@ export function PushAlerts() {
 
   async function resetBrowserSubscription() {
     if (!registration) return;
-    setIssue("");
+    setIssue(null);
     setBusy(true);
     try {
       if (current) {
@@ -134,8 +131,8 @@ export function PushAlerts() {
       }
       const subscription = await registration.pushManager.getSubscription();
       await subscription?.unsubscribe();
-    } catch {
-      setIssue("This browser could not reset its push subscription.");
+    } catch (error) {
+      setIssue(error instanceof ApiError ? error : "resetFailed");
     } finally {
       setBusy(false);
     }
@@ -143,45 +140,48 @@ export function PushAlerts() {
 
   return (
     <section className="panel alert-settings">
-      <h2>Device push</h2>
-      {query.isPending && <p role="status">Loading push devices…</p>}
-      {query.error && <p role="alert">{query.error.message}</p>}
-      {issue && <p role="alert">{issue}</p>}
-      {send.error && <p role="alert">{send.error.message}</p>}
-      {query.data && !publicKey && <p>Device push is unavailable on this deployment.</p>}
-      {publicKey && !ready && <p>Use a supported browser or open Sroster from your phone’s Home Screen.</p>}
+      <h2>{t("title")}</h2>
+      {query.isPending && <p role="status">{t("loading")}</p>}
+      {query.error && (query.error instanceof ApiError ? <p role="alert" lang="en">{query.error.message}</p>
+        : <p role="alert">{t("requestFailed")}</p>)}
+      {typeof issue === "string" ? <p role="alert">{t(issue)}</p>
+        : issue && <p role="alert" lang="en">{issue.message}</p>}
+      {send.error && (send.error instanceof ApiError ? <p role="alert" lang="en">{send.error.message}</p>
+        : <p role="alert">{t("requestFailed")}</p>)}
+      {query.data && !publicKey && <p>{t("unavailable")}</p>}
+      {publicKey && !ready && <p>{t("unsupported")}</p>}
       {publicKey && ready && !current && (
         <div className="actions">
           <label>
-            Device name
+            {t("name")}
             <input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} />
           </label>
           <Button disabled={disabled || !registration || !name.trim()} onClick={() => void add()}>
-            Enable push on this device
+            {t("enable")}
           </Button>
         </div>
       )}
       {registration && (!current || current.needs_enrollment) && (
         <Button variant="outline" disabled={disabled} onClick={() => void resetBrowserSubscription()}>
-          Reset this browser’s push subscription
+          {t("reset")}
         </Button>
       )}
       {query.data?.devices.map((device) => (
         <div className="row" key={device.id}>
           <div>
             <strong>{device.name}</strong>
-            {device.current && " · This browser"}
-            {device.needs_enrollment && <p>Enroll this device again.</p>}
-            {device.last_test && <p role="status">Test alert · {status[device.last_test.state]}</p>}
+            {device.current && ` · ${t("thisBrowser")}`}
+            {device.needs_enrollment && <p>{t("reenroll")}</p>}
+            {device.last_test && <p role="status">{delivery("test")} · {deliveryStateLabel(device.last_test.state, "push", locale)}</p>}
           </div>
           <div className="actions">
             <Button
               variant="outline"
               disabled={disabled || !publicKey || device.needs_enrollment}
               onClick={() => send.mutate(device.id)}
-            >Send device test alert</Button>
+            >{t("sendTest")}</Button>
             <Button variant="outline" disabled={disabled} onClick={() => void remove(device)}>
-              Remove device
+              {t("remove")}
             </Button>
           </div>
         </div>

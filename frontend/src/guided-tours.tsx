@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { Button } from "./components/ui/button";
 import { accountCopy } from "./lib/account-copy";
+import { alertGuideCopy } from "./lib/alert-copy";
 import { historyCopy } from "./lib/history-copy";
 import { copyFor, useLocale } from "./lib/locale";
 import { useTourChange, useTours, type TourId, type TourProgress } from "./lib/tours";
@@ -45,10 +46,6 @@ const tours = {
     ["Find an arrangement for your screen", "Filter the gallery by page and by computer or phone. A preview shows the arrangement and its author."],
     ["Use or share a layout", "Using a published layout selects its arrangement for that page and device. Share your own named board from the roster or Overview Layout menu."],
   ],
-  alerts: [
-    ["Pick the events that matter", "Enable the alerts you want to receive and check the recent alert list for reports from your characters."],
-    ["Choose a delivery channel", "Set up browser push or Discord separately. Quiet hours control when external messages are sent."],
-  ],
   notifications: [
     ["Review fired reminders", "See which note fired and when it happened. Use Mark read when you’ve handled an entry."],
   ],
@@ -61,7 +58,7 @@ const tours = {
     ["Choose who can see or operate characters", "Use a provisioned friend’s code, select a character or account scope, and choose read or gameplay access before sending the grant."],
     ["Review and revoke access", "Review incoming and granted access on this page. Manage anonymous read-only links separately on the owned character’s Sharing panel."],
   ],
-} satisfies Record<Exclude<TourId, "account" | "history">, readonly Step[]>;
+} satisfies Record<Exclude<TourId, "account" | "history" | "alerts">, readonly Step[]>;
 
 export function PageTour({ tour }: { tour: TourId }) {
   const context = useTours();
@@ -75,9 +72,10 @@ function TourVisit({ tour, progress, context }: {
   progress: TourProgress;
   context: ReturnType<typeof useTours>;
 }) {
-  const locale = useLocale(tour === "account" || tour === "history" ? undefined : "en");
+  const locale = useLocale(tour === "account" || tour === "history" || tour === "alerts" ? undefined : "en");
   const t = copyFor(accountCopy, locale);
   const history = copyFor(historyCopy, locale);
+  const alerts = copyFor(alertGuideCopy, locale);
   const [generation] = useState(progress.generation);
   const [index, setIndex] = useState(0);
   const heading = useId();
@@ -96,6 +94,9 @@ function TourVisit({ tour, progress, context }: {
   ] : tour === "history" ? [
     [history("guideFind"), history("guideFindHelp")],
     [history("guideCompare"), history("guideCompareHelp")],
+  ] : tour === "alerts" ? [
+    [alerts("rules"), alerts("rulesHelp")],
+    [alerts("channels"), alerts("channelsHelp")],
   ] : tours[tour];
   const [title, guidance] = steps[index];
   const last = index === steps.length - 1;
