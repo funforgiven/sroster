@@ -1219,6 +1219,16 @@ JOIN sroster_installation i ON i.id=s.installation AND i.revoked_at IS NULL
 JOIN stall_publication p ON p.character=s.character AND p.enabled=1
 WHERE s.open=1 AND s.received>=unixepoch()-90 AND s.at>=unixepoch()-90 AND unixepoch(c.received_at)>=unixepoch()-90;
 
+CREATE TABLE IF NOT EXISTS consignment_frames (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    account INTEGER NOT NULL REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    observed_at INTEGER NOT NULL CHECK(observed_at > 0),
+    report_at INTEGER NOT NULL CHECK(report_at >= observed_at),
+    items TEXT NOT NULL CHECK(json_type(items)='array')
+);
+
 -- Retain the last confirmed guild storage even when phBot cannot currently read it.
 CREATE TABLE IF NOT EXISTS guild_store_observations (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,

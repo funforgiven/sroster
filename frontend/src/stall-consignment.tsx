@@ -1,0 +1,82 @@
+import { useQuery } from "@tanstack/react-query";
+import { ItemCard } from "./item-card";
+import { api } from "./lib/api";
+import { historyCopy } from "./lib/history-copy";
+import { useCopy, useLocale, type Translation } from "./lib/locale";
+
+type Listing = {
+  id: number;
+  model: number;
+  name: string | null;
+  quantity: number | null;
+  price: string | null;
+  state: "listed" | "sold" | "expired" | "removed" | "unknown";
+  native_state: number;
+  expires_at: number | null;
+};
+
+type Consignment = {
+  status: "ready" | "waiting" | "unavailable";
+  observed_at: number | null;
+  fresh: boolean;
+  items: Listing[];
+};
+
+const copy = {
+  title: ["Consignment", "Konsinye", "Kommissionshandel", "Consignación", "Consignação"],
+  item: historyCopy.item,
+  price: ["Price", "Fiyat", "Preis", "Precio", "Preço"],
+  state: ["State", "Durum", "Status", "Estado", "Estado"],
+  listed: ["Listed", "Satışta", "Eingestellt", "En venta", "À venda"],
+  sold: ["Sold", "Satıldı", "Verkauft", "Vendido", "Vendido"],
+  expired: ["Expired", "Süresi doldu", "Abgelaufen", "Caducado", "Expirado"],
+  removed: ["Removed", "Kaldırıldı", "Entfernt", "Retirado", "Removido"],
+  unknownState: ["State {code}", "Durum {code}", "Status {code}", "Estado {code}", "Estado {code}"],
+  unknownPrice: ["Unknown", "Bilinmiyor", "Unbekannt", "Desconocido", "Desconhecido"],
+  model: ["Model {id}", "Model {id}", "Modell {id}", "Modelo {id}", "Modelo {id}"],
+  loading: ["Loading consignment…", "Konsinye yükleniyor…", "Kommissionshandel wird geladen…", "Cargando consignación…", "Carregando consignação…"],
+  unavailable: ["Consignment observations are unavailable.", "Konsinye verileri mevcut değil.", "Kommissionsdaten sind nicht verfügbar.", "No hay datos de consignación disponibles.", "Os dados de consignação estão indisponíveis."],
+  waiting: ["Waiting for phBot to observe this character’s consignment list.", "phBot’un bu karakterin konsinye listesini okuması bekleniyor.", "Warten auf die Kommissionsliste dieses Charakters von phBot.", "Esperando a que phBot lea la lista de consignación de este personaje.", "Aguardando o phBot ler a lista de consignação deste personagem."],
+  empty: ["No items on consignment.", "Konsinyede eşya yok.", "Keine Waren im Kommissionshandel.", "No hay artículos en consignación.", "Nenhum item em consignação."],
+  lastSeen: ["Observed {time}", "{time} tarihinde gözlemlendi", "Beobachtet am {time}", "Observado el {time}", "Observado em {time}"],
+  stale: ["The publisher is stale. Showing the last observed list.", "Yayıncı güncel değil. Son gözlemlenen liste gösteriliyor.", "Die Meldungen sind veraltet. Die letzte beobachtete Liste wird angezeigt.", "Los datos del publicador están desactualizados. Se muestra la última lista observada.", "O publicador está desatualizado. A última lista observada é exibida."],
+  expires: ["Expires {time}", "Bitiş {time}", "Läuft ab am {time}", "Caduca el {time}", "Expira em {time}"],
+} satisfies Record<string, Translation>;
+
+export function StallConsignment({ id }: { id: number }) {
+  const locale = useLocale();
+  const t = useCopy(copy);
+  const query = useQuery({
+    queryKey: ["consignment", id],
+    meta: { characterAccess: true },
+    queryFn: ({ signal }) => api<Consignment>(`/api/characters/${id}/consignment`, { signal }),
+    refetchInterval: 15000,
+  });
+  const frame = query.data;
+  const at = (time: number) => new Date(time * 1000).toLocaleString(locale);
+  return <section className="panel stack">
+    <h2>{t("title")}</h2>
+    {query.error ? <p role="alert">{query.error.message}</p>
+      : !frame ? <p role="status">{t("loading")}</p>
+      : frame.status !== "ready" ? <p role="status">{t(frame.status)}</p>
+      : <>
+        {frame.observed_at !== null && <p>{t("lastSeen", { time: at(frame.observed_at) })}</p>}
+        {!frame.fresh && <p role="status">{t("stale")}</p>}
+        {frame.items.length === 0 ? <p>{t("empty")}</p> : <div className="table-scroll"><table>
+          <thead><tr><th scope="col">{t("item")}</th><th scope="col">{t("price")}</th><th scope="col">{t("state")}</th></tr></thead>
+          <tbody>{frame.items.map((item) => (
+            <tr key={item.id}>
+              <th scope="row"><ItemCard item={{ name: item.name ?? t("model", { id: String(item.model) }),
+                model: item.model, quantity: item.quantity ?? undefined }} /></th>
+              <td>{item.price == null ? t("unknownPrice") : BigInt(item.price).toLocaleString(locale)}</td>
+              <td>{item.state === "unknown" ? t("unknownState", { code: String(item.native_state) }) : t(item.state)}
+                {item.state === "listed" && item.expires_at !== null && <div>
+                  <small>{t("expires", { time: at(item.expires_at) })}</small>
+                </div>}
+              </td>
+            </tr>
+          ))}</tbody>
+        </table></div>}
+      </>}
+  </section>;
+}

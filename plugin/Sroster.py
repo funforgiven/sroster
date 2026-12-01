@@ -35,6 +35,7 @@ import queue
 import socket
 import ssl
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -4049,6 +4050,48 @@ STALL_OPCODES = {0xB0B1, 0xB0B2, 0xB0B3, 0xB0BA, 0x30B7, 0x30B9}
 STALL_SLOTS = 10
 
 
+def read_vsro_listing_item(data, offset):
+    if offset + 8 > len(data) or data[offset:offset + 4] != b"\x00" * 4:
+        return None  # Rental layouts need their own validated fixtures.
+    model = int.from_bytes(data[offset + 4:offset + 8], "little")
+    native = optional_read("get_item", model) if model else None
+    if not isinstance(native, dict):
+        return None
+    offset += 8
+    kind = social_int(native.get("tid1"), 1, 3)
+    family = social_int(native.get("tid2"), 1, 255)
+    if kind == 1:
+        # Plus, variance, durability, then magic, socket and elixir arrays.
+        offset += 13
+        for tag, width in ((None, 8), (1, 9), (2, 9)):
+            if tag is not None:
+                if offset >= len(data) or data[offset] != tag:
+                    return None
+                offset += 1
+            if offset >= len(data):
+                return None
+            offset += 1 + data[offset] * width
+    elif kind == 3:
+        if family is None:
+            return None
+        offset += 2  # Count in the item record.
+        if family in (11, 14):
+            variant = social_int(native.get("tid3"), 0, 255)
+            if variant is None:
+                return None
+            if family == 11 and variant in (1, 2):
+                offset += 1
+            elif family == 14 and variant == 2:
+                if offset >= len(data):
+                    return None
+                offset += 1 + data[offset] * 8
+    else:
+        return None  # COS records vary with native pet state.
+    if offset > len(data):
+        return None
+    return offset, {"model": model, "name": social_label(native.get("name")), "tid1": kind, "tid2": family}
+
+
 def stall_listing_rows(data):
     # vSRO stall lists use full item records, followed by bag slot, count
     # and whole-stack gold. Resolve record types against the live phBot catalog.
@@ -4059,52 +4102,19 @@ def stall_listing_rows(data):
         offset += 1
         if slot == 0xFF:
             return rows if offset == len(data) else None
-        if slot >= STALL_SLOTS or slot in rows or offset + 8 > len(data):
+        if slot >= STALL_SLOTS or slot in rows:
             return None
-        if data[offset:offset + 4] != b"\x00" * 4:
-            return None  # Rental layouts need their own validated fixtures.
-        model = int.from_bytes(data[offset + 4:offset + 8], "little")
-        native = optional_read("get_item", model) if model else None
-        if not isinstance(native, dict):
+        read = read_vsro_listing_item(data, offset)
+        if read is None:
             return None
-        offset += 8
-        kind = social_int(native.get("tid1"), 1, 3)
-        family = social_int(native.get("tid2"), 1, 255)
-        if kind == 1:
-            # Plus, variance, durability, then magic, socket and elixir arrays.
-            offset += 13
-            for tag, width in ((None, 8), (1, 9), (2, 9)):
-                if tag is not None:
-                    if offset >= len(data) or data[offset] != tag:
-                        return None
-                    offset += 1
-                if offset >= len(data):
-                    return None
-                offset += 1 + data[offset] * width
-        elif kind == 3:
-            if family is None:
-                return None
-            offset += 2  # Count in the item record.
-            if family in (11, 14):
-                variant = social_int(native.get("tid3"), 0, 255)
-                if variant is None:
-                    return None
-                if family == 11 and variant in (1, 2):
-                    offset += 1
-                elif family == 14 and variant == 2:
-                    if offset >= len(data):
-                        return None
-                    offset += 1 + data[offset] * 8
-        else:
-            return None  # COS records vary with native pet state.
+        offset, item = read
         if offset + 11 > len(data) or data[offset] < BAG_START:
             return None
         quantity = int.from_bytes(data[offset + 1:offset + 3], "little")
         total = int.from_bytes(data[offset + 3:offset + 11], "little")
         if not quantity or total >= 2**63:
             return None
-        rows[slot] = {"model": model, "name": social_label(native.get("name")),
-                      "quantity": quantity, "total_gold": total, "tid1": kind, "tid2": family}
+        rows[slot] = {**item, "quantity": quantity, "total_gold": total}
         offset += 11
     return None
 
@@ -4214,6 +4224,132 @@ class StallSales:
 stall_sales = StallSales()
 
 
+CONSIGNMENT_LIST = 0xB50E
+CONSIGNMENT_REGISTER = 0xB508
+CONSIGNMENT_RETURN = 0xB509
+CONSIGNMENT_SETTLE = 0xB50B
+CONSIGNMENT_UPDATE = 0x350D
+CONSIGNMENT_OPCODES = {CONSIGNMENT_LIST, CONSIGNMENT_REGISTER, CONSIGNMENT_RETURN,
+                       CONSIGNMENT_SETTLE, CONSIGNMENT_UPDATE}
+CONSIGNMENT_LIST_ROW = struct.Struct("<IBIIQ16xI")
+CONSIGNMENT_REGISTER_ROW = struct.Struct("<xBII16xI")
+CONSIGNMENT_SETTLE_ROW = struct.Struct("<I")
+CONSIGNMENT_UPDATE_ROW = struct.Struct("<IIB4x")
+
+
+def consignment_records(data, start, row):
+    if len(data) < start or len(data) != start + data[start - 1] * row.size:
+        return None
+    return row.iter_unpack(memoryview(data)[start:])
+
+
+def consignment_returns(data):
+    if len(data) < 2:
+        return None
+    offset = 2
+    rows = []
+    for _ in range(data[1]):
+        if offset + 5 > len(data) or data[offset + 4] < BAG_START:
+            return None
+        listing = int.from_bytes(data[offset:offset + 4], "little")
+        read = read_vsro_listing_item(data, offset + 5)
+        if read is None:
+            return None
+        offset, item = read
+        rows.append((listing, item["model"], 0xFF))
+    return rows if offset == len(data) else None
+
+
+class ConsignmentObserver:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.session = None
+        self.rows = None
+        self.at = None
+
+    def sample(self, session, config, me, locale):
+        selected_session = (session if session[0][2] is not None and locale == VSRO
+                            and matches(config.get("consignment_characters"), me) else None)
+        if self.session != selected_session:
+            self.reset()
+            self.session = selected_session
+        return self.session is not None
+
+    def snapshot(self):
+        if self.rows is None:
+            return None
+        return {"game_session": game_session_id(self.session[1]), "observed_at": self.at, "items": [
+            {"id": listing, **item, "name": item_model(item["model"]).get("name")}
+            for listing, item in sorted(self.rows.items())
+        ]}
+
+    def capture(self, session, opcode, data):
+        if self.session is None or self.session != session or not isinstance(data, (bytes, bytearray)):
+            return
+        if opcode != CONSIGNMENT_UPDATE and data[:1] != b"\x01":
+            return  # A refused request leaves the last successful observation in place.
+        if opcode == CONSIGNMENT_LIST:
+            self.rows = self.listed(data)
+        elif self.rows is None:
+            return  # Deltas alone cannot establish a complete list.
+        else:
+            self.rows = self.changed(opcode, data)
+        self.at = int(time.time()) if self.rows is not None else None
+
+    @staticmethod
+    def listed(data):
+        records = consignment_records(data, 2, CONSIGNMENT_LIST_ROW)
+        if records is None:
+            return None
+        rows = {}
+        for listing, state, model, quantity, price, expires in records:
+            if listing in rows or model == 0:
+                return None
+            rows[listing] = {"model": model, "quantity": quantity, "price": str(price),
+                             "state": state, "expires_at": expires or None}
+        return rows
+
+    def changed(self, opcode, data):
+        rows = self.rows.copy()
+        if opcode == CONSIGNMENT_REGISTER:
+            records = consignment_records(data, 2, CONSIGNMENT_REGISTER_ROW)
+            if records is None:
+                return None
+            for state, listing, model, expires in records:
+                if model == 0 or (listing in rows and rows[listing]["model"] != model):
+                    return None
+                rows.setdefault(listing, {"model": model, "state": state, "quantity": None, "price": None,
+                                          "expires_at": expires or None})
+            return rows if len(rows) <= 255 else None
+        if opcode == CONSIGNMENT_SETTLE:
+            records = consignment_records(data, 2, CONSIGNMENT_SETTLE_ROW)
+            if records is None:
+                return None
+            for (listing,) in records:
+                rows.pop(listing, None)
+            return rows
+        records = (consignment_returns(data) if opcode == CONSIGNMENT_RETURN
+                   else consignment_records(data, 1, CONSIGNMENT_UPDATE_ROW))
+        if records is None:
+            return None
+        for listing, model, state in records:
+            item = rows.get(listing)
+            if item is None:
+                continue
+            if item["model"] != model:
+                return None
+            if state == 0xFF:
+                rows.pop(listing)
+            else:
+                rows[listing] = {**item, "state": state}
+        return rows
+
+
+consignment = ConsignmentObserver()
+
+
 def handle_joymax(opcode, data):
     if game_loading:
         return True
@@ -4226,6 +4362,10 @@ def handle_joymax(opcode, data):
             buffer_event(session[0], {**connection_event("stall_sale"), "stall_sale": receipt,
                                       "sale_session": game_session_id(session[1]),
                                       "balance_from_at": frame[1] if frame is not None else None})
+    elif opcode in CONSIGNMENT_OPCODES:
+        session = consignment_packet_session(opcode, data, frame)
+        if session is not None:
+            consignment.capture(session, opcode, data)
     return True
 
 
@@ -4238,14 +4378,33 @@ def stall_packet_session(opcode, data, frame):
     if opcode != 0xB0B1 or data != b"\x01":
         return None
     # Automatic stalling can begin after joining and before the first report.
+    native = native_economy_session()
+    if native is not None:
+        session, config, me = native
+        stall_sales.sample(session, config, me, native_pick_locale(me))
+        return session
+
+
+def consignment_packet_session(opcode, data, frame):
+    if frame is not None:
+        return frame[0], game_epoch
+    if consignment.session is not None and consignment.session[1] == game_epoch:
+        return consignment.session
+    if opcode == CONSIGNMENT_LIST and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
+        native = native_economy_session()
+        if native is not None:
+            session, config, me = native
+            if consignment.sample(session, config, me, native_pick_locale(me)):
+                return session
+
+
+def native_economy_session():
     try:
         config = read_config()
         me = get_character_data() or {}
         if config and me.get("server") and valid_label(me.get("name")) and selected(config, me):
             scope = event_scope(config, me["server"], me["name"], me.get("account_id"))
-            session = (scope, game_epoch)
-            stall_sales.sample(session, config, me, native_pick_locale(me))
-            return session
+            return (scope, game_epoch), config, me
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
@@ -6897,6 +7056,10 @@ def event_loop():
                     locale = me.get("locale")
                     if type(locale) is not int:
                         locale = optional_read("get_locale")
+                    payload["consignment_observation"] = consignment.sample(session, active_config, me, locale)
+                    consignment_stock = consignment.snapshot()
+                    if consignment_stock is not None:
+                        payload["consignment"] = consignment_stock
                     payload["stall_sale_observation"] = stall_sales.sample(session, active_config, me, locale)
                     stock = stall_sales.stock()
                     if stock is not None:
@@ -6939,6 +7102,7 @@ def event_loop():
                 else:
                     gold_log.source = None
                     stall_sales.reset()
+                    consignment.reset()
                     if me.get("name") and me.get("server"):
                         active_game_frame = lost_game_scope = None
                     with event_lock:
@@ -6949,9 +7113,11 @@ def event_loop():
             else:
                 gold_log.source = None
                 stall_sales.reset()
+                consignment.reset()
         except Exception as exc:
             gold_log.source = None
             stall_sales.reset()
+            consignment.reset()
             active_config = None
             outcome = type(exc).__name__
     chat_capture.tick(active_config, now)

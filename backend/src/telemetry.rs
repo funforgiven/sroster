@@ -237,6 +237,7 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         "radar_sampling",
         "message_alerts",
         "stall_sale_observation",
+        "consignment_observation",
         "botting",
         "tracing",
         "trading",
@@ -664,6 +665,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         report.measurements.get("game_session").and_then(Value::as_str),
     )?;
     crate::market::record_native(&tx, target, install, account, &report, session)?;
+    crate::consignment::record(&tx, target, install, account, &report, session)?;
     crate::activity::save(&tx, target, report.at, report.measurements.get("activity"))?;
     crate::console::native_log::record(&tx, target, owner, install, account, report.at,
         report.measurements.get("native_log"))?;

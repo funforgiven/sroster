@@ -13,6 +13,7 @@ import { stackPrice, unitPrice } from "./lib/stall-price";
 import { SavedProfileSettings } from "./profile-settings";
 import { StallFilter } from "./stall-filter";
 import { StallInventory } from "./stall-inventory";
+import { StallConsignment } from "./stall-consignment";
 
 type Stall = {
   latest: { at: number; open: boolean; fresh: boolean } | null;
@@ -121,7 +122,7 @@ function StallSales({ character }: { character: Character }) {
 export default function CharacterStall({ id, character, csrf, canWrite, canPublish, compact }: {
   id: string; character: Character; csrf: string; canWrite: boolean; canPublish: boolean; compact?: boolean;
 }) {
-  const [tab, setTab] = useState<"stall" | "inventory" | "filter" | "sales" | "options">("stall");
+  const [tab, setTab] = useState<"stall" | "inventory" | "filter" | "consignment" | "sales" | "options">("stall");
   const [filterItem, setFilterItem] = useState<number>();
   const [open, setOpen] = useState(true);
   const listing = <StallListing id={character.id} csrf={csrf} canPublish={canPublish} />;
@@ -134,6 +135,7 @@ export default function CharacterStall({ id, character, csrf, canWrite, canPubli
       <Tabs.Tab value="stall" className={buttonVariants({ variant: "outline" })}>Stall</Tabs.Tab>
       <Tabs.Tab value="inventory" className={buttonVariants({ variant: "outline" })}>Inventory</Tabs.Tab>
       <Tabs.Tab value="filter" className={buttonVariants({ variant: "outline" })}>Filter</Tabs.Tab>
+      <Tabs.Tab value="consignment" className={buttonVariants({ variant: "outline" })}>Consignment</Tabs.Tab>
       <Tabs.Tab value="sales" className={buttonVariants({ variant: "outline" })}>Sales</Tabs.Tab>
       <Tabs.Tab value="options" className={buttonVariants({ variant: "outline" })}>Options</Tabs.Tab>
     </Tabs.List>
@@ -144,6 +146,7 @@ export default function CharacterStall({ id, character, csrf, canWrite, canPubli
     }} /></Tabs.Panel>
     <Tabs.Panel value="filter"><StallFilter key={filterItem} id={id} character={character} csrf={csrf} canWrite={canWrite}
       initialSearch={filterItem?.toString()} /></Tabs.Panel>
+    <Tabs.Panel value="consignment"><StallConsignment id={character.id} /></Tabs.Panel>
     <Tabs.Panel value="sales"><StallSales character={character} /></Tabs.Panel>
     <Tabs.Panel value="options" keepMounted>
       <SavedProfileSettings id={id} character={character} csrf={csrf} canWrite={canWrite}

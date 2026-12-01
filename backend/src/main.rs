@@ -13,6 +13,7 @@ mod changelog;
 mod chat;
 mod commands;
 mod console;
+mod consignment;
 mod containers;
 mod db;
 mod expiry_warnings;
@@ -415,6 +416,7 @@ fn router(state: db::App) -> Router {
         .route("/api/characters/{id}/guild", get(profile_settings::guild))
         .route("/api/characters/{id}/stall-rules", get(stall_rules::get))
         .route("/api/characters/{id}/stall-inventory", get(stall_rules::inventory::get))
+        .route("/api/characters/{id}/consignment", get(consignment::get))
         .route("/api/characters/{id}/trade-items", get(trade_items::get))
         .route("/api/characters/{id}/containers", get(containers::list))
         .route("/api/map/preferences", get(map::preferences::get))

@@ -4,6 +4,7 @@ import hashlib
 import os
 import socket
 import sqlite3
+import struct
 import subprocess
 import unittest
 import urllib.request
@@ -1005,6 +1006,75 @@ class PublisherTests(unittest.TestCase):
             plugin.joined_game()
             plugin.stall_sales.sample((scope, plugin.game_epoch), config, me, plugin.VSRO)
             self.assertIsNone(plugin.stall_sales.stock())
+
+    def test_native_consignment_snapshots_follow_the_owner_and_apply_confirmed_changes(self):
+        plugin = self.plugin
+        config = dict(self.config, consignment_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        session = (scope, plugin.game_epoch)
+        observe = plugin.consignment
+        listed = lambda listing, model, state, count, price: struct.pack(
+            "<IBIIQQQI", listing, state, model, count, price, 5, 15, 1_800_000_000)
+        update = lambda listing, model, state: b"\x01" + struct.pack("<IIBI", listing, model, state, 0)
+        stock = b"\x01\x02" + listed(61, 731, 0, 5, 2**64 - 1) + listed(70, 999, 2, 0, 0)
+        registration = b"\x01\x01" + struct.pack("<BBIIQQI", 13, 0, 82, 731, 5, 15, 1_800_000_001)
+        settled = b"\x01\x01" + struct.pack("<I", 61)
+        returned = b"\x01\x01" + struct.pack("<IBIIH", 82, 14, 0, 731, 1)
+        item = {"name": "Native item", "tid1": 3, "tid2": 1}
+        with patch.object(plugin.phBot, "get_item", side_effect={731: item}.get, create=True):
+            self.assertIsNone(observe.snapshot())
+            plugin.handle_joymax(0x350D, update(61, 731, 1))
+            self.assertIsNone(observe.snapshot())
+            self.assertTrue(plugin.handle_joymax(0xB50E, b"\x01\x00"))  # Before the first report.
+            self.assertEqual(observe.snapshot()["items"], [])
+            self.assertTrue(observe.sample(session, config, me, plugin.VSRO))
+            plugin.active_game_frame = (scope, int(time.time()))
+            plugin.handle_joymax(0xB50E, stock)
+            frame = observe.snapshot()
+            self.assertEqual(frame["game_session"], plugin.game_session_id(plugin.game_epoch))
+            self.assertEqual(frame["items"], [
+                {"id": 61, "model": 731, "name": "Native item", "quantity": 5, "price": str(2**64 - 1),
+                 "state": 0, "expires_at": 1_800_000_000},
+                {"id": 70, "model": 999, "name": None, "quantity": 0, "price": "0",
+                 "state": 2, "expires_at": 1_800_000_000},
+            ])
+            plugin.handle_joymax(0xB50C, b"\x01\x00")  # Search results are never the owner list.
+            plugin.handle_joymax(0xB50E, b"\x02\x0d\x70")
+            self.assertEqual(observe.snapshot(), frame)
+            plugin.handle_joymax(0x350D, update(61, 731, 1))
+            self.assertEqual(observe.snapshot()["items"][0]["state"], 1)
+            plugin.handle_joymax(0x350D, update(70, 999, 255))
+            plugin.handle_joymax(0xB508, registration)
+            self.assertIsNone(observe.snapshot()["items"][1]["price"])
+            self.assertIsNone(observe.snapshot()["items"][1]["quantity"])
+            plugin.handle_joymax(0xB50B, settled)
+            self.assertEqual([row["id"] for row in observe.snapshot()["items"]], [82])
+            plugin.handle_joymax(0xB509, returned)
+            self.assertEqual(observe.snapshot()["items"], [])
+
+            plugin.handle_joymax(0xB508, registration)
+            plugin.handle_joymax(0xB50E, b"\x01\x01" + listed(82, 731, 0, 3, 101))
+            plugin.handle_joymax(0xB508, registration)  # A repeated acknowledgment preserves known fields.
+            self.assertEqual(observe.snapshot()["items"][0]["price"], "101")
+            plugin.handle_joymax(0xB509, returned[:-1])
+            self.assertIsNone(observe.snapshot())
+
+            plugin.handle_joymax(0xB50E, stock)
+            plugin.handle_joymax(0x350D, update(61, 999, 1))
+            self.assertIsNone(observe.snapshot())  # A model mismatch leaves the own-list unconfirmed.
+            plugin.handle_joymax(0xB50E, stock[:-1])
+            self.assertIsNone(observe.snapshot())
+            plugin.handle_joymax(0xB50E, stock)
+            plugin.joined_game()
+            next_session = (scope, plugin.game_epoch)
+            self.assertTrue(observe.sample(next_session, config, me, plugin.VSRO))
+            observe.capture(session, 0xB50E, stock)
+            self.assertIsNone(observe.snapshot())
+            self.assertFalse(observe.sample(next_session, config, me, 18))
+            self.assertIsNone(observe.snapshot())
 
     def test_gold_log_follows_only_new_complete_native_lines_for_one_game_session(self):
         logs=self.root/"Log"
