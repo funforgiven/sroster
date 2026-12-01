@@ -315,14 +315,23 @@ fn data(
             let stats: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
             let mut panel = panel(settings, &display, &stats);
             if settings.session_totals {
-                let (deaths,items,gold):(i64,i64,Option<i64>)=db.query_row("SELECT count(*) FILTER (WHERE kind='death'),
-                    count(*) FILTER (WHERE kind IN ('drop','rare_drop')),sum(amount-previous) FILTER (WHERE kind='gold')
-                    FROM character_events WHERE character=?1 AND account IS ?2 AND id>?4 AND at>=?3",
-                    params![id,account,started,after_event],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+                let (deaths, items, gold, deposits): (i64, i64, Option<i64>, i64) = db.query_row(
+                    "SELECT count(*) FILTER (WHERE kind='death'),
+                            count(*) FILTER (WHERE kind IN ('drop','rare_drop')),
+                            sum(amount-previous) FILTER (WHERE kind='gold'),
+                            coalesce(sum(amount) FILTER (WHERE kind='storage_deposit'),0)
+                     FROM character_events WHERE character=?1 AND account IS ?2 AND id>?4 AND at>=?3",
+                    params![id, account, started, after_event],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )?;
                 let (xp,kills):(Option<f64>,Option<i64>)=db.query_row(
                     "SELECT sum(xp_gain),sum(kills) FROM progress_intervals WHERE character=?1 AND account IS ?2 AND since>=?3",
                     params![id,account,started],|r|Ok((r.get(0)?,r.get(1)?)))?;
-                panel["session"] = json!({"deaths":deaths,"drops":items,"carried_gold_change":gold,"xp_change":xp,"kills":kills});
+                panel["session"] = json!({
+                    "deaths":deaths,"drops":items,"xp_change":xp,"kills":kills,
+                    "carried_gold_change":gold,
+                    "adjusted_gold_change":gold.and_then(|change| change.checked_add(deposits)),
+                });
             }
             panels.push(panel);
         }

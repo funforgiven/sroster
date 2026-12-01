@@ -51,6 +51,7 @@ interface Panel {
     deaths: number;
     drops: number;
     carried_gold_change: number | null;
+    adjusted_gold_change?: number | null;
     kills: number | null;
     xp_change: number | null;
   };
@@ -154,12 +155,12 @@ function Output({ frame }: { frame: Frame }) {
               {c.session.kills != null && <span>{c.session.kills} kills</span>}
               <span>{c.session.drops} drops</span>
               <span>{c.session.deaths} deaths</span>
-              {c.session.carried_gold_change !== null && (
+              {(c.session.adjusted_gold_change ?? c.session.carried_gold_change) != null && (
                 <span>
-                  Carried gold{" "}
-                  {c.session.carried_gold_change.toLocaleString(undefined, {
-                    signDisplay: "exceptZero",
-                  })}
+                  Gold{" "}
+                  {(
+                    c.session.adjusted_gold_change ?? c.session.carried_gold_change
+                  )?.toLocaleString(undefined, { signDisplay: "exceptZero" })}
                 </span>
               )}
             </div>

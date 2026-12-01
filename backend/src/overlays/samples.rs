@@ -87,7 +87,8 @@ pub(super) fn include(
                 );
                 p["sample"] = json!(true);
                 if settings.session_totals {
-                    p["session"] = json!({"deaths":0,"drops":2,"carried_gold_change":7800,"xp_change":12500,"kills":24});
+                    p["session"] = json!({"deaths":0,"drops":2,"carried_gold_change":7800,
+                        "adjusted_gold_change":7800,"xp_change":12500,"kills":24});
                 }
                 frame["panels"]
                     .as_array_mut()

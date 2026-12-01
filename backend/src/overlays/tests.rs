@@ -128,7 +128,10 @@ async fn public_sources_have_independent_scopes_and_revocation() {
     let hash = auth::digest(&owner);
     app.db(move|db|{
         db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)",[hash])?;
-        db.execute_batch(r#"UPDATE sroster_character SET latest='{"level":114,"xp":123,"hp":120,"chat":"private","location":"private","gold":400,"job_level":4,"job_xp":15,"job_name":"PrivateAlias"}';"#)?;
+        db.execute_batch(r#"
+            INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(77,'Legion',77,1),(78,'Legion',78,1);
+            UPDATE sroster_character SET account_id=78,
+                latest='{"level":114,"xp":123,"hp":120,"chat":"private","location":"private","gold":400,"job_level":4,"job_xp":15,"job_name":"PrivateAlias"}';"#)?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
@@ -172,7 +175,11 @@ async fn public_sources_have_independent_scopes_and_revocation() {
     )
     .await;
     assert_eq!(saved["revision"], 1);
-    app.db(|db|{db.execute("INSERT INTO character_events(character,event_key,kind,at,label) VALUES(1,'item','rare_drop',unixepoch(),'Elixir')",[])?;Ok(())}).await.unwrap();
+    app.db(|db| {
+        db.execute("INSERT INTO character_events(character,account,event_key,kind,at,label)
+            VALUES(1,78,'item','rare_drop',unixepoch(),'Elixir')", [])?;
+        Ok(())
+    }).await.unwrap();
     let links = response(
         api.clone()
             .oneshot(mutate("/api/overlay/links", &owner, json!({"revision":1})))
@@ -220,7 +227,8 @@ async fn public_sources_have_independent_scopes_and_revocation() {
     assert_eq!(data["panels"].as_array().unwrap().len(), 1);
     assert_eq!(
         data["panels"][0],
-        json!({"name":"Character 1","level":114,"xp":123,"job_level":4,"job_xp":15,"session":{"deaths":0,"drops":1,"carried_gold_change":null,"xp_change":null,"kills":null}})
+        json!({"name":"Character 1","level":114,"xp":123,"job_level":4,"job_xp":15,
+            "session":{"deaths":0,"drops":1,"carried_gold_change":null,"adjusted_gold_change":null,"xp_change":null,"kills":null}})
     );
     assert_eq!(data["drops"], json!([]));
     let cards = response(api.clone().oneshot(get(drops)).await.unwrap()).await;
@@ -246,6 +254,22 @@ async fn public_sources_have_independent_scopes_and_revocation() {
     assert_eq!(expired["panels"].as_array().unwrap().len(), 1);
     assert_eq!(expired["drops"].as_array().unwrap().len(), 1);
     assert!(expired["sample_expires_at"].is_null());
+
+    app.db(|db| {
+        db.execute_batch("INSERT INTO character_events(character,account,event_key,at,kind,amount,previous) VALUES
+                (1,78,'session-deposit-wallet',unixepoch()+60,'gold',720,1000),
+                (1,78,'session-confirmed-deposit',unixepoch()+60,'storage_deposit',300,NULL),
+                (1,78,'session-spend',unixepoch()+61,'gold',710,720),
+                (1,77,'other-account-deposit',unixepoch()+60,'storage_deposit',400,NULL);")?;
+        Ok(())
+    }).await.unwrap();
+    let before_reset = response(api.clone().oneshot(get(panel)).await.unwrap()).await;
+    let totals = &before_reset["panels"][0]["session"];
+    assert_eq!(totals["carried_gold_change"], -290);
+    assert_eq!(totals["adjusted_gold_change"], 10);
+    assert_eq!(&preview(&owner).await["panels"][0]["session"], totals);
+    assert_eq!(response(api.clone().oneshot(get(drops)).await.unwrap()).await["panels"], json!([]));
+
     assert_eq!(
         api.clone()
             .oneshot(mutate(
@@ -260,7 +284,22 @@ async fn public_sources_have_independent_scopes_and_revocation() {
     );
     let cleared = response(api.clone().oneshot(get(drops)).await.unwrap()).await;
     assert_eq!(cleared["drops"], json!([]));
+    let cleared_panel = response(api.clone().oneshot(get(panel)).await.unwrap()).await;
+    assert!(cleared_panel["panels"][0]["session"]["adjusted_gold_change"].is_null());
+    app.db(|db| {
+        // A transfer accepted in the reset second belongs to the new session.
+        db.execute_batch("INSERT INTO character_events(character,account,event_key,at,kind,amount,previous)
+            SELECT 1,78,'after-reset-wallet',session_at,'gold',590,710 FROM stream_overlays WHERE owner=1
+            UNION ALL
+            SELECT 1,78,'after-reset-deposit',session_at,'storage_deposit',120,NULL FROM stream_overlays WHERE owner=1;")?;
+        Ok(())
+    }).await.unwrap();
+    let new_session = response(api.clone().oneshot(get(panel)).await.unwrap()).await;
+    let totals = &new_session["panels"][0]["session"];
+    assert_eq!(totals["carried_gold_change"], -120);
+    assert_eq!(totals["adjusted_gold_change"], 0);
     settings["split"] = json!(false);
+    settings["session_totals"] = json!(false);
     assert_eq!(
         api.clone()
             .oneshot(mutate("/api/overlay", &owner, save(2, &settings)))
@@ -287,6 +326,8 @@ async fn public_sources_have_independent_scopes_and_revocation() {
     )
     .await;
     assert!(next["drops"].is_null());
+    let without_totals = response(api.clone().oneshot(get(next["panel"].as_str().unwrap())).await.unwrap()).await;
+    assert!(without_totals["panels"][0].get("session").is_none());
     let replacement = response(
         api.clone()
             .oneshot(mutate("/api/overlay/links", &owner, json!({"revision":5})))
