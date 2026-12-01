@@ -3,6 +3,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { FlowerMap } from "./flower-map";
 import type { Character } from "./lib/api";
+import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { trainingCoordinate } from "./lib/training-area-copy";
+import { trainingFlowerCopy } from "./lib/training-flower-copy";
 import { profileLabel } from "./native-selection";
 import {
   ProfileSaveFeedback, useProfileSave, useSavedProfileSettings,
@@ -35,8 +38,11 @@ function currentPosition(character: Character): FlowerPosition | undefined {
     && validPosition(region, x, y)) return { region, x, y };
 }
 
-function positionText(position: FlowerPosition | null) {
-  return position ? `${position.x}, ${position.y} · Region ${position.region}` : "No spot";
+function positionText(position: FlowerPosition | null, locale: Locale) {
+  const t = copyFor(trainingFlowerCopy, locale);
+  return position ? t("position", { region: t("regionId", { id: String(position.region) }),
+    x: trainingCoordinate(position.x, locale), y: trainingCoordinate(position.y, locale),
+  }) : t("noSpot");
 }
 
 function positionDraft(position: FlowerPosition | null): PositionDraft {
@@ -51,8 +57,8 @@ function parsePosition(draft: PositionDraft): FlowerPosition | null | undefined 
   if (region !== undefined && x !== undefined && y !== undefined && validPosition(region, x, y)) return { region, x, y };
 }
 
-function itemName(item: string | null, choices: Choice[]) {
-  return choices.find((choice) => choice.value === item)?.label ?? "Unrecognized flower";
+function itemName(item: string | null, choices: Choice[], locale: Locale) {
+  return choices.find((choice) => choice.value === item)?.label ?? copyFor(trainingFlowerCopy, locale)("unknownItem");
 }
 
 function mapOrigin(live: FlowerPosition | undefined, slots: (FlowerSlot | null)[]) {
@@ -63,6 +69,8 @@ function FlowerEditor({ sample, choices, character, blocked, save, cancel }: {
   sample: SavedTrainingFlowers; choices: Choice[]; character: Character; blocked: boolean;
   save: (changes: Changes) => void; cancel: () => void;
 }) {
+  const t = useCopy(trainingFlowerCopy);
+  const locale = useLocale();
   const [enabled, setEnabled] = useState(sample.enabled);
   const [slots, setSlots] = useState<(Draft | null)[]>(() => (sample.slots ?? []).map((slot) =>
     slot && { ...slot, position: positionDraft(slot.position) }));
@@ -102,56 +110,56 @@ function FlowerEditor({ sample, choices, character, blocked, save, cancel }: {
   }
 
   return <div className="stack">
-    {enabled === null ? <p>The summon switch is unavailable.</p> : <label>
+    {enabled === null ? <p>{t("noSwitch")}</p> : <label>
       <input type="checkbox" checked={enabled} disabled={blocked}
-        onChange={(event) => { setEnabled(event.target.checked); setReview(false); }} /> Summon flowers in the training area
+        onChange={(event) => { setEnabled(event.target.checked); setReview(false); }} /> {t("summonTraining")}
     </label>}
-    {sample.slots === null && <p>This profile has no readable flower slots.</p>}
+    {sample.slots === null && <p>{t("noSlots")}</p>}
     {slots.map((slot, index) => (
       <fieldset key={index} disabled={blocked}>
-        <legend>Flower {index + 1}</legend>
+        <legend>{t("slot", { number: (index + 1).toLocaleString(locale) })}</legend>
         {slot ? <div className="actions">
           <label><input type="checkbox" checked={slot.enabled}
-            onChange={(event) => patchSlot(index, { enabled: event.target.checked })} /> Enabled</label>
-          <label>Item{" "}<select value={slot.item ?? "unknown"}
+            onChange={(event) => patchSlot(index, { enabled: event.target.checked })} /> {t("enabled")}</label>
+          <label>{t("item")}{" "}<select value={slot.item ?? "unknown"}
             onChange={(event) => patchSlot(index, { item: event.target.value })}>
-            {slot.item === null && <option value="unknown" disabled>Unrecognized flower</option>}
+            {slot.item === null && <option value="unknown" disabled>{t("unknownItem")}</option>}
             {choices.map((choice) => <option value={choice.value} key={choice.value}>{choice.label}</option>)}
           </select></label>
           {(["region", "x", "y"] as const).map((axis) => <label key={axis}>
-            {axis === "region" ? "Region" : axis.toUpperCase()}{" "}
+            {t(axis)}{" "}
             <input type="number" value={slot.position[axis]} step={axis === "region" ? 1 : "any"}
               onChange={(event) => patchSlot(index, { position: { ...slot.position, [axis]: event.target.value } })} />
           </label>)}
-          <Button type="button" variant="outline" disabled={!live} onClick={() => live && place(index, live)}>Here</Button>
+          <Button type="button" variant="outline" disabled={!live} onClick={() => live && place(index, live)}>{t("here")}</Button>
           <Button type="button" variant="outline" disabled={!origin} aria-pressed={picking === index}
-            onClick={() => setPicking((current) => current === index ? undefined : index)}>Map</Button>
-          <Button type="button" variant="outline" onClick={() => place(index, null)}>No spot</Button>
-        </div> : <p>Saved slot unavailable.</p>}
+            onClick={() => setPicking((current) => current === index ? undefined : index)}>{t("map")}</Button>
+          <Button type="button" variant="outline" onClick={() => place(index, null)}>{t("noSpot")}</Button>
+        </div> : <p>{t("noSlot")}</p>}
       </fieldset>
     ))}
-    {picking !== undefined && origin && <p role="status">Choose a spot for Flower {picking + 1} in region {origin.region}.</p>}
+    {picking !== undefined && origin && <p role="status">{t("selectSpot", { number: (picking + 1).toLocaleString(locale), id: String(origin.region) })}</p>}
     {origin && <FlowerMap key={origin.region} origin={origin} live={live} slots={plotted}
       picking={blocked ? undefined : picking} onPlace={blocked ? undefined : place} />}
-    {invalid && <p role="alert">Enter a region from 1 to 65,535 and both coordinates within ±1,000,000, or clear the spot.</p>}
-    {review ? <section className="stack" aria-label="Review flower settings">
-      <h3>Review flower settings</h3>
+    {invalid && <p role="alert">{t("invalidSpot", { maxRegion: (65_535).toLocaleString(locale), maxCoordinate: (1_000_000).toLocaleString(locale) })}</p>}
+    {review ? <section className="stack" aria-label={t("reviewTitle")}>
+      <h3>{t("reviewTitle")}</h3>
       <ul>
-        {changes.enabled !== undefined && <li>Summon flowers · {changes.enabled ? "On" : "Off"}</li>}
+        {changes.enabled !== undefined && <li>{t("summonState", { state: t(changes.enabled ? "on" : "off") })}</li>}
         {edits.map((edit) => <li key={edit.slot}>
-          Flower {edit.slot}
-          {edit.enabled !== undefined && ` · ${edit.enabled ? "On" : "Off"}`}
-          {edit.item !== undefined && ` · ${itemName(edit.item, choices)}`}
-          {edit.spot && ` · ${positionText(edit.spot.kind === "set" ? edit.spot : null)}`}
+          {t("slot", { number: edit.slot.toLocaleString(locale) })}
+          {edit.enabled !== undefined && ` · ${t(edit.enabled ? "on" : "off")}`}
+          {edit.item !== undefined && ` · ${itemName(edit.item, choices, locale)}`}
+          {edit.spot && ` · ${positionText(edit.spot.kind === "set" ? edit.spot : null, locale)}`}
         </li>)}
       </ul>
       <div className="actions">
-        <Button type="button" disabled={!ready} onClick={() => { if (ready) save(changes); }}>Confirm save</Button>
-        <Button type="button" variant="outline" onClick={() => setReview(false)}>Cancel review</Button>
+        <Button type="button" disabled={!ready} onClick={() => { if (ready) save(changes); }}>{t("confirm")}</Button>
+        <Button type="button" variant="outline" onClick={() => setReview(false)}>{t("cancelReview")}</Button>
       </div>
     </section> : <div className="actions">
-      <Button type="button" disabled={!ready} onClick={() => { setReview(true); setPicking(undefined); }}>Review changes</Button>
-      <Button type="button" variant="outline" onClick={cancel}>Discard changes</Button>
+      <Button type="button" disabled={!ready} onClick={() => { setReview(true); setPicking(undefined); }}>{t("review")}</Button>
+      <Button type="button" variant="outline" onClick={cancel}>{t("discard")}</Button>
     </div>}
   </div>;
 }
@@ -159,6 +167,8 @@ function FlowerEditor({ sample, choices, character, blocked, save, cancel }: {
 export function TrainingFlowers({ id, character, csrf, canWrite }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
 }) {
+  const t = useCopy(trainingFlowerCopy);
+  const locale = useLocale();
   const query = useSavedProfileSettings(id, character, "training");
   const client = useQueryClient();
   const save = useProfileSave<Request>(id, csrf, canWrite);
@@ -178,12 +188,12 @@ export function TrainingFlowers({ id, character, csrf, canWrite }: {
     if (save.status === "done") void client.invalidateQueries({ queryKey: ["training", id] });
   }, [client, id, save.status]);
 
-  return <section className="panel stack" aria-label="Training flowers">
-    <h2>Training flowers</h2>
-    {profile != null && <p>{profileLabel(profile)}</p>}
+  return <section className="panel stack" aria-label={t("title")}>
+    <h2>{t("title")}</h2>
+    {profile != null && <p>{profileLabel(profile, locale)}</p>}
     {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
-      : !query.data ? <p role="status">Loading saved flower settings…</p>
-      : !sample ? <p>Saved flower settings are unavailable from this profile.</p>
+      : !query.data ? <p role="status">{t("loading")}</p>
+      : !sample ? <p>{t("noSettings")}</p>
       : active && editing ? <FlowerEditor key={editing.revision} sample={sample} choices={choices} character={character}
         blocked={save.blocked} cancel={() => setEditing(null)} save={(changes) => {
           save.submit({ action: "edit_training_flowers", request_id: crypto.randomUUID(), parameters: {
@@ -192,16 +202,16 @@ export function TrainingFlowers({ id, character, csrf, canWrite }: {
           setEditing(null);
         }} />
       : <>
-        <p>Summon flowers · {sample.enabled === null ? "Unavailable" : sample.enabled ? "On" : "Off"}</p>
-        {sample.slots === null ? <p>This profile has no readable flower slots.</p> : <ol>
+        <p>{t("summonState", { state: t(sample.enabled === null ? "unavailable" : sample.enabled ? "on" : "off") })}</p>
+        {sample.slots === null ? <p>{t("noSlots")}</p> : <ol>
           {slots.map((slot, index) => <li key={index}>{slot
-            ? `${itemName(slot.item, choices)} · ${positionText(slot.position)} · ${slot.enabled ? "On" : "Off"}`
-            : "Unavailable"}</li>)}
+            ? `${itemName(slot.item, choices, locale)} · ${positionText(slot.position, locale)} · ${t(slot.enabled ? "on" : "off")}`
+            : t("unavailable")}</li>)}
         </ol>}
         {origin && <FlowerMap key={origin.region} origin={origin} live={live} slots={slots} />}
         {editable && <div className="actions"><Button type="button" disabled={save.blocked}
-          onClick={() => setEditing({ profile, revision })}>Edit flowers</Button></div>}
+          onClick={() => setEditing({ profile, revision })}>{t("edit")}</Button></div>}
       </>}
-    {canWrite && <ProfileSaveFeedback save={save} label="Flower settings save" />}
+    {canWrite && <ProfileSaveFeedback save={save} label={t("receipt")} />}
   </section>;
 }

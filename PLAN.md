@@ -358,6 +358,8 @@ Town Buy, nearby NPC stock, the Trade loop, cargo and Trade Items use the saved 
 
 Training area cards, activation, coordinate editing, management actions, the monster picker and the training map now translate their form, map, source and receipt states. Display numbers and dates use the selected locale. Shareable coordinate strings retain the phBot format and native area and monster names stay intact. Verify saved and absent coordinates, an indoor floor with unknown height, area rename or delete with linked conditions, and a retained paste draft across a language switch.
 
+Training flower settings and their map use the saved language for slot labels, marker names, incomplete coordinates and review receipts. The selected positions, source item labels and native item values remain unchanged. Verify a selected slot with an unsaved spot, map zoom and drag, and missing or unrecognized observations while switching languages.
+
 Layouts Gallery, public publication details, layout sharing and simple and advanced thumbnails use the active locale. Saved titles, bylines and publication identifiers retain their recorded values. Verify signed-out filters and previews, an existing link-only publication, an unsaved title and byline, and a clipboard result after a language switch.
 
 Roster and Overview layout controls translate device defaults, generated names, live panel visibility, grid placement, keyboard reorder names and metric tiles. Custom layouts keep their stored names and rules. Verify both device modes, typed coordinates and name edits, a failed placement preview, inherited and character-specific layouts, and a live metric or time value after switching languages.

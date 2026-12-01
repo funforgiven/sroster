@@ -58,6 +58,7 @@ import { statisticsCopy } from "../src/lib/statistics-copy.ts";
 import { taxiTimeLabel } from "../src/lib/taxi-time.ts";
 import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-format.ts";
 import { trainingAreaCopy, trainingCoordinate } from "../src/lib/training-area-copy.ts";
+import { trainingFlowerCopy } from "../src/lib/training-flower-copy.ts";
 import { hudCopy, monsterRankCopy } from "../src/world3d/hud-copy.ts";
 import { viewerSettingsCopy } from "../src/world3d/settings-copy.ts";
 import { viewerCopy, viewerInventoryCopy } from "../src/world3d/viewer-copy.ts";
@@ -299,17 +300,21 @@ test("Town and Trade captions preserve purchase targets and localize numeric lim
 });
 
 test("training area and map copy preserves region IDs and coordinate paste syntax", () => {
-  for (const [key, entries] of Object.entries(trainingAreaCopy)) {
-    assert.equal(entries.length, Object.keys(localeNames).length, key);
-    for (const text of entries) {
-      assert.ok(text.trim(), key);
-      assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+  for (const dictionary of [trainingAreaCopy, trainingFlowerCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, Object.keys(localeNames).length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
     }
   }
   const t = copyFor(trainingAreaCopy, "de");
   assert.equal(t("regionPosition", { id: "32769", x: "1.234,5", y: "450", z: "82" }), "Region 32769 · X 1.234,5 · Y 450 · Z 82");
   assert.ok(t("coordinateHelp").includes("region,X,Y,Z"));
   assert.equal(trainingCoordinate(1234.5678, "de", 1), "1.234,6");
+  const flower = copyFor(trainingFlowerCopy, "es");
+  assert.equal(flower("selectSpot", { number: "2", id: "32769" }), "Elige una ubicación para la flor 2 en la región 32769.");
 });
 
 test("3D HUD, consent, overlays and native rank mappings cover every language", () => {
