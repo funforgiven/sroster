@@ -116,6 +116,21 @@ def recorded_point(point):
     return {"region": point.region, "x": x, "y": y, "z": z}
 
 
+def validate_replay(raw, crossings, expected):
+    fields = {"crossing", "start", "enter", "waits", "arrival"}
+    if not isinstance(raw, dict) or set(raw) != fields or raw["crossing"] not in crossings:
+        raise ValueError("Replay must refer to an exact crossing in the native catalog")
+    waits = raw["waits"]
+    if (not isinstance(waits, list) or not 1 <= len(waits) <= 1021
+            or any(type(wait) is not int or not 0 <= wait <= MAX_WAIT for wait in waits) or sum(waits) == 0):
+        raise ValueError("Replay must have a recorded wait sequence")
+    start, enter, arrival = (manifest_point(raw[key], cave=True) for key in ("start", "enter", "arrival"))
+    clip = Clip(start, enter, tuple(waits), arrival)
+    if not matches_arrival(clip, expected) or entry_crossing(clip, raw["crossing"]) is None:
+        raise ValueError("Recorded walks no longer match the native portal")
+    return clip
+
+
 def attach_recording(manifest, source, destination, raw):
     stations = {station["code"]: station for station in manifest["stations"]}
     origin, target = stations.get(source), stations.get(destination)

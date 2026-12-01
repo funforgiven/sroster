@@ -149,6 +149,16 @@ Add the result’s absolute path as `cave_teleports` beside `caves` and restart 
 
 Pass that file as `--regional` to the route worker for an offline itinerary across named gates. Each `--start`, `--stop` and `--end` takes a decimal region followed by `X Y [Z]`, using the phBot coordinates for that region. Add `--outdoor-network` with the outdoor teleport catalog to include its eligible links. The existing level and transport options apply to both catalogs. [Regional route worker](docs/api.md#private-regional-route-worker)
 
+For offline comparison with a saved and verified phBot walk-on crossing, attach its recording using the native source and destination codes.
+
+```sh
+python backend/tools/import_cave_replays.py --server Legion --catalog .local/routes/Legion-cave-teleports.json \
+  --recording GATE_SOURCE GATE_DESTINATION /path/to/recorded-crossing.txt \
+  --destination .local/routes/Legion-recorded-crossings.json
+```
+
+Use the resulting catalog with `--regional` and `--replay-walk-on`. Keep the recording and resulting catalog private. [Walk-on recording contract](docs/api.md#native-walk-on-recordings)
+
 ## Configure native item art
 
 With Pillow installed, import locally exported client textures using the matching phBot `Data` catalog and exact roster server name. Point `--source` to the texture directory relative to the catalog’s `items.icon` paths.

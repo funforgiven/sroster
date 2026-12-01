@@ -3,6 +3,7 @@ from math import pi
 from pathlib import PurePosixPath
 import unittest
 
+from import_cave_replays import attach_recording
 from plan_job_route import cave_network, inspect_itinerary, preview, regional_position, worker_result
 from route_cave_search import CaveRouteSearch
 from route_cave_walk import Obstacle, WalkingDungeon
@@ -204,3 +205,33 @@ class CaveWalkTests(unittest.TestCase):
         other_floor = RouteSearch(lambda _: native, OutdoorCatalog({4: shifted}), ())
         self.assertEqual(RegionalRouteSearch(other_floor, Catalog(), lambda _: dungeon(), links)
                          .find(start, end).status, "unavailable")
+
+        self.assertEqual(cave_network(data, "Legion", 90, True, replay_walk_on=True), ((), True))
+        data["stations"][0]["crossings"][0]["rim"] = [
+            {**approach, "x": 6341, "y": 962}, {**approach, "x": 6341, "y": 968},
+        ]
+        attach_recording(data, "GATE_SAMPLE_IN", "GATE_SAMPLE_OUT",
+                         b"walk,6340.7,965,0\nwalk,6341.4,965,0\nwait,3000\nwait,4500\nwalk,32769,-24378,2,0\n")
+        self.assertEqual(cave_network(data, "Legion", 49, True, replay_walk_on=True), ((), False))
+        self.assertEqual(cave_network(data, "Legion", 90, None, replay_walk_on=True), ((), False))
+        links, unresolved = cave_network(data, "Legion", 90, True, replay_walk_on=True)
+        self.assertFalse(unresolved)
+        replay_search = RegionalRouteSearch(outdoor, Catalog(), lambda _: dungeon(), links)
+        result = preview(replay_search.find(start, end, stops=(stop,)))
+        self.assertEqual(result["status"], "ready")
+        steps = result["walk_on_steps"]
+        self.assertEqual(len(steps), 1)
+        portal = steps[0]
+        self.assertEqual((portal["source"], portal["destination"]), ("GATE_SAMPLE_IN", "GATE_SAMPLE_OUT"))
+        script = result["script"].splitlines()
+        self.assertEqual(script[portal["approach_line"] - 1:portal["arrival_line"]], [
+            "walk,6340.7000,965.0000,0.0000", "walk,6341.4000,965.0000,0.0000",
+            "wait,3000", "wait,4500", "walk,32769,-24378.0000,2.0000,0.0000",
+        ])
+        self.assertIn("walk,6340.5000,965.0000,0.0000", script[:portal["approach_line"] - 1])
+        self.assertEqual(script[-1], "walk,32769,-24377.0000,2.0000,0.0000")
+        self.assertNotIn("reverse_gold", result["teleport_fares"][0])
+        recorded = data["links"][0]["replays"][0]
+        recorded["enter"]["y"] = 978
+        with self.assertRaisesRegex(ValueError, "no longer match"):
+            cave_network(data, "Legion", 90, True, replay_walk_on=True)

@@ -86,6 +86,13 @@ class Site:
 
 
 @dataclass(frozen=True, slots=True)
+class PortalReplay:
+    enter: WorldPoint
+    waits: tuple[int, ...]
+    seconds: float
+
+
+@dataclass(frozen=True, slots=True)
 class Teleport:
     departure: WorldPoint
     arrival: WorldPoint
@@ -96,6 +103,11 @@ class Teleport:
     gold: int
     reverse_gold: int | None
     trigger: WorldPoint | None = None
+    replay: PortalReplay | None = None
+
+    @property
+    def seconds(self):
+        return TELEPORT_TIME if self.replay is None else self.replay.seconds
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,7 +131,7 @@ def relaxed_distances(teleports, end):
             continue
         boarding = teleports[index].departure
         for i, link in enumerate(teleports):
-            candidate = cost + TELEPORT_TIME + walk_seconds(link.arrival, boarding)
+            candidate = cost + teleports[index].seconds + walk_seconds(link.arrival, boarding)
             if candidate < costs[i]:
                 costs[i] = candidate
                 heappush(queue, (candidate, i))
@@ -372,9 +384,11 @@ class ItinerarySearch:
         return status
 
     def gate_crossing(self, board, trigger):
-        for region in {board.point.region, trigger.point.region}:
+        for region in {board.region, trigger.region}:
             walking = self.section(region)
-            start, end = (in_section(site.point, region) for site in (board, trigger))
+            if walking is None:
+                continue
+            start, end = (in_section(point, region) for point in (board, trigger))
             for a, b in walking.gate_rim:
                 crossing = segment_crossing(start[:2], end[:2], a, b)
                 if crossing is not None:
@@ -401,9 +415,12 @@ class ItinerarySearch:
         # Resolve boarding and arrival locations only once for this search.
         for link in self.teleports:
             boards, arrivals = (self.locate(point) for point in (link.departure, link.arrival))
-            if link.trigger is not None:
+            if link.replay is not None:
+                boards = tuple(board for board in boards if self.gate_crossing(board.point, link.replay.enter))
+            elif link.trigger is not None:
                 triggers = self.locate(link.trigger)
-                boards = tuple(board for board in boards if any(self.gate_crossing(board, trigger) for trigger in triggers))
+                boards = tuple(board for board in boards if any(self.gate_crossing(board.point, trigger.point)
+                                                               for trigger in triggers))
             if not boards or not arrivals:
                 self.incomplete = True
                 continue
@@ -414,7 +431,7 @@ class ItinerarySearch:
 
         def leg_bound(point, stage):
             return min([walk_seconds(point, targets[stage])] + [
-                walk_seconds(point, link.departure) + TELEPORT_TIME + cost
+                walk_seconds(point, link.departure) + link.seconds + cost
                 for link, cost in zip(self.teleports, lower[stage])
             ])
 
@@ -466,7 +483,7 @@ class ItinerarySearch:
                  if destination != site and self.walk_status(walking, site, destination) == "walkable"),
             )
             for destination, teleport in moves:
-                cost = spent + (TELEPORT_TIME if teleport else walk_seconds(site.point, destination.point))
+                cost = spent + (teleport.seconds if teleport else walk_seconds(site.point, destination.point))
                 visit(destination, stage, cost, state, teleport)
         return Itinerary("unavailable" if self.incomplete else "no_path")
 
