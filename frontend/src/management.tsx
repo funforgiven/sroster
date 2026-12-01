@@ -287,7 +287,7 @@ export function Installations({ csrf }: { csrf: string }) {
               </div>
             )}
           </section>
-          <Suspense fallback={<p role="status">Loading new characters…</p>}>
+          <Suspense fallback={<p role="status">{t("loadingAdmissions")}</p>}>
             <Admissions csrf={csrf} />
           </Suspense>
         </div>
@@ -312,7 +312,7 @@ export function Installations({ csrf }: { csrf: string }) {
             )}
           </section>
           <section className="panel" id="chat-keys" aria-labelledby="chat-key-heading">
-            <h2 id="chat-key-heading">Chat keys</h2>
+            <h2 id="chat-key-heading">{t("chatKeys")}</h2>
             {ownedCharacters.length ? (
               <ul className="divided-list">
                 {ownedCharacters.map((character) => (
@@ -323,20 +323,12 @@ export function Installations({ csrf }: { csrf: string }) {
                   </li>
                 ))}
               </ul>
-            ) : <p>Chat pairing is available after one of your characters reports.</p>}
+            ) : <p>{t("chatKeysWaiting")}</p>}
           </section>
           <section className="panel" aria-labelledby="publisher-network-heading">
-            <h2 id="publisher-network-heading">Publisher network</h2>
-            <p>
-              On the phBot PC, open the Sroster tab and use Send from to choose Automatic
-              or a Windows adapter and address. Save network applies to every Sroster
-              publisher using that phBot configuration folder.
-            </p>
-            <p>
-              If the selected address disappears, sending pauses. Refresh networks to
-              see current addresses. The Silkroad client and phBot game connection
-              keep their own network settings.
-            </p>
+            <h2 id="publisher-network-heading">{t("publisherNetwork")}</h2>
+            <p>{t("networkSetup")}</p>
+            <p>{t("networkMissing")}</p>
           </section>
         </div>
       </div>

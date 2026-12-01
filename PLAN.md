@@ -360,6 +360,8 @@ Training area cards, activation, coordinate editing, management actions, the mon
 
 Training flower settings and their map use the saved language for slot labels, marker names, incomplete coordinates and review receipts. The selected positions, source item labels and native item values remain unchanged. Verify a selected slot with an unsaved spot, map zoom and drag, and missing or unrecognized observations while switching languages.
 
+Installation admission policy, pending and revoked sources, chat pairing prerequisites and publisher network help use the saved language. The Map and 3D toggle, loading state and roster live vitals also use the selected language. Verify an admission choice while characters are reporting, five localized live percentages, and an unread reminder in each language.
+
 Layouts Gallery, public publication details, layout sharing and simple and advanced thumbnails use the active locale. Saved titles, bylines and publication identifiers retain their recorded values. Verify signed-out filters and previews, an existing link-only publication, an unsaved title and byline, and a clipboard result after a language switch.
 
 Roster and Overview layout controls translate device defaults, generated names, live panel visibility, grid placement, keyboard reorder names and metric tiles. Custom layouts keep their stored names and rules. Verify both device modes, typed coordinates and name edits, a failed placement preview, inherited and character-specific layouts, and a live metric or time value after switching languages.

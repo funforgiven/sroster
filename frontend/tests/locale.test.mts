@@ -27,7 +27,7 @@ import { containerCopy, containerTabCopy, inventoryCopy } from "../src/lib/inven
 import { equipmentSlotCopy } from "../src/lib/equipment-slot-copy.ts";
 import { inventorySortCopy } from "../src/lib/inventory-sort-copy.ts";
 import { itemSearchCopy } from "../src/lib/item-search-copy.ts";
-import { installationCopy, installationStatusCopy } from "../src/lib/installation-copy.ts";
+import { admissionCopy, installationCopy, installationStatusCopy } from "../src/lib/installation-copy.ts";
 import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.ts";
 import { layoutCopy, layoutEditorCopy, layoutLabels, overviewBlockCopy, overviewTileCopy, rosterBlockCopy } from "../src/lib/layout-copy.ts";
 import { copyFor, localeNames, relativeAge, type Locale } from "../src/lib/locale.ts";
@@ -253,6 +253,18 @@ test("3D settings translate tab labels, graphics support, help and duration plac
   assert.equal(t("graphicsQuality"), "Grafik kalitesi");
   assert.equal(t("minutes", { count: "15" }), "15 dakika");
   assert.equal(copyFor(viewerSettingsCopy, "pt-BR")("noWebgl"), "WebGL2 indisponível");
+});
+
+test("admission controls and vitals captions preserve local installation and character identity", () => {
+  for (const [key, entries] of Object.entries(admissionCopy)) {
+    assert.equal(entries.length, Object.keys(localeNames).length, key);
+    for (const text of entries) {
+      assert.ok(text.trim(), key);
+      assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+    }
+  }
+  assert.equal(copyFor(admissionCopy, "pt-BR")("revoked", { name: "Gorgonzola" }), "Gorgonzola (revogada)");
+  assert.equal(copyFor(mapCopy, "es")("liveVitals", { name: "Rooftrollen" }), "Datos vitales en directo de Rooftrollen");
 });
 
 test("character command copy localizes confirmations and receipts while keeping native destinations", () => {

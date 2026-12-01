@@ -11,6 +11,12 @@ export const installationStatusCopy = {
 export type InstallationStatus = Exclude<keyof typeof installationStatusCopy, "unavailable">;
 
 export const installationCopy = {
+  loadingAdmissions: ["Loading new characters…", "Yeni karakterler yükleniyor…", "Neue Charaktere werden geladen…", "Cargando personajes nuevos…", "Carregando personagens novos…"],
+  chatKeys: ["Chat keys", "Sohbet anahtarları", "Chat-Schlüssel", "Claves de chat", "Chaves de chat"],
+  chatKeysWaiting: ["Chat pairing is available after one of your characters reports.", "Karakterlerinden biri rapor gönderdiğinde sohbet eşleştirmesi kullanılabilir.", "Die Chat-Kopplung ist verfügbar, sobald einer deiner Charaktere Daten meldet.", "Podrás vincular el chat cuando uno de tus personajes envíe un informe.", "Você poderá vincular o chat quando um dos seus personagens enviar um relatório."],
+  publisherNetwork: ["Publisher network", "Eklenti ağı", "Plugin-Netzwerk", "Red del complemento", "Rede do plugin"],
+  networkSetup: ["On the phBot PC, open the Sroster tab. Select an automatic connection or choose a Windows adapter and address, then save. The setting applies to every Sroster publisher using that phBot configuration folder.", "phBot bilgisayarında Sroster sekmesini aç. Otomatik bağlantıyı veya bir Windows bağdaştırıcısı ve adresini seçip kaydet. Bu ayar, aynı phBot yapılandırma klasörünü kullanan tüm Sroster eklentileri için geçerlidir.", "Öffne auf dem phBot-PC den Reiter Sroster. Wähle die automatische Verbindung oder einen Windows-Adapter samt Adresse und speichere. Die Einstellung gilt für alle Sroster-Plugins mit diesem phBot-Konfigurationsordner.", "En el PC de phBot, abre la pestaña Sroster. Elige la conexión automática o un adaptador de Windows con su dirección y guarda. El ajuste se aplica a todos los complementos de Sroster que usen esa carpeta de configuración de phBot.", "No PC do phBot, abra a aba Sroster. Escolha a conexão automática ou um adaptador e endereço do Windows e salve. A configuração vale para todos os plugins do Sroster que usam essa pasta de configuração do phBot."],
+  networkMissing: ["When the selected address disappears, the publisher pauses sending. Refresh the network list to see current addresses. The Silkroad client and phBot game connection use their own settings.", "Seçili adres kaybolduğunda eklenti gönderimi duraklatır. Güncel adresleri görmek için ağ listesini yenile. Silkroad istemcisi ve phBot oyun bağlantısı kendi ayarlarını kullanır.", "Wenn die ausgewählte Adresse wegfällt, pausiert das Plugin die Übertragung. Aktualisiere die Netzwerkliste, um aktuelle Adressen zu sehen. Der Silkroad-Client und die phBot-Spielverbindung haben eigene Einstellungen.", "Si la dirección seleccionada desaparece, el complemento pausa el envío. Actualiza la lista de redes para ver las direcciones actuales. El cliente de Silkroad y la conexión de juego de phBot tienen sus propios ajustes.", "Se o endereço selecionado desaparecer, o plugin pausa o envio. Atualize a lista de redes para ver os endereços atuais. O cliente do Silkroad e a conexão de jogo do phBot usam configurações próprias."],
   title: ["Installations", "Kurulumlar", "Installationen", "Instalaciones", "Instalações"],
   intro: [
     "Manage phBot PCs, rotate credentials and review new characters.",
@@ -63,4 +69,21 @@ export const installationCopy = {
   ],
   cancelRotation: ["Cancel rotation", "Yenilemeyi iptal et", "Erneuerung abbrechen", "Cancelar renovación", "Cancelar renovação"],
   revoke: ["Revoke credential", "Kimlik bilgisini iptal et", "Zugangsdaten widerrufen", "Revocar credencial", "Revogar credencial"],
+} satisfies Record<string, Translation>;
+
+export const admissionCopy = {
+  title: ["New characters", "Yeni karakterler", "Neue Charaktere", "Personajes nuevos", "Personagens novos"],
+  policy: ["When a new character reports", "Yeni bir karakter rapor gönderdiğinde", "Wenn ein neuer Charakter Daten meldet", "Cuando un personaje nuevo envíe un informe", "Quando um personagem novo enviar um relatório"],
+  ask: ["Ask me first", "Önce bana sor", "Zuerst nachfragen", "Preguntarme primero", "Perguntar antes"],
+  direct: ["Join at once", "Hemen ekle", "Sofort aufnehmen", "Añadir de inmediato", "Adicionar imediatamente"],
+  help: ["Join at once admits waiting characters on their next report. Sroster discards reports from ignored characters until you reconsider them.", "Hemen ekle seçeneği, bekleyen karakterleri sonraki raporlarında kabul eder. Sroster, yeniden değerlendirene kadar yok sayılan karakterlerin raporlarını atar.", "Bei sofortiger Aufnahme werden wartende Charaktere mit ihrer nächsten Meldung aufgenommen. Sroster verwirft Meldungen ignorierter Charaktere, bis du sie erneut prüfst.", "La admisión inmediata acepta a los personajes pendientes con su siguiente informe. Sroster descarta los informes de personajes ignorados hasta que los reconsideres.", "A admissão imediata aceita os personagens pendentes no próximo relatório. O Sroster descarta os relatórios de personagens ignorados até que você os reavalie."],
+  empty: ["No characters awaiting review or ignored.", "İnceleme bekleyen veya yok sayılan karakter yok.", "Keine Charaktere warten auf eine Prüfung oder werden ignoriert.", "No hay personajes pendientes de revisión ni ignorados.", "Nenhum personagem aguardando revisão ou ignorado."],
+  pending: ["Waiting for approval", "Onay bekliyor", "Wartet auf Freigabe", "Pendiente de aprobación", "Aguardando aprovação"],
+  approved: ["Waiting for next report", "Sonraki rapor bekleniyor", "Wartet auf den nächsten Bericht", "Esperando el próximo informe", "Aguardando o próximo relatório"],
+  ignored: ["Ignored", "Yok sayıldı", "Ignoriert", "Ignorado", "Ignorado"],
+  revoked: ["{name} (revoked)", "{name} (iptal edildi)", "{name} (widerrufen)", "{name} (revocada)", "{name} (revogada)"],
+  approve: ["Approve", "Onayla", "Freigeben", "Aprobar", "Aprovar"],
+  ignore: ["Ignore", "Yok say", "Ignorieren", "Ignorar", "Ignorar"],
+  reconsider: ["Reconsider", "Yeniden değerlendir", "Erneut prüfen", "Reconsiderar", "Reavaliar"],
+  loading: ["Loading admission policy…", "Kabul ayarları yükleniyor…", "Aufnahmeregeln werden geladen…", "Cargando la política de admisión…", "Carregando a política de admissão…"],
 } satisfies Record<string, Translation>;

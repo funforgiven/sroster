@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
+import { alertCopy } from "./lib/alert-copy";
 import { api, post } from "./lib/api";
 import { type Locale, useCopy, useLocale } from "./lib/locale";
 import { notesCopy } from "./lib/notes-copy";
@@ -196,6 +197,7 @@ export function useNotifications() {
 }
 export function Notifications({ csrf }: { csrf: string }) {
   const t = useCopy(notesCopy);
+  const alerts = useCopy(alertCopy);
   const shell = useCopy(shellCopy);
   const locale = useLocale();
   const query = useNotifications();
@@ -230,7 +232,7 @@ export function Notifications({ csrf }: { csrf: string }) {
                 <div>
                   <div className="actions">
                     <strong>{n.title}</strong>
-                    {!n.read && <span className="badge" data-tone="primary" data-dot>Unread</span>}
+                    {!n.read && <span className="badge" data-tone="primary" data-dot>{alerts("unread")}</span>}
                   </div>
                   <p>
                     {description(n.kind, n.threshold, t(n.cause ?? n.kind), locale)}

@@ -20,6 +20,9 @@ import { inMapArea, itineraryArea, outdoorRegion, panOffset, routePointArea, rou
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
+import { characterCopy } from "./lib/character-copy";
+import { overviewTileCopy } from "./lib/layout-copy";
+import { formatStatistics } from "./lib/statistics-format";
 import { useLiveMeasurements } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
 import { routeCopy } from "./lib/route-copy";
@@ -1102,7 +1105,7 @@ export function CharacterMap({ member, draft, onDraft }: {
   return (
     <div className="panel" {...viewer.activity}>
       <div className="row world3d-mode-bar">
-        <div className="segmented" role="tablist" aria-label="Map view mode">
+        <div className="segmented" role="tablist" aria-label={t("viewMode")}>
           <button
             type="button"
             role="tab"
@@ -1110,7 +1113,7 @@ export function CharacterMap({ member, draft, onDraft }: {
             data-selected={mode === "2d" || undefined}
             onClick={() => setMode("2d")}
           >
-            Map
+            {t("mapTab")}
           </button>
           <button
             type="button"
@@ -1119,7 +1122,7 @@ export function CharacterMap({ member, draft, onDraft }: {
             data-selected={mode === "3d" || undefined}
             onClick={() => setMode("3d")}
           >
-            3D
+            {t("world3dTab")}
           </button>
         </div>
         <MapViewerSettings viewer={viewer} />
@@ -1130,7 +1133,7 @@ export function CharacterMap({ member, draft, onDraft }: {
             members={[member, ...members]} at={roster.data?.now ?? Math.floor(Date.now() / 1000)}
             draft={draft} onDraft={onDraft} viewer={viewer} />
         ) : (
-          <Suspense fallback={<p role="status">Loading 3D viewer…</p>}>
+          <Suspense fallback={<p role="status">{t("loading3d")}</p>}>
             <LazyWorld3dViewer
               key={member.id}
               characterId={member.id}
@@ -1158,53 +1161,55 @@ type MapWorkspaceProps = {
 
 function RosterFocusVitals({ character }: { character: Character }) {
   const locale = useLocale();
+  const t = useCopy(mapCopy);
+  const stats = useCopy(overviewTileCopy);
+  const labels = useCopy(characterCopy);
+  const { percent } = formatStatistics(locale);
   const num = (value: unknown) => typeof value === "number" ? value.toLocaleString(locale, { maximumFractionDigits: 1 }) : "—";
   const pct = (value: unknown, max: unknown) =>
     typeof value === "number" && typeof max === "number" && max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
   const xpPct = typeof character.xp_percent === "number" ? Math.max(0, Math.min(100, character.xp_percent)) : 0;
   return (
-    <section className="roster-focus-vitals" aria-label={`${character.name} live vitals`}>
-      <div className="card-label">{character.name} · Lv {character.level}</div>
+    <section className="roster-focus-vitals" aria-label={t("liveVitals", { name: character.name })}>
+      <div className="card-label">{character.name} · {labels("levelBadge", { level: character.level.toLocaleString(locale) })}</div>
       <div className="roster-vital-bars">
         <div className="roster-vital-row">
-          <span>HP</span>
+          <span>{stats("hp_vitals")}</span>
           <div className="stat-meter" data-kind="hp">
             <span className="stat-meter-fill" style={{ width: `${pct(character.hp, character.hp_max)}%` }} aria-hidden="true" />
             <span className="stat-meter-text">{num(character.hp)} / {num(character.hp_max)}</span>
           </div>
         </div>
         <div className="roster-vital-row">
-          <span>MP</span>
+          <span>{stats("mp_vitals")}</span>
           <div className="stat-meter" data-kind="mp">
             <span className="stat-meter-fill" style={{ width: `${pct(character.mp, character.mp_max)}%` }} aria-hidden="true" />
             <span className="stat-meter-text">{num(character.mp)} / {num(character.mp_max)}</span>
           </div>
         </div>
         <div className="roster-vital-row">
-          <span>EXP</span>
+          <span>{stats("xp_percent")}</span>
           <div className="stat-meter" data-kind="xp">
             <span className="stat-meter-fill" style={{ width: `${xpPct}%` }} aria-hidden="true" />
             <span className="stat-meter-text">
-              {typeof character.xp_percent === "number" ? `${character.xp_percent.toLocaleString(locale, { maximumFractionDigits: 2 })}%` : "—"}
+              {percent(character.xp_percent)}
             </span>
           </div>
         </div>
       </div>
       <dl className="kpi-grid">
         <div className="kpi" data-tone="ok">
-          <dt className="kpi-label">EXP / h</dt>
+          <dt className="kpi-label">{stats("xp_percent_per_hour")}</dt>
           <dd className="kpi-value">
-            {typeof character.xp_percent_per_hour === "number"
-              ? `${character.xp_percent_per_hour.toLocaleString(locale, { maximumFractionDigits: 2 })}%`
-              : "—"}
+            {percent(character.xp_percent_per_hour)}
           </dd>
         </div>
         <div className="kpi" data-tone="warn">
-          <dt className="kpi-label">Gold / h</dt>
+          <dt className="kpi-label">{stats("gold_per_hour")}</dt>
           <dd className="kpi-value">{num(character.gold_per_hour)}</dd>
         </div>
         <div className="kpi">
-          <dt className="kpi-label">Kills / h</dt>
+          <dt className="kpi-label">{stats("kills_per_hour")}</dt>
           <dd className="kpi-value">{num(character.kills_per_hour)}</dd>
         </div>
       </dl>

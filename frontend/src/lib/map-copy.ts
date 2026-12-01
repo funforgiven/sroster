@@ -5,6 +5,11 @@ import { statisticsCopy } from "./statistics-copy.ts";
 
 export const mapCopy = {
   worldMap: shellCopy.map,
+  viewMode: ["Map view mode", "Harita görünüm modu", "Kartenansicht", "Modo de vista del mapa", "Modo de visualização do mapa"],
+  mapTab: ["Map", "Harita", "Karte", "Mapa", "Mapa"],
+  world3dTab: ["3D", "3B", "3D", "3D", "3D"],
+  loading3d: ["Loading 3D viewer…", "3B görüntüleyici yükleniyor…", "3D-Ansicht wird geladen…", "Cargando el visor 3D…", "Carregando o visualizador 3D…"],
+  liveVitals: ["Live vitals for {name}", "{name} için canlı durum", "Aktuelle Werte für {name}", "Datos vitales en directo de {name}", "Dados vitais ao vivo de {name}"],
   live: shellCopy.live,
   character: shellCopy.character,
   position: statisticsCopy.position,

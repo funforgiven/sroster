@@ -214,7 +214,7 @@ export default function DashboardLayout({
             >
               {t(hideLive ? "showLive" : "hideLive")}
             </Button>
-          ) : <span className="badge">Live panel hidden</span>)}
+          ) : <span className="badge">{t("liveHidden")}</span>)}
           <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
             <Popover.Trigger className={buttonVariants({ variant: "outline", size: "sm" })}>
               <LayoutTemplate aria-hidden="true" />

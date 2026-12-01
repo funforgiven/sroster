@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
+import { admissionCopy } from "./lib/installation-copy";
+import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
 
@@ -21,13 +23,9 @@ type Edit =
     };
 const key = ["admissions"];
 const path = "/api/admissions";
-const stateLabels = {
-  pending: "Waiting for approval",
-  approved: "Waiting for next report",
-  ignored: "Ignored",
-};
 
 export default function Admissions({ csrf }: { csrf: string }) {
+  const t = useCopy(admissionCopy);
   const client = useQueryClient();
   const session = useSession();
   const list = useQuery({
@@ -53,11 +51,11 @@ export default function Admissions({ csrf }: { csrf: string }) {
   const busy = change.isPending || !csrf || !!session.data?.user?.locked;
   return (
     <section className="panel" id="new-characters" aria-labelledby="new-characters-heading">
-      <h2 id="new-characters-heading">New characters</h2>
+      <h2 id="new-characters-heading">{t("title")}</h2>
       {list.data && (
         <>
           <fieldset disabled={busy}>
-            <legend>When a new character reports</legend>
+            <legend>{t("policy")}</legend>
             {[false, true].map((ask) => (
               <label key={String(ask)}>
                 <input
@@ -66,16 +64,13 @@ export default function Admissions({ csrf }: { csrf: string }) {
                   checked={list.data.ask_first === ask}
                   onChange={() => change.mutate({ ask_first: ask })}
                 />{" "}
-                {ask ? "Ask me first" : "Join at once"}
+                {t(ask ? "ask" : "direct")}
               </label>
             ))}
           </fieldset>
-          <p>
-            Join at once admits waiting characters on their next report. Sroster
-            discards reports from ignored characters until you reconsider them.
-          </p>
+          <p>{t("help")}</p>
           {list.data.characters.length === 0 ? (
-            <p>No characters awaiting review or ignored.</p>
+            <p>{t("empty")}</p>
           ) : (
             <ul>
               {list.data.characters.map((c) => (
@@ -83,9 +78,8 @@ export default function Admissions({ csrf }: { csrf: string }) {
                   <strong>
                     {c.server} · {c.name}
                   </strong>{" "}
-                  · {c.installation}
-                  {!c.installation_active && " (revoked)"} ·{" "}
-                  {stateLabels[c.state]}
+                  · {c.installation_active ? c.installation : t("revoked", { name: c.installation })}
+                  {" · "}{t(c.state)}
                   <div className="actions">
                     {c.state === "pending" && c.installation_active && (
                       <Button
@@ -94,7 +88,7 @@ export default function Admissions({ csrf }: { csrf: string }) {
                           change.mutate({ character: c, action: "approve" })
                         }
                       >
-                        Approve
+                        {t("approve")}
                       </Button>
                     )}
                     {c.state !== "ignored" ? (
@@ -105,7 +99,7 @@ export default function Admissions({ csrf }: { csrf: string }) {
                           change.mutate({ character: c, action: "ignore" })
                         }
                       >
-                        Ignore
+                        {t("ignore")}
                       </Button>
                     ) : (
                       <Button
@@ -115,7 +109,7 @@ export default function Admissions({ csrf }: { csrf: string }) {
                           change.mutate({ character: c, action: "reconsider" })
                         }
                       >
-                        Reconsider
+                        {t("reconsider")}
                       </Button>
                     )}
                   </div>
@@ -125,7 +119,7 @@ export default function Admissions({ csrf }: { csrf: string }) {
           )}
         </>
       )}
-      {list.isPending && <p role="status">Loading admission policy…</p>}
+      {list.isPending && <p role="status">{t("loading")}</p>}
       {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
       {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
     </section>
