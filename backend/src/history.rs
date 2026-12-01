@@ -19,10 +19,14 @@ use uuid::Uuid;
 
 pub(crate) const EVENT_PRIVACY: &str = "(e.private_owner IS NULL OR (
     e.private_owner=?1 AND c.owner_id=?1 AND e.account IS c.account_id))";
-pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('stall_sale','entitlement_ending','party_loot','item_trade') OR e.account IS c.account_id)";
+pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('stall_sale','entitlement_ending','party_loot','item_trade','item_pickup') OR e.account IS c.account_id)";
 
 fn message_arrival(kind: &str) -> bool {
     matches!(kind, "private_message" | "gm_message")
+}
+
+pub(crate) fn item_acquisition(kind: &str) -> bool {
+    matches!(kind, "item_trade" | "item_pickup")
 }
 
 pub fn record_report(
@@ -298,6 +302,7 @@ const PLUGIN_EVENTS: &[&str] = &[
     "stall_sale",
     "party_loot",
     "item_trade",
+    "item_pickup",
 ];
 const SERVER_EVENTS: &[&str] = &[
     "offline",
@@ -356,7 +361,7 @@ pub async fn ingest(
                         || !e.amount.is_some_and(|model| (1..=i64::from(u32::MAX)).contains(&model))
                 })
                 || e.party_loot.as_ref().is_some_and(|loot| !loot.valid())
-                || (e.kind == "item_trade") != e.acquisition_session.is_some()
+                || item_acquisition(&e.kind) != e.acquisition_session.is_some()
                 || e.acquisition_session.as_deref().is_some_and(|session| {
                     !crate::social::valid_session(session) || e.label.is_none()
                         || !e.amount.is_some_and(|model| (1..=i64::from(u32::MAX)).contains(&model))

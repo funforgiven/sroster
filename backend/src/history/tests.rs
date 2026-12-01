@@ -68,7 +68,7 @@ async fn party_loot_has_one_retry_safe_receipt_and_uses_the_witness_grant() {
 }
 
 #[tokio::test]
-async fn acquired_trade_items_require_the_active_report_and_match_each_watch_list_once() {
+async fn item_acquisitions_require_the_active_report_and_match_each_watch_list_once() {
     use crate::{auth, router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::Request};
     use serde_json::Value;
@@ -103,29 +103,40 @@ async fn acquired_trade_items_require_the_active_report_and_match_each_watch_lis
     let session = "a".repeat(32);
     let report = |time, account, enabled| json!({"version":1,"level":114,"server":"Legion","name":"Blade","at":time,
         "game_account_id":account,"game_session":session,"item_watch_observation":enabled});
-    let receipt = |source: &str, name: &str, model| json!({"id":uuid::Uuid::new_v4(),"at":at,"kind":"item_trade",
+    let receipt = |kind: &str, source: &str, name: &str, model| json!({"id":uuid::Uuid::new_v4(),"at":at,"kind":kind,
         "acquisition_session":source,"label":name,"amount":model});
     let batch = |time, events| json!({"server":"Legion","name":"Blade","at":time,"events":events});
-    let item = receipt(&session, "Native elixir", 731);
+    let item = receipt("item_trade", &session, "Native elixir", 731);
+    let picked_up = receipt("item_pickup", &session, "Native material", 737);
 
     assert_eq!(post("/v1/report", report(at, 17, false)).await, 204);
-    assert_eq!(post("/v1/events", batch(at, json!([item.clone()]))).await, 204);
+    assert_eq!(post("/v1/events", batch(at, json!([item.clone(), picked_up.clone()]))).await, 204);
     assert_eq!(read("/api/history?kind=item_trade").await["events"], json!([]));
+    assert_eq!(read("/api/history?kind=item_pickup").await["events"], json!([]));
     assert_eq!(post("/v1/report", report(at + 1, 17, true)).await, 204);
-    assert_eq!(post("/v1/events", batch(at + 1, json!([receipt(&session, "Native elixir", 0)]))).await, 400);
-    let accepted = batch(at + 1, json!([item, receipt(&session, "Potion", 739), receipt(&"b".repeat(32), "Native elixir", 731)]));
+    assert_eq!(post("/v1/events", batch(at + 1, json!([receipt("item_trade", &session, "Native elixir", 0)]))).await, 400);
+    let mut invalid_pickup = picked_up.clone();
+    invalid_pickup.as_object_mut().unwrap().remove("acquisition_session");
+    assert_eq!(post("/v1/events", batch(at + 1, json!([invalid_pickup]))).await, 400);
+    let accepted = batch(at + 1, json!([item, picked_up, receipt("item_trade", &session, "Potion", 739),
+        receipt("item_pickup", &"b".repeat(32), "Native elixir", 731)]));
     assert_eq!(post("/v1/events", accepted.clone()).await, 204);
     assert_eq!(post("/v1/events", accepted).await, 204);
     let history = read("/api/history?kind=item_trade").await;
     assert_eq!(history["events"].as_array().unwrap().len(), 2);
+    let pickups = read("/api/history?kind=item_pickup").await;
+    assert_eq!(pickups["events"].as_array().unwrap().len(), 1);
+    assert_eq!(pickups["events"][0]["label"], "Native material");
+    assert_eq!(read("/api/history?kind=drops").await["events"], json!([]));
     let rows = read("/api/alerts").await;
     let alerts: Vec<_> = rows["alerts"].as_array().unwrap().iter().filter(|row| row["kind"] == "item_watch").collect();
-    assert_eq!(alerts.len(), 1);
-    assert_eq!(alerts[0]["label"], "Native elixir");
+    assert_eq!(alerts.len(), 2);
+    assert!(alerts.iter().any(|row| row["label"] == "Native elixir"));
+    assert!(alerts.iter().any(|row| row["label"] == "Native material"));
     app.db(|db| {
         for table in ["discord_alert_deliveries", "push_alert_deliveries"] {
             let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table} WHERE kind='item_watch'"), [], |r| r.get(0))?;
-            assert_eq!(count, 1);
+            assert_eq!(count, 2);
         }
         Ok(())
     }).await.unwrap();
@@ -133,6 +144,7 @@ async fn acquired_trade_items_require_the_active_report_and_match_each_watch_lis
     assert_eq!(anonymous.status(), 401);
     assert_eq!(post("/v1/report", report(at + 2, 18, true)).await, 204);
     assert_eq!(read("/api/history?kind=item_trade").await["events"], json!([]));
+    assert_eq!(read("/api/history?kind=item_pickup").await["events"], json!([]));
     assert!(read("/api/alerts").await["alerts"].as_array().unwrap().iter().all(|r| r["kind"] != "item_watch"));
 }
 

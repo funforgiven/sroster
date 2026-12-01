@@ -4956,11 +4956,41 @@ EXCHANGE_OFFER = 0x308C
 EXCHANGE_COMPLETED = 0x3087
 EXCHANGE_OPCODES = {EXCHANGE_ACCEPTED, EXCHANGE_STARTED, EXCHANGE_OFFER, EXCHANGE_COMPLETED, 0x3088, 0xB084}
 EXCHANGE_SLOTS = 12
+PICKUP_TO_BAG = 0x06
+PICKUP_TO_PET = 0x11
+PARTY_PICKUP_TO_BAG = 0x1C
+PICKUP_OPERATIONS = {PICKUP_TO_BAG, PICKUP_TO_PET, PARTY_PICKUP_TO_BAG}
 
 
 def item_watch_enabled(config, me, locale):
     return (locale == VSRO and social_int(me.get("account_id"), 1, 2**63 - 1) is not None
             and matches(config.get("item_watch_characters"), me))
+
+
+def inventory_pickup(data):
+    operation = data[1]
+    offset = 2 if operation == PICKUP_TO_BAG else 6
+    if len(data) <= offset:
+        return None
+    slot = data[offset]
+    if slot >= 0xFE or (operation != PICKUP_TO_PET and slot < BAG_START):
+        return None
+    picker = int.from_bytes(data[2:6], "little") if offset == 6 else None
+    if picker == 0:
+        return None
+    read = read_vsro_item_record(data, offset + 1, character_data=True)
+    if read is None:
+        return None
+    end, item = read
+    # The native drop callbacks already cover equipment watch alerts.
+    if end != len(data) or item["tid1"] not in (2, 3) or item["name"] is None:
+        return None
+    if operation == PICKUP_TO_PET:
+        pets = optional_read("get_pets")
+        pet = pets.get(picker) if isinstance(pets, dict) else None
+        if not isinstance(pet, dict) or pet.get("type") != "pick":
+            return None
+    return item["model"], item["name"]
 
 
 class ExchangeAcquisitions:
@@ -5956,6 +5986,11 @@ def handle_joymax(opcode, data):
         avatar_inventory.capture_move(data)
         if frame is not None:
             gold_storage_moves.capture((frame[0], game_epoch), data)
+            if (isinstance(data, (bytes, bytearray)) and len(data) >= 2
+                    and data[0] == 1 and data[1] in PICKUP_OPERATIONS):
+                session = item_watch_session(frame)
+                if session is not None and (item := inventory_pickup(data)) is not None:
+                    record_item_acquisition(session, "item_pickup", *item)
     elif opcode == GUILD_DONATE_RESULT:
         guild_donation.result(data)
     elif opcode == GUILD_INVITE_RESULT:
@@ -6020,17 +6055,27 @@ def consignment_packet_session(opcode, data, frame):
                 return session
 
 
-def observe_exchange_acquisitions(opcode, data, frame):
+def item_watch_session(frame):
     native = (native_economy_session()
               if frame is not None and active_config and active_config.get("item_watch_characters") else None)
     if native is not None:
         session, config, me = native
         if session[0] == frame[0] and item_watch_enabled(config, me, native_pick_locale(me)):
-            for model, name in exchange_acquisitions.capture(session, opcode, data):
-                buffer_event(session[0], {**connection_event("item_trade"), "amount": model, "label": name,
-                                          "acquisition_session": game_session_id(session[1])})
-            return
-    exchange_acquisitions.reset()
+            return session
+
+
+def record_item_acquisition(session, kind, model, name):
+    buffer_event(session[0], {**connection_event(kind), "amount": model, "label": name,
+                              "acquisition_session": game_session_id(session[1])})
+
+
+def observe_exchange_acquisitions(opcode, data, frame):
+    session = item_watch_session(frame)
+    if session is None:
+        exchange_acquisitions.reset()
+        return
+    for model, name in exchange_acquisitions.capture(session, opcode, data):
+        record_item_acquisition(session, "item_trade", model, name)
 
 
 def premium_packet_session(frame):

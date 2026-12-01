@@ -1789,6 +1789,52 @@ class PublisherTests(unittest.TestCase):
         plugin.handle_joymax(0xB50E, b"\x01\x01" + full_row)
         self.assertEqual(fields(9), (8, "777"))
 
+    def test_watched_pickups_require_a_supported_inventory_result_and_destination(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        config = dict(self.config, item_watch_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        plugin.active_config = config
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        plugin.active_game_frame = (scope, int(time.time()))
+        catalog = {
+            731: {"name": "Native material", "tid1": 3, "tid2": 3},
+            739: {"name": "Native companion", "tid1": 2, "tid2": 1, "tid3": 2},
+            740: {"name": "Native gear", "tid1": 1, "tid2": 3},
+        }
+        stack = struct.pack("<IIH", 0, 731, 7)
+        companion = struct.pack("<IIB", 0, 739, 1)
+        gear = struct.pack("<II", 0, 740) + bytes(14) + b"\x01\x00\x02\x00"
+        pick_pet, transport, other = (struct.pack("<I", uid) for uid in (57, 58, 59))
+        with patch.object(plugin.phBot, "get_item", side_effect=catalog.get, create=True), \
+             patch.object(plugin.phBot, "get_pets", return_value={57: {"type": "pick"}, 58: {"type": "transport"}}, create=True):
+            for packet in (b"\x01\x06\x0d" + stack, b"\x01\x11" + pick_pet + b"\x00" + stack,
+                           b"\x01\x1c" + other + b"\x0e" + companion):
+                self.assertTrue(plugin.handle_joymax(0xB034, packet))
+            self.assertEqual([(event["kind"], event["amount"], event["label"]) for _, event, _ in plugin.event_buffer], [
+                ("item_pickup", 731, "Native material"), ("item_pickup", 731, "Native material"),
+                ("item_pickup", 739, "Native companion"),
+            ])
+            self.assertEqual(len({event["id"] for _, event, _ in plugin.event_buffer}), 3)
+            for target, event, _ in plugin.event_buffer:
+                self.assertEqual(target, scope)
+                self.assertEqual(event["acquisition_session"], plugin.game_session_id(plugin.game_epoch))
+
+            for packet in (b"\x02\x06\x0d" + stack, b"\x01\x06\xfe" + bytes(4),
+                           b"\x01\x06\x0c" + stack, b"\x01\x06\x0d" + stack[:-1],
+                           b"\x01\x06\x0d" + stack + b"\x00", b"\x01\x06\x0d" + gear,
+                           b"\x01\x11" + transport + b"\x00" + stack, b"\x01\x11" + other + b"\x00" + stack,
+                           b"\x01\x1c" + bytes(4) + b"\x0d" + stack, b"\x01\x1a" + pick_pet + b"\x00\x0d"):
+                self.assertTrue(plugin.handle_joymax(0xB034, packet))
+            self.assertEqual(len(plugin.event_buffer), 3)
+            plugin.get_character_data.return_value = dict(me, account_id=18)
+            plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + stack)
+            plugin.get_character_data.return_value = me
+            plugin.CONFIG.write_text(json.dumps(self.config))
+            plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + stack)
+            self.assertEqual(len(plugin.event_buffer), 3)
+
     def test_watched_trade_receipts_follow_only_a_completed_native_partner_offer(self):
         plugin = self.plugin
         me = dict(plugin.get_character_data(), locale=plugin.VSRO)
