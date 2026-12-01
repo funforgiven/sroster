@@ -19,14 +19,14 @@ use uuid::Uuid;
 
 pub(crate) const EVENT_PRIVACY: &str = "(e.private_owner IS NULL OR (
     e.private_owner=?1 AND c.owner_id=?1 AND e.account IS c.account_id))";
-pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('stall_sale','entitlement_ending','party_loot','item_trade','item_pickup') OR e.account IS c.account_id)";
+pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('stall_sale','entitlement_ending','party_loot','item_trade','item_pickup','item_purchase') OR e.account IS c.account_id)";
 
 fn message_arrival(kind: &str) -> bool {
     matches!(kind, "private_message" | "gm_message")
 }
 
 pub(crate) fn item_acquisition(kind: &str) -> bool {
-    matches!(kind, "item_trade" | "item_pickup")
+    matches!(kind, "item_trade" | "item_pickup" | "item_purchase")
 }
 
 pub fn record_report(
@@ -303,6 +303,7 @@ const PLUGIN_EVENTS: &[&str] = &[
     "party_loot",
     "item_trade",
     "item_pickup",
+    "item_purchase",
 ];
 const SERVER_EVENTS: &[&str] = &[
     "offline",

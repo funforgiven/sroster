@@ -4148,6 +4148,7 @@ gold_storage_moves = GoldStorageMoves()
 
 
 STALL_OPCODES = {0xB0B1, 0xB0B2, 0xB0B3, 0xB0BA, 0x30B7, 0x30B9}
+STALL_VISITOR_OPCODES = {0xB0B1, 0xB0B3, 0xB0B4, 0xB0B5, 0xB0BA, 0x30B7, 0x30B9}
 STALL_SLOTS = 10
 
 
@@ -4663,7 +4664,7 @@ class GamePing:
 game_ping = GamePing()
 
 
-def stall_listing_rows(data):
+def stall_listing_rows(data, *, visitor_tail=False):
     # vSRO stall lists use full item records, followed by bag slot, count
     # and whole-stack gold. Resolve record types against the live phBot catalog.
     rows = {}
@@ -4672,6 +4673,10 @@ def stall_listing_rows(data):
         slot = data[offset]
         offset += 1
         if slot == 0xFF:
+            if visitor_tail:
+                if offset >= len(data):
+                    return None
+                offset += 1 + data[offset] * 4
             return rows if offset == len(data) else None
         if slot >= STALL_SLOTS or slot in rows:
             return None
@@ -4793,6 +4798,70 @@ class StallSales:
 
 
 stall_sales = StallSales()
+
+
+class StallPurchases:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.session = self.owner = self.listings = None
+        self.open = False
+
+    def enter(self, session, data):
+        self.reset()
+        if data[:1] != b"\x01" or (end := skip_vsro_string(data, 5)) is None:
+            return
+        owner = int.from_bytes(data[1:5], "little")
+        if owner and end + 2 < len(data) and data[end] in (0, 1):
+            self.session, self.owner, self.open = session, owner, bool(data[end])
+            self.listings = stall_listing_rows(data[end + 2:], visitor_tail=True)
+
+    def capture(self, session, opcode, data):
+        if self.session != session:
+            self.reset()
+        if not isinstance(data, (bytes, bytearray)):
+            return None
+        if opcode == 0xB0B3:
+            self.enter(session, data)
+        elif self.session is not None:
+            if ((opcode in (0xB0B1, 0xB0B5) and data == b"\x01")
+                    or (opcode == 0x30B9 and len(data) == 6 and int.from_bytes(data[:4], "little") == self.owner)):
+                self.reset()
+            elif opcode == 0xB0BA and data[:1] == b"\x01":
+                self.update(data)
+            elif opcode == 0x30B7 and data[:1] == b"\x03":
+                self.sold(data)
+            elif opcode == 0xB0B4 and data[:1] == b"\x01":
+                return self.purchased(data)
+
+    def update(self, data):
+        if data[1:2] in (b"\x02", b"\x03"):
+            self.listings = stall_listing_rows(data[4:]) if data[2:4] == b"\x00\x00" else None
+        elif data[1:2] == b"\x05":
+            self.open = len(data) == 5 and data[2] == 1 and data[3:] == b"\x00\x00"
+
+    def sold(self, data):
+        end = skip_vsro_string(data, 2)
+        if end is None or end <= 4 or data[1] >= STALL_SLOTS:
+            self.listings = None
+        elif end < len(data):
+            self.listings = stall_listing_rows(data[end:])
+            if self.listings is not None and data[1] in self.listings:
+                self.listings = None
+        elif self.listings is not None:
+            self.listings.pop(data[1], None)
+
+    def purchased(self, data):
+        if len(data) != 2 or data[1] >= STALL_SLOTS:
+            self.listings = None
+        elif self.listings is not None:
+            listing = self.listings.pop(data[1], None)
+            if self.open and listing is not None and listing["name"] is not None:
+                return listing["model"], listing["name"]
+
+
+stall_purchases = StallPurchases()
 
 
 CONSIGNMENT_LIST = 0xB50E
@@ -5997,12 +6066,19 @@ def handle_joymax(opcode, data):
         guild_invite.result(data)
     elif opcode == STONE_RESULT:
         stone_attempts.result(data)
-    elif opcode in STALL_OPCODES:
-        session = stall_packet_session(opcode, data, frame)
-        if session is not None and (receipt := stall_sales.capture(session, opcode, data)) is not None:
-            buffer_event(session[0], {**connection_event("stall_sale"), "stall_sale": receipt,
-                                      "sale_session": game_session_id(session[1]),
-                                      "balance_from_at": frame[1] if frame is not None else None})
+    elif opcode in STALL_OPCODES or opcode in STALL_VISITOR_OPCODES:
+        if opcode in STALL_OPCODES:
+            session = stall_packet_session(opcode, data, frame)
+            if session is not None and (receipt := stall_sales.capture(session, opcode, data)) is not None:
+                buffer_event(session[0], {**connection_event("stall_sale"), "stall_sale": receipt,
+                                          "sale_session": game_session_id(session[1]),
+                                          "balance_from_at": frame[1] if frame is not None else None})
+        if opcode in STALL_VISITOR_OPCODES:
+            session = item_watch_session(frame)
+            if session is None:
+                stall_purchases.reset()
+            elif (purchase := stall_purchases.capture(session, opcode, data)) is not None:
+                record_item_acquisition(session, "item_purchase", *purchase)
     elif opcode in CONSIGNMENT_OPCODES:
         session = consignment_packet_session(opcode, data, frame)
         if session is not None:
@@ -6209,6 +6285,7 @@ def teleported():
     global gold_location_epoch
     gold_location_epoch += 1
     stall_sales.close()
+    stall_purchases.reset()
     exchange_acquisitions.reset()
     nearby_spawns.reset()
 
@@ -6237,6 +6314,7 @@ def handle_event(t, data):
         return
     if kind == "death":
         stall_sales.close()
+        stall_purchases.reset()
     try:
         me = get_character_data() or {}
         config = read_config()
@@ -9066,6 +9144,7 @@ def event_loop():
                         payload["item_watch_observation"] = True
                     else:
                         exchange_acquisitions.reset()
+                        stall_purchases.reset()
                     premium_timer = premium.sample(session, active_config, me, locale)
                     if premium_timer is not None:
                         payload["premium"] = premium_timer

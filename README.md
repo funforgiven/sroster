@@ -124,9 +124,9 @@ For a vSRO server whose packet layout has been verified, add the telemetry-selec
 
 For a vSRO server with a verified loot notice, put the party’s telemetry-selected witnesses in the ordered `party_loot_characters` array in `Config/Sroster.json`. Use each witness’s exact `server` and `name`, and keep the same order on every participating publisher. Configure at least two witnesses to cover loot assigned to the first one. **History → Drops → Party distribution** shows the item, its recipient, and the character whose publisher observed the notice. The witness’s character access controls who can read its receipts. [Party loot contract](docs/api.md#party-distribution-journal)
 
-### Enable watched items from pickups and player exchanges
+### Enable watched item acquisitions
 
-For a vSRO server with verified inventory and exchange layouts, add each telemetry-selected character’s exact `server` and `name` to `item_watch_characters` in `Config/Sroster.json`. **Alerts → Items on my list** matches items received in supported pickups and completed player trades. **History → Events** offers **Items picked up** and **Items received in trades** to viewers with current character access. [Pickup contract](docs/api.md#inventory-pickups) · [Player exchange contract](docs/api.md#items-received-in-player-exchanges)
+For a vSRO server with verified inventory, stall and exchange layouts, add each telemetry-selected character’s exact `server` and `name` to `item_watch_characters` in `Config/Sroster.json`. **Alerts → Items on my list** matches items from supported pickups, confirmed stall purchases and completed player trades. **History → Events** offers a filter for each acquisition source to viewers with current character access. [Pickup contract](docs/api.md#inventory-pickups) · [Stall purchase contract](docs/api.md#items-purchased-from-player-stalls) · [Player exchange contract](docs/api.md#items-received-in-player-exchanges)
 
 ### Enable avatar inventory
 

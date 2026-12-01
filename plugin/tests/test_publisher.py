@@ -1789,6 +1789,66 @@ class PublisherTests(unittest.TestCase):
         plugin.handle_joymax(0xB50E, b"\x01\x01" + full_row)
         self.assertEqual(fields(9), (8, "777"))
 
+    def test_watched_stall_purchases_use_only_the_buyers_confirmed_slot(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        config = dict(self.config, item_watch_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        plugin.active_config = config
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        plugin.active_game_frame = (scope, int(time.time()))
+
+        def listing(slot, model):
+            return struct.pack("<BIIHBHQ", slot, 0, model, 5, 13, 5, 615)
+
+        def enter(stock, open_flag=1):
+            return b"\x01" + struct.pack("<IHBB", 42, 0, open_flag, 4) + stock + b"\xff\x01" + struct.pack("<I", 70)
+
+        def sold(slot, remainder):
+            return b"\x03" + struct.pack("<BH", slot, 5) + b"Other" + remainder
+
+        bought_slot_3 = b"\x01\x03"
+        catalog = {731: {"name": "Native material", "tid1": 3, "tid2": 3},
+                   739: {"name": "Native scroll", "tid1": 3, "tid2": 3}}
+        with patch.object(plugin.phBot, "get_item", side_effect=catalog.get, create=True):
+            plugin.handle_joymax(0xB0B4, bought_slot_3)
+            plugin.handle_joymax(0xB0B3, enter(listing(2, 739) + listing(3, 731)))
+            plugin.handle_joymax(0x30B7, sold(2, listing(3, 731) + b"\xff"))
+            plugin.handle_joymax(0xB0B4, b"\x01\x02")
+            plugin.handle_joymax(0xB0B4, b"\x02\x11\x3c")
+            self.assertFalse(plugin.event_buffer)
+            self.assertTrue(plugin.handle_joymax(0xB0B4, bought_slot_3))
+            plugin.handle_joymax(0xB0B4, bought_slot_3)
+            self.assertEqual(len(plugin.event_buffer), 1)
+            target, event, _ = plugin.event_buffer[0]
+            self.assertEqual(target, scope)
+            self.assertEqual(event["acquisition_session"], plugin.game_session_id(plugin.game_epoch))
+            self.assertEqual((event["kind"], event["label"], event["amount"]), ("item_purchase", "Native material", 731))
+
+            plugin.handle_joymax(0xB0BA, b"\x01\x05\x00\x00\x00")
+            plugin.handle_joymax(0xB0BA, b"\x01\x02\x00\x00" + listing(3, 739) + b"\xff")
+            plugin.handle_joymax(0xB0BA, b"\x01\x05\x01\x00\x00")
+            plugin.handle_joymax(0xB0B4, bought_slot_3)
+            self.assertEqual([entry[1]["amount"] for entry in plugin.event_buffer], [731, 739])
+
+            for slot_update in ((0xB0B3, enter(listing(3, 731))[:-1]), (0xB0B5, b"\x01"),
+                                (0x30B9, struct.pack("<IH", 42, 0)), (0x30B7, sold(3, b"")),
+                                (0x30B7, sold(3, listing(3, 739) + b"\xff")), (0xB0B4, b"\x01")):
+                with self.subTest(opcode=slot_update[0], data=slot_update[1]):
+                    plugin.handle_joymax(0xB0B3, enter(listing(3, 731)))
+                    plugin.handle_joymax(*slot_update)
+                    plugin.handle_joymax(0xB0B4, bought_slot_3)
+                    self.assertEqual(len(plugin.event_buffer), 2)
+
+            plugin.handle_joymax(0xB0B3, enter(listing(3, 731), open_flag=0))
+            plugin.handle_joymax(0xB0B4, bought_slot_3)
+            plugin.handle_joymax(0xB0B3, enter(listing(3, 731)))
+            plugin.joined_game()
+            plugin.active_game_frame = (scope, int(time.time()))
+            plugin.handle_joymax(0xB0B4, bought_slot_3)
+            self.assertEqual(len(plugin.event_buffer), 2)
+
     def test_watched_pickups_require_a_supported_inventory_result_and_destination(self):
         plugin = self.plugin
         me = dict(plugin.get_character_data(), locale=plugin.VSRO)

@@ -108,17 +108,19 @@ async fn item_acquisitions_require_the_active_report_and_match_each_watch_list_o
     let batch = |time, events| json!({"server":"Legion","name":"Blade","at":time,"events":events});
     let item = receipt("item_trade", &session, "Native elixir", 731);
     let picked_up = receipt("item_pickup", &session, "Native material", 737);
+    let purchased = receipt("item_purchase", &session, "Native scroll", 738);
 
     assert_eq!(post("/v1/report", report(at, 17, false)).await, 204);
-    assert_eq!(post("/v1/events", batch(at, json!([item.clone(), picked_up.clone()]))).await, 204);
+    assert_eq!(post("/v1/events", batch(at, json!([item.clone(), picked_up.clone(), purchased.clone()]))).await, 204);
     assert_eq!(read("/api/history?kind=item_trade").await["events"], json!([]));
     assert_eq!(read("/api/history?kind=item_pickup").await["events"], json!([]));
+    assert_eq!(read("/api/history?kind=item_purchase").await["events"], json!([]));
     assert_eq!(post("/v1/report", report(at + 1, 17, true)).await, 204);
     assert_eq!(post("/v1/events", batch(at + 1, json!([receipt("item_trade", &session, "Native elixir", 0)]))).await, 400);
     let mut invalid_pickup = picked_up.clone();
     invalid_pickup.as_object_mut().unwrap().remove("acquisition_session");
     assert_eq!(post("/v1/events", batch(at + 1, json!([invalid_pickup]))).await, 400);
-    let accepted = batch(at + 1, json!([item, picked_up, receipt("item_trade", &session, "Potion", 739),
+    let accepted = batch(at + 1, json!([item, picked_up, purchased, receipt("item_trade", &session, "Potion", 739),
         receipt("item_pickup", &"b".repeat(32), "Native elixir", 731)]));
     assert_eq!(post("/v1/events", accepted.clone()).await, 204);
     assert_eq!(post("/v1/events", accepted).await, 204);
@@ -127,16 +129,20 @@ async fn item_acquisitions_require_the_active_report_and_match_each_watch_list_o
     let pickups = read("/api/history?kind=item_pickup").await;
     assert_eq!(pickups["events"].as_array().unwrap().len(), 1);
     assert_eq!(pickups["events"][0]["label"], "Native material");
+    let purchases = read("/api/history?kind=item_purchase").await;
+    assert_eq!(purchases["events"].as_array().unwrap().len(), 1);
+    assert_eq!(purchases["events"][0]["label"], "Native scroll");
     assert_eq!(read("/api/history?kind=drops").await["events"], json!([]));
     let rows = read("/api/alerts").await;
     let alerts: Vec<_> = rows["alerts"].as_array().unwrap().iter().filter(|row| row["kind"] == "item_watch").collect();
-    assert_eq!(alerts.len(), 2);
+    assert_eq!(alerts.len(), 3);
     assert!(alerts.iter().any(|row| row["label"] == "Native elixir"));
     assert!(alerts.iter().any(|row| row["label"] == "Native material"));
+    assert!(alerts.iter().any(|row| row["label"] == "Native scroll"));
     app.db(|db| {
         for table in ["discord_alert_deliveries", "push_alert_deliveries"] {
             let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table} WHERE kind='item_watch'"), [], |r| r.get(0))?;
-            assert_eq!(count, 2);
+            assert_eq!(count, 3);
         }
         Ok(())
     }).await.unwrap();
@@ -145,6 +151,7 @@ async fn item_acquisitions_require_the_active_report_and_match_each_watch_list_o
     assert_eq!(post("/v1/report", report(at + 2, 18, true)).await, 204);
     assert_eq!(read("/api/history?kind=item_trade").await["events"], json!([]));
     assert_eq!(read("/api/history?kind=item_pickup").await["events"], json!([]));
+    assert_eq!(read("/api/history?kind=item_purchase").await["events"], json!([]));
     assert!(read("/api/alerts").await["alerts"].as_array().unwrap().iter().all(|r| r["kind"] != "item_watch"));
 }
 

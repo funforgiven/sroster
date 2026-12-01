@@ -2118,9 +2118,15 @@ During final verification, opt in only the Blade with a disposable trading partn
 
 #### Watched items from inventory pickups — 2026-12-01
 
-The publisher uses the successful vSRO inventory-operation result for direct pickups, pickups into the character’s summoned pick pet, and party pickups that reach the character’s bag. Native models and names come from the item record and phBot. Confirmed companion and stackable pickups feed private History and the watch list. Gear continues through the existing equipment callbacks so its watch alert is not produced by both paths. Purchases require a separate native receipt. [Pickup API and sources](docs/api.md#inventory-pickups)
+The publisher uses the successful vSRO inventory-operation result for direct pickups, pickups into the character’s summoned pick pet, and party pickups that reach the character’s bag. Native models and names come from the item record and phBot. Confirmed companion and stackable pickups feed private History and the watch list. Gear continues through the existing equipment callbacks so its watch alert is produced once across those input paths. [Pickup API and sources](docs/api.md#inventory-pickups)
 
 In the final pass, compare an ordinary stack, a merge into an existing stack, gear, a pet item, a gold-only packet and a party distribution to someone else. Exercise the Blade’s own pick pet and a later move into the bag. Check that both a repeated publisher batch and an unknown item stay within the documented behavior. Confirm that the watch terms, group access, account changes and external delivery follow the same authorization as trades, and ensure event and drop counts stay distinct in History and Statistics.
+
+#### Watched items from stall purchases — 2026-12-01
+
+The visitor’s listing supplies the bought slot’s native model and name. Only the buyer’s success acknowledgment can produce the receipt. The observer updates stock after another visitor’s sale, consumes a purchased slot and can use a refreshed listing when the slot is refilled. The new History filter and watch alerts use the existing acquisition scope and retry contract. NPC shops, buybacks and consignment purchases are separate sources. [Stall purchase API and sources](docs/api.md#items-purchased-from-player-stalls)
+
+With a disposable seller stall and the Blade opted in, verify opening with a populated stall, a gear and stack purchase, a refusal, another visitor’s purchase, owner close, an explicit leave and a relog. Match fresh and refilled slots and confirm the native acknowledgment order on Legion. Exercise one buyer watch alert per receipt through the enabled delivery channels and verify the seller’s Sales list and Gold attribution independently.
 
 ## Implementation milestones and dependencies
 
