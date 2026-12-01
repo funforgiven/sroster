@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
+import { quietHoursCopy } from "./lib/alert-copy";
 import { api } from "./lib/api";
+import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
 
 const key = ["quiet-hours"];
@@ -32,7 +34,8 @@ function minutes(clock: string) {
   return hour * 60 + minute;
 }
 
-export function QuietHours({ labels }: { labels: Record<string, string> }) {
+export function QuietHours({ label }: { label: (kind: string) => string }) {
+  const t = useCopy(quietHoursCopy);
   const session = useSession();
   const csrf = session.data?.csrf_token ?? "";
   const client = useQueryClient();
@@ -78,11 +81,11 @@ export function QuietHours({ labels }: { labels: Record<string, string> }) {
   }
   return (
     <section className="panel alert-settings">
-      <h2>Quiet hours</h2>
-      <p>Mute external alerts during a daily window in your time zone.</p>
-      {query.data?.quiet_now && <p role="status">Your quiet period is active.</p>}
-      {query.isPending && <p role="status">Loading quiet hours…</p>}
-      {query.error && <p role="alert">{query.error.message}</p>}
+      <h2>{t("title")}</h2>
+      <p>{t("help")}</p>
+      {query.data?.quiet_now && <p role="status">{t("active")}</p>}
+      {query.isPending && <p role="status">{t("loading")}</p>}
+      {query.error && <p role="alert" lang="en">{query.error.message}</p>}
       {current && (
         <form
           className="stack"
@@ -98,28 +101,28 @@ export function QuietHours({ labels }: { labels: Record<string, string> }) {
               disabled={disabled}
               onChange={(event) => edit({ enabled: event.target.checked })}
             />
-            Enable quiet hours
+            {t("enable")}
           </label>
           <fieldset disabled={disabled || !current.enabled}>
-            <legend>Daily quiet window</legend>
+            <legend>{t("window")}</legend>
             <label>
-              Start
+              {t("start")}
               <input type="time" value={current.starts} required
                 onChange={(event) => edit({ starts: event.target.value })} />
             </label>
             <label>
-              End
+              {t("end")}
               <input type="time" value={current.ends} required
                 onChange={(event) => edit({ ends: event.target.value })} />
             </label>
             <label>
-              Time zone
+              {t("timezone")}
               <input value={current.timezone} placeholder="Europe/Istanbul" required
                 onChange={(event) => edit({ timezone: event.target.value })} />
             </label>
           </fieldset>
           <fieldset disabled={disabled || !current.enabled}>
-            <legend>Allow during quiet hours</legend>
+            <legend>{t("exceptions")}</legend>
             {query.data?.available_exceptions.map((kind) => (
               <label key={kind}>
                 <input
@@ -131,24 +134,24 @@ export function QuietHours({ labels }: { labels: Record<string, string> }) {
                       : current.exceptions.filter((exception) => exception !== kind),
                   })}
                 />
-                {labels[kind] ?? kind}
+                {label(kind)}
               </label>
             ))}
           </fieldset>
           <div className="actions">
-            <Button type="submit" disabled={disabled || !draft}>Save quiet hours</Button>
+            <Button type="submit" disabled={disabled || !draft}>{t("save")}</Button>
             {draft && (
               <Button type="button" variant="outline" disabled={disabled} onClick={() => {
                 setDraft(null);
                 save.reset();
                 void query.refetch();
-              }}>Discard changes</Button>
+              }}>{t("discard")}</Button>
             )}
           </div>
         </form>
       )}
-      {save.error && <p role="alert">{save.error.message}</p>}
-      {save.isSuccess && <p role="status">Quiet hours saved.</p>}
+      {save.error && <p role="alert" lang="en">{save.error.message}</p>}
+      {save.isSuccess && <p role="status">{t("saved")}</p>}
     </section>
   );
 }

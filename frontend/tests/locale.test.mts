@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountCopy, deletionWord } from "../src/lib/account-copy.ts";
+import { alertAge, alertCopy, alertGroupCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle, quietHoursCopy } from "../src/lib/alert-copy.ts";
 import { allChatCategories } from "../src/lib/chat-categories.ts";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-copy.ts";
 import { chatSendChannels } from "../src/lib/chat-crypto.ts";
@@ -43,11 +44,12 @@ test("interpolating a character label preserves native names and supports transl
   assert.equal(translate("guideStep", { total: "10", current: "3" }), "Adım 3/10");
 });
 
-test("History, Statistics, and Console copy keep the same placeholders in every supported language", () => {
+test("History, Statistics, Console, and Alerts copy keep their placeholders in every supported language", () => {
   for (const dictionary of [historyCopy, historyItemCopy, eventKindCopy, eventDetailCopy,
     dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy,
     consoleCopy, consoleLogCategories, nativeLogCopy, commandActionCopy, commandStatusCopy,
-    chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy]) {
+    chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy,
+    alertCopy, alertGroupCopy, alertKindCopy, quietHoursCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {
@@ -61,6 +63,29 @@ test("History, Statistics, and Console copy keep the same placeholders in every 
   assert.deepEqual(eventKinds.slice(0, 5), ["all", "drops", "gold", "storage_deposit", "levels"]);
   assert.equal(eventKindLabel("rare_drop", "de"), "Seltene Beute");
   assert.equal(eventKindLabel("future_native_kind", "pt-BR"), "future_native_kind");
+});
+
+test("Alert labels cover the API rule IDs, quiet-hour exceptions and standalone receipts", () => {
+  const alerts = readFileSync(new URL("../../backend/src/alerts.rs", import.meta.url), "utf8");
+  const quiet = readFileSync(new URL("../../backend/src/alerts/quiet.rs", import.meta.url), "utf8");
+  const ruleIds = alerts.match(/const KINDS: [^=]+= &\[([^\]]+)\]/)?.[1];
+  const exceptions = quiet.match(/const EXCEPTIONS: [^=]+= &\[([^\]]+)\]/)?.[1];
+  assert.ok(ruleIds && exceptions);
+  const ids = `${ruleIds},${exceptions},"item_watch","test"`.matchAll(/"([a-z_]+)"/g);
+  assert.deepEqual(Object.keys(alertKindCopy).sort(), [...new Set([...ids].map(([, id]) => id))].sort());
+});
+
+test("Alert formatting preserves native zone text, numeric region IDs, and zero", () => {
+  const position = { region: 32769, x: 0, y: 1234.25 };
+  assert.equal(alertLocation({ ...position, zone: "洞窟 $& {id}" }, "de"), "洞窟 $& {id} · X 0 · Y 1.234,3");
+  assert.equal(alertLocation(position, "tr"), "Bölge 32769 · X 0 · Y 1.234,3");
+  assert.equal(alertTitle("level_up", 0, "de"), "Stufenaufstieg · 0");
+  assert.equal(alertTitle("level_up", null, "de"), "Stufenaufstieg");
+  assert.equal(alertTitle("no_progress", 15, "pt-BR"), "Sem progresso há pelo menos 15 min");
+  assert.equal(alertKindLabel("future_kind", "es"), "Alerta del juego");
+  assert.equal(alertKindLabel("toString", "de"), "Spielwarnung");
+  assert.equal(alertAge(1000, 1120, "de"), "vor 2 Minuten");
+  assert.equal(alertAge(1200, 1100, "de"), "jetzt");
 });
 
 test("History descriptions localize measured values and preserve names, model IDs and zero", () => {

@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { Popover } from "@base-ui/react/popover";
 import { Bell } from "lucide-react";
 import { api, post } from "./lib/api";
+import { alertAge, alertCopy, alertKindLabel, alertLocation, alertTitle, type AlertPosition } from "./lib/alert-copy";
 import { Button, buttonVariants } from "./components/ui/button";
 import { PageTour } from "./guided-tours";
 import { QuietHours } from "./quiet-hours";
@@ -33,41 +34,13 @@ type Alert = {
   server: string | null;
   label: string | null;
   amount: number | null;
-  position?: { region: number; x: number; y: number; zone?: string } | null;
-};
-const names: Record<string, string> = {
-  game_disconnect: "Disconnected from the game",
-  back_in_game: "Back in game",
-  hunter: "Hunter or trader nearby",
-  thief: "Thief nearby",
-  offline: "Character offline",
-  observed_bot_stop: "Bot stopped on its own",
-  no_progress: "Stuck: no progress",
-  level_up: "Level up",
-  death: "Died",
-  repeated_deaths: "Three deaths in 30 minutes",
-  transport_death: "Pet or transport died",
-  attack: "Attacked by a player",
-  gm: "GM nearby",
-  gm_message: "GM message",
-  private_message: "Private message",
-  reminder: "Reminders",
-  unique: "Unique spawned",
-  alchemy: "Alchemy finished",
-  rare_drop: "Rare equipment drop",
-  drop: "Standard equipment drop",
-  drop_weapons: "Weapon drop",
-  drop_armor: "Armor drop",
-  drop_shields: "Shield drop",
-  drop_accessories: "Accessory drop",
-  item_watch: "Watched item drop",
-  test: "Test alert",
+  position?: AlertPosition | null;
 };
 const triggerGroups = [
-  ["Botting stopped", ["offline", "game_disconnect", "back_in_game", "observed_bot_stop", "no_progress", "death", "repeated_deaths", "transport_death"]],
-  ["People around you", ["gm", "gm_message", "private_message", "attack", "hunter", "thief"]],
-  ["Progress and loot", ["level_up", "unique", "alchemy"]],
-  ["Drops", ["rare_drop", "drop_weapons", "drop_armor", "drop_shields", "drop_accessories", "drop"]],
+  ["stopped", ["offline", "game_disconnect", "back_in_game", "observed_bot_stop", "no_progress", "death", "repeated_deaths", "transport_death"]],
+  ["people", ["gm", "gm_message", "private_message", "attack", "hunter", "thief"]],
+  ["progress", ["level_up", "unique", "alchemy"]],
+  ["drops", ["rare_drop", "drop_weapons", "drop_armor", "drop_shields", "drop_accessories", "drop"]],
 ] as const;
 const settingsKey = ["alert-settings"],
   inboxKey = ["game-alerts"];
@@ -91,25 +64,9 @@ function useAlertRead(csrf: string) {
   });
 }
 
-const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-const coordinate = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
-
-function alertLocation({ position }: Alert) {
-  if (!position) return null;
-  const area = position.zone ?? `Region ${position.region}`;
-  return `${area} · ${coordinate.format(position.x)}, ${coordinate.format(position.y)}`;
-}
-
-function age(at: number) {
-  const seconds = Math.max(0, Math.floor(Date.now() / 1000) - at);
-  if (seconds < 60) return relative.format(-seconds, "second");
-  if (seconds < 3600) return relative.format(-Math.floor(seconds / 60), "minute");
-  if (seconds < 86400) return relative.format(-Math.floor(seconds / 3600), "hour");
-  return relative.format(-Math.floor(seconds / 86400), "day");
-}
-
 export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
   const copy = useCopy(shellCopy);
+  const t = useCopy(alertCopy);
   const locale = useLocale();
   const [open, setOpen] = useState(false);
   const query = useAlerts();
@@ -117,43 +74,44 @@ export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
   const unread = query.data?.unread;
   const disabled = locked || !csrf || read.isPending;
   const recent = query.data?.alerts.slice(0, 10) ?? [];
+  const now = Math.floor(Date.now() / 1000);
   return <Popover.Root open={open} onOpenChange={setOpen} modal="trap-focus">
     <Popover.Trigger className={buttonVariants({ variant: "outline", size: "lg" })}
       aria-label={unread === undefined ? copy("notifications")
-        : copy("unreadNotifications").replace("{count}", unread.toLocaleString(locale))}>
+        : copy("unreadNotifications", { count: unread.toLocaleString(locale) })}>
       <Bell aria-hidden="true" />
       {!!unread && <span aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Positioner className="alert-bell-position" side="bottom" align="start" sideOffset={8} collisionPadding={8}>
-        <Popover.Popup className="alert-bell-popup" lang="en">
-          <Popover.Title>Notifications</Popover.Title>
+        <Popover.Popup className="alert-bell-popup" lang={locale}>
+          <Popover.Title>{t("notifications")}</Popover.Title>
           <Button variant="outline" disabled={disabled || !unread} onClick={() => read.mutate("all")}>
-            Mark all as read
+            {t("markAll")}
           </Button>
-          {read.error && <p role="alert">{read.error.message}</p>}
-          {query.error ? <p role="alert">{query.error.message}</p>
-            : query.isPending ? <p role="status">Loading alerts…</p>
+          {read.error && <p role="alert" lang="en">{read.error.message}</p>}
+          {query.error ? <p role="alert" lang="en">{query.error.message}</p>
+            : query.isPending ? <p role="status">{t("loading")}</p>
             : recent.length ? <ul className="alert-bell-rows">
               {recent.map((alert) => <li key={alert.id}>
                 <div className="row">
-                  <strong>{names[alert.kind] ?? "Gameplay alert"}</strong>
-                  {!alert.read && <small>Unread</small>}
+                  <strong>{alertTitle(alert.kind, alert.amount, locale)}</strong>
+                  {!alert.read && <small>{t("unread")}</small>}
                 </div>
                 {alert.label && <p>{alert.label}</p>}
                 <small>
                   {alert.character && `${alert.name} · ${alert.server} · `}
-                  <time dateTime={new Date(alert.at * 1000).toISOString()}>{age(alert.at)}</time>
+                  <time dateTime={new Date(alert.at * 1000).toISOString()}>{alertAge(alert.at, now, locale)}</time>
                 </small>
-                {alert.position && <p>{alertLocation(alert)}</p>}
+                {alert.position && <p>{alertLocation(alert.position, locale)}</p>}
                 {!alert.read && <Button variant="ghost" disabled={disabled} onClick={() => read.mutate(alert.id)}>
-                  Mark read
+                  {t("markRead")}
                 </Button>}
               </li>)}
-            </ul> : <p>No alerts yet.</p>}
+            </ul> : <p>{t("empty")}</p>}
           <div className="row">
-            <Link to="/alerts" onClick={() => setOpen(false)}>All alerts</Link>
-            <Popover.Close className={buttonVariants({ variant: "ghost" })}>Close</Popover.Close>
+            <Link to="/alerts" onClick={() => setOpen(false)}>{t("allAlerts")}</Link>
+            <Popover.Close className={buttonVariants({ variant: "ghost" })}>{t("close")}</Popover.Close>
           </div>
         </Popover.Popup>
       </Popover.Positioner>
@@ -162,6 +120,9 @@ export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
 }
 
 export function Alerts({ csrf }: { csrf: string }) {
+  const t = useCopy(alertCopy);
+  const locale = useLocale();
+  const label = (kind: string) => alertKindLabel(kind, locale);
   const client = useQueryClient();
   const session = useSession();
   const [watchTerm, setWatchTerm] = useState("");
@@ -190,12 +151,12 @@ export function Alerts({ csrf }: { csrf: string }) {
   const disabled = !csrf || session.data?.user?.locked === true || save.isPending;
   return (
     <>
-      <h1>Alerts</h1>
+      <h1>{t("alerts")}</h1>
       <PageTour tour="alerts" />
-      {settings.error && <p role="alert">{settings.error.message}</p>}
+      {settings.error && <p role="alert" lang="en">{settings.error.message}</p>}
       {save.error && (
         <p role="alert">
-          {save.error.message}{" "}
+          <span lang="en">{save.error.message}</span>{" "}
           <Button
             variant="outline"
             onClick={() => {
@@ -203,13 +164,13 @@ export function Alerts({ csrf }: { csrf: string }) {
               void settings.refetch();
             }}
           >
-            Reload settings
+            {t("reload")}
           </Button>
         </p>
       )}
       {prefs && (
         <section className="panel">
-          <h2>Where to send alerts</h2>
+          <h2>{t("delivery")}</h2>
           <div className="actions">
             <label>
               <input
@@ -220,29 +181,29 @@ export function Alerts({ csrf }: { csrf: string }) {
                   save.mutate({ ...prefs, in_app: e.target.checked })
                 }
               />{" "}
-              In the app
+              {t("inApp")}
             </label>
             <Button
               variant="outline"
               disabled={disabled || !prefs.in_app || test.isPending}
               onClick={() => test.mutate()}
             >
-              Send test alert
+              {t("sendTest")}
             </Button>
           </div>
-          {test.error && <p role="alert">{test.error.message}</p>}
+          {test.error && <p role="alert" lang="en">{test.error.message}</p>}
         </section>
       )}
       <PushAlerts />
       <DiscordAlerts />
       {prefs && (
         <section className="panel alert-settings">
-          <h2>What sends an alert</h2>
+          <h2>{t("triggers")}</h2>
           {triggerGroups.map(([title, group]) => {
             const available = group.filter((kind) => settings.data?.available.includes(kind));
             if (available.length === 0) return null;
             return <fieldset key={title} disabled={disabled}>
-              <legend>{title}</legend>
+              <legend>{t(title)}</legend>
               {available.map((kind) => (
                 <label key={kind}>
                   <input type="checkbox" checked={prefs.kinds.includes(kind)}
@@ -252,19 +213,19 @@ export function Alerts({ csrf }: { csrf: string }) {
                         ? [...prefs.kinds, kind]
                         : prefs.kinds.filter((selected) => selected !== kind),
                     })} />
-                  {names[kind]}
+                  {label(kind)}
                 </label>
               ))}
-              {title === "People around you" && (prefs.kinds.includes("gm_message") || prefs.kinds.includes("private_message")) && (
-                <p>Message alerts need publisher opt-in. They show the arrival type and time to the character owner.</p>
+              {title === "people" && (prefs.kinds.includes("gm_message") || prefs.kinds.includes("private_message")) && (
+                <p>{t("messageHelp")}</p>
               )}
-              {title === "Botting stopped" && prefs.kinds.includes("no_progress") && (
+              {title === "stopped" && prefs.kinds.includes("no_progress") && (
                 <label>
-                  No progress after{" "}
+                  {t("after")}{" "}
                   <select value={prefs.no_progress_minutes} onChange={(event) =>
                     save.mutate({ ...prefs, no_progress_minutes: Number(event.target.value) })}>
                     {settings.data?.no_progress_options.map((minutes) => (
-                      <option key={minutes} value={minutes}>{minutes} minutes</option>
+                      <option key={minutes} value={minutes}>{t("minutes", { count: minutes.toLocaleString(locale) })}</option>
                     ))}
                   </select>
                 </label>
@@ -272,23 +233,23 @@ export function Alerts({ csrf }: { csrf: string }) {
             </fieldset>;
           })}
           <fieldset className="alert-watch-list" disabled={disabled}>
-            <legend>Items on my list</legend>
-            <p>Match a term against the name of a recorded drop.</p>
+            <legend>{t("watch")}</legend>
+            <p>{t("watchHelp")}</p>
             <form className="actions" onSubmit={(event) => {
               event.preventDefault();
               const term = watchTerm.trim();
               if (disabled || !term) return;
               save.mutate({ ...prefs, watch_terms: [...terms, term] }, { onSuccess: () => setWatchTerm("") });
             }}>
-              <label>Item name or words <input required value={watchTerm}
+              <label>{t("watchInput")} <input required value={watchTerm}
                 onChange={(event) => setWatchTerm(event.target.value)} /></label>
-              <Button type="submit" disabled={!watchTerm.trim()}>Add</Button>
+              <Button type="submit" disabled={!watchTerm.trim()}>{t("add")}</Button>
             </form>
             {terms.length > 0 && <ul>{terms.map((term) => <li className="actions" key={term}>
               <span>{term}</span>
-              <Button type="button" variant="outline" aria-label={`Remove ${term}`}
+              <Button type="button" variant="outline" aria-label={t("removeTerm", { term })}
                 onClick={() => save.mutate({ ...prefs, watch_terms: terms.filter((saved) => saved !== term) })}>
-                Remove
+                {t("remove")}
               </Button>
             </li>)}</ul>}
           </fieldset>
@@ -301,35 +262,30 @@ export function Alerts({ csrf }: { csrf: string }) {
                 save.mutate({ ...prefs, shared: e.target.checked })
               }
             />{" "}
-            Include characters shared with me
+            {t("shared")}
           </label>
         </section>
       )}
-      <QuietHours labels={names} />
+      <QuietHours label={label} />
       <section>
         <div className="row">
-          <h2>Recent alerts{inbox.data?.unread ? ` · ${inbox.data.unread} unread` : ""}</h2>
+          <h2>{t("recent")}{inbox.data?.unread
+            ? ` · ${t("unreadCount", { count: inbox.data.unread.toLocaleString(locale) })}` : ""}</h2>
           <Button variant="outline" disabled={disabled || read.isPending || !inbox.data?.unread}
-            onClick={() => read.mutate("all")}>Mark all as read</Button>
+            onClick={() => read.mutate("all")}>{t("markAll")}</Button>
         </div>
-        {read.error && <p role="alert">{read.error.message}</p>}
+        {read.error && <p role="alert" lang="en">{read.error.message}</p>}
         {inbox.error ? (
-          <p role="alert">{inbox.error.message}</p>
+          <p role="alert" lang="en">{inbox.error.message}</p>
         ) : !inbox.data ? (
-          <p role="status">Loading alerts…</p>
+          <p role="status">{t("loading")}</p>
         ) : !inbox.data.alerts.length ? (
-          <p>No alerts yet.</p>
+          <p>{t("empty")}</p>
         ) : (
           inbox.data.alerts.map((a) => (
             <article className="panel row" key={a.id}>
               <div>
-                <h3>
-                  {names[a.kind]}
-                  {a.kind === "level_up" && a.amount !== null
-                    ? ` · ${a.amount}`
-                    : ""}
-                  {a.kind === "no_progress" && a.amount !== null && ` for at least ${a.amount} min`}
-                </h3>
+                <h3>{alertTitle(a.kind, a.amount, locale)}</h3>
                 {a.character && (
                   <p>
                     <Link
@@ -342,9 +298,9 @@ export function Alerts({ csrf }: { csrf: string }) {
                   </p>
                 )}
                 {a.label && <p>{a.label}</p>}
-                {a.position && <p>{alertLocation(a)}</p>}
+                {a.position && <p>{alertLocation(a.position, locale)}</p>}
                 <time dateTime={new Date(a.at * 1000).toISOString()}>
-                  {new Date(a.at * 1000).toLocaleString()}
+                  {new Date(a.at * 1000).toLocaleString(locale)}
                 </time>
               </div>
               {!a.read && (
@@ -353,14 +309,14 @@ export function Alerts({ csrf }: { csrf: string }) {
                   disabled={disabled || read.isPending}
                   onClick={() => read.mutate(a.id)}
                 >
-                  Mark read
+                  {t("markRead")}
                 </Button>
               )}
             </article>
           ))
         )}
       </section>
-      <GroupAlertSettings csrf={csrf} disabled={disabled} labels={names}
+      <GroupAlertSettings csrf={csrf} disabled={disabled} label={label}
         kinds={settings.data?.available ?? []} enabled={prefs?.kinds ?? []} />
     </>
   );
