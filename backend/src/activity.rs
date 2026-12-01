@@ -121,7 +121,7 @@ struct LearnedSkill {
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum SkillGroup { Attack, Buff, Healing, Resurrect }
+pub(crate) enum SkillGroup { Attack, Buff, Healing, Resurrect, Imbue }
 
 #[derive(Serialize)]
 pub(crate) struct SkillOption {
@@ -133,7 +133,7 @@ pub(crate) struct SkillOption {
 
 impl SkillOption {
     pub fn allows(&self, group: SkillGroup) -> bool {
-        if self.normal_only || group == SkillGroup::Resurrect {
+        if self.normal_only || matches!(group, SkillGroup::Resurrect | SkillGroup::Imbue) {
             self.groups.contains(&group)
         } else { true }
     }
@@ -155,9 +155,15 @@ struct Mastery {
     profile: Option<String>,
     disciplines: Option<Vec<Discipline>>,
     skills: Option<Vec<LearnedSkill>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    skill_groups_available: bool,
     catalog: Option<Vec<SkillBook>>,
     auto: Option<AutoMastery>,
     edit_revision: Option<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Mastery {
@@ -171,10 +177,11 @@ impl Mastery {
             }))
             && self.skills.as_ref().is_none_or(|rows| rows.len() <= 512 && rows.iter().all(|row| {
                 learned.insert(row.id) && label(&row.name, 120) && (row.book.is_none() || row.mastery.is_some())
-                    && row.skill_groups.len() <= 4
+                    && row.skill_groups.len() <= 5
                     && (row.skill_groups.is_empty() || row.mastery.is_some()
                         || row.id.get() == 1 && row.skill_groups == [SkillGroup::Attack])
             }))
+            && (!self.skill_groups_available || self.skills.is_some())
             && self.catalog.as_ref().is_none_or(|rows| rows.len() <= 768 && rows.iter().all(|row| {
                 books.insert((row.mastery, row.id)) && label(&row.name, 120) && row.required_level > 0
             }))
@@ -230,14 +237,21 @@ fn current_mastery(db: &Connection, character: i64) -> Result<Option<Mastery>> {
         .and_then(|frame| frame.mastery))
 }
 
-pub(crate) fn learned_lure_skills(db: &Connection, character: i64, profile: &str) -> Result<BTreeMap<String, Option<u8>>> {
+pub(crate) fn learned_cast_skills(db: &Connection, character: i64, profile: &str, group: Option<SkillGroup>)
+    -> Result<Option<BTreeMap<String, Option<u8>>>>
+{
     let mut skills = BTreeMap::new();
-    let observed = current_mastery(db, character)?.filter(|frame| frame.profile.as_deref() == Some(profile))
-        .and_then(|frame| frame.skills).unwrap_or_default();
-    for skill in observed.into_iter().filter(|skill| skill.mastery.is_some()) {
+    let Some(observed) = current_mastery(db, character)?.filter(|frame| {
+        frame.profile.as_deref() == Some(profile) && (group.is_none() || frame.skill_groups_available)
+    }).and_then(|frame| frame.skills) else {
+        return Ok(None);
+    };
+    for skill in observed.into_iter().filter(|skill| {
+        skill.mastery.is_some() && group.is_none_or(|group| skill.skill_groups.contains(&group))
+    }) {
         skills.entry(skill.name).and_modify(|level| *level = std::cmp::max(*level, skill.level)).or_insert(skill.level);
     }
-    Ok(skills)
+    Ok(Some(skills))
 }
 
 pub(crate) fn combat_skill_options(db: &Connection, character: i64, profile: &str) -> Result<Vec<SkillOption>> {

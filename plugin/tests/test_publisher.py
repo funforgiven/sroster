@@ -3065,35 +3065,52 @@ class PublisherTests(unittest.TestCase):
                     (99,20,257,1,'Debuff',18,'DEBUFF',0,0,0,0,'1886876788,6645362'),
                     (100,21,257,1,'Guard ',20,'GUARD',0,0,1,5000,'1836542056'),
                     (110,22,257,1,'Revive',26,'REVIVE',0,0,1,0,'1751474540,1919251317'),
+                    (120,23,257,1,'Fire ',32,'SKILL_CH_FIRE_FIXTURE',8,1,0,5000,NULL),
+                    (125,24,257,1,'Wizard fixture',33,'SKILL_EU_WIZ_FIXTURE',8,1,0,5000,NULL),
+                    (130,25,257,1,'Poison fixture',34,'SKILL_EU_ROG_POISON_FIXTURE',8,1,0,5000,NULL),
                     (201,30,257,2,'Unlearned',55,'LATER',5,1,1,0,NULL);
             """)
         native = {1: {"name": "Normal Attack", "mastery": 0, "level": 0, "servername": "SKILL_PUNCH_01"},
                   99: {"name": "Debuff", "mastery": 257, "level": 18, "servername": "DEBUFF"},
                   100: {"name": "Guard ", "mastery": 257, "level": 20, "servername": "GUARD"},
-                  110: {"name": "Revive", "mastery": 257, "level": 26, "servername": "REVIVE"}}
+                  110: {"name": "Revive", "mastery": 257, "level": 26, "servername": "REVIVE"},
+                  120: {"name": "Fire ", "mastery": 257, "level": 32, "servername": "SKILL_CH_FIRE_FIXTURE"},
+                  125: {"name": "Wizard fixture", "mastery": 257, "level": 33, "servername": "SKILL_EU_WIZ_FIXTURE"},
+                  130: {"name": "Poison fixture", "mastery": 257, "level": 34,
+                        "servername": "SKILL_EU_ROG_POISON_FIXTURE"}}
         config = {"mastery_catalogs": {"Legion": "Legion.db3"}}
         me = {"server": "Legion", "locale": 22}
-        saved = {"Skills": {"sNormal": ["Old", "Old"], "bNormal": [], "Resurrect": [], "Healing": []}}
+        saved = {"Skills": {"sNormal": ["Old", "Old"], "bNormal": [], "Resurrect": [], "Healing": [],
+                            "Imbue": "Saved fixture"}}
         observed = self.plugin.attack_fields(saved)
         with patch.object(self.plugin, "CONFIG", config_dir / "Sroster.json"), \
              patch.object(self.plugin.phBot, "get_skills", return_value=native, create=True) as read:
             frame = self.plugin.mastery_observation(config, me, {257: {"name": "Weapon", "level": 55}}, native)
-            self.assertEqual([row["skill_groups"] for row in frame["skills"]],
-                             [["attack"], ["attack"], ["buff", "healing"], ["resurrect"]])
+            self.assertTrue(frame["skill_groups_available"])
+            self.assertEqual({row["id"]: row.get("skill_groups") for row in frame["skills"]},
+                             {1: ["attack"], 99: ["attack"], 100: ["buff", "healing"], 110: ["resurrect"],
+                              120: ["imbue"], 125: None, 130: ["imbue"]})
+            self.assertNotIn("skill_groups_available", self.plugin.mastery_observation(
+                config, {**me, "locale": 1}, {257: {"name": "Weapon", "level": 55}}, native))
             changes = {"skills.sNormal": ["Old", "Normal Attack", "Guard "], "skills.Resurrect": ["Revive"],
-                       "skills.Healing": ["Guard "]}
+                       "skills.Healing": ["Guard "], "skills.Imbue": "Fire "}
             desired, updated = self.plugin.edit_attack(saved, observed, changes, config=config, me=me)
             self.assertEqual(desired, {**observed, **changes})
             self.assertEqual(updated["Skills"]["sNormal"], changes["skills.sNormal"])
+            self.assertEqual(updated["Skills"]["Imbue"], "Fire ")
+            self.assertIsNotNone(self.plugin.edit_attack(saved, observed, {"skills.Imbue": "Poison fixture"},
+                                                         config=config, me=me))
             for invalid in ({"skills.bNormal": ["Guard"]}, {"skills.sNormal": ["Guard ", "Guard "]},
                             {"skills.sNormal": ["Unlearned"]}, {"skills.Resurrect": ["Guard "]},
-                            {"skills.Healing": ["Normal Attack"]}, {"skills.sNormal": ["Old", "Old", "Old"]}):
+                            {"skills.Healing": ["Normal Attack"]}, {"skills.sNormal": ["Old", "Old", "Old"]},
+                            {"skills.Imbue": "Fire"}, {"skills.Imbue": "Wizard fixture"}):
                 self.assertIsNone(self.plugin.edit_attack(saved, observed, invalid, config=config, me=me))
             self.assertIsNone(self.plugin.edit_attack(saved, observed, changes, config=config, me={**me, "locale": 1}))
             native[110]["servername"] = "OTHER_LOCALE"
             self.assertIsNone(self.plugin.edit_attack(saved, observed, changes, config=config, me=me))
             read.return_value = None
             self.assertEqual(self.plugin.edit_attack(saved, observed, {"skills.sNormal": []}, config=config, me=me)[0]["skills.sNormal"], [])
+            self.assertEqual(self.plugin.edit_attack(saved, observed, {"skills.Imbue": ""}, config=config, me=me)[0]["skills.Imbue"], "")
 
     def test_attack_projection_and_edits_preserve_exact_native_order_and_profile_scope(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "attack-fields.json"
@@ -3106,10 +3123,12 @@ class PublisherTests(unittest.TestCase):
         profile = {
             "Skills": {"CastInOrder": True, "sNormal": ["Slice ", "Slash", "Slice "], "bNormal": [],
                        "HealPartyHP": 80, "EmergencyBuffMPPercent": 110, "ID": {"local": "private"},
-                       "ProtectPartyMembersList": ["OldPartyMember"], "ProtectPartyName": "SingleTarget"},
+                       "ProtectPartyMembersList": ["OldPartyMember"], "ProtectPartyName": "SingleTarget",
+                       "DOT Count": 0, "DOT": {"local": False}, "CastMirrorReflect": True},
             "Auto Resurrect": {"ResurrectList": ["Bard"]},
             "Town": {"AutoAcceptRes": False, "Return": {"HP": True}},
-            "Lure": {"LureWalkAmount": 12.5, "LureScript": "Private route.txt"},
+            "Lure": {"LureWalkAmount": 12.5, "LureScript": "Private route.txt",
+                     "StopLurePartyMembersNotNear": False, "StopLurePartyMembersNotNearList": ["Legacy ", "Legacy "]},
         }
         current = self.plugin.attack_fields(profile)
         self.assertEqual(current["skills.sNormal"], ["Slice ", "Slash", "Slice "])
@@ -3119,14 +3138,19 @@ class PublisherTests(unittest.TestCase):
         revision = self.plugin.attack_revision(self.plugin.game_session_id(self.plugin.game_epoch), "Hunt", current)
         changes = {"skills.sNormal": ["Slash", "Slice ", "Slice "], "skills.HealPartyHP": 72,
                    "town.AutoAcceptRes": True, "lure.LureWalkAmount": 18.25,
-                   "skills.ProtectPartyMembersList": [], "revive.ResurrectList": ["Bard", "Cleric"]}
+                   "skills.ProtectPartyMembersList": [], "revive.ResurrectList": ["Bard", "Cleric"],
+                   "skills.DOT Count": 100, "skills.CastMirrorReflect": False,
+                   "lure.StopLurePartyMembersNotNearList": ["Bard", "Legacy "]}
         command = {"action": "set_attack", "parameters": {"profile": "Hunt", "expected_revision": revision,
                                                           "changes": changes}}
         desired, updated = self.plugin.prepare_profile_edit(self.config, {}, command, profile)
         self.assertEqual(desired, {**current, **changes})
         self.assertEqual(updated["Town"]["Return"], profile["Town"]["Return"])
         self.assertEqual(updated["Lure"]["LureScript"], profile["Lure"]["LureScript"])
+        self.assertFalse(updated["Lure"]["StopLurePartyMembersNotNear"])
+        self.assertEqual(updated["Lure"]["StopLurePartyMembersNotNearList"], ["Bard", "Legacy "])
         self.assertEqual(updated["Skills"]["ID"], profile["Skills"]["ID"])
+        self.assertEqual(updated["Skills"]["DOT"], {"local": False})
         self.assertEqual(updated["Skills"]["ProtectPartyName"], "SingleTarget")
         self.assertEqual(updated["Skills"]["ProtectPartyMembersList"], [])
         self.assertEqual(updated["Auto Resurrect"]["ResurrectList"], ["Bard", "Cleric"])
@@ -3135,6 +3159,9 @@ class PublisherTests(unittest.TestCase):
         }}, profile)[0]["skills.sNormal"], ["Slash"])
         for invalid in ({"skills.sNormal": ["Slice", "Slash", "Slice "]},
                         {"skills.HealPartyHP": 101}, {"lure.CastSkill": True}, {"town.Return": False},
+                        {"skills.DOT Count": 101}, {"skills.DOT Count": True},
+                        {"lure.StopLurePartyMembersNotNearList": ["Bard.*"]},
+                        {"lure.StopLurePartyMembersNotNearList": ["Legacy ", "Legacy ", "Legacy "]},
                         {"revive.ResurrectList": ["Bard.*"]},
                         {"skills.ProtectPartyMembersList": ["OldPartyMember", "OldPartyMember"]}):
             command["parameters"]["changes"] = invalid

@@ -74,7 +74,7 @@ async fn combat_skill_membership_uses_current_learned_choices_and_preserves_lega
 }
 
 #[tokio::test]
-async fn lure_skill_choices_follow_the_current_native_learned_snapshot() {
+async fn attack_cast_choices_and_lure_member_edits_follow_current_publisher_capabilities() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());
     let hash = auth::digest(&token);
@@ -91,30 +91,40 @@ async fn lure_skill_choices_follow_the_current_native_learned_snapshot() {
         .header("content-type", "application/json")
         .body(Body::from(body.to_string())).unwrap()).await.unwrap();
     let revision = "a".repeat(64);
-    let values = json!({(LURE_SKILL):"Old skill","lure.CastSkill":false,"lure.LureWalkDelayEdge":5000,
-        "skills.HealAllPartyMP":0,"revive.Resurrect Limit Count":0});
+    let values = json!({(LURE_SKILL):"Old skill",(IMBUE_SKILL):"Old imbue",(LURE_MEMBERS):["Legacy ","Legacy "],
+        "lure.CastSkill":false,"lure.LureWalkDelayEdge":5000,
+        "skills.HealAllPartyMP":0,"revive.Resurrect Limit Count":0,"skills.DOT Count":0});
     let keys: Vec<_> = values.as_object().unwrap().keys().collect();
     let mut report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
-        "profile":"Hunt","bot_controls":true,"attack_edit_revision":revision,"attack_edit_keys":keys});
-    report["activity"] = json!({"mastery":{"profile":"Hunt","skills":[
+        "profile":"Hunt","bot_controls":true,"attack_edit_revision":revision,"attack_edit_keys":keys,
+        "attack_player_list_edit":true,"attack_skill_list_edit":true});
+    report["activity"] = json!({"mastery":{"profile":"Hunt","skill_groups_available":true,"skills":[
         {"id":21,"name":"Native skill ","mastery":257,"level":108},
         {"id":22,"name":"Native skill ","mastery":257,"level":112,"can_cast":false},
+        {"id":23,"name":"Native skill ","mastery":257,"level":110,"skill_groups":["imbue"]},
         {"id":1,"name":"Basic action","level":0}
     ],"catalog":[{"id":44,"mastery":257,"name":"Unlearned book","required_level":60}]}});
     assert_eq!(send("/v1/report", report.clone()).await.status(), 204);
     assert_eq!(send("/v1/attack", json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt",
         "values":values,"revision":revision})).await.status(), 204);
-    let get = async || {
+    let get = async |key: &str| {
         let response = api.clone().oneshot(Request::get("/api/characters/1/attack")
             .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
         let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
-        data["fields"].as_array().unwrap().iter().find(|field| field["key"] == LURE_SKILL).unwrap()["choices"].clone()
+        data["fields"].as_array().unwrap().iter().find(|field| field["key"] == key).unwrap().clone()
     };
-    assert_eq!(get().await, json!([
+    assert_eq!(get(LURE_SKILL).await["choices"], json!([
         {"value":"","label":"None"},
         {"value":"Old skill","label":"Old skill (saved)","read_only":true},
         {"value":"Native skill ","label":"Native skill Lv 112"}
     ]));
+    assert_eq!(get(IMBUE_SKILL).await["choices"], json!([
+        {"value":"","label":"None"},
+        {"value":"Old imbue","label":"Old imbue (saved)","read_only":true},
+        {"value":"Native skill ","label":"Native skill Lv 110"}
+    ]));
+    assert_eq!(get(IMBUE_SKILL).await["choices_available"], true);
+    assert_eq!(get(LURE_MEMBERS).await["unit"], "ordered_names");
     let queue = async |changes: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
         .header("cookie", format!("sroster_session={friend}"))
         .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
@@ -123,12 +133,16 @@ async fn lure_skill_choices_follow_the_current_native_learned_snapshot() {
         .await.unwrap().status();
     for unsupported in ["Unlearned book", "Basic action", "Native skill", "Unknown"] {
         assert_eq!(queue(json!({(LURE_SKILL):unsupported})).await, 409);
+        assert_eq!(queue(json!({(IMBUE_SKILL):unsupported})).await, 409);
     }
+    assert_eq!(queue(json!({(LURE_MEMBERS):["Bard","Legacy "]})).await, 409);
+    assert_eq!(queue(json!({"skills.DOT Count":101})).await, 400);
     assert_eq!(queue(json!({"lure.LureWalkDelayEdge":600001})).await, 400);
     assert_eq!(queue(json!({"skills.HealAllPartyMP":101})).await, 400);
     assert_eq!(queue(json!({"revive.Resurrect Limit Count":1001})).await, 400);
-    let changes = json!({(LURE_SKILL):"Native skill ","lure.CastSkill":true,"lure.LureWalkDelayEdge":0,
-        "skills.HealAllPartyMP":100,"revive.Resurrect Limit Count":7});
+    let changes = json!({(LURE_SKILL):"Native skill ",(IMBUE_SKILL):"Native skill ",
+        "lure.CastSkill":true,"lure.LureWalkDelayEdge":0,
+        "skills.HealAllPartyMP":100,"revive.Resurrect Limit Count":7,"skills.DOT Count":100});
     assert_eq!(queue(changes.clone()).await, 202);
     let target = json!({"server":"Legion","name":"Blade"});
     let claim = async || {
@@ -138,11 +152,24 @@ async fn lure_skill_choices_follow_the_current_native_learned_snapshot() {
     assert_eq!(claim().await["command"]["parameters"]["changes"], changes);
     assert_eq!(queue(changes).await, 202);
     report["at"] = json!(at + 1);
+    report["attack_lure_member_edit"] = json!(true);
     report.as_object_mut().unwrap().remove("activity");
-    assert_eq!(send("/v1/report", report).await.status(), 204);
+    assert_eq!(send("/v1/report", report.clone()).await.status(), 204);
     assert!(claim().await["command"].is_null());
-    assert_eq!(get().await.as_array().unwrap().len(), 2);
-    assert_eq!(queue(json!({(LURE_SKILL):""})).await, 202);
+    assert_eq!(get(LURE_SKILL).await["choices"].as_array().unwrap().len(), 2);
+    assert_eq!(get(IMBUE_SKILL).await["choices"].as_array().unwrap().len(), 2);
+    assert_eq!(get(IMBUE_SKILL).await["choices_available"], false);
+    assert_eq!(get(LURE_MEMBERS).await["unit"], "player_names");
+    assert_eq!(queue(json!({(IMBUE_SKILL):"Native skill "})).await, 409);
+    assert_eq!(queue(json!({(LURE_MEMBERS):["Bard.*"]})).await, 409);
+    assert_eq!(queue(json!({(LURE_MEMBERS):["Legacy ","Legacy ","Legacy "]})).await, 409);
+    assert_eq!(queue(json!({(LURE_SKILL):"",(IMBUE_SKILL):"",(LURE_MEMBERS):["Bard","Legacy "]})).await, 202);
+    report["at"] = json!(at + 2);
+    report["activity"] = json!({"mastery":{"profile":"Hunt","skill_groups_available":true,"skills":[]}});
+    assert_eq!(send("/v1/report", report).await.status(), 204);
+    let empty = get(IMBUE_SKILL).await;
+    assert_eq!(empty["choices_available"], true);
+    assert_eq!(empty["choices"].as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]

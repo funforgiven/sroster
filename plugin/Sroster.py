@@ -359,6 +359,16 @@ ATTACK_FIELDS = {
         "AttackLowerMonsterFirst": ("toggle", None),
         "UseLowerSkills": ("toggle", None),
         "Switch After DOT": ("toggle", None),
+        "KillSteal": ("toggle", None),
+        "DOT Count": ("count", 100),
+        "Ignore DOT Giants": ("toggle", None),
+        "Slower Attack": ("toggle", None),
+        "Lagtastic": ("toggle", None),
+        "SelectNearbyUnique": ("toggle", None),
+        "SelectNearbyTitans": ("toggle", None),
+        "SelectNearbyPKPlayers": ("toggle", None),
+        "Teleport Skills": ("toggle", None),
+        "Imbue": ("skill_name", None),
         "ProtectPartyMembersList": ("player_names", None),
         "sNormal": ("ordered_names", None),
         "sChampion": ("ordered_names", None),
@@ -377,6 +387,8 @@ ATTACK_FIELDS = {
         "CastBuffsWhileAttacking": ("toggle", None),
         "CastDevilSpirit": ("toggle", None),
         "DisableBuffWeaponSwitch": ("toggle", None),
+        "CastMirrorReflect": ("toggle", None),
+        "RecastAll2ndBuffs": ("toggle", None),
         "EmergencyBuffHPPercent": ("integer_percent", 100),
         "EmergencyBuffMPPercent": ("integer_percent", 100),
         "EmergencyBuffMonsters": ("count", 1000),
@@ -449,7 +461,7 @@ ATTACK_FIELDS = {
         "LureWalkDelayEdge": ("ms", 600000),
         "LureWalkDelayCenter": ("ms", 600000),
         "LureWalkDelayHalf": ("ms", 600000),
-        "StopLurePartyMembersNotNearList": ("ordered_names", None),
+        "StopLurePartyMembersNotNearList": ("player_names", None),
     },
 }
 
@@ -914,19 +926,29 @@ def edit_profile_fields(saved, current, changes, sections, catalog, skill_choice
 
 
 def edit_attack(saved, current, changes, *, config=None, me=None):
-    keys = ATTACK_SKILL_GROUPS.keys() & changes.keys() if isinstance(changes, dict) else set()
-    native = optional_read("get_skills") if keys or isinstance(changes, dict) and "lure.CastSkillName" in changes else None
-    if isinstance(changes, dict) and "lure.CastSkillName" in changes:
-        name = changes["lure.CastSkillName"]
-        if name and name != current.get("lure.CastSkillName") and not known_lure_skill(name, native):
-            return None
-    choices = None
-    if keys and config is not None:
-        kinds = {}
-        if "skills.Resurrect" in keys and (me.get("locale") == VSRO or optional_read("get_locale") == VSRO):
+    if not isinstance(changes, dict):
+        return None
+    keys = ATTACK_SKILL_GROUPS.keys() & changes.keys()
+    lure = changes.get("lure.CastSkillName")
+    imbue = changes.get("skills.Imbue")
+    choose_lure = bool(lure) and lure != current.get("lure.CastSkillName")
+    choose_imbue = bool(imbue) and imbue != current.get("skills.Imbue")
+    native = optional_read("get_skills") if keys or choose_lure or choose_imbue else None
+    if choose_lure and not known_lure_skill(lure, native):
+        return None
+    kinds = {}
+    if config is not None and (choose_imbue or "skills.Resurrect" in keys):
+        me = me or {}
+        if me.get("locale") == VSRO or optional_read("get_locale") == VSRO:
             catalog = read_mastery_catalog(config, me.get("server"), learned_mastery_ids(native), native)
             if catalog is not None:
-                kinds = catalog[3]
+                kinds = catalog[3] or {}
+    if choose_imbue and not any(
+            "imbue" in groups and native[skill_id].get("name") == imbue
+            for skill_id, groups in kinds.items()):
+        return None
+    choices = None
+    if keys and config is not None:
         choices = {key: set() for key in keys}
         if isinstance(native, dict) and len(native) <= 512:
             for skill_id, row in native.items():
@@ -1861,9 +1883,11 @@ def learned_mastery_ids(skills):
 
 
 def read_skill_groups(db, learned):
-    # These Legion skill attributes distinguish debuffs, healing and resurrection.
+    # The verified vSRO skill rows distinguish debuffs, healing, resurrection and imbues.
     columns = {row[1] for row in db.execute("PRAGMA table_info(skills)")}
-    if not learned or not {"attack_type", "attack_hits", "target_required", "duration", "attributes"} <= columns:
+    if not {"attack_type", "attack_hits", "target_required", "duration", "attributes"} <= columns:
+        return None
+    if not learned:
         return {}
     bindings = ",".join("?" for _ in learned)
     rows = db.execute("SELECT id,mastery,servername,attack_type,attack_hits,target_required,duration,attributes "
@@ -1883,6 +1907,10 @@ def read_skill_groups(db, learned):
             group.append("healing")
         if "1919251317" in tags:
             group.append("resurrect")
+        if (attack == 8 and target == 0 and code.startswith(("SKILL_CH_", "SKILL_EU_ROG_"))
+                and social_int(hits, 1, 2**32 - 1) is not None
+                and social_int(duration, 1, 2**32 - 1) is not None):
+            group.append("imbue")
         if group:
             kinds[skill_id] = group
     return kinds
@@ -2618,7 +2646,7 @@ def mastery_observation(config, me, native_masteries, native_skills):
                    if social_int(key, 1, 2**32 - 1) is not None and isinstance(row, dict) and valid_label(row.get("name"))]
     catalog = read_mastery_catalog(config, me["server"], [row["id"] for row in disciplines or []], native_skills)
     books = None
-    kinds = {}
+    kinds = None
     if catalog is not None:
         categories, books, linked, groups = catalog
         if me.get("locale") == VSRO or optional_read("get_locale") == VSRO:
@@ -2631,9 +2659,12 @@ def mastery_observation(config, me, native_masteries, native_skills):
     for row in learned or []:
         if native_normal_attack(row["id"], native_skills[row["id"]]):
             row["skill_groups"] = ["attack"]
-        elif row["id"] in kinds:
+        elif kinds is not None and row["id"] in kinds:
             row["skill_groups"] = kinds[row["id"]]
-    return {"disciplines": disciplines, "skills": learned, "catalog": books}
+    result = {"disciplines": disciplines, "skills": learned, "catalog": books}
+    if kinds is not None and learned is not None:
+        result["skill_groups_available"] = True
+    return result
 
 
 @lru_cache(maxsize=512)
@@ -3982,6 +4013,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             if panel == "attack":
                 data["attack_player_list_edit"] = True
                 data["attack_skill_list_edit"] = True
+                data["attack_lure_member_edit"] = True
         frames[panel] = (values, revision)
     send(config, data, scope[-1])
     if outcome != "sent":

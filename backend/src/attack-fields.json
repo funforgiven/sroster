@@ -6,6 +6,16 @@
   {"section":"Attack","key":"skills.AttackLowerMonsterFirst","label":"Attack lower monsters first","unit":"toggle"},
   {"section":"Attack","key":"skills.UseLowerSkills","label":"Use lower skills when a monster type has no configured skills","unit":"toggle"},
   {"section":"Attack","key":"skills.Switch After DOT","label":"Switch monster after damage over time","unit":"toggle"},
+  {"section":"Attack","key":"skills.DOT Count","label":"Damage-over-time count","unit":"count","max":100},
+  {"section":"Attack","key":"skills.Ignore DOT Giants","label":"Ignore damage-over-time count for Giants and above","unit":"toggle"},
+  {"section":"Attack","key":"skills.KillSteal","label":"Kill steal monsters","unit":"toggle"},
+  {"section":"Attack","key":"skills.Slower Attack","label":"Slower attack mode","unit":"toggle"},
+  {"section":"Attack","key":"skills.Lagtastic","label":"Lagtastic","unit":"toggle"},
+  {"section":"Attack","key":"skills.SelectNearbyUnique","label":"Select nearby uniques while botting is stopped","unit":"toggle"},
+  {"section":"Attack","key":"skills.SelectNearbyTitans","label":"Select nearby titans while botting is stopped","unit":"toggle"},
+  {"section":"Attack","key":"skills.SelectNearbyPKPlayers","label":"Select nearby attackable players while botting is stopped","unit":"toggle"},
+  {"section":"Attack","key":"skills.Teleport Skills","label":"Use teleport skills","unit":"toggle"},
+  {"section":"Attack","key":"skills.Imbue","label":"Imbue","unit":"skill_name"},
   {"section":"Attack","key":"skills.ProtectPartyMembersList","label":"Party members to protect","unit":"player_names"},
   {"section":"Attack","key":"skills.sNormal","label":"Normal attack skills","unit":"ordered_names","skill_group":"attack"},
   {"section":"Attack","key":"skills.sChampion","label":"Champion attack skills","unit":"ordered_names","skill_group":"attack"},
@@ -24,6 +34,8 @@
   {"section":"Buffs","key":"skills.CastBuffsWhileAttacking","label":"Buff while attacking monsters","unit":"toggle"},
   {"section":"Buffs","key":"skills.CastDevilSpirit","label":"Use Devil’s Spirit or Angel’s Spirit","unit":"toggle"},
   {"section":"Buffs","key":"skills.DisableBuffWeaponSwitch","label":"Do not switch weapons for buffing","unit":"toggle"},
+  {"section":"Buffs","key":"skills.CastMirrorReflect","label":"Cast Mirror Reflect or Damage Absorb","unit":"toggle"},
+  {"section":"Buffs","key":"skills.RecastAll2ndBuffs","label":"Recast all buffs when an expiring buff requires a weapon switch","unit":"toggle"},
   {"section":"Buffs","key":"skills.EmergencyBuffHPPercent","label":"Emergency buffs below HP","unit":"integer_percent","max":100},
   {"section":"Buffs","key":"skills.EmergencyBuffMPPercent","label":"Emergency buffs below MP","unit":"integer_percent","max":100},
   {"section":"Buffs","key":"skills.EmergencyBuffMonsters","label":"Monsters attacking for emergency buffs","unit":"count","max":1000},
@@ -90,5 +102,5 @@
   {"section":"Lure","group":"Script","key":"lure.UseLureScript","label":"Use the saved lure script","unit":"toggle"},
   {"section":"Lure","group":"Script","key":"lure.LureCastBuffScript","label":"Buff after each script command","unit":"toggle"},
   {"section":"Lure","group":"Script","key":"lure.StopLurePartyMembersNotNear","label":"Stop when listed party members are away","unit":"toggle"},
-  {"section":"Lure","group":"Script","key":"lure.StopLurePartyMembersNotNearList","label":"Required nearby party members","unit":"ordered_names"}
+  {"section":"Lure","group":"Script","key":"lure.StopLurePartyMembersNotNearList","label":"Required nearby party members","unit":"player_names"}
 ]

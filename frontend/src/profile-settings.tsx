@@ -8,7 +8,7 @@ type Setting = number | boolean | string | string[];
 type Draft = string | boolean | string[];
 type Panel = "protection" | "attack" | "town" | "pick_filter" | "party" | "training" | "trace"
   | "auto_configure" | "bot_notifications" | "pet" | "quest_options" | "trade_options" | "stall_options" | "exchange";
-type SkillGroup = "attack" | "buff" | "healing" | "resurrect";
+type SkillGroup = "attack" | "buff" | "healing" | "resurrect" | "imbue";
 type SkillOption = { name: string; level: number | null; groups: SkillGroup[]; normal_only: boolean };
 
 const panelTitles: Record<Panel, string> = {
@@ -31,6 +31,7 @@ type Field = {
   whole_number?: boolean;
   bulk_toggle?: boolean;
   choices?: { value: string; label: string; read_only?: boolean }[];
+  choices_available?: boolean;
 };
 export type SavedTrainingArea = {
   name: string;
@@ -293,13 +294,18 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
           {(raw ?? previous) === true ? "On" : "Off"}
         </label>
       ) : usesChoices(field) ? (
-        <select aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
-          aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
-          disabled={pending} onChange={(event) => change(field.key, event.target.value)}>
-          {field.choices?.map((choice) => (
-            <option key={choice.value} value={choice.value} disabled={choice.read_only}>{choice.label}</option>
-          ))}
-        </select>
+        <div className="stack">
+          <select aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
+            aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
+            disabled={pending} onChange={(event) => change(field.key, event.target.value)}>
+            {field.choices?.map((choice) => (
+              <option key={choice.value} value={choice.value} disabled={choice.read_only}>{choice.label}</option>
+            ))}
+          </select>
+          {field.choices_available === false && <small>Learned choices unavailable</small>}
+          {field.choices_available === true && !field.choices?.some((choice) => choice.value && !choice.read_only)
+            && <small>No matching learned skills</small>}
+        </div>
       ) : field.unit === "player_name" || field.unit === "text" ? (
         <input type="text" aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
           maxLength={field.unit === "player_name" ? 64 : maximum(field)} disabled={pending}
