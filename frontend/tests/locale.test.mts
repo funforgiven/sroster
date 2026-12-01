@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountCopy, deletionWord } from "../src/lib/account-copy.ts";
+import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories, nativeLogCopy } from "../src/lib/console-copy.ts";
+import { consoleMessage, type ConsoleEntry } from "../src/lib/console-events.ts";
 import { eventDetailCopy, eventKindCopy, historyCopy, historyItemCopy } from "../src/lib/history-copy.ts";
 import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from "../src/lib/history-day.ts";
 import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent } from "../src/lib/history-events.ts";
@@ -36,9 +39,10 @@ test("interpolating a character label preserves native names and supports transl
   assert.equal(translate("guideStep", { total: "10", current: "3" }), "Adım 3/10");
 });
 
-test("History and Statistics copy keep the same placeholders in each supported language", () => {
+test("History, Statistics, and Console copy keep the same placeholders in each supported language", () => {
   for (const dictionary of [historyCopy, historyItemCopy, eventKindCopy, eventDetailCopy,
-    dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy]) {
+    dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy,
+    consoleCopy, consoleLogCategories, nativeLogCopy, commandActionCopy, commandStatusCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {
@@ -113,4 +117,43 @@ test("The hourly experience display distinguishes repeated local times on the sa
   const second = Date.parse("2026-10-25T01:00:00Z") / 1000;
   assert.match(formatStatisticsHour(first, "en", "Europe/Berlin"), /2:00.*GMT\+2$/);
   assert.match(formatStatisticsHour(second, "en", "Europe/Berlin"), /2:00.*GMT\+1$/);
+});
+
+test("Console copy covers the command and receipt IDs used by the server", () => {
+  const schema = readFileSync(new URL("../../backend/src/schema.sql", import.meta.url), "utf8");
+  const table = schema.split("CREATE TABLE IF NOT EXISTS gameplay_commands (")[1]?.split("\n);")[0];
+  assert.ok(table);
+  const actions = table.match(/action IN \(([^)]+)\)/)?.[1];
+  const storedStatuses = table.match(/status IN \(([^)]+)\)/)?.[1];
+  assert.ok(actions && storedStatuses);
+  const ids = (list: string) => [...list.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  assert.deepEqual(Object.keys(commandActionCopy).sort(), ids(actions).sort());
+
+  const commands = readFileSync(new URL("../../backend/src/commands.rs", import.meta.url), "utf8");
+  const statusCase = commands.split("pub(crate) const RECEIPT_STATUS")[1]?.split(";")[0];
+  assert.ok(statusCase);
+  const calculatedStatuses = [...statusCase.matchAll(/THEN '([^']+)'/g)].map((match) => match[1]);
+  assert.deepEqual(Object.keys(commandStatusCopy).sort(),
+    [...ids(storedStatuses), ...calculatedStatuses, "requestedInPhBot"].sort());
+});
+
+test("Console formatting preserves native names, numeric zero, and publisher receipt meaning", () => {
+  const log: Extract<ConsoleEntry, { source: "log" }> = {
+    id: -5, at: 123, character: "Scout", source: "log", category: "experience", kind: "experience_gain",
+    label: null, amount: 12345, sp: 0, x: null, y: null,
+  };
+  assert.equal(consoleMessage(log, "de"), "12.345 EXP und 0 SP erhalten");
+  assert.equal(consoleMessage({ ...log, category: "skills", kind: "mastery_level_up", label: "冷気 $& {level}", amount: 120 }, "de"),
+    "冷気 $& {level} hat Stufe 120 erreicht");
+  assert.equal(consoleMessage({ ...log, category: "plugins", kind: "plugin_loaded", label: "Embedded Agent",
+    version: "1.2.003", python_version: "3.8.10" }, "pt-BR"), "Embedded Agent v1.2.003 carregado (Python 3.8.10)");
+  assert.equal(consoleMessage({ ...log, kind: "unknown_type", category: "plugins" }, "tr"), "Eklentiler");
+  const command: Extract<ConsoleEntry, { source: "command" }> = {
+    id: 5, at: 123, character: "Scout", source: "command", kind: "reverse_return", status: "done",
+  };
+  assert.equal(consoleMessage(command, "en"), "Reverse return · Requested in phBot");
+  assert.equal(consoleMessage({ ...command, kind: "sort_inventory" }, "en"), "Sort carried inventory · Confirmed by publisher");
+  assert.equal(consoleMessage({ ...command, kind: "set_bot_notifications", status: "unconfirmed" }, "de"),
+    "Bot-Benachrichtigungen speichern · Unbestätigt");
+  assert.equal(consoleMessage({ ...command, kind: "future_action", status: "future_state" }, "pt-BR"), "future_action · future_state");
 });

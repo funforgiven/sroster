@@ -49,7 +49,7 @@ export default function ConsoleChat({ members, character, reporter, onReporter }
   const display = useChatDisplay();
   const selected = members.find((member) => character === undefined
     ? String(member.id) === reporter : member.id === character);
-  return <div className="stack">
+  return <div className="stack" lang="en">
     {character === undefined && <label className="actions">
       Character
       <select value={selected?.id ?? ""} onChange={(event) => onReporter(event.target.value)}>

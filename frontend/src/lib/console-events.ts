@@ -1,0 +1,63 @@
+import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories, nativeLogCopy } from "./console-copy.ts";
+import { describe, eventKindLabel, type HistoryEvent } from "./history-events.ts";
+import { copyFor, type Locale } from "./locale.ts";
+
+type NativeLog = {
+  source: "log";
+  kind: string;
+  category: string;
+  amount: number | null;
+  x: number | null;
+  y: number | null;
+  label: string | null;
+  sp?: number;
+  version?: string;
+  python_version?: string;
+};
+
+type Command = { source: "command"; kind: string; status: string };
+
+export type ConsoleEntry = { id: number; at: number; character: string } & (
+  | (HistoryEvent & { source: "event" })
+  | NativeLog
+  | Command
+);
+
+function nativeMessage(entry: NativeLog, locale: Locale): string {
+  const t = copyFor(nativeLogCopy, locale);
+  const number = (value: number | null | undefined) => value?.toLocaleString(locale) ?? "—";
+  switch (entry.kind) {
+    case "walk": return t("walk", { x: number(entry.x), y: number(entry.y) });
+    case "gold_pickup": return t("goldPickup", { amount: number(entry.amount) });
+    case "gold_deposit": return t("goldDeposit", { amount: number(entry.amount) });
+    case "experience_gain": return t("experience", { xp: number(entry.amount), sp: number(entry.sp) });
+    case "character_level_up": return t("levelUp");
+    case "mastery_level_up": return t("masteryUp", { name: entry.label ?? t("mastery"), level: number(entry.amount) });
+    case "skill_level_up": return t("skillUp", { name: entry.label ?? t("skill") });
+    case "return_to_town_plugin": return t("townReturn");
+    case "town_loaded": return t("townLoaded");
+    case "plugin_loaded": return t("pluginLoaded", {
+      name: entry.label ?? t("plugin"), version: entry.version ?? "—", python: entry.python_version ?? "—",
+    });
+    case "plugin_connected": return t("pluginConnected", { name: entry.label ?? t("plugin") });
+    default: return Object.hasOwn(consoleLogCategories, entry.category)
+      ? copyFor(consoleLogCategories, locale)(entry.category as keyof typeof consoleLogCategories)
+      : copyFor(consoleCopy, locale)("sourceLog");
+  }
+}
+
+function commandMessage(entry: Command, locale: Locale): string {
+  const action = Object.hasOwn(commandActionCopy, entry.kind)
+    ? copyFor(commandActionCopy, locale)(entry.kind as keyof typeof commandActionCopy) : entry.kind;
+  const state = entry.kind === "reverse_return" && entry.status === "done" ? "requestedInPhBot" : entry.status;
+  const status = Object.hasOwn(commandStatusCopy, state)
+    ? copyFor(commandStatusCopy, locale)(state as keyof typeof commandStatusCopy) : state;
+  return `${action} · ${status}`;
+}
+
+export function consoleMessage(entry: ConsoleEntry, locale: Locale): string {
+  if (entry.source === "log") return nativeMessage(entry, locale);
+  if (entry.source === "command") return commandMessage(entry, locale);
+  const detail = describe(entry, locale);
+  return eventKindLabel(entry.kind, locale) + (detail === "—" ? "" : " · " + detail);
+}
