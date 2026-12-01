@@ -272,6 +272,15 @@ CREATE TABLE IF NOT EXISTS stall_sales (
        OR (model IS NOT NULL AND quantity IS NOT NULL AND total_gold IS NOT NULL))
 );
 
+CREATE TABLE IF NOT EXISTS party_loot_receipts (
+    event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
+    recipient TEXT NOT NULL CHECK(length(recipient) BETWEEN 1 AND 120),
+    quantity INTEGER CHECK(quantity BETWEEN 1 AND 65535),
+    plus INTEGER CHECK(plus BETWEEN 0 AND 255),
+    category TEXT,
+    CHECK(quantity IS NULL OR plus IS NULL)
+);
+
 CREATE TABLE IF NOT EXISTS map_event_positions (
     event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
     installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,

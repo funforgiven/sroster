@@ -2,6 +2,72 @@ use crate::{db::App, history::record_report, telemetry::Previous};
 use serde_json::json;
 
 #[tokio::test]
+async fn party_loot_has_one_retry_safe_receipt_and_uses_the_witness_grant() {
+    use crate::{auth, router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::Request};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let post = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap().status();
+    let read = async |filter: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/history?range=24h&{filter}"))
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 12000).await.unwrap()).unwrap()
+    };
+    let session = "a".repeat(32);
+    let report = |time, enabled| json!({"version":1,"level":114,"server":"Legion","name":"Blade","at":time,
+        "game_account_id":17,"game_session":session,"party_loot_observation":enabled});
+    let receipt = |source: &str| json!({"id":uuid::Uuid::new_v4(),"at":at,"kind":"party_loot",
+        "party_loot_session":source,"label":"Native sword","amount":731,
+        "party_loot":{"recipient":"Bard","plus":5,"tid1":1,"tid2":6}});
+    let batch = |time, events| json!({"server":"Legion","name":"Blade","at":time,"events":events});
+
+    let sword = receipt(&session);
+    assert_eq!(post("/v1/report", report(at, false)).await, 204);
+    assert_eq!(post("/v1/events", batch(at, json!([sword.clone()]))).await, 204);
+    assert_eq!(read("kind=party_loot").await["events"], json!([]));
+    assert_eq!(post("/v1/report", report(at + 1, true)).await, 204);
+    let mut invalid = receipt(&session);
+    invalid["party_loot"]["quantity"] = json!(1);
+    assert_eq!(post("/v1/events", batch(at + 1, json!([invalid]))).await, 400);
+    let accepted = batch(at + 1, json!([sword, receipt(&session), receipt(&"b".repeat(32))]));
+    assert_eq!(post("/v1/events", accepted.clone()).await, 204);
+    assert_eq!(post("/v1/events", accepted).await, 204);
+
+    let body = read("kind=drops&character=1&item_type=weapons&item=731&q=Bard").await;
+    let rows = body["events"].as_array().unwrap();
+    assert_eq!(rows.len(), 2); // Both identical native distributions remain.
+    assert_eq!(rows[0]["character"], "Blade");
+    assert_eq!(rows[0]["party_loot"], json!({"recipient":"Bard","quantity":null,"plus":5,"category":"weapons"}));
+    assert!(rows[0].get("party_loot_session").is_none());
+    assert_eq!(read("kind=party_loot&item_type=armor").await["events"], json!([]));
+    assert_eq!(read("kind=equipment_drops").await["events"], json!([]));
+    let anonymous = api.clone().oneshot(Request::get("/api/history?kind=party_loot")
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("kind=party_loot").await["events"], json!([]));
+}
+
+#[tokio::test]
 async fn native_stall_sales_follow_game_session_and_character_grants() {
     use crate::{auth, router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::Request};

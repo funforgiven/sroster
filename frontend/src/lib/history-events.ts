@@ -16,6 +16,20 @@ export type StallSale = {
   listing: { model: number; name: string | null; quantity: number; total_gold: string } | null;
 };
 
+type PartyLoot = {
+  recipient: string;
+  quantity: number | null;
+  plus: number | null;
+  category: Exclude<ItemCategory, "all"> | null;
+};
+
+export function describePartyLoot(loot: PartyLoot, locale: Locale) {
+  const recipient = copyFor(eventDetailCopy, locale)("distributedTo", { name: loot.recipient });
+  if (loot.quantity != null) return `${recipient} · ×${loot.quantity.toLocaleString(locale)}`;
+  if (loot.plus) return `${recipient} · +${loot.plus.toLocaleString(locale)}`;
+  return recipient;
+}
+
 export function describeStallSale({ buyer, slot, listing }: StallSale, locale: Locale) {
   const t = copyFor(eventDetailCopy, locale);
   if (!listing) return `${buyer} · ${t("slot", { number: String(slot) })}`;
@@ -43,6 +57,7 @@ export type HistoryEvent = {
   server: string;
   alchemy_attempt?: { slot: number; success: boolean; model?: number } | null;
   stall_sale?: StallSale | null;
+  party_loot?: PartyLoot | null;
 };
 export function levelDuration(seconds: number | null, locale: Locale = "en"): string | null {
   if (seconds == null) return null;
@@ -56,6 +71,11 @@ export function levelDuration(seconds: number | null, locale: Locale = "en"): st
 export function describe(e: HistoryEvent, locale: Locale = "en"): string {
   const t = copyFor(eventDetailCopy, locale);
   if (e.stall_sale) return describeStallSale(e.stall_sale, locale);
+  if (e.party_loot) {
+    const item = e.label ?? (e.amount == null ? null : t("model", { number: String(e.amount) }));
+    const receipt = describePartyLoot(e.party_loot, locale);
+    return item ? `${item} · ${receipt}` : receipt;
+  }
   if (e.kind === "entitlement_ending" && e.amount != null) {
     const threshold = t(e.amount === 1 ? "entitlementOneDay" : "entitlementDays", {
       number: e.amount.toLocaleString(locale),

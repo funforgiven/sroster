@@ -21,6 +21,7 @@ import { Button } from "./components/ui/button";
 
 import {
   describe,
+  describePartyLoot,
   eventKindLabel,
   eventKinds,
   levelDuration,
@@ -48,7 +49,7 @@ const journals = {
     kind: "drops",
     range: "7d",
     filter: "dropSource",
-    choices: [["drops", "allDrops"], ["rare_drop", "rare"], ["equipment_drops", "equipment"]],
+    choices: [["drops", "allDrops"], ["rare_drop", "rare"], ["equipment_drops", "equipment"], ["party_loot", "partyDistribution"]],
     columns: ["item", "itemType", "model", "drop"],
     empty: "noDrops",
   },
@@ -80,6 +81,17 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
         <td>{levelDuration(event.elapsed_seconds, locale) ?? t("unknown")}</td>
       </>
     );
+  if (view === "Drops" && event.party_loot) {
+    const loot = event.party_loot;
+    return (
+      <>
+        <td>{event.label ?? t("unknownItem")}</td>
+        <td>{loot.category ? itemType(loot.category) : t("unknown")}</td>
+        <td>{event.amount ?? t("unknown")}</td>
+        <td>{describePartyLoot(loot, locale)}</td>
+      </>
+    );
+  }
   if (view === "Drops")
     return (
       <>

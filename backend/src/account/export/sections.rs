@@ -110,6 +110,9 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("alchemy_attempts", "SELECT event,slot,success,model FROM alchemy_attempts WHERE event IN events ORDER BY event", &[]),
     ("stall_sales", "SELECT event,slot,buyer,model,name,quantity,CAST(total_gold AS TEXT) AS total_gold
         FROM stall_sales WHERE event IN events ORDER BY event", &[]),
+    ("party_loot", "SELECT p.event,p.recipient,p.quantity,p.plus,p.category FROM party_loot_receipts p
+        JOIN character_events e ON e.id=p.event JOIN owned c ON c.id=e.character AND e.account IS c.account_id
+        WHERE p.event IN events ORDER BY p.event", &[]),
     ("gold", "SELECT character,account,at,balance FROM gold_samples WHERE character IN (SELECT id FROM owned)
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
     ("gold_pickups", "SELECT character,account,at,amount,balance FROM gold_pickups WHERE character IN (SELECT id FROM owned)

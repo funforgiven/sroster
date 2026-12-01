@@ -1076,6 +1076,59 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(observe.sample(next_session, config, me, 18))
             self.assertIsNone(observe.snapshot())
 
+    def test_party_loot_selects_one_witness_and_resolves_native_recipient_and_item(self):
+        plugin = self.plugin
+        blade = {"server": "Legion", "name": "Blade"}
+        bard = {"server": "Legion", "name": "Bard"}
+        cleric = {"server": "Legion", "name": "Cleric"}
+        config = {**self.config, "characters": [blade, bard, cleric],
+                  "party_loot_characters": [blade, bard, cleric]}
+        plugin.CONFIG.write_text(json.dumps(config))
+        plugin.active_config = config
+        plugin.get_party.return_value = {
+            971: {"name": "Blade", "player_id": 51},
+            972: {"name": "Bard", "player_id": 52},
+            973: {"name": "Cleric", "player_id": 53},
+        }
+
+        def impersonate(member, locale=plugin.VSRO):
+            me = {**member, "account_id": 17, "locale": locale}
+            plugin.get_character_data.return_value = me
+            scope = plugin.event_scope(config, me["server"], me["name"], me["account_id"])
+            plugin.active_game_frame = (scope, 100)
+
+        stack = struct.pack("<IIH", 973, 731, 4)
+        equipment = struct.pack("<IIB", 971, 732, 7)
+        items = {731: {"name": "Native stack", "tid1": 3},
+                 732: {"name": "Native weapon", "tid1": 1, "tid2": 6}}
+        with patch.object(plugin.phBot, "get_item", side_effect=items.get, create=True):
+            impersonate(bard)
+            self.assertTrue(plugin.handle_joymax(0x3068, stack))
+            self.assertEqual(len(plugin.event_buffer), 0)
+            impersonate(blade)
+            plugin.handle_joymax(0x3068, stack)
+            plugin.handle_joymax(0x3068, stack)
+            plugin.handle_joymax(0x3068, stack[:-1])
+            plugin.handle_joymax(0x3068, struct.pack("<IIH", 973, 731, 0))
+            plugin.handle_joymax(0x3068, struct.pack("<IIH", 53, 731, 4))
+            impersonate(cleric)
+            plugin.handle_joymax(0x3068, equipment)
+            impersonate(bard)
+            plugin.handle_joymax(0x3068, equipment)
+            plugin.handle_joymax(0x3068, struct.pack("<II", 971, 733))
+            impersonate(bard, locale=18)
+            plugin.handle_joymax(0x3068, equipment)
+        entries = list(plugin.event_buffer)
+        self.assertEqual([scope[1] for scope, _, _ in entries], ["Blade", "Blade", "Bard", "Bard"])
+        receipts = [event for _, event, _ in entries]
+        self.assertEqual(len({event["id"] for event in receipts}), 4)
+        self.assertTrue(all(event["kind"] == "party_loot" for event in receipts))
+        self.assertEqual(receipts[0]["label"], "Native stack")
+        self.assertEqual(receipts[0]["party_loot"], {"recipient": "Cleric", "quantity": 4})
+        self.assertEqual(receipts[2]["party_loot"], {"recipient": "Blade", "plus": 7, "tid1": 1, "tid2": 6})
+        self.assertEqual(receipts[3]["party_loot"], {"recipient": "Blade"})
+        self.assertIsNone(receipts[3]["label"])
+
     def test_premium_period_and_gold_time_have_separate_native_fields(self):
         plugin = self.plugin
         config = dict(self.config, premium_characters=self.config["characters"])

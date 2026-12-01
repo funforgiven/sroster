@@ -120,6 +120,10 @@ Add a `native_log_characters` array to `Config/Sroster.json` with the exact `ser
 
 For a vSRO server whose packet layout has been verified, add the telemetry-selected character’s exact `server` and `name` to `stall_sale_characters` in `Config/Sroster.json`. Open a fresh in-game stall after the publisher starts observing. **Stall → Sales** shows recorded buyer names and slots. The publisher adds the item, quantity and total gold when it recognized the listing and sale. Character access controls who can read receipts. Market publication has its own consent switch. [Stall sale receipts](docs/api.md#stall-sale-receipts)
 
+### Enable party distribution history
+
+For a vSRO server with a verified loot notice, put the party’s telemetry-selected witnesses in the ordered `party_loot_characters` array in `Config/Sroster.json`. Use each witness’s exact `server` and `name`, and keep the same order on every participating publisher. Configure at least two witnesses to cover loot assigned to the first one. **History → Drops → Party distribution** shows the item, its recipient, and the character whose publisher observed the notice. The witness’s character access controls who can read its receipts. [Party loot contract](docs/api.md#party-distribution-journal)
+
 ### Enable encrypted incoming chat
 
 Chat requires a build of Python `cryptography` compatible with phBot's embedded Python. Telemetry remains available when the dependency is absent. Open **Installations → Chat keys**, select an owned character and choose **Create chat key**. Copy the generated line to an owner-readable file on the phBot PC before you activate it. The file contains one ASCII line in the `sroster-chat-v1.<key>` format, where `<key>` is the unpadded base64url representation of 32 random bytes. The browser registers the SHA-256 key ID.

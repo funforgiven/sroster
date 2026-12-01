@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 pub(crate) const EVENT_PRIVACY: &str = "(e.private_owner IS NULL OR (
     e.private_owner=?1 AND c.owner_id=?1 AND e.account IS c.account_id))";
-pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('stall_sale','entitlement_ending') OR e.account IS c.account_id)";
+pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('stall_sale','entitlement_ending','party_loot') OR e.account IS c.account_id)";
 
 fn message_arrival(kind: &str) -> bool {
     matches!(kind, "private_message" | "gm_message")
@@ -136,6 +136,36 @@ struct Event {
     message_session: Option<String>,
     sale_session: Option<String>,
     stall_sale: Option<StallSale>,
+    party_loot_session: Option<String>,
+    party_loot: Option<PartyLoot>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartyLoot {
+    recipient: String,
+    quantity: Option<std::num::NonZeroU16>,
+    plus: Option<u8>,
+    tid1: Option<u8>,
+    tid2: Option<u8>,
+}
+
+impl PartyLoot {
+    fn valid(&self) -> bool {
+        label(&self.recipient, 120)
+            && (self.plus.is_none() || self.quantity.is_none())
+            && self.tid1 == self.plus.map(|_| 1)
+            && (self.tid2.is_none() || self.tid1.is_some())
+    }
+
+    fn record(&self, db: &Connection, event: i64) -> Result<()> {
+        db.execute(
+            "INSERT INTO party_loot_receipts(event,recipient,quantity,plus,category) VALUES(?1,?2,?3,?4,?5)",
+            params![event, self.recipient, self.quantity.map(std::num::NonZeroU16::get), self.plus,
+                crate::items::equipment_category(self.tid1, self.tid2)],
+        )?;
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -251,6 +281,7 @@ const PLUGIN_EVENTS: &[&str] = &[
     "private_message",
     "gm_message",
     "stall_sale",
+    "party_loot",
 ];
 const SERVER_EVENTS: &[&str] = &[
     "offline",
@@ -302,6 +333,13 @@ pub async fn ingest(
                         || e.drop_item.is_some() || e.position.is_some()
                 })
                 || e.stall_sale.as_ref().is_some_and(|sale| !sale.valid())
+                || (e.kind == "party_loot") != e.party_loot.is_some()
+                || (e.kind == "party_loot") != e.party_loot_session.is_some()
+                || e.party_loot_session.as_deref().is_some_and(|session| {
+                    !crate::social::valid_session(session)
+                        || !e.amount.is_some_and(|model| (1..=i64::from(u32::MAX)).contains(&model))
+                })
+                || e.party_loot.as_ref().is_some_and(|loot| !loot.valid())
                 || (matches!(e.kind.as_str(), "game_disconnect" | "back_in_game")
                     && (e.label.is_some() || e.amount.is_some()))
                 || e.drop_item.as_ref().is_some_and(|item| {
@@ -356,6 +394,14 @@ pub async fn ingest(
                 }
                 continue;
             }
+            if let Some(session) = e.party_loot_session.as_deref()
+                && (account.is_none() || !tx.prepare(
+                    "SELECT 1 FROM sroster_character c JOIN social_frames f ON f.character=c.id
+                     WHERE c.id=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
+                       AND json_extract(c.latest,'$.party_loot_observation')=1"
+                )?.exists(params![target, installation, account, session])?) {
+                continue;
+            }
             let private_owner: Option<i64> = if let Some(session) = e.message_session.as_deref() {
                 if e.at < now - 600 {
                     continue;
@@ -399,6 +445,9 @@ pub async fn ingest(
                 if let Some(attempt) = e.alchemy_attempt {
                     tx.execute("INSERT INTO alchemy_attempts(event,slot,success,model) VALUES(?1,?2,?3,?4)",
                         params![id, attempt.slot, attempt.success, attempt.model])?;
+                }
+                if let Some(loot) = e.party_loot {
+                    loot.record(&tx, id)?;
                 }
                 crate::alerts::event(&tx, id, &e.kind)?;
                 if e.kind == "game_disconnect" {
@@ -474,7 +523,7 @@ pub async fn list(
             .as_ref()
             .is_some_and(|s| !crate::items::CATEGORIES.contains(&s.as_str()))
         || ((f.item.is_some() || f.item_type.is_some())
-            && !matches!(kind, "drops" | "equipment_drops" | "drop" | "rare_drop"))
+            && !matches!(kind, "drops" | "equipment_drops" | "drop" | "rare_drop" | "party_loot"))
     {
         return Err(bad_filter());
     }
@@ -494,20 +543,21 @@ pub async fn list(
     };
     let kind = kind.to_string();
     let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model,
-        {}
+        p.recipient,p.quantity,p.plus,p.category,{}
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         LEFT JOIN alchemy_attempts a ON a.event=e.id
         LEFT JOIN stall_sales s ON s.event=e.id
+        LEFT JOIN party_loot_receipts p ON p.event=e.id
         WHERE {VISIBLE} AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
         AND {EVENT_ACCOUNT}
         AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
-        AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop'))
+        AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop','party_loot'))
         OR (?6='deaths' AND e.kind IN ('death','transport_death'))
         OR (?6='alchemy' AND e.kind='alchemy_attempt')
         OR (?6='messages' AND e.kind IN ('private_message','gm_message'))
         OR (?6='equipment_drops' AND d.source='equipment') OR (?6='levels' AND e.kind IN ('level_up','job_level_up')) OR (?6='connection' AND e.kind IN
         ('first_report','reconnected','offline','game_disconnect','back_in_game','observed_bot_stop','bot_start','bot_stop')))
-        AND (?8 IS NULL OR d.category=?8)
+        AND (?8 IS NULL OR COALESCE(d.category,p.category)=?8)
         AND (?7 IS NULL OR (EXISTS(SELECT 1 FROM history_mark_targets mt WHERE mt.mark=?7
             AND mt.character=e.character AND mt.account IS e.account AND mt.account IS c.account_id)
             AND NOT EXISTS(SELECT 1 FROM history_mark_existing mx WHERE mx.mark=?7 AND mx.event=e.id)))
@@ -523,8 +573,10 @@ pub async fn list(
         let mut next=None;
         while let Some(row)=rows.next()?{
             let name:String=row.get(7)?;let category:String=row.get(2)?;let description:Option<String>=row.get(3)?;
-            let stall_sale = StallSale::from_row(row, 16)?;
-            let search=format!("{} {} {} {} {}",name,category,description.as_deref().unwrap_or(""),
+            let stall_sale = StallSale::from_row(row, 20)?;
+            let recipient: Option<String> = row.get(16)?;
+            let search=format!("{} {} {} {} {} {}",name,category,description.as_deref().unwrap_or(""),
+                recipient.as_deref().unwrap_or(""),
                 stall_sale.as_ref().map_or("", |sale| sale.buyer.as_str()),
                 stall_sale.as_ref().and_then(|sale| sale.listing.as_ref()?.name.as_deref()).unwrap_or("")).to_lowercase();
             if !q.is_empty()&&!search.contains(&q){continue;}
@@ -551,7 +603,12 @@ pub async fn list(
                 if let Some(facts) = facts { item["facts"] = facts; }
                 item
             });
+            let party_loot = if let Some(recipient) = recipient {
+                Some(json!({"recipient":recipient,"quantity":row.get::<_,Option<u16>>(17)?,
+                    "plus":row.get::<_,Option<u8>>(18)?,"category":row.get::<_,Option<String>>(19)?}))
+            } else { None };
             events.push(json!({"id":id,"at":at,"kind":category,"label":description,"amount":amount,"drop_item":drop_item,
+                "party_loot":party_loot,
                 "alchemy_attempt":alchemy_attempt,"stall_sale":stall_sale.as_ref().map(StallSale::view),
                 "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
         }

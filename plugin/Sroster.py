@@ -4396,6 +4396,60 @@ class PremiumObserver:
 premium = PremiumObserver()
 
 
+PARTY_LOOT_OPCODE = 0x3068
+
+
+def party_loot_enabled(config, me, locale):
+    return (locale == VSRO and social_int(me.get("account_id"), 1, 2**63 - 1) is not None
+            and matches(config.get("party_loot_characters"), me))
+
+
+def party_loot_receipt(config, me, data):
+    if not isinstance(data, (bytes, bytearray)) or len(data) not in (8, 9, 10):
+        return None
+    recipient_id, model = struct.unpack_from("<II", data)
+    if not recipient_id or not model:
+        return None
+    party = optional_read("get_party")
+    if not isinstance(party, dict):
+        return None
+    member = party.get(recipient_id)
+    recipient = social_label(member.get("name")) if isinstance(member, dict) else None
+    if recipient is None or recipient == me["name"]:
+        return None
+    # This notice reaches everyone except the recipient. Use the first configured
+    # witness in the current party who can receive it, without merging equal items.
+    members = {name for row in party.values() if isinstance(row, dict)
+               and (name := social_label(row.get("name"))) is not None}
+    members.add(me["name"])
+    for witness in config["party_loot_characters"]:
+        name = witness.get("name") if isinstance(witness, dict) else None
+        if (not isinstance(name, str) or name == recipient or name not in members
+                or witness.get("server") != me["server"] or not selected(config, witness)):
+            continue
+        if name != me["name"]:
+            return None
+        break
+    else:
+        return None
+
+    item = item_model(model)
+    kind = item.get("tid1")
+    expected = {1: 9, 2: 8, 3: 10}.get(kind)
+    if expected is not None and len(data) != expected:
+        return None
+    loot = {"recipient": recipient}
+    if kind == 1:
+        loot["plus"] = data[8]
+        loot.update({key: item[key] for key in ("tid1", "tid2") if key in item})
+    elif kind == 3:
+        quantity = struct.unpack_from("<H", data, 8)[0]
+        if not quantity:
+            return None
+        loot["quantity"] = quantity
+    return {"label": item.get("name"), "amount": model, "party_loot": loot}
+
+
 def handle_joymax(opcode, data):
     if game_loading:
         return True
@@ -4416,6 +4470,16 @@ def handle_joymax(opcode, data):
         session = premium_packet_session(frame)
         if session is not None:
             premium.capture(session, data)
+    elif opcode == PARTY_LOOT_OPCODE and frame is not None:
+        # Ignore the opcode entirely for publishers without the opt-in.
+        if active_config and active_config.get("party_loot_characters"):
+            native = native_economy_session()
+            if native is not None:
+                session, config, me = native
+                if (session[0] == frame[0] and party_loot_enabled(config, me, native_pick_locale(me))
+                        and (receipt := party_loot_receipt(config, me, data)) is not None):
+                    buffer_event(session[0], {**connection_event("party_loot"), **receipt,
+                                              "party_loot_session": game_session_id(session[1])})
     return True
 
 
@@ -7118,6 +7182,8 @@ def event_loop():
                     locale = me.get("locale")
                     if type(locale) is not int:
                         locale = optional_read("get_locale")
+                    if party_loot_enabled(active_config, me, locale):
+                        payload["party_loot_observation"] = True
                     premium_timer = premium.sample(session, active_config, me, locale)
                     if premium_timer is not None:
                         payload["premium"] = premium_timer
