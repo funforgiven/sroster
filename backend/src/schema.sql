@@ -545,6 +545,13 @@ CREATE TABLE IF NOT EXISTS appearance_preferences (
     alchemy_show_all_items INTEGER NOT NULL DEFAULT 0 CHECK(alchemy_show_all_items IN (0,1))
 );
 
+CREATE TABLE IF NOT EXISTS expiry_warning_preferences (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL CHECK(revision > 0),
+    days INTEGER NOT NULL CHECK(days IN (1,3,7)),
+    style TEXT NOT NULL CHECK(style IN ('color','pulsing'))
+);
+
 CREATE TABLE IF NOT EXISTS tour_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     generation INTEGER NOT NULL CHECK(generation>=0),

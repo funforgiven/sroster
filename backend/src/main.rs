@@ -15,6 +15,7 @@ mod commands;
 mod console;
 mod containers;
 mod db;
+mod expiry_warnings;
 mod feedback;
 mod gold;
 mod guild_storage;
@@ -343,6 +344,7 @@ fn router(state: db::App) -> Router {
             "/api/preferences/appearance",
             get(appearance::get).put(appearance::save),
         )
+        .route("/api/preferences/expiry-warnings", get(expiry_warnings::get).put(expiry_warnings::save))
         .route("/api/preferences/tours", get(tours::get))
         .route("/api/preferences/tours/complete", post(tours::complete))
         .route("/api/preferences/tours/reset", post(tours::reset))

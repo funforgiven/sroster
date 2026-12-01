@@ -29,6 +29,8 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
             INSERT INTO roster_organization VALUES(1,3,'{"revision":3,"order":[2,1],"groups":[]}');
             INSERT INTO appearance_preferences(player,revision,character_page,icon_style,theme,locale,alchemy_show_all_items)
                 VALUES(1,3,'simple','color_badge','light','pt-BR',1),(2,7,'full','soft_color','dark',NULL,0);
+            INSERT INTO expiry_warning_preferences(player,revision,days,style)
+                VALUES(1,2,3,'pulsing'),(2,1,7,'color');
             INSERT INTO stream_overlays(owner,revision,session_at,session_event,settings) VALUES(1,3,0,0,'{"characters":[1,2],"corner":"top_left","hide_names":false,"split":false,"panels":true,"level_xp":true,"hp_mp":true,"drops":true,"session_totals":false}');
             INSERT INTO sroster_publiclink VALUES(1,'private-link-digest','For friends','[]',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO protection_frames(character,installation,account,profile,at,settings)
@@ -126,6 +128,9 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     assert_eq!(result["appearance_preferences"], serde_json::json!([
         {"revision":3,"character_page":"simple","icon_style":"color_badge","theme":"light","locale":"pt-BR","alchemy_show_all_items":true}
     ]));
+    assert_eq!(result["expiry_warning_preferences"], serde_json::json!([
+        {"revision":2,"days":3,"style":"pulsing"}
+    ]));
     let contents = std::str::from_utf8(&bytes).unwrap();
     for excluded in [
         "private-",
@@ -155,6 +160,9 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
     assert_eq!(other["feedback"][0]["id"], "friend-feedback");
     assert_eq!(other["appearance_preferences"], serde_json::json!([
         {"revision":7,"character_page":"full","icon_style":"soft_color","theme":"dark","locale":null,"alchemy_show_all_items":false}
+    ]));
+    assert_eq!(other["expiry_warning_preferences"], serde_json::json!([
+        {"revision":1,"days":7,"style":"color"}
     ]));
     assert!(other["public_links"].as_array().unwrap().is_empty());
     app.db(|db| {

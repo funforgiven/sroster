@@ -5,6 +5,7 @@ import { Compass } from "lucide-react";
 import { NavigationIcon } from "./components/navigation-icon";
 import { Button } from "./components/ui/button";
 import { TourPreferences } from "./guided-tours";
+import { ExpiryWarningSettings } from "./expiry-warning-settings";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
 import { goldAmount, goldComponents, todayGoldKey, useTodayGold, type GoldSelection } from "./lib/gold";
@@ -59,7 +60,10 @@ export function Preferences() {
           <DashboardLayoutPreferences />
         </Suspense>
         <TourPreferences />
-      </> : <GoldSettings />}
+      </> : <>
+        <GoldSettings />
+        <ExpiryWarningSettings key={session?.cache_scope} />
+      </>}
     </>
   );
 }

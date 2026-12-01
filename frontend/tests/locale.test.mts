@@ -10,6 +10,7 @@ import { chatSendChannels } from "../src/lib/chat-crypto.ts";
 import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories, nativeLogCopy } from "../src/lib/console-copy.ts";
 import { consoleMessage, type ConsoleEntry } from "../src/lib/console-events.ts";
 import { eventDetailCopy, eventKindCopy, historyCopy, historyItemCopy } from "../src/lib/history-copy.ts";
+import { expiryWarningCopy } from "../src/lib/expiry-warning-copy.ts";
 import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from "../src/lib/history-day.ts";
 import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent } from "../src/lib/history-events.ts";
 import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history-measurement-copy.ts";
@@ -51,7 +52,7 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
     consoleCopy, consoleLogCategories, nativeLogCopy, commandActionCopy, commandStatusCopy,
     chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy,
     alertCopy, alertGroupCopy, alertGuideCopy, alertKindCopy, quietHoursCopy,
-    deliveryCopy, deliveryStateCopy, discordCopy, pushCopy]) {
+    deliveryCopy, deliveryStateCopy, discordCopy, pushCopy, expiryWarningCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {

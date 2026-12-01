@@ -142,6 +142,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("appearance_preferences", "SELECT revision,character_page,icon_style,theme,locale,
         CASE alchemy_show_all_items WHEN 1 THEN 'true' ELSE 'false' END AS alchemy_show_all_items
         FROM appearance_preferences WHERE player=?1", &["alchemy_show_all_items"]),
+    ("expiry_warning_preferences", "SELECT revision,days,style FROM expiry_warning_preferences WHERE player=?1", &[]),
     ("feedback", "SELECT id,created,category,page,message,contact FROM feedback WHERE author=?1 ORDER BY created,id", &[]),
     ("tour_preferences", "SELECT generation,completed FROM tour_preferences WHERE player=?1", &["completed"]),
     ("roster_next_steps", "SELECT dismissed_at FROM roster_next_steps_dismissals WHERE player=?1", &[]),

@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 92;
+const SCHEMA_VERSION: i64 = 93;
 
 #[derive(Clone)]
 pub struct App {
@@ -446,6 +446,23 @@ mod tests {
         assert!(db.prepare("SELECT 1 FROM saved_route_scripts WHERE id=42 AND player=1 AND server='Legion'
             AND name='Original' AND script='walk,0,0,0' AND created_at=10 AND fare_quote IS NULL")
             .unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_92_adds_expiry_warning_preferences_without_changing_appearance() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE expiry_warning_preferences;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO appearance_preferences(player,revision,character_page,theme,locale)
+                VALUES(1,7,'simple','dark','de');
+            PRAGMA user_version=92;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM appearance_preferences
+            WHERE player=1 AND revision=7 AND character_page='simple' AND theme='dark' AND locale='de'")
+            .unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM expiry_warning_preferences").unwrap().exists([]).unwrap());
         assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
 
