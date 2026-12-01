@@ -69,6 +69,39 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
     assert_eq!(ready["script"],path);
     assert_eq!(ready["status"],"ready");
     assert_eq!(ready["preview"]["distance"],5.);
+    assert_eq!(ready["preview"]["estimated_gold"], 0);
+
+    for prices in [json!([{"gold":5000,"source_name":"West","destination_name":"East"},{"gold":0}]),
+                   json!([{"gold":5000},null]), Value::Null] {
+        app.db(|db| {
+            db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
+            Ok(())
+        }).await.unwrap();
+        let request = Uuid::new_v4();
+        data["request_id"] = json!(request);
+        data["mode"] = json!("allow_teleports");
+        assert_eq!(authenticated(calculate,Some(data.clone())).await.0,202);
+        assert_eq!(publisher("/v1/routes/next",target.clone()).await.1["route"]["id"],request.to_string());
+        let result = format!("/v1/routes/{request}/result");
+        let status = format!("/api/characters/1/routes/calculations/{request}");
+        let mut quoted = report("walk,0,0,0\nteleport,GATE_WC,GATE_CH\nwalk,3,4,0\nteleport,GATE_CH,GATE_X\nwalk,30,40,0");
+        quoted["teleport_fares"] = json!([{"gold":1}]);
+        assert_eq!(publisher(&result, quoted.clone()).await.0,400);
+        quoted["teleport_fares"] = json!([null,{"gold":0,"destination_name":"bad\nlabel"}]);
+        assert_eq!(publisher(&result, quoted.clone()).await.0,400);
+        quoted["teleport_fares"] = prices.clone();
+        for _ in 0..2 {
+            assert_eq!(publisher(&result, quoted.clone()).await.0,204);
+        }
+        let result_preview = authenticated(&status,None).await.1["preview"].clone();
+        assert_eq!(result_preview["estimated_gold"], if prices[1].is_null() { Value::Null } else { json!(5000) });
+        assert_eq!(result_preview["teleport_steps"][0]["line"], 2);
+        assert_eq!(result_preview["teleport_steps"][0]["source"], "GATE_WC");
+        assert_eq!(result_preview["teleport_steps"][0]["fare"], prices[0]);
+        assert_eq!(result_preview["teleport_steps"][1]["fare"], prices[1]);
+        quoted["teleport_fares"] = json!([{"gold":9000},null]);
+        assert_eq!(publisher(&result, quoted).await.0,404);
+    }
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant", [])?;
         Ok(())

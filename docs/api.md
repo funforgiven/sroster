@@ -342,6 +342,10 @@ The map supports placing, removing, reordering and dragging points. Dragging a s
 
 An opted-in publisher authenticates to `POST /v1/routes/next` with `{server,name}`, receives `{route: null}` or the request, and returns `{server,name,status,script}` to `POST /v1/routes/{uuid}/result`. The publisher rechecks the exact character, credential and game login on phBot's event thread. The server checks the actor's access again at claim and completion. The result accepts only valid walk, wait, and allowed teleport lines. [phBot Paths API](https://plugins.phbot.org/phbot-api/paths)
 
+Route previews include `teleport_steps` in script order. Each step has the one-based `line`, script `source` and `destination` tokens and a nullable `fare`. A ready calculation can send optional `teleport_fares`, an array with one row for every teleport. Each row is null or `{gold,source_name?,destination_name?}`, with unsigned 32-bit gold and optional native display names. The receiver binds the ordered fares to the result's script and checks the count. It retains partial fares on their own steps. `estimated_gold` is zero for a walking route, the sum when every teleport has a known fare, and null when any fare is unavailable. Pasted and library scripts retain their exact text and show unknown fares for teleport steps.
+
+For vSRO fare lookup, map the exact server to its filename in phBot’s local `Data` directory under `teleport_catalogs`. The reader uses `get_teleport_data(source,destination)` to resolve the native IDs. It joins `teleport.destination` to the destination row’s `id`, checks the exact code or name at both ends and reads the directed source row’s `gold`. It considers at most 64 distinct pairs per calculation. Resolved gold values are catalog estimates. Missing links, conflicting rows and unsupported locales leave fares unavailable. Display names come from the matched rows, with empty names and the native `xxx` placeholder omitted. [phBot Teleport API](https://plugins.phbot.org/phbot-api/teleport)
+
 
 ## Recurring gameplay schedules
 

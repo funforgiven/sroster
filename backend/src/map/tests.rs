@@ -117,6 +117,8 @@ async fn routes_preview_checks_visibility_and_never_queues_gameplay() {
     assert_eq!(result["distance"].as_f64().unwrap().round(), 17.);
     assert_eq!(result["estimated_seconds"].as_f64().unwrap().round(), 19.);
     assert_eq!(result["teleports"], 1);
+    assert_eq!(result["teleport_steps"], json!([{"line":4,"source":"Alpha","destination":"Beta","fare":null}]));
+    assert!(result["estimated_gold"].is_null());
     assert_eq!(result["skipped_lines"], json!([6]));
     assert!(!result.to_string().contains("unhandled"));
     for invalid in [
@@ -143,6 +145,8 @@ async fn routes_preview_checks_visibility_and_never_queues_gameplay() {
     .await;
     assert_eq!(simple["distance"], 50.);
     assert_eq!(simple["estimated_seconds"], 15.);
+    assert_eq!(simple["estimated_gold"], 0);
+    assert_eq!(simple["teleport_steps"], json!([]));
     let (_, caves) = preview(&reader, "fixture-csrf", "walk,32775,0,0,1\nwalk,-32761,30,40,0\nwalk,32776,500,600,0").await;
     assert_eq!(caves["distance"], 50.);
     assert_eq!(caves["legs"][0][1]["region"], 32775);

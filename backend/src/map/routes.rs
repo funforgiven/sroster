@@ -29,6 +29,31 @@ pub struct Point {
     region: Option<u16>,
 }
 
+#[derive(Serialize)]
+struct TeleportStep {
+    line: usize,
+    source: String,
+    destination: String,
+    fare: Option<TeleportFare>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TeleportFare {
+    gold: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    destination_name: Option<String>,
+}
+
+impl TeleportFare {
+    fn valid(&self) -> bool {
+        [&self.source_name, &self.destination_name]
+            .into_iter().flatten().all(|name| crate::telemetry::label(name, 120))
+    }
+}
+
 #[derive(Default, Serialize)]
 pub struct Preview {
     legs: Vec<Vec<Point>>,
@@ -36,6 +61,8 @@ pub struct Preview {
     estimated_seconds: f64,
     wait_ms: u64,
     teleports: usize,
+    teleport_steps: Vec<TeleportStep>,
+    estimated_gold: Option<u64>,
     skipped_lines: Vec<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     training: Option<TrainingPreview>,
@@ -48,6 +75,17 @@ impl Preview {
     pub(super) fn is_native_route(&self, allows_teleports: bool) -> bool {
         !self.legs.is_empty() && self.skipped_lines.is_empty()
             && (allows_teleports || self.teleports == 0)
+    }
+
+    pub(super) fn apply_teleport_fares(&mut self, fares: &[Option<TeleportFare>]) -> bool {
+        if fares.len() != self.teleport_steps.len() || fares.iter().flatten().any(|fare| !fare.valid()) {
+            return false;
+        }
+        for (step, fare) in self.teleport_steps.iter_mut().zip(fares) {
+            step.fare.clone_from(fare);
+        }
+        self.estimated_gold = fares.iter().map(|fare| fare.as_ref().map(|fare| u64::from(fare.gold))).sum();
+        true
     }
 }
 
@@ -107,17 +145,22 @@ pub(super) fn parse(script: &str) -> Result<Preview> {
                 result.wait_ms += u64::from(ms);
             }
             "teleport" => {
-                if !matches!(args, [source, destination] if !source.is_empty() && !destination.is_empty())
-                {
-                    return Err(ApiError(
-                        StatusCode::BAD_REQUEST,
-                        "A teleport needs its source and destination.",
-                    ));
+                let [source, destination] = args else {
+                    return Err(missing_teleport());
+                };
+                if source.is_empty() || destination.is_empty() {
+                    return Err(missing_teleport());
                 }
                 if !leg.is_empty() {
                     result.legs.push(std::mem::take(&mut leg));
                 }
                 result.teleports += 1;
+                result.teleport_steps.push(TeleportStep {
+                    line,
+                    source: (*source).to_owned(),
+                    destination: (*destination).to_owned(),
+                    fare: None,
+                });
             }
             _ => result.skipped_lines.push(line),
         }
@@ -133,7 +176,12 @@ pub(super) fn parse(script: &str) -> Result<Preview> {
     }
     result.estimated_seconds =
         result.distance / 5. + result.wait_ms as f64 / 1000. + 15. * result.teleports as f64;
+    result.estimated_gold = (result.teleports == 0).then_some(0);
     Ok(result)
+}
+
+fn missing_teleport() -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, "A teleport needs its source and destination.")
 }
 
 pub(crate) fn training_script(script: &str) -> Result<String> {

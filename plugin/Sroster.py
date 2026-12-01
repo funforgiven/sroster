@@ -4629,17 +4629,70 @@ def native_route_script(job, me):
     return "ready", script
 
 
-def send_route(config, target, key, job_id, status, script):
+def route_teleport_fares(config, me, script):
+    if not config.get("teleport_catalogs") or not script:
+        return None
+    locale = me.get("locale")
+    if (optional_read("get_locale") if locale is None else locale) != VSRO:
+        return None
+    hops = []
+    for line in script.split("\n"):
+        fields = [part.strip() for part in line.split(",")]
+        if len(fields) == 3 and fields[0].lower() == "teleport":
+            hops.append((fields[1], fields[2]))
+    if not hops:
+        return None
+    try:
+        import sqlite3
+    except ImportError:
+        return None
+    try:
+        path = native_catalog_path(config, "teleport_catalogs", me["server"])
+        if path is None:
+            return None
+        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+        known = {}
+        try:
+            db.execute("BEGIN")
+            for origin, destination in list(dict.fromkeys(hops))[:64]:
+                ids = optional_read("get_teleport_data", origin, destination)
+                if (not isinstance(ids, (list, tuple)) or len(ids) != 2
+                        or any(social_int(gate, 1, 2**32 - 1) is None for gate in ids)):
+                    continue
+                # The first row describes the directed edge. The destination's
+                # outgoing rows repeat its identity and can have different fees.
+                rows = db.execute(
+                    "SELECT DISTINCT origin.gold,origin.name,target.name FROM teleport origin "
+                    "JOIN teleport target ON target.id=origin.destination "
+                    "WHERE origin.id=? AND target.id=? "
+                    "AND (origin.servername COLLATE BINARY=?3 OR origin.name COLLATE BINARY=?3) "
+                    "AND (target.servername COLLATE BINARY=?4 OR target.name COLLATE BINARY=?4) LIMIT 2",
+                    (*ids, origin, destination),
+                ).fetchall()
+                if len(rows) == 1 and (gold := social_int(rows[0][0], 0, 2**32 - 1)) is not None:
+                    names = {field: label for field, value in zip(("source_name", "destination_name"), rows[0][1:])
+                             if (label := social_label(value)) not in (None, "xxx")}
+                    known[(origin, destination)] = {"gold": gold, **names}
+        finally:
+            db.close()
+        return [known.get(pair) for pair in hops] if known else None
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        return None
+
+
+def send_route(config, target, key, job_id, status, script, *, teleport_fares=None):
     for attempt in range(2):
         try:
-            post(config, dict(target, status=status, script=script), "routes/" + job_id + "/result",
-                 expected_credential=key)
+            body = dict(target, status=status, script=script)
+            if teleport_fares is not None:
+                body["teleport_fares"] = teleport_fares
+            post(config, body, "routes/" + job_id + "/result", expected_credential=key)
             return
         except error.HTTPError as exc:
             code = exc.code
             exc.close()
             if code == 400 and status == "ready":
-                status, script = "unavailable", None
+                status, script, teleport_fares = "unavailable", None, None
             elif code < 500:
                 return
         except (OSError, ValueError):
@@ -4657,6 +4710,7 @@ def handle_route():
     if not isinstance(job_id, str) or not re.fullmatch(r"[a-f0-9-]{36}", job_id):
         return
     status, script = "unavailable", None
+    fares = None
     try:
         live = get_character_data() or {}
         mode = job.get("mode")
@@ -4670,9 +4724,12 @@ def handle_route():
                     and session == (scope, game_epoch) and now - last_route_attempt >= 5):
                 last_route_attempt = now
                 status, script = native_route_script(job, live)
+                if status == "ready" and mode == "allow_teleports":
+                    fares = route_teleport_fares(config, live, script)
     except (ValueError, TypeError, OSError, OverflowError, RuntimeError):
         pass
-    route_worker = threading.Thread(target=send_route, args=(config, target, session[0][-1], job_id, status, script), daemon=True)
+    route_worker = threading.Thread(target=send_route, args=(config, target, session[0][-1], job_id, status, script),
+                                    kwargs={"teleport_fares": fares}, daemon=True)
     route_worker.start()
 
 

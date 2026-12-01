@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 81;
+const SCHEMA_VERSION: i64 = 82;
 
 #[derive(Clone)]
 pub struct App {
@@ -197,6 +197,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
         tx.execute_batch("ALTER TABLE native_console_log ADD COLUMN version TEXT;
             ALTER TABLE native_console_log ADD COLUMN python_version TEXT;")?;
     }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('native_route_requests') WHERE name='teleport_fares'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE native_route_requests ADD COLUMN teleport_fares TEXT
+            CHECK(teleport_fares IS NULL OR json_type(teleport_fares)='array')")?;
+    }
     if new_gold_samples {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
     }
@@ -262,6 +266,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_81_preserves_calculated_routes_when_adding_teleport_fares() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE native_route_requests DROP COLUMN teleport_fares;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO native_route_requests(id,actor,character,installation,destination,mode,status,created,expires,script)
+                VALUES('old',1,1,1,'{}','allow_teleports','ready',10,55,'walk,0,0,0');
+            PRAGMA user_version=81;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM native_route_requests WHERE id='old' AND status='ready'
+            AND script='walk,0,0,0' AND expires=55 AND teleport_fares IS NULL").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_80_keeps_existing_picture_bytes_and_metadata_with_english_locale() {

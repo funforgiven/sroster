@@ -4109,6 +4109,47 @@ class PublisherTests(unittest.TestCase):
             self.plugin.start_bot.assert_not_called()
             self.plugin.stop_bot.assert_not_called()
 
+    def test_route_fares_bind_exact_native_hops_and_keep_zero_and_unknown_distinct(self):
+        config = self.root / "Config"
+        data = self.root / "Data"
+        config.mkdir()
+        data.mkdir()
+        filename = data / "Legion.db3"
+        db = sqlite3.connect(filename)
+        try:
+            db.executescript("""
+                CREATE TABLE teleport(id INTEGER, servername TEXT, name TEXT, destination INTEGER, gold INTEGER);
+                INSERT INTO teleport VALUES
+                    (1,'GATE_A','West',2,500),(1,'GATE_A','West',3,125),
+                    (2,'GATE_B','East',1,0),
+                    (3,'GATE_C','xxx',1,12),(3,'GATE_C','xxx',1,34);
+            """)
+        finally:
+            db.close()
+        profile = {"teleport_catalogs": {"Legion": filename.name}}
+        me = {"server": "Legion", "locale": self.plugin.VSRO}
+        script = ("walk,7,8,0\nteleport,GATE_A,GATE_B\nwait,1000\n"
+                  "teleport,East,GATE_A\nteleport,GATE_C,GATE_A\nteleport,GATE_A,GATE_C\n"
+                  "teleport,GATE_A,GATE_B\nwalk,30,25,0")
+        ids = {("GATE_A", "GATE_B"): (1, 2), ("East", "GATE_A"): (2, 1),
+               ("GATE_C", "GATE_A"): (3, 1), ("GATE_A", "GATE_C"): (1, 2)}
+        with patch.object(self.plugin, "CONFIG", config / "Sroster.json"), \
+             patch.object(self.plugin.phBot, "get_teleport_data", create=True,
+                          side_effect=lambda a, b: ids.get((a, b))) as native:
+            self.assertEqual(self.plugin.route_teleport_fares(profile, me, script), [
+                {"gold": 500, "source_name": "West", "destination_name": "East"},
+                {"gold": 0, "source_name": "East", "destination_name": "West"},
+                None, None,
+                {"gold": 500, "source_name": "West", "destination_name": "East"},
+            ])
+            self.assertEqual(native.call_count, 4)
+            self.assertIsNone(self.plugin.route_teleport_fares(profile, {**me, "locale": 18}, script))
+            self.assertIsNone(self.plugin.route_teleport_fares(profile, {**me, "server": "Other"}, script))
+            self.assertIsNone(self.plugin.route_teleport_fares(profile, me, "walk,1,2,3"))
+            native.return_value = None
+            native.side_effect = None
+            self.assertIsNone(self.plugin.route_teleport_fares(profile, me, script))
+
     def test_report_reads_nearby_shop_stock_once_per_model_and_preserves_native_slots(self):
         me = self.plugin.get_character_data()
         me.update(region=12, x=20, y=30)

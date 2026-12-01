@@ -137,13 +137,19 @@ pub async fn status(
         let tx = db.transaction()?;
         let scope = scope(&tx,actor,character)?.ok_or_else(unavailable)?;
         let now = Utc::now().timestamp();
-        let (state, script):(String,Option<String>) = tx.query_row(
-            "SELECT CASE WHEN expires<=?6 AND status IN ('running','queued') THEN 'expired' ELSE status END,script
+        let (state, script, fares):(String,Option<String>,Option<String>) = tx.query_row(
+            "SELECT CASE WHEN expires<=?6 AND status IN ('running','queued') THEN 'expired' ELSE status END,script,teleport_fares
              FROM native_route_requests WHERE id=?1 AND actor=?2 AND character=?3 AND installation=?4 AND account IS ?5 AND expires>?6-?7",
              params![request.to_string(),actor,character,scope.installation,scope.account,now,RESULT_LIFETIME],
-             |r|Ok((r.get(0)?,r.get(1)?)),
+             |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
         ).optional()?.ok_or_else(unavailable)?;
-        let preview = script.as_deref().map(routes::parse).transpose()?;
+        let mut preview = script.as_deref().map(routes::parse).transpose()?;
+        if let (Some(preview), Some(raw)) = (&mut preview, fares) {
+            let fares = serde_json::from_str::<Vec<Option<routes::TeleportFare>>>(&raw).map_err(|_| unavailable())?;
+            if !preview.apply_teleport_fares(&fares) {
+                return Err(unavailable());
+            }
+        }
         Ok(Json(json!({"status":state,"script":script,"preview":preview})))
     }).await
 }
@@ -198,6 +204,7 @@ pub struct Finish {
     target: commands::Target,
     status: Outcome,
     script: Option<String>,
+    teleport_fares: Option<Vec<Option<routes::TeleportFare>>>,
 }
 
 pub async fn finish(
@@ -208,24 +215,37 @@ pub async fn finish(
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (installation,character) = commands::target(&tx,&hash,&result.target.server,&result.target.name)?;
         let id = request.to_string();
-        let (actor,account,mode,old,old_script,expires):(i64,Option<i64>,String,String,Option<String>,i64) =
-            tx.query_row("SELECT actor,account,mode,status,script,expires FROM native_route_requests
+        let (actor,account,mode,old,old_script,expires,old_fares):(i64,Option<i64>,String,String,Option<String>,i64,Option<String>) =
+            tx.query_row("SELECT actor,account,mode,status,script,expires,teleport_fares FROM native_route_requests
                 WHERE id=?1 AND character=?2 AND installation=?3",
-                params![id,character,installation], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)),
+                params![id,character,installation], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
             ).optional()?.ok_or_else(unavailable)?;
         if expires<=Utc::now().timestamp() || !scope(&tx,actor,character)?.is_some_and(|s| s.account == account && s.installation == installation) {
             return Err(unavailable());
         }
-        let state = match (&result.status,&result.script) {
-            (Outcome::Ready,Some(script)) if routes::parse(script)?.is_native_route(mode == "allow_teleports") => "ready",
-            (Outcome::NoPath,None) => "no_path",
-            (Outcome::Unavailable,None) => "unavailable",
-            _ => return Err(ApiError(StatusCode::BAD_REQUEST,"The publisher did not return a valid route.")),
+        let invalid = || ApiError(StatusCode::BAD_REQUEST, "The publisher did not return a valid route.");
+        let state = match (&result.status, &result.script, &result.teleport_fares) {
+            (Outcome::Ready, Some(script), fares) => {
+                let mut preview = routes::parse(script)?;
+                if !preview.is_native_route(mode == "allow_teleports")
+                    || fares.as_ref().is_some_and(|fares| !preview.apply_teleport_fares(fares))
+                {
+                    return Err(invalid());
+                }
+                "ready"
+            }
+            (Outcome::NoPath, None, None) => "no_path",
+            (Outcome::Unavailable, None, None) => "unavailable",
+            _ => return Err(invalid()),
         };
+        let fares = result.teleport_fares.as_ref()
+            .filter(|fares| fares.iter().any(Option::is_some))
+            .map(|fares| json!(fares).to_string());
         if old != "running" {
-            return if old == state && old_script == result.script { Ok(()) } else { Err(unavailable()) };
+            return if old == state && old_script == result.script && old_fares == fares { Ok(()) } else { Err(unavailable()) };
         }
-        tx.execute("UPDATE native_route_requests SET status=?2,script=?3 WHERE id=?1",params![id,state,result.script])?;
+        tx.execute("UPDATE native_route_requests SET status=?2,script=?3,teleport_fares=?4 WHERE id=?1",
+            params![id,state,result.script,fares])?;
         tx.commit()?;
         Ok(())
     }).await?;

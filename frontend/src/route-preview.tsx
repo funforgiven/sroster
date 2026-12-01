@@ -3,18 +3,35 @@ import { useMutation } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 import { useSession } from "./lib/session";
+import { copyFor, useLocale } from "./lib/locale";
 import { RouteLibrary } from "./route-library";
 import { NativeRoute, type DestinationDraft } from "./native-route";
 import { WaypointRoute } from "./waypoint-route";
 import type { WaypointPlan } from "./lib/route-draft";
 
 type Waypoint = { line: number; x: number; y: number; z: number; region?: number };
+type TeleportStep = {
+  line: number;
+  source: string;
+  destination: string;
+  fare: { gold: number; source_name?: string; destination_name?: string } | null;
+};
+const fareCopy = {
+  estimate: ["{amount} gold estimated", "Tahmini {amount} altın", "Geschätzt {amount} Gold", "{amount} de oro estimado", "{amount} de ouro estimado"],
+  unknownTotal: ["Teleport fare unknown", "Işınlanma ücreti bilinmiyor", "Teleportkosten unbekannt", "Coste de teletransporte desconocido", "Custo de teleporte desconhecido"],
+  fares: ["Teleport fares", "Işınlanma ücretleri", "Teleportkosten", "Costes de teletransporte", "Custos de teleporte"],
+  gold: ["{amount} gold", "{amount} altın", "{amount} Gold", "{amount} de oro", "{amount} de ouro"],
+  unknown: ["Fare unknown", "Ücret bilinmiyor", "Kosten unbekannt", "Coste desconocido", "Custo desconhecido"],
+} as const;
+
 export type RoutePreview = {
   legs: Waypoint[][];
   distance: number;
   estimated_seconds: number;
   wait_ms: number;
   teleports: number;
+  teleport_steps?: TeleportStep[];
+  estimated_gold?: number | null;
   skipped_lines: number[];
   training?: { x: number; y: number; radius: number | null };
 };
@@ -45,6 +62,8 @@ export function RouteScript({
   };
 }) {
   const session = useSession();
+  const locale = useLocale();
+  const fareText = copyFor(fareCopy, locale);
   const [copyStatus, setCopyStatus] = useState("");
   const url = `/api/characters/${character}/routes`;
   const preview = useMutation({
@@ -154,8 +173,22 @@ export function RouteScript({
             {Math.round(route.distance)} units ·{" "}
             {Math.round(route.estimated_seconds)} s estimated ·{" "}
             {route.teleports} {route.teleports === 1 ? "teleport" : "teleports"}{" "}
-            · {route.wait_ms / 1000} s waiting
+            · {route.wait_ms / 1000} s waiting{" "}
+            · {route.estimated_gold != null || route.teleports === 0
+              ? fareText("estimate", { amount: (route.estimated_gold ?? 0).toLocaleString(locale) })
+              : fareText("unknownTotal")}
           </p>
+          {!!route.teleport_steps?.length && (
+            <details>
+              <summary>{fareText("fares")}</summary>
+              <ol>{route.teleport_steps.map(({ line, source, destination, fare }) => (
+                <li key={line}>
+                  {fare?.source_name ?? source} → {fare?.destination_name ?? destination}
+                  {" · "}{fare ? fareText("gold", { amount: fare.gold.toLocaleString(locale) }) : fareText("unknown")}
+                </li>
+              ))}</ol>
+            </details>
+          )}
           {route.training && <p>{route.training.radius == null ? "Active training radius unavailable"
             : `Training radius ${route.training.radius.toLocaleString()} units`} · Destination {route.training.x}, {route.training.y}</p>}
           {route.skipped_lines.length > 0 && (
