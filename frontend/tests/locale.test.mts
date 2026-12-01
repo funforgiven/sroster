@@ -37,6 +37,7 @@ import { requestErrorText } from "../src/lib/request-errors.ts";
 import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy, publicSectionHelp } from "../src/lib/public-character-copy.ts";
 import { routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
 import { rosterCopy } from "../src/lib/roster-copy.ts";
+import { scheduleClock, scheduleCopy, schedulePreset, scheduleRecurrence, weekdayName } from "../src/lib/schedule-copy.ts";
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "../src/lib/sharing-copy.ts";
 import { statisticsCopy } from "../src/lib/statistics-copy.ts";
 import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-format.ts";
@@ -45,6 +46,22 @@ function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
 
+test("schedule copy localizes recurrence and display times while keeping ISO days and the draft time", () => {
+  for (const [key, entries] of Object.entries(scheduleCopy)) {
+    assert.equal(entries.length, Object.keys(localeNames).length, key);
+    for (const text of entries) {
+      assert.ok(text.trim(), key);
+      assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+    }
+  }
+  assert.equal(schedulePreset([6, 7]), "weekends");
+  assert.equal(scheduleRecurrence([6, 7], "de"), "Wochenende");
+  assert.equal(schedulePreset([1, 7]), "custom");
+  assert.equal(weekdayName(1, "es", "long"), "lunes");
+  assert.equal(weekdayName(7, "pt-BR", "long"), "domingo");
+  assert.equal(scheduleClock("18:30", "de"), "18:30");
+  assert.match(scheduleClock("18:30", "en"), /6:30\s*PM/);
+});
 test("request error text resolves against the current language and preserves diagnostics", () => {
   for (const [source, entries] of Object.entries(requestErrorCopy)) {
     assert.equal(entries[0], source);

@@ -3,6 +3,12 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
+import { commandActionCopy } from "./lib/console-copy";
+import { commandReceiptStatus } from "./lib/console-events";
+import { useCopy, useLocale, type Locale } from "./lib/locale";
+import {
+  scheduleClock, scheduleCopy, schedulePresets, schedulePresetIds, schedulePreset, scheduleRecurrence, weekdayName,
+} from "./lib/schedule-copy";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
 
@@ -30,19 +36,9 @@ type Draft = Pick<
   Schedule,
   "id" | "revision" | "action" | "time" | "days" | "timezone" | "enabled"
 > & { target: string };
-const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const presets: Record<string, number[]> = {
-  "Every day": [1, 2, 3, 4, 5, 6, 7],
-  Weekdays: [1, 2, 3, 4, 5],
-  Weekends: [6, 7],
-};
-const actions: Record<string, string> = botActions;
+type ScheduleNotice = "removed" | "paused" | "resumed" | "updated" | "added";
+const actions = Object.keys(botActions) as (keyof typeof botActions)[];
 const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-const browserClock = new Intl.DateTimeFormat(undefined, {
-  hour: "numeric",
-  minute: "2-digit",
-  timeZone: browserZone,
-});
 function blank(): Draft {
   return {
     id: crypto.randomUUID(),
@@ -50,7 +46,7 @@ function blank(): Draft {
     action: "return_to_town",
     time: "00:00",
     timezone: browserZone,
-    days: [...presets["Every day"]],
+    days: [...schedulePresets.everyDay],
     enabled: true,
     target: "all",
   };
@@ -71,15 +67,8 @@ function fromSchedule(s: Schedule): Draft {
         : String(s.character),
   };
 }
-function recurrence(days: number[]) {
-  return (
-    Object.entries(presets).find(
-      ([, list]) => list.join() === days.join(),
-    )?.[0] ?? days.map((d) => weekdays[d - 1]).join(", ")
-  );
-}
-function when(at: number, timezone: string) {
-  return new Intl.DateTimeFormat(undefined, {
+function when(at: number, timezone: string, locale: Locale) {
+  return new Intl.DateTimeFormat(locale, {
     timeZone: timezone,
     weekday: "short",
     hour: "2-digit",
@@ -90,6 +79,8 @@ function when(at: number, timezone: string) {
 }
 
 function LocalClock() {
+  const locale = useLocale();
+  const t = useCopy(scheduleCopy);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setTimeout(
@@ -100,7 +91,10 @@ function LocalClock() {
   }, [now]);
   return (
     <p>
-      Your time: {browserClock.format(now)} ({browserZone})
+      {t("clock", {
+        time: new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone: browserZone }).format(now),
+        zone: browserZone,
+      })}
     </p>
   );
 }
@@ -114,6 +108,9 @@ interface ScheduleReceipt {
 }
 
 function ScheduleReceipts({ id, at }: { id: string; at: number }) {
+  const locale = useLocale();
+  const t = useCopy(scheduleCopy);
+  const actionLabel = useCopy(commandActionCopy);
   const result = useQuery({
     meta: { characterAccess: true },
     queryKey: ["schedule-receipts", id, at],
@@ -125,15 +122,16 @@ function ScheduleReceipts({ id, at }: { id: string; at: number }) {
   });
   if (result.isError) return <p role="alert"><RequestErrorText error={result.error} /></p>;
   if (!result.data || result.data.at !== at)
-    return <p role="status">Loading results…</p>;
+    return <p role="status">{t("loadingResults")}</p>;
   if (result.data.commands.length === 0)
-    return <p>No command results available for this run.</p>;
+    return <p>{t("noResults")}</p>;
   return (
-    <ul aria-label="Command results">
+    <ul aria-label={t("commandResults")}>
       {result.data.commands.map((command) => (
         <li key={command.id}>
-          {command.server} · {command.name} — {actions[command.action]} (
-          {command.status})
+          {command.server} · {command.name} — {Object.hasOwn(commandActionCopy, command.action)
+            ? actionLabel(command.action as keyof typeof commandActionCopy) : t("unknownAction")} (
+          {commandReceiptStatus(command.action, command.status, locale)})
         </li>
       ))}
     </ul>
@@ -141,12 +139,16 @@ function ScheduleReceipts({ id, at }: { id: string; at: number }) {
 }
 
 export function Schedules({ csrf }: { csrf: string }) {
+  const locale = useLocale();
+  const t = useCopy(scheduleCopy);
+  const actionLabel = useCopy(commandActionCopy);
   const [draft, setDraft] = useState<Draft>(blank);
+  const [invalidTime, setInvalidTime] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const client = useQueryClient();
   const session = useSession();
   const canWrite = !!csrf && !session.data?.user?.locked;
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<ScheduleNotice | null>(null);
   const result = useQuery({
     meta: { characterAccess: true },
     queryKey: ["schedules"],
@@ -161,14 +163,14 @@ export function Schedules({ csrf }: { csrf: string }) {
         { kind: "save"; data: Draft }
         | { kind: "toggle"; data: Schedule }
         | { kind: "delete"; data: Schedule },
-    ) => {
+    ): Promise<ScheduleNotice> => {
       const { data } = action;
       if (action.kind === "delete") {
         await api(`/api/schedules/${data.id}?revision=${data.revision}`, {
           method: "DELETE",
           headers,
         });
-        return "Schedule removed.";
+        return "removed";
       }
       if (action.kind === "toggle") {
         await api(`/api/schedules/${data.id}`, {
@@ -176,7 +178,7 @@ export function Schedules({ csrf }: { csrf: string }) {
           headers,
           body: JSON.stringify({ revision: data.revision, enabled: !data.enabled }),
         });
-        return data.enabled ? "Schedule paused." : "Schedule resumed.";
+        return data.enabled ? "paused" : "resumed";
       }
       const d = action.data;
       await api(`/api/schedules/${d.id}`, {
@@ -193,18 +195,22 @@ export function Schedules({ csrf }: { csrf: string }) {
           enabled: d.enabled,
         }),
       });
-      return d.revision ? "Schedule updated." : "Schedule added.";
+      return d.revision ? "updated" : "added";
     },
     onSuccess: async (message, action) => {
       setNotice(message);
-      if (action.data.id === draft.id) setDraft(blank());
+      if (action.data.id === draft.id) {
+        setDraft(blank());
+        setInvalidTime(false);
+      }
       await client.invalidateQueries({ queryKey: ["schedules"] });
     },
     onError: () => client.invalidateQueries({ queryKey: ["schedules"] }),
   });
   function patch(values: Partial<Draft>) {
     setDraft((d) => ({ ...d, ...values }));
-    setNotice("");
+    setNotice(null);
+    if (values.time !== undefined) setInvalidTime(false);
   }
   const targetAllowed = draft.target === "all" || (!result.isError
     && result.data?.characters.some((target) => String(target.id) === draft.target) === true);
@@ -213,29 +219,27 @@ export function Schedules({ csrf }: { csrf: string }) {
     if (canWrite && targetAllowed && !change.isPending && draft.days.length)
       change.mutate({ kind: "save", data: draft });
   }
-  const preset =
-    Object.keys(presets).find((p) => presets[p].join() === draft.days.join()) ??
-    "Custom";
+  const preset = schedulePreset(draft.days);
   return (
     <>
       <div className="page-header">
         <div>
-          <h1>Schedules</h1>
-          <p>Start, stop, or send characters to town at set times.</p>
+          <h1>{t("title")}</h1>
+          <p>{t("intro")}</p>
         </div>
       </div>
       <div className="workspace-form-list">
         <form onSubmit={submit} className="panel stack">
-          <h2>{draft.revision ? "Edit schedule" : "New schedule"}</h2>
+          <h2>{t(draft.revision ? "editSchedule" : "newSchedule")}</h2>
           <label>
-            Who
+            {t("who")}
             <select
               value={targetAllowed ? draft.target : ""}
               required
               onChange={(e) => patch({ target: e.target.value })}
             >
-              <option value="">Choose a target</option>
-              <option value="all">Every owned character</option>
+              <option value="">{t("chooseTarget")}</option>
+              <option value="all">{t("everyOwned")}</option>
               {result.data?.characters.map((c) => (
                 <option key={c.id} value={String(c.id)}>
                   {c.server} · {c.name}
@@ -244,70 +248,79 @@ export function Schedules({ csrf }: { csrf: string }) {
             </select>
           </label>
           {draft.target && !targetAllowed && result.isSuccess &&
-            <p role="status">Choose a character you have permission to control.</p>}
+            <p role="status">{t("controlTarget")}</p>}
           <label>
-            What
+            {t("what")}
             <select
               value={draft.action}
               onChange={(e) => patch({ action: e.target.value })}
             >
-              {Object.entries(actions).map(([k, name]) => (
-                <option key={k} value={k}>
-                  {name}
+              {actions.map((action) => (
+                <option key={action} value={action}>
+                  {actionLabel(action)}
                 </option>
               ))}
             </select>
           </label>
           <div className="schedule-form-pair">
             <label>
-              At
+              {t("at")}
               <input
                 type="text"
                 pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
                 placeholder="HH:MM"
-                title="24-hour time, HH:MM"
+                title={t("hourFormat")}
                 maxLength={5}
                 required
+                aria-invalid={invalidTime || undefined}
+                aria-describedby={invalidTime ? "invalid-schedule-time" : undefined}
                 value={draft.time}
                 onChange={(e) => patch({ time: e.target.value })}
+                onInvalid={(e) => {
+                  e.preventDefault();
+                  setInvalidTime(true);
+                  e.currentTarget.focus();
+                }}
               />
             </label>
             <label>
-              On
+              {t("on")}
               <select
                 value={preset}
                 onChange={(e) => {
-                  if (presets[e.target.value])
-                    patch({ days: [...presets[e.target.value]] });
+                  const selected = schedulePresetIds.find((id) => id === e.target.value);
+                  if (selected) patch({ days: [...schedulePresets[selected]] });
                 }}
               >
-                {Object.keys(presets).map((name) => (
-                  <option key={name}>{name}</option>
+                {schedulePresetIds.map((id) => (
+                  <option key={id} value={id}>{t(id)}</option>
                 ))}
-                <option disabled>Custom</option>
+                <option value="custom" disabled>{t("custom")}</option>
               </select>
             </label>
           </div>
-          <div className="schedule-day-pills" role="group" aria-label="Repeat days">
-            {weekdays.map((day, i) => (
+          {invalidTime && <p id="invalid-schedule-time" role="alert">{t("invalidTime")}</p>}
+          <div className="schedule-day-pills" role="group" aria-label={t("repeatDays")}>
+            {schedulePresets.everyDay.map((day) => (
               <label className="schedule-day-pill" key={day}>
                 <input
                   type="checkbox"
-                  checked={draft.days.includes(i + 1)}
+                  checked={draft.days.includes(day)}
+                  aria-label={weekdayName(day, locale, "long")}
                   onChange={(e) =>
                     patch({
                       days: e.target.checked
-                        ? [...draft.days, i + 1].sort((a, b) => a - b)
-                        : draft.days.filter((d) => d !== i + 1),
+                        ? [...draft.days, day].sort((a, b) => a - b)
+                        : draft.days.filter((d) => d !== day),
                     })
                   }
                 />
-                <span>{day}</span>
+                <span>{weekdayName(day, locale)}</span>
               </label>
             ))}
           </div>
           <label>
-            Time zone
+            {t("zone")}
             <input
               required
               maxLength={100}
@@ -322,43 +335,43 @@ export function Schedules({ csrf }: { csrf: string }) {
               checked={draft.enabled}
               onChange={(e) => patch({ enabled: e.target.checked })}
             />
-            Enabled
+            {t("enabled")}
           </label>
           <div className="actions">
             <Button
               type="submit"
               disabled={!canWrite || change.isPending || !targetAllowed || !draft.days.length}
             >
-              {draft.revision ? "Save changes" : "Add schedule"}
+              {t(draft.revision ? "saveChanges" : "addSchedule")}
             </Button>
             {draft.revision > 0 && (
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setDraft(blank())}
+                onClick={() => { setDraft(blank()); setInvalidTime(false); }}
               >
-                Cancel edit
+                {t("cancelEdit")}
               </Button>
             )}
           </div>
-          {notice && <p role="status">{notice}</p>}
+          {notice && <p role="status">{t(notice)}</p>}
           {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
         </form>
         <section className="panel" aria-labelledby="schedules-list-heading">
           <div className="row">
             <h2 id="schedules-list-heading">
-              My schedules{" "}
+              {t("mySchedules")}{" "}
               {result.data && (
-                <span className="badge">{result.data.schedules.length}</span>
+                <span className="badge">{result.data.schedules.length.toLocaleString(locale)}</span>
               )}
             </h2>
           </div>
           {result.isError ? (
             <p role="alert"><RequestErrorText error={result.error} /></p>
           ) : result.isPending ? (
-            <p role="status">Loading schedules…</p>
+            <p role="status">{t("loading")}</p>
           ) : !result.data.schedules.length ? (
-            <p>No schedules yet.</p>
+            <p>{t("empty")}</p>
           ) : (
             <div className="divided-list">
               {result.data.schedules.map((s) => {
@@ -366,28 +379,30 @@ export function Schedules({ csrf }: { csrf: string }) {
                   (c) => c.id === s.character,
                 );
                 const name = s.all_owned
-                  ? "Every owned character"
+                  ? t("everyOwned")
                   : c
                     ? `${c.server} · ${c.name}`
-                    : "Character unavailable";
+                    : t("missingCharacter");
                 return (
                   <article className="stack" key={s.id}>
                     <div className="row">
                       <div>
                         <div className="actions">
-                          <strong>{actions[s.action]}</strong>
+                          <strong>{Object.hasOwn(commandActionCopy, s.action)
+                            ? actionLabel(s.action as keyof typeof commandActionCopy) : t("unknownAction")}</strong>
                           <span className="badge" data-tone={s.enabled ? "ok" : undefined}>
-                            {s.enabled ? "Enabled" : "Paused"}
+                            {t(s.enabled ? "enabled" : "pausedState")}
                           </span>
                         </div>
                         <p className="schedule-item-meta">
-                          {name} · {s.time} {recurrence(s.days)} · {s.timezone}
-                          {s.next_at !== null && ` · Next ${when(s.next_at, s.timezone)}`}
+                          {name} · {t("runTime", { time: scheduleClock(s.time, locale), days: scheduleRecurrence(s.days, locale), zone: s.timezone })}
+                          {s.next_at !== null && <> · {t("nextRun", { time: when(s.next_at, s.timezone, locale) })}</>}
                         </p>
                         <p className={s.last_at !== null ? "schedule-item-run" : "schedule-item-meta"}>
                           {s.last_at === null
-                            ? "Not run yet"
-                            : `Last run ${when(s.last_at, s.timezone)} · ${s.last_count} queued`}
+                            ? t("notRun")
+                            : t("lastRun", { time: when(s.last_at, s.timezone, locale) })}
+                          {s.last_count !== null && s.last_at !== null && <> · {t("queued", { count: s.last_count.toLocaleString(locale) })}</>}
                         </p>
                       </div>
                       <div className="actions">
@@ -400,7 +415,7 @@ export function Schedules({ csrf }: { csrf: string }) {
                               setExpanded(expanded === s.id ? null : s.id)
                             }
                           >
-                            {expanded === s.id ? "Hide results" : "Results"}
+                            {t(expanded === s.id ? "hideResults" : "results")}
                           </Button>
                         )}
                         <Button
@@ -409,10 +424,11 @@ export function Schedules({ csrf }: { csrf: string }) {
                           disabled={!canWrite || !s.available || change.isPending}
                           onClick={() => {
                             setDraft(fromSchedule(s));
-                            setNotice("");
+                            setNotice(null);
+                            setInvalidTime(false);
                           }}
                         >
-                          Edit
+                          {t("edit")}
                         </Button>
                         <Button
                           size="sm"
@@ -422,7 +438,7 @@ export function Schedules({ csrf }: { csrf: string }) {
                             change.mutate({ kind: "toggle", data: s })
                           }
                         >
-                          {s.enabled ? "Pause" : "Resume"}
+                          {t(s.enabled ? "pause" : "resume")}
                         </Button>
                         <Button
                           size="sm"
@@ -432,7 +448,7 @@ export function Schedules({ csrf }: { csrf: string }) {
                             change.mutate({ kind: "delete", data: s })
                           }
                         >
-                          Remove
+                          {t("remove")}
                         </Button>
                       </div>
                     </div>
