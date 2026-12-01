@@ -14,7 +14,8 @@ import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarke
 import { canPerform } from "./lib/grant-permissions";
 import { inMapArea, outdoorRegion, screenToSvg } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
-import { useCopy } from "./lib/locale";
+import { useCopy, useLocale } from "./lib/locale";
+import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
 import type { Organization } from "./roster-organization";
 import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
 
@@ -40,14 +41,12 @@ type RadarSelection = {
   sampling: boolean;
   setSampling: (enabled: boolean) => void;
 };
-const kinds: Record<Layer, string> = {
-  party: "Party members",
-  players: "Nearby players",
-  monsters: "Monsters",
-  npcs: "NPCs",
-  drops: "Drops",
-};
-const layerKeys = Object.keys(kinds) as Layer[];
+const layerKeys = ["party", "players", "monsters", "npcs", "drops"] as const satisfies readonly Layer[];
+const placementLabels = {
+  start: ["placeStart", "chooseStart"],
+  stop: ["placeStop", "chooseStop"],
+  destination: ["placeDestination", "chooseDestination"],
+} as const;
 const dropCopy = {
   blue: ["Blue attributes", "Mavi özellikler", "Blaue Attribute", "Atributos azules", "Atributos azuis"],
   pickable: ["Can pick up", "Alınabilir", "Kann aufgehoben werden", "Se puede recoger", "Pode ser recolhido"],
@@ -107,6 +106,10 @@ function Scene({
   radar?: RadarSelection;
   viewer: ReturnType<typeof useMapViewer>;
 }) {
+  const locale = useLocale();
+  const t = useCopy(mapCopy);
+  const coordinatesLabel = mapPointFormatter(locale);
+  const relativeTime = new Intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" });
   const dropText = useCopy(dropCopy);
   const radarText = useCopy(radarCopy);
   const [scale, setScale] = useState(1);
@@ -374,8 +377,8 @@ function Scene({
       ((kind !== "players" && kind !== "party") || !rosterNames.has(marker.name.toLowerCase())));
   }
   function markerTitle(kind: Layer, marker: Marker) {
-    const enhancement = kind === "drops" && marker.plus ? ` +${marker.plus}` : "";
-    const title = `${kinds[kind]} · ${marker.name}${enhancement} (${Math.round(marker.x)}, ${Math.round(marker.y)})`;
+    const enhancement = kind === "drops" && marker.plus ? ` +${marker.plus.toLocaleString(locale)}` : "";
+    const title = `${t(kind)} · ${marker.name}${enhancement} · ${coordinatesLabel(marker)}`;
     const info = [title];
     if (kind === "drops") {
       if (marker.blue === true) info.push(dropText("blue"));
@@ -403,27 +406,27 @@ function Scene({
           <h2>
             {typeof focus.zone === "string"
               ? focus.zone
-              : "Region " + focus.region}
+              : t("region", { id: String(focus.region) })}
           </h2>
           <p>
-            {focus.server} · Region {focus.region} ·{" "}
-            {focus.online ? "Live" : "Last known position"}
+            {focus.server} · {t("region", { id: String(focus.region) })} ·{" "}
+            {t(focus.online ? "live" : "lastPosition")}
           </p>
         </div>
         <div className="actions">
           <Button variant="outline" onClick={() => center("focus")}>
-            Recenter
+            {t("recenter")}
           </Button>
           {worldEvents && <Button variant="outline" aria-pressed={eventSettings?.visible ?? false}
             disabled={!eventSettings || updateLayer.isPending || updateEvents.isPending || !!session.data?.user?.locked}
-            onClick={() => updateEvents.mutate({ visible: !eventSettings?.visible })}>Events</Button>}
+            onClick={() => updateEvents.mutate({ visible: !eventSettings?.visible })}>{t("events")}</Button>}
           {canCalculate && (
             <Button
               variant="outline"
               aria-pressed={picking === "native"}
               onClick={() => setPicking(picking === "native" ? null : "native")}
             >
-              Pick route destination
+              {t("pickDestination")}
             </Button>
           )}
           <Button variant="outline" aria-expanded={planning} onClick={() => {
@@ -431,7 +434,7 @@ function Scene({
             setPicking(null);
             setContext(null);
             if (planning && fit === "waypoints") center(route ? "route" : "focus");
-          }}>{planning ? "Close waypoint editor" : "Plan with waypoints"}</Button>
+          }}>{t(planning ? "closeWaypoints" : "planWaypoints")}</Button>
           <Button
             variant="outline"
             onClick={() => {
@@ -439,20 +442,20 @@ function Scene({
               center("party");
             }}
           >
-            Show all
+            {t("showAll")}
           </Button>
           <Button
             variant="outline"
-            aria-label="Zoom out"
+            aria-label={t("zoomOut")}
             disabled={scale <= 0.125}
             onClick={() => setScale((v) => Math.max(v / 2, 0.125))}
           >
             −
           </Button>
-          <output aria-label="Zoom">{scale}×</output>
+          <output aria-label={t("zoom")}>{scale.toLocaleString(locale)}×</output>
           <Button
             variant="outline"
-            aria-label="Zoom in"
+            aria-label={t("zoomIn")}
             disabled={scale >= 16}
             onClick={() => setScale((v) => Math.min(v * 2, 16))}
           >
@@ -460,30 +463,30 @@ function Scene({
           </Button>
         </div>
       </div>
-      {planning && <div className="actions" role="group" aria-label="Map placement">
+      {planning && <div className="actions" role="group" aria-label={t("placement")}>
         {(["start", "stop", "destination"] as const).map((target) => <Button key={target} variant="outline"
           aria-pressed={picking === target} disabled={target === "stop" && editor.current.stops.length >= maxStops}
-          onClick={() => { setPicking(picking === target ? null : target); setContext(null); }}>Place {target}</Button>)}
+          onClick={() => { setPicking(picking === target ? null : target); setContext(null); }}>{t(placementLabels[target][0])}</Button>)}
       </div>}
       {picking && (
         <p role="status">
-          Choose the {picking === "native" ? "destination" : picking} on the map, or enter coordinates in Route script.
+          {t(placementLabels[picking === "native" ? "destination" : picking][1])}
         </p>
       )}
-      {planning && context && <div className="actions" role="group" aria-label="Waypoint actions" onKeyDown={(event) => {
+      {planning && context && <div className="actions" role="group" aria-label={t("waypointActions")} onKeyDown={(event) => {
         if (event.key === "Escape") setContext(null);
       }}>
-        <Button variant="outline" onClick={() => { editor.place("start", context.point); setContext(null); setPicking(null); }}>Start here</Button>
+        <Button variant="outline" onClick={() => { editor.place("start", context.point); setContext(null); setPicking(null); }}>{t("startHere")}</Button>
         <Button variant="outline" disabled={editor.current.stops.length >= maxStops} onClick={() => {
           editor.place("stop", context.point, context.id); setContext(null); setPicking(null);
-        }}>Add stop here</Button>
+        }}>{t("stopHere")}</Button>
         <Button variant="outline" onClick={() => {
           editor.place("destination", context.point); setContext(null); setPicking(null);
-        }}>End here</Button>
+        }}>{t("endHere")}</Button>
         {context.id && context.id !== "start" && <Button variant="outline" onClick={() => {
           editor.remove(context.id!); setContext(null); setPicking(null);
-        }}>Remove waypoint</Button>}
-        <Button variant="outline" onClick={() => setContext(null)}>Close waypoint actions</Button>
+        }}>{t("removeWaypoint")}</Button>}
+        <Button variant="outline" onClick={() => setContext(null)}>{t("closeWaypointActions")}</Button>
       </div>}
       <div className="map-grid">
         <div className="map-canvas">
@@ -499,7 +502,7 @@ function Scene({
             onPointerMove={moveDrag}
             onPointerUp={endDrag}
             onLostPointerCapture={() => { drag.current = null; setDragPoint(null); }}
-            aria-label={`Positions in region ${focus.region}, focused on ${focus.name}`}
+            aria-label={t("mapLabel", { region: String(focus.region), name: focus.name })}
           >
             <rect width="800" height="400" fill="var(--map-background)" />
             {!paused && <MapTerrain focus={focus} centerX={cx} centerY={cy} factor={factor}
@@ -508,7 +511,7 @@ function Scene({
               <g key={x} className="map-gridline">
                 <line x1={projectX(x)} y1="0" x2={projectX(x)} y2="400" />
                 <text x={projectX(x) + 4} y="392">
-                  {x}
+                  {x.toLocaleString(locale)}
                 </text>
               </g>
             ))}
@@ -516,7 +519,7 @@ function Scene({
               <g key={y} className="map-gridline">
                 <line x1="0" y1={projectY(y)} x2="800" y2={projectY(y)} />
                 <text x="4" y={projectY(y) - 4}>
-                  {y}
+                  {y.toLocaleString(locale)}
                 </text>
               </g>
             ))}
@@ -530,7 +533,7 @@ function Scene({
                   r={a.r * factor}
                 >
                   <title>
-                    {a.name} training radius {a.r}
+                    {t("memberRadius", { name: a.name, radius: a.r.toLocaleString(locale) })}
                   </title>
                 </circle>
               ))}
@@ -538,7 +541,7 @@ function Scene({
               <g
                 key={leg[0].line}
                 className="map-route"
-                aria-label={`Route leg from line ${leg[0].line}`}
+                aria-label={t("routeLeg", { line: leg[0].line.toLocaleString(locale) })}
               >
                 <polyline
                   points={leg
@@ -553,7 +556,7 @@ function Scene({
                     r="3"
                   >
                     <title>
-                      Line {p.line} · {p.x.toFixed(1)}, {p.y.toFixed(1)}
+                      {t("scriptLine", { line: p.line.toLocaleString(locale) })} · {coordinatesLabel(p)}
                     </title>
                   </circle>
                 ))}
@@ -561,7 +564,7 @@ function Scene({
             ))}
             {circle && circle.radius != null && circle.radius > 0 && <circle className="map-training-target"
               cx={projectX(circle.x)} cy={projectY(circle.y)} r={circle.radius * factor}>
-              <title>Destination training radius {circle.radius}</title>
+              <title>{t("trainingDestinationRadius", { radius: circle.radius.toLocaleString(locale) })}</title>
             </circle>}
             {hasDestination && (
               <circle
@@ -570,7 +573,7 @@ function Scene({
                 cx={projectX(Number(destination.x))}
                 cy={projectY(Number(destination.y))}
               >
-                <title>Route destination {destination.x}, {destination.y}</title>
+                <title>{t("destinationPoint")} · {coordinatesLabel({ x: Number(destination.x), y: Number(destination.y) })}</title>
               </circle>
             )}
             {visibleLayers.flatMap((kind) =>
@@ -609,7 +612,7 @@ function Scene({
                   }
                 >
                   <title>
-                    {m.name} ({m.x.toFixed(1)}, {m.y.toFixed(1)})
+                    {m.name} · {coordinatesLabel(m)}
                   </title>
                   {m.id === focus.id && <circle r="9" className="map-focus" />}
                   <circle r="4.5" />
@@ -628,7 +631,7 @@ function Scene({
                 onPointerDown={editor.current.stops.length < maxStops ? (event) => startDrag(event, undefined, point.draft.id) : undefined} />)}
               {points.map(({ x, y, draft }, index) => <circle key={draft.id} data-route-point={draft.id}
                 cx={projectX(x)} cy={projectY(y)} r={7} onPointerDown={(event) => startDrag(event, draft)}>
-                <title>{draft.id === "start" ? "Start" : draft.id === "destination" ? "Destination" : `Stop ${index}`} · {x}, {y}</title>
+                <title>{mapWaypointLabel(draft.id, index, locale)} · {coordinatesLabel({ x, y })}</title>
               </circle>)}
               {dragPoint && <circle className="map-drag-point" cx={projectX(dragPoint.x)} cy={projectY(dragPoint.y)} r={7} />}
             </g>
@@ -643,7 +646,7 @@ function Scene({
               !!session.data?.user?.locked
             }
           >
-            <legend>Layers</legend>
+            <legend>{t("layers")}</legend>
             <label>
               <input
                 type="checkbox"
@@ -655,7 +658,7 @@ function Scene({
                   })
                 }
               />{" "}
-              Party positions
+              {t("partyPositions")}
             </label>
             <label>
               <input
@@ -668,7 +671,7 @@ function Scene({
                   })
                 }
               />{" "}
-              Training radius
+              {t("trainingRadius")}
             </label>
             <label>
               <input
@@ -681,7 +684,7 @@ function Scene({
                   })
                 }
               />{" "}
-              Character names
+              {t("names")}
             </label>
             {layerKeys.map((k) => (
               <label key={k}>
@@ -692,9 +695,9 @@ function Scene({
                     updateLayer.mutate({ layer: k, visible: e.target.checked })
                   }
                 />
-                <span className={`map-key ${k}`}>{kinds[k]}</span>
+                <span className={`map-key ${k}`}>{t(k)}</span>
                 <small>
-                  {layerMarkers(k)?.length ?? "Unavailable"}
+                  {layerMarkers(k)?.length.toLocaleString(locale) ?? t("unavailable")}
                 </small>
               </label>
             ))}
@@ -719,17 +722,17 @@ function Scene({
             {group && (groupRadar.isError ? <p role="alert">{groupRadar.error.message}</p>
               : groupRadar.isPending ? <p role="status">{radarText("loading")}</p>
               : radarReporters.length ? <details>
-                <summary>{radarText("recent")} ({radarReporters.length})</summary>
+                <summary>{radarText("recent")} ({radarReporters.length.toLocaleString(locale)})</summary>
                 <ul>{radarReporters.map(({ id, name, at }) => <li key={id}>
                   {name} · <time dateTime={new Date(at * 1000).toISOString()}>
-                    {new Date(at * 1000).toLocaleTimeString()}
+                    {new Date(at * 1000).toLocaleTimeString(locale)}
                   </time>
                 </li>)}</ul>
               </details> : <p>{radarText("empty")}</p>)}
             {radarSnapshot?.truncated && <p>{radarText("limited")}</p>}
           </fieldset>}
           <fieldset>
-            <legend>Characters</legend>
+            <legend>{t("characters")}</legend>
             {members.map((c) => (
               <label key={c.id}>
                 <input
@@ -760,24 +763,24 @@ function Scene({
       <div className="actions map-pan">
         {(
           [
-            ["West", -1, 0],
-            ["North", 0, 1],
-            ["South", 0, -1],
-            ["East", 1, 0],
+            ["west", -1, 0],
+            ["north", 0, 1],
+            ["south", 0, -1],
+            ["east", 1, 0],
           ] as const
         ).map(([name, x, y]) => (
           <Button
             variant="outline"
             size="sm"
-            aria-label={`Pan ${name.toLowerCase()}`}
+            aria-label={t("pan", { direction: t(name) })}
             key={name}
             onClick={() => pan(x, y)}
           >
-            {name}
+            {t(name)}
           </Button>
         ))}
         <span>
-          Center {cx.toFixed(1)}, {cy.toFixed(1)} · Grid {tick} units
+          {t("centerGrid", { point: coordinatesLabel({ x: cx, y: cy }), step: tick.toLocaleString(locale) })}
         </span>
       </div>
       <RouteScript
@@ -810,11 +813,11 @@ function Scene({
         <table>
           <thead>
             <tr>
-              <th>Character</th>
-              <th>Position</th>
-              <th>Training center</th>
-              <th>Radius</th>
-              <th>Last report</th>
+              <th>{t("character")}</th>
+              <th>{t("position")}</th>
+              <th>{t("trainingCenter")}</th>
+              <th>{t("radius")}</th>
+              <th>{t("lastReport")}</th>
             </tr>
           </thead>
           <tbody>
@@ -828,11 +831,11 @@ function Scene({
                     </Link>
                   </td>
                   <td>
-                    {c.x.toFixed(1)}, {c.y.toFixed(1)}
+                    {coordinatesLabel(c)}
                   </td>
-                  <td>{a ? `${a.x.toFixed(1)}, ${a.y.toFixed(1)}` : "—"}</td>
-                  <td>{a?.r ?? "—"}</td>
-                  <td>{Math.max(0, at - c.received_at)}s ago</td>
+                  <td>{a ? coordinatesLabel(a) : "—"}</td>
+                  <td>{a?.r.toLocaleString(locale) ?? "—"}</td>
+                  <td>{relativeTime.format(-Math.max(0, at - c.received_at), "second")}</td>
                 </tr>
               );
             })}
@@ -848,9 +851,10 @@ export function CharacterMap({ member, draft, onDraft }: {
   draft: string;
   onDraft: (draft: string) => void;
 }) {
+  const t = useCopy(mapCopy);
   const viewer = useMapViewer();
   const roster = useParty({ enabled: !viewer.paused, refetchInterval: 10000 });
-  if (!located(member)) return <p>This character has no available map position.</p>;
+  if (!located(member)) return <p>{t("noPosition")}</p>;
   const members = (roster.data?.members ?? []).filter(located).filter((candidate) =>
     candidate.id !== member.id && candidate.server === member.server && inMapArea(member, candidate),
   );
@@ -894,6 +898,7 @@ function FleetMap({
 }: MapWorkspaceProps & {
   embedded?: boolean;
 }) {
+  const t = useCopy(mapCopy);
   const session = useSession();
   const { selected, drafts } = workspace;
   const viewer = useMapViewer();
@@ -908,7 +913,7 @@ function FleetMap({
   if (roster.isError && !viewer.paused) return <p role="alert">{roster.error.message}</p>;
   if (!roster.data) return viewer.paused
     ? <div className="panel"><MapViewerSettings viewer={viewer} /></div>
-    : <p role="status">Loading map…</p>;
+    : <p role="status">{t("loading")}</p>;
   const positions = roster.data.members.filter(located);
   const focus =
     selected == null ? positions[0] : positions.find((c) => c.id === selected);
@@ -916,15 +921,15 @@ function FleetMap({
   const radarGroup = groups.find(({ id }) => id === workspace.radarGroup)?.id ?? "";
   return (
     <>
-      {embedded ? <h2>Live panel</h2> : <>
-        <h1>World map</h1>
+      {embedded ? <h2>{t("livePanel")}</h2> : <>
+        <h1>{t("worldMap")}</h1>
         <PageTour tour="world_map" />
       </>}
       <div className="panel" {...viewer.activity}>
         <MapViewerSettings viewer={viewer} />
         <div hidden={viewer.paused}>
           <label>
-            {embedded ? "Character in the live panel" : "Focus character"}{" "}
+            {t(embedded ? "liveCharacter" : "focusCharacter")}{" "}
             <select
               value={focus?.id ?? ""}
               onChange={(event) => {
@@ -932,7 +937,7 @@ function FleetMap({
                 setWorkspace((previous) => ({ ...previous, selected: value ? Number(value) : undefined }));
               }}
             >
-              {!focus && <option value="">Choose a character</option>}
+              {!focus && <option value="">{t("chooseCharacter")}</option>}
               {positions.map((c) => (
                 <option value={c.id} key={c.id}>
                   {c.server} · {c.name}
@@ -943,7 +948,7 @@ function FleetMap({
           {embedded && focus && (
             <>
               <Link to="/characters/$id" params={{ id: String(focus.id) }}>
-                Open {focus.name}
+                {t("openCharacter", { name: focus.name })}
               </Link>
               {canPerform(focus, "run_bot") &&
                 focus.bot_controls === true &&
@@ -982,9 +987,7 @@ function FleetMap({
             />
           ) : (
             <p>
-              {selected
-                ? "This character has no available map position."
-                : "Waiting for character positions."}
+              {t(selected ? "noPosition" : "waiting")}
             </p>
           )}
           {Object.entries(drafts)
@@ -993,9 +996,9 @@ function FleetMap({
             )
             .map(([id, text]) => (
               <details className="route-script" key={id}>
-                <summary>Recover script draft</summary>
+                <summary>{t("recoverDraft")}</summary>
                 <label>
-                  Your script text
+                  {t("draftText")}
                   <textarea readOnly value={text} rows={5} />
                 </label>
               </details>

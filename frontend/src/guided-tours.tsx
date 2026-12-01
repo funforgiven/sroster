@@ -4,6 +4,7 @@ import { accountCopy } from "./lib/account-copy";
 import { alertGuideCopy } from "./lib/alert-copy";
 import { historyCopy } from "./lib/history-copy";
 import { copyFor, useLocale } from "./lib/locale";
+import { mapCopy } from "./lib/map-copy";
 import { useTourChange, useTours, type TourId, type TourProgress } from "./lib/tours";
 
 type Step = readonly [heading: string, guidance: string];
@@ -17,10 +18,6 @@ const tours = {
     ["Read the current report", "The heading shows the server, character, and last report. Overview brings together progress, activity, supplies and the live map."],
     ["Find the panel you need", "Statistics shows measurements over time. Use the character navigation for inventory, bot, social and economy panels. Preferences offers Full and Simple navigation."],
     ["Check which actions are available", "Gameplay controls depend on your access and the connected phBot. The character heading identifies read-only access."],
-  ],
-  world_map: [
-    ["Find your party", "Choose which characters to show, then pan or zoom. Training areas and optional event layers give context to the latest positions."],
-    ["Plan a route", "Pick a reporter before planning stops. Review the script and its server before saving it to your route library."],
   ],
   schedules: [
     ["Schedule an eligible bot action", "Choose the intended target, action, local time and days. Check the time zone and repeat days before adding the schedule."],
@@ -58,7 +55,7 @@ const tours = {
     ["Choose who can see or operate characters", "Use a provisioned friend’s code, select a character or account scope, and choose read or gameplay access before sending the grant."],
     ["Review and revoke access", "Review incoming and granted access on this page. Manage anonymous read-only links separately on the owned character’s Sharing panel."],
   ],
-} satisfies Record<Exclude<TourId, "account" | "history" | "alerts">, readonly Step[]>;
+} satisfies Record<Exclude<TourId, "account" | "history" | "alerts" | "world_map">, readonly Step[]>;
 
 export function PageTour({ tour }: { tour: TourId }) {
   const context = useTours();
@@ -72,10 +69,12 @@ function TourVisit({ tour, progress, context }: {
   progress: TourProgress;
   context: ReturnType<typeof useTours>;
 }) {
-  const locale = useLocale(tour === "account" || tour === "history" || tour === "alerts" ? undefined : "en");
+  const localized = tour === "account" || tour === "history" || tour === "alerts" || tour === "world_map";
+  const locale = useLocale(localized ? undefined : "en");
   const t = copyFor(accountCopy, locale);
   const history = copyFor(historyCopy, locale);
   const alerts = copyFor(alertGuideCopy, locale);
+  const map = copyFor(mapCopy, locale);
   const [generation] = useState(progress.generation);
   const [index, setIndex] = useState(0);
   const heading = useId();
@@ -97,6 +96,9 @@ function TourVisit({ tour, progress, context }: {
   ] : tour === "alerts" ? [
     [alerts("rules"), alerts("rulesHelp")],
     [alerts("channels"), alerts("channelsHelp")],
+  ] : tour === "world_map" ? [
+    [map("guideParty"), map("guidePartyHelp")],
+    [map("guideRoute"), map("guideRouteHelp")],
   ] : tours[tour];
   const [title, guidance] = steps[index];
   const last = index === steps.length - 1;

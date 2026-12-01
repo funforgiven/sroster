@@ -327,6 +327,12 @@ World map, the character map and the roster Live panel share a saved 5, 15, 30 o
 
 In the final pass, change the interval in one signed-in browser and reload the second. Verify the v83 upgrade, CSRF and lock rules, a foreground deadline, a browser returning after the deadline, and tabbing to Continue. Compare map requests and native radar demand across pause and resume, and revoke a friend grant while paused. Reuse the saved preference for the 3D viewer when that phase begins.
 
+#### Map controls and events in the saved language — 2026-12-01
+
+The World map, character map and roster Live panel now use the saved language for focus, layers, pan and zoom, marker labels, waypoints, event filters, report ages and draft recovery. The World map guide also follows the saved language. Character, zone, player, monster and item names retain their native text. Coordinate readouts label the axes and use local decimal formatting. Map and event requests continue to use exact native region IDs and the existing numerics. [Map API](docs/api.md#private-2d-map)
+
+In final verification, change language on the same World map, character map and Live panel with a selected character, open event list, group radar and route draft. Check focus and retained draft text, empty and unavailable layers, capture timestamps, decimal-comma coordinates, Unicode names and screen reader labels on desktop and phone. Server-provided error descriptions retain their original language.
+
 #### World map group radar — 2026-12-01
 
 The World map can switch between its focus character and a named roster group. The backend reads the group from the viewer’s roster organization and returns fresh phBot frames for characters they can still access in the selected server and map area. The map labels observations by reporter and shows each contributor’s report time. **Request live radar** issues demand every ten seconds while the page is visible. An opted-in publisher reads phBot on its native thread once per valid claim. Schema v83 stores demand and its latest sample separately from the regular map frame. The receiver rechecks account and viewer scope before accepting a response. [Private map API](docs/api.md#private-2d-map) · [Reference walkthrough](FEATURES.md#contextual-website-settings)

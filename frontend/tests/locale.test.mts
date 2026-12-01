@@ -18,6 +18,7 @@ import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history
 import { inventoryCopy } from "../src/lib/inventory-copy.ts";
 import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.ts";
 import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
+import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../src/lib/map-copy.ts";
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
 import { statisticsCopy } from "../src/lib/statistics-copy.ts";
 import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-format.ts";
@@ -55,7 +56,7 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
     chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy,
     alertCopy, alertGroupCopy, alertGuideCopy, alertKindCopy, quietHoursCopy,
     deliveryCopy, deliveryStateCopy, discordCopy, pushCopy, expiryWarningCopy,
-    goldComponentHelp, goldPreferencesCopy, marketCopy]) {
+    goldComponentHelp, goldPreferencesCopy, marketCopy, mapCopy, mapEventCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {
@@ -70,6 +71,18 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
     "guild_storage_deposit", "guild_storage_withdrawal", "levels"]);
   assert.equal(eventKindLabel("rare_drop", "de"), "Seltene Beute");
   assert.equal(eventKindLabel("future_native_kind", "pt-BR"), "future_native_kind");
+});
+
+test("map labels preserve native names and region IDs while formatting human-readable coordinates", () => {
+  const map = copyFor(mapCopy, "tr");
+  assert.equal(map("mapLabel", { region: "32769", name: "Scout $& {region}" }),
+    "32769 bölgesindeki konumlar, odak Scout $& {region}");
+  assert.equal(map("region", { id: "32769" }), "Bölge 32769");
+  assert.equal(mapPointFormatter("de")({ x: 0, y: -1234.25 }), "X 0 · Y -1.234,3");
+  assert.equal(mapPointFormatter("en")({ x: 0, y: -1234.25 }), "X 0 · Y -1,234.3");
+  assert.equal(mapWaypointLabel("destination", 2, "es"), "Destino");
+  assert.equal(mapWaypointLabel("stop-id", 3, "tr"), "Ara durak 3");
+  assert.equal(copyFor(mapEventCopy, "tr")("hours", { number: "6" }), "6 sa.");
 });
 
 test("the journal exposes the audited categories in order and preserves exact event IDs", () => {
