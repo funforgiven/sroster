@@ -105,6 +105,8 @@ class TeleportEventTests(unittest.TestCase):
                     self.assertEqual(point["z"], 30)
                     self.assertTrue(-24383 < point["x"] < -24379)
                 self.assertNotEqual(item["approach"], item["trigger"])
+                self.assertEqual(len(item["rim"]), 2)
+                self.assertTrue(all(end["region"] == 32769 and end["z"] == 30 for end in item["rim"]))
             portal.write_bytes(mesh_bytes(cell_ring()))
             self.assertEqual(import_teleport_events("Legion", root, root, manifest), 3)
             self.assertEqual(json.loads(manifest.read_text()), payload)

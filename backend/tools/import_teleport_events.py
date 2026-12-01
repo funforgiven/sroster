@@ -29,6 +29,7 @@ class EventCrossing:
     code: str
     approach: tuple[float, float, float]
     trigger: tuple[float, float, float]
+    rim: tuple[tuple[float, float, float], tuple[float, float, float]]
 
 
 def teleport_zones(path):
@@ -103,9 +104,10 @@ def crossings_in_rim(code, obj, vertices, edges):
     for edge, (centers, leaving) in zip(edges, directions):
         if not edge_permits(edge.flags, leaving=leaving):
             continue
-        middle = interpolate(*obj.segment(edge), 0.5)
+        rim = obj.segment(edge)
+        middle = interpolate(*rim, 0.5)
         approach, trigger = (interpolate(middle, p, min(0.5, ENTRY_INSET / math.dist(middle, p))) for p in centers)
-        yield EventCrossing(code, approach, trigger)
+        yield EventCrossing(code, approach, trigger, rim)
 
 
 def event_crossings(mesh, zones):
@@ -122,15 +124,19 @@ def event_crossings(mesh, zones):
 
 
 def phbot_point(region, position):
-    x, y, z = WorldPoint(region, position).world()
+    x, y, z = (round(value, 4) for value in WorldPoint(region, position).world())
     if region < 0x8000:
         region = WorldPoint.from_world(x, y, z).region
-    return region, round(x, 4), round(y, 4), round(z, 4)
+    return region, x, y, z
 
 
 def placed_crossing(crossing, region, project):
-    start, end = project((crossing.approach, crossing.trigger))
-    return crossing.code, phbot_point(region, start), phbot_point(region, end)
+    start, end, a, b = project((crossing.approach, crossing.trigger, *crossing.rim))
+    return crossing.code, *(phbot_point(region, point) for point in (start, end, a, b))
+
+
+def point_fields(point):
+    return dict(zip(("region", "x", "y", "z"), point))
 
 
 def outdoor_events(catalog, assets, crossings_for):
@@ -200,9 +206,10 @@ def import_teleport_events(server, assets, source, destination):
         raise ValueError("No matching walk-on teleport events found in this export")
     events = [{
         "code": code,
-        "approach": dict(zip(("region", "x", "y", "z"), start)),
-        "trigger": dict(zip(("region", "x", "y", "z"), end)),
-    } for code, start, end in sorted(all_crossings)]
+        "approach": point_fields(start),
+        "trigger": point_fields(end),
+        "rim": [point_fields(a), point_fields(b)],
+    } for code, start, end, a, b in sorted(all_crossings)]
     manifest = {"version": 1, "server": server, "locale": "vSRO", "events": events}
     destination.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(destination, (json.dumps(manifest, allow_nan=False) + "\n").encode("utf-8"))

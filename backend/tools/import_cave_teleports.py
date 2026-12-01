@@ -17,6 +17,7 @@ from route_dungeon import CAVE_BIT
 from route_events import GATE_CODE
 from route_objects import bounded_read
 from route_search import WorldPoint, manifest_point
+from route_walk import MAX_STEP_HEIGHT, interpolate, segment_crossing
 
 
 KIND = "cave_teleports"
@@ -73,7 +74,7 @@ def read_caves(path, server):
 
 
 def read_crossing(row, caves=None):
-    if not isinstance(row, dict) or set(row) != {"approach", "trigger"}:
+    if not isinstance(row, dict) or set(row) not in ({"approach", "trigger"}, {"approach", "trigger", "rim"}):
         raise ValueError("Invalid walk-on event crossing")
     points = tuple(manifest_point(row[key], cave=True) for key in ("approach", "trigger"))
     origin, trigger = points
@@ -82,6 +83,18 @@ def read_crossing(row, caves=None):
         return None
     if not 0 < math.dist(origin.world(), trigger.world()) <= MAX_RIM_DISTANCE:
         raise ValueError("Walk-on event points must be on opposite sides of a nearby rim")
+    if "rim" in row:
+        rim = row["rim"]
+        if not isinstance(rim, list) or len(rim) != 2:
+            raise ValueError("Invalid walk-on event rim")
+        endpoints = tuple(manifest_point(point, cave=True) for point in rim)
+        if any((p.region if p.region >= CAVE_BIT else None) != (origin.region if cave else None) for p in endpoints):
+            raise ValueError("Walk-on event rim must be in the departure area")
+        start, end = origin.world(), trigger.world()
+        a, b = (point.world() for point in endpoints)
+        crossing = segment_crossing(start, end, a, b)
+        if crossing is None or abs(interpolate(start, end, crossing[0])[2] - interpolate(a, b, crossing[1])[2]) > MAX_STEP_HEIGHT / 10:
+            raise ValueError("Walk-on samples do not cross their native rim")
     return points
 
 
@@ -91,12 +104,12 @@ def read_events(path, server, caves):
         raise ValueError("Invalid walk-on event manifest")
     result = defaultdict(list)
     for item in events:
-        if not isinstance(item, dict) or set(item) != {"code", "approach", "trigger"}:
+        if not isinstance(item, dict) or "code" not in item:
             raise ValueError("Invalid walk-on event record")
         code = item["code"]
         if not isinstance(code, str) or len(code) > 120 or not GATE_CODE.fullmatch(code):
             raise ValueError("Invalid walk-on event code")
-        row = {key: item[key] for key in ("approach", "trigger")}
+        row = {key: value for key, value in item.items() if key != "code"}
         if read_crossing(row, caves) is not None and row not in result[code]:
             result[code].append(row)
     return result
