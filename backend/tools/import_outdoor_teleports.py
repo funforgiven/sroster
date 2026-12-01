@@ -22,7 +22,7 @@ def outdoor_point(region, x, z, y):
         return None
 
 
-def client_destinations(path):
+def client_destinations(path, point_at=outdoor_point):
     destinations = {}
     for row in native_rows(path, 13):
         service, raw_id, code, raw_model, _zone, region, x, z, y, _radius, _resurrect, _return, world = row
@@ -31,19 +31,19 @@ def client_destinations(path):
         gate, model = int(raw_id), int(raw_model)
         if not native_id(gate) or gate in destinations:
             raise ValueError(f"{path.name}: invalid or duplicate teleport ID {gate}")
-        point = outdoor_point(region, x, z, y)
+        point = point_at(region, x, z, y)
         destinations[gate] = (model, code, point)
     return destinations
 
 
-def client_buildings(path):
+def client_buildings(path, point_at=outdoor_point):
     result = defaultdict(list)
     for row in native_rows(path, 58):
         if int(row[0]) != 1:
             continue
         # Native _RefObjCommon placement. Offsets X, height, Y are in columns
         # 43–45, and column 41 is the placement region.
-        point = outdoor_point(row[41], *row[43:46])
+        point = point_at(row[41], *row[43:46])
         if point is not None:
             result[int(row[1])].append(point)
     return result
@@ -71,14 +71,14 @@ def native_requirements(raw):
     return requires
 
 
-def catalog_stations(db, native, buildings):
+def catalog_stations(db, native, buildings, *, point_at=outdoor_point, code_pattern=GATE_CODE, region_id=lambda value: value):
     npcs = defaultdict(list)
     for model, region, x, z, y in db.execute("SELECT id,region,x,z,y FROM npcpos"):
-        if (point := outdoor_point(region, x, z, y)) is not None:
+        if (point := point_at(region, x, z, y)) is not None:
             npcs[model].append(point)
     result = {}
     for gate, (model, code, arrival) in native.items():
-        if arrival is None or len(code) > 120 or not GATE_CODE.fullmatch(code):
+        if arrival is None or len(code) > 120 or not code_pattern.fullmatch(code):
             continue
         rows = db.execute(
             "SELECT DISTINCT model,servername,name,region,spawn_x,spawn_y,pos_x,pos_y "
@@ -87,7 +87,7 @@ def catalog_stations(db, native, buildings):
         if len(rows) != 1:
             continue
         observed_model, observed_code, name, region, sx, sy, bx, by = rows[0]
-        if (observed_model != model or observed_code != code or region != arrival["region"]
+        if (observed_model != model or observed_code != code or region_id(region) != arrival["region"]
                 or not equal_xy(arrival, sx, sy)
                 or not isinstance(name, str) or not name.strip() or not name.isprintable() or len(name) > 120):
             continue
@@ -103,14 +103,18 @@ def catalog_stations(db, native, buildings):
     return result
 
 
-def qualified_links(db, path, stations):
+def qualified_links(db, path, stations, include=None):
     links = []
     seen = set()
     for service, raw_source, raw_target, raw_gold, *conditions in native_rows(path, 22):
         if int(service) != 1:
             continue
         gate, target = int(raw_source), int(raw_target)
-        if gate not in stations or "boarding" not in stations[gate] or target not in stations or target == gate:
+        origin, destination = stations.get(gate), stations.get(target)
+        if (not origin or not destination or not origin.keys() & {"boarding", "crossings"}
+                or "arrival" not in destination or target == gate):
+            continue
+        if include is not None and not include(origin, destination):
             continue
         if (gate, target) in seen:
             raise ValueError(f"{path.name}: duplicate enabled teleport link {gate} → {target}")

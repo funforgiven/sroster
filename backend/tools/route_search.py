@@ -65,6 +65,20 @@ class WorldPoint:
         return ox + x / 10, oy + y / 10, None if z is None else z / 10
 
 
+def manifest_point(raw, *, cave=False):
+    if not isinstance(raw, dict) or set(raw) != {"region", "x", "y", "z"}:
+        raise ValueError("Invalid teleport position")
+    region = raw["region"]
+    if type(region) is not int or not 0 < region <= 65535 or raw["z"] is None:
+        raise ValueError("Teleport positions need a native region and height")
+    if cave and region >= CAVE_BIT:
+        return WorldPoint.from_cave(region, raw["x"], raw["y"], raw["z"])
+    point = WorldPoint.from_world(raw["x"], raw["y"], raw["z"])
+    if point.region != region:
+        raise ValueError("Teleport position is outside its native region")
+    return point
+
+
 @dataclass(frozen=True, slots=True)
 class Site:
     face: Face

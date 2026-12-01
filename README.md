@@ -129,6 +129,12 @@ To prepare the native geometry evidence for walk-on cave portals, use the matchi
 python backend/tools/import_teleport_events.py --server Legion --client-assets /path/to/exported-Data --source /path/to/exported-textdata --destination .local/routes/Legion-teleport-events.json
 ```
 
+Join the cave and walk-on event catalogs with the matching phBot database to prepare directed teleport links. Omit `--events` to prepare only links with independently observed object boarding. The output preserves both boarding mechanisms and is separate from the outdoor and Job catalogs. [Cave teleport catalog](docs/api.md#native-cave-teleport-catalog)
+
+```sh
+python backend/tools/import_cave_teleports.py --server Legion --catalog /path/to/Legion.db3 --source /path/to/exported-textdata --caves .local/routes/Legion-caves.json --events .local/routes/Legion-teleport-events.json --destination .local/routes/Legion-cave-teleports.json
+```
+
 ## Configure native item art
 
 With Pillow installed, import locally exported client textures using the matching phBot `Data` catalog and exact roster server name. Point `--source` to the texture directory relative to the catalog’s `items.icon` paths.

@@ -10,19 +10,8 @@ from route_cave_search import CaveRouteSearch
 from route_cave_walk import WalkingDungeon
 from route_dungeon import CAVE_BIT, read_dungeon
 from route_objects import ObjectCatalog
-from route_search import TELEPORT_WAIT_MS, RouteSearch, Teleport, WorldPoint
+from route_search import TELEPORT_WAIT_MS, RouteSearch, Teleport, WorldPoint, manifest_point
 from route_terrain import read_section
-
-
-def manifest_point(raw):
-    if not isinstance(raw, dict) or set(raw) != {"region", "x", "y", "z"}:
-        raise ValueError("Invalid teleport position")
-    if raw["z"] is None:
-        raise ValueError("Teleport positions require native heights")
-    point = WorldPoint.from_world(raw["x"], raw["y"], raw["z"])
-    if type(raw["region"]) is not int or point.region != raw["region"]:
-        raise ValueError("Teleport position is outside its native region")
-    return point
 
 
 def ferry_network(raw, server):

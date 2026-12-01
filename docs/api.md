@@ -558,6 +558,12 @@ An event rim must form a closed loop with usable native triangles on opposite si
 
 The private v1 catalog supplies event crossing geometry. A complete route edge still needs the matching directed teleport record, fare, restrictions, arrival and confirmed phBot traversal behavior. Ordinary teleporter boarding and walk-on events have distinct native sources. [phBot script commands](https://guide.phbot.org/phbot/script-commands) · [phBot route generation](https://plugins.phbot.org/phbot-api/paths)
 
+### Native cave teleport catalog
+
+`backend/tools/import_cave_teleports.py` joins the exact server's qualified cave regions and optional event crossings with the matching Media teleport tables and phBot Data catalog. It checks the default world, native station ID, model, exact code, arrival region and XY, directed gold and recognized restrictions. It normalizes signed cave regions to unsigned IDs and retains the native display name and code, including the lowercase letter and hyphen used by some Qin-Shi identifiers. Object boarding requires an independently matching native placement. The importer treats a cave station with an all-zero native arrival triple as outbound-only until another source confirms its arrival. [phBot teleport lookup](https://plugins.phbot.org/phbot-api/teleport)
+
+A model-zero departure uses matching named event crossings when the native source has exactly one enabled destination. The catalog preserves each approach and trigger pair separately from the destination's arrival, including when the outdoor placement and arrival use different sections. It omits unqualified cave regions, ambiguous event departures and unknown restrictions. This private v1 catalog records `kind: "cave_teleports"`, `stations` and directed `links`. It supplies the data for cross-region waypoints. Walk-on script behavior still requires matching phBot evidence.
+
 ## Recurring gameplay schedules
 
 Each occurrence checks current gameplay access, report freshness and the capability for its exact action. An all-owned schedule skips individually ineligible reporters. The schedule’s last count records how many commands it queued.
