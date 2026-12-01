@@ -50,7 +50,7 @@ export type HistoryEvent = {
   drop_item?: {
     source: string;
     category: Exclude<ItemCategory, "all"> | null;
-    facts?: ItemFacts;
+    facts?: ItemFacts & { blue_options?: number };
   } | null;
   character_id: number;
   character: string;

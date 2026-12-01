@@ -290,7 +290,7 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
             INSERT INTO character_events(id,character,event_key,at,kind,label,amount) VALUES
                 (10,1,'drop',100,'rare_drop','Mirage Bow',4188),(11,1,'level',100,'level_up','Level up',45),
                 (12,1,'unknown',100,'drop',NULL,25),(13,1,'literal',100,'drop','Unknown item',26);
-            INSERT INTO drop_items(event,source,category,facts) VALUES(10,'equipment','weapons','{"level":80,"cash_item":true}');"#)?;
+            INSERT INTO drop_items(event,source,category,facts) VALUES(10,'equipment','weapons','{"level":80,"cash_item":true,"blue_options":0}');"#)?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
@@ -325,11 +325,21 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
     let drop = as_json(&get("drop/10", &friend).await.2);
     assert_eq!(drop["item"]["rare"], true);
     assert_eq!(drop["item"]["category"], "weapons");
+    assert_eq!(drop["item"]["blue_options"], 0);
     assert_eq!(drop["item"]["facts"], serde_json::json!({"level":80,"cash_item":true}));
+    let drop_picture = format!("drop/10/picture?expected={}&theme=dark&show_name=false",
+        drop["fingerprint"].as_str().unwrap());
+    assert_eq!(get(&drop_picture, &friend).await.0, 200);
+    app.db(|db| {
+        db.execute("UPDATE drop_items SET facts=json_set(facts,'$.blue_options',3) WHERE event=10", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(get(&drop_picture, &friend).await.0, 409);
     assert_eq!(get("drop/11", &friend).await.0, 404);
     let unnamed = as_json(&get("drop/12", &friend).await.2);
     assert_eq!(unnamed["item"]["name"], "Unknown item");
     assert_eq!(unnamed["item"]["name_known"], false);
+    assert!(unnamed["item"].get("blue_options").is_none());
     assert!(as_json(&get("drop/13", &friend).await.2)["item"].get("name_known").is_none());
     let unnamed_path = format!("drop/12/picture?expected={}&theme=dark&show_name=false&locale=tr",
         unnamed["fingerprint"].as_str().unwrap());

@@ -20,6 +20,7 @@ export const inventoryCopy = {
   maxStack: ["Max stack", "Yığın sınırı", "Maximale Stapelgröße", "Tamaño máximo de la pila", "Pilha máxima"],
   cashItem: ["Cash item", "Mağaza eşyası", "Shopgegenstand", "Objeto de la tienda", "Item da loja"],
   rarity: ["Rarity", "Nadirlik", "Seltenheit", "Rareza", "Raridade"],
+  blueOptions: ["Blue attributes", "Mavi özellikler", "Blaue Attribute", "Atributos azules", "Atributos azuis"],
   goldPerItem: ["Gold per item", "Eşya başına altın", "Gold pro Gegenstand", "Oro por objeto", "Ouro por item"],
   totalGold: ["Total gold", "Toplam altın", "Gold gesamt", "Oro total", "Ouro total"],
   yes: ["Yes", "Evet", "Ja", "Sí", "Sim"],

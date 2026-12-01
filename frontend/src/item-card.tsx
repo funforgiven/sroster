@@ -22,6 +22,7 @@ export type CardItem = {
   unit_gold?: number | null;
   total_gold?: string | null;
   rare?: boolean | null;
+  blue_options?: number;
   facts?: ItemFacts;
 };
 export type CardTarget = { character: number; source: string; index: number };
@@ -62,6 +63,7 @@ export function ItemCard({
     ["maxStack", item.facts?.max_stack],
     ["cashItem", item.facts?.cash_item == null ? null : t(item.facts.cash_item ? "yes" : "no")],
     ["rarity", rarity == null ? null : t(rarity ? "rare" : "standard")],
+    ["blueOptions", item.blue_options],
     ["goldPerItem", unitPrice(item, locale)],
     ["totalGold", stackPrice(item, locale)],
     ["drop", item.rare == null ? null : t(item.rare ? "rare" : "standard")],

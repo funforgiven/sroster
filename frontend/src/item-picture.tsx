@@ -20,6 +20,7 @@ function sameItem(expected: CardItem, current: CardItem) {
       return (Object.keys(expected.facts ?? {}) as (keyof ItemFacts)[]).every((fact) =>
         expected.facts?.[fact] === current.facts?.[fact]);
     }
+    if (key === "blue_options") return expected.blue_options === current.blue_options;
     return !(key in current) || expected[key] == null || expected[key] === current[key];
   });
 }

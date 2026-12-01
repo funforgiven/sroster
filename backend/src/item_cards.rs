@@ -37,6 +37,8 @@ struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     total_gold: Option<String>,
     rare: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blue_options: Option<u8>,
     #[serde(default, deserialize_with = "crate::items::Facts::deserialize", skip_serializing_if = "Option::is_none")]
     facts: Option<crate::items::Facts>,
 }
@@ -83,6 +85,7 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
         )?,
         "drop" => db.query_row(
             "SELECT json_object('name',coalesce(e.label,'Unknown item'),'model',e.amount,'category',d.category,'facts',json(d.facts),
+                    'blue_options',json_extract(d.facts,'$.blue_options'),
                     'name_known',json(CASE WHEN e.label IS NULL THEN 'false' ELSE 'null' END),
                     'rare',json(CASE e.kind WHEN 'rare_drop' THEN 'true' ELSE 'false' END))
              FROM character_events e LEFT JOIN drop_items d ON d.event=e.id

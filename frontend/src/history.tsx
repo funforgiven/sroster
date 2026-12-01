@@ -92,7 +92,8 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
       </>
     );
   }
-  if (view === "Drops")
+  if (view === "Drops") {
+    const { blue_options, ...facts } = event.drop_item?.facts ?? {};
     return (
       <>
         <td>
@@ -107,7 +108,8 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
               name_known: event.label == null ? false : undefined,
               model: event.amount,
               category: event.drop_item?.category,
-              facts: event.drop_item?.facts,
+              blue_options,
+              facts,
               rare: event.kind === "rare_drop",
             }}
           />
@@ -121,6 +123,7 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
         <td>{t(event.kind === "rare_drop" ? "rare" : "standard")}</td>
       </>
     );
+  }
   return (
     <>
       <td>{eventKindLabel(event.kind, locale)}</td>

@@ -99,6 +99,7 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
         (text.cash_item, item.facts.as_ref().and_then(|facts| facts.cash_item)
             .map(|value| if value { text.yes } else { text.no }.to_owned())),
         (text.rarity, rarity.map(rarity_value)),
+        (text.blue_options, item.blue_options.map(|value| number(u64::from(value)))),
         (text.gold_per_item, item.unit_gold.map(number)),
         (text.total_gold, item.total_gold.as_deref().and_then(|total| total.parse::<u64>().ok()).map(number)),
         (text.drop, item.rare.map(rarity_value)),
@@ -196,5 +197,16 @@ mod tests {
         let item: Item = serde_json::from_str(r#"{"name":"Potion","facts":{"rare":1}}"#).unwrap();
         let (picture, _) = svg(&item, None, Theme::Light, Locale::En, false);
         assert!(!picture.contains(">Rarity</text>"));
+    }
+
+    #[test]
+    fn shows_known_drop_option_counts_including_zero() {
+        let mut item: Item = serde_json::from_str(r#"{"name":"Mirage Bow","blue_options":0}"#).unwrap();
+        let (picture, _) = svg(&item, None, Theme::Dark, Locale::Tr, false);
+        assert!(picture.contains(">Mavi özellikler</text>"));
+        assert!(picture.contains(">0</text>"));
+        item.blue_options = None;
+        let (picture, _) = svg(&item, None, Theme::Dark, Locale::Tr, false);
+        assert!(!picture.contains(">Mavi özellikler</text>"));
     }
 }
