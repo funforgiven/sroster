@@ -292,6 +292,9 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
         return false;
     }
     if let Some(panel) = crate::profile_settings::Panel::for_action(action) {
+        if super::matching_password::is_edit(parameters) {
+            return super::matching_password::enabled(panel, parameters, report);
+        }
         return crate::profile_settings::edit_enabled(panel, parameters, report);
     }
     if super::alchemy::ACTIONS.contains(&action) {

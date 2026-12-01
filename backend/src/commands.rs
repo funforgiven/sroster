@@ -1,6 +1,7 @@
 mod actions;
 pub(crate) mod guild_donation;
 pub(crate) mod guild_invite;
+pub(crate) mod matching_password;
 mod training_script;
 pub(crate) mod alchemy;
 pub(crate) mod mastery;
@@ -107,7 +108,7 @@ pub async fn list(
         let tx=db.transaction()?;
         let (owner,account):(i64,Option<i64>)=tx.query_row(&format!("SELECT c.owner_id,c.account_id FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
         let mut q=tx.prepare(&format!("SELECT id,action,{RECEIPT_STATUS},
-            created,completed,parameters,arrival_observed FROM gameplay_commands g WHERE target=?1 AND (?2 OR EXISTS
+            created,completed,json_remove(parameters,'$.password_proof'),arrival_observed FROM gameplay_commands g WHERE target=?1 AND (?2 OR EXISTS
               (SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS ?3))
               AND (NOT {SHARED_PICK_RECEIPT} OR (?2 AND g.actor=?4))
               AND (?5 IS NULL OR g.id=?5) ORDER BY rowid DESC LIMIT 20"))?;
@@ -196,6 +197,9 @@ fn stored_json(raw: String) -> rusqlite::Result<Value> {
 }
 
 fn matches_saved_frame(db: &Connection, action: &str, actor: i64, character: i64, parameters: &Value) -> Result<bool> {
+    if matching_password::is_edit(parameters) {
+        return matching_password::matches_frame(db, action, character, parameters);
+    }
     if action == training_script::ACTION {
         return training_script::Assignment::parse(parameters.clone())?.matches_saved_target(db, character);
     }
@@ -247,6 +251,7 @@ pub async fn next(
     Json(me): Json<Target>,
 ) -> Result<Json<Value>> {
     let hash = crate::telemetry::installation_hash(&headers)?;
+    let secrets = app.matching_passwords.clone();
     let command=app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (installation,id)=target(&tx,&hash,&me.server,&me.name)?;
@@ -255,7 +260,8 @@ pub async fn next(
             let row:Option<(String,String,i64,i64,Value)>=tx.query_row("SELECT id,action,actor,expires,parameters FROM gameplay_commands
                 WHERE target=?1 AND installation=?2 AND status='queued' AND expires>unixepoch() ORDER BY rowid LIMIT 1",
                 params![id,installation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,stored_json(r.get(4)?)?))).optional()?;
-            let Some((cmd,action,actor,expires,parameters))=row else {tx.commit()?; return Ok(Value::Null);};
+            let Some((cmd,action,actor,expires,mut parameters))=row else {tx.commit()?; return Ok(Value::Null);};
+            let password_change = matching_password::is_edit(&parameters);
             let access = command_access(&action, &parameters);
             let latest=tx.query_row(&format!("SELECT c.latest FROM sroster_character c WHERE {access} AND c.id=?2
                 AND EXISTS(SELECT 1 FROM command_accounts a WHERE a.command=?3 AND a.account IS c.account_id)"),
@@ -263,9 +269,18 @@ pub async fn next(
             if !latest.is_some_and(|report|actions::enabled(&action,&parameters,&report))
                 || !matches_saved_frame(&tx, &action, actor, id, &parameters)?
             {
+                if password_change { secrets.discard(&cmd); }
                 tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
                 continue;
             }
+            let password = if password_change {
+                let Some(password) = secrets.take(&tx, &cmd, actor)? else {
+                    tx.execute("UPDATE gameplay_commands SET status='cancelled',completed=unixepoch() WHERE id=?1",[cmd])?;
+                    continue;
+                };
+                if let Some(fields) = parameters.as_object_mut() { fields.remove("password_proof"); }
+                Some(password)
+            } else { None };
             let script = if action == training_script::ACTION {
                 match training_script::source(&tx, actor, id, &parameters) {
                     Ok(script) => script,
@@ -281,6 +296,9 @@ pub async fn next(
             let mut result=json!({"id":cmd,"action":action,"parameters":parameters,"expires":expires,"server":me.server,"name":me.name});
             if let Some(script) = script {
                 result["script"]=json!(script);
+            }
+            if let Some(password) = password {
+                result["matching_password"] = json!(password);
             }
             return Ok(result);
         }
@@ -306,7 +324,8 @@ pub async fn ack(
             "UPDATE gameplay_commands SET status=?1,completed=unixepoch(),arrival_observed=?7
              WHERE id=?2 AND target=?3 AND installation=?4 AND status='dispatched'
                 AND (NOT ?7 OR (action='reverse_return' AND json_extract(parameters,'$.mode')='place' AND expires>unixepoch()))
-                AND (action NOT IN (?5,?6,'reverse_return') OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
+                AND ((action NOT IN (?5,?6,'reverse_return') AND json_type(parameters,'$.password_change') IS NULL)
+                    OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
                     ON c.id=?3 AND c.account_id IS a.account WHERE a.command=?2)) RETURNING action",
             params![state, cmd, id, install, guild_donation::ACTION, guild_invite::ACTION, result.arrival_observed], |r|r.get(0)
         ).optional()?;

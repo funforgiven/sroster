@@ -957,6 +957,45 @@ def academy_revision(session, profile, values):
     return mastery_revision(session, "academy:" + profile, values)
 
 
+MATCHING_PASSWORD_FIELDS = {
+    "party": ("Party", "Password", "Require Password"),
+    "academy": ("Academy", "Matching Password", "Matching Require Password"),
+}
+
+
+def matching_password_state(saved, panel):
+    section, password_field, require_field = MATCHING_PASSWORD_FIELDS[panel]
+    native = profile_section(saved, section)
+    if isinstance(native, dict) and isinstance(native.get(password_field), str) and type(native.get(require_field)) is bool:
+        return native[password_field], native[require_field]
+
+
+def matching_password_revision(session, profile, panel, saved):
+    state = matching_password_state(saved, panel)
+    if state is not None:
+        return mastery_revision(session, "matching-password:" + panel + ":" + profile, state)
+
+
+def prepare_matching_password(command, saved, session):
+    params = command["parameters"]
+    panel = command["action"][4:]
+    profile = params["profile"]
+    state = matching_password_state(saved, panel)
+    if state is None or params["expected_revision"] != matching_password_revision(session, profile, panel, saved):
+        return None
+    value = command.get("matching_password")
+    if not isinstance(value, str) or len(value.encode("utf-16-le")) > 128:
+        return None
+    if params["password_change"] != ("replace" if value else "clear") or (not value and state[1]):
+        return None
+    if (value and not value.strip()) or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in value):
+        return None
+    updated = deepcopy(saved)
+    section, password_field, _ = MATCHING_PASSWORD_FIELDS[panel]
+    updated[section][password_field] = value
+    return matching_password_revision(session, profile, panel, updated), updated
+
+
 def guild_revision(session, profile, values):
     return mastery_revision(session, "guild:" + profile, values)
 
@@ -7505,6 +7544,10 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             revision = fingerprint(data["game_session"], active_profile, values)
             data[panel + "_edit_revision"] = revision
             data[panel + "_edit_keys"] = sorted(values)
+            if panel in MATCHING_PASSWORD_FIELDS:
+                secret_revision = matching_password_revision(data["game_session"], active_profile, panel, profile)
+                if secret_revision is not None:
+                    data[panel + "_password_revision"] = secret_revision
             if panel == "attack":
                 data["attack_player_list_edit"] = True
                 data["attack_skill_list_edit"] = True
@@ -9179,6 +9222,12 @@ def profile_write_spec(command):
     return PROFILE_WRITES[command["action"]]
 
 
+def matching_password_edit(command):
+    return (command.get("action") in ("set_party", "set_academy")
+            and isinstance(command.get("parameters"), dict)
+            and command["parameters"].get("password_change") in ("replace", "clear"))
+
+
 PROFILE_FIELD_WRITES = {
     "set_protection": (protection_fields, protection_revision, edit_protection),
     "set_attack": (attack_fields, attack_revision, edit_attack),
@@ -9257,6 +9306,8 @@ def prepare_profile_edit(config, me, command, saved):
     profile = params["profile"]
     session = game_session_id(game_epoch)
     expected = params["expected_revision"]
+    if matching_password_edit(command):
+        return prepare_matching_password(command, saved, session)
     if command["action"] == "assign_training_script":
         if params.get("scope") == "lure":
             return prepare_lure_script(config, me, command, saved, session)
@@ -9302,6 +9353,8 @@ class ProfileWriter:
         required = {"profile", "expected_revision", *arguments}
         if not isinstance(parameters, dict):
             return False
+        if matching_password_edit(command):
+            required = {"profile", "expected_revision", "password_change"}
         if command["action"] == "assign_training_script" and "local_script_id" in parameters:
             required.add("local_script_id")
         if set(parameters) != required:
@@ -9324,7 +9377,7 @@ class ProfileWriter:
         if edit is None:
             return False
         if ((command["action"] == "restore_profile_backup" and edit[0] == parameters["expected_revision"])
-                or (command["action"] == "assign_training_script" and edit[1] == saved)):
+                or ((command["action"] == "assign_training_script" or matching_password_edit(command)) and edit[1] == saved)):
             return True
         if marker.exists() and profile_recovery_marker(marker, me) is not None:
             self.cleanup(hold, marker)
@@ -9423,6 +9476,7 @@ class ProfileWriter:
                         job["desired"] = self.patch(job, me)
                     except (OSError, ValueError, RuntimeError):
                         pass
+                job["command"].pop("matching_password", None)
                 job["stage"] = "restore"
                 job["until"] = time.monotonic() + 15
             self.restore(job["profile"])
@@ -9447,6 +9501,8 @@ class ProfileWriter:
         elif command["action"] == "assign_training_script":
             observed = (lure_script_path(saved) if command["parameters"].get("scope") == "lure"
                         else editable_training_areas(saved))
+        elif matching_password_edit(command):
+            observed = matching_password_revision(game_session_id(game_epoch), job["profile"], command["action"][4:], saved)
         else:
             field_write = PROFILE_FIELD_WRITES.get(command["action"])
             reader = field_write[0] if field_write is not None else saved_mastery

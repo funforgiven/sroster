@@ -493,6 +493,8 @@ fn router(state: db::App) -> Router {
             "/api/characters/{id}/commands",
             get(commands::list).post(commands::queue),
         )
+        .route("/api/characters/{id}/matching-password", post(commands::matching_password::queue)
+            .layer(axum::extract::DefaultBodyLimit::max(4096)))
         .with_state(state)
         .layer(middleware::from_fn(response_headers))
 }
@@ -550,7 +552,7 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/chat/messages", post(chat::ingest))
         .route("/v1/chat/send/next", post(chat::outgoing::next))
         .route("/v1/chat/send/{id}/ack", post(chat::outgoing::ack))
-        .route("/v1/commands/next", post(commands::next))
+        .route("/v1/commands/next", post(commands::next).layer(middleware::from_fn(response_headers)))
         .route("/v1/commands/{id}/ack", post(commands::ack))
         .route("/v1/routes/next", post(map::native::next))
         .route(

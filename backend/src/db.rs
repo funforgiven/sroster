@@ -27,6 +27,7 @@ pub struct App {
     pub(crate) job_routes: Option<Arc<crate::map::native::job::Planner>>,
     pub(crate) item_art: Option<Arc<crate::item_cards::art::Art>>,
     pub(crate) native_assets: Option<Arc<crate::native_assets::Assets>>,
+    pub(crate) matching_passwords: Arc<crate::commands::matching_password::Secrets>,
     pub(crate) recipient_email_key: Option<Arc<ring::hmac::Key>>,
 }
 
@@ -351,6 +352,7 @@ impl App {
             job_routes: None,
             item_art: None,
             native_assets: None,
+            matching_passwords: Arc::new(crate::commands::matching_password::Secrets::new()),
             recipient_email_key: std::env::var("SROSTER_OIDC_CLIENT_SECRET").ok()
                 .filter(|secret| !secret.is_empty())
                 .map(|secret| Arc::new(crate::sharing::recipients::email_key(&secret))),

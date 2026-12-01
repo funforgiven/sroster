@@ -8,7 +8,7 @@
   {"section":"Options","group":"Graduation","key":"academy.Auto Graduate","label":"Auto graduate from the academy","unit":"toggle"},
   {"section":"Options","group":"Graduation","key":"academy.Auto Graduate Level","label":"Graduate level","unit":"level","max":255},
   {"section":"Options","group":"Password","key":"academy.Matching Require Password","label":"Require academy password","unit":"toggle"},
-  {"section":"Options","group":"Password","key":"academy.password_status","label":"Academy password","unit":"choice","choices":[{"value":"configured","label":"Configured in phBot","read_only":true},{"value":"missing","label":"Set a password in phBot to require one","read_only":true}]},
+  {"section":"Options","group":"Password","key":"academy.password_status","label":"Academy password","unit":"choice","choices":[{"value":"configured","label":"Configured in phBot","read_only":true},{"value":"missing","label":"Missing","read_only":true}]},
   {"section":"Matching","group":"Auto form","key":"academy.Matching Title","label":"Title","unit":"text","max":64},
   {"section":"Matching","group":"Auto form","key":"academy.Auto Form Matching","label":"Auto form academy matching","unit":"toggle"},
   {"section":"Matching","group":"Auto form","key":"academy.matching_role","label":"Matching role","unit":"choice","choices":[{"value":"apprentice","label":"Apprentice"},{"value":"assistant","label":"Assistant"},{"value":"unset","label":"No native role selected","read_only":true},{"value":"conflict","label":"Both native roles selected","read_only":true}]},

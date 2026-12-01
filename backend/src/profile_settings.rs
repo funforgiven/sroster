@@ -255,6 +255,11 @@ impl Panel {
             if !keys.is_empty() {
                 out.insert(revision_key.into(), json!(revision));
                 out.insert(keys_key.into(), json!(keys));
+                if let Some(key) = crate::commands::matching_password::revision_key(self)
+                    && let Some(revision) = input.get(key).and_then(Value::as_str).filter(|v| hex_revision(v))
+                {
+                    out.insert(key.into(), json!(revision));
+                }
             }
         }
     }
@@ -666,21 +671,25 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
         let flower_columns = if training {
             "p.flowers, CASE WHEN p.flower_revision=json_extract(c.latest,'$.training_flowers_edit_revision') THEN p.flower_revision END"
         } else { "NULL, NULL" };
+        let password_column = crate::commands::matching_password::revision_key(panel)
+            .map(|key| format!("CASE WHEN p.revision=json_extract(c.latest,'$.{revision_key}')
+                THEN json_extract(c.latest,'$.{key}') END"))
+            .unwrap_or_else(|| "NULL".into());
         let sql=format!("SELECT json_extract(c.latest,'$.profile'),p.at,p.settings,
             CASE WHEN p.revision=json_extract(c.latest,'$.{revision_key}') THEN p.revision END,
             {areas_column},{area_revision_column},{condition_columns},{flower_columns},coalesce(json_extract(c.latest,'$.attack_player_list_edit'),0),
             coalesce(json_extract(c.latest,'$.attack_skill_list_edit'),0),
             coalesce(json_extract(c.latest,'$.attack_lure_member_edit'),0),
-            coalesce(json_extract(c.latest,'$.attack_nearby_buff_member_edit'),0)
+            coalesce(json_extract(c.latest,'$.attack_nearby_buff_member_edit'),0),{password_column}
             FROM sroster_character c LEFT JOIN {table} p
             ON p.character=c.id AND p.installation=c.installation_id AND p.account IS c.account_id AND p.profile=json_extract(c.latest,'$.profile')
             WHERE {VISIBLE} AND c.id=?2");
         let (profile,at,settings,revision,areas,area_revision,conditions,condition_revision,flowers,flower_revision,
-             membership):
+             membership,password_revision):
             (Option<String>,Option<i64>,Option<String>,Option<String>,Option<String>,Option<String>,
-             Option<String>,Option<String>,Option<String>,Option<String>,AttackMembership)=
+             Option<String>,Option<String>,Option<String>,Option<String>,AttackMembership,Option<String>)=
             db.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,
-                r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,AttackMembership::read(r,10)?)))?;
+                r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,AttackMembership::read(r,10)?,r.get(14)?)))?;
         let values:Option<Value>=settings.map(|raw|serde_json::from_str(&raw)).transpose().map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Profile settings unavailable."))?;
         let mut skills = BTreeMap::new();
         if matches!(panel, Panel::Attack) && let Some((profile, values)) = profile.as_deref().zip(values.as_ref()) {
@@ -711,6 +720,9 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
         }
         if matches!(panel, Panel::Attack) && membership.skills && let Some(profile) = profile.as_deref() {
             result["skill_options"] = json!(crate::activity::combat_skill_options(db, id, profile)?);
+        }
+        if let Some(password_revision) = password_revision {
+            result["matching_password_revision"] = json!(password_revision);
         }
         if training {
             let areas=areas.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()

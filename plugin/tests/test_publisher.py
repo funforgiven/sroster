@@ -4460,6 +4460,8 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(set(observed), {field["key"] for field in json.loads(catalog.read_text())})
         self.assertEqual(report["academy_edit_keys"], sorted(observed))
         self.assertEqual(frame["revision"], report["academy_edit_revision"])
+        self.assertEqual(report["academy_password_revision"], self.plugin.matching_password_revision(
+            report["game_session"], "Hunt", "academy", native))
         self.assertEqual(observed["academy.accept_mode"], "all")
         self.assertEqual(observed["academy.invite_mode"], "all")
         self.assertEqual(observed["academy.matching_role"], "apprentice")
@@ -4684,6 +4686,38 @@ class PublisherTests(unittest.TestCase):
         incomplete_fields = self.plugin.party_fields(incomplete)
         self.assertIsNone(self.plugin.edit_party(incomplete, incomplete_fields, {"party.matchingStartLvl": 5}))
         self.assertIsNotNone(self.plugin.edit_party(incomplete, incomplete_fields, {"party.MatchingTitle": "Updated"}))
+
+    def test_matching_password_edits_recheck_exact_native_state_and_keep_other_fields(self):
+        plugin = self.plugin
+        session = plugin.game_session_id(plugin.game_epoch)
+        native = {"Party": {"Password": "local party fixture", "Require Password": True, "InviteList": ["^Blade$"]},
+                  "Academy": {"Matching Password": "local academy fixture", "Matching Require Password": False}}
+
+        def command(panel, saved, password):
+            return {"action": f"set_{panel}", "matching_password": password,
+                    "parameters": {"profile": "Hunt", "password_change": "replace" if password else "clear",
+                                   "expected_revision": plugin.matching_password_revision(session, "Hunt", panel, saved)}}
+
+        replacement = "passphrase 船"  # A native string, without normalizing its code points.
+        change = command("party", native, replacement)
+        expected, updated = plugin.prepare_profile_edit(self.config, {}, change, native)
+        self.assertEqual(updated, {**native, "Party": {**native["Party"], "Password": replacement}})
+        self.assertEqual(expected, plugin.matching_password_revision(session, "Hunt", "party", updated))
+        self.assertNotIn(replacement, json.dumps(plugin.party_fields(updated)))
+        self.assertIsNone(plugin.prepare_profile_edit(self.config, {}, change, updated))
+        self.assertIsNone(plugin.prepare_profile_edit(self.config, {}, command("party", native, ""), native))
+        for invalid in ("   ", "bad\nvalue", "🚀" * 33):
+            self.assertIsNone(plugin.prepare_profile_edit(self.config, {}, command("party", native, invalid), native))
+
+        clear = command("academy", native, "")
+        _, emptied = plugin.prepare_profile_edit(self.config, {}, clear, native)
+        self.assertEqual(emptied, {**native, "Academy": {**native["Academy"], "Matching Password": ""}})
+        self.assertEqual(plugin.academy_fields(emptied)["academy.password_status"], "missing")
+        required = {**native, "Academy": {**native["Academy"], "Matching Require Password": True}}
+        self.assertIsNone(plugin.prepare_profile_edit(self.config, {}, clear, required))
+        legacy = {**native, "Academy": {"Matching Require Password": False}}
+        self.assertIsNone(plugin.matching_password_revision(session, "Hunt", "academy", legacy))
+        self.assertIsNone(plugin.prepare_profile_edit(self.config, {}, clear, legacy))
 
     def test_party_type_reads_only_the_verified_locale_and_preserves_the_native_value(self):
         native = {"Party": {"PartyInviteType": 3, "PartyAllowInvite": False}}

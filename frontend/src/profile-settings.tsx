@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
+import { MatchingPasswordEditor } from "./matching-password";
 import { profileLabel } from "./native-selection";
 import { useSocial } from "./social";
 
@@ -59,6 +60,7 @@ export type SavedTrainingFlowers = { enabled: boolean | null; slots: (FlowerSlot
 type LureScript = {
   assigned: boolean;
   revision: string | null;
+  matching_password_revision?: string;
   local_scripts: { id: string; label: string }[] | null;
 };
 type Profile = {
@@ -568,6 +570,7 @@ export function useSavedProfileSettings(id: string, character: Character, panel:
       panel === "training" ? character.saved_training_script_revision : null,
       panel === "training" ? character.training_conditions_edit_revision : null,
       panel === "training" ? character.training_flowers_edit_revision : null,
+      panel === "party" || panel === "academy" ? character[`${panel}_password_revision`] : null,
       panel === "attack" ? character.lure_script_revision : null],
     queryFn: () => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`),
     enabled: observe,
@@ -726,6 +729,14 @@ export function SavedProfileSettings({
   const revision = data?.revision;
   const editable = canWrite && character.online && profile != null && profile === character.profile
     && revision != null && revision === reportedRevision;
+  const passwordPanel = panel === "party" && section === "Matching" ? panel
+    : panel === "academy" && section === "Options" ? panel : null;
+  const passwordEditor = visible && canWrite && passwordPanel && <MatchingPasswordEditor key={`${id}:${passwordPanel}`}
+    id={id} name={character.name} panel={passwordPanel} profile={profile ?? null} csrf={csrf}
+    revision={editable && !query.error ? data?.matching_password_revision ?? null : null}
+    configured={data?.values?.[`${passwordPanel}.password_status`] === "configured"}
+    required={data?.values?.[passwordPanel === "party" ? "party.Require Password" : "academy.Matching Require Password"] === true}
+    busy={save.blocked || !editable} />;
   const content = query.error ? <p role="alert">{query.error.message}</p> : !data ? (
     <p role="status">Loading profile…</p>
   ) : <div className="stack">
@@ -765,16 +776,16 @@ export function SavedProfileSettings({
   </div>;
   if (externalSection !== undefined) {
     return <div hidden={!visible}>
-      <section className="profile-settings" aria-label={`${title} ${section.toLowerCase()}`}>{content}</section>
+      <section className="profile-settings" aria-label={`${title} ${section.toLowerCase()}`}>{content}{passwordEditor}</section>
     </div>;
   }
   if (expanded) {
-    return <section className="profile-settings" aria-label={`Saved ${title.toLowerCase()} settings`}>{content}</section>;
+    return <section className="profile-settings" aria-label={`Saved ${title.toLowerCase()} settings`}>{content}{passwordEditor}</section>;
   }
   return (
     <details className="panel profile-settings" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Saved {title.toLowerCase()} settings</summary>
-      {open && content}
+      {open && <>{content}{passwordEditor}</>}
     </details>
   );
 }

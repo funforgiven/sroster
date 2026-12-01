@@ -125,7 +125,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
     ("progress", "SELECT character,account,at,since,from_level,level,xp_gain,levels_gain,sp_change,gold_change,kills,bot_seconds,job_xp_gain,job_levels_gain
         FROM progress_intervals WHERE character IN (SELECT id FROM owned) AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
-    ("commands", "SELECT g.id,c.id AS character,g.actor=?1 AS issued_by_me,g.action,CASE WHEN c.id IS NOT NULL THEN g.parameters END AS parameters,
+    ("commands", "SELECT g.id,c.id AS character,g.actor=?1 AS issued_by_me,g.action,
+        CASE WHEN c.id IS NOT NULL THEN json_remove(g.parameters,'$.password_proof') END AS parameters,
         RECEIPT_STATUS AS status,g.created,g.expires,g.completed,CASE WHEN c.id IS NOT NULL THEN
             IIF(g.arrival_observed,'true','false') END AS arrival_observed
         FROM gameplay_commands g LEFT JOIN owned c ON c.id=g.target

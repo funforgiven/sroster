@@ -23,7 +23,7 @@
   {"section":"Matching","key":"party.Matching Join Title","label":"Title to join","unit":"text","max":64},
   {"section":"Matching","key":"party.Block Players","label":"Block players outside the list (max 20)","unit":"toggle"},
   {"section":"Matching","key":"party.Require Password","label":"Require matching password","unit":"toggle"},
-  {"section":"Matching","key":"party.password_status","label":"Matching password","unit":"choice","choices":[{"value":"configured","label":"Configured in phBot","read_only":true},{"value":"missing","label":"Set a password in phBot to require one","read_only":true}]},
+  {"section":"Matching","key":"party.password_status","label":"Matching password","unit":"choice","choices":[{"value":"configured","label":"Configured in phBot","read_only":true},{"value":"missing","label":"Missing","read_only":true}]},
   {"section":"Taxi Options","group":"Settings","key":"taxi.Cost","label":"Cost per hour (gold)","unit":"count","max":100000000000},
   {"section":"Taxi Options","group":"Settings","key":"taxi.Kick","label":"Kick players when time is up","unit":"toggle"},
   {"section":"Taxi Options","group":"Settings","key":"taxi.Auto Add","label":"Add players who join through party matching","unit":"toggle"},
