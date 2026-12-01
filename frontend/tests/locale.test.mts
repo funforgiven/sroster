@@ -43,6 +43,7 @@ import { statisticsCopy } from "../src/lib/statistics-copy.ts";
 import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-format.ts";
 import { hudCopy, monsterRankCopy } from "../src/world3d/hud-copy.ts";
 import { viewerSettingsCopy } from "../src/world3d/settings-copy.ts";
+import { viewerCopy, viewerInventoryCopy } from "../src/world3d/viewer-copy.ts";
 
 function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
@@ -62,8 +63,8 @@ test("3D settings translate tab labels, graphics support, help and duration plac
   assert.equal(copyFor(viewerSettingsCopy, "pt-BR")("noWebgl"), "WebGL2 indisponível");
 });
 
-test("3D HUD captions and native rank mappings cover every language", () => {
-  for (const dictionary of [hudCopy, monsterRankCopy]) {
+test("3D HUD, consent, overlays and native rank mappings cover every language", () => {
+  for (const dictionary of [hudCopy, monsterRankCopy, viewerCopy, viewerInventoryCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {
@@ -75,6 +76,9 @@ test("3D HUD captions and native rank mappings cover every language", () => {
   assert.equal(copyFor(hudCopy, "es")("destinationCount", { count: "2" }), "2 destinos");
   assert.equal(copyFor(hudCopy, "de")("experience", { percent: "12,50 %" }), "Erfahrung 12,50 %");
   assert.equal(copyFor(monsterRankCopy, "pt-BR")("party_giant"), "Gigante de grupo");
+  assert.equal(copyFor(viewerCopy, "de")("teleportQueued", { name: "Jangan" }), "Teleport nach Jangan angefordert.");
+  assert.equal(copyFor(viewerCopy, "tr")("walkQueued", { x: "1.234", y: "-567" }), "X 1.234 · Y -567 konumuna yürüme isteği gönderildi.");
+  assert.equal(copyFor(viewerInventoryCopy, "pt-BR")("petTitle", { name: "Rooftrollen" }), "Rooftrollen · Bolsa do mascote");
 });
 
 test("schedule copy localizes recurrence and display times while keeping ISO days and the draft time", () => {

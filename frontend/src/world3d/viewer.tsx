@@ -17,6 +17,7 @@ import { assetCategory, assetCopy } from "./asset-copy";
 import { regionAssetRequest, type AssetRequestResponse } from "./asset-request";
 import { World3dEngine } from "./engine";
 import { World3dHud } from "./hud";
+import { hudCopy } from "./hud-copy";
 import { CharacterInventoryOverlay, PetInventoryOverlay } from "./overlays";
 import {
   broadcastViewer3dSync,
@@ -56,22 +57,28 @@ function randomRequestId(): string {
   });
 }
 
-function walkBlockedMessage(
+type ViewerToast = {
+  tone: "info" | "ok" | "warn" | "danger";
+  message: keyof typeof viewerCopy | Error;
+  values?: Record<string, string | number>;
+};
+
+function walkBlockedKey(
   reason: Scene3dSnapshot["capabilities"]["walk_blocked_reason"],
   locked: boolean,
-): string {
-  if (locked) return "Unlock your PIN before sending movement commands.";
+): keyof typeof viewerCopy {
+  if (locked) return "walkLocked";
   switch (reason) {
     case "bot_running":
-      return "Stop the bot before clicking the ground to walk.";
+      return "walkBotRunning";
     case "dead":
-      return "Cannot walk while the character is dead.";
+      return "walkDead";
     case "permission":
-      return "Gameplay access is required to walk this character.";
+      return "walkPermission";
     case "unavailable":
-      return "Ground walking is not enabled on this phBot publisher.";
+      return "walkDisabled";
     default:
-      return "Ground walking is currently unavailable.";
+      return "walkUnavailable";
   }
 }
 
@@ -87,6 +94,9 @@ export function World3dViewer({
   detached?: boolean;
 }) {
   const session = useSession();
+  const t = useCopy(viewerCopy);
+  const hud = useCopy(hudCopy);
+  const shell = useCopy(shellCopy);
   const assetText = useCopy(assetCopy);
   const locale = useLocale();
   const queryClient = useQueryClient();
@@ -113,14 +123,11 @@ export function World3dViewer({
   const [draftSettings, setDraftSettings] = useState<Viewer3dSettings | null>(null);
   const [draftPause, setDraftPause] = useState<number | null>(null);
   const [sessionDismissedTips, setSessionDismissedTips] = useState({ controls: false, appearance: false });
-  const [statusMessage, setStatusMessage] = useState<{
-    tone: "info" | "ok" | "warn" | "danger";
-    text: string;
-  } | null>(null);
+  const [statusMessage, setStatusMessage] = useState<ViewerToast | null>(null);
   const requestedScope = useRef<string | null>(null);
 
-  const showToast = useCallback((tone: "info" | "ok" | "warn" | "danger", text: string) => {
-    setStatusMessage({ tone, text });
+  const showToast = useCallback((tone: ViewerToast["tone"], message: ViewerToast["message"], values?: ViewerToast["values"]) => {
+    setStatusMessage({ tone, message, values });
   }, []);
 
   useEffect(() => {
@@ -368,7 +375,7 @@ export function World3dViewer({
       const snap = latestSceneRef.current;
       if (!snap) return;
       if (!snap.capabilities.can_walk || latestLockedRef.current || !latestCsrfRef.current) {
-        showToast("warn", walkBlockedMessage(snap.capabilities.walk_blocked_reason, latestLockedRef.current));
+        showToast("warn", walkBlockedKey(snap.capabilities.walk_blocked_reason, latestLockedRef.current));
         return;
       }
       const rx = Number(point.x.toFixed(2));
@@ -385,8 +392,8 @@ export function World3dViewer({
           },
         },
         {
-          onSuccess: () => showToast("ok", `Walking to (${Math.round(rx)}, ${Math.round(ry)})…`),
-          onError: (err) => showToast("danger", err instanceof Error ? err.message : "Could not send walk command."),
+          onSuccess: () => showToast("ok", "walkQueued", { x: Math.round(rx), y: Math.round(ry) }),
+          onError: (err) => showToast("danger", err instanceof Error ? err : "walkFailed"),
         },
       );
     },
@@ -398,7 +405,7 @@ export function World3dViewer({
       const snap = latestSceneRef.current;
       if (!snap) return;
       if (!snap.capabilities.can_teleport || locked || !csrf) {
-        showToast("warn", locked ? "Unlock your PIN to use teleports." : "Teleport control is unavailable.");
+        showToast("warn", locked ? "teleportLocked" : "teleportUnavailable");
         return;
       }
       sendCommand.mutate(
@@ -412,8 +419,8 @@ export function World3dViewer({
           },
         },
         {
-          onSuccess: () => showToast("ok", `Teleporting to ${destination.name}…`),
-          onError: (err) => showToast("danger", err instanceof Error ? err.message : "Could not use teleport."),
+          onSuccess: () => showToast("ok", "teleportQueued", { name: destination.name }),
+          onError: (err) => showToast("danger", err instanceof Error ? err : "teleportFailed"),
         },
       );
     },
@@ -488,7 +495,7 @@ export function World3dViewer({
       void document.exitFullscreen?.();
     } else {
       void el.requestFullscreen?.().catch(() => {
-        showToast("warn", "Browser fullscreen is unavailable in this window.");
+        showToast("warn", "fullscreenUnavailable");
       });
     }
   }, [showToast]);
@@ -609,12 +616,12 @@ export function World3dViewer({
       <div className="world3d-state-card" role="alert">
         <ShieldAlert size={20} aria-hidden="true" />
         <div>
-          <h3>{isGone ? "3D view unavailable" : "Could not load 3D scene"}</h3>
+          <h3>{t(isGone ? "unavailable" : "loadFailed")}</h3>
           <p><RequestErrorText error={sceneQuery.error} /></p>
           {detached && (
             <div className="actions">
               <Link to="/" className="world3d-back-link">
-                Back to roster
+                {shell("backToRoster")}
               </Link>
             </div>
           )}
@@ -626,34 +633,31 @@ export function World3dViewer({
   if (sceneQuery.isPending || consentQuery.isPending) {
     return (
       <div className="world3d-state-card" role="status">
-        <p>Preparing 3D view…</p>
+        <p>{t("preparing")}</p>
       </div>
     );
   }
 
   const snapshot = sceneQuery.data;
-  const resolvedName = snapshot?.character.name ?? characterName ?? `Character #${characterId}`;
+  const resolvedName = snapshot?.character.name ?? characterName ?? t("characterFallback", { id: String(characterId) });
 
   // First-open consent gate (`3D-FIRST-OPEN`)
   if (!consented) {
     return (
-      <section className="world3d-consent" aria-label="3D view first-open confirmation">
+      <section className="world3d-consent" aria-label={t("consentDialog")}>
         <div className="world3d-consent-card">
-          <span className="badge" data-tone="primary">3D viewer · First open</span>
-          <h2>Open {resolvedName} in 3D?</h2>
-          <p>
-            The first time you open a place in 3D, Sroster may transfer that region&apos;s game client terrain and
-            model files through phBot&apos;s asset worker if they are not already cached on the server. Unrelated files
-            and private configuration are never uploaded.
-          </p>
+          <span className="badge" data-tone="primary">{t("firstOpen")}</span>
+          <h2>{t("openCharacter", { name: resolvedName })}</h2>
+          <p>{t("consentHelp")}</p>
           <p className="world3d-consent-meta">
             {snapshot?.character.server ? `${snapshot.character.server} · ` : ""}
-            {snapshot?.character.zone ?? (currentRegion != null ? `Region ${currentRegion}` : "Current area")}
-            {snapshot?.assets.source === "configured"
-              ? " · Server 3D asset pack available"
+            {snapshot?.character.zone ?? (currentRegion != null ? hud("region", { id: String(currentRegion) }) : t("currentArea"))}
+            {" · "}
+            {t(snapshot?.assets.source === "configured"
+              ? "serverAssets"
               : snapshot?.assets.publisher_supply
-                ? " · phBot asset supply available"
-                : " · Procedural terrain fallback active"}
+                ? "phbotAssets"
+                : "proceduralActive")}
           </p>
           <label className="checkbox-option">
             <input
@@ -662,7 +666,7 @@ export function World3dViewer({
               disabled={locked}
               onChange={(e) => setRememberChoice(e.target.checked)}
             />
-            <span>Don&apos;t show this again{locked ? " (unlock PIN to remember across regions)" : ""}</span>
+            <span>{t("remember")}{locked && <> · {t("rememberLocked")}</>}</span>
           </label>
           {grantConsent.isError && <p role="alert"><RequestErrorText error={grantConsent.error} /></p>}
           <div className="actions">
@@ -671,7 +675,7 @@ export function World3dViewer({
               disabled={grantConsent.isPending || !csrf}
               onClick={() => grantConsent.mutate({ region: currentRegion, remember: rememberChoice })}
             >
-              {grantConsent.isPending ? "Opening…" : "Open the 3D view"}
+              {t(grantConsent.isPending ? "opening" : "openView")}
             </Button>
           </div>
         </div>
@@ -712,7 +716,7 @@ export function World3dViewer({
       data-detached={detached || undefined}
       data-cursor={hoverKind}
     >
-      <canvas ref={glCanvasRef} className="world3d-canvas" aria-label={`${resolvedName} 3D world view`} />
+      <canvas ref={glCanvasRef} className="world3d-canvas" aria-label={t("canvas", { name: resolvedName })} />
       <canvas ref={overlayCanvasRef} className="world3d-overlay-canvas" aria-hidden="true" />
 
       {snapshot && (
@@ -729,7 +733,12 @@ export function World3dViewer({
           detached={detached}
           locked={locked}
           actionBusy={sendCommand.isPending}
-          statusMessage={statusMessage}
+          statusMessage={statusMessage && {
+            tone: statusMessage.tone,
+            text: statusMessage.message instanceof Error ? <RequestErrorText error={statusMessage.message} /> :
+              t(statusMessage.message, Object.fromEntries(Object.entries(statusMessage.values ?? {})
+                .map(([key, value]) => [key, typeof value === "number" ? value.toLocaleString(locale) : value]))),
+          }}
           sessionDismissedTips={sessionDismissedTips}
           onClearSelected={() => setSelected(null)}
           onZoomIn={() => engineRef.current?.zoomBy(0.86)}
@@ -832,9 +841,9 @@ export function World3dViewer({
       {/* WebGL Context Lost Recovery */}
       {contextLost && (
         <div className="world3d-context-lost" role="alert">
-          <p>The browser paused the 3D graphics context.</p>
+          <p>{t("contextLost")}</p>
           <Button type="button" size="sm" onClick={() => setEngineEpoch((e) => e + 1)}>
-            Reload 3D
+            {t("reload")}
           </Button>
         </div>
       )}

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -16,7 +17,6 @@ import {
 } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { useCopy, useLocale, type Locale } from "../lib/locale";
-import { RequestErrorText } from "../request-error-text";
 import { hudCopy, monsterRankCopy } from "./hud-copy";
 import type {
   Scene3dSnapshot,
@@ -78,7 +78,7 @@ export function World3dHud({
   detached: boolean;
   locked: boolean;
   actionBusy: boolean;
-  statusMessage: { tone: "info" | "ok" | "warn" | "danger"; text: string } | null;
+  statusMessage: { tone: "info" | "ok" | "warn" | "danger"; text: ReactNode } | null;
   sessionDismissedTips: { controls: boolean; appearance: boolean };
   onClearSelected: () => void;
   onZoomIn: () => void;
@@ -401,7 +401,7 @@ export function World3dHud({
       <div className="world3d-hud-bottom">
         {statusMessage && (
           <div className="world3d-status-toast" role="status" data-tone={statusMessage.tone}>
-            {statusMessage.tone === "danger" ? <RequestErrorText error={statusMessage.text} /> : statusMessage.text}
+            {statusMessage.text}
           </div>
         )}
 
