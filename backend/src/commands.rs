@@ -1,4 +1,5 @@
 mod actions;
+pub(crate) mod guild_donation;
 mod training_script;
 pub(crate) mod alchemy;
 pub(crate) mod mastery;
@@ -11,7 +12,7 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -48,6 +49,11 @@ pub struct Ack {
     success: bool,
 }
 
+#[derive(Deserialize)]
+pub struct ReceiptFilter {
+    id: Option<uuid::Uuid>,
+}
+
 fn hidden() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Target unavailable.")
 }
@@ -77,6 +83,7 @@ fn required_permissions(action: &str, parameters: &Value) -> &'static [&'static 
         "set_pick_filter" | crate::pick_rules::EDIT_ACTION => &[PICK_FILTER],
         "set_bot_notifications" => &[NOTIFICATIONS],
         "leave_party" | "set_party" | "set_guild" | "set_academy" => &[SOCIAL],
+        guild_donation::ACTION => &[SOCIAL, USE_ITEMS],
         "set_quest_options" | "set_trade_options" | "set_stall_options" | "set_auto_mastery"
         | crate::quest_catalog::rules::EDIT_ACTION | crate::trade_items::EDIT_ACTION | crate::stall_rules::EDIT_ACTION => &[ECONOMY],
         "set_auto_configure" | "set_pet" | "set_exchange" | crate::profile_settings::restore::ACTION => &[OTHER],
@@ -90,6 +97,7 @@ pub async fn list(
     State(app): State<App>,
     Path(id): Path<i64>,
     headers: HeaderMap,
+    Query(filter): Query<ReceiptFilter>,
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
     Ok(Json(app.db(move|db|{
@@ -98,8 +106,10 @@ pub async fn list(
         let mut q=tx.prepare(&format!("SELECT id,action,{RECEIPT_STATUS},
             created,completed,parameters FROM gameplay_commands g WHERE target=?1 AND (?2 OR EXISTS
               (SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS ?3))
-              AND (NOT {SHARED_PICK_RECEIPT} OR (?2 AND g.actor=?4)) ORDER BY rowid DESC LIMIT 20"))?;
-        let rows=q.query_map(params![id,user.id==owner,account,user.id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"action":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,
+              AND (NOT {SHARED_PICK_RECEIPT} OR (?2 AND g.actor=?4))
+              AND (?5 IS NULL OR g.id=?5) ORDER BY rowid DESC LIMIT 20"))?;
+        let receipt=filter.id.map(|id|id.to_string());
+        let rows=q.query_map(params![id,user.id==owner,account,user.id,receipt],|r|Ok(json!({"id":r.get::<_,String>(0)?,"action":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,
             "created":r.get::<_,i64>(3)?,"completed":r.get::<_,Option<i64>>(4)?,"parameters":stored_json(r.get(5)?)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"commands":rows}))
     }).await?))
@@ -161,6 +171,9 @@ fn enqueue(
     }
     if action == training_script::ACTION {
         training_script::source(db, actor, character, parameters)?;
+    }
+    if action == guild_donation::ACTION && guild_donation::already_used(db, character, parameters)? {
+        return Err(ApiError(StatusCode::CONFLICT, "A donation already used this guild observation."));
     }
     let cmd = uuid::Uuid::new_v4().to_string();
     db.execute("INSERT INTO gameplay_commands (id,request_id,actor,target,installation,action,parameters,status,created,expires)
@@ -281,8 +294,10 @@ pub async fn ack(
         let state = if result.success { "done" } else { "failed" };
         let action:Option<String> = tx.query_row(
             "UPDATE gameplay_commands SET status=?1,completed=unixepoch()
-             WHERE id=?2 AND target=?3 AND installation=?4 AND status='dispatched' RETURNING action",
-            params![state, cmd, id, install], |r|r.get(0)
+             WHERE id=?2 AND target=?3 AND installation=?4 AND status='dispatched'
+                AND (action<>?5 OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
+                    ON c.id=?3 AND c.account_id IS a.account WHERE a.command=?2)) RETURNING action",
+            params![state, cmd, id, install, guild_donation::ACTION], |r|r.get(0)
         ).optional()?;
         if result.success {
             if let Some(action)=action.as_deref() {crate::history::command(&tx,id,&cmd,action)?;}
@@ -296,7 +311,10 @@ pub async fn ack(
             Some(_) => {},
             None => {
                 let already:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM gameplay_commands
-                    WHERE id=?1 AND target=?2 AND installation=?3 AND status=?4)",params![cmd,id,install,state],|r|r.get(0))?;
+                    WHERE id=?1 AND target=?2 AND installation=?3 AND status=?4
+                    AND (action<>?5 OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
+                        ON c.id=?2 AND c.account_id IS a.account WHERE a.command=?1)))",
+                    params![cmd,id,install,state,guild_donation::ACTION],|r|r.get(0))?;
                 if !already{return Err(hidden());}
             }
         }

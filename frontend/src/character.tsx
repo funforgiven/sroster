@@ -24,6 +24,7 @@ import { ProfileBackups } from "./profile-backups";
 import { CharacterLinks, GrantForm } from "./management";
 import { OverviewLayout } from "./overview-layouts";
 import { describe, type HistoryEvent } from "./lib/history-events";
+import { GuildDonation } from "./guild-donation";
 
 const CharacterMap = lazy(() => import("./map").then((m) => ({ default: m.CharacterMap })));
 const CharacterStall = lazy(() => import("./character-stall"));
@@ -303,6 +304,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       </div>;
       case "guild": return <div className="stack">
         <GuildRoster key={id} id={id} name={typeof character.guild === "string" ? character.guild : undefined} />
+        {canWrite("social") && canUseItems && <GuildDonation key={id} id={id} csrf={csrf} character={character} />}
         <h2>Guild invitations</h2>
         <SavedProfileSettings key={`${id}:${canWrite("social")}`} {...gameplay("social")} panel="guild" section="Invitations" />
       </div>;

@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 86 {
+    if version >= 102 {
         return Ok((false, false));
     }
     let commands = tx
@@ -91,6 +91,29 @@ mod tests {
                 .exists([])
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn version_101_preserves_dispatched_receipts_and_allows_guild_donations() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(&include_str!("../schema.sql").replace(",'donate_guild_gp'", "")).unwrap();
+        db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,1,'{}','[]');
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES(105,'previous','req',1,1,1,'set_guild','dispatched',0,60);
+            PRAGMA user_version=101;").unwrap();
+        initialize(&mut db).unwrap();
+        let previous = db.query_row("SELECT g.rowid,g.status,a.account FROM gameplay_commands g
+            JOIN command_accounts a ON a.command=g.id WHERE g.id='previous'", [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).unwrap();
+        assert_eq!(previous, (105, "dispatched".into(), 1));
+        db.execute_batch("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('donation','req-donation',1,1,1,'donate_guild_gp','queued',0,60);").unwrap();
+        assert_eq!(db.query_row("SELECT account FROM command_accounts WHERE command='donation'",
+            [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     }
 
     #[test]

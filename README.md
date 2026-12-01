@@ -210,6 +210,8 @@ On a fresh Party roster, open **Lists** beside a member to review the exact invi
 
 **Social → Guild** shows guild members, native locations and saved invitation policies. Add `"guild"` to the character’s publisher `settings` to enable reviewed changes to the automatic invitation and acceptance settings. [Guild API](docs/api.md#guild-roster-and-invitations)
 
+For a vSRO server with a verified donation protocol, add `"donate_guild_gp"` to the character’s publisher `actions` to expose **Donate GP**. A player with Social and Use items access reviews the exact SP amount and current guild before sending. A donation spends SP in the game. The receipt distinguishes a confirmed donation from a request whose result is unknown. [Guild donation API](docs/api.md#donate-guild-points)
+
 **Social → Players → Trace options** shows how the active phBot profile handles movement distance, monsters, buffs and pickups during a trace. Enable `"trace"` in the character’s `command_characters` entry under `settings` for reviewed edits. The live Start trace and Stop trace controls use their own permissions and target checks. [Trace settings API](docs/api.md#saved-trace-settings)
 
 The Players table shows names, levels and guilds from the current reporter’s nearby observations. Opening a name shows available coordinates and gear. On phBot builds without the general Players read, the table labels observations of nearby party members. [Players API](docs/api.md#nearby-players)

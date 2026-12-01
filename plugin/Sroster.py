@@ -4839,6 +4839,8 @@ def party_loot_receipt(config, me, data):
 def handle_silkroad(opcode, data):
     if opcode == 0x7034 and not game_loading:
         avatar_inventory.capture_equip_request(data)
+    elif opcode == GUILD_DONATE and not game_loading:
+        guild_donation.client_request(data)
     return True
 
 
@@ -4857,6 +4859,8 @@ def handle_joymax(opcode, data):
         avatar_inventory.capture_move(data)
         if frame is not None:
             gold_storage_moves.capture((frame[0], game_epoch), data)
+    elif opcode == GUILD_DONATE_RESULT:
+        guild_donation.result(data)
     elif opcode in STALL_OPCODES:
         session = stall_packet_session(opcode, data, frame)
         if session is not None and (receipt := stall_sales.capture(session, opcode, data)) is not None:
@@ -4990,6 +4994,7 @@ def disconnected():
     avatar_inventory.reset()
     native_vip.reset()
     game_ping.target = None
+    guild_donation.reset()
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
         active_game_frame = None
@@ -5007,6 +5012,7 @@ def connected():
     avatar_inventory.reset()
     native_vip.reset()
     game_ping.target = None
+    guild_donation.reset()
     active_game_frame = None
 
 
@@ -5019,6 +5025,7 @@ def joined_game():
     avatar_inventory.reset()
     native_vip.reset()
     game_ping.joined()
+    guild_donation.reset()
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
     game_loading = False
@@ -5965,6 +5972,7 @@ OPTIONAL_ACTIONS = {
     "leave_party": "inject_joymax",
     "job_suit_on": "inject_joymax",
     "job_suit_off": "inject_joymax",
+    "donate_guild_gp": "inject_joymax",
 }
 
 
@@ -6415,6 +6423,110 @@ def check_native_transitions():
             next_report = time.monotonic() + 1
             threading.Thread(target=acknowledge, args=(waiting.config, waiting.target, waiting.command, True),
                              kwargs={"expected_credential": session[0][-1]}, daemon=True).start()
+
+
+GUILD_DONATE, GUILD_DONATE_RESULT = 0x7258, 0xB258
+GuildDonationReceipt = namedtuple("GuildDonationReceipt", "config target command deadline session guild amount")
+
+
+class GuildDonation:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.waiting = None
+        self.used_revision = None
+        self.local_requests = 0
+
+    def observation(self, config, me, session):
+        if (self.waiting or self.local_requests or session[0][2] is None
+                or me.get("dead") is not False or native_pick_locale(me) != VSRO
+                or not action_enabled(config, me, "donate_guild_gp")):
+            return None
+        guild = social_label(me.get("guild"))
+        sp = social_int(me.get("sp"), 1, 2**32 - 1)
+        if guild is None or sp is None:
+            return None
+        native = optional_read("get_guild")
+        if not isinstance(native, dict):
+            return None
+        matches_self = [(member, social_int(row.get("donated_gp"), 0, 2**32 - 1))
+                        for member, row in native.items() if isinstance(row, dict)
+                        and row.get("name") == me["name"] and social_int(member, 1, 2**32 - 1)]
+        if len(matches_self) != 1 or matches_self[0][1] is None:
+            return None
+        revision = mastery_revision(game_session_id(session[1]), "guild-donation", [guild, matches_self[0]])
+        if revision == self.used_revision:
+            return None
+        return {"guild": guild, "available_sp": sp, "revision": revision}
+
+    def start(self, config, target, me, command):
+        global next_report
+        if not same_game_session(config, me, command):
+            return False
+        session = command["_local_session"]
+        observation = self.observation(config, me, session)
+        params = command.get("parameters")
+        if observation is None or not isinstance(params, dict) or set(params) != {"guild", "expected_revision", "skill_points"}:
+            return False
+        amount = social_int(params.get("skill_points"), 1, observation["available_sp"])
+        if amount is None or params["guild"] != observation["guild"] or params["expected_revision"] != observation["revision"]:
+            return False
+        waiting = GuildDonationReceipt(config, target, command["id"], command["expires"], session, observation["guild"], amount)
+        self.waiting = waiting
+        self.used_revision = observation["revision"]
+        next_report = time.monotonic() + 1
+        try:
+            sent = phBot.inject_joymax(GUILD_DONATE, struct.pack("<I", amount), False)
+        except Exception:
+            return None  # The game may already have accepted the request.
+        if sent is False and self.waiting is waiting:
+            self.waiting = self.used_revision = None
+            return False
+        return None
+
+    def client_request(self, data):
+        if isinstance(data, (bytes, bytearray)) and len(data) == 4 and any(data):
+            self.local_requests += 1
+            if self.waiting is not None:
+                # Without a wire request ID, overlapping replies cannot prove
+                # which request spent SP. Drain both before accepting another.
+                self.local_requests += 1
+                self.waiting = None
+
+    def result(self, data):
+        global next_report
+        if not isinstance(data, (bytes, bytearray)) or not data:
+            return
+        accepted = data[0] == 1 and len(data) == 5
+        rejected = data[0] == 2 and len(data) == 3
+        if not (accepted or rejected):
+            return
+        if self.local_requests:
+            self.local_requests -= 1
+            return
+        waiting = self.waiting
+        if waiting is None or (accepted and struct.unpack_from("<I", data, 1)[0] != waiting.amount):
+            return
+        self.waiting = None
+        next_report = time.monotonic() + 1
+        config, target, receipt, deadline, session, guild, _ = waiting
+        if not active_game_frame or (active_game_frame[0], game_epoch) != session or time.time() >= deadline:
+            return
+        try:
+            me = get_character_data() or {}
+            if social_label(me.get("guild")) != guild or event_scope(
+                    config, me["server"], me["name"], me.get("account_id")) != session[0]:
+                return
+        except (OSError, KeyError, ValueError):
+            return
+        if rejected:
+            self.used_revision = None
+        threading.Thread(target=acknowledge, args=(config, target, receipt, accepted),
+                         kwargs={"expected_credential": session[0][-1]}, daemon=True).start()
+
+
+guild_donation = GuildDonation()
 
 
 def trace_targets(me):
@@ -7494,6 +7606,10 @@ def handle_command():
                 success = change_trace(cfg, me, cmd)
             elif cmd.get("action") in ("start_trade", "stop_trade"):
                 success = change_trade(cfg, me, cmd)
+            elif cmd.get("action") == "donate_guild_gp":
+                success = guild_donation.start(cfg, target, me, cmd)
+                if success is None:
+                    return
             elif cmd.get("action") in ALCHEMY_ACTIONS:
                 success = remote_alchemy.execute(cfg, me, cmd)
                 if success:
@@ -7531,7 +7647,7 @@ def handle_command():
         success = False
     ack_options = {}
     if cmd.get("action") in (*PROFILE_WRITES, "edit_pick_rules", "edit_town_buy", "edit_trade_items", "edit_stall_rules", "edit_quest_rules",
-                             "reverse_return", "start_trade", "stop_trade",
+                             "reverse_return", "start_trade", "stop_trade", "donate_guild_gp",
                              *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
     threading.Thread(target=acknowledge, args=(config, target, command_id, success),
@@ -7628,6 +7744,9 @@ def event_loop():
                     payload.update(remote_alchemy.report(active_config, me, session))
                     transition_fields, _ = transition_options(active_config, me, session)
                     payload.update(transition_fields)
+                    donation = guild_donation.observation(active_config, me, session)
+                    if donation is not None:
+                        payload["guild_donation"] = donation
                     payload["route_walk"] = route_enabled(active_config, me, "walking")
                     if payload["route_walk"]:
                         payload["route_walk_world"] = True

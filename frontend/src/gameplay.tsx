@@ -28,7 +28,7 @@ interface Command {
   action: string;
   status: string;
   created: number;
-  parameters?: { radius?: number; profile?: string; area?: string; player?: string; mode?: string; target?: string };
+  parameters?: { radius?: number; profile?: string; area?: string; player?: string; mode?: string; target?: string; skill_points?: number; guild?: string };
 }
 const labels: Record<string, string> = {
   ...botActions,
@@ -48,6 +48,7 @@ const labels: Record<string, string> = {
   edit_training_condition: "Save training conditions",
   edit_training_flowers: "Save training flowers",
   reverse_return: "Reverse return",
+  donate_guild_gp: "Donate guild points",
   ...nativeTransitionLabels,
   ...nativeSelectionLabels,
 };
@@ -68,6 +69,10 @@ function commandLabel({ action, parameters }: Command) {
       break;
     case "reverse_return":
       if (parameters?.mode) return `Reverse return · ${reverseDestination(parameters.mode, parameters.target)}`;
+      break;
+    case "donate_guild_gp":
+      if (parameters?.guild && parameters.skill_points != null)
+        return `Donate ${parameters.skill_points.toLocaleString()} SP to ${parameters.guild}`;
       break;
   }
   return labels[action] ?? action;

@@ -641,6 +641,15 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     experience(&mut samples, &report, &mut measurements);
     let session = report.measurements.get("game_session").and_then(Value::as_str)
         .filter(|session| crate::social::valid_session(session));
+    if account.zip(session).is_some()
+        && measurements.get("bot_controls") == Some(&Value::Bool(true))
+        && measurements.get("dead") == Some(&Value::Bool(false))
+        && let Some(frame) = report.measurements.get("guild_donation").and_then(|raw| {
+            crate::commands::guild_donation::observation(raw, measurements.get("guild").and_then(Value::as_str))
+        })
+    {
+        measurements.insert("guild_donation".into(), frame);
+    }
     let premium = crate::premium::read(&report, account, session);
     if let Some(premium) = premium.as_ref() {
         measurements.insert("premium".into(), premium.view());

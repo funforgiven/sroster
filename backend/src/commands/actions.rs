@@ -269,6 +269,7 @@ pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
         "set_profile" => Ok(serde_json::json!(ProfileChange::parse(value)?)),
         "start_trace" => Ok(serde_json::json!(Trace::parse(value)?)),
         "start_trade" => Ok(serde_json::json!(TradeStart::parse(value)?)),
+        super::guild_donation::ACTION => super::guild_donation::parameters(value),
         "reverse_return" => Ok(serde_json::json!(ReverseReturn::parse(value)?)),
         "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "sort_inventory" | "stop_trace" | "stop_trade"
             if value.as_object().is_some_and(|o| o.is_empty()) =>
@@ -340,6 +341,7 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
                 report["profile"].as_str() == Some(start.expected_profile.as_str())
             }),
         "stop_trade" => report["stop_trade_controls"] == true && report["trading"] != false,
+        super::guild_donation::ACTION => super::guild_donation::enabled(parameters, report),
         "reverse_return" => ReverseReturn::parse(parameters.clone()).is_ok_and(|command| command.matches(report)),
         "set_profile" => ProfileChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report)),
         "set_training_area" => AreaChange::parse(parameters.clone()).is_ok_and(|p| p.matches(report)),

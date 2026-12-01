@@ -1076,6 +1076,60 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(observe.sample(next_session, config, me, 18))
             self.assertIsNone(observe.snapshot())
 
+    def test_guild_donation_sends_once_and_awaits_the_exact_native_acknowledgement(self):
+        plugin = self.plugin
+        target = {"server": "Legion", "name": "Blade"}
+        cfg = {**self.config, "command_characters": [{**target, "actions": ["donate_guild_gp"]}]}
+        me = {**plugin.get_character_data(), "guild": "Native Guild", "sp": 120, "dead": False, "locale": plugin.VSRO}
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(cfg, me["server"], me["name"], me["account_id"])
+        session = (scope, plugin.game_epoch)
+        plugin.active_game_frame = (scope, int(time.time()))
+        roster = {576: {"name": "Blade", "donated_gp": 380}}
+        native = plugin.guild_donation
+        with patch.object(plugin.phBot, "get_guild", return_value=roster, create=True), \
+             patch.object(plugin.phBot, "inject_joymax", return_value=None, create=True) as inject, \
+             patch.object(plugin.threading, "Thread") as thread:
+            snapshot = native.observation(cfg, me, session)
+            self.assertEqual(snapshot["guild"], "Native Guild")
+            self.assertEqual(snapshot["available_sp"], 120)
+            command = {"action": "donate_guild_gp", "id": "fixture-receipt", "expires": int(time.time()) + 60,
+                       "_local_session": session, "parameters": {"guild": "Native Guild",
+                          "expected_revision": snapshot["revision"], "skill_points": 25}}
+            self.assertFalse(native.start(cfg, target, {**me, "sp": 24}, command))
+            self.assertFalse(native.start(cfg, target, {**me, "guild": "Another guild"}, command))
+            self.assertFalse(native.start(cfg, target, me, {**command, "_local_session": (scope, plugin.game_epoch + 1)}))
+            inject.assert_not_called()
+            self.assertIsNone(native.start(cfg, target, me, command))
+            self.assertFalse(native.start(cfg, target, me, command))
+            inject.assert_called_once_with(0x7258, struct.pack("<I", 25), False)
+            self.assertTrue(plugin.handle_joymax(0xB258, struct.pack("<BI", 1, 24)))
+            thread.assert_not_called()
+            self.assertTrue(plugin.handle_joymax(0xB258, struct.pack("<BI", 1, 25)))
+            self.assertEqual(thread.call_args.kwargs["args"], (cfg, target, command["id"], True))
+            self.assertEqual(thread.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+            plugin.handle_joymax(0xB258, struct.pack("<BI", 1, 25))
+            thread.assert_called_once()
+            self.assertIsNone(native.observation(cfg, me, session))
+
+            roster[576]["donated_gp"] = 405
+            refreshed = native.observation(cfg, me, session)
+            command["parameters"]["expected_revision"] = refreshed["revision"]
+            thread.reset_mock()
+            self.assertIsNone(native.start(cfg, target, me, command))
+            plugin.handle_silkroad(0x7258, struct.pack("<I", 25))
+            plugin.handle_joymax(0xB258, struct.pack("<BI", 1, 25))
+            plugin.handle_joymax(0xB258, struct.pack("<BI", 1, 25))
+            thread.assert_not_called()
+            self.assertIsNone(native.observation(cfg, me, session))
+
+            roster[576]["donated_gp"] = 430
+            command["parameters"]["expected_revision"] = native.observation(cfg, me, session)["revision"]
+            self.assertIsNone(native.start(cfg, target, me, command))
+            plugin.handle_joymax(0xB258, struct.pack("<BH", 2, 0x4C32))
+            self.assertEqual(thread.call_args.kwargs["args"], (cfg, target, command["id"], False))
+            self.assertIsNotNone(native.observation(cfg, me, session))
+
     def test_isro_vip_uses_the_expiry_word_from_the_current_fragmented_login(self):
         plugin = self.plugin
         config = dict(self.config, vip_login_unix_characters=self.config["characters"])
