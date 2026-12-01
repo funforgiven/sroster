@@ -2,8 +2,6 @@ import type { FlowBlock } from "../flow-cards-editor";
 import type { Grids } from "../dashboard-grid";
 import { layoutEditorCopy } from "./layout-copy.ts";
 import { copyFor, type Locale } from "./locale.ts";
-import { layoutEditorCopy } from "./layout-copy.ts";
-import { copyFor, type Locale } from "./locale.ts";
 
 const standardCards = [
   "now", "map", "pace", "drops", "deaths", "controls", "supplies", "training", "party",
