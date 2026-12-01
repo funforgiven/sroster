@@ -9,7 +9,7 @@ export function screenToSvg(svg: SVGSVGElement) {
   };
 }
 
-type RegionPosition = { region: number; x: number; y: number };
+export type RegionPosition = { region: number; x: number; y: number };
 
 // World coordinates use the same phBot section grid as the script parser.
 export function outdoorRegion(x: number, y: number): number | null {
@@ -27,4 +27,9 @@ export function inMapArea(focus: RegionPosition, point: RegionPosition): boolean
     && outdoorRegion(point.x, point.y) === point.region
     && Math.abs((focus.region & 255) - (point.region & 255)) <= 1
     && Math.abs((focus.region >> 8) - (point.region >> 8)) <= 1;
+}
+
+export function walkingDestinationRegion(origin: RegionPosition, x: number, y: number, worldWalking: boolean): number | null {
+  if (worldWalking && outdoorRegion(origin.x, origin.y) === origin.region) return outdoorRegion(x, y);
+  return origin.region;
 }

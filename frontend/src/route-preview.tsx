@@ -5,7 +5,7 @@ import { api, post } from "./lib/api";
 import { useSession } from "./lib/session";
 import { copyFor, useLocale } from "./lib/locale";
 import { RouteLibrary, type FareSource } from "./route-library";
-import { NativeRoute, type DestinationDraft } from "./native-route";
+import { NativeRoute } from "./native-route";
 import { WaypointRoute } from "./waypoint-route";
 import type { WaypointPlan } from "./lib/route-draft";
 
@@ -55,13 +55,7 @@ export function RouteScript({
   onPreview: (route: RoutePreview | null, source?: WaypointPlan) => void;
   onFit: () => void;
   waypoints?: Omit<ComponentProps<typeof WaypointRoute>, "character" | "busy" | "onUse">;
-  native?: {
-    region: number;
-    walking: boolean;
-    teleports: boolean;
-    destination: DestinationDraft;
-    setDestination: (destination: DestinationDraft) => void;
-  };
+  native?: Omit<ComponentProps<typeof NativeRoute>, "character" | "previewBusy" | "onUse">;
 }) {
   const session = useSession();
   const locale = useLocale();
@@ -125,7 +119,7 @@ export function RouteScript({
         onUse={(text, next) => useGenerated(text, next, waypoints.editor.current)} />}
       {native && (
         <NativeRoute
-          key={`${native.region}/${native.walking}/${native.teleports}`}
+          key={`${native.origin.region}/${native.walking}/${native.worldWalking}/${native.teleports}`}
           {...native}
           character={character}
           previewBusy={preview.isPending}

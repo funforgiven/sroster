@@ -1,4 +1,4 @@
-use super::routes;
+use super::{coordinates::outdoor_region, routes};
 use crate::{auth, commands, db::{ApiError, App, Result}, roster::VISIBLE, telemetry};
 use axum::{
     Json,
@@ -69,9 +69,17 @@ fn scope(db: &Connection, actor: i64, character: i64) -> Result<Option<Scope>> {
 }
 
 impl Scope {
-    fn supports(&self, mode: &str, region: u64) -> bool {
+    fn supports(&self, mode: &str, destination: &Destination) -> bool {
         self.age <= 90 && match mode {
-            "walking" => self.report["route_walk"] == true && self.report["region"].as_u64() == Some(region),
+            "walking" => {
+                let region = self.report["region"].as_u64().and_then(|region| u16::try_from(region).ok());
+                self.report["route_walk"] == true && region.is_some_and(|region| {
+                    let start = self.report["x"].as_f64().zip(self.report["y"].as_f64());
+                    region == destination.region || (self.report["route_walk_world"] == true
+                        && start.and_then(|(x, y)| outdoor_region(x, y)) == Some(region)
+                        && outdoor_region(destination.x, destination.y) == Some(destination.region))
+                })
+            }
             "allow_teleports" => self.report["route_teleports"] == true,
             _ => false,
         }
@@ -110,7 +118,7 @@ pub async fn queue(
             }
             return Err(ApiError(StatusCode::CONFLICT,"Request ID already used."));
         }
-        if !scope.supports(mode,u64::from(input.destination.region)) {
+        if !scope.supports(mode, &input.destination) {
             return Err(ApiError(StatusCode::CONFLICT,"This live publisher does not offer that route mode in the requested region."));
         }
         if tx.query_row(
@@ -193,10 +201,10 @@ pub async fn next(
         let Some((id,actor,account,mode,raw,expires)) = request else {
             return Ok(Json(json!({"route":null})));
         };
-        let destination: Value = serde_json::from_str(&raw).map_err(|_|unavailable())?;
+        let destination: Destination = serde_json::from_str(&raw).map_err(|_|unavailable())?;
         let valid = scope(&tx,actor,character)?.is_some_and(|s| {
             s.installation == installation && s.account == account
-                && destination["region"].as_u64().is_some_and(|region| s.supports(&mode,region))
+                && s.supports(&mode, &destination)
         });
         if !valid {
             tx.execute("UPDATE native_route_requests SET status='cancelled' WHERE id=?1",[id])?;

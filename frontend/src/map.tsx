@@ -784,8 +784,9 @@ function Scene({
         native={
           canCalculate
             ? {
-                region: focus.region,
+                origin: focus,
                 walking: focus.route_walk === true,
+                worldWalking: focus.route_walk_world === true,
                 teleports: focus.route_teleports === true,
                 destination,
                 setDestination,

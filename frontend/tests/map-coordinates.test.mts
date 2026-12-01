@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inMapArea, outdoorRegion } from "../src/lib/map-coordinates.ts";
+import { inMapArea, outdoorRegion, walkingDestinationRegion } from "../src/lib/map-coordinates.ts";
 
 test("the native outdoor grid includes a matching adjacent section at its boundary", () => {
   const focus = { region: 25000, x: 6527.9, y: 1095 };
@@ -24,4 +24,15 @@ test("the scope keeps exact cave regions and never wraps outdoor columns", () =>
   assert.equal(outdoorRegion(east.x, east.y), east.region);
   assert.equal(outdoorRegion(west.x, west.y), west.region);
   assert.equal(inMapArea(east, west), false);
+});
+
+test("native walking resolves the destination section only from a verified outdoor origin", () => {
+  const origin = { region: 25000, x: 6527.9, y: 1095 };
+  assert.equal(walkingDestinationRegion(origin, 6528, 1095, true), 25001);
+  assert.equal(walkingDestinationRegion(origin, 13669, 983, true), 25038);
+  assert.equal(walkingDestinationRegion(origin, 1_000_000, 1095, true), null);
+  assert.equal(walkingDestinationRegion(origin, 6528, 1095, false), 25000);
+  const cave = { region: 32769, x: -24247.2, y: -166.8 };
+  assert.equal(walkingDestinationRegion(cave, 6528, 1095, true), 32769);
+  assert.equal(walkingDestinationRegion({ ...origin, region: 3 }, 6528, 1095, true), 3);
 });

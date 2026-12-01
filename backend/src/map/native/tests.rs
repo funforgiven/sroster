@@ -178,6 +178,46 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
     let saved = authenticated(&format!("{library}/{}", renamed["id"]), None).await.1;
     assert_eq!(saved["preview"]["estimated_gold"], 5000);
     assert_eq!(saved["preview"]["fare_estimate"]["at"], quoted_at);
+
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
+        Ok(())
+    }).await.unwrap();
+    let live = |time, region, x, y, world| json!({"version":1,"server":"Legion","name":"Blade","level":114,"at":time,
+        "region":region,"x":x,"y":y,"route_walk":true,"route_walk_world":world});
+    let cross = |id, region, x| json!({"request_id":id,"mode":"walking","destination":{"region":region,"x":x,"y":1095.0,"z":0.0}});
+    let world_request = Uuid::new_v4();
+    let boundary = cross(world_request, 25001, 6528.0);
+    assert_eq!(publisher("/v1/report", live(at, 25000, 6527.9, 1095.0, false)).await.0, 204);
+    assert_eq!(authenticated(calculate, Some(boundary.clone())).await.0, 409);
+    assert_eq!(publisher("/v1/report", live(at + 1, 25000, 6527.9, 1095.0, true)).await.0, 204);
+    assert_eq!(authenticated(calculate, Some(cross(Uuid::new_v4(), 25001, 6527.9))).await.0, 409);
+    assert_eq!(authenticated(calculate, Some(cross(Uuid::new_v4(), 32769, 6528.0))).await.0, 409);
+    assert_eq!(authenticated(calculate, Some(boundary.clone())).await.0, 202);
+    let claimed = publisher("/v1/routes/next", target.clone()).await.1;
+    assert_eq!(claimed["route"]["destination"], boundary["destination"]);
+    let result_path = format!("/v1/routes/{world_request}/result");
+    let world_script = "walk,6527.9,1095,0\nwalk,6528,1095,0";
+    assert_eq!(publisher(&result_path, report(world_script)).await.0, 204);
+    let calculation = format!("/api/characters/1/routes/calculations/{world_request}");
+    let ready = authenticated(&calculation, None).await.1;
+    assert_eq!(ready["script"], world_script);
+    assert_eq!(ready["preview"]["legs"].as_array().unwrap().len(), 1);
+    assert_eq!(ready["preview"]["estimated_gold"], 0);
+
+    app.db(|db| {
+        db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
+        Ok(())
+    }).await.unwrap();
+    let moved = Uuid::new_v4();
+    assert_eq!(authenticated(calculate, Some(cross(moved, 25038, 13669.0))).await.0, 202);
+    assert_eq!(publisher("/v1/report", live(at + 2, -32767, -24247.2, -166.8, true)).await.0, 204);
+    assert!(publisher("/v1/routes/next", target.clone()).await.1["route"].is_null());
+    let calculation = format!("/api/characters/1/routes/calculations/{moved}");
+    assert_eq!(authenticated(&calculation, None).await.1["status"], "cancelled");
+
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant", [])?;
         Ok(())

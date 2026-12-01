@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
+import { walkingDestinationRegion, type RegionPosition } from "./lib/map-coordinates";
 import { useSession } from "./lib/session";
 import type { RoutePreview } from "./route-preview";
 
@@ -29,8 +30,9 @@ const messages: Record<string, string> = {
 
 export function NativeRoute({
   character,
-  region,
+  origin,
   walking,
+  worldWalking,
   teleports,
   destination,
   setDestination,
@@ -38,8 +40,9 @@ export function NativeRoute({
   onUse,
 }: {
   character: number;
-  region: number;
+  origin: RegionPosition;
   walking: boolean;
+  worldWalking: boolean;
   teleports: boolean;
   destination: DestinationDraft;
   setDestination: (destination: DestinationDraft) => void;
@@ -71,10 +74,10 @@ export function NativeRoute({
   });
   const status = result.data?.status;
   const pending = create.isPending || (!!id && (result.isPending || status === "queued" || status === "running"));
-  const currentPoint = {
-    region: mode === "walking" ? region : Number(destination.region),
-    x: Number(destination.x), y: Number(destination.y), z: Number(height),
-  };
+  const x = Number(destination.x);
+  const y = Number(destination.y);
+  const region = mode === "walking" ? walkingDestinationRegion(origin, x, y, worldWalking) : Number(destination.region);
+  const currentPoint = { region, x, y, z: Number(height) };
   function samePoint(previous: Request | null | undefined) {
     return previous != null && previous.mode === mode && (["region", "x", "y", "z"] as const).every(
       (key) => currentPoint[key] === previous.destination[key],
@@ -82,12 +85,21 @@ export function NativeRoute({
   }
   const coordinatesPresent = destination.x.trim() && destination.y.trim() && height.trim()
     && (mode === "walking" || destination.region.trim());
-  const ready = coordinatesPresent && samePoint(create.data?.request)
+  const ready = coordinatesPresent && region !== null && samePoint(create.data?.request)
     && result.isSuccess && result.data.status === "ready" && result.data;
+  function changeCoordinate(axis: "x" | "y", value: string) {
+    const next = { ...destination, [axis]: value };
+    if (mode === "walking" && next.x.trim() && next.y.trim()) {
+      const section = walkingDestinationRegion(origin, Number(next.x), Number(next.y), worldWalking);
+      if (section !== null) next.region = String(section);
+    }
+    setDestination(next);
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!coordinatesPresent || region === null) return;
     const body = attempt && samePoint(attempt)
-      ? attempt : { request_id: crypto.randomUUID(), mode, destination: currentPoint };
+      ? attempt : { request_id: crypto.randomUUID(), mode, destination: { ...currentPoint, region } };
     setAttempt(body);
     create.mutate(body);
   }
@@ -99,13 +111,7 @@ export function NativeRoute({
           Route mode
           <select
             value={mode}
-            onChange={(event) => {
-              const next = event.target.value as Mode;
-              setMode(next);
-              if (next === "walking") {
-                setDestination({ ...destination, region: String(region) });
-              }
-            }}
+            onChange={(event) => setMode(event.target.value as Mode)}
           >
             {walking && <option value="walking">Walking only</option>}
             {teleports && <option value="allow_teleports">Allow teleports</option>}
@@ -133,15 +139,16 @@ export function NativeRoute({
               max="1000000"
               step="any"
               value={destination[axis]}
-              onChange={(e) => setDestination({ ...destination, [axis]: e.target.value })}
+              onChange={(e) => changeCoordinate(axis, e.target.value)}
               required
             />
           </label>
         ))}
         <label>{mode === "walking" ? "Script waypoint height" : "Destination height"} <input type="number" name="z" min="-1000000" max="1000000" step="any"
           value={height} onChange={(event) => setHeight(event.target.value)} required /></label>
-        <Button type="submit" disabled={!csrf || pending}>Calculate route</Button>
+        <Button type="submit" disabled={!csrf || pending || region === null}>Calculate route</Button>
       </fieldset>
+      {coordinatesPresent && region === null && <p role="status">Destination is outside the outdoor map grid.</p>}
       {create.error && <p role="alert">{create.error.message}</p>}
       {result.error && <p role="alert">{result.error.message}</p>}
       {status && !result.error && <p role="status">{status === "ready" && !ready

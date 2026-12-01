@@ -4754,9 +4754,14 @@ def native_route_script(job, me):
             type(n) in (int, float) and math.isfinite(n) and abs(n) <= 1_000_000 for n in (x, y, z)):
         return "unavailable", None
     walking = job["mode"] == "walking"
+    crosses_section = False
     if walking:
-        current = me.get("region")
-        if type(current) is not int or current % 65536 != region:
+        current = social_region(me.get("region"))
+        if current is None:
+            return "unavailable", None
+        crosses_section = current != region
+        if crosses_section and (outdoor_map_region(me.get("x"), me.get("y")) != current
+                                or outdoor_map_region(x, y) != region):
             return "unavailable", None
         values = phBot.generate_path(x, y)
     else:
@@ -4771,11 +4776,13 @@ def native_route_script(job, me):
         if walking:
             if not isinstance(value, (list, tuple)) or len(value) not in (2, 3):
                 return "unavailable", None
-            if len(value) == 3 and (type(value[0]) is not int or value[0] % 65536 != region):
+            if len(value) == 3 and (crosses_section or social_region(value[0]) != region):
                 return "unavailable", None
             walk_x, walk_y = value[-2:]
             if not all(type(n) in (int, float) and math.isfinite(n) and abs(n) <= 1_000_000
                        for n in (walk_x, walk_y)):
+                return "unavailable", None
+            if crosses_section and outdoor_map_region(walk_x, walk_y) is None:
                 return "unavailable", None
             if regional_walk:
                 lines.append("walk,{},{},{},{}".format(region, walk_x, walk_y, z))
@@ -6619,6 +6626,8 @@ def event_loop():
                     transition_fields, _ = transition_options(active_config, me, session)
                     payload.update(transition_fields)
                     payload["route_walk"] = route_enabled(active_config, me, "walking")
+                    if payload["route_walk"]:
+                        payload["route_walk_world"] = True
                     payload["route_teleports"] = route_enabled(active_config, me, "allow_teleports")
                     payload["radar_sampling"] = radar_enabled(active_config, me)
                     protection = None

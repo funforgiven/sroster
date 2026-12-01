@@ -4329,6 +4329,31 @@ class PublisherTests(unittest.TestCase):
             self.plugin.start_bot.assert_not_called()
             self.plugin.stop_bot.assert_not_called()
 
+    def test_native_walking_crosses_outdoor_sections_with_consistent_coordinates(self):
+        native = self.plugin.native_route_script
+        origin = {"region": 25000, "x": 6527.9, "y": 1095}
+        destination = {"region": 25001, "x": 6528, "y": 1095, "z": 0}
+        job = {"mode": "walking", "destination": destination}
+        with patch.object(self.plugin.phBot, "generate_path", create=True,
+                          return_value=[(6527.9, 1095), (6528, 1095)]) as walk:
+            self.assertEqual(native(job, {**origin, "x": 6528}), ("unavailable", None))
+            self.assertEqual(native({**job, "destination": {**destination, "x": 6527.9}}, origin), ("unavailable", None))
+            self.assertEqual(native({**job, "destination": {**destination, "region": 32769}}, origin), ("unavailable", None))
+            walk.assert_not_called()
+            self.assertEqual(native(job, origin), ("ready", "walk,6527.9,1095,0\nwalk,6528,1095,0"))
+            walk.assert_called_once_with(6528, 1095)
+            walk.return_value = [(32769, 6528, 1095)]
+            self.assertEqual(native(job, origin), ("unavailable", None))
+            walk.return_value = [(1_000_000, 1095)]
+            self.assertEqual(native(job, origin), ("unavailable", None))
+            walk.return_value = None
+            self.assertEqual(native(job, origin), ("no_path", None))
+            walk.return_value = [(-32767, -24247, -167)]
+            cave = {"region": -32767, "x": -24248, "y": -166}
+            cave_job = {"mode": "walking", "destination": {"region": 32769, "x": -24247, "y": -167, "z": 0}}
+            self.assertEqual(native(cave_job, cave), ("ready", "walk,32769,-24247,-167,0"))
+            self.assertEqual(native(job, cave), ("unavailable", None))
+
     def test_requested_radar_samples_only_the_confirmed_scope_and_native_login(self):
         plugin = self.plugin
         config = {**self.config, "radar_characters": [{"server": "Legion", "name": "Blade"}]}
