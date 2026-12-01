@@ -420,7 +420,8 @@ type GrantPayload = {
   access: Grant["access"];
   permissions?: GrantPermission[];
   targets: number[];
-  friend_code: string;
+  friend_code?: string;
+  recipient_review?: string;
   duration_seconds?: number | null;
   confirm_all_accounts?: boolean;
 };
@@ -447,12 +448,11 @@ export function GrantForm({
     payload: GrantPayload;
     form: HTMLFormElement;
     duration: string;
+    targets: Target[];
   } | null>(null);
   const lookup = useMutation({
-    mutationFn: (code: string) =>
-      post<{ recipient: string }>("/api/grants/recipient", csrf, {
-        friend_code: code,
-      }),
+    mutationFn: (selector: { friend_code: string } | { email: string }) =>
+      post<{ recipient: string; recipient_review?: string }>("/api/grants/recipient", csrf, selector),
   });
 
   function saveAccess(payload: GrantPayload, form: HTMLFormElement) {
@@ -472,6 +472,8 @@ export function GrantForm({
     const form = e.currentTarget;
     const fields = new FormData(form);
     const duration = String(fields.get("duration"));
+    const address = String(fields.get("recipient")).trim();
+    const byEmail = address.includes("@");
     setMessage("");
     save.reset();
     const payload: GrantPayload = {
@@ -481,18 +483,26 @@ export function GrantForm({
       targets: fromRoster
         ? targets.map((t) => t.id)
         : fields.getAll("targets").map(Number),
-      friend_code: String(fields.get("friend_code")).trim(),
+      ...(byEmail ? {} : { friend_code: address }),
       ...(duration === "keep"
         ? {}
         : { duration_seconds: duration ? Number(duration) : null }),
     };
-    if (allAccounts) {
+    if (allAccounts || byEmail) {
       const durationLabel =
         form.querySelector<HTMLSelectElement>('select[name="duration"]')
           ?.selectedOptions[0]?.text ?? "";
-      lookup.mutate(payload.friend_code, {
-        onSuccess: ({ recipient }) => {
-          setReview({ recipient, payload, form, duration: durationLabel });
+      const reviewedTargets = targets.filter((target) => payload.targets.includes(target.id));
+      lookup.mutate(byEmail ? { email: address } : { friend_code: address }, {
+        onSuccess: ({ recipient, recipient_review }) => {
+          if (byEmail && !recipient_review) {
+            setMessage("Email recipient review is unavailable.");
+            return;
+          }
+          setReview({
+            recipient, form, duration: durationLabel, targets: reviewedTargets,
+            payload: byEmail ? { ...payload, recipient_review } : payload,
+          });
         },
       });
     } else {
@@ -536,13 +546,14 @@ export function GrantForm({
           </fieldset>
         )}
         <label>
-          Recipient’s friend code{" "}
+          Recipient’s email or friend code{" "}
           <input
             type="text"
-            name="friend_code"
+            name="recipient"
             autoComplete="off"
+            spellCheck={false}
             required
-            maxLength={36}
+            maxLength={254}
           />
         </label>
         <label>
@@ -578,58 +589,53 @@ export function GrantForm({
           type="submit"
           disabled={!csrf || save.isPending || lookup.isPending || (preset === "custom" && permissions.length === 0)}
         >
-          {allAccounts ? "Review all-accounts access" : "Save access"}
+          {allAccounts ? "Review all-accounts access" : "Share access"}
         </Button>
       </form>
       {lookup.error && <p role="alert">{lookup.error.message}</p>}
       {!review && save.error && <p role="alert">{save.error.message}</p>}
       {message && <p role="status">{message}</p>}
-      {allAccounts && (
-        <Dialog.Root
-          open={!!review}
-          onOpenChange={(open) => {
-            if (!open && !save.isPending) setReview(null);
-          }}
-        >
-          <Dialog.Portal>
-            <Dialog.Backdrop className="pin-backdrop" />
-            <Dialog.Popup className="panel pin-dialog">
-              <Dialog.Title>Confirm sharing across every account</Dialog.Title>
-              {review && (
-                <>
-                  <Dialog.Description>
-                    {review.recipient} will receive access to characters on all
-                    your current and future Silkroad accounts.
-                  </Dialog.Description>
-                  <p>{grantAccessLabel(review.payload.access, review.payload.permissions)} · {review.duration}</p>
-                  {!!review.payload.permissions?.length && <p>{grantPermissionSummary(review.payload.permissions)}</p>}
-                  {save.error && <p role="alert">{save.error.message}</p>}
-                  <div className="actions">
-                    <Dialog.Close
-                      render={
-                        <Button variant="outline" disabled={save.isPending} />
-                      }
-                    >
-                      Cancel
-                    </Dialog.Close>
-                    <Button
-                      disabled={save.isPending}
-                      onClick={() =>
-                        saveAccess(
-                          { ...review.payload, confirm_all_accounts: true },
-                          review.form,
-                        )
-                      }
-                    >
-                      Confirm all-accounts access
-                    </Button>
-                  </div>
-                </>
-              )}
-            </Dialog.Popup>
-          </Dialog.Portal>
-        </Dialog.Root>
-      )}
+      <Dialog.Root
+        open={!!review}
+        onOpenChange={(open) => {
+          if (!open && !save.isPending) setReview(null);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Backdrop className="pin-backdrop" />
+          <Dialog.Popup className="panel pin-dialog">
+            <Dialog.Title>{allAccounts ? "Confirm sharing across every account" : "Confirm friend access"}</Dialog.Title>
+            {review && (
+              <>
+                <Dialog.Description>
+                  {review.recipient} will receive access {allAccounts
+                    ? "to characters on all your current and future Silkroad accounts."
+                    : scope === "account" ? "to the selected Silkroad accounts and their future characters."
+                    : "to the selected characters."}
+                </Dialog.Description>
+                {!!review.targets.length && <ul>{review.targets.map((target) => <li key={target.id}>{targetName(target)}</li>)}</ul>}
+                <p>{grantAccessLabel(review.payload.access, review.payload.permissions)} · {review.duration}</p>
+                {!!review.payload.permissions?.length && <p>{grantPermissionSummary(review.payload.permissions)}</p>}
+                {save.error && <p role="alert">{save.error.message}</p>}
+                <div className="actions">
+                  <Dialog.Close render={<Button variant="outline" disabled={save.isPending} />}>
+                    Cancel
+                  </Dialog.Close>
+                  <Button
+                    disabled={save.isPending}
+                    onClick={() => saveAccess(
+                      allAccounts ? { ...review.payload, confirm_all_accounts: true } : review.payload,
+                      review.form,
+                    )}
+                  >
+                    {allAccounts ? "Confirm all-accounts access" : "Confirm access"}
+                  </Button>
+                </div>
+              </>
+            )}
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
     </section>
   );
 }

@@ -53,13 +53,23 @@ fn signed_tokens_require_the_issuer_client_nonce_expiry_and_provisioned_organiza
             "players",
         )
     };
-    assert_eq!(
-        verify(claims.clone(), false).unwrap(),
-        ("player".into(), "Blade".into(), None)
-    );
+    let profile = verify(claims.clone(), false).unwrap();
+    assert_eq!(profile.subject, "player");
+    assert_eq!(profile.name, "Blade");
+    assert_eq!(profile.authentication_time, None);
+    assert_eq!(profile.email, None);
     let mut fresh = claims.clone();
     fresh["auth_time"] = json!(now - 12);
-    assert_eq!(verify(fresh, false).unwrap().2, Some(now - 12));
+    assert_eq!(verify(fresh, false).unwrap().authentication_time, Some(now - 12));
+    let mut contact = claims.clone();
+    contact["email"] = json!("Blade+guild@EXAMPLE.TEST");
+    assert_eq!(verify(contact.clone(), false).unwrap().email, None);
+    contact["email_verified"] = json!(false);
+    assert_eq!(verify(contact.clone(), false).unwrap().email, None);
+    contact["email_verified"] = json!(true);
+    assert_eq!(verify(contact.clone(), false).unwrap().email.as_deref(), Some("Blade+guild@example.test"));
+    contact["email"] = json!("http://example.test");
+    assert_eq!(verify(contact, false).unwrap().email, None);
     assert!(verify(claims.clone(), true).is_err());
     for (field, value) in [
         ("iss", json!("https://unrelated.example")),
@@ -110,6 +120,7 @@ fn authorization_uses_exact_callback_state_nonce_and_s256() {
         assert_eq!(pairs["state"].as_ref(), state.secret());
         assert_eq!(pairs["nonce"].as_ref(), nonce.secret());
         assert_eq!(pairs["code_challenge_method"], "S256");
+        assert!(pairs["scope"].split_ascii_whitespace().any(|scope| scope == "email"));
         assert_eq!(
             pairs["code_challenge"],
             URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.secret()))

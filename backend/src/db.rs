@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 90;
+const SCHEMA_VERSION: i64 = 91;
 
 #[derive(Clone)]
 pub struct App {
@@ -24,6 +24,7 @@ pub struct App {
     pub(crate) feedback: crate::feedback::Config,
     pub(crate) terrain: Option<Arc<crate::map::terrain::Terrain>>,
     pub(crate) item_art: Option<Arc<crate::item_cards::art::Art>>,
+    pub(crate) recipient_email_key: Option<Arc<ring::hmac::Key>>,
 }
 
 #[derive(Debug)]
@@ -272,6 +273,9 @@ impl App {
             feedback: Default::default(),
             terrain: None,
             item_art: None,
+            recipient_email_key: std::env::var("SROSTER_OIDC_CLIENT_SECRET").ok()
+                .filter(|secret| !secret.is_empty())
+                .map(|secret| Arc::new(crate::sharing::recipients::email_key(&secret))),
         };
         app.db(initialize).await?;
         Ok(app)

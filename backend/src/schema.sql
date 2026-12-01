@@ -91,6 +91,28 @@ CREATE TABLE IF NOT EXISTS web_sessions (
     csrf TEXT NOT NULL,
     expires INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS player_verified_emails (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    digest TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS player_verified_emails_by_digest ON player_verified_emails(digest);
+
+CREATE TABLE IF NOT EXISTS friend_recipient_reviews (
+    digest TEXT PRIMARY KEY,
+    session TEXT NOT NULL REFERENCES web_sessions(digest) ON DELETE CASCADE,
+    recipient INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    email_digest TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS friend_recipient_reviews_expiry ON friend_recipient_reviews(expires_at);
+CREATE INDEX IF NOT EXISTS friend_recipient_reviews_session ON friend_recipient_reviews(session);
+
+CREATE TABLE IF NOT EXISTS friend_email_lookup_limits (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    minute INTEGER NOT NULL,
+    lookups INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS browser_session_details (
     session TEXT PRIMARY KEY REFERENCES web_sessions(digest) ON DELETE CASCADE,
     handle TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),

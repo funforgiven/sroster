@@ -8,7 +8,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 mod all_accounts_tests;
 pub mod received;
 pub(crate) mod permissions;
+pub(crate) mod recipients;
 
 const SECTIONS: [&str; 4] = ["equipment", "location", "inventory", "activity"];
 fn missing() -> ApiError {
@@ -201,7 +202,8 @@ pub enum Scope {
 }
 #[derive(Deserialize)]
 pub struct GrantRequest {
-    friend_code: String,
+    friend_code: Option<String>,
+    recipient_review: Option<String>,
     scope: Scope,
     access: String,
     #[serde(default)]
@@ -226,43 +228,6 @@ impl<'de> Deserialize<'de> for DurationChange {
     ) -> std::result::Result<Self, D::Error> {
         Ok(Self::Set(Option::<i64>::deserialize(deserializer)?))
     }
-}
-
-fn recipient(db: &Connection, owner: i64, code: &str) -> Result<(i64, String)> {
-    let normalized = uuid::Uuid::parse_str(code.trim())
-        .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid friend code."))?
-        .simple()
-        .to_string();
-    let person = db
-        .query_row(
-            "SELECT p.id,coalesce(n.nickname,p.display_name) FROM sroster_player p
-         LEFT JOIN player_nicknames n ON n.player=p.id WHERE p.friend_code=?1",
-            [normalized],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?
-        .ok_or_else(missing)?;
-    if person.0 == owner {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "Choose another player."));
-    }
-    Ok(person)
-}
-
-#[derive(Deserialize)]
-pub struct RecipientLookup {
-    friend_code: String,
-}
-
-pub async fn review_recipient(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Json(req): Json<RecipientLookup>,
-) -> Result<Json<Value>> {
-    let owner = auth::writer(&app, &headers).await?.id;
-    let name = app
-        .db(move |db| Ok(recipient(db, owner, &req.friend_code)?.1))
-        .await?;
-    Ok(Json(json!({"recipient":name})))
 }
 
 pub async fn grant(
@@ -295,7 +260,7 @@ pub async fn grant(
     }
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (friend, _) = recipient(&tx, u.id, &req.friend_code)?;
+        let friend = recipients::resolve(&tx, &u, req.friend_code.as_deref(), req.recipient_review.as_deref())?;
         let (source, column) = match req.scope {
             Scope::Account => ("sroster_gameaccount", "account_id"),
             Scope::Character => ("sroster_character", "character_id"),

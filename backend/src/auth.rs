@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::db::{ApiError, App, Result};
+use crate::sharing::recipients;
 pub mod dashboard_lock;
 pub mod deletion;
 pub mod sessions;
@@ -127,6 +128,7 @@ fn authorization_url(
             Nonce::new_random,
         )
         .add_scope(Scope::new("profile".into()))
+        .add_scope(Scope::new("email".into()))
         .add_scope(Scope::new("urn:zitadel:iam:user:resourceowner".into()))
         .set_pkce_challenge(challenge);
     match prompt {
@@ -232,14 +234,16 @@ pub async fn callback(
         &org,
     );
     if let Some((session, started)) = deletion_attempt {
-        let Ok((sub, _, authentication_time)) = profile else {
+        let Ok(profile) = profile else {
             return Ok(deletion::verification_failed(&app));
         };
         return deletion::finish_verification(
-            &app, &headers, session, started, sub, authentication_time,
+            &app, &headers, session, started, profile.subject, profile.authentication_time,
         ).await;
     }
-    let (sub, name, _) = profile?;
+    let profile = profile?;
+    let email = profile.email.as_deref().zip(app.recipient_email_key.as_deref())
+        .map(|(address, key)| recipients::email_digest(key, address));
     let session = random();
     let session_hash = digest(&session);
     let old = read_cookie(&headers, "sroster_session").map(|s| digest(&s));
@@ -248,7 +252,8 @@ pub async fn callback(
         let tx=db.transaction()?;
         let id:i64=tx.query_row("INSERT INTO sroster_player (issuer,subject,display_name,friend_code) VALUES (?1,?2,?3,?4)
             ON CONFLICT(issuer,subject) DO UPDATE SET display_name=excluded.display_name RETURNING id",
-            params![ISSUER,sub,name,uuid::Uuid::new_v4().simple().to_string()], |r|r.get(0))?;
+            params![ISSUER,profile.subject,profile.name,uuid::Uuid::new_v4().simple().to_string()], |r|r.get(0))?;
+        recipients::save_verified_email(&tx, id, email.as_deref())?;
         tx.execute("DELETE FROM web_sessions WHERE digest=?1 OR expires <= unixepoch()",[old])?;
         tx.execute("INSERT INTO web_sessions VALUES (?1,?2,?3,unixepoch()+28800)",params![session_hash,id,random()])?;
         let mut forget = false;
@@ -281,6 +286,13 @@ fn login_destination(feedback_entry: Option<&str>) -> String {
         .map_or_else(|| "/".to_owned(), |id| format!("/feedback/review/{id}"))
 }
 
+struct VerifiedProfile {
+    subject: String,
+    name: String,
+    authentication_time: Option<i64>,
+    email: Option<String>,
+}
+
 fn verified_profile<'a>(
     id_token: &CoreIdToken,
     verifier: CoreIdTokenVerifier<'a>,
@@ -288,7 +300,7 @@ fn verified_profile<'a>(
     nonce: String,
     project: Option<&'a str>,
     org: &str,
-) -> Result<(String, String, Option<i64>)> {
+) -> Result<VerifiedProfile> {
     // ZITADEL includes its owning project alongside the client ID. Trust only
     // the configured project as an additional audience. The client ID remains required.
     let verifier =
@@ -337,7 +349,9 @@ fn verified_profile<'a>(
         .chars()
         .take(255)
         .collect();
-    Ok((sub, name, claims.auth_time().map(|time| time.timestamp())))
+    let email = claims.email().filter(|_| claims.email_verified() == Some(true))
+        .and_then(|email| recipients::normalized_email(email.as_str()));
+    Ok(VerifiedProfile { subject: sub, name, authentication_time: claims.auth_time().map(|time| time.timestamp()), email })
 }
 
 #[derive(Clone, Serialize)]

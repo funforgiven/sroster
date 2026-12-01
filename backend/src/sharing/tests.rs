@@ -7,6 +7,84 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn email_grants_bind_the_review_to_one_current_recipient_and_browser_session() {
+    use super::recipients::{email_digest, email_key, save_verified_email};
+
+    let (_tmp, mut app, friend) = fixture().await;
+    let key = std::sync::Arc::new(email_key("email lookup fixture"));
+    let address = "Friend+guild@example.test";
+    let digest = email_digest(&key, address);
+    let saved = digest.clone();
+    app.recipient_email_key = Some(key);
+    let owner = auth::random();
+    let second_browser = auth::random();
+    let sessions = [auth::digest(&owner), auth::digest(&second_browser)];
+    app.db(move |db| {
+        for session in sessions {
+            db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [session])?;
+        }
+        db.execute("INSERT INTO sroster_player VALUES(3,'issuer','third','Other player','3333')", [])?;
+        save_verified_email(db, 2, Some(&saved))?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let post = async |path: &str, session: &str, body: Value| {
+        let response = api.clone().oneshot(Request::post(path)
+            .header("cookie", format!("sroster_session={session}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or_default())
+    };
+    let review_path = "/api/grants/recipient";
+    let lookup = json!({"email":" Friend+guild@EXAMPLE.TEST "});
+    assert_eq!(post(review_path, "", lookup.clone()).await.0, 401);
+    assert_eq!(post(review_path, &owner, json!({"email":"Nobody@example.test"})).await.0, 404);
+    assert_eq!(post(review_path, &owner, json!({"email":"friend+guild@example.test"})).await.0, 404);
+    let (status, review) = post(review_path, &owner, lookup.clone()).await;
+    assert_eq!(status, 200);
+    assert_eq!(review["recipient"], "Friend");
+    assert!(review.get("email").is_none());
+    let token = review["recipient_review"].as_str().unwrap();
+    let grant = |token: &str| json!({"recipient_review":token,"scope":"character","targets":[1],"access":"play"});
+    assert_eq!(post("/api/grants", &second_browser, grant(token)).await.0, 409);
+    assert_eq!(post("/api/grants", &owner, json!({"email":address,"scope":"character","targets":[1],"access":"play"})).await.0, 400);
+
+    let saved = digest.clone();
+    app.db(move |db| save_verified_email(db, 3, Some(&saved))).await.unwrap();
+    assert_eq!(post(review_path, &owner, lookup.clone()).await.0, 404);
+    assert_eq!(post("/api/grants", &owner, grant(token)).await.0, 409);
+    app.db(|db| save_verified_email(db, 3, None)).await.unwrap();
+    for _ in 0..2 {
+        assert_eq!(post("/api/grants", &owner, grant(token)).await.0, 204);
+    }
+    let detail = api.clone().oneshot(Request::get("/api/characters/1")
+        .header("cookie", format!("sroster_session={friend}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    let detail: Value = serde_json::from_slice(&to_bytes(detail.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(detail["access"], "play");
+    app.db(move |db| {
+        save_verified_email(db, 2, None)?;
+        save_verified_email(db, 3, Some(&digest))?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(post("/api/grants", &owner, grant(token)).await.0, 409);
+    let (status, review) = post(review_path, &owner, lookup).await;
+    assert_eq!(status, 200);
+    assert_eq!(review["recipient"], "Other player");
+    let expired = review["recipient_review"].as_str().unwrap();
+    app.db(|db| {
+        db.execute("UPDATE friend_recipient_reviews SET expires_at=unixepoch()", [])?;
+        assert_eq!(db.query_row("SELECT grantee_id FROM sroster_friendgrant WHERE character_id=1 AND access='play'",
+            [], |row| row.get::<_, i64>(0))?, 2);
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(post("/api/grants", &owner, grant(expired)).await.0, 409);
+}
+
+#[tokio::test]
 async fn training_only_grant_limits_writes_and_is_rechecked_at_claim() {
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();
