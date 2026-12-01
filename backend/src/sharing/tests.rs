@@ -7,6 +7,87 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn training_only_grant_limits_writes_and_is_rechecked_at_claim() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let publisher = format!("sroster_{}", auth::random());
+    let owner_hash = auth::digest(&owner);
+    let publisher_hash = auth::digest(&publisher);
+    let code = uuid::Uuid::new_v4().simple().to_string();
+    let friend_code = code.clone();
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_hash])?;
+        db.execute("UPDATE sroster_player SET friend_code=?1 WHERE id=2", [friend_code])?;
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [publisher_hash])?;
+        db.execute_batch(r#"
+            INSERT INTO sroster_gameaccount VALUES(7,'Legion',10,1);
+            UPDATE sroster_character SET account_id=7,latest='{"level":114,"profile":"Hunt","camp":"Field",
+                "camp_region":25000,"camp_x":20,"camp_y":30,"radius":40,"radius_controls":true,"bot_controls":true}';
+        "#)?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let post = async |path: &str, session: &str, body: Value| {
+        service.clone().oneshot(Request::post(path)
+            .header("cookie", format!("sroster_session={session}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+    };
+    let get = async |path: &str, session: &str| {
+        let response = service.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={session}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_000).await.unwrap()).unwrap()
+    };
+    let grant = |access, permissions| json!({"friend_code":code,"targets":[7],"scope":"account",
+        "access":access,"permissions":permissions,"duration_seconds":3600});
+    assert_eq!(post("/api/grants", &owner, grant("read", json!(["invalid"]))).await, 400);
+    assert_eq!(post("/api/grants", &owner, grant("play", json!(["training_area"]))).await, 400);
+    assert_eq!(post("/api/grants", &owner, grant("read", json!(["training_area"]))).await, 204);
+    let detail = get("/api/characters/1", &friend).await;
+    assert_eq!(detail["access"], "read");
+    assert_eq!(detail["character"]["permissions"], json!(["training_area"]));
+    let incoming = get("/api/grants/received", &friend).await;
+    assert!(incoming["grants"].as_array().unwrap().iter().any(|g| g["permissions"] == json!(["training_area"])));
+    assert_eq!(get("/api/party", &friend).await["members"][0]["permissions"], json!(["training_area"]));
+
+    let commands = "/api/characters/1/commands";
+    let command = |action, parameters| json!({"action":action,"request_id":uuid::Uuid::new_v4(),"parameters":parameters});
+    let radius = json!({"expected":{"profile":"Hunt","camp":"Field","camp_region":25000,
+        "camp_x":20,"camp_y":30,"radius":40},"radius":41});
+    assert_eq!(post(commands, &friend, command("set_training_radius", radius.clone())).await, 202);
+    assert_eq!(post(commands, &friend, command("start_bot", json!({}))).await, 404);
+    let condition = json!({"profile":"Hunt","expected_revision":"a".repeat(64),
+        "changes":{"loop.ConditionExecuteDuringScript":true}});
+    assert_eq!(post(commands, &friend, command("set_training", condition)).await, 404);
+    let lure = json!({"scope":"lure","profile":"Hunt","expected_revision":"b".repeat(64),"script_id":null});
+    assert_eq!(post(commands, &friend, command("assign_training_script", lure)).await, 404);
+
+    let claim = async || {
+        let response = service.clone().oneshot(Request::post("/v1/commands/next")
+            .header("authorization", format!("Bearer {publisher}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"server":"Legion","name":"Blade"}"#)).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+    };
+    assert_eq!(claim().await["command"]["action"], "set_training_radius");
+    assert_eq!(post(commands, &friend, command("set_training_radius", radius.clone())).await, 202);
+    app.db(|db| {
+        db.execute("UPDATE friend_grant_expirations SET expires_at=unixepoch()", [])?;
+        Ok(())
+    }).await.unwrap();
+    let detail = get("/api/characters/1", &friend).await;
+    assert_eq!(detail["access"], "read");
+    assert_eq!(detail["character"]["permissions"], json!([]));
+    assert_eq!(post(commands, &friend, command("set_training_radius", radius)).await, 404);
+    assert_eq!(claim().await, json!({"command":null}));
+    assert_eq!(get(commands, &friend).await["commands"][0]["status"], "cancelled");
+}
+
+#[tokio::test]
 async fn active_public_link_sections_change_independently_without_reissuing_the_link() {
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();

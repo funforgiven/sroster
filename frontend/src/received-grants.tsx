@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { api } from "./lib/api";
+import { api, grantAccessLabel, type GrantPermission } from "./lib/api";
 
 type Grant = {
   id: number;
   owner: string;
   access: "read" | "play";
+  permissions?: GrantPermission[];
   scope: "character" | "account" | "all_accounts";
   server: string | null;
   expires_at: number | null;
@@ -40,7 +41,7 @@ export default function ReceivedGrants() {
           {query.data.grants.map((grant) => (
             <li key={grant.id}>
               <strong>{grant.owner}</strong> ·{" "}
-              {grant.access === "play" ? "Full gameplay" : "Read only"}
+              {grantAccessLabel(grant.access, grant.permissions)}
               {grant.server && <> · {grant.server}</>}
               <p>
                 {grant.scope === "all_accounts"

@@ -383,13 +383,13 @@ export function OrganizedRoster({
         )}
       </div>
       {selected.length > 0 &&
-        selected.every((m) => m.access === "owner" || m.access === "play") && (
+        selected.every((m) => m.access === "owner" || m.access === "play" || m.permissions?.includes("training_area")) && (
           <Suspense fallback={null}>
             {" "}
             <RosterCommands
               key={selected
-                .map((m) => m.id)
-                .sort((a, b) => a - b)
+                .map((m) => `${m.id}:${m.access}`)
+                .sort()
                 .join(",")}
               members={selected}
               csrf={csrf}

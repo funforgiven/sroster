@@ -17,6 +17,11 @@ mod all_accounts_tests;
 pub mod received;
 
 const SECTIONS: [&str; 4] = ["equipment", "location", "inventory", "activity"];
+pub(crate) const TRAINING_AREA: &str = "training_area";
+pub(crate) const TRAINING_GRANT: &str = "EXISTS(SELECT 1 FROM active_character_grants t
+    JOIN sroster_friendgrant d ON d.id=t.grant_id
+    WHERE t.grantee_id=?1 AND t.character_id=c.id AND EXISTS(
+        SELECT 1 FROM json_each(d.permissions) WHERE value='training_area'))";
 fn missing() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Resource unavailable.")
 }
@@ -174,7 +179,7 @@ pub async fn list_grants(State(app): State<App>, headers: HeaderMap) -> Result<J
         let accounts=acc.query_map([u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"server":r.get::<_,String>(1)?,
             "characters":serde_json::from_str::<Vec<String>>(&r.get::<_,String>(2)?).unwrap_or_default()})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut gs=db.prepare("SELECT g.id,coalesce(n.nickname,p.display_name),g.access,g.character_id,g.account_id,e.expires_at,
-            coalesce(e.expires_at<=unixepoch(),0) FROM sroster_friendgrant g
+            coalesce(e.expires_at<=unixepoch(),0),g.permissions FROM sroster_friendgrant g
             LEFT JOIN friend_grant_expirations e ON e.grant_id=g.id
             JOIN sroster_player p ON p.id=g.grantee_id LEFT JOIN player_nicknames n ON n.player=p.id
             LEFT JOIN sroster_character c ON c.id=g.character_id
@@ -184,7 +189,8 @@ pub async fn list_grants(State(app): State<App>, headers: HeaderMap) -> Result<J
             let character:Option<i64>=r.get(3)?; let account:Option<i64>=r.get(4)?;
             Ok(json!({"id":r.get::<_,i64>(0)?,"recipient":r.get::<_,String>(1)?,"access":r.get::<_,String>(2)?,
                 "scope":if character.is_some(){"character"}else if account.is_some(){"account"}else{"all_accounts"},
-                "target":character.or(account),"expires_at":r.get::<_,Option<i64>>(5)?,"expired":r.get::<_,bool>(6)?}))
+                "target":character.or(account),"expires_at":r.get::<_,Option<i64>>(5)?,"expired":r.get::<_,bool>(6)?,
+                "permissions":serde_json::from_str::<Vec<String>>(&r.get::<_,String>(7)?).unwrap_or_default()}))
         })?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"grants":grants,"characters":characters,"accounts":accounts}))
     }).await?))
@@ -202,6 +208,8 @@ pub struct GrantRequest {
     friend_code: String,
     scope: Scope,
     access: String,
+    #[serde(default)]
+    permissions: BTreeSet<String>,
     targets: BTreeSet<i64>,
     #[serde(default)]
     confirm_all_accounts: bool,
@@ -269,6 +277,8 @@ pub async fn grant(
     let u = auth::writer(&app, &headers).await?;
     let all_accounts = matches!(req.scope, Scope::AllAccounts);
     if !["read", "play"].contains(&req.access.as_str())
+        || (!req.permissions.is_empty() && req.access != "read")
+        || req.permissions.iter().any(|permission| permission != TRAINING_AREA)
         || req.targets.is_empty() != all_accounts
         || req.confirm_all_accounts != all_accounts
         || req.targets.len() > 100
@@ -299,10 +309,11 @@ pub async fn grant(
             ),
         };
         let sql = format!(
-            "INSERT INTO sroster_friendgrant(grantee_id,{column},access)
-            SELECT ?1,id,?2 FROM {source} WHERE id=?3 AND owner_id=?4
-            ON CONFLICT(grantee_id,{column}) DO UPDATE SET access=excluded.access RETURNING id"
+            "INSERT INTO sroster_friendgrant(grantee_id,{column},access,permissions)
+            SELECT ?1,id,?2,?5 FROM {source} WHERE id=?3 AND owner_id=?4
+            ON CONFLICT(grantee_id,{column}) DO UPDATE SET access=excluded.access,permissions=excluded.permissions RETURNING id"
         );
+        let permissions = json!(req.permissions).to_string();
         let now = chrono::Utc::now().timestamp();
         let target_ids = if all_accounts {
             BTreeSet::from([u.id])
@@ -311,7 +322,7 @@ pub async fn grant(
         };
         for id in target_ids {
             let grant: i64 = tx
-                .query_row(&sql, params![friend, req.access, id, u.id], |row| {
+                .query_row(&sql, params![friend, req.access, id, u.id, permissions], |row| {
                     row.get(0)
                 })
                 .optional()?

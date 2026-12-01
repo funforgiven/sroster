@@ -77,6 +77,7 @@ export function RosterCommands({
         : false,
   });
   const withinLimit = members.length <= 100;
+  const fullGameplay = members.every((member) => member.access === "owner" || member.access === "play");
   const enabled =
     withinLimit && members.every((m) => m.online && m.bot_controls === true);
   function queue(action: BotAction | "stop_trace") {
@@ -111,7 +112,7 @@ export function RosterCommands({
   }
   return (
     <div className="roster-batch">
-      <div className="actions">
+      {fullGameplay && <div className="actions">
         <Button
           variant="outline"
           disabled={send.isPending || !enabled}
@@ -166,14 +167,10 @@ export function RosterCommands({
             </Button>
           </>
         )}
-        {!enabled && (
-          <span>
-            Each selected character needs to be online with bot controls
-            enabled.
-          </span>
-        )}
-      </div>
-      {(Object.keys(nativeSelectionLabels) as NativeSelection[]).map((action) => (
+      </div>}
+      {!enabled && <p>Each selected character needs to be online with bot controls enabled.</p>}
+      {(Object.keys(nativeSelectionLabels) as NativeSelection[])
+        .filter((action) => fullGameplay || action === "set_training_area").map((action) => (
         <NativeSelectionCommand
           key={action}
           action={action}
@@ -182,10 +179,12 @@ export function RosterCommands({
           send={(changes) => queueSelection(action, changes)}
         />
       ))}
-      <ReverseCommand members={members} disabled={!csrf || !enabled || send.isPending}
-        send={(changes) => queueSelection("reverse_return", changes)} />
-      <NativeTransitionControls members={members} actions={["job_suit_on", "job_suit_off", "leave_party"]}
-        disabled={!csrf || !enabled || send.isPending} send={queueSelection} />
+      {fullGameplay && <>
+        <ReverseCommand members={members} disabled={!csrf || !enabled || send.isPending}
+          send={(changes) => queueSelection("reverse_return", changes)} />
+        <NativeTransitionControls members={members} actions={["job_suit_on", "job_suit_off", "leave_party"]}
+          disabled={!csrf || !enabled || send.isPending} send={queueSelection} />
+      </>}
       {send.error && <p role="alert">{send.error.message}</p>}
       {receipts.error && <p role="alert">{receipts.error.message}</p>}
       {accepted.length > 0 && !receipts.data && !receipts.error && (

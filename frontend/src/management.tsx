@@ -11,7 +11,7 @@ const PictureLinks = lazy(() =>
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog } from "@base-ui/react/dialog";
 import { Button } from "./components/ui/button";
-import { api, post, type Item } from "./lib/api";
+import { api, grantAccessLabel, post, type GrantPermission, type Item } from "./lib/api";
 import { useParty } from "./lib/party";
 import { Link } from "@tanstack/react-router";
 import { display, Inventory } from "./measurements";
@@ -42,6 +42,7 @@ type Grant = {
   scope: "account" | "character" | "all_accounts";
   target: number | null;
   access: "read" | "play";
+  permissions?: GrantPermission[];
   expires_at: number | null;
   expired: boolean;
 };
@@ -413,6 +414,7 @@ const allAccountsLabel = "All current and future Silkroad accounts";
 type GrantPayload = {
   scope: Grant["scope"];
   access: Grant["access"];
+  permissions?: GrantPermission[];
   targets: number[];
   friend_code: string;
   duration_seconds?: number | null;
@@ -461,11 +463,13 @@ export function GrantForm({
     const form = e.currentTarget;
     const fields = new FormData(form);
     const duration = String(fields.get("duration"));
+    const access = fields.get("access");
     setMessage("");
     save.reset();
     const payload: GrantPayload = {
       scope,
-      access: fields.get("access") === "play" ? "play" : "read",
+      access: access === "play" ? "play" : "read",
+      ...(access === "training" ? { permissions: ["training_area"] } : {}),
       targets: fromRoster
         ? targets.map((t) => t.id)
         : fields.getAll("targets").map(Number),
@@ -537,6 +541,7 @@ export function GrantForm({
           Access{" "}
           <select name="access">
             <option value="read">Read only</option>
+            <option value="training">Training area only</option>
             <option value="play">Full gameplay</option>
           </select>
         </label>
@@ -577,14 +582,10 @@ export function GrantForm({
               {review && (
                 <>
                   <Dialog.Description>
-                    {review.recipient} will get{" "}
-                    {review.payload.access === "play"
-                      ? "full gameplay access"
-                      : "read-only access"}{" "}
-                    to characters on all your current and future Silkroad
-                    accounts.
+                    {review.recipient} will receive access to characters on all
+                    your current and future Silkroad accounts.
                   </Dialog.Description>
-                  <p>{review.duration}</p>
+                  <p>{grantAccessLabel(review.payload.access, review.payload.permissions)} · {review.duration}</p>
                   {save.error && <p role="alert">{save.error.message}</p>}
                   <div className="actions">
                     <Dialog.Close
@@ -705,7 +706,7 @@ export function Friends({
               <div className="row" key={g.id}>
                 <p>
                   <strong>{g.recipient}</strong> ·{" "}
-                  {g.access === "play" ? "Full gameplay" : "Read only"}
+                  {grantAccessLabel(g.access, g.permissions)}
                   <br />
                   {g.scope === "all_accounts"
                     ? allAccountsLabel

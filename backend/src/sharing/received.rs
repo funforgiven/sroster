@@ -12,6 +12,7 @@ struct Grant {
     id: i64,
     owner: String,
     access: String,
+    permissions: Vec<String>,
     scope: String,
     server: Option<String>,
     expires_at: Option<i64>,
@@ -27,7 +28,7 @@ pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
         // A left join keeps an account grant visible when it has no current characters.
         let mut query=db.prepare("SELECT g.id,coalesce(n.nickname,p.display_name),g.access,
             CASE WHEN g.all_accounts_owner IS NOT NULL THEN 'all_accounts' WHEN g.account_id IS NOT NULL THEN 'account' ELSE 'character' END,
-            coalesce(account.server,single.server),e.expires_at,c.id,c.name,c.server
+            coalesce(account.server,single.server),e.expires_at,c.id,c.name,c.server,g.permissions
             FROM active_friend_grants g
             LEFT JOIN sroster_gameaccount account ON account.id=g.account_id
             LEFT JOIN sroster_character single ON single.id=g.character_id
@@ -45,7 +46,7 @@ pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
                 std::collections::btree_map::Entry::Occupied(entry)=>entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry)=>entry.insert(Grant {
                     id,owner:row.get(1)?,access:row.get(2)?,
-                    scope:row.get(3)?,
+                    scope:row.get(3)?,permissions:serde_json::from_str(&row.get::<_,String>(9)?).unwrap_or_default(),
                     server:row.get(4)?,expires_at:row.get(5)?,characters:Vec::new()
                 }),
             };

@@ -216,7 +216,9 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   const owner = access === "owner";
   const csrf = session.data?.csrf_token ?? "";
   const unlocked = !!csrf && !session.data?.user?.locked;
-  const canWrite = unlocked && access !== "read" && character.bot_controls === true;
+  const canWrite = unlocked && (owner || access === "play") && character.bot_controls === true;
+  const trainingAccess = character.permissions?.includes("training_area") === true;
+  const canEditTraining = canWrite || (unlocked && trainingAccess && character.bot_controls === true);
   const active = selectedCharacterPanel(panel, owner);
   const gameplay = { id, csrf, canWrite, character };
   const partyCount = typeof character.party_size === "number" ? character.party_size : undefined;
@@ -264,9 +266,9 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "map": return <CharacterMap member={{ ...character, access }} draft={mapDraft} onDraft={setMapDraft} />;
       case "inventory": return <CharacterInventory {...gameplay} />;
       case "chat": return <GameChat character={id} />;
-      case "training": return <CharacterTraining key={`${id}:${canWrite}`} {...gameplay}>
+      case "training": return <CharacterTraining key={`${id}:${canEditTraining}`} {...gameplay} canWrite={canEditTraining}>
         <Fields title="Active training area" character={character} fields={training} />
-        <Gameplay {...gameplay} variant="training" />
+        <Gameplay {...gameplay} canWrite={canEditTraining} canOperate={canWrite} variant="training" />
       </CharacterTraining>;
       case "attack": case "protection": return <SavedProfileSettings key={`${active}:${id}:${canWrite}`}
         {...gameplay} panel={active} expanded />;
@@ -335,7 +337,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <div className="character-actions">
           {canWrite && <Gameplay {...gameplay} variant="compact" />}
           {owner && <Link to="/characters/$id" params={{ id }} search={{ panel: "sharing" }}>Share</Link>}
-          {access === "read" && <span>Read-only access</span>}
+          {access === "read" && <span>{trainingAccess ? "Training area access" : "Read-only access"}</span>}
         </div>
       </div>
       <PageTour tour="character" />

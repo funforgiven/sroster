@@ -179,12 +179,14 @@ export function Gameplay({
   id,
   csrf,
   canWrite,
+  canOperate = canWrite,
   character,
   variant,
 }: {
   id: string;
   csrf: string;
   canWrite: boolean;
+  canOperate?: boolean;
   character: Character;
   variant: "compact" | "overview" | "training" | "players" | "party" | "trade" | "profile";
 }) {
@@ -265,7 +267,7 @@ export function Gameplay({
       aria-label={profile ? "Active profile" : trade ? "Auto trade" : players ? "Player tracking" : "Bot controls"}
     >
       {!recentOnly && <h2>{players ? "Nearby players" : "Bot controls"}</h2>}
-      {!players && !party && !trade && !profile && canWrite && (
+      {!players && !party && !trade && !profile && canOperate && (
         <div className="actions">
           {actions.map((action) => (
             <Button
@@ -283,7 +285,7 @@ export function Gameplay({
           ))}
         </div>
       )}
-      {canWrite && confirm && available(confirm, character) && (
+      {canOperate && confirm && available(confirm, character) && (
         <div className="actions">
           <span>{travelDescription(confirm, 1)}</span>
           <Button
@@ -318,7 +320,7 @@ export function Gameplay({
         />
       )}
       {training && canWrite &&
-        (["set_profile", "set_training_area"] as const).map((action) => (
+        (["set_profile", "set_training_area"] as const).filter((action) => canOperate || action === "set_training_area").map((action) => (
           <NativeSelectionCommand
             key={action}
             action={action}

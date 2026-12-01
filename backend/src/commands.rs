@@ -7,6 +7,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     roster::VISIBLE,
+    sharing::TRAINING_GRANT,
 };
 use axum::{
     Json,
@@ -51,6 +52,18 @@ pub struct Ack {
 
 fn hidden() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Target unavailable.")
+}
+
+fn command_access(action: &str, parameters: &Value) -> String {
+    // Lure assignment and the standalone Conditions switch use shared command handlers.
+    let training = match action {
+        "set_training_radius" | "set_training_area" | crate::profile_settings::training::EDIT_ACTION
+        | crate::profile_settings::conditions::EDIT_ACTION | crate::profile_settings::flowers::EDIT_ACTION => true,
+        training_script::ACTION => parameters["scope"] != "lure",
+        "set_training" => parameters["changes"].get("loop.ConditionExecuteDuringScript").is_none(),
+        _ => false,
+    };
+    if training { format!("({PLAY} OR {TRAINING_GRANT})") } else { PLAY.to_owned() }
 }
 
 pub async fn list(
@@ -101,8 +114,9 @@ fn enqueue(
     parameters: &Value,
 ) -> Result<String> {
     let key = request_id.to_string();
+    let access = command_access(action, parameters);
     let sql = format!("SELECT c.installation_id,unixepoch()-unixepoch(c.received_at),i.revoked_at IS NULL,c.latest
-        FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id WHERE {PLAY} AND c.id=?2");
+        FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id WHERE {access} AND c.id=?2");
     let (installation, age, active, latest): (i64, i64, bool, Value) = db
         .query_row(&sql, params![actor, character], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, stored_json(r.get(3)?)?))
@@ -202,7 +216,8 @@ pub async fn next(
                 WHERE target=?1 AND installation=?2 AND status='queued' AND expires>unixepoch() ORDER BY rowid LIMIT 1",
                 params![id,installation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,stored_json(r.get(4)?)?))).optional()?;
             let Some((cmd,action,actor,expires,parameters))=row else {tx.commit()?; return Ok(Value::Null);};
-            let latest=tx.query_row(&format!("SELECT c.latest FROM sroster_character c WHERE {PLAY} AND c.id=?2
+            let access = command_access(&action, &parameters);
+            let latest=tx.query_row(&format!("SELECT c.latest FROM sroster_character c WHERE {access} AND c.id=?2
                 AND EXISTS(SELECT 1 FROM command_accounts a WHERE a.command=?3 AND a.account IS c.account_id)"),
                 params![actor,id,cmd],|r|stored_json(r.get(0)?)).optional()?;
             if !latest.is_some_and(|report|actions::enabled(&action,&parameters,&report))

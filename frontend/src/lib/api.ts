@@ -48,6 +48,7 @@ export interface Character {
   level: number;
   received_at: number;
   online: boolean;
+  permissions?: GrantPermission[];
   profile_backups?: ProfileBackups;
   hp?: number;
   hp_max?: number;
@@ -70,6 +71,13 @@ export interface Party {
 export interface CharacterDetails {
   character: Character;
   access: "owner" | "play" | "read";
+}
+
+export type GrantPermission = "training_area";
+
+export function grantAccessLabel(access: "read" | "play", permissions?: GrantPermission[]) {
+  if (access === "play") return "Full gameplay";
+  return permissions?.includes("training_area") ? "Training area only" : "Read only";
 }
 
 export class ApiError extends Error {

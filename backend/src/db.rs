@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 89;
+const SCHEMA_VERSION: i64 = 90;
 
 #[derive(Clone)]
 pub struct App {
@@ -67,6 +67,13 @@ fn initialize(db: &mut Connection) -> Result<()> {
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('sroster_friendgrant') WHERE name='permissions'")?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE sroster_friendgrant ADD COLUMN permissions TEXT NOT NULL
+            DEFAULT '[]' CHECK(json_type(permissions)='array')")?;
+    }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('pick_rule_frames') WHERE name='source'")?.exists([])? {
         tx.execute_batch("ALTER TABLE pick_rule_frames ADD COLUMN source TEXT NOT NULL DEFAULT 'personal'
             CHECK(source IN ('personal','locale_shared'))")?;
@@ -294,6 +301,22 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_89_preserves_existing_friend_access_when_adding_permissions() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE sroster_friendgrant DROP COLUMN permissions;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code'),(2,'issuer','friend','Friend','friend');
+            INSERT INTO sroster_friendgrant(id,access,grantee_id,all_accounts_owner) VALUES(9,'play',2,1);
+            INSERT INTO friend_grant_expirations VALUES(9,unixepoch()+3600);
+            PRAGMA user_version=89;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM active_friend_grants WHERE id=9 AND access='play'
+            AND grantee_id=2 AND all_accounts_owner=1 AND permissions='[]'")
+            .unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_88_preserves_legacy_event_locations_when_adding_zone_names() {

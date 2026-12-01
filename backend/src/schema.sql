@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS "sroster_friendgrant" (
     "grantee_id" bigint NOT NULL REFERENCES "sroster_player" ("id") DEFERRABLE INITIALLY DEFERRED,
     "account_id" bigint NULL REFERENCES "sroster_gameaccount" ("id") DEFERRABLE INITIALLY DEFERRED,
     "all_accounts_owner" bigint NULL REFERENCES "sroster_player" ("id") ON DELETE CASCADE,
+    permissions TEXT NOT NULL DEFAULT '[]' CHECK(json_type(permissions)='array'),
     CONSTRAINT "one_grant_target" CHECK (
         ("character_id" IS NOT NULL) + ("account_id" IS NOT NULL) + ("all_accounts_owner" IS NOT NULL) = 1),
     CONSTRAINT "unique_character_grant" UNIQUE ("grantee_id", "character_id"),
