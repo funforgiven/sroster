@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { post } from "./lib/api";
+import { historyCopy } from "./lib/history-copy";
+import { useCopy } from "./lib/locale";
 import { Button } from "./components/ui/button";
 
 export type Mark = {
@@ -19,6 +21,7 @@ export default function MarkButton({
   csrf: string;
   onView?: (id: string) => void;
 }) {
+  const t = useCopy(historyCopy);
   const [open, setOpen] = useState(false);
   const cache = useQueryClient();
   const [id, setId] = useState(() => crypto.randomUUID());
@@ -38,7 +41,7 @@ export default function MarkButton({
     return (
       <form
         className="actions"
-        aria-label="Mark now"
+        aria-label={t("markNow")}
         onSubmit={(event) => {
           event.preventDefault();
           const name = String(
@@ -48,10 +51,10 @@ export default function MarkButton({
         }}
       >
         <label>
-          Mark name <input name="name" required maxLength={80} autoFocus />
+          {t("markName")} <input name="name" required maxLength={80} autoFocus />
         </label>
         <Button type="submit" disabled={create.isPending}>
-          Save mark
+          {t("saveMark")}
         </Button>
         <Button
           type="button"
@@ -59,9 +62,9 @@ export default function MarkButton({
           disabled={create.isPending}
           onClick={() => setOpen(false)}
         >
-          Cancel
+          {t("cancel")}
         </Button>
-        {create.error && <span role="alert">{create.error.message}</span>}
+        {create.error && <span role="alert" lang="en">{create.error.message}</span>}
       </form>
     );
   const saved = create.data;
@@ -76,15 +79,15 @@ export default function MarkButton({
           setOpen(true);
         }}
       >
-        Mark now
+        {t("markNow")}
       </Button>
       {saved && (onView ? (
         <Button variant="link" onClick={() => onView(saved.id)}>
-          View history since {saved.name}
+          {t("viewSinceMark", { name: saved.name })}
         </Button>
       ) : (
         <Link to="/history" search={{ mark: saved.id }}>
-          View history since {saved.name}
+          {t("viewSinceMark", { name: saved.name })}
         </Link>
       ))}
     </div>

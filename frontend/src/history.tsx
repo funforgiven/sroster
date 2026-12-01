@@ -12,14 +12,17 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { api } from "./lib/api";
 import { useParty } from "./lib/party";
 import type { Mark } from "./history-mark";
-import { itemCategories, type ItemCategory } from "./lib/item-categories";
+import type { ItemCategory } from "./lib/item-categories";
+import { useCopy, useLocale } from "./lib/locale";
+import { eventDetailCopy, historyCopy, historyItemCopy } from "./lib/history-copy";
 import { ItemCard } from "./item-card";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
 
 import {
-  kinds,
   describe,
+  eventKindLabel,
+  eventKinds,
   levelDuration,
   type HistoryEvent,
 } from "./lib/history-events";
@@ -28,54 +31,51 @@ const journals = {
   Events: {
     kind: "all",
     range: "7d",
-    filter: "Event",
-    choices: kinds,
-    columns: ["Event", "Details"],
-    empty: "No matching events.",
+    filter: "event",
+    choices: null,
+    columns: ["event", "details"],
+    empty: "noEvents",
   },
   Levels: {
     kind: "levels",
     range: "30d",
-    filter: "Progression",
-    choices: {
-      levels: "Level ups",
-      level_up: "Character",
-      job_level_up: "Job",
-    },
-    columns: ["Reached", "Time taken"],
-    empty: "No level ups in this period.",
+    filter: "progression",
+    choices: [["levels", "levelUps"], ["level_up", "character"], ["job_level_up", "job"]],
+    columns: ["reached", "timeTaken"],
+    empty: "noLevels",
   },
   Drops: {
     kind: "drops",
     range: "7d",
-    filter: "Drop source",
-    choices: {
-      drops: "All drops",
-      rare_drop: "Rare",
-      equipment_drops: "Equipment",
-    },
-    columns: ["Item", "Item type", "Model", "Drop"],
-    empty: "No matching drops in this period.",
+    filter: "dropSource",
+    choices: [["drops", "allDrops"], ["rare_drop", "rare"], ["equipment_drops", "equipment"]],
+    columns: ["item", "itemType", "model", "drop"],
+    empty: "noDrops",
   },
-};
+} as const;
 type Journal = keyof typeof journals;
 const views = [
-  ["events", "Events"],
-  ["drops", "Drops"],
-  ["levels", "Levels"],
-  ["guild-storage", "Guild storage"],
-  ["gold", "Gold"],
-  ["summary", "Daily summary"],
+  ["events", "events"],
+  ["drops", "drops"],
+  ["levels", "levels"],
+  ["guild-storage", "guildStorage"],
+  ["gold", "gold"],
+  ["summary", "summary"],
 ] as const;
+const itemCategoryIds = Object.keys(historyItemCopy) as ItemCategory[];
 
 function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
+  const locale = useLocale();
+  const t = useCopy(historyCopy);
+  const detail = useCopy(eventDetailCopy);
+  const itemType = useCopy(historyItemCopy);
   if (view === "Levels")
     return (
       <>
         <td>
-          {event.kind === "job_level_up" ? "Job level" : "Level"} {event.amount}
+          {detail(event.kind === "job_level_up" ? "jobLevel" : "level", { number: String(event.amount ?? "—") })}
         </td>
-        <td>{levelDuration(event.elapsed_seconds) ?? "Unknown"}</td>
+        <td>{levelDuration(event.elapsed_seconds, locale) ?? t("unknown")}</td>
       </>
     );
   if (view === "Drops")
@@ -89,7 +89,7 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
               index: event.id,
             }}
             item={{
-              name: event.label ?? "Unknown item",
+              name: event.label ?? t("unknownItem"),
               model: event.amount,
               category: event.drop_item?.category,
               facts: event.drop_item?.facts,
@@ -99,32 +99,33 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
         </td>
         <td>
           {event.drop_item?.category
-            ? itemCategories[event.drop_item.category]
-            : "Unknown"}
+            ? itemType(event.drop_item.category)
+            : t("unknown")}
         </td>
-        <td>{event.amount ?? "Unknown"}</td>
-        <td>{event.kind === "rare_drop" ? "Rare" : "Standard"}</td>
+        <td>{event.amount ?? t("unknown")}</td>
+        <td>{t(event.kind === "rare_drop" ? "rare" : "standard")}</td>
       </>
     );
   return (
     <>
-      <td>{kinds[event.kind]}</td>
-      <td>{describe(event)}</td>
+      <td>{eventKindLabel(event.kind, locale)}</td>
+      <td>{describe(event, locale)}</td>
     </>
   );
 }
 
 export function History() {
+  const t = useCopy(historyCopy);
   const { view = "events", character, mark } = useSearch({ from: "/history" });
   const navigate = useNavigate({ from: "/history" });
   return (
     <>
-      <h1>History</h1>
+      <h1>{t("history")}</h1>
       <PageTour tour="history" />
-      <div className="actions history-views" aria-label="History views">
+      <div className="actions history-views" role="group" aria-label={t("views")}>
         {views.map(([value, label]) => (
           <Button
-            key={label}
+            key={value}
             variant={view === value ? "default" : "outline"}
             aria-pressed={view === value}
             onClick={() => void navigate({
@@ -132,20 +133,20 @@ export function History() {
               search: (old) => ({ ...old, view: value, character: undefined }),
             })}
           >
-            {label}
+            {t(label)}
           </Button>
         ))}
       </div>
       {view === "guild-storage" ? (
-        <Suspense fallback={<p role="status">Loading guild storage…</p>}>
+        <Suspense fallback={<p role="status">{t("loadingGuild")}</p>}>
           <GuildStorage />
         </Suspense>
       ) : view === "gold" ? (
-        <Suspense fallback={<p role="status">Loading gold history…</p>}>
+        <Suspense fallback={<p role="status">{t("loadingGold")}</p>}>
           <GoldHistoryView key={character ?? "roster"} character={character} />
         </Suspense>
       ) : view === "summary" ? (
-        <Suspense fallback={<p role="status">Loading daily summary…</p>}>
+        <Suspense fallback={<p role="status">{t("loadingSummary")}</p>}>
           <DailySummary />
         </Suspense>
       ) : (
@@ -159,6 +160,7 @@ export function History() {
 }
 
 function MarkedStatistics({ mark }: { mark: Mark }) {
+  const t = useCopy(historyCopy);
   const [id, setId] = useState(mark.characters[0].id);
   const selected = mark.characters.some((c) => c.id === id)
     ? id
@@ -167,7 +169,7 @@ function MarkedStatistics({ mark }: { mark: Mark }) {
     <div className="marked-charts">
       {mark.characters.length > 1 && (
         <label>
-          Chart character{" "}
+          {t("chartCharacter")}{" "}
           <select
             value={selected}
             onChange={(e) => setId(Number(e.target.value))}
@@ -194,6 +196,9 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   onMarkChange: (mark?: string) => void;
   active?: boolean;
 }) {
+  const locale = useLocale();
+  const t = useCopy(historyCopy);
+  const itemType = useCopy(historyItemCopy);
   const journal = journals[view];
   const drops = view === "Drops";
   const session = useSession();
@@ -225,8 +230,8 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
       void cache.invalidateQueries({ queryKey: ["history-marks"] });
     },
   });
-  const [range, setRange] = useState(journal.range);
-  const [kind, setKind] = useState(journal.kind);
+  const [range, setRange] = useState<string>(journal.range);
+  const [kind, setKind] = useState<string>(journal.kind);
   const [category, setCategory] = useState<ItemCategory>("all");
   const [characterFilter, setCharacterFilter] = useState("");
   const character = characterId === undefined ? characterFilter : String(characterId);
@@ -271,7 +276,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
     <>
       <form className="panel actions" onSubmit={search}>
         <label>
-          Period{" "}
+          {t("period")}{" "}
           <select
             value={mark ?? range}
             onChange={(e) => {
@@ -283,18 +288,18 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
               }
             }}
           >
-            <option value="24h">24 hours</option>
-            <option value="7d">7 days</option>
-            <option value="30d">30 days</option>
-            <option value="all">All time</option>
+            <option value="24h">{t("hours24")}</option>
+            <option value="7d">{t("days7")}</option>
+            <option value="30d">{t("days30")}</option>
+            <option value="all">{t("allTime")}</option>
             {mark && !selectedMark && (
-              <option value={mark}>Selected mark</option>
+              <option value={mark}>{t("selectedMark")}</option>
             )}
             {availableMarks.length > 0 && (
-              <optgroup label="Since mark">
+              <optgroup label={t("sinceMark")}>
                 {availableMarks.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.name} · {new Date(m.at * 1000).toLocaleString()}
+                    {m.name} · {new Date(m.at * 1000).toLocaleString(locale)}
                   </option>
                 ))}
               </optgroup>
@@ -302,7 +307,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
           </select>
         </label>
         <label>
-          {journal.filter}{" "}
+          {t(journal.filter)}{" "}
           <select
             value={kind}
             onChange={(e) => {
@@ -310,16 +315,14 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
               setPages([]);
             }}
           >
-            {Object.entries(journal.choices).map(([v, label]) => (
-              <option key={v} value={v}>
-                {label}
-              </option>
-            ))}
+            {journal.choices === null
+              ? eventKinds.map((id) => <option key={id} value={id}>{eventKindLabel(id, locale)}</option>)
+              : journal.choices.map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
           </select>
         </label>
         {drops && (
           <label>
-            Item type{" "}
+            {t("itemType")}{" "}
             <select
               value={category}
               onChange={(e) => {
@@ -327,16 +330,12 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
                 setPages([]);
               }}
             >
-              {Object.entries(itemCategories).map(([id, label]) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
+              {itemCategoryIds.map((id) => <option key={id} value={id}>{itemType(id)}</option>)}
             </select>
           </label>
         )}
         {characterId === undefined && <label>
-          Character{" "}
+          {t("character")}{" "}
           <select
             value={character}
             onChange={(e) => {
@@ -344,7 +343,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
               setPages([]);
             }}
           >
-            <option value="">All characters</option>
+            <option value="">{t("allCharacters")}</option>
             {party.data?.members.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.server} · {c.name}
@@ -353,7 +352,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
           </select>
         </label>}
         <label>
-          {drops ? "Search items" : "Search events"}{" "}
+          {t(drops ? "searchItems" : "searchEvents")}{" "}
           <input
             type="search"
             maxLength={120}
@@ -361,13 +360,13 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
             onChange={(e) => setText(e.target.value)}
           />
         </label>
-        <Button type="submit">Search</Button>
+        <Button type="submit">{t("search")}</Button>
       </form>
-      {marks.error && <p role="alert">{marks.error.message}</p>}
+      {marks.error && <p role="alert" lang="en">{marks.error.message}</p>}
       {selectedMark && (
         <div className="actions">
           <p>
-            Since {selectedMark.name} ·{" "}
+            {t("sinceNamedMark", { name: selectedMark.name })} ·{" "}
             {selectedMark.characters.map((c) => c.name).join(", ")}
           </p>
           <Button
@@ -377,39 +376,39 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
               confirm ? remove.mutate(selectedMark.id) : setConfirm(true)
             }
           >
-            {confirm ? "Confirm mark deletion" : "Delete mark"}
+            {t(confirm ? "confirmMarkDeletion" : "deleteMark")}
           </Button>
           {confirm && (
             <Button variant="outline" onClick={() => setConfirm(false)}>
-              Cancel
+              {t("cancel")}
             </Button>
           )}
-          {remove.error && <span role="alert">{remove.error.message}</span>}
+          {remove.error && <span role="alert" lang="en">{remove.error.message}</span>}
         </div>
       )}
       {selectedMark && characterId === undefined && (
         <MarkedStatistics key={selectedMark.id} mark={selectedMark} />
       )}
       {history.isError ? (
-        <p role="alert">{history.error.message}</p>
+        <p role="alert" lang="en">{history.error.message}</p>
       ) : history.isPending ? (
-        <p role="status">Loading history…</p>
+        <p role="status">{t("loadingHistory")}</p>
       ) : history.data.events.length ? (
         <div className="panel table-scroll">
           <table>
             <thead>
               <tr>
-                <th>When</th>
-                <th>Character</th>
+                <th scope="col">{t("when")}</th>
+                <th scope="col">{t("character")}</th>
                 {journal.columns.map((label) => (
-                  <th key={label}>{label}</th>
+                  <th key={label} scope="col">{t(label)}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {history.data.events.map((e) => (
                 <tr key={e.id}>
-                  <td>{new Date(e.at * 1000).toLocaleString()}</td>
+                  <td>{new Date(e.at * 1000).toLocaleString(locale)}</td>
                   <td>
                     <Link
                       to="/characters/$id"
@@ -427,16 +426,16 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
           </table>
         </div>
       ) : (
-        <p>{journal.empty}</p>
+        <p>{t(journal.empty)}</p>
       )}
       {(pages.length > 0 || history.data?.next) && (
-        <nav className="actions" aria-label="History pages">
+        <nav className="actions" aria-label={t("pages")}>
           <Button
             variant="outline"
             disabled={!pages.length}
             onClick={() => setPages(pages.slice(0, -1))}
           >
-            Newer
+            {t("newer")}
           </Button>
           <Button
             variant="outline"
@@ -445,7 +444,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
               if (history.data?.next) setPages([...pages, history.data.next]);
             }}
           >
-            Older
+            {t("older")}
           </Button>
         </nav>
       )}

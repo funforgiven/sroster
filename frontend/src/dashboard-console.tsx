@@ -2,7 +2,8 @@ import { alchemyActions, botActions, tradeActions } from "./lib/commands";
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Character } from "./lib/api";
-import { kinds, describe, type HistoryEvent } from "./lib/history-events";
+import { describe, eventKindLabel, type HistoryEvent } from "./lib/history-events";
+import { useLocale, type Locale } from "./lib/locale";
 import { Button } from "./components/ui/button";
 import { nativeTransitionLabels } from "./native-transition";
 const ConsoleChat = lazy(() => import("./console-chat"));
@@ -53,12 +54,12 @@ const actionNames: Record<string, string> = {
   edit_training_area: "Save training area",
   assign_training_script: "Assign phBot script",
 };
-function message(e: Entry) {
+function message(e: Entry, locale: Locale) {
   if (e.source === "log") {
     if (e.kind === "walk") return `Walking to ${e.x}, ${e.y}`;
-    if (e.kind === "gold_pickup") return `Picked up ${e.amount?.toLocaleString()} gold`;
-    if (e.kind === "gold_deposit") return `Stored ${e.amount?.toLocaleString()} gold`;
-    if (e.kind === "experience_gain") return `Gained ${e.amount?.toLocaleString()} EXP and ${e.sp?.toLocaleString()} SP`;
+    if (e.kind === "gold_pickup") return `Picked up ${e.amount?.toLocaleString(locale)} gold`;
+    if (e.kind === "gold_deposit") return `Stored ${e.amount?.toLocaleString(locale)} gold`;
+    if (e.kind === "experience_gain") return `Gained ${e.amount?.toLocaleString(locale)} EXP and ${e.sp?.toLocaleString(locale)} SP`;
     if (e.kind === "character_level_up") return "Character leveled up";
     if (e.kind === "mastery_level_up") return `${e.label ?? "Mastery"} reached level ${e.amount}`;
     if (e.kind === "skill_level_up") return `${e.label ?? "Skill"} leveled up`;
@@ -71,8 +72,8 @@ function message(e: Entry) {
   if (e.source === "command")
     return (actionNames[e.kind] ?? e.kind) + " · " +
       (e.kind === "reverse_return" && e.status === "done" ? "Requested in phBot" : e.status);
-  const detail = describe(e);
-  return (kinds[e.kind] ?? e.kind) + (detail === "—" ? "" : " · " + detail);
+  const detail = describe(e, locale);
+  return eventKindLabel(e.kind, locale) + (detail === "—" ? "" : " · " + detail);
 }
 
 export default function DashboardConsole({
@@ -82,6 +83,7 @@ export default function DashboardConsole({
   members: Character[];
   character?: number;
 }) {
+  const locale = useLocale();
   const [selected, setSelected] = useState("");
   const [shown, setShown] = useState({ events: true, commands: true, log: false });
   const [categories, setCategories] = useState(() => new Set(Object.keys(logCategories) as LogCategory[]));
@@ -187,7 +189,7 @@ export default function DashboardConsole({
             )}
           </div>
           {events.error ? (
-            <p role="alert">{events.error.message}</p>
+            <p role="alert" lang="en">{events.error.message}</p>
           ) : events.isPending ? (
             <p role="status">Loading activity…</p>
           ) : rows.length ? (
@@ -195,10 +197,10 @@ export default function DashboardConsole({
               {rows.map((e) => (
                 <li key={e.id}>
                   <time dateTime={new Date(e.at * 1000).toISOString()} title={e.source === "log" ? "Observed by the publisher" : undefined}>
-                    {new Date(e.at * 1000).toLocaleTimeString()}
+                    {new Date(e.at * 1000).toLocaleTimeString(locale)}
                   </time>
                   {e.source === "log" && <span className="muted">phBot log</span>}
-                  <strong>{e.character}</strong> <span>{message(e)}</span>
+                  <strong>{e.character}</strong> <span lang={e.source === "event" ? undefined : "en"}>{message(e, locale)}</span>
                 </li>
               ))}
             </ol>
