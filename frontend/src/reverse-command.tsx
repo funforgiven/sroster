@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { Dialog } from "@base-ui/react/dialog";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
+import { matchReversePlaces, sharedReverseChoices } from "./lib/reverse-destinations";
 
 const destinations = {
   last_return: "Last return point",
@@ -17,49 +19,97 @@ export function reverseDestination(mode: unknown, target?: string) {
   return target || destinations[mode as Mode];
 }
 
-function sharedChoices(members: Character[], field: "reverse_party_targets" | "reverse_places") {
-  const first = members[0]?.[field];
-  if (!Array.isArray(first)) return [];
-  return first.filter((name): name is string => typeof name === "string" && members.every((member) => {
-    const names = member[field];
-    return Array.isArray(names) && names.some((entry) => entry === name);
-  }));
+function ReversePlacePicker({ places, selected, disabled, onSelect }: {
+  places: string[] | undefined;
+  selected: string;
+  disabled: boolean;
+  onSelect: (name: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const searchField = useRef<HTMLInputElement>(null);
+  const matches = matchReversePlaces(places ?? [], search);
+
+  return <Dialog.Root open={open} onOpenChange={(next) => {
+    if (next) setSearch("");
+    setOpen(next);
+  }}>
+    <Dialog.Trigger render={<Button type="button" variant="outline" disabled={disabled} />}>
+      {selected || "Pick a place"}
+    </Dialog.Trigger>
+    <Dialog.Portal>
+      <Dialog.Backdrop className="pin-backdrop" />
+      <Dialog.Popup className="panel pin-dialog stack" initialFocus={searchField}>
+        <Dialog.Title>Pick a place</Dialog.Title>
+        <Dialog.Description>Choose a Reverse Return destination for the selected characters.</Dialog.Description>
+        <label>Search places{" "}<input ref={searchField} type="search" value={search}
+          onChange={(event) => setSearch(event.target.value)} /></label>
+        {matches.length ? <ul className="reverse-place-results" role="list" aria-label="Places">
+          {matches.map((name) => <li key={name}>
+            <Button type="button" variant="outline" disabled={disabled} onClick={() => {
+              onSelect(name);
+              setOpen(false);
+            }}>{name}</Button>
+          </li>)}
+        </ul> : <p role="status">{places === undefined ? "Reverse Return places are unavailable."
+          : places.length === 0 ? "There are no places available to every selected character."
+          : "No matching places."}</p>}
+        <div className="actions">
+          <Dialog.Close render={<Button type="button" variant="outline" />}>Cancel</Dialog.Close>
+        </div>
+      </Dialog.Popup>
+    </Dialog.Portal>
+  </Dialog.Root>;
 }
 
-export function ReverseCommand({ members, disabled, send }: {
+type ReverseCommandProps = {
   members: Character[];
   disabled: boolean;
   send: (changes: ReverseTarget[]) => void;
-}) {
-  const [mode, setMode] = useState<Mode>("last_return");
-  const [target, setTarget] = useState("");
-  const [search, setSearch] = useState("");
-  const [confirmation, setConfirmation] = useState("");
+};
+
+export function ReverseCommand(props: ReverseCommandProps) {
+  const { members } = props;
   if (!members.length || !members.every((member) => member.bot_controls === true
     && typeof member.reverse_scrolls === "number" && typeof member.reverse_busy === "boolean")) return null;
+  const scope = JSON.stringify([...members].sort((a, b) => a.id - b.id)
+    .map(({ id, name, server }) => [id, server, name]));
+  return <ReverseForm key={scope} {...props} />;
+}
 
-  const players = sharedChoices(members, "reverse_party_targets");
-  const places = sharedChoices(members, "reverse_places");
+function ReverseForm({ members, disabled, send }: ReverseCommandProps) {
+  const [mode, setMode] = useState<Mode>("last_return");
+  const [target, setTarget] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+
+  const players = sharedReverseChoices(members.map((member) => member.reverse_party_targets)) ?? [];
+  const places = sharedReverseChoices(members.map((member) => member.reverse_places));
   const choices = mode === "party_member" ? players : places;
   const needsTarget = mode === "party_member" || mode === "place";
-  const filtered = mode === "place"
-    ? choices.filter((name) => name.toLowerCase().includes(search.trim().toLowerCase()))
-    : choices;
+  const selected = choices?.includes(target) ? target : "";
   const unavailable = members.some((m) => !m.online || m.dead === true);
   const busy = members.some((m) => m.reverse_busy === true);
   const noScrolls = members.some((m) => m.reverse_scrolls === 0);
-  const ready = !disabled && !unavailable && !busy && !noScrolls
-    && (!needsTarget || filtered.includes(target));
+  const ready = !disabled && !unavailable && !busy && !noScrolls && (!needsTarget || selected !== "");
   const changes = members.map((member): ReverseTarget => ({
     character: member.id,
     parameters: {
       mode,
       expected_scrolls: Number(member.reverse_scrolls),
-      ...(needsTarget ? { target } : {}),
+      ...(needsTarget ? { target: selected } : {}),
     },
   }));
   const fingerprint = JSON.stringify(changes);
   const confirming = ready && confirmation === fingerprint;
+  useEffect(() => {
+    setConfirmation("");
+    if (needsTarget && !selected) setTarget("");
+  }, [fingerprint, needsTarget, ready, selected]);
+
+  function chooseTarget(name: string) {
+    setTarget(name);
+    setConfirmation("");
+  }
 
   return (
     <form className="actions" aria-label="Reverse return" onSubmit={(event) => {
@@ -76,36 +126,24 @@ export function ReverseCommand({ members, disabled, send }: {
         Reverse destination
         <select value={mode} disabled={disabled} onChange={(event) => {
           setMode(event.target.value as Mode);
-          setTarget("");
-          setSearch("");
-          setConfirmation("");
+          chooseTarget("");
         }}>
           <option value="last_return">{destinations.last_return}</option>
           <option value="last_death">{destinations.last_death}</option>
           <option value="party_member" disabled={!players.length}>{destinations.party_member}</option>
-          <option value="place" disabled={!places.length}>{destinations.place}</option>
+          <option value="place">{destinations.place}</option>
         </select>
       </label>
       {mode === "place" && (
-        <label>
-          Search places
-          <input value={search} disabled={disabled} onChange={(event) => {
-            setSearch(event.target.value);
-            setTarget("");
-            setConfirmation("");
-          }} />
-        </label>
+        <ReversePlacePicker places={places} selected={selected} disabled={disabled} onSelect={chooseTarget} />
       )}
-      {needsTarget && (
+      {mode === "party_member" && (
         <label>
-          {mode === "place" ? "Place" : "Party member"}
-          <select value={filtered.includes(target) ? target : ""} disabled={disabled || !filtered.length}
-            onChange={(event) => {
-              setTarget(event.target.value);
-              setConfirmation("");
-            }}>
-            <option value="">{filtered.length ? "Choose a destination" : "No matching destinations"}</option>
-            {filtered.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+          Party member
+          <select value={selected} disabled={disabled || !players.length}
+            onChange={(event) => chooseTarget(event.target.value)}>
+            <option value="">{players.length ? "Choose a destination" : "No party members available"}</option>
+            {players.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
           </select>
         </label>
       )}
@@ -114,7 +152,7 @@ export function ReverseCommand({ members, disabled, send }: {
         : noScrolls && <p>Each character needs a Reverse Return Scroll.</p>}
       {confirming && (
         <p role="status">
-          Use one Reverse Return Scroll on {members.map((m) => m.name).join(", ")} to travel to {reverseDestination(mode, target)}?
+          Use one Reverse Return Scroll per character to send {members.map((m) => m.name).join(", ")} to {reverseDestination(mode, selected)}?
         </p>
       )}
       <Button type="submit" variant="outline" disabled={!ready}>

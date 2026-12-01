@@ -204,6 +204,7 @@ npm --prefix frontend run test:chat
 npm --prefix frontend run test:character-navigation
 npm --prefix frontend run test:install
 npm --prefix frontend run test:locale
+npm --prefix frontend run test:reverse
 python3 -m unittest discover -s plugin/tests
 ```
 
@@ -418,7 +419,7 @@ Add `"training_area"` to the same list to allow selecting a saved camp in the ac
 
 Add `"start_trace"` and `"stop_trace"` to a character’s `actions` list to enable the controls independently. Trace offers player names from the native nearby reader when available and spawned party members close to that character. The roster only offers targets shared by every selected character. Stop trace is available without a target. The publisher keeps phBot’s reported tracing and botting flags separate when both are available. [phBot botting and trace API](https://plugins.phbot.org/phbot-api/botting)
 
-Add `"reverse_return"` to a character’s `actions` to enable Reverse from its Overview or the roster selection. The publisher counts the carried `ITEM_MALL_REVERSE_RETURN_SCROLL` by its native item code. Set `"reverse_party": true` on that entry when the server's scroll supports traveling to a party member. Use `"reverse_places": ["Hotan", "Jangan"]` with the exact phBot names verified on that server to offer named places. The two remembered points are available with the action itself. Every command previews the destination and one-scroll cost per character. A successful receipt records phBot's response, and the map shows the observed position. [phBot Reverse Return API](https://plugins.phbot.org/phbot-api/inventory#reverse_return-type-name)
+Add `"reverse_return"` to a character’s `actions` to enable Reverse from its Overview or the roster selection. The publisher counts the carried `ITEM_MALL_REVERSE_RETURN_SCROLL` by its native item code. Set `"reverse_party": true` on that entry when the server's scroll supports traveling to a party member. Set `reverse_places` to the exact phBot location names verified on that server to populate the searchable **Pick a place** dialog. Omit the field if the server's destinations are unknown. The two remembered points are available with the action itself. Every command previews the destination and one-scroll cost per character. A successful receipt records phBot's response, and the map shows the observed position. [phBot Reverse Return API](https://plugins.phbot.org/phbot-api/inventory#reverse_return-type-name)
 
 On vSRO, opt in separately to `"leave_party"`, `"job_suit_on"` and `"job_suit_off"` under `actions`. Leave party appears on a character's Party panel and in the selected roster. The Job suit actions are in Overview and the roster. Equipping chooses the first native job suit in the bag when the job slot is empty. Removing the suit requires an empty bag slot. The publisher verifies the resulting membership or inventory before confirming a command. These options use the vSRO layout identified by phBot locale 22. [phBot locale API](https://plugins.phbot.org/phbot-api/locale) · [xControl vSRO command implementation](https://github.com/Vette1123/phbot-plugins/blob/main/xControl.py)
 

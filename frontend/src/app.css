@@ -956,6 +956,25 @@ body:has(.stream-page) {
 .layout-sharing-dialog { width: min(34rem, calc(100vw - 2rem)); }
 .trade-items-review { width: min(38rem, calc(100vw - 2rem)); }
 .trade-item-review-rows { max-block-size: 18rem; overflow: auto; overflow-wrap: anywhere; }
+.reverse-place-results {
+  display: grid;
+  gap: .25rem;
+  max-block-size: min(16rem, 40dvh);
+  margin: 0;
+  padding: .25rem;
+  overflow: auto;
+  list-style: none;
+}
+.reverse-place-results button {
+  width: 100%;
+  min-height: 2.75rem;
+  height: auto;
+  padding-block: .375rem;
+  justify-content: start;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 :is(.quest-notice, .academy-notice) { white-space: pre-wrap; overflow-wrap: anywhere; }
 :is(.quest-details-facts, .guild-authority-facts) {
   display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .25rem .8rem;

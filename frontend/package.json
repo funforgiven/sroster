@@ -16,6 +16,7 @@
     "test:inventory-pick-rules": "node --test tests/inventory-pick-rules.test.mts",
     "test:locale": "node --test tests/locale.test.mts",
     "test:map": "node --test tests/map-coordinates.test.mts tests/map-idle.test.mts",
+    "test:reverse": "node --test tests/reverse-destinations.test.mts",
     "test:roster-columns": "node --test tests/roster-column-widths.test.mts",
     "preview": "vite preview"
   },
