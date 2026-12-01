@@ -5561,7 +5561,7 @@ def party_loot_receipt(config, me, data):
 ENTITY_SPAWN, ENTITY_DESPAWN = 0x3015, 0x3016
 ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA = 0x3017, 0x3018, 0x3019
 ENTITY_MOVE, ENTITY_STOP = 0xB021, 0xB023
-ENTITY_GAIT, ENTITY_SPEED, ENTITY_RIDE = 0x30BF, 0x30D0, 0xB0CB
+ENTITY_STATE, ENTITY_SPEED, ENTITY_RIDE = 0x30BF, 0x30D0, 0xB0CB
 ENTITY_EQUIP, ENTITY_UNEQUIP = 0x3038, 0x3039
 SPAWN_SKILL_ZONE = 0xFFFFFFFF
 PLAYER_MODELS = ("CHAR_CH_MAN_", "CHAR_CH_WOMAN_", "CHAR_EU_MAN_", "CHAR_EU_WOMAN_")
@@ -5569,7 +5569,7 @@ MAX_ENTITY_GROUP_BYTES, MAX_ENTITY_GROUP_ROWS, MAX_SPAWN_ACTORS = 262144, 1024, 
 SpawnPoint = namedtuple("SpawnPoint", "region x y")
 SpawnLeg = namedtuple("SpawnLeg", "destination duration started")
 SpawnMotion = namedtuple("SpawnMotion", "position speeds running leg")
-SpawnPlayer = namedtuple("SpawnPlayer", "name guild gear mount")
+SpawnPlayer = namedtuple("SpawnPlayer", "name guild gear mount life_state")
 SpawnGear = namedtuple("SpawnGear", "model slot avatar display")
 UNKNOWN_SPAWN_MOTION = SpawnMotion(None, (None, None), None, None)
 
@@ -5714,7 +5714,7 @@ def spawn_motion(reader, now, buff_uses_creator):
     else:
         command, _ = reader.unpack("BH")
         moving = bool(command & 1)
-    reader.take(4)  # Life and stance.
+    life_state, _, _, _ = reader.unpack("BBBB")
     walk, run, _ = reader.unpack("fff")
     speeds = spawn_speeds(walk, run)
     count, = reader.unpack("B")
@@ -5728,7 +5728,7 @@ def spawn_motion(reader, now, buff_uses_creator):
     point = spawn_point(region, local_x, local_y)
     motion = SpawnMotion(point, speeds, running, None)
     leg = start_spawn_leg(point, destination, current_spawn_speed(motion), now)
-    return uid, motion._replace(position=point if not moving or leg is not None else None, leg=leg)
+    return uid, motion._replace(position=point if not moving or leg is not None else None, leg=leg), life_state
 
 
 def read_spawn_move(data):
@@ -5776,7 +5776,7 @@ def skip_spawn_flags(reader, allowed):
 
 
 def read_cos_spawn(reader, now, buff_uses_creator, subtype):
-    uid, motion = spawn_motion(reader, now, buff_uses_creator)
+    uid, motion, _ = spawn_motion(reader, now, buff_uses_creator)
     skip_spawn_flags(reader, 3)
     if subtype in (3, 4):
         reader.text()  # Pet name.
@@ -5800,7 +5800,7 @@ def read_npc_spawn(reader, now, buff_uses_creator, layout):
         return uid, motion if subtype in (1, 2) else None
     if family == 5:
         reader.take(10)  # Fortress structure HP, event structure ID and state.
-    uid, _ = spawn_motion(reader, now, buff_uses_creator)
+    uid, _, _ = spawn_motion(reader, now, buff_uses_creator)
     skip_spawn_flags(reader, 7 if family == 2 else 2)
     if family == 1:
         reader.take(2 if subtype in (2, 3) else 1)  # Rarity and optional job appearance.
@@ -5918,7 +5918,7 @@ def read_spawn_record(data, offset, now, observer, *, group=False):
         gear, in_job = reader.gear()
         avatars, _ = reader.gear(avatars=True)
         skip_player_mask(reader, observer)
-        uid, motion = spawn_motion(reader, now, observer.buff_uses_creator)
+        uid, motion, life_state = spawn_motion(reader, now, observer.buff_uses_creator)
         name = social_label(reader.text(decode=True))
         _, _, _, riding, _ = reader.unpack("BBBBB")
         mount = reader.unpack("I")[0] if riding == 1 else None
@@ -5936,7 +5936,7 @@ def read_spawn_record(data, offset, now, observer, *, group=False):
         reader.take(2)  # Timer and team.
         if name is None:
             return None
-        return reader.offset, uid, SpawnPlayer(name, guild, gear + avatars, mount), motion
+        return reader.offset, uid, SpawnPlayer(name, guild, gear + avatars, mount, life_state), motion
     except (ValueError, struct.error, LookupError, TypeError):
         return None
 
@@ -6010,7 +6010,7 @@ class NearbySpawns:
             region = social_region(me.get("region"))
             rows = {}
             for uid, player in self.players.copy().items():
-                row = {"name": player.name, "guild": player.guild,
+                row = {"name": player.name, "guild": player.guild, "_spawn_life_state": player.life_state,
                        "items": [piece.display for piece in player.gear if piece.display is not None]}
                 motion = self.active_motion(uid, player)
                 position = current_spawn_point(motion, now)
@@ -6108,11 +6108,17 @@ class NearbySpawns:
             current = self.vehicle_motion.get(uid, UNKNOWN_SPAWN_MOTION)
             self.remember_vehicle(uid, self.rebase_pace(current, speeds=speeds))
 
-    def update_gait(self, data):
-        if len(data) != 6 or data[4] != 1 or data[5] not in (2, 3):
+    def update_state(self, data):
+        if len(data) != 6:
             return
-        uid = int.from_bytes(data[:4], "little")
-        running = data[5] - 2
+        uid, kind, value = struct.unpack("<IBB", data)
+        if kind == 0:
+            if (player := self.players.get(uid)) is not None:
+                self.players[uid] = player._replace(life_state=value)
+            return
+        if kind != 1 or value not in (2, 3):
+            return
+        running = value - 2
         if uid in self.players:
             self.player_motion[uid] = self.rebase_pace(self.player_motion[uid], running=running)
             mount = self.players[uid].mount
@@ -6208,8 +6214,8 @@ class NearbySpawns:
             self.set_ride(data)
         elif opcode == ENTITY_SPEED:
             self.update_speeds(data)
-        elif opcode == ENTITY_GAIT:
-            self.update_gait(data)
+        elif opcode == ENTITY_STATE:
+            self.update_state(data)
         elif opcode in (ENTITY_EQUIP, ENTITY_UNEQUIP):
             self.update_gear(opcode, data)
         elif opcode == ENTITY_GROUP_BEGIN:
@@ -6390,7 +6396,7 @@ def handle_joymax(opcode, data):
         shop_purchases.reset()
     frame = active_game_frame
     if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
-                  ENTITY_MOVE, ENTITY_STOP, ENTITY_GAIT, ENTITY_SPEED, ENTITY_RIDE, ENTITY_EQUIP, ENTITY_UNEQUIP):
+                  ENTITY_MOVE, ENTITY_STOP, ENTITY_STATE, ENTITY_SPEED, ENTITY_RIDE, ENTITY_EQUIP, ENTITY_UNEQUIP):
         nearby_spawns.capture(opcode, data)
     elif opcode in (ACADEMY_CAMP, ACADEMY_UPDATE, ACADEMY_FORMED):
         if native_pick_locale(optional_read("get_character_data") or {}) == VSRO:
@@ -8616,26 +8622,64 @@ class GuildInvite:
 guild_invite = GuildInvite()
 
 
-def trace_targets(me):
-    def target_name(player):
-        name = player.get("name") if isinstance(player, dict) else None
-        if valid_label(name, 64) and name == name.strip() and name != me["name"] and player.get("dead") is not True:
-            return name
+def trace_spawn_in_range(me, player):
+    region, other = social_region(me.get("region")), social_region(player.get("region"))
+    if not region or not other:
+        return False
+    x, y, px, py = me.get("x"), me.get("y"), player.get("x"), player.get("y")
+    if not all(type(value) in (int, float) and abs(value) <= 1_000_000 for value in (x, y, px, py)):
+        return False
+    if (region | other) & 0x8000:
+        if region != other:
+            return False
+    elif outdoor_map_region(x, y) != region or outdoor_map_region(px, py) != other:
+        return False
+    return math.hypot(px - x, py - y) < 75
 
-    players = optional_read("get_players")
-    names = set()
-    if isinstance(players, dict):
-        names.update(name for player_id, player in players.items()
-                     if type(player_id) is int and player_id > 0 and (name := target_name(player)))
-    source = "nearby" if names else "party"
 
-    # A positive party player ID denotes a spawn in this client. Require a
-    # current nearby position as well since party membership can be remote.
-    for player in nearby_party_players(me, optional_read("get_party")) or []:
-        name = target_name(player)
-        if name is not None and player.get("hp_percent") != 0:
-            names.add(name)
-    return sorted(names)[:128], source
+def trace_targets(config, me):
+    players, source = nearby_player_source(config, me)
+    party = nearby_party_players(me, optional_read("get_party"))
+    available = source if isinstance(players, dict) else "party" if party is not None else None
+    if available is None:
+        return None, None
+
+    own_name = me["name"].casefold()
+    names_by_id, actors_by_name = {}, {}
+    eligible = {source: set(), "party": set()}
+    excluded = set()
+    native_rows = players.items() if isinstance(players, dict) else ()
+    party_rows = ((player["player_id"], player) for player in party or ())
+    for origin, rows in ((source, native_rows), ("party", party_rows)):
+        for uid, row in rows:
+            if social_int(uid, 1, 2**32 - 1) is None or not isinstance(row, dict):
+                continue
+            name = row.get("name")
+            if not valid_label(name, 64) or name != name.strip() or name.casefold() == own_name:
+                continue
+            names_by_id.setdefault(uid, set()).add(name)
+            actors_by_name.setdefault(name.casefold(), set()).add(uid)
+            # Life state 1 is the vSRO engine's alive state. Treat other or
+            # unknown states as ineligible, including a conflicting party read.
+            if (row.get("dead") is True or row.get("hp_percent") == 0
+                    or (origin == "spawns" and row.get("_spawn_life_state") != 1)):
+                excluded.add(uid)
+            elif origin != "spawns" or trace_spawn_in_range(me, row):
+                eligible[origin].add(uid)
+
+    choices = {}
+    for uid, names in names_by_id.items():
+        if len(names) != 1 or uid in excluded:
+            continue
+        name = next(iter(names))
+        if len(actors_by_name[name.casefold()]) == 1:
+            if uid in eligible[source]:
+                choices[name] = source
+            elif uid in eligible["party"]:
+                choices[name] = "party"
+    names = sorted(choices)[:128]
+    origins = {choices[name] for name in names}
+    return names, source if source in origins else "party" if origins else available
 
 
 def change_trace(config, me, cmd):
@@ -8648,7 +8692,7 @@ def change_trace(config, me, cmd):
         if not isinstance(parameters, dict) or set(parameters) != {"player"} or me.get("dead") is True:
             return False
         target = parameters["player"]
-        if not valid_label(target, 64) or target not in trace_targets(me)[0]:
+        if not valid_label(target, 64) or target not in (trace_targets(config, me)[0] or ()):
             return False
         changed = phBot.start_trace(target)
     else:
@@ -9806,8 +9850,9 @@ def event_loop():
                     payload["start_trade_controls"] = action_enabled(active_config, me, "start_trade")
                     payload["stop_trade_controls"] = action_enabled(active_config, me, "stop_trade")
                     if action_enabled(active_config, me, "start_trace"):
-                        choices, source = trace_targets(me)
-                        payload.update(trace_targets=choices, trace_targets_source=source)
+                        choices, source = trace_targets(active_config, me)
+                        if choices is not None:
+                            payload.update(trace_targets=choices, trace_targets_source=source)
                     payload.update(reverse_options(active_config, me))
                     session = (active_game_frame[0], game_epoch)
                     locale = me.get("locale")

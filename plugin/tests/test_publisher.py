@@ -363,11 +363,11 @@ class PublisherTests(unittest.TestCase):
             encoded = value.encode("ascii")
             return struct.pack("<H", len(encoded)) + encoded
 
-        def record(uid, name, section=region, x=100, y=180):
+        def record(uid, name, section=region, x=100, y=180, life=1):
             return (struct.pack("<IBBBBBBIBI", 990001, 0, 0, 0, 0, 90, 2, 100, 7, 101)
                     + bytes((5, 0, 0))
                     + struct.pack("<IHfffHBBBH", uid, section, x, 0, y, 0, 0, 1, 0, 0)
-                    + struct.pack("<IfffB", 0, 40, 60, 100, 0) + text(name) + bytes(8) + text("Native Guild")
+                    + struct.pack("<IfffB", life, 40, 60, 100, 0) + text(name) + bytes(8) + text("Native Guild")
                     + bytes(4) + text("") + bytes(16))
 
         def collect():
@@ -397,6 +397,19 @@ class PublisherTests(unittest.TestCase):
                 {"name": "Native Bow", "model": 100, "level": 72, "degree": None, "plus": 7},
                 {"name": "Native Arrows", "model": 101, "level": None, "degree": None, "plus": None}])
             self.assertIsNone(players["rows"][0]["level"])
+            self.assertNotIn("_spawn_life_state", players["rows"][0])
+            self.assertEqual(plugin.trace_targets(config, me), (["Native Visitor"], "spawns"))
+
+            plugin.handle_joymax(0x30BF, struct.pack("<IBB", 41, 0, 2))
+            self.assertEqual(plugin.trace_targets(config, me), ([], "spawns"))
+            plugin.handle_joymax(0x30BF, struct.pack("<IBB", 41, 0, 1) + b"\x00")
+            self.assertEqual(plugin.trace_targets(config, me), ([], "spawns"))
+            plugin.handle_joymax(0x30BF, struct.pack("<IBB", 41, 0, 1))
+            self.assertEqual(plugin.trace_targets(config, me), (["Native Visitor"], "spawns"))
+            plugin.handle_joymax(0x3015, record(44, "NATIVE VISITOR", life=0) + b"\x04")
+            self.assertEqual(plugin.trace_targets(config, me), ([], "spawns"))
+            plugin.handle_joymax(0x3016, struct.pack("<I", 44))
+            self.assertEqual(plugin.trace_targets(config, me), (["Native Visitor"], "spawns"))
 
             east = region + 1
             # Source X/Z use finer wire units. The accepted destination crosses
@@ -412,6 +425,8 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(collect()[1][0]["x"], 202.0)
             plugin.handle_joymax(0xB023, struct.pack("<IHfffH", 41, east, 30, 0, 180, 0))
             self.assertEqual(collect()[1], [{"name": "Native Visitor", "region": east, "x": 195.0, "y": 210.0}])
+            self.assertEqual(plugin.trace_targets(config, me), ([], "spawns"))
+            self.assertEqual(plugin.trace_targets(config, dict(me, x=185)), (["Native Visitor"], "spawns"))
 
             plugin.handle_joymax(0xB021, struct.pack("<IBHhhhB", 41, 1, east, 150, 0, 180, 0))
             clock.return_value = 14
@@ -438,12 +453,15 @@ class PublisherTests(unittest.TestCase):
 
             cave = (129 << 8) | 127
             me["region"] = cave - 65536
+            me.update(x=-180, y=184)
             plugin.handle_joymax(0x3015, record(41, "Native Visitor", cave, 125, -75) + b"\x04")
             self.assertEqual(collect()[1], [{"name": "Native Visitor", "region": cave, "x": -179.5, "y": 184.5}])
+            self.assertEqual(plugin.trace_targets(config, me), (["Native Visitor"], "spawns"))
             plugin.handle_joymax(0xB023, struct.pack("<IHfffH", 41, cave, 150, 0, 80, 0))
             self.assertEqual(collect()[1], [{"name": "Native Visitor", "region": cave, "x": -177.0, "y": 200.0}])
             me["region"] = cave + 1
             self.assertEqual(collect()[1], [])
+            self.assertEqual(plugin.trace_targets(config, me), ([], "spawns"))
 
     def test_nearby_spawns_follow_mounts_and_apply_gait_to_the_active_actor(self):
         plugin = self.plugin
@@ -6263,7 +6281,7 @@ class PublisherTests(unittest.TestCase):
                 self.plugin.handle_command()
                 return ack.call_args.kwargs["args"][-1]
 
-            self.assertEqual(self.plugin.trace_targets(live), (["Bard"], "party"))
+            self.assertEqual(self.plugin.trace_targets(config, live), (["Bard"], "party"))
             self.assertFalse(dispatch("start_trace", {"player": "Bard"}, (scope, self.plugin.game_epoch + 1)))
             self.assertFalse(dispatch("start_trace", {"player": "Unspawned"}))
             party[1]["player_id"] = 0
@@ -6275,7 +6293,7 @@ class PublisherTests(unittest.TestCase):
             start.assert_not_called()
             players.return_value = {402: {"name": "Visitor", "items": ["private fixture"]},
                                     403: {"name": "Ghost", "dead": True}}
-            self.assertEqual(self.plugin.trace_targets(live), (["Bard", "Visitor"], "nearby"))
+            self.assertEqual(self.plugin.trace_targets(config, live), (["Bard", "Visitor"], "nearby"))
             self.assertTrue(dispatch("start_trace", {"player": "Visitor"}))
             start.assert_called_once_with("Visitor")
             live["tracing"] = True
@@ -6291,6 +6309,26 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(dispatch("stop_trace", {"player": "Visitor"}))
             self.assertTrue(dispatch("stop_trace", {}))
             stop.assert_called_once_with()
+
+            start.reset_mock()
+            players.return_value = None
+            live["region"] = (92 << 8) | 135
+            self.plugin.get_party.return_value = None
+            visible = {52: {"name": "Exact Native Name", "region": live["region"], "x": 115, "y": 115,
+                            "_spawn_life_state": 1}}
+            with patch.object(self.plugin.nearby_spawns, "snapshot", return_value=visible) as snapshot:
+                self.assertEqual(self.plugin.trace_targets(config, live), (["Exact Native Name"], "spawns"))
+                self.assertFalse(dispatch("start_trace", {"player": "exact native name"}))
+                visible[52]["_spawn_life_state"] = 2
+                self.assertFalse(dispatch("start_trace", {"player": "Exact Native Name"}))
+                visible[52]["_spawn_life_state"] = 1
+                self.assertTrue(dispatch("start_trace", {"player": "Exact Native Name"}))
+                start.assert_called_once_with("Exact Native Name")
+                visible.clear()
+                self.assertEqual(self.plugin.trace_targets(config, live), ([], "spawns"))
+                self.assertFalse(dispatch("start_trace", {"player": "Exact Native Name"}))
+                snapshot.return_value = None
+                self.assertEqual(self.plugin.trace_targets(config, live), (None, None))
 
     def test_native_routes_use_the_same_login_and_only_call_pathfinding(self):
         from uuid import uuid4

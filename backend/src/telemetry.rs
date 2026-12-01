@@ -319,7 +319,7 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
         && let Some(names) = input.get("trace_targets").and_then(Value::as_array)
-        && let Some(source @ ("nearby" | "party")) =
+        && let Some(source @ ("nearby" | "spawns" | "party")) =
             input.get("trace_targets_source").and_then(Value::as_str)
     {
         let targets = names

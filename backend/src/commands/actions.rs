@@ -488,11 +488,12 @@ mod tests {
         let digest = auth::digest(&credential);
         let measurements = json!({
             "bot_controls":true, "botting":true, "tracing":false,
-            "trace_targets":["Bard","Bard"," Ghost","",{"name":"private fixture"}],
-            "trace_targets_source":"party", "stop_trace_controls":true,
+            "trace_targets":["Bard","Visitor","Bard"," Ghost","",{"name":"private fixture"}],
+            "trace_targets_source":"spawns", "stop_trace_controls":true,
         });
         let latest = crate::telemetry::clean(114, measurements.as_object().unwrap());
-        assert_eq!(latest["trace_targets"], json!(["Bard"]));
+        assert_eq!(latest["trace_targets"], json!(["Bard","Visitor"]));
+        assert_eq!(latest["trace_targets_source"], "spawns");
         assert_eq!(latest["tracing"], false);
         assert_eq!(latest["botting"], true);
         app.db(move |db| {
@@ -528,9 +529,10 @@ mod tests {
         }).await.unwrap();
         assert_eq!(send(path, start(" Bard")).await, 400);
         assert_eq!(send(path, start("Ghost")).await, 409);
+        assert_eq!(send(path, start("visitor")).await, 409);
         let batch = "/api/commands/batch";
         let trace = json!({"action":"start_trace","targets":[{"character":1,"request_id":uuid::Uuid::new_v4(),
-            "parameters":{"player":"Bard"}}]});
+            "parameters":{"player":"Visitor"}}]});
         assert_eq!(send(batch, trace).await, 202);
         app.db(|db| {
             db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.trace_targets') WHERE id=1", [])?;
