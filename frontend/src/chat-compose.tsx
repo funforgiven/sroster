@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ChatError } from "./chat-error";
 import { api, post } from "./lib/api";
+import { useLiveView } from "./lib/live-views";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "./lib/chat-copy";
 import {
   isChatSendChannel, needsChatTarget, sealChatSend, type SealedChatSend,
@@ -17,22 +18,25 @@ type Receipt = {
   status: "queued" | "dispatched" | "sent" | "failed" | "cancelled" | "expired" | "unconfirmed";
 };
 type Outgoing = { binding: string | null; session: string | null; channels: string[]; receipts: Receipt[] };
-export function ChatComposer({ path, scope, csrf, binding, secret }: {
-  path: string; scope: string; csrf: string; binding: string; secret: CryptoKey;
+export function ChatComposer({ path, scope, csrf, binding, secret, character }: {
+  path: string; scope: string; csrf: string; binding: string; secret: CryptoKey; character: string;
 }) {
   const locale = useLocale();
   const t = copyFor(chatCopy, locale);
   const channelName = copyFor(chatCategoryCopy, locale);
   const receiptName = copyFor(chatReceiptCopy, locale);
   const endpoint = path + "/outgoing";
+  const queryKey = ["chat-outgoing", scope, endpoint, binding];
+  const streaming = useLiveView({ topic: "chat_outgoing", character: Number(character) }, queryKey, true);
   const outgoing = useQuery({
-    queryKey: ["chat-outgoing", scope, endpoint, binding],
+    queryKey,
     queryFn: ({ signal }) => api<Outgoing>(endpoint, { signal }),
     meta: { characterAccess: true },
     refetchOnMount: "always",
     staleTime: 0,
     gcTime: 0,
-    refetchInterval: (query) => query.state.data?.receipts.some(isPending) ? 2000 : 8000,
+    refetchInterval: (query) => streaming ? false : query.state.data?.receipts.some(isPending) ? 2000 : 8000,
+    refetchOnWindowFocus: !streaming,
   });
   const state = outgoing.isSuccess && outgoing.isFetchedAfterMount && outgoing.data.binding === binding
     ? outgoing.data : null;

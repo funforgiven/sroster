@@ -1,6 +1,7 @@
+mod views;
+
 use crate::{
-    auth,
-    chat,
+    auth, chat,
     db::{ApiError, App, Result},
     roster,
 };
@@ -15,12 +16,32 @@ use axum::{
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+use tokio::{
+    sync::broadcast::error::RecvError,
+    time::{Instant, MissedTickBehavior, timeout},
+};
+use views::{MAX_VIEWS, View};
+
+pub(crate) use views::Change;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum ClientMessage {
     Visibility { visible: bool },
+    Subscribe { views: Vec<View> },
+    Heartbeat,
+}
+
+enum Wake {
+    Roster { refresh: bool },
+    Expiry,
+    Changed(Change),
+    AllViews,
+    Subscribe(Vec<View>),
 }
 
 pub async fn upgrade(
@@ -36,89 +57,175 @@ pub async fn upgrade(
     }
     auth::user(&app, &headers).await?;
     Ok(ws
-        .max_message_size(1024)
-        .max_frame_size(1024)
+        .max_message_size(2048)
+        .max_frame_size(2048)
         .on_upgrade(move |socket| stream(socket, app, headers))
         .into_response())
 }
 
 async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
     let mut changed = app.changes.subscribe();
+    let mut view_changes = app.view_changes.subscribe();
     let mut ticker = tokio::time::interval(Duration::from_secs(5));
+    let mut expiry = tokio::time::interval(Duration::from_secs(2));
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    expiry.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut last: Option<Value> = None;
     let mut last_scope = None;
     let mut last_chat = None;
     let mut visible = true;
+    let mut views = BTreeSet::new();
+    let mut sent = BTreeMap::<View, Value>::new();
+    let mut last_ping = Instant::now();
     loop {
-        let refresh = tokio::select! {
-            _ = ticker.tick() => false,
+        let wake = tokio::select! {
+            _ = ticker.tick() => Wake::Roster { refresh: false },
             version = changed.changed() => {
                 if version.is_err() { return; }
-                false
+                Wake::Roster { refresh: false }
+            },
+            _ = expiry.tick(), if !views.is_empty() => Wake::Expiry,
+            change = view_changes.recv(), if !views.is_empty() => match change {
+                Ok(change) => Wake::Changed(change),
+                Err(RecvError::Lagged(_)) => Wake::AllViews,
+                Err(RecvError::Closed) => return,
             },
             message = socket.recv() => match message {
                 Some(Ok(Message::Text(text))) => {
-                    let Ok(ClientMessage::Visibility { visible: next }) = serde_json::from_str(text.as_str()) else {
-                        return;
-                    };
-                    if visible == next { continue; }
-                    visible = next;
-                    if !visible { continue; }
-                    true
+                    match serde_json::from_str(text.as_str()) {
+                        Ok(ClientMessage::Visibility { visible: next }) => {
+                            if visible == next { continue; }
+                            visible = next;
+                            if !visible { continue; }
+                            Wake::Roster { refresh: true }
+                        }
+                        Ok(ClientMessage::Subscribe { views }) if views.len() <= MAX_VIEWS
+                            && views.iter().all(|view| view.valid()) => Wake::Subscribe(views),
+                        Ok(ClientMessage::Heartbeat) => {
+                            if !send(&mut socket, Message::Text(r#"{"type":"heartbeat"}"#.into())).await { return; }
+                            continue;
+                        }
+                        _ => return,
+                    }
                 }
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                 _ => return,
             }
         };
+        if let Wake::Subscribe(next) = &wake {
+            views = next.iter().copied().collect();
+            sent.retain(|view, _| views.contains(view));
+        }
+        let selected = views
+            .iter()
+            .copied()
+            .filter(|view| match &wake {
+                Wake::Roster { .. } | Wake::AllViews => true,
+                Wake::Expiry => view.expires_between_reports(),
+                Wake::Changed(change) => view.affected(*change),
+                Wake::Subscribe(_) => !sent.contains_key(view),
+            })
+            .collect::<Vec<_>>();
+        if selected.is_empty() && !matches!(&wake, Wake::Roster { .. }) {
+            continue;
+        }
         let Ok(player) = auth::user(&app, &headers).await else {
             let _ = socket.send(Message::Close(None)).await;
             return;
         };
-        let prior_scope = last_scope.take();
-        let Ok((data, scope, access_changed, chat_versions)) = app
-            .db(move |db| {
-                let tx = db.transaction()?;
-                let scope = roster::access_scope(&tx, player.id)?;
-                let access_changed = prior_scope.as_ref() != Some(&scope);
-                let data = (visible || access_changed)
-                    .then(|| roster::snapshot(&tx, player.id, Utc::now().timestamp()))
-                    .transpose()?;
-                Ok((data, scope, access_changed, chat::versions(&tx, player.id)?))
-            })
-            .await
-        else {
-            return;
-        };
-        last_scope = Some(scope);
-        if let Some(data) = data
-            && (refresh || access_changed || last.as_ref() != Some(&data["members"]))
-        {
-            last = Some(data["members"].clone());
-            if socket
-                .send(Message::Text(
-                    json!({
-                        "type": "roster", "data": data, "access_changed": access_changed,
-                        "visibility_updates": true
-                    })
-                        .to_string()
-                        .into(),
-                ))
+        if let Wake::Roster { refresh } = wake {
+            if last_ping.elapsed() >= Duration::from_secs(15) {
+                if !send(&mut socket, Message::Ping(Default::default())).await {
+                    return;
+                }
+                last_ping = Instant::now();
+            }
+            let prior_scope = last_scope.take();
+            let viewer = player.id;
+            let Ok((data, scope, access_changed, chat_versions)) = app
+                .db(move |db| {
+                    let tx = db.transaction()?;
+                    let scope = roster::access_scope(&tx, viewer)?;
+                    let access_changed = prior_scope.as_ref() != Some(&scope);
+                    let data = (visible || access_changed)
+                        .then(|| roster::snapshot(&tx, viewer, Utc::now().timestamp()))
+                        .transpose()?;
+                    Ok((data, scope, access_changed, chat::versions(&tx, viewer)?))
+                })
                 .await
-                .is_err()
-            {
+            else {
                 return;
+            };
+            last_scope = Some(scope);
+            if access_changed {
+                sent.clear();
+            }
+            if let Some(data) = data
+                && (refresh || access_changed || last.as_ref() != Some(&data["members"]))
+            {
+                last = Some(data["members"].clone());
+                let message = json!({
+                    "type": "roster", "data": data, "access_changed": access_changed,
+                    "visibility_updates": true, "view_subscriptions": true
+                });
+                if !send(&mut socket, Message::Text(message.to_string().into())).await {
+                    return;
+                }
+            }
+            let chat_changed = last_chat
+                .as_ref()
+                .is_some_and(|prior| prior != &chat_versions);
+            last_chat = Some(chat_versions);
+            if chat_changed {
+                if !send(
+                    &mut socket,
+                    Message::Text(r#"{"type":"chat_changed"}"#.into()),
+                )
+                .await
+                {
+                    return;
+                }
             }
         }
-        let chat_changed = last_chat.as_ref().is_some_and(|prior| prior != &chat_versions);
-        last_chat = Some(chat_versions);
-        if chat_changed {
-            if socket
-                .send(Message::Text(r#"{"type":"chat_changed"}"#.into()))
+        if !selected.is_empty() {
+            let live = app.live_measurements.clone();
+            let Ok(snapshots) = app
+                .db(move |db| {
+                    let tx = db.transaction()?;
+                    selected
+                        .into_iter()
+                        .map(|view| {
+                            Ok((
+                                view,
+                                view.snapshot(&tx, &live, player.id)?.unwrap_or(Value::Null),
+                            ))
+                        })
+                        .collect::<Result<Vec<_>>>()
+                })
                 .await
-                .is_err()
-            {
+            else {
                 return;
+            };
+            for (view, data) in snapshots {
+                if sent
+                    .get(&view)
+                    .is_some_and(|prior| view.same_snapshot(prior, &data))
+                {
+                    continue;
+                }
+                let body = json!({"type":"view","view":view,"data":data}).to_string();
+                if !send(&mut socket, Message::Text(body.into())).await {
+                    return;
+                }
+                sent.insert(view, data);
             }
         }
     }
+}
+
+async fn send(socket: &mut WebSocket, message: Message) -> bool {
+    matches!(
+        timeout(Duration::from_secs(5), socket.send(message)).await,
+        Ok(Ok(()))
+    )
 }

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
+import { useLiveView } from "./lib/live-views";
 import { MatchingPasswordEditor } from "./matching-password";
 import { profileLabel } from "./native-selection";
 import { useSocial } from "./social";
@@ -637,13 +638,18 @@ export function useProfileSave<Request = ProfileUpdate>(id: string, csrf: string
   const [attempt, setAttempt] = useState<Request | null>(null);
   const client = useQueryClient();
   const target = `/api/characters/${encodeURIComponent(id)}/commands`;
+  const queryKey = ["commands", id];
+  const observeReceipts = canWrite && last !== null;
+  const streaming = useLiveView({ topic: "commands", character: Number(id), receipt: null }, queryKey, observeReceipts);
   const receipts = useQuery({
-    queryKey: ["commands", id], meta: { characterAccess: true }, enabled: canWrite && last !== null,
-    queryFn: () => api<{ commands: { id: string; status: string }[] }>(target),
+    queryKey, meta: { characterAccess: true }, enabled: observeReceipts,
+    queryFn: ({ signal }) => api<{ commands: { id: string; status: string }[] }>(target, { signal }),
     refetchInterval: (query) => {
+      if (streaming) return false;
       const status = query.state.data?.commands.find((command) => command.id === last)?.status;
       return status === undefined || status === "queued" || status === "dispatched" ? 1500 : false;
     },
+    refetchOnWindowFocus: !streaming,
   });
   const write = useMutation({
     mutationFn: (request: Request) => post<{ id: string }>(target, csrf, request),

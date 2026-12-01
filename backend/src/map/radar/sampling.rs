@@ -117,7 +117,7 @@ pub async fn result(
     let hash = installation_hash(&headers)?;
     validate_layers(&sample.layers)?;
     let live = app.live_measurements.clone();
-    app.db(move |db| {
+    let (character, updated) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = sample.target.resolve(&tx, &hash)?;
         let now = chrono::Utc::now().timestamp();
@@ -131,7 +131,7 @@ pub async fn result(
         if let Some((actor, focus, group)) = demand
             && authorized(&tx, &live, character, actor, focus, group.as_deref())?
         {
-            tx.execute(
+            let updated = tx.execute(
                 "INSERT INTO map_radar_frames(character,installation,account,report_at,claim,at,layers)
                  VALUES(?1,?2,?3,?4,?5,?6,?7)
                  ON CONFLICT(character) DO UPDATE SET installation=excluded.installation,account=excluded.account,
@@ -140,10 +140,14 @@ pub async fn result(
                 params![character,installation,account,sample.target.at,sample.claim,now,json!(sample.layers).to_string()],
             )?;
             tx.commit()?;
-            return Ok(StatusCode::NO_CONTENT);
+            return Ok((character, updated));
         }
         Err(ApiError(StatusCode::CONFLICT, "Radar sample no longer requested."))
-    }).await
+    }).await?;
+    if updated != 0 {
+        let _ = app.view_changes.send(crate::live::Change::Radar(character));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]

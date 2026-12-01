@@ -338,14 +338,15 @@ pub async fn ingest(
 pub(crate) type InboxVersion = (i64, i64, Option<i64>, Option<i64>);
 
 pub(crate) fn versions(db: &Connection, owner: i64) -> Result<Vec<InboxVersion>> {
+    let cutoff = Utc::now().timestamp() - RETENTION;
     let mut query = db.prepare(
         "SELECT c.id,p.revision,
-            (SELECT min(sequence) FROM chat_messages m WHERE m.character=c.id),
-            (SELECT max(sequence) FROM chat_messages m WHERE m.character=c.id)
+            (SELECT min(sequence) FROM chat_messages m WHERE m.character=c.id AND m.received>?2),
+            (SELECT max(sequence) FROM chat_messages m WHERE m.character=c.id AND m.received>?2)
          FROM chat_pairings p JOIN sroster_character c ON c.id=p.character
          WHERE c.owner_id=?1 ORDER BY c.id",
     )?;
-    Ok(query.query_map([owner], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+    Ok(query.query_map(params![owner, cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 

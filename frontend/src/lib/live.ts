@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Party } from "./api";
 import { partyKey } from "./party";
+import { LiveViews } from "./live-views";
 
 export function useLiveRoster(scope: string | null) {
   const client = useQueryClient();
   const [connected, setConnected] = useState<string | null>(null);
+  const views = useMemo(() => scope ? new LiveViews() : null, [scope]);
   useEffect(() => {
     if (!scope) {
       setConnected(null);
@@ -13,9 +15,12 @@ export function useLiveRoster(scope: string | null) {
     }
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
+    let heartbeat: ReturnType<typeof setInterval>;
     let socket: WebSocket | undefined;
     let delay = 1000;
     let visibilitySupported = false;
+    let viewsSupported = false;
+    let lastMessage = 0;
     function reportVisibility() {
       if (visibilitySupported && socket?.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({ type: "visibility", visible: document.visibilityState !== "hidden" }));
@@ -25,6 +30,7 @@ export function useLiveRoster(scope: string | null) {
       const url = new URL("/api/live", location.href);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
       visibilitySupported = false;
+      viewsSupported = false;
       socket = new WebSocket(url);
       socket.onopen = () => {
         if (!stopped) {
@@ -36,18 +42,34 @@ export function useLiveRoster(scope: string | null) {
       };
       socket.onmessage = ({ data }) => {
         if (stopped) return;
-        const event: { type: "roster"; data: Party; access_changed?: boolean; visibility_updates?: boolean }
-          | { type: "chat_changed" } = JSON.parse(data);
+        lastMessage = Date.now();
+        const event: { type: "roster"; data: Party; access_changed?: boolean; visibility_updates?: boolean; view_subscriptions?: boolean }
+          | { type: "chat_changed" | "heartbeat" }
+          | { type: "view"; view: Parameters<LiveViews["receive"]>[0]; data: unknown } = JSON.parse(data);
         if (event.type === "roster") {
           if (!visibilitySupported && event.visibility_updates) {
             visibilitySupported = true;
             reportVisibility();
+          }
+          if (!viewsSupported && event.view_subscriptions) {
+            viewsSupported = true;
+            views?.connect((requested) => {
+              if (socket?.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({ type: "subscribe", views: requested }));
+              }
+            });
+            heartbeat = setInterval(() => {
+              if (socket?.readyState !== WebSocket.OPEN) return;
+              if (Date.now() - lastMessage > 40000) socket.close();
+              else socket.send('{"type":"heartbeat"}');
+            }, 15000);
           }
           const key = partyKey(scope);
           void client.cancelQueries({ queryKey: key, exact: true });
           client.setQueryData(key, event.data);
           setConnected(scope);
           if (event.access_changed) {
+            views?.reset();
             void client.resetQueries({
               predicate: (query) => query.meta?.characterAccess === true,
             });
@@ -59,10 +81,13 @@ export function useLiveRoster(scope: string | null) {
           void client.invalidateQueries({ queryKey: ["chat-inbox"] });
           void client.invalidateQueries({ queryKey: ["chat-outgoing"] });
         }
+        if (event.type === "view") views?.receive(event.view, event.data);
       };
       socket.onclose = () => {
         if (stopped) return;
+        clearInterval(heartbeat);
         setConnected(null);
+        views?.disconnect();
         void client.invalidateQueries({ queryKey: ["session"] });
         timer = setTimeout(connect, delay);
         delay = Math.min(delay * 2, 15000);
@@ -74,8 +99,9 @@ export function useLiveRoster(scope: string | null) {
       stopped = true;
       document.removeEventListener("visibilitychange", reportVisibility);
       clearTimeout(timer);
+      clearInterval(heartbeat);
       socket?.close();
     };
-  }, [client, scope]);
-  return !!scope && connected === scope;
+  }, [client, scope, views]);
+  return { online: !!scope && connected === scope, views };
 }

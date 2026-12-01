@@ -7,6 +7,7 @@ import { ChevronRight } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { api, ApiError } from "./lib/api";
 import { LiveMeasurementsContext, type PartyMember } from "./lib/live-measurements";
+import { useLiveView } from "./lib/live-views";
 import { useLocale } from "./lib/locale";
 import { taxiObservationAge, taxiTimeLabel } from "./lib/taxi-time";
 import { display } from "./measurements";
@@ -57,12 +58,15 @@ type SocialFrame = {
 };
 
 export function useSocial(id: string, enabled = true) {
+  const queryKey = ["social", id];
+  const live = useLiveView({ topic: "social", character: Number(id) }, queryKey, enabled);
   return useQuery({
-    queryKey: ["social", id],
+    queryKey,
     meta: { characterAccess: true },
-    queryFn: () => api<SocialFrame>(`/api/characters/${encodeURIComponent(id)}/social`),
+    queryFn: ({ signal }) => api<SocialFrame>(`/api/characters/${encodeURIComponent(id)}/social`, { signal }),
     enabled,
-    refetchInterval: 12000,
+    refetchInterval: live ? false : 12000,
+    refetchOnWindowFocus: !live,
   });
 }
 

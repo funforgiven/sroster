@@ -10,7 +10,7 @@ use axum::{
 };
 use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
@@ -22,6 +22,7 @@ pub struct App {
     pub origin: Arc<str>,
     pub changes: watch::Sender<u64>,
     pub(crate) console_changes: watch::Sender<u64>,
+    pub(crate) view_changes: broadcast::Sender<crate::live::Change>,
     pub(crate) discord: Option<Arc<crate::alerts::discord::Discord>>,
     pub(crate) push: Option<Arc<crate::alerts::push::Push>>,
     pub(crate) feedback: crate::feedback::Config,
@@ -371,11 +372,13 @@ impl App {
     pub async fn new(path: PathBuf, origin: String) -> Result<Self> {
         let (changes, _) = watch::channel(0);
         let (console_changes, _) = watch::channel(0);
+        let (view_changes, _) = broadcast::channel(64);
         let app = Self {
             path: Arc::new(path),
             origin: origin.into(),
             changes,
             console_changes,
+            view_changes,
             discord: None,
             push: None,
             feedback: Default::default(),

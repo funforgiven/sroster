@@ -196,7 +196,7 @@ pub async fn ingest(
             "Invalid container snapshot.",
         ));
     }
-    app.db(move |db| {
+    let (character, changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = report.target.resolve(&tx, &hash)?;
         let mut containers = report.containers;
@@ -213,11 +213,13 @@ pub async fn ingest(
             let job = equipment.as_mut().and_then(Container::take_job_equipment);
             containers.insert(JOB_EQUIPMENT.to_owned(), job);
         }
+        let mut changed = false;
         for (kind, container) in containers {
             let observed_guild = kind == "guild" && container.as_ref().is_some_and(|c| c.observed || !c.items.is_empty() || c.gold.is_some_and(|g| g>0));
             let publish_rolls = has_roll_scope && roll_kind(&kind) && (kind != "guild" || has_guild_scope);
             let contents = container.map(|container| container.contents(&kind, publish_rolls));
             let accepted = store(&tx, (character, installation, account), &kind, report.target.at, contents.as_deref())?;
+            changed |= accepted;
             if accepted && observed_guild {
                 tx.execute(
                     "INSERT INTO guild_store_observations(character,installation,account,guild,at,changed_at,contents)
@@ -231,8 +233,11 @@ pub async fn ingest(
             }
         }
         tx.commit()?;
-        Ok(())
+        Ok((character, changed))
     }).await?;
+    if changed {
+        let _ = app.view_changes.send(crate::live::Change::Containers(character));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -249,15 +254,20 @@ pub async fn list(
     Query(selection): Query<Selection>,
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
-    let containers=app.db(move |db| {
+    app.db(move |db| {
         let tx=db.transaction()?;
+        snapshot(&tx, user.id, id, selection.carried_and_worn).map(Json)
+    }).await
+}
+
+pub(crate) fn snapshot(tx: &Connection, viewer: i64, id: i64, carried_and_worn: bool) -> Result<Value> {
         let sql=format!("SELECT c.installation_id,c.account_id FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}");
-        let (installation,account):(i64,Option<i64>)=tx.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let (installation,account):(i64,Option<i64>)=tx.query_row(&sql,params![viewer,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
         let mut query=tx.prepare("SELECT kind,at,contents,coalesce(changed_at,at),live FROM inventory_display_containers
             WHERE character=?1 AND installation=?2 AND account IS ?3
               AND (NOT ?4 OR kind IN ('carried','equipment','job_equipment','avatar')) ORDER BY kind")?;
         let mut results=BTreeMap::new();
-        let mut rows=query.query(params![id,installation,account,selection.carried_and_worn])?;
+        let mut rows=query.query(params![id,installation,account,carried_and_worn])?;
         while let Some(row)=rows.next()? {
             let kind:String=row.get(0)?;
             let raw:Option<String>=row.get(2)?;
@@ -269,9 +279,7 @@ pub async fn list(
             }
             results.insert(kind, projected);
         }
-        Ok(results)
-    }).await?;
-    Ok(Json(json!({"containers":containers})))
+        Ok(json!({"containers":results}))
 }
 
 #[cfg(test)]

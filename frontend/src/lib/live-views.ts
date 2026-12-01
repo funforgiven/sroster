@@ -1,0 +1,105 @@
+import { createContext, useContext, useEffect, useState } from "react";
+import { useQueryClient, type QueryKey } from "@tanstack/react-query";
+
+type View = { character: number } & (
+  | { topic: "containers"; carried_and_worn: boolean }
+  | { topic: "overview"; live: boolean }
+  | { topic: "social" | "nearby" | "chat_outgoing" }
+  | { topic: "radar"; group: string }
+  | { topic: "commands"; receipt: string | null }
+);
+
+function identity(view: View): string {
+  return [view.topic, view.character,
+    view.topic === "containers" ? view.carried_and_worn : view.topic === "overview" ? view.live
+      : view.topic === "radar" ? view.group.toLowerCase()
+        : view.topic === "commands" ? view.receipt?.toLowerCase() : ""].join(":");
+}
+
+type ViewListener = (data: unknown, connected: boolean) => void;
+type Subscription = { view: View; listeners: Set<ViewListener>; latest?: { data: unknown } };
+
+export class LiveViews {
+  private subscriptions = new Map<string, Subscription>();
+  private send?: (views: View[]) => void;
+
+  private publish() {
+    this.send?.(Array.from(this.subscriptions.values(), ({ view }) => view).slice(0, 12));
+  }
+
+  add(view: View, listener: ViewListener) {
+    const key = identity(view);
+    const existing = this.subscriptions.get(key);
+    const record: Subscription = existing ?? { view, listeners: new Set() };
+    record.listeners.add(listener);
+    if (!existing) {
+      this.subscriptions.set(key, record);
+      this.publish();
+    } else if (record.latest) {
+      listener(record.latest.data, true);
+    }
+    return () => {
+      record.listeners.delete(listener);
+      if (!record.listeners.size) {
+        this.subscriptions.delete(key);
+        this.publish();
+      }
+    };
+  }
+
+  connect(send: (views: View[]) => void) {
+    this.send = send;
+    this.publish();
+  }
+
+  receive(view: View, data: unknown) {
+    const record = this.subscriptions.get(identity(view));
+    if (!record) return;
+    record.latest = { data };
+    for (const listener of record.listeners) listener(data, true);
+  }
+
+  reset() {
+    for (const record of this.subscriptions.values()) record.latest = undefined;
+  }
+
+  disconnect() {
+    this.send = undefined;
+    for (const record of this.subscriptions.values()) {
+      record.latest = undefined;
+      for (const listener of record.listeners) listener(undefined, false);
+    }
+  }
+}
+
+export const LiveViewsContext = createContext<LiveViews | null>(null);
+
+export function useLiveView(view: View, queryKey: QueryKey, enabled: boolean) {
+  const views = useContext(LiveViewsContext);
+  const client = useQueryClient();
+  const wire = JSON.stringify(view);
+  const cache = JSON.stringify(queryKey);
+  const key = wire + cache;
+  const [ready, setReady] = useState<{ views: LiveViews; key: string } | null>(null);
+  useEffect(() => {
+    setReady(null);
+    if (!views || !enabled) return;
+    const target = JSON.parse(wire) as View;
+    if (!Number.isSafeInteger(target.character) || target.character <= 0) return;
+    const query = { queryKey: JSON.parse(cache) as QueryKey, exact: true };
+    return views.add(target, (data, connected) => {
+      if (!connected) {
+        setReady(null);
+        void client.invalidateQueries(query);
+      } else if (data === null) {
+        setReady({ views, key });
+        void client.resetQueries(query);
+      } else {
+        void client.cancelQueries(query);
+        client.setQueryData(query.queryKey, data);
+        setReady({ views, key });
+      }
+    });
+  }, [cache, client, enabled, key, views, wire]);
+  return enabled && ready?.views === views && ready?.key === key;
+}

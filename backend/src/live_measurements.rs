@@ -182,14 +182,14 @@ impl Measurements {
         self.current(db, id, |sample| Some((sample.observed_at?, Value::Object(sample.values.clone()))))
     }
 
-    fn record(&self, id: i64, sample: Sample) {
+    fn record(&self, id: i64, sample: Sample) -> bool {
         let mut latest = self.latest.lock().unwrap();
         latest.retain(|_, previous| previous.retain_sequence());
         if latest.get(&id).is_some_and(|previous| {
             previous.at > sample.at
                 || (previous.reporter == sample.reporter && previous.sequence >= sample.sequence)
         }) {
-            return;
+            return false;
         }
         let changed = latest.get(&id).is_none_or(|previous| {
             !previous.current(&sample.reporter, sample.at)
@@ -204,6 +204,7 @@ impl Measurements {
         if changed {
             self.changes.send_modify(|version| *version = version.wrapping_add(1));
         }
+        changed
     }
 
     fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
@@ -300,7 +301,7 @@ pub async fn ingest(
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
     let measurements = app.live_measurements.clone();
-    app.db(move |db| {
+    let (id, changed) = app.db(move |db| {
         let tx = db.transaction()?;
         let (id, installation, account) = upload.target.resolve(&tx, &hash)?;
         if !tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2
@@ -308,7 +309,7 @@ pub async fn ingest(
         {
             return Err(ApiError(StatusCode::CONFLICT, "Measurements do not match the accepted game session."));
         }
-        measurements.record(id, Sample {
+        let changed = measurements.record(id, Sample {
             reporter: Reporter { installation, account, session: upload.game_session, credential: hash },
             at: upload.target.at, observed_at: upload.observed_at.filter(|at| {
                 (1..=ONLINE_SECONDS).contains(&at.saturating_sub(upload.target.at))
@@ -317,8 +318,11 @@ pub async fn ingest(
             received: Instant::now(), point, party: upload.party, party_members: upload.party_members,
             nearby: upload.nearby, values,
         });
-        Ok(())
+        Ok((id, changed))
     }).await?;
+    if changed {
+        let _ = app.view_changes.send(crate::live::Change::Overview(id));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

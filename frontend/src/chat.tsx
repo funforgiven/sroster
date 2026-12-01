@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ChatComposer } from "./chat-compose";
@@ -10,6 +10,7 @@ import type { ChatFilter } from "./lib/chat-categories";
 import { chatCopy } from "./lib/chat-copy";
 import { copyFor, useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { LiveRosterContext } from "./lib/party";
 import {
   ChatInputError, generateChatKey, importChatKey, openReceivedChat,
   type ChatKey, type ChatPacket, type ReceivedChat,
@@ -82,6 +83,7 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
   const client = useQueryClient();
   const path = `/api/characters/${encodeURIComponent(character)}/chat`;
   const cache = ["chat-inbox", scope, character];
+  const live = useContext(LiveRosterContext);
   const inbox = useQuery({
     queryKey: cache,
     queryFn: ({ signal }) => api<Inbox>(path, { signal }),
@@ -89,7 +91,8 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
     gcTime: 0,
     staleTime: 0,
     refetchOnMount: "always",
-    refetchInterval: 10000,
+    refetchInterval: live ? false : 10000,
+    refetchOnWindowFocus: !live,
   });
   const ready = inbox.isSuccess && inbox.isFetchedAfterMount ? inbox.data : null;
   const pairing = ready?.pairing;
@@ -286,7 +289,7 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
         <div key={binding}>
           <ChatMessages binding={binding} secret={key} inbox={ready} path={path} filter={filter}
             refresh={() => { void inbox.refetch(); }} />
-          <ChatComposer binding={binding} secret={key} scope={scope} csrf={csrf} path={path} />
+          <ChatComposer binding={binding} secret={key} scope={scope} csrf={csrf} path={path} character={character} />
         </div>
       )}
     </>

@@ -21,6 +21,7 @@ import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
 import { useLiveMeasurements } from "./lib/live-measurements";
+import { useLiveView } from "./lib/live-views";
 import { routeCopy } from "./lib/route-copy";
 import { useMapPositions } from "./lib/map-positions";
 import type { Organization } from "./roster-organization";
@@ -281,20 +282,28 @@ function Scene({
     };
   }, [focus.id, group, sampling, csrf, isActive]);
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
+  const nearbyKey = ["nearby", focus.id];
+  const radarKey = ["map-radar", focus.id, group];
+  const showNearby = !paused && showLive && !group && focus.online;
+  const showRadar = !paused && showLive && Boolean(group);
+  const nearbyLive = useLiveView({ topic: "nearby", character: focus.id }, nearbyKey, showNearby);
+  const radarLive = useLiveView({ topic: "radar", character: focus.id, group }, radarKey, showRadar);
   const frame = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["nearby", focus.id, focus.received_at],
+    queryKey: nearbyKey,
     queryFn: ({ signal }) => api<Frame>(`/api/characters/${focus.id}/nearby`, { signal }),
-    enabled: !paused && showLive && !group && focus.online,
-    refetchInterval: worldEvents && !sampling ? 10000 : 5000,
+    enabled: showNearby,
+    refetchInterval: nearbyLive ? false : worldEvents && !sampling ? 10000 : 5000,
+    refetchOnWindowFocus: !nearbyLive,
     gcTime: 15000,
   });
   const groupRadar = useQuery({
     meta: { characterAccess: true },
-    queryKey: ["map-radar", focus.id, focus.server, focus.region, group],
+    queryKey: radarKey,
     queryFn: ({ signal }) => api<GroupRadar>(`/api/characters/${focus.id}/map/radar/${group}`, { signal }),
-    enabled: !paused && showLive && Boolean(group),
-    refetchInterval: sampling ? 5000 : 10000,
+    enabled: showRadar,
+    refetchInterval: radarLive ? false : sampling ? 5000 : 10000,
+    refetchOnWindowFocus: !radarLive,
     gcTime: 15000,
     retry: false,
   });

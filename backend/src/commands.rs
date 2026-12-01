@@ -104,20 +104,24 @@ pub async fn list(
     Query(filter): Query<ReceiptFilter>,
 ) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
-    Ok(Json(app.db(move|db|{
+    app.db(move|db|{
         let tx=db.transaction()?;
-        let (owner,account):(i64,Option<i64>)=tx.query_row(&format!("SELECT c.owner_id,c.account_id FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        snapshot(&tx, user.id, id, filter.id).map(Json)
+    }).await
+}
+
+pub(crate) fn snapshot(tx: &Connection, viewer: i64, id: i64, receipt: Option<uuid::Uuid>) -> Result<Value> {
+        let (owner,account):(i64,Option<i64>)=tx.query_row(&format!("SELECT c.owner_id,c.account_id FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),params![viewer,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
         let mut q=tx.prepare(&format!("SELECT id,action,{RECEIPT_STATUS},
             created,completed,json_remove(parameters,'$.password_proof'),arrival_observed FROM gameplay_commands g WHERE target=?1 AND (?2 OR EXISTS
               (SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS ?3))
               AND (NOT {SHARED_PICK_RECEIPT} OR (?2 AND g.actor=?4))
               AND (?5 IS NULL OR g.id=?5) ORDER BY rowid DESC LIMIT 20"))?;
-        let receipt=filter.id.map(|id|id.to_string());
-        let rows=q.query_map(params![id,user.id==owner,account,user.id,receipt],|r|Ok(json!({"id":r.get::<_,String>(0)?,"action":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,
+        let receipt=receipt.map(|id|id.to_string());
+        let rows=q.query_map(params![id,viewer==owner,account,viewer,receipt],|r|Ok(json!({"id":r.get::<_,String>(0)?,"action":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,
             "created":r.get::<_,i64>(3)?,"completed":r.get::<_,Option<i64>>(4)?,"parameters":stored_json(r.get(5)?)?,
             "arrival_observed":r.get::<_,bool>(6)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"commands":rows}))
-    }).await?))
 }
 
 pub async fn queue(
@@ -136,6 +140,7 @@ pub async fn queue(
             Ok(command)
         })
         .await?;
+    let _ = app.view_changes.send(crate::live::Change::Commands(id));
     Ok((StatusCode::ACCEPTED, Json(json!({"id":command}))))
 }
 
@@ -252,15 +257,17 @@ pub async fn next(
 ) -> Result<Json<Value>> {
     let hash = crate::telemetry::installation_hash(&headers)?;
     let secrets = app.matching_passwords.clone();
-    let command=app.db(move|db|{
+    let (id, updated, command)=app.db(move|db|{
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (installation,id)=target(&tx,&hash,&me.server,&me.name)?;
         // Failed deliveries never re-run. A later request can explicitly queue a new command.
+        let mut updated = false;
         loop{
             let row:Option<(String,String,i64,i64,Value)>=tx.query_row("SELECT id,action,actor,expires,parameters FROM gameplay_commands
                 WHERE target=?1 AND installation=?2 AND status='queued' AND expires>unixepoch() ORDER BY rowid LIMIT 1",
                 params![id,installation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,stored_json(r.get(4)?)?))).optional()?;
-            let Some((cmd,action,actor,expires,mut parameters))=row else {tx.commit()?; return Ok(Value::Null);};
+            let Some((cmd,action,actor,expires,mut parameters))=row else {tx.commit()?; return Ok((id, updated, Value::Null));};
+            updated = true;
             let password_change = matching_password::is_edit(&parameters);
             let access = command_access(&action, &parameters);
             let latest=tx.query_row(&format!("SELECT c.latest FROM sroster_character c WHERE {access} AND c.id=?2
@@ -300,9 +307,12 @@ pub async fn next(
             if let Some(password) = password {
                 result["matching_password"] = json!(password);
             }
-            return Ok(result);
+            return Ok((id, updated, result));
         }
     }).await?;
+    if updated {
+        let _ = app.view_changes.send(crate::live::Change::Commands(id));
+    }
     Ok(Json(json!({"command":command})))
 }
 
@@ -316,7 +326,7 @@ pub async fn ack(
     if result.arrival_observed && !result.success {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Arrival requires successful gameplay readback."));
     }
-    app.db(move |db| {
+    let (id, updated) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (install, id) = target(&tx, &hash, &result.server, &result.name)?;
         let state = if result.success { "done" } else { "failed" };
@@ -349,8 +359,11 @@ pub async fn ack(
             }
         }
         tx.commit()?;
-        Ok(())
+        Ok((id, action.is_some()))
     })
     .await?;
+    if updated {
+        let _ = app.view_changes.send(crate::live::Change::Commands(id));
+    }
     Ok(StatusCode::NO_CONTENT)
 }

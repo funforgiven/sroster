@@ -39,7 +39,7 @@ pub async fn ingest(
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live inventory."));
     }
-    app.db(move |db| {
+    let (character, changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = upload.target.resolve(&tx, &hash)?;
         if !tx.prepare(&format!("SELECT 1 FROM social_frames s JOIN sroster_character c ON c.id=s.character
@@ -63,17 +63,21 @@ pub async fn ingest(
              WHERE live_inventory_frames.report_at<excluded.report_at
                 OR (live_inventory_frames.report_at=excluded.report_at AND live_inventory_frames.sequence<excluded.sequence)",
         )?;
+        let mut changed = false;
         for (kind, contents) in [
             ("carried", Some(upload.carried)), ("equipment", Some(upload.equipment)), ("job_equipment", job_equipment),
         ] {
-            write.execute(params![character, kind, installation, account, upload.game_session,
+            changed |= write.execute(params![character, kind, installation, account, upload.game_session,
                 upload.target.at, upload.sequence, at, contents.map(|container| {
-                    container.contents(account.is_some() && matches!(kind, "carried" | "equipment"))
-                })])?;
+                    container.contents(kind, account.is_some() && matches!(kind, "carried" | "equipment"))
+                })])? != 0;
         }
         drop(write);
         tx.commit()?;
-        Ok(())
+        Ok((character, changed))
     }).await?;
+    if changed {
+        let _ = app.view_changes.send(crate::live::Change::Containers(character));
+    }
     Ok(StatusCode::NO_CONTENT)
 }

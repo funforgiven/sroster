@@ -147,19 +147,25 @@ pub async fn overview(
     let live = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
+        snapshot(&tx, &live, viewer, character, query.live).map(Json)
+    }).await
+}
+
+pub(crate) fn snapshot(tx: &Connection, measurements: &crate::live_measurements::Measurements,
+    viewer: i64, character: i64, live: bool) -> Result<Value> {
         let scope = tx.query_row(&format!("SELECT c.account_id,c.reported_at,unixepoch(c.received_at),
             json_extract(c.latest,'$.overview_since'),CASE WHEN ?3 THEN c.latest END
             FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),
-            params![viewer,character,query.live], |row| Ok((
+            params![viewer,character,live], |row| Ok((
                 row.get::<_, Option<i64>>(0)?, row.get::<_, i64>(1)?,
                 row.get::<_, i64>(2)?, row.get::<_, Option<i64>>(3)?, row.get::<_, Option<String>>(4)?,
             ))).optional()?.ok_or(ApiError(StatusCode::NOT_FOUND, "Character unavailable."))?;
         let (account, at, received, start, latest) = scope;
         let fresh = Utc::now().timestamp() - received <= ONLINE_SECONDS;
         let Some(start) = start else {
-            return Ok(Json(json!({"start":null,"at":at,"fresh":fresh,"values":null})));
+            return Ok(json!({"start":null,"at":at,"fresh":fresh,"values":null}));
         };
-        let observation = if query.live && fresh { live.current_observation(&tx, character)? } else { None };
+        let observation = if live && fresh { measurements.current_observation(tx, character)? } else { None };
         let (end, projected) = match (latest, observation) {
             (Some(latest), Some((end, values))) => {
                 let latest: Value = serde_json::from_str(&latest)
@@ -217,8 +223,7 @@ pub async fn overview(
         if end > at {
             result["observed_at"] = json!(end);
         }
-        Ok(Json(result))
-    }).await
+        Ok(result)
 }
 
 #[derive(Deserialize)]

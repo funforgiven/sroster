@@ -1,0 +1,151 @@
+use crate::{
+    chat, commands, containers,
+    db::{ApiError, Result},
+    live_measurements::Measurements,
+    map, progress, social,
+};
+use axum::http::StatusCode;
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+pub(super) const MAX_VIEWS: usize = 12;
+
+#[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(tag = "topic", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum View {
+    Containers {
+        character: i64,
+        carried_and_worn: bool,
+    },
+    Overview {
+        character: i64,
+        live: bool,
+    },
+    Social {
+        character: i64,
+    },
+    Nearby {
+        character: i64,
+    },
+    Radar {
+        character: i64,
+        group: Uuid,
+    },
+    Commands {
+        character: i64,
+        receipt: Option<Uuid>,
+    },
+    ChatOutgoing {
+        character: i64,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Change {
+    Containers(i64),
+    Overview(i64),
+    Social(i64),
+    Map(i64),
+    Radar(i64),
+    Commands(i64),
+    ChatOutgoing(i64),
+}
+
+impl View {
+    pub(super) fn valid(self) -> bool {
+        match self {
+            Self::Containers { character, .. }
+            | Self::Overview { character, .. }
+            | Self::Social { character }
+            | Self::Nearby { character }
+            | Self::Radar { character, .. }
+            | Self::Commands { character, .. }
+            | Self::ChatOutgoing { character } => character > 0,
+        }
+    }
+
+    pub(super) fn affected(self, change: Change) -> bool {
+        match (self, change) {
+            (Self::Containers { character, .. }, Change::Containers(id))
+            | (Self::Overview { character, .. }, Change::Overview(id))
+            | (Self::Social { character }, Change::Social(id))
+            | (Self::Commands { character, .. }, Change::Commands(id))
+            | (Self::ChatOutgoing { character }, Change::ChatOutgoing(id))
+            | (Self::Nearby { character }, Change::Map(id) | Change::Radar(id)) => character == id,
+            // Any member of an open group can supply a radar frame.
+            (Self::Radar { .. }, Change::Map(_) | Change::Radar(_)) => true,
+            _ => false,
+        }
+    }
+
+    pub(super) fn expires_between_reports(self) -> bool {
+        matches!(
+            self,
+            Self::Containers { .. }
+                | Self::Overview { live: true, .. }
+                | Self::Nearby { .. }
+                | Self::Radar { .. }
+                | Self::Commands { .. }
+                | Self::ChatOutgoing { .. }
+        )
+    }
+
+    pub(super) fn snapshot(
+        self,
+        db: &Connection,
+        live_data: &Measurements,
+        viewer: i64,
+    ) -> Result<Option<Value>> {
+        let result = match self {
+            Self::Containers {
+                character,
+                carried_and_worn,
+            } => containers::snapshot(db, viewer, character, carried_and_worn),
+            Self::Overview { character, live } => {
+                progress::snapshot(db, live_data, viewer, character, live)
+            }
+            Self::Social { character } => social::snapshot(db, viewer, character),
+            Self::Nearby { character } => map::nearby_snapshot(db, viewer, character),
+            Self::Radar { character, group } => {
+                map::radar::group_snapshot(db, live_data, viewer, character, group)
+            }
+            Self::Commands { character, receipt } => {
+                commands::snapshot(db, viewer, character, receipt)
+            }
+            Self::ChatOutgoing { character } => chat::outgoing::snapshot(db, viewer, character),
+        };
+        match result {
+            Ok(data) => Ok(Some(data)),
+            Err(ApiError(StatusCode::NOT_FOUND, _)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(super) fn same_snapshot(self, prior: &Value, next: &Value) -> bool {
+        if matches!(self, Self::Social { .. }) && prior.is_object() && next.is_object() {
+            return ["at", "received_at", "fresh", "observations"]
+                .into_iter()
+                .all(|key| prior.get(key) == next.get(key));
+        }
+        if matches!(self, Self::Containers { .. }) {
+            if let (Some(prior), Some(next)) = (
+                prior["containers"].as_object(),
+                next["containers"].as_object(),
+            ) {
+                // A heartbeat only renews observation time. Changed contents, a new
+                // source and the transition to a durable fallback all remain visible.
+                return prior.len() == next.len()
+                    && next.iter().all(|(kind, frame)| {
+                        prior.get(kind).is_some_and(|old| {
+                            ["changed_at", "contents", "live"]
+                                .into_iter()
+                                .all(|key| old.get(key) == frame.get(key))
+                        })
+                    });
+            }
+        }
+        prior == next
+    }
+}

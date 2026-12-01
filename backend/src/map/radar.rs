@@ -81,7 +81,12 @@ pub async fn group(
     let live = app.live_measurements.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        let Scope { server, area, members, live_positions } = scope(&tx, &live, viewer, focus, Some(&group.to_string()))?;
+        group_snapshot(&tx, &live, viewer, focus, group).map(Json)
+    }).await
+}
+
+pub(crate) fn group_snapshot(tx: &Connection, live: &Measurements, viewer: i64, focus: i64, group: Uuid) -> Result<Value> {
+        let Scope { server, area, members, live_positions } = scope(tx, live, viewer, focus, Some(&group.to_string()))?;
         let mut reporters = Vec::new();
         let mut truncated = false;
         if let Some(area) = &area {
@@ -111,8 +116,7 @@ pub async fn group(
                     layers: in_area(decode_layers(&raw)?, area) });
             }
         }
-        Ok(Json(json!({"server":server,"region":area.map(|area|area.region),"reporters":reporters,"truncated":truncated})))
-    }).await
+        Ok(json!({"server":server,"region":area.map(|area|area.region),"reporters":reporters,"truncated":truncated}))
 }
 
 #[cfg(test)]

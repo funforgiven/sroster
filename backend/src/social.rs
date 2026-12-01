@@ -335,7 +335,7 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
     if !valid_session(&frame.game_session) || !frame.observations.valid(&frame.target.name) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid social observations."));
     }
-    app.db(move |db| {
+    let (character, changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
         let mut scope = tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account IS ?3
@@ -344,19 +344,25 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
             return Err(ApiError(StatusCode::CONFLICT, "Social observations do not match the accepted game session."));
         }
         drop(scope);
-        tx.execute(
+        let changed = tx.execute(
             "UPDATE social_frames SET at=?2,received=unixepoch(),observations=?3 WHERE character=?1 AND (at IS NULL OR at<?2)",
             params![character,frame.target.at,json!(frame.observations).to_string()],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok((character, changed))
     }).await?;
+    if changed != 0 {
+        let _ = app.view_changes.send(crate::live::Change::Social(character));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    let data = app.db(move |db| {
+    app.db(move |db| snapshot(db, viewer, id).map(Json)).await
+}
+
+pub(crate) fn snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
         let (at, fresh, raw, active, received_at, now, guild):
             (Option<i64>, bool, Option<String>, bool, Option<i64>, i64, Option<String>) = db.query_row(
             &format!("SELECT f.at,coalesce(f.received>=unixepoch()-90 AND unixepoch(c.received_at)>=unixepoch()-90,0),f.observations,
@@ -380,8 +386,6 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
             }
         }
         Ok(json!({"at":at,"received_at":received_at,"now":now,"fresh":fresh,"observations":observations}))
-    }).await?;
-    Ok(Json(data))
 }
 
 #[cfg(test)]

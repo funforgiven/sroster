@@ -19,7 +19,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
 };
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -112,7 +112,7 @@ pub async fn ingest(
 ) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
     validate_layers(&frame.layers)?;
-    app.db(move |db| {
+    let (character, updated) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
         let updated = tx.execute(
@@ -126,8 +126,11 @@ pub async fn ingest(
             monsters::observe(&tx, character, installation, account, frame.target.at, markers)?;
         }
         tx.commit()?;
-        Ok(())
+        Ok((character, updated))
     }).await?;
+    if updated != 0 {
+        let _ = app.view_changes.send(crate::live::Change::Map(character));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -158,8 +161,10 @@ pub async fn nearby(
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?;
-    let frame = app
-        .db(move |db| {
+    app.db(move |db| nearby_snapshot(db, viewer.id, id).map(Json)).await
+}
+
+pub(crate) fn nearby_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
             let (at, raw): (Option<i64>, Option<String>) = db.query_row(
                 &format!(
                     "SELECT coalesce(r.at,f.at),coalesce(r.layers,f.layers)
@@ -176,14 +181,11 @@ pub async fn nearby(
                           WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
                       WHERE c.id=?2 AND {VISIBLE}"
                 ),
-                params![viewer.id, id],
+                params![viewer, id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
             let layers = raw.as_deref().map(decode_layers).transpose()?;
             Ok(json!({"at":at,"layers":layers}))
-        })
-        .await?;
-    Ok(Json(frame))
 }
 
 #[cfg(test)]

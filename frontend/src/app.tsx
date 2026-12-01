@@ -23,6 +23,7 @@ import { post } from "./lib/api";
 import { useAppearance } from "./lib/appearance";
 import { useSession } from "./lib/session";
 import { useLiveRoster } from "./lib/live";
+import { LiveViewsContext } from "./lib/live-views";
 import { LiveMeasurementsContext, useLiveMeasurements } from "./lib/live-measurements";
 import { LiveRosterContext } from "./lib/party";
 import { PartyView } from "./roster";
@@ -56,7 +57,7 @@ function DashboardLayout() {
   const localizedPage = ["/notes", "/notifications", "/account", "/history"].includes(pathname.replace(/\/$/, ""));
   const standalonePage = marketPage || galleryPage || feedbackReviewPage || publicPage;
   const englishPage = standalonePage || (!!user && !localizedPage);
-  const online = useLiveRoster(user && !publicPage ? session.data?.cache_scope ?? null : null);
+  const { online, views } = useLiveRoster(user && !publicPage ? session.data?.cache_scope ?? null : null);
   const measurements = useLiveMeasurements(user && !publicPage ? session.data?.cache_scope ?? null : null);
   const appearance = useAppearance(!!user);
   const theme = useDashboardTheme(session.data, appearance.data);
@@ -113,6 +114,7 @@ function DashboardLayout() {
   return (
     <LiveMeasurementsContext.Provider value={measurements}>
     <LiveRosterContext.Provider value={online}>
+    <LiveViewsContext.Provider value={views}>
     <LocaleContext.Provider value={language.locale}>
       {user && !publicPage ? (
         <DashboardShell key={session.data?.cache_scope} user={user} csrf={session.data?.csrf_token ?? ""} online={online}
@@ -126,6 +128,7 @@ function DashboardLayout() {
         {footer}
       </>}
     </LocaleContext.Provider>
+    </LiveViewsContext.Provider>
     </LiveRosterContext.Provider>
     </LiveMeasurementsContext.Provider>
   );

@@ -4,6 +4,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { Button, buttonVariants } from "./components/ui/button";
 import { alchemyChoices, type AlchemyChoice } from "./lib/alchemy-choices";
 import { api, post, type Character } from "./lib/api";
+import { useLiveView } from "./lib/live-views";
 import { useAppearance, useSaveAppearance } from "./lib/appearance";
 import { alchemyActions, type AlchemyAction } from "./lib/commands";
 import type { HistoryEvent } from "./lib/history-events";
@@ -183,10 +184,15 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
   const choice = choices.find(({ key }) => key === selected);
   const client = useQueryClient();
   const path = `/api/characters/${encodeURIComponent(id)}/commands`;
+  const queryKey = ["commands", id];
+  const observeReceipts = last !== null && canWrite;
+  const streaming = useLiveView({ topic: "commands", character: Number(id), receipt: null }, queryKey, observeReceipts);
   const receipts = useQuery({
-    queryKey: ["commands", id], enabled: last !== null && canWrite, meta: { characterAccess: true },
-    queryFn: () => api<{ commands: Receipt[] }>(path),
-    refetchInterval: (query) => query.state.data?.commands.some((cmd) => cmd.id === last && ["queued", "dispatched"].includes(cmd.status)) ? 1500 : 10000,
+    queryKey, enabled: observeReceipts, meta: { characterAccess: true },
+    queryFn: ({ signal }) => api<{ commands: Receipt[] }>(path, { signal }),
+    refetchInterval: (query) => streaming ? false
+      : query.state.data?.commands.some((cmd) => cmd.id === last && ["queued", "dispatched"].includes(cmd.status)) ? 1500 : 10000,
+    refetchOnWindowFocus: !streaming,
   });
   const submit = useMutation({
     mutationFn: (request: Request) => post<{ id: string }>(path, csrf, request),

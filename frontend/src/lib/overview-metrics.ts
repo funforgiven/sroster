@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
+import { useLiveView } from "./live-views";
 import type { Metric } from "./overview-layouts";
 import { formatStatistics } from "./statistics-format";
 
@@ -21,11 +22,14 @@ export type OverviewMetrics = {
 };
 
 export function useOverviewMetrics(character: number, enabled: boolean, live: boolean) {
+  const queryKey = ["overview-metrics", character, live];
+  const streaming = useLiveView({ topic: "overview", character, live }, queryKey, enabled);
   return useQuery({
-    queryKey: ["overview-metrics", character, live],
+    queryKey,
     queryFn: ({ signal }) => api<OverviewMetrics>(`/api/characters/${character}/overview-metrics${live ? "?live=true" : ""}`, { signal }),
     enabled,
-    refetchInterval: enabled ? (live ? 2000 : 20000) : false,
+    refetchInterval: enabled && !streaming ? (live ? 2000 : 20000) : false,
+    refetchOnWindowFocus: !streaming,
     meta: { characterAccess: true },
   });
 }

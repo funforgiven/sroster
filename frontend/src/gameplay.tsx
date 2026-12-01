@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "./components/ui/button";
 import { api, post, type Character } from "./lib/api";
+import { useLiveView } from "./lib/live-views";
 import { commandReceiptStatus } from "./lib/console-events";
 import { useLocale } from "./lib/locale";
 import {
@@ -227,17 +228,20 @@ export function Gameplay({
   } | null>(null);
   const path = `/api/characters/${encodeURIComponent(id)}/commands`;
   const key = ["commands", id];
+  const observeReceipts = !recentOnly || lastSent !== null;
+  const streaming = useLiveView({ topic: "commands", character: Number(id), receipt: null }, key, observeReceipts);
   const history = useQuery({
     meta: { characterAccess: true },
     queryKey: key,
-    enabled: !recentOnly || lastSent !== null,
-    queryFn: () => api<{ commands: Command[] }>(path),
+    enabled: observeReceipts,
+    queryFn: ({ signal }) => api<{ commands: Command[] }>(path, { signal }),
     refetchInterval: (query) =>
-      query.state.data?.commands.some((c) =>
+      streaming ? false : query.state.data?.commands.some((c) =>
         ["queued", "dispatched"].includes(c.status),
       )
         ? 1500
         : 15000,
+    refetchOnWindowFocus: !streaming,
   });
   const submit = useMutation({
     mutationFn: ({

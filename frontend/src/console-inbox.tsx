@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
@@ -12,6 +12,7 @@ import { readChatKey, watchChatKeys } from "./lib/chat-keys";
 import { updateConsoleInbox, type ChatSource, type ConsoleInbox, type ConsolePacket, type LoadedChat } from "./lib/console-inbox";
 import { copyFor, useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { LiveRosterContext } from "./lib/party";
 
 const path = "/api/console/chat";
 
@@ -31,13 +32,15 @@ export default function ConsoleInboxView(props: Props) {
 
 function OwnerInbox({ scope, ...props }: Props & { scope: string }) {
   const t = useCopy(chatCopy);
+  const live = useContext(LiveRosterContext);
   const inbox = useQuery({
     queryKey: ["chat-inbox", scope, "all"],
     queryFn: ({ signal }) => api<ConsoleInbox>(path, { signal }),
     meta: { characterAccess: true },
     gcTime: 0,
     refetchOnMount: "always",
-    refetchInterval: 10000,
+    refetchInterval: live ? false : 10000,
+    refetchOnWindowFocus: !live,
   });
   if (inbox.isError) return <ChatError error={inbox.error} fallback="operationUnavailable" />;
   if (!inbox.isSuccess || !inbox.isFetchedAfterMount) return <p role="status">{t("openingEncrypted")}</p>;

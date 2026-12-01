@@ -75,14 +75,19 @@ pub async fn status(
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let owner = auth::user(&app, &headers).await?.id;
-    Ok(Json(app.db(move |db| {
+    app.db(move |db| {
         let tx = db.transaction()?;
-        let scope = owned(&tx, owner, character)?;
+        snapshot(&tx, owner, character).map(Json)
+    }).await
+}
+
+pub(crate) fn snapshot(tx: &Connection, owner: i64, character: i64) -> Result<Value> {
+        let scope = owned(tx, owner, character)?;
         let Some(binding) = scope.pairing.binding else {
             return Ok(json!({"binding":null,"session":null,"channels":[],"receipts":[]}));
         };
         let now = Utc::now().timestamp();
-        let (session, channels) = publisher(&tx, character, &binding, now)?
+        let (session, channels) = publisher(tx, character, &binding, now)?
             .map(|(session, channels)| (Some(session), channels))
             .unwrap_or((None, "[]".into()));
         let mut q = tx.prepare(
@@ -101,7 +106,6 @@ pub async fn status(
         let channels = serde_json::from_str::<Value>(&channels)
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Chat channels unavailable."))?;
         Ok(json!({"binding":binding,"session":session,"channels":channels,"receipts":receipts}))
-    }).await?))
 }
 
 const SESSION_VALID: &str = "EXISTS(SELECT 1 FROM web_sessions s
@@ -180,6 +184,7 @@ pub async fn queue(
         tx.commit()?;
         Ok(())
     }).await?;
+    let _ = app.view_changes.send(crate::live::Change::ChatOutgoing(character));
     Ok((StatusCode::ACCEPTED, Json(json!({"id":response_id}))))
 }
 
@@ -201,7 +206,7 @@ pub async fn next(
     if request.binding.get_version_num() != 4 || !valid_session(&request.session) {
         return Err(invalid());
     }
-    let message = app.db(move |db| {
+    let (changed, message) = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = request.target.resolve(&tx, &hash)?;
         let binding = request.binding.to_string();
@@ -211,9 +216,9 @@ pub async fn next(
              WHERE p.character=?1 AND p.binding=?2 AND p.installation=?3 AND p.account IS ?4",
             params![character,binding,installation,account], |r| r.get(0),
         ).optional()?;
-        let Some(owner) = owner else { return Ok(Value::Null); };
+        let Some(owner) = owner else { return Ok((None, Value::Null)); };
         if !publisher(&tx, character, &binding, now)?.is_some_and(|(session, _)| session == request.session) {
-            return Ok(Value::Null);
+            return Ok((None, Value::Null));
         }
         type Row = (String, Option<String>, Vec<u8>, Vec<u8>, i64);
         let row: Option<Row> = tx.query_row(
@@ -223,20 +228,23 @@ pub async fn next(
             params![character,binding,request.session,now],
             |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
         ).optional()?;
-        let Some((id, session, nonce, ciphertext, expires)) = row else { return Ok(Value::Null); };
+        let Some((id, session, nonce, ciphertext, expires)) = row else { return Ok((None, Value::Null)); };
         let allowed: bool = tx.query_row(&format!("SELECT {SESSION_VALID}"),
             params![session,owner,now], |r| r.get(0))?;
         if !allowed {
             tx.execute("UPDATE chat_outbox SET status='cancelled',ciphertext=NULL,finished=?2 WHERE id=?1",
                 params![id,now])?;
             tx.commit()?;
-            return Ok(Value::Null);
+            return Ok((Some(character), Value::Null));
         }
         tx.execute("UPDATE chat_outbox SET status='dispatched',ciphertext=NULL WHERE id=?1", [&id])?;
         tx.commit()?;
-        Ok(json!({"id":id,"nonce":BASE64.encode(nonce),"ciphertext":BASE64.encode(ciphertext),
-            "binding":binding,"session":request.session,"expires":expires}))
+        Ok((Some(character), json!({"id":id,"nonce":BASE64.encode(nonce),"ciphertext":BASE64.encode(ciphertext),
+            "binding":binding,"session":request.session,"expires":expires})))
     }).await?;
+    if let Some(character) = changed {
+        let _ = app.view_changes.send(crate::live::Change::ChatOutgoing(character));
+    }
     Ok(Json(json!({"message":message})))
 }
 
@@ -259,7 +267,7 @@ pub async fn ack(
     let hash = installation_hash(&headers)?;
     let receipt = json_body(body)?;
     if !valid_session(&receipt.session) { return Err(invalid()); }
-    app.db(move |db| {
+    let character = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (installation, character) = crate::commands::target(&tx, &hash, &receipt.server, &receipt.name)?;
         let status = if receipt.success { "sent" } else { "failed" };
@@ -276,8 +284,9 @@ pub async fn ack(
         )?;
         if matched == 0 { return Err(changed()); }
         tx.commit()?;
-        Ok(())
+        Ok(character)
     }).await?;
+    let _ = app.view_changes.send(crate::live::Change::ChatOutgoing(character));
     Ok(StatusCode::NO_CONTENT)
 }
 

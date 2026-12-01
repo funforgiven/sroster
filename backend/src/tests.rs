@@ -293,6 +293,67 @@ async fn open_socket_rechecks_grants_and_sessions() {
 }
 
 #[tokio::test]
+async fn live_private_views_follow_uploads_unsubscribe_and_revoke_access() {
+    use serde_json::json;
+    let (_temp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 1;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at])?;
+        Ok(())
+    }).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let api = router(app.clone());
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{addr}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", "http://localhost:8000".parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let initial: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(initial["view_subscriptions"], true);
+    let view = json!({"topic":"containers","character":1,"carried_and_worn":true});
+    let subscribe = |views| Message::Text(json!({"type":"subscribe","views":views}).to_string().into());
+    socket.send(subscribe(json!([view]))).await.unwrap();
+    let frame: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(frame, json!({"type":"view","view":view,"data":{"containers":{}}}));
+
+    let response = api.clone().oneshot(Request::post("/v1/containers")
+        .header("authorization", format!("Bearer {credential}"))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"at":at,"server":"Legion","name":"Blade","containers":{
+            "equipment":{"size":13,"items":[{"slot":1,"name":"Fixture item","model":25}]}
+        }}).to_string())).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 204);
+    let update = tokio::time::timeout(Duration::from_secs(1), socket.next()).await.unwrap().unwrap().unwrap();
+    let update: Value = serde_json::from_str(update.to_text().unwrap()).unwrap();
+    let response = api.oneshot(Request::get("/api/characters/1/containers?carried_and_worn=true")
+        .header("cookie", format!("sroster_session={viewer}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    let http: Value = serde_json::from_slice(&to_bytes(response.into_body(), 32768).await.unwrap()).unwrap();
+    assert_eq!(update["data"], http);
+    socket.send(subscribe(json!([]))).await.unwrap();
+    socket.send(Message::Text(r#"{"type":"heartbeat"}"#.into())).await.unwrap();
+    assert_eq!(socket.next().await.unwrap().unwrap().to_text().unwrap(), r#"{"type":"heartbeat"}"#);
+    let _ = app.view_changes.send(crate::live::Change::Containers(1));
+    assert!(tokio::time::timeout(Duration::from_millis(150), socket.next()).await.is_err());
+    socket.send(subscribe(json!([view]))).await.unwrap();
+    let resubscribed: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(resubscribed["data"], http);
+
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    let roster: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(roster["access_changed"], true);
+    let revoked: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(revoked, json!({"type":"view","view":view,"data":null}));
+    server.abort();
+}
+
+#[tokio::test]
 async fn publisher_identity_rotation_order_and_xp_rollover() {
     use serde_json::json;
     let (_tmp, app, token) = fixture().await;

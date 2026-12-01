@@ -1,0 +1,30 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { LiveViews } from "../src/lib/live-views.ts";
+
+test("subscriptions are shared and reset while the socket reconnects", () => {
+  const views = new LiveViews();
+  const bag = { topic: "containers", character: 42, carried_and_worn: true } as const;
+  const social = { topic: "social", character: 42 } as const;
+  const snapshots: unknown[] = [];
+  const twinSnapshots: unknown[] = [];
+  const sent: unknown[] = [];
+  const removeBag = views.add(bag, (data, connected) => snapshots.push([data, connected]));
+  const removeSocial = views.add(social, () => {});
+  views.connect((requested) => sent.push(requested));
+  views.receive(bag, { containers: {} });
+  const closeTwin = views.add(bag, (data, connected) => twinSnapshots.push([data, connected]));
+  assert.deepEqual(sent, [[bag, social]]);
+  assert.deepEqual(twinSnapshots, [[{ containers: {} }, true]]);
+  removeBag();
+  views.disconnect();
+  assert.deepEqual(twinSnapshots.at(-1), [undefined, false]);
+  views.connect((requested) => sent.push(requested));
+  assert.deepEqual(sent.at(-1), [bag, social]);
+  views.receive(bag, null);
+  assert.deepEqual(twinSnapshots.at(-1), [null, true]);
+  closeTwin();
+  removeSocial();
+  assert.deepEqual(sent.slice(-2), [[social], []]);
+  assert.deepEqual(snapshots, [[{ containers: {} }, true]]);
+});

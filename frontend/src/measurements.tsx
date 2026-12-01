@@ -8,6 +8,7 @@ import {
 import { Button, buttonVariants } from "./components/ui/button";
 import { api, ApiError, type Character, type Item } from "./lib/api";
 import { inventoryCopy } from "./lib/inventory-copy";
+import { useLiveView } from "./lib/live-views";
 import { useCopy, useLocale } from "./lib/locale";
 import { InventorySort } from "./inventory-sort";
 import { InventoryPickRuleEditor } from "./inventory-pick-rule-editor";
@@ -97,15 +98,18 @@ interface Snapshot {
 }
 
 export function useCharacterContainers(id: string, enabled = true, carriedAndWorn = false) {
+  const queryKey = carriedAndWorn ? ["containers", id, "carried-and-worn"] : ["containers", id];
+  const live = useLiveView({ topic: "containers", character: Number(id), carried_and_worn: carriedAndWorn }, queryKey, enabled);
   return useQuery({
     meta: { characterAccess: true },
-    queryKey: carriedAndWorn ? ["containers", id, "carried-and-worn"] : ["containers", id],
+    queryKey,
     queryFn: ({ signal }) => api<{ containers: Partial<Record<Kind, Snapshot>> }>(
       `/api/characters/${encodeURIComponent(id)}/containers${carriedAndWorn ? "?carried_and_worn=true" : ""}`,
       { signal },
     ),
     enabled,
-    refetchInterval: carriedAndWorn ? 2000 : 10000,
+    refetchInterval: live ? false : carriedAndWorn ? 2000 : 10000,
+    refetchOnWindowFocus: !live,
     retry: false,
   });
 }
