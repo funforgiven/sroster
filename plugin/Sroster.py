@@ -4841,6 +4841,8 @@ def handle_silkroad(opcode, data):
         avatar_inventory.capture_equip_request(data)
     elif opcode == GUILD_DONATE and not game_loading:
         guild_donation.client_request(data)
+    elif opcode == GUILD_INVITE and not game_loading:
+        guild_invite.client_request(data)
     return True
 
 
@@ -4861,6 +4863,8 @@ def handle_joymax(opcode, data):
             gold_storage_moves.capture((frame[0], game_epoch), data)
     elif opcode == GUILD_DONATE_RESULT:
         guild_donation.result(data)
+    elif opcode == GUILD_INVITE_RESULT:
+        guild_invite.result(data)
     elif opcode in STALL_OPCODES:
         session = stall_packet_session(opcode, data, frame)
         if session is not None and (receipt := stall_sales.capture(session, opcode, data)) is not None:
@@ -4995,6 +4999,7 @@ def disconnected():
     native_vip.reset()
     game_ping.target = None
     guild_donation.reset()
+    guild_invite.reset()
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
         active_game_frame = None
@@ -5013,6 +5018,7 @@ def connected():
     native_vip.reset()
     game_ping.target = None
     guild_donation.reset()
+    guild_invite.reset()
     active_game_frame = None
 
 
@@ -5026,6 +5032,7 @@ def joined_game():
     native_vip.reset()
     game_ping.joined()
     guild_donation.reset()
+    guild_invite.reset()
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
     game_loading = False
@@ -5973,6 +5980,7 @@ OPTIONAL_ACTIONS = {
     "job_suit_on": "inject_joymax",
     "job_suit_off": "inject_joymax",
     "donate_guild_gp": "inject_joymax",
+    "invite_guild_member": "inject_joymax",
 }
 
 
@@ -6527,6 +6535,169 @@ class GuildDonation:
 
 
 guild_donation = GuildDonation()
+
+
+GUILD_INVITE, GUILD_INVITE_RESULT = 0x70F3, 0xB0F3
+GUILD_INVITE_AUTHORITY = 0x01
+GUILD_INVITE_WAIT = 31  # Native invitations expire at 30 seconds.
+GuildInvitation = namedtuple("GuildInvitation", "config target command deadline session guild player")
+
+
+def guild_invite_bit(authority):
+    value = social_int(authority, 0, 2**32 - 1)
+    return bool(value & GUILD_INVITE_AUTHORITY) if value is not None else None
+
+
+def guild_member_context(me):
+    guild = social_label(me.get("guild"))
+    roster = optional_read("get_guild") if guild is not None else None
+    if not isinstance(roster, dict):
+        return None
+    own_rows = [(key, row) for key, row in roster.items()
+                if social_int(key, 1, 2**32 - 1) and isinstance(row, dict) and row.get("name") == me["name"]]
+    if len(own_rows) != 1:
+        return None
+    key, own = own_rows[0]
+    members = {name for member, row in roster.items() if social_int(member, 1, 2**32 - 1)
+               and isinstance(row, dict) and (name := social_label(row.get("name"))) is not None}
+    return guild, key, guild_invite_bit(own.get("authority")), members
+
+
+def guild_manual_invites(me):
+    name = optional_read("get_profile")
+    if not valid_profile_name(name):
+        return False
+    profile = read_native_profile(optional_read("get_config_path"), profile_filename(me, name))
+    return (guild_fields(profile) or {}).get("guild.Invite All") is False
+
+
+def guild_invite_targets(me, members):
+    players = optional_read("get_players")
+    nearby = list(players.items()) if isinstance(players, dict) else []
+    party = nearby_party_players(me, optional_read("get_party"))
+    region = social_region(me.get("region"))
+    if region is None:
+        party = None
+    if party is not None:
+        nearby.extend((row["player_id"], row) for row in party
+                      if social_region(row.get("region")) == region
+                      and (not isinstance(players, dict) or row["player_id"] not in players))
+    if not isinstance(players, dict) and party is None:
+        return None
+    excluded = {me["name"].casefold(), *(name.casefold() for name in members)}
+    grouped = {}
+    by_uid = {}
+    for uid, row in nearby:
+        if social_int(uid, 1, 2**32 - 1) is None or not isinstance(row, dict):
+            continue
+        name = row.get("name")
+        if not valid_label(name, 64) or name.strip() != name:
+            continue
+        by_uid.setdefault(uid, set()).add(name)
+        if (name.casefold() in excluded or row.get("dead") is True or row.get("hp_percent") == 0
+                or row.get("guild")):
+            continue
+        grouped.setdefault(name.casefold(), set()).add((name, uid))
+    return {name: uid for _, rows in sorted(grouped.items()) if len(rows) == 1
+            for name, uid in rows if len(by_uid[uid]) == 1}
+
+
+class GuildInvite:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.waiting = None
+        self.busy_until = 0
+
+    def observation(self, config, me, session):
+        if (self.waiting is not None or time.monotonic() < self.busy_until
+                or session[0][2] is None or me.get("dead") is not False or native_pick_locale(me) != VSRO
+                or not action_enabled(config, me, "invite_guild_member") or not guild_manual_invites(me)):
+            return None
+        context = guild_member_context(me)
+        if context is None or context[2] is not True:
+            return None
+        guild, member, _, members = context
+        targets = guild_invite_targets(me, members)
+        if targets is None:
+            return None
+        return guild, {
+            player: (uid, mastery_revision(game_session_id(session[1]), "guild-invite", [guild, member, player, uid]))
+            for player, uid in list(targets.items())[:128]
+        }
+
+    def start(self, config, target, me, command):
+        global next_report
+        if not same_game_session(config, me, command):
+            return False
+        session = command["_local_session"]
+        frame = self.observation(config, me, session)
+        params = command.get("parameters")
+        if frame is None or not isinstance(params, dict) or set(params) != {"guild", "player", "expected_revision"}:
+            return False
+        guild, targets = frame
+        player = params["player"]
+        choice = targets.get(player) if isinstance(player, str) else None
+        if choice is None or params["guild"] != guild or params["expected_revision"] != choice[1]:
+            return False
+        waiting = GuildInvitation(config, target, command["id"], command["expires"], session, guild, player)
+        self.waiting = waiting
+        self.busy_until = time.monotonic() + GUILD_INVITE_WAIT
+        next_report = time.monotonic() + 1
+        try:
+            sent = phBot.inject_joymax(GUILD_INVITE, struct.pack("<I", choice[0]), False)
+        except Exception:
+            return None  # Native delivery may already have occurred.
+        if sent is False and self.waiting is waiting:
+            self.reset()
+            return False
+        return None
+
+    def client_request(self, data):
+        if isinstance(data, (bytes, bytearray)) and len(data) == 4 and any(data):
+            self.waiting = None
+            self.busy_until = time.monotonic() + GUILD_INVITE_WAIT
+
+    def tick(self):
+        self.check(rejected=False)
+
+    def result(self, data):
+        # B0F3 success alone is not a membership receipt.
+        if isinstance(data, (bytes, bytearray)) and len(data) == 3 and data[0] == 2:
+            self.check(rejected=True)
+
+    def check(self, rejected):
+        global next_report
+        waiting = self.waiting
+        if waiting is None:
+            return
+        config, target, receipt, deadline, session, guild, player = waiting
+        if (not active_game_frame or (active_game_frame[0], game_epoch) != session
+                or time.monotonic() >= self.busy_until or time.time() >= deadline):
+            self.waiting = None
+            return
+        try:
+            me = optional_read("get_character_data") or {}
+            if social_label(me.get("guild")) != guild or event_scope(
+                    config, me["server"], me["name"], me.get("account_id")) != session[0]:
+                self.waiting = None
+                return
+            members = guild_member_context(me)
+            if members is None:
+                return
+            joined = player in members[3]
+            if not joined and (not rejected or not guild_manual_invites(me)):
+                return
+        except (OSError, KeyError, ValueError):
+            return
+        self.reset()
+        next_report = time.monotonic() + 1
+        threading.Thread(target=acknowledge, args=(config, target, receipt, joined),
+                         kwargs={"expected_credential": session[0][-1]}, daemon=True).start()
+
+
+guild_invite = GuildInvite()
 
 
 def trace_targets(me):
@@ -7610,6 +7781,10 @@ def handle_command():
                 success = guild_donation.start(cfg, target, me, cmd)
                 if success is None:
                     return
+            elif cmd.get("action") == "invite_guild_member":
+                success = guild_invite.start(cfg, target, me, cmd)
+                if success is None:
+                    return
             elif cmd.get("action") in ALCHEMY_ACTIONS:
                 success = remote_alchemy.execute(cfg, me, cmd)
                 if success:
@@ -7647,7 +7822,7 @@ def handle_command():
         success = False
     ack_options = {}
     if cmd.get("action") in (*PROFILE_WRITES, "edit_pick_rules", "edit_town_buy", "edit_trade_items", "edit_stall_rules", "edit_quest_rules",
-                             "reverse_return", "start_trade", "stop_trade", "donate_guild_gp",
+                             "reverse_return", "start_trade", "stop_trade", "donate_guild_gp", "invite_guild_member",
                              *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
     threading.Thread(target=acknowledge, args=(config, target, command_id, success),
@@ -7663,6 +7838,7 @@ def event_loop():
     if disconnect_request is not None and time.time() >= disconnect_request[3]:
         disconnect_request = None
     check_native_transitions()
+    guild_invite.tick()
     try:
         if profile_writer.tick():
             return
@@ -7747,6 +7923,16 @@ def event_loop():
                     donation = guild_donation.observation(active_config, me, session)
                     if donation is not None:
                         payload["guild_donation"] = donation
+                    if locale == VSRO:
+                        own = next((row for row in social.get("guild") or [] if row["name"] == me["name"]), None)
+                        if own is not None and (authority := guild_invite_bit(own.get("authority"))) is not None:
+                            payload["guild_can_invite"] = authority
+                    invitation = guild_invite.observation(active_config, me, session)
+                    if invitation is not None:
+                        guild, choices = invitation
+                        payload["guild_invite"] = {"guild": guild, "choices": [
+                            {"player": player, "expected_revision": rev} for player, (_, rev) in choices.items()
+                        ]}
                     payload["route_walk"] = route_enabled(active_config, me, "walking")
                     if payload["route_walk"]:
                         payload["route_walk_world"] = True

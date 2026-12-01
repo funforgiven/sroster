@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, post, type Character } from "./lib/api";
+import { post, type Character } from "./lib/api";
+import { useCommandReceipt } from "./lib/command-receipt";
 import { useLocale } from "./lib/locale";
 
 const statuses: Record<string, string> = {
@@ -28,18 +29,7 @@ export function GuildDonation({ id, csrf, character }: { id: string; csrf: strin
   const [receipt, setReceipt] = useState<string | null>(null);
   const path = `/api/characters/${encodeURIComponent(id)}/commands`;
   const key = ["commands", id];
-  const statusFor = (commands: { id: string; status: string }[] | undefined) =>
-    commands?.find((command) => command.id === receipt)?.status;
-  const history = useQuery({
-    queryKey: [...key, receipt],
-    queryFn: () => api<{ commands: { id: string; status: string }[] }>(`${path}?id=${encodeURIComponent(receipt ?? "")}`),
-    meta: { characterAccess: true },
-    enabled: receipt !== null,
-    refetchInterval: (query) => {
-      const status = statusFor(query.state.data?.commands);
-      return receipt && (status === "queued" || status === "dispatched" || !query.state.data) ? 2000 : false;
-    },
-  });
+  const { status, waiting, error: receiptError } = useCommandReceipt(id, receipt);
   const submit = useMutation({
     mutationFn: (item: Review) => post<{ id: string }>(path, csrf, { action: "donate_guild_gp", ...item }),
     onSuccess: async ({ id }) => {
@@ -52,8 +42,6 @@ export function GuildDonation({ id, csrf, character }: { id: string; csrf: strin
   const frame = character.online ? character.guild_donation : undefined;
   const skillPoints = Number(amount);
   const valid = !!frame && /^[1-9][0-9]*$/.test(amount) && Number.isSafeInteger(skillPoints) && skillPoints <= frame.available_sp;
-  const status = statusFor(history.data?.commands) ?? (history.isSuccess ? "unavailable" : undefined);
-  const waiting = receipt !== null && (!status || status === "queued" || status === "dispatched");
   const canReview = valid && !waiting && !submit.isPending;
   const current = review && valid && !waiting && frame && frame.revision === review.parameters.expected_revision
     && frame.guild === review.parameters.guild && skillPoints === review.parameters.skill_points;
@@ -83,7 +71,7 @@ export function GuildDonation({ id, csrf, character }: { id: string; csrf: strin
       }}>Cancel</Button>
     </div>}
     {submit.error && <p role="alert">{submit.error.message}</p>}
-    {history.error && <p role="alert">{history.error.message}</p>}
+    {receiptError && <p role="alert">{receiptError.message}</p>}
     {receipt && <p role="status">{status ? statuses[status] : "Waiting for the donation receipt."}</p>}
   </section>;
 }

@@ -14,8 +14,10 @@ export interface Session {
 
 export type Measurement =
   number | string | boolean | null | string[] | Record<string, number> | Record<string, string> | Item[] | AlchemyQueueRow[]
-  | ProfileBackups | Premium | Ping | Vip | GuildDonationFrame;
+  | ProfileBackups | Premium | Ping | Vip | GuildDonationFrame | GuildInviteFrame;
 export type GuildDonationFrame = { guild: string; revision: string; available_sp: number };
+export type GuildInviteChoice = { player: string; expected_revision: string };
+export type GuildInviteFrame = { guild: string; choices: GuildInviteChoice[] };
 export type Ping = { ms: number; source: "game_host_icmp" };
 export type Premium = {
   model: number;
@@ -82,6 +84,8 @@ export interface Character {
   vip?: Vip;
   ping?: Ping;
   guild_donation?: GuildDonationFrame;
+  guild_can_invite?: boolean;
+  guild_invite?: GuildInviteFrame;
   alchemy_plus_items?: Record<string, string>;
   alchemy_queue?: AlchemyQueueRow[];
   [field: string]: Measurement | undefined;

@@ -1,5 +1,6 @@
 mod actions;
 pub(crate) mod guild_donation;
+pub(crate) mod guild_invite;
 mod training_script;
 pub(crate) mod alchemy;
 pub(crate) mod mastery;
@@ -82,7 +83,7 @@ fn required_permissions(action: &str, parameters: &Value) -> &'static [&'static 
         "set_town" | crate::town_buy::EDIT_ACTION => &[TOWN],
         "set_pick_filter" | crate::pick_rules::EDIT_ACTION => &[PICK_FILTER],
         "set_bot_notifications" => &[NOTIFICATIONS],
-        "leave_party" | "set_party" | "set_guild" | "set_academy" => &[SOCIAL],
+        "leave_party" | "set_party" | "set_guild" | "set_academy" | guild_invite::ACTION => &[SOCIAL],
         guild_donation::ACTION => &[SOCIAL, USE_ITEMS],
         "set_quest_options" | "set_trade_options" | "set_stall_options" | "set_auto_mastery"
         | crate::quest_catalog::rules::EDIT_ACTION | crate::trade_items::EDIT_ACTION | crate::stall_rules::EDIT_ACTION => &[ECONOMY],
@@ -174,6 +175,9 @@ fn enqueue(
     }
     if action == guild_donation::ACTION && guild_donation::already_used(db, character, parameters)? {
         return Err(ApiError(StatusCode::CONFLICT, "A donation already used this guild observation."));
+    }
+    if action == guild_invite::ACTION && guild_invite::pending(db, character)? {
+        return Err(ApiError(StatusCode::CONFLICT, "A guild invitation is already pending."));
     }
     let cmd = uuid::Uuid::new_v4().to_string();
     db.execute("INSERT INTO gameplay_commands (id,request_id,actor,target,installation,action,parameters,status,created,expires)
@@ -295,9 +299,9 @@ pub async fn ack(
         let action:Option<String> = tx.query_row(
             "UPDATE gameplay_commands SET status=?1,completed=unixepoch()
              WHERE id=?2 AND target=?3 AND installation=?4 AND status='dispatched'
-                AND (action<>?5 OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
+                AND (action NOT IN (?5,?6) OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
                     ON c.id=?3 AND c.account_id IS a.account WHERE a.command=?2)) RETURNING action",
-            params![state, cmd, id, install, guild_donation::ACTION], |r|r.get(0)
+            params![state, cmd, id, install, guild_donation::ACTION, guild_invite::ACTION], |r|r.get(0)
         ).optional()?;
         if result.success {
             if let Some(action)=action.as_deref() {crate::history::command(&tx,id,&cmd,action)?;}
@@ -312,9 +316,9 @@ pub async fn ack(
             None => {
                 let already:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM gameplay_commands
                     WHERE id=?1 AND target=?2 AND installation=?3 AND status=?4
-                    AND (action<>?5 OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
+                    AND (action NOT IN (?5,?6) OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
                         ON c.id=?2 AND c.account_id IS a.account WHERE a.command=?1)))",
-                    params![cmd,id,install,state,guild_donation::ACTION],|r|r.get(0))?;
+                    params![cmd,id,install,state,guild_donation::ACTION,guild_invite::ACTION],|r|r.get(0))?;
                 if !already{return Err(hidden());}
             }
         }

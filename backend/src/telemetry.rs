@@ -238,6 +238,7 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         "message_alerts",
         "stall_sale_observation",
         "party_loot_observation",
+        "guild_can_invite",
         "consignment_observation",
         "botting",
         "tracing",
@@ -649,6 +650,16 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         })
     {
         measurements.insert("guild_donation".into(), frame);
+    }
+    if account.zip(session).is_some()
+        && measurements.get("bot_controls") == Some(&Value::Bool(true))
+        && measurements.get("guild_can_invite") == Some(&Value::Bool(true))
+        && measurements.get("dead") == Some(&Value::Bool(false))
+        && let Some(frame) = report.measurements.get("guild_invite").and_then(|raw| {
+            crate::commands::guild_invite::observation(raw, measurements.get("guild").and_then(Value::as_str), &report.name)
+        })
+    {
+        measurements.insert("guild_invite".into(), frame);
     }
     let premium = crate::premium::read(&report, account, session);
     if let Some(premium) = premium.as_ref() {

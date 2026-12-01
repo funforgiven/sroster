@@ -49,6 +49,7 @@ const labels: Record<string, string> = {
   edit_training_flowers: "Save training flowers",
   reverse_return: "Reverse return",
   donate_guild_gp: "Donate guild points",
+  invite_guild_member: "Invite guild member",
   ...nativeTransitionLabels,
   ...nativeSelectionLabels,
 };
@@ -73,6 +74,10 @@ function commandLabel({ action, parameters }: Command) {
     case "donate_guild_gp":
       if (parameters?.guild && parameters.skill_points != null)
         return `Donate ${parameters.skill_points.toLocaleString()} SP to ${parameters.guild}`;
+      break;
+    case "invite_guild_member":
+      if (parameters?.player && parameters.guild)
+        return `Invite ${parameters.player} to ${parameters.guild}`;
       break;
   }
   return labels[action] ?? action;

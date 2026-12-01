@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 102 {
+    if version >= 103 {
         return Ok((false, false));
     }
     let commands = tx
@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn version_101_preserves_dispatched_receipts_and_allows_guild_donations() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(&include_str!("../schema.sql").replace(",'donate_guild_gp'", "")).unwrap();
+        db.execute_batch(&include_str!("../schema.sql").replace(",'donate_guild_gp'", "").replace(",'invite_guild_member'", "")).unwrap();
         db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
             INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
@@ -114,6 +114,27 @@ mod tests {
             VALUES('donation','req-donation',1,1,1,'donate_guild_gp','queued',0,60);").unwrap();
         assert_eq!(db.query_row("SELECT account FROM command_accounts WHERE command='donation'",
             [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    }
+
+    #[test]
+    fn version_102_keeps_a_guild_donation_receipt_and_admits_invites() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(&include_str!("../schema.sql").replace(",'invite_guild_member'", "")).unwrap();
+        db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','p','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'pc','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,1,'{}','[]');
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES(118,'donation','req',1,1,1,'donate_guild_gp','done',0,60);
+            PRAGMA user_version=102;").unwrap();
+        initialize(&mut db).unwrap();
+        let stored = db.query_row("SELECT g.rowid,g.status,a.account FROM gameplay_commands g
+            JOIN command_accounts a ON a.command=g.id WHERE g.id='donation'", [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).unwrap();
+        assert_eq!(stored, (118, "done".into(), 1));
+        db.execute_batch("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('invite','req-invite',1,1,1,'invite_guild_member','queued',0,60);").unwrap();
     }
 
     #[test]

@@ -1076,6 +1076,83 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(observe.sample(next_session, config, me, 18))
             self.assertIsNone(observe.snapshot())
 
+    def test_guild_invite_checks_native_authority_and_confirms_the_exact_new_member(self):
+        plugin = self.plugin
+        target = {"server": "Legion", "name": "Blade"}
+        cfg = {**self.config, "command_characters": [{**target, "actions": ["invite_guild_member"]}]}
+        me = {**plugin.get_character_data(), "guild": "Native Guild", "dead": False, "locale": plugin.VSRO,
+              "region": 25500, "x": 200.0, "y": 300.0}
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(cfg, me["server"], me["name"], me["account_id"])
+        session = (scope, plugin.game_epoch)
+        plugin.active_game_frame = (scope, int(time.time()))
+        profile = self.root / "Legion_Blade.Default.json"
+        profile.write_text(json.dumps({"Guild":{"Invite All":False}}))
+        roster = {576: {"name": "Blade", "authority": 0x09}, 577: {"name": "Existing member"}}
+        players = {
+            801: {"name": "Native Bard", "guild": ""},
+            802: {"name": "Existing member"},
+            803: {"name": "Other guild", "guild": "Foreign"},
+            804: {"name": "Duplicate"},
+            805: {"name": "duplicate"},
+        }
+        plugin.get_party.return_value = {
+            111: {"name":"Party fallback","player_id":810,"region":25500,"x":218,"y":308},
+            112: {"name":"Away","player_id":811,"region":25500,"x":2600,"y":300},
+            113: {"name":"Wrong region","player_id":812,"region":25501,"x":218,"y":308},
+            114: {"name":"Unknown region","player_id":813,"x":218,"y":308},
+            115: {"name":"Old name","player_id":803,"region":25500,"x":218,"y":308},
+        }
+        with patch.object(plugin.phBot, "get_config_path", return_value=str(profile), create=True), \
+             patch.object(plugin.phBot, "get_players", return_value=players, create=True) as get_players, \
+             patch.object(plugin.phBot, "get_guild", return_value=roster, create=True), \
+             patch.object(plugin.phBot, "inject_joymax", return_value=None, create=True) as inject, \
+             patch.object(plugin.threading, "Thread") as thread:
+            guild, choices = plugin.guild_invite.observation(cfg, me, session)
+            self.assertEqual(guild, "Native Guild")
+            self.assertEqual({name: choice[0] for name, choice in choices.items()},
+                             {"Native Bard": 801, "Party fallback": 810})
+            get_players.return_value = None
+            party_only = plugin.guild_invite.observation(cfg, me, session)[1]
+            self.assertIn("Party fallback", party_only)
+            self.assertNotIn("Native Bard", party_only)
+            get_players.return_value = players
+            command = {"id":"fixture-receipt","expires":int(time.time())+60,"_local_session":session,
+                       "parameters":{"guild":guild,"player":"Native Bard","expected_revision":choices["Native Bard"][1]}}
+            roster[576]["authority"] = 0x08
+            self.assertFalse(plugin.guild_invite.start(cfg, target, me, command))
+            roster[576]["authority"] = 0xFFFFFFFF
+            profile.write_text(json.dumps({"Guild":{"Invite All":True}}))
+            self.assertFalse(plugin.guild_invite.start(cfg, target, me, command))
+            profile.write_text(json.dumps({"Guild":{"Invite All":False}}))
+            players[901] = players.pop(801)
+            self.assertFalse(plugin.guild_invite.start(cfg, target, me, command))
+            players[801] = players.pop(901)
+            inject.assert_not_called()
+            self.assertIsNone(plugin.guild_invite.start(cfg, target, me, command))
+            self.assertFalse(plugin.guild_invite.start(cfg, target, me, command))
+            inject.assert_called_once_with(0x70F3, struct.pack("<I", 801), False)
+            self.assertTrue(plugin.handle_joymax(0xB0F3, b"\x01"))
+            roster[578] = {"name":"Unrelated join"}
+            plugin.guild_invite.tick()
+            thread.assert_not_called()
+            roster[579] = {"name":"Native Bard"}
+            plugin.guild_invite.tick()
+            self.assertEqual(thread.call_args.kwargs["args"], (cfg, target, command["id"], True))
+            self.assertEqual(thread.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
+            self.assertNotIn("Native Bard", plugin.guild_invite.observation(cfg, me, session)[1])
+
+            del roster[579]
+            self.assertIsNone(plugin.guild_invite.start(cfg, target, me, command))
+            self.assertTrue(plugin.handle_joymax(0xB0F3, struct.pack("<BH", 2, 0x4C16)))
+            self.assertEqual(thread.call_args.kwargs["args"], (cfg, target, command["id"], False))
+            self.assertIsNone(plugin.guild_invite.start(cfg, target, me, command))
+            thread.reset_mock()
+            plugin.handle_silkroad(0x70F3, struct.pack("<I", 999))
+            plugin.handle_joymax(0xB0F3, struct.pack("<BH", 2, 0x4C16))
+            thread.assert_not_called()
+            self.assertIsNone(plugin.guild_invite.observation(cfg, me, session))
+
     def test_guild_donation_sends_once_and_awaits_the_exact_native_acknowledgement(self):
         plugin = self.plugin
         target = {"server": "Legion", "name": "Blade"}

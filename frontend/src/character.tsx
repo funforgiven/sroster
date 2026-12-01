@@ -25,6 +25,7 @@ import { CharacterLinks, GrantForm } from "./management";
 import { OverviewLayout } from "./overview-layouts";
 import { describe, type HistoryEvent } from "./lib/history-events";
 import { GuildDonation } from "./guild-donation";
+import { GuildInvite } from "./guild-invite";
 
 const CharacterMap = lazy(() => import("./map").then((m) => ({ default: m.CharacterMap })));
 const CharacterStall = lazy(() => import("./character-stall"));
@@ -298,13 +299,16 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         panel="party" section="Union party" />;
       case "players": return <div className="stack">
         <PlayersRoster key={id} id={id} />
+        {canWrite("social") && <GuildInvite key={`invite:${id}`} id={id} csrf={csrf} character={character} />}
         <Gameplay {...gameplay("run_bot")} variant="players" />
         <h2>Trace options</h2>
         <SavedProfileSettings key={`${id}:${canWrite("attack")}`} {...gameplay("attack")} panel="trace" section="Options" />
       </div>;
       case "guild": return <div className="stack">
-        <GuildRoster key={id} id={id} name={typeof character.guild === "string" ? character.guild : undefined} />
-        {canWrite("social") && canUseItems && <GuildDonation key={id} id={id} csrf={csrf} character={character} />}
+        <GuildRoster key={id} id={id} name={typeof character.guild === "string" ? character.guild : undefined}
+          canInvite={character.online ? character.guild_can_invite : undefined} />
+        {canWrite("social") && <GuildInvite key={`invite:${id}`} id={id} csrf={csrf} character={character} />}
+        {canWrite("social") && canUseItems && <GuildDonation key={`donation:${id}`} id={id} csrf={csrf} character={character} />}
         <h2>Guild invitations</h2>
         <SavedProfileSettings key={`${id}:${canWrite("social")}`} {...gameplay("social")} panel="guild" section="Invitations" />
       </div>;

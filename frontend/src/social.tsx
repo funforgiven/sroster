@@ -201,7 +201,7 @@ export function PartyRoster({ id, compact = false, reportedCount, memberActions 
   </section>;
 }
 
-export function GuildRoster({ id, name }: { id: string; name?: string }) {
+export function GuildRoster({ id, name, canInvite }: { id: string; name?: string; canInvite?: boolean }) {
   const [tab, setTab] = useState<"guild" | "guild_union">("guild");
   const result = useSocial(id);
   const frame = result.data;
@@ -209,6 +209,7 @@ export function GuildRoster({ id, name }: { id: string; name?: string }) {
   const union = frame?.observations?.guild_union;
   return <section className="panel">
     <h2>Guild{name && ` · ${name}`}</h2>
+    {name && <p>Invitation authority: {canInvite === true ? "Allowed" : canInvite === false ? "Restricted" : "Unavailable"}</p>}
     <div className="actions" role="group" aria-label="Guild sections">
       <Button variant="outline" aria-pressed={tab === "guild"} onClick={() => setTab("guild")}>Members</Button>
       <Button variant="outline" aria-pressed={tab === "guild_union"} onClick={() => setTab("guild_union")}>Guild union</Button>
