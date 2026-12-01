@@ -46,7 +46,10 @@ import { routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
 import { rosterCopy } from "../src/lib/roster-copy.ts";
 import { rosterColumnCopy, rosterTableCopy, travelCopy } from "../src/lib/roster-table-copy.ts";
 import { scheduleClock, scheduleCopy, schedulePreset, scheduleRecurrence, weekdayName } from "../src/lib/schedule-copy.ts";
+import { stallCategoryCopy, stallCopy } from "../src/lib/stall-copy.ts";
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "../src/lib/sharing-copy.ts";
+import { guildDonationCopy, guildInviteCopy, guildReceiptKey, partyListCopy,
+  partyMemberActionCopy } from "../src/lib/social-action-copy.ts";
 import { academyRoleCopy, guildAuthorityCopy, partyVitalPercent, socialCopy, socialNumber } from "../src/lib/social-copy.ts";
 import { statisticsCopy } from "../src/lib/statistics-copy.ts";
 import { taxiTimeLabel } from "../src/lib/taxi-time.ts";
@@ -201,6 +204,22 @@ test("character command copy localizes confirmations and receipts while keeping 
   assert.equal(reverseDestination("place", "Donwhang", "tr"), "Donwhang");
   assert.equal(reverseDestination("unknown", undefined, "es"), "Regreso inverso");
   assert.equal(copyFor(gameplayCopy, "pt-BR")("changeProfile", { name: "Trader {name}" }), "Alterar perfil para Trader {name}");
+});
+
+test("stall rules and publication copy cover the current backend category identifiers", () => {
+  const category = readFileSync(new URL("../../backend/src/stall_rules.rs", import.meta.url), "utf8")
+    .match(/enum Category \{([^}]+)\}/)?.[1] ?? "";
+  assert.deepEqual(Object.keys(stallCategoryCopy), category.split(",").map((value) => value.trim().toLowerCase()));
+  for (const dictionary of [stallCopy, stallCategoryCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, Object.keys(localeNames).length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  assert.equal(copyFor(stallCopy, "de")("openItemRule", { item: "Sun Spear", slot: "16" }), "Filterregel für Sun Spear an Platz 16 öffnen");
 });
 
 test("3D HUD, consent, overlays and native rank mappings cover every language", () => {

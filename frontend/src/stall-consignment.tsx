@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ItemCard } from "./item-card";
 import { api } from "./lib/api";
+import { stallCopy } from "./lib/stall-copy";
 import { historyCopy } from "./lib/history-copy";
 import { useCopy, useLocale, type Translation } from "./lib/locale";
 import { RequestErrorText } from "./request-error-text";
@@ -24,7 +25,7 @@ type Consignment = {
 };
 
 const copy = {
-  title: ["Consignment", "Konsinye", "Kommissionshandel", "Consignación", "Consignação"],
+  title: stallCopy.consignment,
   item: historyCopy.item,
   price: ["Price", "Fiyat", "Preis", "Precio", "Preço"],
   state: ["State", "Durum", "Status", "Estado", "Estado"],

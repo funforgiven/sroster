@@ -9,6 +9,7 @@ import { inventoryCopy } from "./lib/inventory-copy";
 import type { HistoryEvent } from "./lib/history-events";
 import type { ItemCategory } from "./lib/item-categories";
 import { useCopy, useLocale } from "./lib/locale";
+import { stallCopy } from "./lib/stall-copy";
 import { stackPrice, unitPrice } from "./lib/stall-price";
 import { SavedProfileSettings } from "./profile-settings";
 import { StallFilter } from "./stall-filter";
@@ -25,7 +26,8 @@ type Stall = {
 
 function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canPublish: boolean }) {
   const locale = useLocale();
-  const t = useCopy(inventoryCopy);
+  const t = useCopy(stallCopy);
+  const inventory = useCopy(inventoryCopy);
   const cache = useQueryClient();
   const path = `/api/characters/${id}/stall`;
   const key = ["character-stall", id];
@@ -52,10 +54,10 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
   return <div className="stack">
     <div className="row">
       <div className="actions">
-        <h2 className="card-label">Current stall</h2>
+        <h2 className="card-label">{t("current")}</h2>
         {stall?.latest && (
           <span className="badge" data-tone={stall.latest.open ? "ok" : undefined} data-dot>
-            {stall.latest.open ? "Open" : "Closed"}{stall.latest.fresh ? "" : " · stale"}
+            {t(stall.latest.open ? "open" : "closed")}{!stall.latest.fresh && <> · {t("stale")}</>}
           </span>
         )}
       </div>
@@ -63,26 +65,26 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
         <Button variant="outline" size="sm" aria-pressed={publication.enabled}
           disabled={!canPublish || consent.isPending}
           onClick={() => consent.mutate({ revision: publication.revision, enabled: !publication.enabled })}>
-          {publication.enabled ? "Stop publishing stall" : "Publish stall to market"}
+          {t(publication.enabled ? "unpublish" : "publish")}
         </Button>
       )}
     </div>
-    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !stall ? <p role="status">Loading stall…</p> : <>
-      {!stall.latest ? <p>Current stall stock is unavailable.</p> : (
-        <small className="muted">Last reported {new Date(stall.latest.at * 1000).toLocaleString(locale)}</small>
+    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !stall ? <p role="status">{t("loading")}</p> : <>
+      {!stall.latest ? <p>{t("noStock")}</p> : (
+        <small className="muted">{t("lastReport", { time: new Date(stall.latest.at * 1000).toLocaleString(locale) })}</small>
       )}
-      {publication && <p className="muted">Publishing makes this character’s name, server, sale items, quantities and prices visible to anyone while the stall is open and reporting.</p>}
+      {publication && <p className="muted">{t("publicationHelp")}</p>}
       {consent.error && <p role="alert"><RequestErrorText error={consent.error} /></p>}
       {stall.items.length > 0 ? <div className="table-scroll"><table>
-        <thead><tr><th scope="col">Slot</th><th scope="col">Item</th><th scope="col">Quantity</th>
-          <th scope="col">{t("goldPerItem")}</th><th scope="col">{t("totalGold")}</th></tr></thead>
+        <thead><tr><th scope="col">{t("slot")}</th><th scope="col">{t("item")}</th><th scope="col">{t("quantity")}</th>
+          <th scope="col">{inventory("goldPerItem")}</th><th scope="col">{t("totalGold")}</th></tr></thead>
         <tbody>{stall.items.map((item) => <tr key={item.slot}>
           <td>{item.slot}</td>
           <th scope="row"><ItemCard item={item} target={{ character: id, source: "stall", index: item.slot }} /></th>
           <td>{item.quantity.toLocaleString(locale)}</td><td className="market-price">{unitPrice(item, locale) ?? "—"}</td>
           <td className="market-price">{stackPrice(item, locale) ?? "—"}</td>
         </tr>)}</tbody>
-      </table></div> : stall.latest?.open && <p>No items currently listed.</p>}
+      </table></div> : stall.latest?.open && <p>{t("noListings")}</p>}
     </>}
   </div>;
 }
@@ -90,7 +92,8 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
 function StallSales({ character }: { character: Character }) {
   const [range, setRange] = useState("7d");
   const locale = useLocale();
-  const t = useCopy(historyCopy);
+  const t = useCopy(stallCopy);
+  const historyText = useCopy(historyCopy);
   const history = useInfiniteQuery({
     queryKey: ["stall-sales", character.id, range],
     meta: { characterAccess: true },
@@ -105,50 +108,51 @@ function StallSales({ character }: { character: Character }) {
   });
   const receipts = history.data?.pages.flatMap((page) => page.events) ?? [];
   return <section className="panel stack">
-    <h2>Stall sales</h2>
-    <label>{t("period")} <select value={range} onChange={(event) => setRange(event.target.value)}>
-      <option value="24h">{t("hours24")}</option>
-      <option value="7d">{t("days7")}</option>
-      <option value="30d">{t("days30")}</option>
+    <h2>{t("stallSales")}</h2>
+    <label>{historyText("period")} <select value={range} onChange={(event) => setRange(event.target.value)}>
+      <option value="24h">{historyText("hours24")}</option>
+      <option value="7d">{historyText("days7")}</option>
+      <option value="30d">{historyText("days30")}</option>
     </select></label>
-    {character.stall_sale_observation !== true && <p>Stall sale reporting is unavailable for the latest report.</p>}
+    {character.stall_sale_observation !== true && <p>{t("noReceiptSource")}</p>}
     {history.error ? <p role="alert"><RequestErrorText error={history.error} /></p>
-      : history.isPending ? <p role="status">{t("loadingHistory")}</p>
-      : receipts.length === 0 ? <p>No sale receipts recorded in this period.</p>
+      : history.isPending ? <p role="status">{historyText("loadingHistory")}</p>
+      : receipts.length === 0 ? <p>{t("noReceipts")}</p>
       : <div className="table-scroll"><table>
-        <thead><tr><th scope="col">{t("when")}</th><th scope="col">Slot</th><th scope="col">Buyer</th>
-          <th scope="col">{t("item")}</th><th scope="col">Quantity</th><th scope="col">Total gold</th></tr></thead>
+        <thead><tr><th scope="col">{historyText("when")}</th><th scope="col">{t("slot")}</th><th scope="col">{t("buyer")}</th>
+          <th scope="col">{t("item")}</th><th scope="col">{t("quantity")}</th><th scope="col">{t("totalGold")}</th></tr></thead>
         <tbody>{receipts.map(({ id, at, stall_sale: sale }) => sale && <tr key={id}>
           <td>{new Date(at * 1000).toLocaleString(locale)}</td><td>{sale.slot}</td><th scope="row">{sale.buyer}</th>
-          <td>{sale.listing?.name ?? (sale.listing ? `${t("model")} ${sale.listing.model}` : t("unknownItem"))}</td>
+          <td>{sale.listing?.name ?? (sale.listing ? `${historyText("model")} ${sale.listing.model}` : historyText("unknownItem"))}</td>
           <td>{sale.listing?.quantity.toLocaleString(locale) ?? "—"}</td>
           <td>{sale.listing ? BigInt(sale.listing.total_gold).toLocaleString(locale) : "—"}</td>
         </tr>)}</tbody>
       </table></div>}
     {history.hasNextPage && <Button variant="outline" disabled={history.isFetchingNextPage}
-      onClick={() => void history.fetchNextPage()}>{t("older")}</Button>}
+      onClick={() => void history.fetchNextPage()}>{historyText("older")}</Button>}
   </section>;
 }
 
 export default function CharacterStall({ id, character, csrf, canWrite, canPublish, compact }: {
   id: string; character: Character; csrf: string; canWrite: boolean; canPublish: boolean; compact?: boolean;
 }) {
+  const t = useCopy(stallCopy);
   const [tab, setTab] = useState<"stall" | "inventory" | "filter" | "consignment" | "sales" | "options">("stall");
   const [filterItem, setFilterItem] = useState<number>();
   const [open, setOpen] = useState(true);
   const listing = <StallListing id={character.id} csrf={csrf} canPublish={canPublish} />;
   if (compact) return <details className="panel" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>Stall</summary>
+    <summary>{t("stall")}</summary>
     {open && listing}
   </details>;
   return <Tabs.Root value={tab} onValueChange={(next) => { setFilterItem(undefined); setTab(next); }} className="stack">
-    <Tabs.List className="segmented inventory-tabs" aria-label="Stall views">
-      <Tabs.Tab value="stall" className={buttonVariants({ variant: "outline" })}>Stall</Tabs.Tab>
-      <Tabs.Tab value="inventory" className={buttonVariants({ variant: "outline" })}>Inventory</Tabs.Tab>
-      <Tabs.Tab value="filter" className={buttonVariants({ variant: "outline" })}>Filter</Tabs.Tab>
-      <Tabs.Tab value="consignment" className={buttonVariants({ variant: "outline" })}>Consignment</Tabs.Tab>
-      <Tabs.Tab value="sales" className={buttonVariants({ variant: "outline" })}>Sales</Tabs.Tab>
-      <Tabs.Tab value="options" className={buttonVariants({ variant: "outline" })}>Options</Tabs.Tab>
+    <Tabs.List className="segmented inventory-tabs" aria-label={t("views")}>
+      <Tabs.Tab value="stall" className={buttonVariants({ variant: "outline" })}>{t("stall")}</Tabs.Tab>
+      <Tabs.Tab value="inventory" className={buttonVariants({ variant: "outline" })}>{t("inventory")}</Tabs.Tab>
+      <Tabs.Tab value="filter" className={buttonVariants({ variant: "outline" })}>{t("filter")}</Tabs.Tab>
+      <Tabs.Tab value="consignment" className={buttonVariants({ variant: "outline" })}>{t("consignment")}</Tabs.Tab>
+      <Tabs.Tab value="sales" className={buttonVariants({ variant: "outline" })}>{t("sales")}</Tabs.Tab>
+      <Tabs.Tab value="options" className={buttonVariants({ variant: "outline" })}>{t("options")}</Tabs.Tab>
     </Tabs.List>
     <Tabs.Panel value="stall"><section className="panel">{listing}</section></Tabs.Panel>
     <Tabs.Panel value="inventory"><StallInventory id={id} character={character} onRule={(model) => {

@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ItemCard } from "./item-card";
 import { api, type Character, type Item } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
+import { stallCopy } from "./lib/stall-copy";
 import { profileLabel } from "./native-selection";
 import { RequestErrorText } from "./request-error-text";
 
@@ -20,17 +22,19 @@ type Snapshot = {
 };
 
 const columns = {
-  slot: "Slot", name: "Item", quantity: "Quantity", stall: "Stall filter", consignment: "Consignment filter",
-  stall_price: "Stall filter price", consignment_price: "Consignment filter price",
+  slot: "slot", name: "item", quantity: "quantity", stall: "stallRule", consignment: "consignmentRule",
+  stall_price: "stall_price", consignment_price: "consignment_price",
 } as const;
 type Column = keyof typeof columns;
 const columnKeys = Object.keys(columns) as Column[];
-const flag = (value: boolean | null | undefined) => value == null ? "—" : value ? "Yes" : "No";
-const gold = (value: string | null | undefined) => value == null ? "—" : BigInt(value).toLocaleString();
 
 export function StallInventory({ id, character, onRule }: {
   id: string; character: Character; onRule: (model: number) => void;
 }) {
+  const t = useCopy(stallCopy);
+  const locale = useLocale();
+  const flag = (value: boolean | null | undefined) => value == null ? "—" : t(value ? "yes" : "no");
+  const gold = (value: string | null | undefined) => value == null ? "—" : BigInt(value).toLocaleString(locale);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ column: Column; descending: boolean }>({ column: "slot", descending: false });
   const term = useDeferredValue(query.trim());
@@ -44,45 +48,43 @@ export function StallInventory({ id, character, onRule }: {
   const page = request.error ? undefined : request.data;
   const rows = page?.rows ?? [];
 
-  return <section className="panel stack" aria-label="Stall inventory">
-    <h2>Carried items</h2>
+  return <section className="panel stack" aria-label={t("inventoryRegion")}>
+    <h2>{t("inventoryTitle")}</h2>
     <div className="actions">
-      <label>Item name, code or ID{" "}<input type="search" value={query} maxLength={120}
+      <label>{t("query")}{" "}<input type="search" value={query} maxLength={120}
         onChange={(event) => setQuery(event.target.value)} /></label>
-      <Button variant="outline" disabled={request.isFetching} onClick={() => void request.refetch()}>Refresh view</Button>
+      <Button variant="outline" disabled={request.isFetching} onClick={() => void request.refetch()}>{t("refresh")}</Button>
     </div>
-    {request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page ? <p role="status">Loading stall inventory…</p> : <>
-      {page.status === "unavailable" ? <p>The current publisher has no bag observation.</p> : <>
-        <p role="status">{page.at !== null && <>Sampled {new Date(page.at * 1000).toLocaleString()} · </>}
-          {rows.length.toLocaleString()} {rows.length === 1 ? "item" : "items"}{page.fresh ? "" : " · stale"}</p>
-        <p>{page.rules_status === "waiting" ? "Waiting for the saved item filter."
-          : page.rules_status === "unavailable" ? "Saved item filter unavailable."
-          : "Filter rules apply to matching item types across the character’s bag."}</p>
+    {request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page ? <p role="status">{t("loadingInventory")}</p> : <>
+      {page.status === "unavailable" ? <p>{t("noBag")}</p> : <>
+        <p role="status">{page.at !== null && <>{t("sampled", { time: new Date(page.at * 1000).toLocaleString(locale) })} · </>}
+          {t(rows.length === 1 ? "itemOne" : "itemMany", { count: rows.length.toLocaleString(locale) })}{!page.fresh && <> · {t("stale")}</>}</p>
+        <p>{t(page.rules_status === "waiting" ? "waitingFilter" : page.rules_status === "unavailable" ? "unavailableFilter" : "ruleHelp")}</p>
       </>}
-      {page.profile !== null && <h3>{profileLabel(page.profile)}</h3>}
+      {page.profile !== null && <h3>{profileLabel(page.profile, locale)}</h3>}
       <dl className="measurements">
-        <div><dt>Item-specific stall settings</dt><dd>{page.item_settings.stall === "empty" ? "None saved" : "Unavailable"}</dd></div>
-        <div><dt>Item-specific consignment settings</dt><dd>{page.item_settings.consignment === "empty" ? "None saved" : "Unavailable"}</dd></div>
+        <div><dt>{t("itemStallSettings")}</dt><dd>{t(page.item_settings.stall === "empty" ? "noneSaved" : "unavailable")}</dd></div>
+        <div><dt>{t("itemConsignmentSettings")}</dt><dd>{t(page.item_settings.consignment === "empty" ? "noneSaved" : "unavailable")}</dd></div>
       </dl>
     </>}
     <div className="table-scroll"><table aria-busy={request.isFetching || term !== query.trim()}>
         <thead><tr>{columnKeys.map((column) => <th key={column} scope="col" aria-sort={sort.column === column
           ? sort.descending ? "descending" : "ascending" : undefined}>
           <button type="button" className="item-name" onClick={() => setSort({ column,
-            descending: sort.column === column && !sort.descending })}>{columns[column]}</button>
-        </th>)}<th scope="col">Actions</th></tr></thead>
+            descending: sort.column === column && !sort.descending })}>{t(columns[column])}</button>
+        </th>)}<th scope="col">{t("actions")}</th></tr></thead>
         <tbody>{rows.map(({ item, filter_rule: rule }) => <tr key={item.slot}>
           <td>{item.slot}</td><th scope="row" title={item.code}><ItemCard item={item}
             target={{ character: character.id, source: "carried", index: item.slot }} /></th>
-          <td>{item.quantity?.toLocaleString() ?? "—"}</td>
+          <td>{item.quantity?.toLocaleString(locale) ?? "—"}</td>
           <td>{flag(rule?.stall)}</td><td>{flag(rule?.consignment)}</td>
           <td>{gold(rule?.stall_price)}</td><td>{gold(rule?.consignment_price)}</td>
           <td>{rule && <Button size="sm" variant="outline" onClick={() => onRule(rule.id)}
-            aria-label={`Open filter rule for ${item.name}, slot ${item.slot}`}>Open filter rule</Button>}</td>
+            aria-label={t("openItemRule", { item: item.name, slot: String(item.slot) })}>{t("openRule")}</Button>}</td>
         </tr>)}</tbody>
     </table></div>
     {rows.length === 0 && page?.status === "ready" && (
-      <p>{page.total === 0 ? "No carried items reported." : "No carried items match this search."}</p>
+      <p>{t(page.total === 0 ? "noItems" : "noMatch")}</p>
     )}
   </section>;
 }
