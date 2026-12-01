@@ -1,14 +1,13 @@
 import { useState } from "react";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
+import { commandActionLabel } from "./lib/console-events";
+import { gameplayCopy } from "./lib/gameplay-copy";
+import { useCopy, useLocale } from "./lib/locale";
 
-export const nativeTransitionLabels = {
-  job_suit_on: "Put on job suit",
-  job_suit_off: "Take off job suit",
-  leave_party: "Leave party",
-};
+const confirmationCopy = { job_suit_on: "suitOn", job_suit_off: "suitOff", leave_party: "leave" } as const;
 
-export type NativeTransitionAction = keyof typeof nativeTransitionLabels;
+export type NativeTransitionAction = keyof typeof confirmationCopy;
 export type TransitionParameters = { expected_revision: string };
 export type TransitionTarget = { character: number; parameters: TransitionParameters };
 
@@ -23,6 +22,8 @@ export function NativeTransitionControls({ members, actions, disabled, send }: {
   disabled: boolean;
   send: (action: NativeTransitionAction, targets: TransitionTarget[]) => void;
 }) {
+  const t = useCopy(gameplayCopy);
+  const locale = useLocale();
   const [preview, setPreview] = useState<{ action: NativeTransitionAction; fingerprint: string } | null>(null);
   const choices = actions.flatMap((action) => {
     const changed = members.filter((member) => !alreadyInState(member, action));
@@ -38,22 +39,24 @@ export function NativeTransitionControls({ members, actions, disabled, send }: {
   const ready = !disabled && members.every((member) => member.online);
   if (!choices.length) return null;
 
-  return <div className="actions" aria-label="Character actions">
+  return <div className="actions" aria-label={t("transitions")}>
     {choices.map(({ action, fingerprint }) => (
       <Button key={action} type="button" variant="outline" disabled={!ready}
         onClick={() => setPreview({ action, fingerprint })}>
-        {nativeTransitionLabels[action]}
+        {commandActionLabel(action, locale)}
       </Button>
     ))}
     {current && ready && <>
       <p role="status">
-        {nativeTransitionLabels[current.action]} for {current.changed.map((member) => member.name).join(", ")}?
+        {t(confirmationCopy[current.action], {
+          names: new Intl.ListFormat(locale).format(current.changed.map((member) => member.name)),
+        })}
       </p>
       <Button type="button" onClick={() => {
         setPreview(null);
         send(current.action, current.targets);
-      }}>Confirm</Button>
-      <Button type="button" variant="outline" onClick={() => setPreview(null)}>Cancel</Button>
+      }}>{t("confirm")}</Button>
+      <Button type="button" variant="outline" onClick={() => setPreview(null)}>{t("cancel")}</Button>
     </>}
   </div>;
 }

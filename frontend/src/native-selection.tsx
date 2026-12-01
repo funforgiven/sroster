@@ -1,15 +1,13 @@
 import { useState } from "react";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
-import { copyFor, type Locale } from "./lib/locale";
+import { commandActionLabel } from "./lib/console-events";
+import { gameplayCopy } from "./lib/gameplay-copy";
+import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
 import { profileEditorCopy } from "./lib/profile-editor-copy";
 
-export const nativeSelectionLabels = {
-  set_profile: "Change profile",
-  set_training_area: "Change training area",
-  start_trace: "Trace",
-};
-export type NativeSelection = keyof typeof nativeSelectionLabels;
+export const nativeSelections = ["set_profile", "set_training_area", "start_trace"] as const;
+export type NativeSelection = (typeof nativeSelections)[number];
 export type TrainingAreaSelection = { expected_profile: string; expected_camp: string | null; revision: string; area: string };
 export type NativeChoiceParameters =
   | { expected_profile: string; profile: string }
@@ -21,11 +19,11 @@ export function profileLabel(profile: string, locale: Locale = "en") {
   return profile || copyFor(profileEditorCopy, locale)("defaultProfile");
 }
 
-const fieldLabels: Record<NativeSelection, [field: string, label: string]> = {
-  set_profile: ["Profile", "Change selected profiles"],
-  set_training_area: ["Training area", "Change selected training areas"],
-  start_trace: ["Player", "Trace with selected characters"],
-};
+const fieldLabels = {
+  set_profile: ["profile", "chooseProfile", "batchProfile"],
+  set_training_area: ["area", "chooseArea", "batchArea"],
+  start_trace: ["player", "choosePlayer", "batchTrace"],
+} as const satisfies Record<NativeSelection, readonly (keyof typeof gameplayCopy)[]>;
 
 function names(value: Character[string]) {
   return Array.isArray(value)
@@ -75,6 +73,8 @@ export function NativeSelectionCommand({
   disabled: boolean;
   send: (targets: NativeChoiceTarget[]) => void;
 }) {
+  const t = useCopy(gameplayCopy);
+  const locale = useLocale();
   const [selected, setSelected] = useState<string | null>(null);
   const entries = members.map((member) => ({ member, options: choicesFor(member, action) }));
   const choices = [...(entries[0]?.options.keys() ?? [])].filter(
@@ -85,7 +85,7 @@ export function NativeSelectionCommand({
   if (!choices.length) return null;
   const index = selected === null ? -1 : choices.indexOf(selected);
   const ready = !disabled && index >= 0 && members.every((member) => member.online);
-  const [label, groupLabel] = fieldLabels[action];
+  const [label, choose, groupLabel] = fieldLabels[action];
   return (
     <form className="actions" onSubmit={(event) => {
       event.preventDefault();
@@ -96,7 +96,7 @@ export function NativeSelectionCommand({
       }));
     }}>
       <label>
-        {label}
+        {t(label)}
         <select
           value={index < 0 ? "" : String(index)}
           disabled={disabled}
@@ -104,14 +104,14 @@ export function NativeSelectionCommand({
             setSelected(event.target.value ? choices[Number(event.target.value)] : null)
           }
         >
-          <option value="">Choose a {label.toLowerCase()}</option>
+          <option value="">{t(choose)}</option>
           {choices.map((choice, position) => (
-            <option key={choice} value={position}>{action === "set_profile" ? profileLabel(choice) : choice}</option>
+            <option key={choice} value={position}>{action === "set_profile" ? profileLabel(choice, locale) : choice}</option>
           ))}
         </select>
       </label>
       <Button type="submit" variant="outline" disabled={!ready}>
-        {members.length === 1 ? nativeSelectionLabels[action] : groupLabel}
+        {members.length === 1 ? commandActionLabel(action, locale) : t(groupLabel)}
       </Button>
     </form>
   );

@@ -37,7 +37,7 @@ type Draft = Pick<
   "id" | "revision" | "action" | "time" | "days" | "timezone" | "enabled"
 > & { target: string };
 type ScheduleNotice = "removed" | "paused" | "resumed" | "updated" | "added";
-const actions = Object.keys(botActions) as (keyof typeof botActions)[];
+const actions = botActions;
 const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 function blank(): Draft {
   return {

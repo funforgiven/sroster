@@ -14,7 +14,7 @@ import { rosterTableCopy } from "./lib/roster-table-copy";
 import { canPerform, type GrantPermission } from "./lib/grant-permissions";
 import {
   NativeSelectionCommand,
-  nativeSelectionLabels,
+  nativeSelections,
   type NativeChoiceParameters,
   type NativeChoiceTarget,
   type NativeSelection,
@@ -171,7 +171,7 @@ export function RosterCommands({
         )}
       </div>}
       {!enabled && <p>{t("commandNeedsOnline")}</p>}
-      {(Object.keys(nativeSelectionLabels) as NativeSelection[])
+      {nativeSelections
         .filter((action) => action === "set_training_area" ? training : operate).map((action) => (
         <NativeSelectionCommand
           key={action}

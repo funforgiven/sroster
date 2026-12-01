@@ -350,7 +350,15 @@ Roster and Overview layout controls translate device defaults, generated names, 
 
 The roster translates the 26 available column captions, telemetry labels and durations, column resize controls, group editing and selection, and batch bot confirmations and receipts. Character names, server names, saved group names and batch request IDs retain their values. Verify a resized column, group name draft, selection and expanded confirmation across a language change. Compare mixed permissions and stale reports, and check that a batched arrival receipt stays distinct from a queued command.
 
+Character command controls translate bot and trade actions, radius changes, native profile, training and player pickers, job-suit and party confirmations, Reverse Return searches and receipts, and recent commands. Verify language changes preserve selected destinations and the scope under review. Check differences between absent and empty choices and between a request, a phBot receipt and observed arrival.
+
 Continue the source audit across sharing permissions, remaining character controls and public access paths. Audit remaining client errors, phBot action receipts and exported outputs. Review both literal strings and labels built from application metadata. The final pass must cover desktop and phone in all five languages, switch locale with a draft, modal and active filters, and check failed requests and release-only output. The locale regressions are written and reserved for that pass.
+
+#### Social roster localization — 2026-12-02
+
+Nearby Players, Party, Guild and Union, Taxi and Academy now use the saved language for roster headings, tabs, visible and accessible labels, unavailable and stale observations, Guild authority and Academy notice dialogs, and the Taxi countdown. The same formatters interpret counts, distances, coordinates, percentages and time without changing native IDs, names and notice content. [Social acceptance](FEATURES.md#character-configuration-and-native-settings) · [Party telemetry](docs/api.md#party-member-locations) · [Academy settings](docs/api.md#saved-academy-settings)
+
+Written cases cover five-language completeness, native identity, unknown and empty states, vitals and native versus estimated Taxi expiry. During final verification, switch languages with active Party and Academy subpanels, expanded player gear, the authority menu, a notice open and a running Taxi countdown. Check keyboard focus, dates and numeric units, layout at phone width, and revocation on an open view. The catalog now records the already-written Academy and Stall native mappings. Populated Academy list schema and live settings behavior still require their own evidence.
 
 #### Alerts and gameplay notifications localization — 2026-12-01
 

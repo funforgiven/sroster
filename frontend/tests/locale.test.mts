@@ -18,6 +18,7 @@ import { expiryWarningCopy } from "../src/lib/expiry-warning-copy.ts";
 import { feedbackCategories, feedbackCopy, feedbackNoticeCopy } from "../src/lib/feedback.ts";
 import { grantAccessLabel, grantPermissionSummary, grantPresets, permissionCopy, presetCopy } from "../src/lib/grant-permissions.ts";
 import { goldComponentHelp, goldPreferencesCopy } from "../src/lib/gold-preferences-copy.ts";
+import { gameplayCopy, reverseCopy, reverseDestination, reverseDestinationCopy } from "../src/lib/gameplay-copy.ts";
 import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from "../src/lib/history-day.ts";
 import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent } from "../src/lib/history-events.ts";
 import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history-measurement-copy.ts";
@@ -153,6 +154,22 @@ test("3D settings translate tab labels, graphics support, help and duration plac
   assert.equal(t("graphicsQuality"), "Grafik kalitesi");
   assert.equal(t("minutes", { count: "15" }), "15 dakika");
   assert.equal(copyFor(viewerSettingsCopy, "pt-BR")("noWebgl"), "WebGL2 indisponível");
+});
+
+test("character command copy localizes confirmations and receipts while keeping native destinations", () => {
+  for (const dictionary of [gameplayCopy, reverseCopy, reverseDestinationCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, Object.keys(localeNames).length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  assert.equal(reverseDestination("last_death", undefined, "de"), "Letzter Todesort");
+  assert.equal(reverseDestination("place", "Donwhang", "tr"), "Donwhang");
+  assert.equal(reverseDestination("unknown", undefined, "es"), "Regreso inverso");
+  assert.equal(copyFor(gameplayCopy, "pt-BR")("changeProfile", { name: "Trader {name}" }), "Alterar perfil para Trader {name}");
 });
 
 test("3D HUD, consent, overlays and native rank mappings cover every language", () => {

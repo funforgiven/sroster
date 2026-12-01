@@ -58,9 +58,13 @@ export function commandReceiptStatus(action: string, status: string, locale: Loc
     ? copyFor(commandStatusCopy, locale)(state as keyof typeof commandStatusCopy) : state;
 }
 
+export function commandActionLabel(action: string, locale: Locale): string {
+  return Object.hasOwn(commandActionCopy, action)
+    ? copyFor(commandActionCopy, locale)(action as keyof typeof commandActionCopy) : action;
+}
+
 function commandMessage(entry: Command, locale: Locale): string {
-  const action = Object.hasOwn(commandActionCopy, entry.kind)
-    ? copyFor(commandActionCopy, locale)(entry.kind as keyof typeof commandActionCopy) : entry.kind;
+  const action = commandActionLabel(entry.kind, locale);
   return `${action} · ${commandReceiptStatus(entry.kind, entry.status, locale, entry.arrival_observed)}`;
 }
 

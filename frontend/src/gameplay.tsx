@@ -2,8 +2,6 @@ import {
   botActions,
   available,
   travelDescription,
-  type BotAction,
-  tradeActions,
   type TradeAction,
 } from "./lib/commands";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,18 +9,18 @@ import { useState } from "react";
 import { Button } from "./components/ui/button";
 import { api, post, type Character } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
-import { commandReceiptStatus } from "./lib/console-events";
-import { useLocale } from "./lib/locale";
+import { gameplayCopy, reverseCopy, reverseDestination } from "./lib/gameplay-copy";
+import { commandActionLabel, commandReceiptStatus } from "./lib/console-events";
+import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
 import {
   NativeSelectionCommand,
-  nativeSelectionLabels,
   profileLabel,
   type NativeChoiceParameters,
   type NativeSelection,
 } from "./native-selection";
-import { ReverseCommand, reverseDestination, type ReverseParameters } from "./reverse-command";
+import { ReverseCommand, type ReverseParameters } from "./reverse-command";
 import {
-  NativeTransitionControls, nativeTransitionLabels,
+  NativeTransitionControls,
   type NativeTransitionAction, type TransitionParameters,
 } from "./native-transition";
 import { RequestErrorText } from "./request-error-text";
@@ -35,57 +33,35 @@ interface Command {
   created: number;
   parameters?: { radius?: number; profile?: string; area?: string; player?: string; mode?: string; target?: string; skill_points?: number; guild?: string };
 }
-const labels: Record<string, string> = {
-  ...botActions,
-  ...tradeActions,
-  sort_inventory: "Sort carried inventory",
-  stop_trace: "Stop trace",
-  set_trace: "Save trace settings",
-  set_auto_configure: "Save auto configure settings",
-  restore_profile_backup: "Restore profile backup",
-  set_bot_notifications: "Save bot notification settings",
-  set_pet: "Save pet settings",
-  set_quest_options: "Save quest options",
-  edit_quest_rules: "Save quest rules",
-  set_pick_filter: "Save pick filter settings",
-  edit_pick_rules: "Save selected item rules",
-  edit_town_buy: "Save Town Buy rule",
-  edit_training_condition: "Save training conditions",
-  edit_training_flowers: "Save training flowers",
-  reverse_return: "Reverse return",
-  donate_guild_gp: "Donate guild points",
-  invite_guild_member: "Invite guild member",
-  ...nativeTransitionLabels,
-  ...nativeSelectionLabels,
-};
-function commandLabel({ action, parameters }: Command) {
+function commandLabel({ action, parameters }: Command, locale: Locale) {
+  const t = copyFor(gameplayCopy, locale);
   switch (action) {
     case "set_training_radius":
-      return `Set training radius to ${parameters?.radius ?? "—"}`;
+      return t("setRadius", { radius: parameters?.radius?.toLocaleString(locale) ?? "—" });
     case "set_profile":
       if (typeof parameters?.profile === "string") {
-        return `Change profile to ${profileLabel(parameters.profile)}`;
+        return t("changeProfile", { name: profileLabel(parameters.profile, locale) });
       }
       break;
     case "set_training_area":
-      if (parameters?.area) return `Change training area to ${parameters.area}`;
+      if (parameters?.area) return t("changeArea", { name: parameters.area });
       break;
     case "start_trace":
-      if (parameters?.player) return `Trace ${parameters.player}`;
+      if (parameters?.player) return t("tracePlayer", { name: parameters.player });
       break;
     case "reverse_return":
-      if (parameters?.mode) return `Reverse return · ${reverseDestination(parameters.mode, parameters.target)}`;
+      if (parameters?.mode) return copyFor(reverseCopy, locale)("receipt", { destination: reverseDestination(parameters.mode, parameters.target, locale) });
       break;
     case "donate_guild_gp":
       if (parameters?.guild && parameters.skill_points != null)
-        return `Donate ${parameters.skill_points.toLocaleString()} SP to ${parameters.guild}`;
+        return t("donation", { count: parameters.skill_points.toLocaleString(locale), guild: parameters.guild });
       break;
     case "invite_guild_member":
       if (parameters?.player && parameters.guild)
-        return `Invite ${parameters.player} to ${parameters.guild}`;
+        return t("invite", { name: parameters.player, guild: parameters.guild });
       break;
   }
-  return labels[action] ?? action;
+  return commandActionLabel(action, locale);
 }
 
 function trainingArea(m: Character) {
@@ -114,25 +90,27 @@ function TradeControls({ character, disabled, send }: {
   disabled: boolean;
   send: (action: TradeAction, parameters?: TradeParameters) => void;
 }) {
+  const t = useCopy(gameplayCopy);
+  const locale = useLocale();
   const [startProfile, setStartProfile] = useState<string | null>(null);
   const profile = typeof character.profile === "string" ? character.profile : null;
   const start = character.start_trade_controls === true;
   const stop = character.stop_trade_controls === true;
   const startAllowed = start && !disabled && profile !== null && character.dead !== true && character.trading !== true;
   const confirming = profile !== null && startAllowed && startProfile === profile;
-  if (!start && !stop) return <p>Trade controls are disabled on this publisher.</p>;
-  return <div className="actions" aria-label="Trade commands">
+  if (!start && !stop) return <p>{t("tradeUnavailable")}</p>;
+  return <div className="actions" aria-label={t("tradeCommands")}>
     {start && <Button type="button" variant="outline" disabled={!startAllowed}
-      onClick={() => setStartProfile(profile)}>{tradeActions.start_trade}</Button>}
+      onClick={() => setStartProfile(profile)}>{commandActionLabel("start_trade", locale)}</Button>}
     {stop && <Button type="button" variant="outline" disabled={disabled || character.trading === false}
-      onClick={() => { setStartProfile(null); send("stop_trade"); }}>{tradeActions.stop_trade}</Button>}
+      onClick={() => { setStartProfile(null); send("stop_trade"); }}>{commandActionLabel("stop_trade", locale)}</Button>}
     {confirming && <>
-      <p role="status">Start the trade loop configured in {profileLabel(profile)} for {character.name}?</p>
+      <p role="status">{t("tradeStart", { profile: profileLabel(profile, locale), name: character.name })}</p>
       <Button type="button" onClick={() => {
         setStartProfile(null);
         send("start_trade", { expected_profile: profile });
-      }}>Confirm start</Button>
-      <Button type="button" variant="outline" onClick={() => setStartProfile(null)}>Cancel</Button>
+      }}>{t("confirmStart")}</Button>
+      <Button type="button" variant="outline" onClick={() => setStartProfile(null)}>{t("cancel")}</Button>
     </>}
   </div>;
 }
@@ -146,6 +124,8 @@ function RadiusEditor({
   disabled: boolean;
   send: (radius: number) => void;
 }) {
+  const t = useCopy(gameplayCopy);
+  const locale = useLocale();
   const [draft, setDraft] = useState(String(area.radius));
   const value = Number(draft);
   return (
@@ -162,7 +142,7 @@ function RadiusEditor({
       }}
     >
       <label>
-        Training radius{" "}
+        {t("trainingRadius")}{" "}
         <input
           type="number"
           step="any"
@@ -181,11 +161,10 @@ function RadiusEditor({
           value === area.radius
         }
       >
-        Apply radius
+        {t("applyRadius")}
       </Button>
       <p>
-        {area.camp || area.profile || "Default profile"} · Reported radius{" "}
-        {area.radius}
+        {t("radiusReport", { name: area.camp || profileLabel(area.profile, locale), radius: area.radius.toLocaleString(locale) })}
       </p>
     </form>
   );
@@ -207,6 +186,7 @@ export function Gameplay({
   character: Character;
   variant: "compact" | "overview" | "training" | "players" | "party" | "trade" | "profile";
 }) {
+  const t = useCopy(gameplayCopy);
   const locale = useLocale();
   const compact = variant === "compact";
   const overview = variant === "overview";
@@ -220,7 +200,7 @@ export function Gameplay({
     && character.available_profiles.some((name) => typeof name === "string" && name !== character.profile);
   const queries = useQueryClient();
   const area = trainingArea(character);
-  const [confirm, setConfirm] = useState<BotAction | null>(null);
+  const [confirm, setConfirm] = useState<"return_to_town" | "disconnect" | null>(null);
   const [lastSent, setLastSent] = useState<string | null>(null);
   const [nativeAttempt, setNativeAttempt] = useState<{
     action: NativeTransitionAction | TradeAction | "reverse_return";
@@ -261,7 +241,7 @@ export function Gameplay({
       return queries.invalidateQueries({ queryKey: key });
     },
   });
-  const actions = (Object.keys(botActions) as BotAction[]).filter((action) => {
+  const actions = botActions.filter((action) => {
     if (!available(action, character)) return false;
     if (!compact || action === "return_to_town") return true;
     return (
@@ -285,9 +265,9 @@ export function Gameplay({
   return (
     <section
       className={compact ? "map-bot-controls" : overview || party || trade ? "stack" : "panel"}
-      aria-label={profile ? "Active profile" : trade ? "Auto trade" : players ? "Player tracking" : "Bot controls"}
+      aria-label={t(profile ? "activeProfile" : trade ? "autoTrade" : players ? "tracking" : "controls")}
     >
-      {!recentOnly && <h2>{players ? "Nearby players" : "Bot controls"}</h2>}
+      {!recentOnly && <h2>{t(players ? "players" : "controls")}</h2>}
       {!players && !party && !trade && !profile && canOperate && (
         <div className={overview ? "overview-controls-grid" : "actions"}>
           {actions.map((action) => (
@@ -296,19 +276,19 @@ export function Gameplay({
               variant={action === "start_bot" ? "default" : action === "stop_bot" ? "destructive" : "outline"}
               disabled={!character.online || submit.isPending}
               onClick={() =>
-                travelDescription(action, 1)
+                (action === "return_to_town" || action === "disconnect")
                   ? setConfirm(action)
                   : submit.mutate({ action, request_id: crypto.randomUUID() })
               }
             >
-              {botActions[action]}
+              {commandActionLabel(action, locale)}
             </Button>
           ))}
         </div>
       )}
       {canOperate && confirm && available(confirm, character) && (
         <div className="actions">
-          <span>{travelDescription(confirm, 1)}</span>
+          <span>{travelDescription(confirm, 1, locale)}</span>
           <Button
             disabled={!character.online || submit.isPending}
             onClick={() => {
@@ -319,10 +299,10 @@ export function Gameplay({
               setConfirm(null);
             }}
           >
-            Confirm {botActions[confirm].toLowerCase()}
+            {t(confirm === "return_to_town" ? "confirmReturn" : "confirmDisconnect")}
           </Button>
           <Button variant="outline" onClick={() => setConfirm(null)}>
-            Cancel
+            {t("cancel")}
           </Button>
         </div>
       )}
@@ -353,13 +333,13 @@ export function Gameplay({
           />
         ))}
       {profile && <>
-        <h2>Active profile</h2>
-        <p>{typeof character.profile === "string" ? profileLabel(character.profile) : "Profile unavailable"}</p>
+        <h2>{t("activeProfile")}</h2>
+        <p>{typeof character.profile === "string" ? profileLabel(character.profile, locale) : t("profileUnavailable")}</p>
         {canWrite && (profileChoices ? (
           <NativeSelectionCommand action="set_profile" members={[character]}
             disabled={!csrf || submit.isPending || !character.online}
             send={([change]) => { if (change) select("set_profile", change.parameters); }} />
-        ) : <p>No other selectable profiles were reported.</p>)}
+        ) : <p>{t("noProfiles")}</p>)}
       </>}
       {overview && canUseItems && <NativeTransitionControls members={[character]} actions={["job_suit_on", "job_suit_off"]}
         disabled={!csrf || submit.isPending}
@@ -383,16 +363,16 @@ export function Gameplay({
         disabled={!csrf || !character.online || submit.isPending} send={queueNative} />}
       {players && (typeof character.tracing === "boolean" ||
         Array.isArray(character.trace_targets) || character.stop_trace_controls === true) && (
-        <section aria-label="Nearby players">
+        <section aria-label={t("players")}>
           {character.online && typeof character.tracing === "boolean" && (
-            <p>{character.tracing ? "Tracing a player" : "Trace inactive"}</p>
+            <p>{t(character.tracing ? "tracing" : "traceInactive")}</p>
           )}
           {Array.isArray(character.trace_targets) && (
             <p>
-              {character.trace_targets_source === "party" ? "Party members in range" : "Players in range"}{" "}
-              {character.online && character.trace_targets.length
-                ? character.trace_targets.join(", ")
-                : "—"}
+              {t(character.trace_targets_source === "party" ? "partyInRange" : "playersInRange", {
+                names: character.online && character.trace_targets.length
+                  ? new Intl.ListFormat(locale).format(character.trace_targets) : "—",
+              })}
             </p>
           )}
           {canWrite && (
@@ -413,7 +393,7 @@ export function Gameplay({
                     action: "stop_trace", request_id: crypto.randomUUID(),
                   })}
                 >
-                  Stop trace
+                  {commandActionLabel("stop_trace", locale)}
                 </Button>
               )}
             </div>
@@ -421,22 +401,22 @@ export function Gameplay({
         </section>
       )}
       {players && !Array.isArray(character.trace_targets) && (
-        <p>Nearby player observations are unavailable for this report.</p>
+        <p>{t("noNearby")}</p>
       )}
       {submit.error && <p role="alert"><RequestErrorText error={submit.error} /></p>}
       {history.error && <p role="alert"><RequestErrorText error={history.error} /></p>}
       {receipts?.length ? (
-        <ul aria-label="Recent commands">
+        <ul aria-label={t("recent")}>
           {receipts.map((cmd) => (
             <li key={cmd.id}>
-              {commandLabel(cmd)}{" "}
-              · {cmd.action === "reverse_return" ? commandReceiptStatus(cmd.action, cmd.status, locale, cmd.arrival_observed) : cmd.status} ·{" "}
-              {new Date(cmd.created * 1000).toLocaleTimeString()}
+              {commandLabel(cmd, locale)}{" "}
+              · {commandReceiptStatus(cmd.action, cmd.status, locale, cmd.arrival_observed)} ·{" "}
+              {new Date(cmd.created * 1000).toLocaleTimeString(locale)}
             </li>
           ))}
         </ul>
       ) : (
-        !recentOnly && history.isSuccess && <p>No recent commands.</p>
+        !recentOnly && history.isSuccess && <p>{t("noRecent")}</p>
       )}
     </section>
   );
