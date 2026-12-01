@@ -615,6 +615,8 @@ The signed-in Bard view described applying complete flag presets to the groups w
 
 Counts are from the reference and read-only aggregates from the Bard’s native 18,068-row table. A matching count gives a check on group size. Exact reference item membership still needs comparison, including the differing Armor, Weapons, HP, Universal, Elixirs, Tablets and Quest counts. The final native pass must compare exact IDs, exercise a selected group and a whole-column draft on a disposable fixture, verify the active filter uses the new rules, and restore the original values. [EZ Filter API and mapping](docs/api.md#ez-filter-groups)
 
+On 2026-12-02, all six active Legion profiles used personal pick filters with 18,068 native rows each. Production initially had no `pick_rule_characters` entries, so the EZ endpoint reported unavailable. After enabling read-only publication for Rooftrollen, production received all 18,068 rules in the private frame matching the live report. The signed-in owner view displayed all 13 item groups with editing disabled. Catalog publication for the other five characters remains pending.
+
 In the final pass, verify the v56 upgrade and a full Blade-sized upload without delaying other reports. Compare present and absent names, false versus unknown flags, combined filters, paging, empty and stale states, and fresh observations after a disposable native edit. Verify opt-out, account and installation changes, read-only friend access, open-view revocation and owner-only export. Use the same disposable fixture to prove exactly when phBot reloads a committed row before qualifying selected-item and EZ bulk writes.
 
 #### Selected personal pick rule edits — 2026-12-01
