@@ -3336,19 +3336,19 @@ class PublisherTests(unittest.TestCase):
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": [{"name": "Blade", "server": "Other"}]}))
             self.plugin.event_loop()
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "gameplay_writes": False}))
-            clock.return_value = 119
+            clock.return_value = 109
             self.plugin.event_loop()
             worker.assert_not_called()
-            clock.return_value = 120
+            clock.return_value = 110
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
             worker.return_value.is_alive.return_value = True
-            clock.return_value = 141
+            clock.return_value = 121
             self.plugin.event_loop()
             worker.return_value.is_alive.return_value = False
             self.plugin.gold_log.source = "previous selection"
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
-            clock.return_value = 162
+            clock.return_value = 132
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
             self.assertIsNone(self.plugin.gold_log.source)
