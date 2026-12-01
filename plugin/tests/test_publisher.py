@@ -302,19 +302,27 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(self.plugin.players_observation(me, {}), {"source": "nearby", "rows": []})
             self.assertEqual(self.plugin.players_observation(me, party)["source"], "party")
 
-    def test_map_monster_levels_use_native_model_lookup_without_sending_ids(self):
+    def test_map_monsters_publish_model_and_level_without_native_spawn_instance_ids(self):
         objects = {
             1: {"name": "Wolf", "region": -32761, "x": 3.0, "y": 4.0, "model": 171},
             2: {"name": "Wolf", "region": -32761, "x": 6.0, "y": 0.0, "model": 171},
-            3: {"name": "Bear", "region": -32761, "x": 5.0, "y": 0.0, "model": 172, "level": 20},
+            3: {"name": "Bear", "region": -32761, "x": 5.0, "y": 0.0, "z": -4.0, "model": 172, "level": 20},
             4: {"name": "Cat", "region": -32761, "x": 7.0, "y": 0.0, "level": True},
         }
         with patch.object(self.plugin.phBot, "get_monster", create=True, return_value={"level": 31}) as lookup:
             observed = self.plugin.map_markers(objects, {"x": 0, "y": 0}, monsters=True)
             lookup.assert_called_once_with(171)
-        self.assertEqual(observed[0], {"name": "Wolf", "region": 32775, "x": 3.0, "y": 4.0, "level": 31})
+        self.assertEqual(observed[0], {"name": "Wolf", "region": 32775, "x": 3.0, "y": 4.0, "model": 171, "level": 31})
         self.assertEqual([marker.get("level") for marker in observed], [31, 31, 20, None])
+        self.assertEqual(observed[2]["z"], -4.0)
+        self.assertNotIn("model", observed[3])
+        self.assertTrue(all("id" not in marker for marker in observed))
         self.assertTrue(all("level" not in marker for marker in self.plugin.map_markers(objects, {})))
+        for native, known in [({}, True), (None, None)]:
+            with patch.object(self.plugin, "get_monsters", return_value=native):
+                nearby = {}
+                self.plugin.collect(self.plugin.get_character_data(), nearby=nearby)
+                self.assertEqual(nearby.get("monster_models"), known)
 
     def test_map_projects_spawned_party_and_native_players_separately(self):
         me = dict(self.plugin.get_character_data(), region=-17, x=5, y=-5)

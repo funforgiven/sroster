@@ -2909,10 +2909,15 @@ def map_markers(objects, me, *, fallback_region=None, monsters=False):
         if monsters:
             level = social_int(entry.get("level"), 1, 255)
             model = social_int(entry.get("model"), 1, 2**32 - 1)
+            if model is not None:
+                marker["model"] = model
             if level is None and model is not None:
                 level = native_monster_level(game_epoch, model)
             if level is not None:
                 marker["level"] = level
+            z = entry.get("z")
+            if type(z) in (float, int) and abs(z) <= 1_000_000:
+                marker["z"] = z
         markers.append(marker)
     # Keep the closest observations when the native list exceeds the wire limit.
     if len(markers) > 128 and all(type(n) in (int, float) and abs(n) <= 1_000_000 for n in (me.get("x"), me.get("y"))):
@@ -3146,6 +3151,8 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
         nearby.update(monsters=map_markers(monsters, me, monsters=True), npcs=map_markers(npcs, me),
                       drops=map_markers(optional_read("get_drops"), me))
         nearby.update(map_actor_layers(me, native_party, native_players))
+        if isinstance(monsters, dict):
+            nearby["monster_models"] = True
         merchant = gold_merchant(npcs, me, npc_goods)
         if merchant is not None:
             data["gold_merchant"] = merchant

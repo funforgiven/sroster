@@ -206,6 +206,96 @@ async fn waypoint_drafts_preserve_order_and_preview_training_without_mutations()
 }
 
 #[tokio::test]
+async fn monster_area_catalog_uses_native_models_and_only_visible_same_owner_server_locations() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let second_token = format!("sroster_{}", auth::random());
+    let second_hash = auth::digest(&second_token);
+    let owner = auth::random();
+    let session_hash = auth::digest(&owner);
+    let at = chrono::Utc::now().timestamp() - 5;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,latest='{\"region\":32775,\"zone\":\"Fixture cave\"}'", [at])?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [session_hash])?;
+        db.execute("INSERT INTO sroster_installation(id,name,credential_digest,created_at,owner_id)
+            VALUES(2,'Other PC',?1,CURRENT_TIMESTAMP,2)", [second_hash])?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Bard','Legion',1,1,CURRENT_TIMESTAMP,?1,'{}','[]'),
+                  (3,'Wizard','Other realm',1,1,CURRENT_TIMESTAMP,?1,'{}','[]'),
+                  (4,'Other owner','Legion',2,2,CURRENT_TIMESTAMP,?1,'{}','[]')", [at+2])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let marker = |model, x, z| json!({"name":"Wolf","model":model,"level":31,"region":32775,"x":x,"y":9.0,"z":z});
+    let publish = async |token: &str, name: &str, server: &str, at, layers: Value| {
+        api.clone().oneshot(Request::post("/v1/map").header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json").body(Body::from(json!({"server":server,"name":name,"at":at,"layers":layers}).to_string())).unwrap())
+            .await.unwrap().status()
+    };
+    let path = "/api/characters/1/training/monster-areas";
+    let read = async |session: &str, query: &str| {
+        let res = api.clone().oneshot(Request::get(format!("{path}{query}"))
+            .header("cookie", format!("sroster_session={session}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = res.status();
+        let data: Value = serde_json::from_slice(&to_bytes(res.into_body(), 24_000).await.unwrap()).unwrap();
+        (status, data)
+    };
+
+    assert_eq!(publish(&token,"Blade","Legion",at,json!({"monsters":[{"name":"Old wolf","region":32775,"x":3,"y":4,"level":31}]})).await, 204);
+    assert_eq!(read(&friend,"?level=31").await.1["status"], "unavailable");
+    app.db(move |db| { db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at+1])?; Ok(()) }).await.unwrap();
+    assert_eq!(publish(&token,"Blade","Legion",at+1,json!({"monster_models":true,"monsters":[]})).await, 204);
+    let empty = read(&friend,"?level=31").await.1;
+    assert_eq!(empty["status"], "ready");
+    assert_eq!(empty["monsters"], json!([]));
+    app.db(move |db| { db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at+2])?; Ok(()) }).await.unwrap();
+    let layers = |rows| json!({"monster_models":true,"monsters":rows});
+    assert_eq!(publish(&token,"Blade","Legion",at+2,layers(json!([
+        marker(1933,-1.0,Some(-7.0)),marker(1933,-15.0,Some(-8.0)),marker(1933,1.0,None),marker(1934,3.0,None)
+    ]))).await, 204);
+    assert_eq!(publish(&token,"Blade","Legion",at+2,layers(json!([marker(1933,700.0,None)]))).await, 204);
+    assert_eq!(publish(&token,"Bard","Legion",at+2,layers(json!([marker(1933,80.0,None)]))).await, 204);
+    assert_eq!(publish(&token,"Wizard","Other realm",at+2,layers(json!([marker(1933,160.0,None)]))).await, 204);
+    assert_eq!(publish(&second_token,"Other owner","Legion",at+2,layers(json!([marker(1933,240.0,None)]))).await, 204);
+
+    let visible = read(&friend,"?level=31&model=1933").await.1;
+    assert_eq!(visible["monsters"], json!([{"model":1933,"name":"Wolf","area_count":2},{"model":1934,"name":"Wolf","area_count":1}]));
+    assert_eq!(visible["areas"], json!([
+        {"region":32775,"x":-1.0,"y":9.0,"z":-7.0,"zone":"Fixture cave","seen_at":at+2},
+        {"region":32775,"x":1.0,"y":9.0,"z":null,"zone":"Fixture cave","seen_at":at+2}
+    ]));
+    assert_eq!(read(&owner,"?level=31&model=1933").await.1["monsters"][0]["area_count"], 3);
+    let remaining = read(&owner,"?level=31&model=1933&offset=1").await.1;
+    assert_eq!(remaining["areas"].as_array().unwrap().len(), 2);
+    assert_eq!(remaining["previous_offset"], 0);
+    assert!(remaining["next_offset"].is_null());
+    assert_eq!(read(&owner,"?level=30").await.1["monsters"], json!([]));
+    assert_eq!(read(&owner,"?level=31&model=800").await.1["areas"], json!([]));
+    assert_eq!(read(&owner,"?level=0").await.0, 400);
+    assert_eq!(read(&owner,"?level=31&model=0").await.0, 400);
+    app.db(move |db| {
+        db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2)", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&friend,"?level=31&model=1933").await.1["monsters"][0]["area_count"], 3);
+    app.db(|db| {
+        db.execute("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(7,'Legion',7,1)", [])?;
+        db.execute("UPDATE sroster_character SET account_id=7 WHERE id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&friend,"?level=31&model=1933").await.1["monsters"][0]["area_count"], 2);
+    app.db(|db| {
+        db.execute("UPDATE monster_area_sightings SET seen_at=unixepoch()-2592001 WHERE character=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&owner,"?level=31&model=1933").await.1["areas"], json!([]));
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    assert_eq!(read(&friend,"?level=31").await.0, 404);
+}
+
+#[tokio::test]
 async fn map_frame_belongs_to_one_matching_report_and_current_grant() {
     let (_temp, app, session) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

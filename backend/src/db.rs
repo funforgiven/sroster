@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 75;
+const SCHEMA_VERSION: i64 = 76;
 
 #[derive(Clone)]
 pub struct App {
@@ -243,6 +243,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_75_adds_the_monster_location_index_and_preserves_existing_maps() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TRIGGER reset_monster_area_scope;
+            DROP TABLE monster_area_sightings;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO map_frames VALUES(1,12,'{\"monsters\":[]}');
+            INSERT INTO pick_rule_frames(character,installation,at,revision,rules,source)
+                VALUES(1,1,12,'shared-filter','[]','locale_shared');
+            PRAGMA user_version=75;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(!db.prepare("SELECT 1 FROM monster_area_sightings").unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM map_frames f JOIN pick_rule_frames p ON p.character=f.character
+            WHERE f.at=12 AND p.revision='shared-filter' AND p.source='locale_shared'").unwrap().exists([]).unwrap());
+    }
 
     #[test]
     fn version_74_keeps_existing_pick_frames_and_receipts_personal() {

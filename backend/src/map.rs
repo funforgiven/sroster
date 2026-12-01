@@ -1,5 +1,6 @@
 pub(crate) mod coordinates;
 pub mod events;
+pub mod monsters;
 pub mod native;
 pub mod preferences;
 pub mod routes;
@@ -39,6 +40,10 @@ pub(crate) struct MonsterMarker {
     pub(crate) position: Marker,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) level: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) model: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) z: Option<f64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -48,6 +53,8 @@ pub(crate) struct Layers {
     drops: Option<Vec<Marker>>,
     party: Option<Vec<Marker>>,
     players: Option<Vec<Marker>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    monster_models: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -64,7 +71,8 @@ pub async fn ingest(
 ) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
     if frame.layers.monsters.as_ref().is_some_and(|monsters| {
-        monsters.len() > 128 || monsters.iter().any(|marker| !marker.position.valid() || marker.level == Some(0))
+        monsters.len() > 128 || monsters.iter().any(|marker| !marker.position.valid() || marker.level == Some(0)
+            || marker.model == Some(0) || marker.z.is_some_and(|z| z.abs() > 1_000_000.0))
     }) || [
         &frame.layers.npcs,
         &frame.layers.drops,
@@ -79,12 +87,17 @@ pub async fn ingest(
     }
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (character, _, _) = frame.target.resolve(&tx, &hash)?;
-        tx.execute(
+        let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
+        let updated = tx.execute(
             "INSERT INTO map_frames(character,at,layers) VALUES (?1,?2,?3)
              ON CONFLICT(character) DO UPDATE SET at=excluded.at,layers=excluded.layers WHERE excluded.at>map_frames.at",
             params![character, frame.target.at, json!(frame.layers).to_string()],
         )?;
+        if updated != 0 && frame.layers.monster_models == Some(true)
+            && let Some(markers) = &frame.layers.monsters
+        {
+            monsters::observe(&tx, character, installation, account, frame.target.at, markers)?;
+        }
         tx.commit()?;
         Ok(())
     }).await?;

@@ -348,6 +348,34 @@ CREATE TABLE IF NOT EXISTS map_frames (
     layers TEXT NOT NULL CHECK(json_valid(layers))
 );
 
+CREATE TABLE IF NOT EXISTS monster_area_sightings (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    model INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    level INTEGER NOT NULL,
+    region INTEGER NOT NULL,
+    cell_x INTEGER NOT NULL,
+    cell_y INTEGER NOT NULL,
+    x REAL NOT NULL,
+    y REAL NOT NULL,
+    z REAL,
+    zone TEXT,
+    seen_at INTEGER NOT NULL,
+    PRIMARY KEY(character,model,region,cell_x,cell_y)
+);
+CREATE INDEX IF NOT EXISTS monster_area_sightings_level ON monster_area_sightings(character,level,model);
+CREATE INDEX IF NOT EXISTS monster_area_sightings_time ON monster_area_sightings(seen_at);
+CREATE INDEX IF NOT EXISTS monster_area_sightings_recent ON monster_area_sightings(character,seen_at DESC);
+
+CREATE TRIGGER IF NOT EXISTS reset_monster_area_scope AFTER UPDATE OF account_id,installation_id,owner_id,server ON sroster_character
+WHEN OLD.account_id IS NOT NEW.account_id OR OLD.installation_id!=NEW.installation_id
+    OR OLD.owner_id!=NEW.owner_id OR OLD.server!=NEW.server
+BEGIN
+    DELETE FROM monster_area_sightings WHERE character=NEW.id;
+END;
+
 CREATE TABLE IF NOT EXISTS schedules (
     id TEXT PRIMARY KEY,
     actor INTEGER NOT NULL REFERENCES sroster_player(id),

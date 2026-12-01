@@ -24,6 +24,10 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("guild_storage", "SELECT g.character,g.guild,g.at,g.changed_at,g.contents FROM guild_store_observations g
         JOIN owned c ON c.id=g.character AND c.installation_id=g.installation AND c.account_id IS g.account ORDER BY g.character", &["contents"]),
     ("map", "SELECT character,at,layers FROM map_frames WHERE character IN (SELECT id FROM owned) ORDER BY character", &["layers"]),
+    ("monster_area_sightings", "SELECT s.character,s.model,s.name,s.level,s.region,s.x,s.y,s.z,s.zone,s.seen_at
+        FROM monster_area_sightings s JOIN owned c ON c.id=s.character AND c.installation_id=s.installation AND c.account_id IS s.account
+        JOIN sroster_installation i ON i.id=s.installation AND i.revoked_at IS NULL
+        WHERE s.seen_at>=unixepoch()-2592000 ORDER BY s.character,s.seen_at DESC,s.model", &[]),
     ("social", "SELECT f.character,f.at,CASE WHEN EXISTS(SELECT 1 FROM sroster_installation i
         WHERE i.id=f.installation AND i.revoked_at IS NULL) THEN f.observations
         ELSE json_remove(f.observations,'$.players','$.taxi') END AS observations FROM social_frames f JOIN owned c ON c.id=f.character

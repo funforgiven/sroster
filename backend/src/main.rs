@@ -140,6 +140,7 @@ async fn clock(app: db::App) {
                 .db(move |db| {
                     gold::prune(db, now)?;
                     map::events::prune(db, now)?;
+                    map::monsters::prune(db, now)?;
                     db.execute("DELETE FROM item_picture_links WHERE expires_at<=?1", [now])?;
                     db.execute("DELETE FROM oidc_deletion_attempts WHERE expires<=?1", [now])?;
                     db.execute("DELETE FROM account_deletion_proofs WHERE expires<=?1", [now])?;
@@ -396,6 +397,7 @@ fn router(state: db::App) -> Router {
         .route("/api/characters/{id}/party", get(profile_settings::party))
         .route("/api/characters/{id}/training", get(profile_settings::training_settings))
         .route("/api/characters/{id}/training/area-map", get(profile_settings::area_map::get))
+        .route("/api/characters/{id}/training/monster-areas", get(map::monsters::get))
         .route("/api/characters/{id}/training/coordinates", post(profile_settings::training::coordinate_preview))
         .route("/api/characters/{id}/trace", get(profile_settings::trace))
         .route("/api/characters/{id}/auto_configure", get(profile_settings::auto_configure))
