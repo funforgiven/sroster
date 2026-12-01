@@ -14,7 +14,7 @@ use tokio::sync::watch;
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 114;
+const SCHEMA_VERSION: i64 = 115;
 
 #[derive(Clone)]
 pub struct App {
@@ -123,6 +123,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
         tx.execute_batch("INSERT INTO stall_items(character,slot,name,search_name,category,quantity,unit_gold)
             SELECT character,slot,name,search_name,category,quantity,unit_gold FROM stall_items_legacy;
             DROP TABLE stall_items_legacy;")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('stall_items') WHERE name='details'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE stall_items ADD COLUMN details TEXT
+            CHECK(details IS NULL OR json_type(details)='object');")?;
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('character_stalls') WHERE name='native'")?.exists([])? {
         tx.execute_batch("ALTER TABLE character_stalls ADD COLUMN native INTEGER NOT NULL DEFAULT 0 CHECK(native IN (0,1))")?;
@@ -411,6 +415,30 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_114_preserves_native_stall_quotes_and_publication() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE stall_items DROP COLUMN details;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO character_stalls(character,installation,account,at,received,open,native) VALUES(1,1,1,12,12,1,1);
+            INSERT INTO stall_items(character,slot,name,search_name,category,quantity,total_gold,model)
+                VALUES(1,7,'Fixture weapon','fixture weapon','weapons',1,9007199254740993,41);
+            INSERT INTO stall_publication VALUES(1,6,1);
+            PRAGMA user_version=114;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM character_stalls s JOIN stall_items i ON i.character=s.character
+            JOIN stall_publication p ON p.character=s.character
+            WHERE s.native=1 AND i.slot=7 AND i.model=41 AND i.total_gold=9007199254740993
+              AND i.details IS NULL AND p.revision=6 AND p.enabled=1").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_110_removes_only_obsolete_guide_progress() {

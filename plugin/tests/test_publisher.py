@@ -2024,6 +2024,65 @@ class PublisherTests(unittest.TestCase):
             plugin.stall_sales.sample((scope, plugin.game_epoch), config, me, plugin.VSRO)
             self.assertIsNone(plugin.stall_sales.stock())
 
+    def test_owned_stall_reports_exact_equipment_details_separately_from_stock_and_receipts(self):
+        plugin = self.plugin
+        config = self.config
+        me = dict(plugin.get_character_data(), player_id=123, locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        session = (scope, plugin.game_epoch)
+        plugin.active_game_frame = (scope, int(time.time()))
+        native = {"model": 731, "name": "Native blade", "servername": "ITEM_NATIVE_BLADE",
+                  "tid1": 1, "tid2": 6, "level": 90, "max_stack": 1}
+        catalog = plugin.ItemCatalog({(731, "ITEM_NATIVE_BLADE"): True}, {
+            321: ("Strength", "Strength %1 Increase (+%2%)"),
+        }, {})
+
+        def listed_item(slot, bag_slot, magnitude, variance):
+            item = struct.pack("<IIBQIBII", 0, 731, 7, variance, 83, 1, 321, magnitude)
+            return bytes((slot,)) + item + b"\x01\0\x02\0" + struct.pack("<BHQ", bag_slot, 1, 100)
+
+        one = listed_item(2, 13, 4, 31 << 30)
+        two = listed_item(3, 14, 7, 0)
+        open_for_buyers = b"\x01\x05\x01\x00\x00"
+        with patch.object(plugin.phBot, "get_item", return_value=native, create=True), \
+             patch.object(plugin, "read_item_catalog", return_value=catalog):
+            self.assertTrue(plugin.stall_sales.sample(session, config, me, plugin.VSRO))
+            plugin.handle_joymax(0xB0B1, b"\x01")
+            plugin.handle_joymax(0xB0BA, b"\x01\x02\x00\x00" + one + two + b"\xff")
+            self.assertEqual(plugin.stall_sales.stock_report(config, "Legion"), ({"open": False, "items": []}, []))
+            plugin.handle_joymax(0xB0BA, open_for_buyers)
+            stock, details = plugin.stall_sales.stock_report(config, "Legion")
+            self.assertEqual(stock["items"], [
+                {"slot": slot, "model": 731, "name": "Native blade", "tid1": 1, "tid2": 6,
+                 "quantity": 1, "total_gold": 100} for slot in (2, 3)
+            ])
+            self.assertEqual(details[0], {
+                "slot": 2, "model": 731, "plus": 7, "durability": 83, "code": "ITEM_NATIVE_BLADE",
+                "facts": {"level": 90, "max_stack": 1, "rare": True},
+                "roll_source": {"family": 6, "variance": 31 << 30, "blue_options": 1,
+                                "blue_attributes": [{"id": 321, "label": "Strength 4 Increase"}]},
+            })
+            self.assertEqual(details[1]["roll_source"]["blue_attributes"], [{"id": 321, "label": "Strength 7 Increase"}])
+            self.assertEqual(plugin.stall_listing_rows(one + b"\xff\0", visitor_tail=True)[2],
+                             {key: value for key, value in stock["items"][0].items() if key != "slot"})
+
+            plugin.handle_joymax(0xB0BA, b"\x01\x01\x02" + struct.pack("<HQH", 1, 105, 0))
+            updated, unchanged_details = plugin.stall_sales.stock_report(config, "Legion")
+            self.assertEqual(updated["items"][0]["total_gold"], 105)
+            self.assertEqual(unchanged_details, details)
+            plugin.handle_joymax(0x30B7, b"\x03\x02\x05\x00Buyer" + two + b"\xff")
+            remaining, remaining_details = plugin.stall_sales.stock_report(config, "Legion")
+            self.assertEqual(remaining["items"], [stock["items"][1]])
+            self.assertEqual(remaining_details, [details[1]])
+            self.assertEqual(plugin.event_buffer[-1][1]["stall_sale"], {
+                "slot": 2, "buyer": "Buyer", "listing": {
+                    "model": 731, "name": "Native blade", "quantity": 1, "total_gold": 105,
+                },
+            })
+            plugin.handle_joymax(0xB0B2, b"\x01")
+            self.assertEqual(plugin.stall_sales.stock_report(config, "Legion"), ({"open": False, "items": []}, []))
+
     def test_native_consignment_snapshots_follow_the_owner_and_apply_confirmed_changes(self):
         plugin = self.plugin
         config = dict(self.config, consignment_characters=self.config["characters"])

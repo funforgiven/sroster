@@ -1,7 +1,7 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    items::{CATEGORIES, equipment_category},
+    items::{CATEGORIES, EquipmentInstance, Facts, equipment_category},
     roster::VISIBLE,
     telemetry::{Report, ReportTarget, installation_hash, label},
 };
@@ -13,7 +13,7 @@ use axum::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +25,8 @@ struct Item {
     unit_gold: Option<i64>,
     total_gold: Option<i64>,
     model: Option<u32>,
+    #[serde(skip)]
+    details: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -69,21 +71,78 @@ struct NativeItem {
     tid2: Option<u8>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeItemDetail {
+    slot: u8,
+    model: u32,
+    plus: u8,
+    durability: u32,
+    code: Option<String>,
+    #[serde(default)]
+    facts: Value,
+    #[serde(default)]
+    roll_source: Value,
+}
+
+impl NativeItemDetail {
+    fn read(raw: Option<&Value>) -> BTreeMap<u8, Option<Self>> {
+        let mut details = BTreeMap::new();
+        if let Some(rows) = raw.and_then(Value::as_array).filter(|rows| rows.len() <= 10) {
+            for row in rows {
+                let Some(slot) = row["slot"].as_u64().filter(|slot| *slot < 10).map(|slot| slot as u8) else {
+                    continue;
+                };
+                details.entry(slot).and_modify(|entry| *entry = None)
+                    .or_insert_with(|| Self::deserialize(row).ok());
+            }
+        }
+        details
+    }
+
+    fn project(&self, item: &NativeItem) -> Option<Value> {
+        if item.tid1 != 1 || item.quantity != 1 || self.slot != item.slot || self.model != item.model {
+            return None;
+        }
+        let family = self.roll_source["family"].as_u64().and_then(|family| u8::try_from(family).ok());
+        let observed = if self.roll_source.is_object() && family == item.tid2 {
+            EquipmentInstance::reported(&self.roll_source)
+        } else {
+            EquipmentInstance::default()
+        };
+        let mut details = json!(observed);
+        details["plus"] = json!(self.plus);
+        details["durability"] = json!(self.durability);
+        if let Some(code) = self.code.as_ref().filter(|code| code.is_ascii() && label(code, 120)) {
+            details["code"] = json!(code);
+        }
+        if let Some(facts) = Facts::read(&self.facts) {
+            details["facts"] = json!(facts);
+        }
+        Some(details)
+    }
+}
+
 impl NativeStock {
-    fn checked(self) -> Option<Stock> {
+    fn checked(self, raw_details: Option<&Value>) -> Option<Stock> {
         if self.items.len() > 10 || self.items.iter().any(|item| item.slot >= 10) {
             return None;
         }
+        let details = NativeItemDetail::read(raw_details);
         let stock = Stock {
             open: self.open,
-            items: self.items.into_iter().map(|item| Item {
-                slot: item.slot.into(),
-                name: item.name,
-                category: equipment_category(Some(item.tid1), item.tid2).unwrap_or("other").to_owned(),
-                quantity: item.quantity.into(),
-                unit_gold: None,
-                total_gold: Some(item.total_gold),
-                model: Some(item.model),
+            items: self.items.into_iter().map(|item| {
+                let detail = details.get(&item.slot).and_then(Option::as_ref).and_then(|value| value.project(&item));
+                Item {
+                    slot: item.slot.into(),
+                    name: item.name,
+                    category: equipment_category(Some(item.tid1), item.tid2).unwrap_or("other").to_owned(),
+                    quantity: item.quantity.into(),
+                    unit_gold: None,
+                    total_gold: Some(item.total_gold),
+                    model: Some(item.model),
+                    details: detail,
+                }
             }).collect(),
         };
         stock.valid().then_some(stock)
@@ -109,13 +168,13 @@ fn save(db: &Connection, scope: Scope, stock: Stock, native: bool) -> Result<()>
     if updated != 0 {
         db.execute("DELETE FROM stall_items WHERE character=?1", [scope.id])?;
         let mut insert = db.prepare(
-            "INSERT INTO stall_items(character,slot,name,search_name,category,quantity,unit_gold,total_gold,model)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            "INSERT INTO stall_items(character,slot,name,search_name,category,quantity,unit_gold,total_gold,model,details)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         )?;
         for item in stock.items {
             let name = item.name.trim();
             insert.execute(params![scope.id, item.slot, name, name.to_lowercase(), item.category, item.quantity,
-                item.unit_gold, item.total_gold, item.model])?;
+                item.unit_gold, item.total_gold, item.model, item.details.map(|details| details.to_string())])?;
         }
     }
     Ok(())
@@ -130,7 +189,8 @@ pub(crate) fn record_native(
     session: Option<&str>,
 ) -> Result<()> {
     let stock = report.measurements.get("stall_stock").filter(|_| account.is_some() && session.is_some())
-        .and_then(|raw| NativeStock::deserialize(raw).ok()).and_then(NativeStock::checked);
+        .and_then(|raw| NativeStock::deserialize(raw).ok())
+        .and_then(|stock| stock.checked(report.measurements.get("stall_item_details")));
     if let Some(stock) = stock {
         save(db, Scope { id, installation, account, at: report.at }, stock, true)
     } else {
@@ -176,9 +236,9 @@ const UNIT_FIELD: &str = "coalesce(i.unit_gold,CASE WHEN i.total_gold%i.quantity
     AND i.total_gold/i.quantity<=9007199254740991 THEN i.total_gold/i.quantity END)";
 
 pub(crate) fn private_item() -> String {
-    format!("json_patch(json_object('slot',i.slot,'name',i.name,'category',i.category,
+    format!("json_patch(json_patch(json_object('slot',i.slot,'name',i.name,'category',i.category,
         'quantity',i.quantity,'unit_gold',{UNIT_FIELD}),
-        json_object('total_gold',CAST(i.total_gold AS TEXT),'model',i.model))")
+        json_object('total_gold',CAST(i.total_gold AS TEXT),'model',i.model)),coalesce(i.details,'{{}}'))")
 }
 
 pub async fn detail(

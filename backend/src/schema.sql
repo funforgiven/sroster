@@ -1251,6 +1251,7 @@ CREATE TABLE IF NOT EXISTS stall_items (
     unit_gold INTEGER CHECK(unit_gold BETWEEN 0 AND 9007199254740991),
     total_gold INTEGER CHECK(total_gold >= 0),
     model INTEGER CHECK(model BETWEEN 1 AND 4294967295),
+    details TEXT CHECK(details IS NULL OR json_type(details)='object'),
     PRIMARY KEY(character,slot),
     CHECK((unit_gold IS NULL) <> (total_gold IS NULL))
 );

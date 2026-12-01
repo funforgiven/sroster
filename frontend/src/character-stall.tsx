@@ -3,7 +3,7 @@ import { Tabs } from "@base-ui/react/tabs";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
 import { ItemCard } from "./item-card";
-import { api, type Character } from "./lib/api";
+import { api, type Character, type Item } from "./lib/api";
 import { historyCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
 import type { HistoryEvent } from "./lib/history-events";
@@ -17,8 +17,8 @@ import { StallConsignment } from "./stall-consignment";
 
 type Stall = {
   latest: { at: number; open: boolean; fresh: boolean } | null;
-  items: { slot: number; name: string; category: Exclude<ItemCategory, "all">; quantity: number;
-    unit_gold: number | null; total_gold?: string; model?: number }[];
+  items: (Item & { category: Exclude<ItemCategory, "all">; quantity: number;
+    unit_gold: number | null; total_gold?: string })[];
   publication: { revision: number; enabled: boolean } | null;
 };
 

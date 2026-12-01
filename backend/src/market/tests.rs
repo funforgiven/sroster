@@ -101,14 +101,21 @@ impl MarketTest {
         .0
     }
     async fn native(&self, offset: i64, session: &str, stock: Value) -> StatusCode {
+        self.native_with_details(offset, session, stock, None).await
+    }
+    async fn native_with_details(&self, offset: i64, session: &str, stock: Value, details: Option<Value>) -> StatusCode {
+        let mut report = json!({
+            "server":"Legion","name":"Blade","at":self.at+offset,"version":1,"level":114,
+            "game_account_id":17,"game_session":session,"stall_stock":stock,
+        });
+        if let Some(details) = details {
+            report["stall_item_details"] = details;
+        }
         self.send(
             Request::post("/v1/report")
                 .header("authorization", format!("Bearer {}", self.publisher))
                 .header("content-type", "application/json")
-                .body(Body::from(json!({
-                    "server":"Legion","name":"Blade","at":self.at+offset,"version":1,"level":114,
-                    "game_account_id":17,"game_session":session,"stall_stock":stock,
-                }).to_string()))
+                .body(Body::from(report.to_string()))
                 .unwrap(),
         ).await.0
     }
@@ -189,6 +196,64 @@ async fn native_stock_preserves_exact_stack_prices_and_withdraws_without_losing_
     assert_eq!(t.report(&legacy, &t.publisher).await, 204);
     assert_eq!(t.native(6, &session, Value::Null).await, 204);
     assert_eq!(t.get(STALL, &t.owner).await.1["items"], legacy["items"]);
+}
+
+#[tokio::test]
+async fn native_stall_item_details_follow_private_slot_identity() {
+    let t = MarketTest::new().await;
+    let session = "a".repeat(32);
+    let card = "/api/characters/1/cards/stall/2";
+    let stock = json!({"open":true,"items":[
+        {"slot":2,"model":731,"name":"Listed blade","tid1":1,"tid2":6,"quantity":1,"total_gold":100},
+        {"slot":3,"model":731,"name":"Listed blade","tid1":1,"tid2":6,"quantity":1,"total_gold":120},
+    ]});
+    let details = |slot, model, label: &str| json!({"slot":slot,"model":model,"plus":7,"durability":83,
+        "code":"ITEM_NATIVE_BLADE","facts":{"rare":true,"level":90},
+        "roll_source":{"family":6,"variance":31u64 << 30,"blue_options":1,"blue_attributes":[{"id":321,"label":label}]}});
+    assert_eq!(t.native_with_details(1, &session, stock.clone(), Some(json!([
+        details(2,731,"Strength 4 Increase"), details(3,731,"Strength 6 Increase")
+    ]))).await, 204);
+
+    let items = t.get(STALL, &t.friend).await.1["items"].clone();
+    assert_eq!(items[0]["plus"], 7);
+    assert_eq!(items[0]["durability"], 83);
+    assert_eq!(items[0]["facts"]["rare"], true);
+    assert_eq!(items[0]["stat_rolls"]["critical"], 100);
+    assert_eq!(items[0]["blue_options"], 1);
+    assert_eq!(items[0]["blue_attributes"][0]["label"], "Strength 4 Increase");
+    assert_eq!(items[1]["blue_attributes"][0]["label"], "Strength 6 Increase");
+    assert!(items[0].get("roll_source").is_none());
+    assert_eq!(t.get("/api/items?source=stall", &t.friend).await.1["items"][0]["item"], items[0]);
+    let (status, first_card) = t.get(card, &t.friend).await;
+    assert_eq!(status, 200);
+    assert_eq!(first_card["item"]["blue_attributes"], items[0]["blue_attributes"]);
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 0, true).await, 204);
+    let public = t.get(MARKET, "").await.1;
+    let listings = public["listings"].as_array().unwrap();
+    assert_eq!(listings.len(), 2);
+    for field in ["model", "code", "plus", "durability", "facts", "blue_options", "blue_attributes", "stat_rolls", "roll_source"] {
+        assert!(listings.iter().all(|listing| listing.get(field).is_none()));
+    }
+
+    assert_eq!(t.native_with_details(2, &session, stock.clone(), Some(json!([
+        details(2,731,"Strength 9 Increase"), details(3,999,"Wrong item")
+    ]))).await, 204);
+    let second_card = t.get(card, &t.friend).await.1;
+    assert_eq!(second_card["item"]["blue_attributes"][0]["label"], "Strength 9 Increase");
+    assert_ne!(second_card["fingerprint"], first_card["fingerprint"]);
+    let stale_picture = format!("{card}/picture?theme=dark&show_name=false&expected={}",
+        first_card["fingerprint"].as_str().unwrap());
+    assert_eq!(t.get(&stale_picture, &t.friend).await.0, 409);
+    assert!(t.get(STALL, &t.friend).await.1["items"][1].get("plus").is_none());
+    assert_eq!(t.native_with_details(3, &session, stock.clone(), Some(json!([
+        details(2,731,"Duplicate slot"), details(2,731,"Another duplicate")
+    ]))).await, 204);
+    assert!(t.get(STALL, &t.friend).await.1["items"][0].get("blue_options").is_none());
+    assert_eq!(t.native(4, &session, stock).await, 204);
+    assert!(t.get(STALL, &t.friend).await.1["items"][0].get("plus").is_none());
+    t.sql("DELETE FROM sroster_friendgrant WHERE grantee_id=2").await;
+    assert_eq!(t.get(card, &t.friend).await.0, 404);
+    assert_eq!(t.get(MARKET, "").await.1["listed_count"], 2);
 }
 
 #[tokio::test]

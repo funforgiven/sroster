@@ -92,8 +92,11 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("stalls", "SELECT s.character,s.at,s.open,coalesce(p.enabled,0) AS published FROM character_stalls s
         JOIN owned c ON c.id=s.character AND c.installation_id=s.installation AND c.account_id IS s.account
         LEFT JOIN stall_publication p ON p.character=c.id ORDER BY s.character", &[]),
-    ("stall_items", "SELECT character,slot,name,category,quantity,unit_gold,CAST(total_gold AS TEXT) AS total_gold,model FROM stall_items
-        WHERE character IN (SELECT id FROM owned) ORDER BY character,slot", &[]),
+    ("stall_items", "SELECT i.character,i.slot,i.name,i.category,i.quantity,i.unit_gold,
+        CAST(i.total_gold AS TEXT) AS total_gold,i.model,i.details FROM stall_items i
+        JOIN character_stalls s ON s.character=i.character
+        JOIN owned c ON c.id=s.character AND c.installation_id=s.installation AND c.account_id IS s.account
+        ORDER BY i.character,i.slot", &["details"]),
     ("consignment", "SELECT f.character,f.observed_at,f.items FROM consignment_frames f
         JOIN owned c ON c.id=f.character AND c.installation_id=f.installation AND c.account_id IS f.account AND c.reported_at=f.report_at
         JOIN social_frames s ON s.character=c.id AND s.installation=f.installation AND s.account IS f.account AND s.session=f.session

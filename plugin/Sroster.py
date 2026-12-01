@@ -2267,6 +2267,14 @@ def native_magic_attributes(catalog, model, code, records):
     return attributes
 
 
+def equipment_instance_source(item, catalog):
+    source = {"family": item.family, "variance": item.variance, "blue_options": item.blue_options}
+    attributes = native_magic_attributes(catalog, item.model, item.code, item.blue_records)
+    if attributes:
+        source["blue_attributes"] = attributes
+    return source
+
+
 def native_normal_attack(skill_id, row):
     return (skill_id == 1 and type(row.get("mastery")) is int and row["mastery"] == 0
             and row.get("servername") == "SKILL_PUNCH_01")
@@ -3903,6 +3911,12 @@ def post(config, data, route="report", expected_credential=None):
     context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
     client = publisher_client(context)
     body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and "stall_item_details" in data:
+        data = {**data, "stall_item_details": without_inventory_blue_labels(data["stall_item_details"])}
+        body = payload_bytes(data)
+        if len(body) > 65536:
+            data.pop("stall_item_details")
+            body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and any(
         "blue_attributes" in row.get("roll_source", {}) for row in data.get("inventory", [])
     ):
@@ -4415,7 +4429,7 @@ def read_vsro_listing_item(data, offset):
         return end, {key: item[key] for key in ("model", "name", "tid1", "tid2")}
 
 
-def read_vsro_item_record(data, offset, *, character_data=False, pickup_options=False):
+def read_vsro_item_record(data, offset, *, character_data=False, equipment_options=False):
     if offset + 8 > len(data):
         return None
     rent = int.from_bytes(data[offset:offset + 4], "little")
@@ -4441,8 +4455,9 @@ def read_vsro_item_record(data, offset, *, character_data=False, pickup_options=
             return None
         item["plus"] = data[offset]
         item["durability"] = int.from_bytes(data[offset + 9:offset + 13], "little")
-        if (character_data or pickup_options) and kind == 1:
+        if (character_data or equipment_options) and kind == 1:
             item["variance"] = int.from_bytes(data[offset + 1:offset + 9], "little")
+            item["code"] = social_label(native.get("servername"), 128)
         offset += 13
         for tag, width in ((None, 8), (1, 9), (2, 9)):
             if tag is not None:
@@ -4453,10 +4468,9 @@ def read_vsro_item_record(data, offset, *, character_data=False, pickup_options=
                 return None
             count = data[offset]
             end = offset + 1 + count * width
-            if (character_data or pickup_options) and kind == 1 and tag is None:
+            if (character_data or equipment_options) and kind == 1 and tag is None:
                 item["blue_options"] = count
                 if 0 < count <= MAX_ITEM_ATTRIBUTES and end <= len(data):
-                    item["code"] = social_label(native.get("servername"), 128)
                     item["blue_records"] = list(struct.iter_unpack("<II", data[offset + 1:end]))
             offset = end
     elif kind == 3:
@@ -4785,10 +4799,15 @@ NPC_CLOSE_RESULT = 0xB04B
 CHEST_FRAME_SECONDS = 15
 
 
-def rolled_item(item):
-    if item and item["tid1"] == 1 and item["tid2"] in ROLL_ITEM_FAMILIES and "variance" in item:
+def equipment_observation(item):
+    if item and item["tid1"] == 1 and "variance" in item:
         return RolledItem(item["model"], item["plus"], item["tid2"], item["variance"],
                           item.get("code"), item["blue_options"], tuple(item.get("blue_records", ())))
+
+
+def rolled_item(item):
+    if item and item["tid2"] in ROLL_ITEM_FAMILIES:
+        return equipment_observation(item)
 
 
 def active_pickup_pet(pets, uid):
@@ -4994,14 +5013,7 @@ class CharacterInventory:
     @staticmethod
     def roll_sources(config, server, matched):
         catalog = read_item_catalog(config, server) if any(roll.blue_records for _, roll in matched) else None
-        updates = []
-        for row, roll in matched:
-            source = {"family": roll.family, "variance": roll.variance, "blue_options": roll.blue_options}
-            attributes = native_magic_attributes(catalog, roll.model, roll.code, roll.blue_records)
-            if attributes:
-                source["blue_attributes"] = attributes
-            updates.append((row, source))
-        return updates
+        return [(row, equipment_instance_source(roll, catalog)) for row, roll in matched]
 
     @staticmethod
     def add_roll_sources(updates):
@@ -5586,7 +5598,7 @@ class GamePing:
 game_ping = GamePing()
 
 
-def stall_listing_rows(data, *, visitor_tail=False):
+def stall_listing_rows(data, *, visitor_tail=False, owned=False):
     # vSRO stall lists use full item records, followed by bag slot, count
     # and whole-stack gold. Resolve record types against the live phBot catalog.
     rows = {}
@@ -5602,7 +5614,7 @@ def stall_listing_rows(data, *, visitor_tail=False):
             return rows if offset == len(data) else None
         if slot >= STALL_SLOTS or slot in rows:
             return None
-        read = read_vsro_listing_item(data, offset)
+        read = read_vsro_item_record(data, offset, equipment_options=True) if owned else read_vsro_listing_item(data, offset)
         if read is None:
             return None
         offset, item = read
@@ -5612,7 +5624,11 @@ def stall_listing_rows(data, *, visitor_tail=False):
         total = int.from_bytes(data[offset + 3:offset + 11], "little")
         if not quantity or total >= 2**63:
             return None
-        rows[slot] = {**item, "quantity": quantity, "total_gold": total}
+        row = {key: item[key] for key in ("model", "name", "tid1", "tid2")}
+        row.update(quantity=quantity, total_gold=total)
+        if owned and quantity == 1 and (equipment := equipment_observation(item)) is not None:
+            row["equipment"] = equipment, item["durability"]
+        rows[slot] = row
         offset += 11
     return None
 
@@ -5646,13 +5662,33 @@ class StallSales:
         return self.sales_enabled
 
     def stock(self):
+        return self.stock_report()[0]
+
+    def stock_report(self, config=None, server=None):
         if not self.stock_enabled or self.open is None:
-            return None
+            return None, []
         if not self.open:
-            return {"open": False, "items": []}
-        if self.listings is None or any(item["name"] is None for item in self.listings.values()):
-            return None
-        return {"open": True, "items": [{"slot": slot, **item} for slot, item in sorted(self.listings.items())]}
+            return {"open": False, "items": []}, []
+        listings = self.listings
+        if listings is None or any(item["name"] is None for item in listings.values()):
+            return None, []
+        items, details = [], []
+        catalog = read_item_catalog(config, server) if server and any("equipment" in row for row in listings.values()) else None
+        for slot, row in sorted(listings.items()):
+            items.append({"slot": slot, **{key: value for key, value in row.items() if key != "equipment"}})
+            if server and (observed := row.get("equipment")) is not None:
+                item, durability = observed
+                detail = {"slot": slot, "model": item.model, "plus": item.plus, "durability": durability,
+                          "roll_source": equipment_instance_source(item, catalog)}
+                if item.code is not None:
+                    detail["code"] = item.code
+                facts = item_facts(item.model, item_model(item.model), item.code, catalog)
+                if facts:
+                    detail["facts"] = facts
+                details.append(detail)
+        if not self.open or self.listings is not listings:
+            return None, []
+        return {"open": True, "items": items}, details
 
     def capture(self, session, opcode, data):
         if not self.frame or self.frame[0] != session or not isinstance(data, (bytes, bytearray)):
@@ -5667,7 +5703,7 @@ class StallSales:
         elif self.owned and opcode == 0xB0BA and len(data) >= 2 and data[0] == 1:
             kind = data[1]
             if kind in (2, 3):
-                self.listings = stall_listing_rows(data[4:])
+                self.listings = stall_listing_rows(data[4:], owned=True)
                 if kind == 2 and self.listings is not None:
                     self.sold.difference_update(self.listings)
             elif kind == 1 and self.listings is not None:
@@ -5700,7 +5736,7 @@ class StallSales:
         if slot in self.sold:
             return None
         previous = (self.listings or {}).get(slot)
-        self.listings = stall_listing_rows(data[end:])
+        self.listings = stall_listing_rows(data[end:], owned=True)
         if self.listings is not None and slot in self.listings:
             self.listings = None
             return None
@@ -5981,7 +6017,7 @@ def inventory_pickup(data, pick_pet=None):
     picker = int.from_bytes(data[2:6], "little") if offset == 6 else None
     if picker == 0:
         return None
-    read = read_vsro_item_record(data, offset + 1, character_data=True, pickup_options=True)
+    read = read_vsro_item_record(data, offset + 1, character_data=True)
     if read is None:
         return None
     end, item = read
@@ -10955,9 +10991,11 @@ def event_loop():
                     if consignment_stock is not None:
                         payload["consignment"] = consignment_stock
                     payload["stall_sale_observation"] = stall_sales.sample(session, active_config, me, locale)
-                    stock = stall_sales.stock()
+                    stock, stall_details = stall_sales.stock_report(active_config, me["server"])
                     if stock is not None:
                         payload["stall_stock"] = stock
+                        if stall_details:
+                            payload["stall_item_details"] = stall_details
                     if payload["stall_sale_observation"]:
                         sales = sample_stall_sales(session[0], payload)
                         if sales:
