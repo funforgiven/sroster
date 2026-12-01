@@ -206,6 +206,7 @@ mod tests {
         let now = post("/v1/report", report(at)).await;
         assert_eq!(now.status(), StatusCode::NO_CONTENT);
         assert_eq!(now.headers().get(native_log::CAPABILITY_HEADER).unwrap(), "1");
+        let activity = read("source=all").await;
 
         let mut batch = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
             "batch_id":"b".repeat(32),"entries":[{"kind":"walk","x":9,"y":-2},{"kind":"gold_pickup","amount":21}]});
@@ -223,8 +224,10 @@ mod tests {
         assert_eq!(rows[0]["kind"], "gold_pickup");
         assert_eq!(rows[1]["x"], 9);
         assert!(rows[0]["at"].as_i64().unwrap() > at);
-        assert_eq!(read("source=all&log_categories=walking").await, vec![rows[1].clone()]);
-        assert!(read("source=all").await.iter().all(|entry| entry["source"] != "log"));
+        let mut with_walking = vec![rows[1].clone()];
+        with_walking.extend_from_slice(&activity);
+        assert_eq!(read("source=all&log_categories=walking").await, with_walking);
+        assert_eq!(read("source=all").await, activity);
 
         assert_eq!(post("/v1/report", report(at + 1)).await.status(), StatusCode::NO_CONTENT);
         assert_eq!(post(path, batch.clone()).await.status(), StatusCode::CONFLICT);
