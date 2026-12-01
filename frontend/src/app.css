@@ -1445,15 +1445,20 @@ body:has(.stream-page) {
   text-underline-offset: .22em;
 }
 .item-icon { display: inline-block; vertical-align: middle; margin-inline-end: .45rem; object-fit: contain; border-radius: .2rem; }
+.item-icon[data-seal] { box-shadow: 0 0 0 1px var(--gold), 0 0 .45rem color-mix(in srgb, var(--gold) 55%, transparent); }
 .item-name[data-rare], .item-card[data-rare] h2 { color: var(--gold); }
 .item-name:hover, .item-name:focus-visible { color: var(--mint); }
 .item-card-position { z-index: var(--z-popover, 30); }
-.item-card { width: min(18rem, var(--available-width)); max-height: var(--available-height); overflow: auto; border: 1px solid var(--line); border-radius: .65rem; padding: .9rem 1rem; color: var(--text); background: var(--panel); box-shadow: 0 6px 24px #0005; overflow-wrap: anywhere; }
-.item-card h2 { font-size: 1rem; margin: 0; }
-.item-card dl { margin-block: .6rem; }
-.item-card dl div { display: flex; justify-content: space-between; gap: 1rem; }
+.item-card { width: min(21rem, var(--available-width)); max-height: var(--available-height); overflow: auto; border: 1px solid var(--line); border-radius: var(--panel-radius); padding: .9rem 1rem; color: var(--text); background: var(--panel); overflow-wrap: anywhere; }
+.item-card-heading { display: flex; align-items: center; gap: .65rem; font-size: 1rem; margin: 0; }
+.item-card-heading .item-icon { flex: none; width: 2.25rem; height: 2.25rem; margin: 0; }
+.item-card dl { display: grid; gap: .18rem; margin-block: .55rem; }
+.item-card dl div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .75rem; }
 .item-card dt { color: var(--soft); }
 .item-card dd { margin: 0; font-variant-numeric: tabular-nums; }
+.item-card-section { border-top: 1px solid var(--line); padding-top: .55rem; margin-block: .65rem; }
+.item-card-section h3 { font-size: .85rem; margin: 0; }
+.item-card .item-blue-attributes { color: var(--sky); }
 .item-card-close { background: transparent; color: var(--mint); font: inherit; border: 0; padding: .25rem 0; cursor: pointer; }
 .item-picture { display: grid; gap: .6rem; margin-block: .6rem; }
 .item-picture img { width: 100%; height: auto; border-radius: .4rem; }

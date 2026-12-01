@@ -29,13 +29,28 @@ export type CardItem = {
 };
 export type CardTarget = { character: number; source: string; index: number };
 
+type Detail = [string, string | number | null | undefined];
+
+function ItemDetails({ rows }: { rows: Detail[] }) {
+  const locale = useLocale();
+  const visible = rows.filter(([, value]) => value != null);
+  if (!visible.length) return null;
+  return <dl>{visible.map(([label, value]) => (
+    <div key={label}>
+      <dt>{label}</dt>
+      <dd>{typeof value === "number" ? value.toLocaleString(locale) : value}</dd>
+    </div>
+  ))}</dl>;
+}
+
 function ItemIcon({ item, target }: { item: CardItem; target: CardTarget }) {
   const session = useSession(false);
   const [failed, setFailed] = useState<string>();
   if (!session.data?.item_art || !item.model || (!item.code && item.name_known === false)) return null;
   const query = new URLSearchParams(item.code ? { code: item.code } : { name: item.name });
   const url = `/api/characters/${target.character}/item-icons/${item.model}?${query}`;
-  return failed === url ? null : <img className="item-icon" src={url} alt="" width="24" height="24"
+  return failed === url ? null : <img className="item-icon" data-seal={item.facts?.rare || undefined}
+    src={url} alt="" width="24" height="24"
     loading="lazy" decoding="async" onError={() => setFailed(url)} />;
 }
 
@@ -54,26 +69,21 @@ export function ItemCard({
   const statLabel = useCopy(equipmentStatCopy);
   const locale = useLocale();
   const name = pictureItemName(item, locale);
+  const enhancedName = item.plus ? `${name} (+${item.plus.toLocaleString(locale)})` : name;
   const rarity = item.facts?.rare;
   const rare = rarity === true || item.rare === true;
   const baseStats = equipmentStatKeys.flatMap((key) => {
     const bounds = item.facts?.base_stats?.[key];
     return bounds ? [{ key, display: equipmentRange(key, bounds, locale) }] : [];
   });
-  const facts: [keyof typeof inventoryCopy, string | number | null | undefined][] = [
-    ["type", item.category && itemCategory(item.category)],
-    ["model", item.model],
-    ["quantity", item.quantity],
-    ["enhancement", item.plus != null ? `+${item.plus}` : null],
-    ["durability", item.durability],
-    ["itemLevel", item.facts?.level],
-    ["maxStack", item.facts?.max_stack],
-    ["cashItem", item.facts?.cash_item == null ? null : t(item.facts.cash_item ? "yes" : "no")],
-    ["rarity", rarity == null ? null : t(rarity ? "rare" : "standard")],
-    ["blueOptions", item.blue_options],
-    ["goldPerItem", unitPrice(item, locale)],
-    ["totalGold", stackPrice(item, locale)],
-    ["drop", item.rare == null ? null : t(item.rare ? "rare" : "standard")],
+  const details: Detail[] = [
+    [t("quantity"), item.quantity],
+    [t("maxStack"), item.facts?.max_stack],
+    [t("goldPerItem"), unitPrice(item, locale)],
+    [t("totalGold"), stackPrice(item, locale)],
+    [t("cashItem"), item.facts?.cash_item == null ? null : t(item.facts.cash_item ? "yes" : "no")],
+    [t("drop"), item.rare == null ? null : t(item.rare ? "rare" : "standard")],
+    [t("model"), item.model?.toString()],
   ];
   return (
     <Popover.Root
@@ -100,30 +110,31 @@ export function ItemCard({
           collisionPadding={8}
         >
           <Popover.Popup className="item-card" lang={locale} data-rare={rare || undefined}>
-            <Popover.Title>{target && item.model != null && <ItemIcon item={item} target={target} />}{name}</Popover.Title>
-            <dl>
-              {facts
-                .filter(([, value]) => value != null)
-                .map(([name, value]) => (
-                  <div key={name}>
-                    <dt>{t(name)}</dt>
-                    <dd>{typeof value === "number" && name !== "model" ? value.toLocaleString(locale) : value}</dd>
-                  </div>
-                ))}
-            </dl>
-            {baseStats.length > 0 && <section aria-label={t("baseEquipmentStats")}>
+            <Popover.Title className="item-card-heading">
+              {target && <ItemIcon item={item} target={target} />}
+              <span>{enhancedName}</span>
+            </Popover.Title>
+            <ItemDetails rows={[
+              [t("rarity"), rarity == null ? null : t(rarity ? "rare" : "standard")],
+              [t("type"), item.category && itemCategory(item.category)],
+              [t("itemLevel"), item.facts?.level],
+              [t("durability"), item.durability],
+            ]} />
+            {baseStats.length > 0 && <section className="item-card-section" aria-label={t("baseEquipmentStats")}>
               <h3>{t("baseEquipmentStats")}</h3>
-              <dl>{baseStats.map(({ key, display }) => <div key={key}>
-                <dt>{statLabel(key)}</dt><dd>{display}</dd>
-              </div>)}</dl>
+              <ItemDetails rows={baseStats.map(({ key, display }) => [statLabel(key), display])} />
             </section>}
-            {!!item.blue_attributes?.length && (
-              <ul className="item-blue-attributes" aria-label={t("blueOptions")}>
-                {item.blue_attributes.map((attribute, index) => (
-                  <li key={`${attribute.id}-${index}`}>{attribute.label}</li>
-                ))}
-              </ul>
+            {(item.blue_options != null || !!item.blue_attributes?.length) && (
+              <section className="item-card-section" aria-label={t("blueOptions")}>
+                <h3>{t("blueOptions")} {item.blue_options?.toLocaleString(locale)}</h3>
+                {!!item.blue_attributes?.length && <ul className="item-blue-attributes">
+                  {item.blue_attributes.map((attribute, index) => (
+                    <li key={`${attribute.id}-${index}`}>{attribute.label}</li>
+                  ))}
+                </ul>}
+              </section>
             )}
+            <ItemDetails rows={details} />
             {target && (
               <button
                 type="button"
