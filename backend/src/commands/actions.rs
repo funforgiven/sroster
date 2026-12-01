@@ -285,6 +285,9 @@ pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
 }
 
 pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool {
+    if action == crate::pick_rules::EDIT_ACTION {
+        return crate::pick_rules::Edit::parse(parameters.clone()).is_ok_and(|edit| edit.matches(report));
+    }
     if report["bot_controls"] != true {
         return false;
     }
@@ -317,8 +320,6 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
                 .is_ok_and(|edit| edit.matches(report))
         }
         crate::profile_settings::flowers::EDIT_ACTION => crate::profile_settings::flowers::Edit::parse(parameters.clone())
-            .is_ok_and(|edit| edit.matches(report)),
-        crate::pick_rules::EDIT_ACTION => crate::pick_rules::Edit::parse(parameters.clone())
             .is_ok_and(|edit| edit.matches(report)),
         crate::town_buy::EDIT_ACTION => crate::town_buy::Edit::parse(parameters.clone())
             .is_ok_and(|edit| edit.matches(report)),

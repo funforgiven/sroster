@@ -224,6 +224,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   const canWrite = (permission: GrantPermission) => unlocked && character.bot_controls === true && canPerform(member, permission);
   const canOperate = canWrite("run_bot");
   const canUseItems = canWrite("use_items");
+  const canEditPickRules = unlocked && canPerform(member, "pick_filter");
   const active = selectedCharacterPanel(panel, owner);
   const gameplay = (permission: GrantPermission) => ({ id, csrf, character, canWrite: canWrite(permission) });
   const partyCount = typeof character.party_size === "number" ? character.party_size : undefined;
@@ -272,7 +273,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "statistics": return <CharacterStatistics key={character.id} character={character} access={access} csrf={csrf} unlocked={unlocked} />;
       case "map": return <CharacterMap member={member} draft={mapDraft} onDraft={setMapDraft} />;
       case "inventory": return <CharacterInventory key={id} {...gameplay("use_items")}
-        canEditExchange={canWrite("other_settings")} canEditPickRules={canWrite("pick_filter")} />;
+        canEditExchange={canWrite("other_settings")} canEditPickRules={canEditPickRules} />;
       case "chat": return <GameChat character={id} />;
       case "training": return <CharacterTraining key={`${id}:${canWrite("training_area")}`} {...gameplay("training_area")}>
         <Fields title="Active training area" character={character} fields={training} />
@@ -281,7 +282,8 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "attack": case "protection": return <SavedProfileSettings key={`${active}:${id}:${canWrite(active)}`}
         {...gameplay(active)} panel={active} expanded />;
       case "town": return <CharacterTown key={`${id}:${canWrite("town")}`} {...gameplay("town")} />;
-      case "pick-filter": return <CharacterPickFilter key={`${id}:${canWrite("pick_filter")}`} {...gameplay("pick_filter")} canEditGold={canWrite("town")} />;
+      case "pick-filter": return <CharacterPickFilter key={id} {...gameplay("pick_filter")}
+        canEditRules={canEditPickRules} canEditGold={canWrite("town")} />;
       case "conditions": return <div className="stack">
         <SavedProfileSettings key={`${id}:${canWrite("conditions")}`} {...gameplay("conditions")} panel="training" section="Conditions" />
       </div>;

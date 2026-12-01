@@ -28,7 +28,8 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
   const save = useProfileSave<Command>(id, csrf, canWrite);
   const path = `/api/characters/${encodeURIComponent(id)}/pick-rules/ez`;
   const query = useQuery({
-    queryKey: ["pick-rules-ez", id, character.pick_rules_revision, character.pick_rules_source, character.profile, character.pick_rules_ez],
+    queryKey: ["pick-rules-ez", id, character.pick_rules_revision, character.pick_rules_source,
+      character.profile, character.pick_rules_ez, character.pick_rules_edit],
     meta: { characterAccess: true },
     queryFn: () => api<Catalog>(path),
     refetchInterval: 15000,
@@ -46,7 +47,8 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
     && revision === character.pick_rules_revision && profile === character.profile && source === (character.pick_rules_source ?? null);
   const stale = draft !== null && (draft.expected_revision !== revision || draft.profile !== profile || draft.scope !== scope);
   const busy = save.blocked || preview.isPending;
-  const ready = canWrite && live && !stale && !busy && profile != null && revision != null;
+  const ready = canWrite && Boolean(csrf) && character.pick_rules_edit === true && live
+    && !stale && !busy && profile != null && revision != null;
   const editableGroups = data?.groups.filter((group) => group.matched > 0 && group.complete) ?? [];
 
   useEffect(() => {

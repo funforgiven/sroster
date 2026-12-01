@@ -66,7 +66,7 @@ fn snapshot(db: &Connection, viewer: i64, character: i64) -> Result<Snapshot> {
             unixepoch(c.received_at)>=unixepoch()-90,
             json_extract(c.latest,'$.pick_rules_revision'),f.rules,
             CASE WHEN {edit_scope} AND json_extract(c.latest,'$.pick_rules_edit')=1
-                AND json_extract(c.latest,'$.bot_controls')=1 THEN json_extract(c.latest,'$.profile') END,
+                THEN json_extract(c.latest,'$.profile') END,
             CASE WHEN i.id IS NOT NULL THEN json_extract(c.latest,'$.pick_rules_source') END
          FROM sroster_character c
          LEFT JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL

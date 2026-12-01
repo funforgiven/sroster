@@ -201,7 +201,7 @@ async fn ez_groups_preview_and_queue_the_same_revision_with_quest_storage_untouc
     let path = "/api/characters/1/pick-rules/ez";
     let revision = "d".repeat(64);
     let mut report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,"profile":"Hunt",
-        "bot_controls":true,"pick_rules_revision":revision,"pick_rules_edit":true,"pick_rules_ez":true});
+        "bot_controls":false,"pick_rules_revision":revision,"pick_rules_edit":true,"pick_rules_ez":true});
     let rows = json!([
         {"id":1,"ez_group":"hp","pick":false,"pet_pick":true,"sell":true,"store":true,"store_guild":false},
         {"id":2,"ez_group":"hp","pick":true,"pet_pick":false,"sell":false,"store":false,"store_guild":false},
@@ -383,7 +383,7 @@ async fn selected_item_edits_require_current_frame_access_and_observed_flags() {
         .body(Body::from(data.to_string())).unwrap();
     let report = |at, revision: &str, enabled| publisher("/v1/report", json!({
         "version":1,"server":"Legion","name":"Blade","at":at,"level":114,"profile":"Hunt",
-        "bot_controls":true,"pick_rules_revision":revision,"pick_rules_edit":enabled,
+        "bot_controls":false,"pick_rules_revision":revision,"pick_rules_edit":enabled,
     }));
     let frame = publisher("/v1/pick-rules", json!({
         "server":"Legion","name":"Blade","at":at,"revision":revision,
@@ -475,11 +475,14 @@ async fn selected_item_edits_require_current_frame_access_and_observed_flags() {
     assert!(claim().await.is_null());
     assert!(read().await["edit_profile"].is_null());
 
-    assert_eq!(api.clone().oneshot(report(at + 2, &revision, false)).await.unwrap().status(), 204);
+    assert_eq!(api.clone().oneshot(report(at + 2, &revision, true)).await.unwrap().status(), 204);
+    assert_eq!(queue(uuid::Uuid::new_v4(), edit.clone()).await.status(), 202);
+    assert_eq!(api.clone().oneshot(report(at + 3, &revision, false)).await.unwrap().status(), 204);
+    assert!(claim().await.is_null());
     assert_eq!(read().await["status"], "ready");
     assert!(read().await["edit_profile"].is_null());
     assert_eq!(queue(uuid::Uuid::new_v4(), edit.clone()).await.status(), 409);
-    assert_eq!(api.clone().oneshot(report(at + 3, &revision, true)).await.unwrap().status(), 204);
+    assert_eq!(api.clone().oneshot(report(at + 4, &revision, true)).await.unwrap().status(), 204);
     assert_eq!(queue(uuid::Uuid::new_v4(), edit.clone()).await.status(), 202);
     app.db(|db| {
         db.execute("UPDATE sroster_friendgrant SET access='read' WHERE character_id=1", [])?;

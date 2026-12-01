@@ -4927,7 +4927,7 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(self.plugin.edit_pick_filter(profile, current, bad))
         self.assertIsNone(self.plugin.pick_filter_fields({"Pick": {"Blues": ["Int"]}}))
 
-    def test_pick_rules_publish_only_the_opted_in_characters_item_columns(self):
+    def test_pick_rules_publish_only_enrolled_characters_and_allowlisted_item_columns(self):
         database = self.root / "Legion_Blade.db3"
         connection = sqlite3.connect(database)
         self.addCleanup(connection.close)
@@ -4958,10 +4958,15 @@ class PublisherTests(unittest.TestCase):
         with patch.object(self.plugin, "PICK_RULE_LIMIT", 1):
             self.assertIsNone(self.plugin.read_pick_rules("Legion", "Blade"))
 
-        config = {**self.config, "pick_rule_characters": [{"server": "Legion", "name": "Blade"}]}
+        blade = {"server": "Legion", "name": "Blade"}
+        bard = {"server": "Legion", "name": "Bard"}
+        self.assertEqual(self.plugin.pick_rule_access(self.config, bard), "off")
+        self.assertEqual(self.plugin.pick_rule_access({**self.config, "pick_rule_characters": []}, blade), "off")
+        legacy = {**self.config, "pick_rule_characters": [blade]}
+        self.assertEqual(self.plugin.pick_rule_access(legacy, blade), "read_only")
         with patch.object(self.plugin, "post") as post, patch.object(self.plugin.time, "monotonic", return_value=10):
             data = self.plugin.collect(self.plugin.get_character_data())
-            self.plugin.publish(config, data, {}, pick_rules_locale=self.plugin.VSRO)
+            self.plugin.publish(self.config, data, {}, pick_rules_locale=self.plugin.VSRO)
             revision = data["pick_rules_revision"]
             self.assertTrue(data["pick_rules_ez"])
             self.assertNotIn("pick_rules_bulk_edit", data)
@@ -4970,12 +4975,15 @@ class PublisherTests(unittest.TestCase):
                                        "revision": revision, "rows": expected}])
             self.assertNotIn("private", json.dumps(frames))
             post.reset_mock()
-            self.plugin.publish(config, data, {})
+            self.plugin.publish(legacy, data, {})
             self.assertEqual(data["pick_rules_revision"], revision)
             self.assertNotIn("pick_rules_ez", data)
             self.assertFalse(any(len(call.args) >= 3 and call.args[2] == "pick-rules" for call in post.call_args_list))
-            self.plugin.publish(self.config, data, {})
+            disabled = {**self.config, "pick_rule_access": [{**blade, "mode": "off"}]}
+            self.plugin.publish(disabled, data, {})
             self.assertNotIn("pick_rules_revision", data)
+            self.assertNotIn("pick_rules_source", data)
+            self.assertIsNone(self.plugin.pick_rules.snapshot)
         self.assertEqual(connection.execute("SELECT message FROM chat").fetchone(), ("private chat fixture",))
 
     def test_shared_pick_filter_uses_the_active_locale_and_keeps_personal_rules_separate(self):
@@ -5072,8 +5080,7 @@ class PublisherTests(unittest.TestCase):
                    (31,1,0,NULL,1,0,NULL,NULL,NULL,0,NULL,2);
         """)
         target = {"server": "Legion", "name": "Blade"}
-        config = {**self.config, "pick_rule_characters": [target],
-                  "command_characters": [{**target, "settings": ["pick_rules"]}]}
+        config = self.config
         self.plugin.CONFIG.write_text(json.dumps(config))
         me = self.plugin.get_character_data()
         self.plugin.get_profile.return_value = "Hunt"
@@ -5082,16 +5089,16 @@ class PublisherTests(unittest.TestCase):
         session = (scope, self.plugin.game_epoch)
         native_path = (str(profile), profile.name)
 
-        def report():
+        def report(settings=config):
             data = self.plugin.collect(me)
-            data["bot_controls"] = True
-            self.plugin.publish(config, data, {}, protection=native_path)
+            data["bot_controls"] = False
+            self.plugin.publish(settings, data, {}, protection=native_path)
             return data
 
-        def dispatch(params, claim=session):
+        def dispatch(params, claim=session, settings=config):
             job = {**target, "id": str(uuid4()), "action": "edit_pick_rules",
                    "expires": int(time.time()) + 50, "parameters": params, "_local_session": claim}
-            self.plugin.pending.put((config, target, job))
+            self.plugin.pending.put((settings, target, job))
             self.plugin.handle_command()
             self.assertEqual(worker.call_args.kwargs["kwargs"]["expected_credential"], scope[-1])
             return worker.call_args.kwargs["args"][-1]
@@ -5107,6 +5114,14 @@ class PublisherTests(unittest.TestCase):
                       "item_ids": [18, 22], "changes": {"pick": False, "sell": True, "store_guild": True,
                       "drop": True, "take_storage": True, "take_guild": False,
                       "take_quantity": 100_000, "pick_quantity": 0}}
+            paused = {**config, "pick_rule_access": [{**target, "mode": "read_only"}]}
+            self.plugin.CONFIG.write_text(json.dumps(paused))
+            read_only = report(paused)
+            self.assertEqual(read_only["pick_rules_revision"], initial["pick_rules_revision"])
+            self.assertNotIn("pick_rules_edit", read_only)
+            self.assertFalse(dispatch(params))
+            self.assertFalse(dispatch(params, settings=paused))
+            self.plugin.CONFIG.write_text(json.dumps(config))
             for update in ({"profile": "Other"}, {"expected_revision": "0" * 64}, {"item_ids": [18, 18]},
                            {"item_ids": [18, 31]}, {"item_ids": [18, 99]}, {"item_ids": [True]},
                            {"changes": {"sound": True}}, {"changes": {"pick": 0}}, {"changes": {"drop": 1}},

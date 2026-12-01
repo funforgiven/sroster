@@ -140,7 +140,8 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
   const source = page?.source ?? null;
   const facets = request.data?.facets;
   const categoryChoice = facets?.categories.find((choice) => choice.key === category);
-  const editProfile = category !== null && page?.status === "ready" && page.fresh && !request.error && character.online && canWrite && csrf
+  const editProfile = category !== null && page?.status === "ready" && page.fresh && !request.error
+    && character.online && character.pick_rules_edit === true && canWrite && csrf
     && typeof page.edit_profile === "string" && page.edit_profile === character.profile
     && page.revision === character.pick_rules_revision && source === (character.pick_rules_source ?? null)
     ? page.edit_profile : null;

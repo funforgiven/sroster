@@ -2691,10 +2691,28 @@ def character_rules_revision(session, route, rows, source=None):
     return None
 
 
+def pick_rule_access(config, me):
+    if not selected(config, me):
+        return "off"
+    overrides = config.get("pick_rule_access", [])
+    if not isinstance(overrides, list):
+        return "off"
+    for entry in overrides:
+        if matches([entry], me):
+            mode = entry.get("mode")
+            return mode if mode in ("edit", "read_only", "off") else "off"
+    if "pick_rule_characters" in config:
+        # Preserve configured allowlists and read-only installs from earlier publishers.
+        if not matches(config["pick_rule_characters"], me):
+            return "off"
+        if not setting_enabled(config, me, "pick_rules", "get_config_path"):
+            return "read_only"
+    return "edit"
+
+
 def can_edit_pick_rules(config, me, saved):
     return (isinstance(saved, dict) and type(saved.get("Shared Pick Filter")) is bool
-            and matches(config.get("pick_rule_characters"), me)
-            and setting_enabled(config, me, "pick_rules", "get_config_path"))
+            and callable(getattr(phBot, "get_config_path", None)) and pick_rule_access(config, me) == "edit")
 
 
 def pick_rule_edit_groups(groups):
@@ -2889,11 +2907,13 @@ class CharacterRulePublisher:
         self.snapshot = None
         self.delivered = None
 
-    def observe(self, config, data, scope, saved, *, read_args=None, revision_source=None, editable=True):
+    def observe(self, config, data, scope, saved, *, read_args=None, revision_source=None, enabled=None, editable=None):
         data.pop(self.revision_field, None)
         data.pop(self.edit_field, None)
         session = data.get("game_session")
-        if not session or not matches(config.get(self.config_key), data):
+        if enabled is None:
+            enabled = matches(config.get(self.config_key), data)
+        if not session or not enabled:
             if self.identity is not None:
                 self.reset(None)
             return
@@ -2916,7 +2936,9 @@ class CharacterRulePublisher:
         if self.snapshot is not None:
             data[self.revision_field] = self.snapshot[0]
             profile = data.get("profile")
-            if (editable and data.get("bot_controls") is True and valid_profile_name(profile)
+            if editable is None:
+                editable = data.get("bot_controls") is True
+            if (editable and valid_profile_name(profile)
                     and profile.casefold() != PROFILE_HOLD.casefold() and self.can_edit(config, data, saved)):
                 data[self.edit_field] = True
 
@@ -7113,12 +7135,13 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             data["stall_empty_item_maps"] = empty
     data.pop("pick_rules_source", None)
     pick_mode, pick_path, pick_edit = "unconfirmed", None, False
-    if matches(config.get("pick_rule_characters"), data):
+    pick_access = pick_rule_access(config, data)
+    if pick_access != "off":
         pick_mode, pick_path, pick_edit = pick_rule_source(config, data, profile, pick_rules_locale)
         data["pick_rules_source"] = pick_mode
     revision_source = (pick_rules_locale, str(pick_path)) if pick_mode == "locale_shared" else None
     pick_rules.observe(config, data, scope, profile, read_args=(pick_path, project_pick_rules),
-                       revision_source=revision_source, editable=pick_edit)
+                       revision_source=revision_source, enabled=pick_access != "off", editable=pick_edit)
     data.pop("pick_rules_bulk_edit", None)
     if data.get("pick_rules_edit") is True:
         data["pick_rules_bulk_edit"] = True
@@ -9611,9 +9634,12 @@ def handle_command():
         cfg = read_config()
         same_character = all(target[k] == cmd.get(k) == me.get(k) for k in ("server", "name"))
         actions = {"start_bot": start_bot, "stop_bot": stop_bot}
-        action = actions.get(cmd.get("action"))
-        if (not game_loading and cfg == config and matches(cfg.get("command_characters"), me) and same_character and selected(cfg, me)
-                and type(cmd.get("expires")) is int and time.time() < cmd["expires"]):
+        name = cmd.get("action")
+        action = actions.get(name)
+        if (not game_loading and cfg == config and same_character and selected(cfg, me)
+                and type(cmd.get("expires")) is int and time.time() < cmd["expires"]
+                and (pick_rule_access(cfg, me) == "edit" if name == "edit_pick_rules"
+                     else matches(cfg.get("command_characters"), me))):
             # phBot's native API must run on the plugin's event thread.
             if cmd.get("action") == "set_training_radius":
                 success = change_radius(cfg, me, cmd.get("parameters"))
@@ -9663,7 +9689,6 @@ def handle_command():
                 if success is None:
                     return
             elif cmd.get("parameters", {}) == {}:
-                name = cmd.get("action")
                 if action:
                     success = bool(action())
                 elif name in OPTIONAL_ACTIONS and action_enabled(cfg, me, name):
@@ -9872,7 +9897,7 @@ def event_loop():
         radar_publisher.tick(active_config, now)
     except (OSError, ValueError, TypeError, RuntimeError):
         pass
-    check_commands = (active_config.get("command_characters") and now >= next_poll
+    check_commands = ((active_config.get("command_characters") or pick_rules.snapshot is not None) and now >= next_poll
                       and not (command_worker and command_worker.is_alive()))
     check_routes = (active_config.get("route_characters") and now >= next_route_poll and now - last_route_attempt >= 5
                     and not (route_worker and route_worker.is_alive()) and pending_route.empty())
@@ -9888,7 +9913,8 @@ def event_loop():
             target = {"name": me["name"], "server": me["server"]}
             scope = event_scope(active_config, me["server"], me["name"], me.get("account_id"))
             session = (scope, game_epoch)
-            if check_commands and matches(active_config.get("command_characters"), me):
+            if check_commands and (matches(active_config.get("command_characters"), me)
+                                   or (pick_rules.snapshot is not None and pick_rule_access(active_config, me) == "edit")):
                 command_worker = threading.Thread(target=poll_command, args=(active_config, target, session), daemon=True)
                 command_worker.start()
             if check_routes and any(route_enabled(active_config, me, mode) for mode in ROUTE_CALLS):
