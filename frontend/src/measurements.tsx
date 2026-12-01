@@ -29,15 +29,17 @@ export function display(value: unknown): string {
 export function ItemTable({
   items,
   target,
+  showEquipmentDetails,
 }: {
   items: Item[];
   target?: Omit<CardTarget, "index">;
+  showEquipmentDetails?: boolean;
 }) {
   const t = useCopy(inventoryCopy);
   const locale = useLocale();
   return (
     <Suspense fallback={<p role="status" lang={locale}>{t("loadingInventory")}</p>}>
-      <InventoryTable items={items} target={target} />
+      <InventoryTable items={items} target={target} showEquipmentDetails={showEquipmentDetails} />
     </Suspense>
   );
 }
@@ -58,6 +60,7 @@ export function Inventory({ items }: { items?: Item[] | null }) {
 export const containerNames = {
   carried: "Carried bag",
   equipment: "Equipped items",
+  avatar: "Avatar",
   job_equipment: "Job equipment",
   job_pouch: "Job pouch",
   pickup_pet: "Pickup pet",
@@ -69,6 +72,7 @@ type Kind = keyof typeof containerNames;
 const inventoryTabs: Record<Kind, string> = {
   carried: "Inventory",
   equipment: "Equipment",
+  avatar: "Avatar",
   job_equipment: "Job",
   job_pouch: "Job Pouch",
   pickup_pet: "Pet",
@@ -138,12 +142,14 @@ export function CharacterInventory({
 }: {
   id: string; character: Character; csrf: string; canWrite: boolean; canEditExchange: boolean;
 }) {
+  const t = useCopy(inventoryCopy);
   const [kind, setKind] = useState<Kind | "exchange">("carried");
   const query = useCharacterContainers(id, kind !== "carried" && kind !== "exchange");
   const sample = kind === "exchange" ? undefined : query.data?.containers[kind];
   const { inventory: bag, received_at: receivedAt } = character;
   const canSort = canWrite && character.online && character.sort_controls === true;
   const carried = kind === "carried";
+  const avatar = kind === "avatar";
   const job = kind === "job_equipment";
   const items = carried ? bag : sample?.contents?.items;
   let content;
@@ -154,6 +160,7 @@ export function CharacterInventory({
       <ItemTable
         items={items}
         target={{ character: Number(id), source: kind }}
+        showEquipmentDetails={!avatar}
       />
     );
   else if (items)
@@ -161,6 +168,8 @@ export function CharacterInventory({
       <p>
         {job
           ? "No job equipment is worn."
+          : avatar
+          ? t("avatarEmpty")
           : kind === "guild"
           ? "The latest publisher read contained no guild items."
           : "This container is empty."}
@@ -168,6 +177,8 @@ export function CharacterInventory({
     );
   else if (!carried && query.isPending)
     content = <p role="status">Loading inventory…</p>;
+  else if (avatar)
+    content = <p>{t("avatarUnavailable")}</p>;
   else if (sample)
     content = (
       <p>
@@ -185,7 +196,7 @@ export function CharacterInventory({
         <Tabs.List className="actions inventory-tabs" aria-label="Inventory containers">
           {inventoryKinds.map((value) => (
             <Tabs.Tab key={value} value={value} className={buttonVariants({ variant: "outline" })}>
-              {inventoryTabs[value]}
+              {value === "avatar" ? t("avatar") : inventoryTabs[value]}
             </Tabs.Tab>
           ))}
           <Tabs.Tab value="exchange" className={buttonVariants({ variant: "outline" })}>Exchange</Tabs.Tab>

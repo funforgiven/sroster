@@ -9,7 +9,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
 };
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,9 +24,11 @@ const PUBLISHED_KINDS: &[&str] = &[
 ];
 const JOB_EQUIPMENT: &str = "job_equipment";
 const JOB_SLOT: u16 = 8;
+const AVATAR: &str = "avatar";
+const AVATAR_SLOTS: u16 = 5;
 
 pub(crate) fn is_kind(kind: &str) -> bool {
-    kind == JOB_EQUIPMENT || PUBLISHED_KINDS.contains(&kind)
+    matches!(kind, JOB_EQUIPMENT | AVATAR) || PUBLISHED_KINDS.contains(&kind)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -63,6 +65,10 @@ impl Container {
         (kind == "guild" || (self.gold.is_none() && !self.observed))
             && (!self.job_slot_observed || (kind == "equipment" && self.size == 13
                 && self.items.iter().all(|item| item.slot != JOB_SLOT || item.model.is_some())))
+            && (kind != AVATAR || (self.size == AVATAR_SLOTS
+                && self.items.iter().all(|item| item.model.is_some()
+                    && item.quantity == Some(1) && item.plus.is_none_or(|plus| plus <= 255)
+                    && item.durability.is_none())))
             && self.gold.is_none_or(|g| g <= 9_007_199_254_740_991)
             && self.size <= 2048
             && self.items.len() <= usize::from(self.size)
@@ -85,6 +91,48 @@ impl Container {
             items,
         })
     }
+
+    fn contents(mut self) -> String {
+        for item in self.items.iter_mut().filter(|item| item.model.is_none()) {
+            item.facts = None;
+        }
+        self.items.sort_by_key(|item| item.slot);
+        json!(self).to_string()
+    }
+}
+
+fn store(db: &Connection, scope: (i64, i64, Option<i64>), kind: &str, at: i64, contents: Option<&str>) -> Result<bool> {
+    let (character, installation, account) = scope;
+    let changed = db.execute(
+        "INSERT INTO inventory_containers(character,kind,installation,account,at,contents,changed_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?5) ON CONFLICT(character,kind) DO UPDATE SET
+           installation=excluded.installation,account=excluded.account,at=excluded.at,contents=excluded.contents,
+           changed_at=CASE WHEN inventory_containers.installation=excluded.installation
+             AND inventory_containers.account IS excluded.account AND inventory_containers.contents IS excluded.contents
+             THEN coalesce(inventory_containers.changed_at,inventory_containers.at) ELSE excluded.at END
+         WHERE inventory_containers.at<excluded.at",
+        params![character,kind,installation,account,at,contents],
+    )?;
+    Ok(changed == 1)
+}
+
+pub(crate) fn record_avatar(
+    db: &Connection,
+    scope: (i64, i64, Option<i64>),
+    report: &crate::telemetry::Report,
+    session: Option<&str>,
+    same_run: bool,
+) -> Result<()> {
+    let frame = report.measurements.get(AVATAR).filter(|_| scope.2.is_some() && session.is_some());
+    if !same_run || frame.is_none() {
+        db.execute("DELETE FROM inventory_containers WHERE character=?1 AND kind=?2", params![scope.0, AVATAR])?;
+    }
+    if let Some(frame) = frame {
+        let contents = Container::deserialize(frame).ok().filter(|container| container.valid(AVATAR))
+            .map(Container::contents);
+        store(db, scope, AVATAR, report.at, contents.as_deref())?;
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -122,24 +170,9 @@ pub async fn ingest(
         }
         for (kind, container) in containers {
             let observed_guild = kind == "guild" && container.as_ref().is_some_and(|c| c.observed || !c.items.is_empty() || c.gold.is_some_and(|g| g>0));
-            let contents = container.map(|mut value| {
-                for item in value.items.iter_mut().filter(|item| item.model.is_none()) {
-                    item.facts = None;
-                }
-                value.items.sort_by_key(|item| item.slot);
-                json!(value).to_string()
-            });
-            let accepted = tx.execute(
-                "INSERT INTO inventory_containers(character,kind,installation,account,at,contents,changed_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?5) ON CONFLICT(character,kind) DO UPDATE SET
-                   installation=excluded.installation,account=excluded.account,at=excluded.at,contents=excluded.contents,
-                   changed_at=CASE WHEN inventory_containers.installation=excluded.installation
-                     AND inventory_containers.account IS excluded.account AND inventory_containers.contents IS excluded.contents
-                     THEN coalesce(inventory_containers.changed_at,inventory_containers.at) ELSE excluded.at END
-                 WHERE inventory_containers.at<excluded.at",
-                params![character,kind,installation,account,report.target.at,contents],
-            )?;
-            if accepted == 1 && observed_guild {
+            let contents = container.map(Container::contents);
+            let accepted = store(&tx, (character, installation, account), &kind, report.target.at, contents.as_deref())?;
+            if accepted && observed_guild {
                 tx.execute(
                     "INSERT INTO guild_store_observations(character,installation,account,guild,at,changed_at,contents)
                      SELECT id,installation_id,account_id,json_extract(latest,'$.guild'),?2,?2,json_remove(?3,'$.observed')

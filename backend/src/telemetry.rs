@@ -671,6 +671,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     )?;
     crate::market::record_native(&tx, target, install, account, &report, session)?;
     crate::consignment::record(&tx, target, install, account, &report, session)?;
+    crate::containers::record_avatar(&tx, (target, install, account), &report, session, same_run.is_some())?;
     if let Some(premium) = premium {
         premium.record(&tx, target, now)?;
     }

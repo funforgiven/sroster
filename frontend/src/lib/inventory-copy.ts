@@ -2,6 +2,9 @@ import { historyCopy } from "./history-copy.ts";
 import type { Translation } from "./locale";
 
 export const inventoryCopy = {
+  avatar: ["Avatar", "Avatar", "Avatar", "Avatar", "Avatar"],
+  avatarEmpty: ["No avatar items are equipped.", "Takılı avatar eşyası yok.", "Keine Avatar-Gegenstände ausgerüstet.", "No hay objetos de avatar equipados.", "Nenhum item de avatar equipado."],
+  avatarUnavailable: ["Waiting for a confirmed avatar inventory.", "Doğrulanmış avatar envanteri bekleniyor.", "Warte auf ein bestätigtes Avatar-Inventar.", "Esperando un inventario de avatar confirmado.", "Aguardando um inventário de avatar confirmado."],
   item: historyCopy.item,
   model: historyCopy.model,
   drop: historyCopy.drop,

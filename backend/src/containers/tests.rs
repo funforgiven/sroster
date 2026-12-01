@@ -8,6 +8,74 @@ use tower::ServiceExt;
 use crate::{auth, router, tests::fixture};
 
 #[tokio::test]
+async fn current_avatar_container_is_private_and_distinguishes_empty_from_unavailable() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let credential = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 20;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [credential])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap().status();
+    let read = async |path: &str, session: &str| {
+        let response = api.clone().oneshot(Request::get(path)
+            .header(header::COOKIE, format!("sroster_session={session}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 32_768).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+    };
+    let first = "a".repeat(32);
+    let second = "b".repeat(32);
+    let report = |time, session: &str, avatar| json!({"version":1,"level":114,"server":"Legion","name":"Blade",
+        "at":time,"game_account_id":17,"game_session":session,"avatar":avatar});
+    let avatar_path = "/api/characters/1/containers";
+    let card_path = "/api/characters/1/cards/avatar/3";
+    let dress = json!({"slot":3,"name":"Native avatar","model":31,"quantity":1,"plus":7});
+    let contents = json!({"size":5,"items":[dress]});
+
+    assert_eq!(send("/v1/report", report(at, &first, contents.clone())).await, StatusCode::NO_CONTENT);
+    let (_, body) = read(avatar_path, &friend).await;
+    assert_eq!(body["containers"]["avatar"]["contents"], contents);
+    assert_eq!(body["containers"]["avatar"]["changed_at"], at);
+    assert_eq!(read(card_path, &friend).await.1["item"]["name"], "Native avatar");
+    assert_eq!(read(card_path, "").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(read("/api/items?q=avatar&source=on_character", &friend).await.1["items"][0]["source"], "avatar");
+    assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at,
+        "containers":{"avatar":null}})).await, StatusCode::BAD_REQUEST);
+    assert_eq!(send("/v1/report", report(at+1, &first, contents.clone())).await, StatusCode::NO_CONTENT);
+    assert_eq!(read(avatar_path, &friend).await.1["containers"]["avatar"]["changed_at"], at);
+
+    assert_eq!(send("/v1/report", report(at+2, &second, contents.clone())).await, StatusCode::NO_CONTENT);
+    assert_eq!(read(avatar_path, &friend).await.1["containers"]["avatar"]["changed_at"], at+2);
+    let bad_slots = json!({"size":5,"items":[dress,dress]});
+    assert_eq!(send("/v1/report", report(at+3, &second, bad_slots)).await, StatusCode::NO_CONTENT);
+    assert_eq!(read(avatar_path, &friend).await.1["containers"]["avatar"]["contents"], Value::Null);
+    assert_eq!(read(card_path, &friend).await.0, StatusCode::NOT_FOUND);
+    let empty = json!({"size":5,"items":[]});
+    assert_eq!(send("/v1/report", report(at+4, &second, empty.clone())).await, StatusCode::NO_CONTENT);
+    assert_eq!(read(avatar_path, &friend).await.1["containers"]["avatar"]["contents"], empty);
+    let mut older_publisher = report(at+5, &second, Value::Null);
+    older_publisher.as_object_mut().unwrap().remove("avatar");
+    assert_eq!(send("/v1/report", older_publisher).await, StatusCode::NO_CONTENT);
+    assert!(read(avatar_path, &friend).await.1["containers"].get("avatar").is_none());
+    assert_eq!(send("/v1/report", report(at+6, &second, contents)).await, StatusCode::NO_CONTENT);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(avatar_path, &friend).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read(card_path, &friend).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read("/api/items?q=avatar&source=avatar", &friend).await.1["items"], json!([]));
+}
+
+#[tokio::test]
 async fn confirmed_job_equipment_is_a_distinct_private_container() {
     let (_temp, app, reader) = fixture().await;
     let credential = format!("sroster_{}", auth::random());

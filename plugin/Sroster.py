@@ -4051,17 +4051,38 @@ STALL_SLOTS = 10
 
 
 def read_vsro_listing_item(data, offset):
-    if offset + 8 > len(data) or data[offset:offset + 4] != b"\x00" * 4:
-        return None  # Rental layouts need their own validated fixtures.
+    result = read_vsro_item_record(data, offset)
+    if result is not None:
+        end, item = result
+        return end, {key: item[key] for key in ("model", "name", "tid1", "tid2")}
+
+
+def read_vsro_item_record(data, offset, *, character_data=False):
+    if offset + 8 > len(data):
+        return None
+    rent = int.from_bytes(data[offset:offset + 4], "little")
+    if rent:
+        rent_bytes = {1: 10, 2: 8, 3: 16}.get(rent) if character_data else None
+        if rent_bytes is None:
+            return None
+        offset += rent_bytes
+        if offset + 8 > len(data):
+            return None
     model = int.from_bytes(data[offset + 4:offset + 8], "little")
     native = optional_read("get_item", model) if model else None
     if not isinstance(native, dict):
         return None
     offset += 8
-    kind = social_int(native.get("tid1"), 1, 3)
+    kind = social_int(native.get("tid1"), 1, 5 if character_data else 3)
     family = social_int(native.get("tid2"), 1, 255)
-    if kind == 1:
+    variant = social_int(native.get("tid3"), 0, 255)
+    item = {"model": model, "name": social_label(native.get("name")), "tid1": kind, "tid2": family}
+    if kind == 1 or (character_data and kind in (4, 5)):
         # Plus, variance, durability, then magic, socket and elixir arrays.
+        if offset + 13 > len(data):
+            return None
+        item["plus"] = data[offset]
+        item["durability"] = int.from_bytes(data[offset + 9:offset + 13], "little")
         offset += 13
         for tag, width in ((None, 8), (1, 9), (2, 9)):
             if tag is not None:
@@ -4074,9 +4095,12 @@ def read_vsro_listing_item(data, offset):
     elif kind == 3:
         if family is None:
             return None
-        offset += 2  # Count in the item record.
+        # Trading specialties carry either a 32-bit box quantity or an
+        # attributed 16-bit stack. Other stackable records start with u16.
+        if character_data and family == 8 and variant is None:
+            return None
+        offset += 4 if character_data and family == 8 and variant == 3 else 2
         if family in (11, 14):
-            variant = social_int(native.get("tid3"), 0, 255)
             if variant is None:
                 return None
             if family == 11 and variant in (1, 2):
@@ -4085,11 +4109,187 @@ def read_vsro_listing_item(data, offset):
                 if offset >= len(data):
                     return None
                 offset += 1 + data[offset] * 8
+        if character_data and family == 8:
+            offset = skip_vsro_string(data, offset)
+    elif character_data and kind == 2 and family in (1, 2, 3):
+        offset = skip_vsro_cos(data, offset, family, variant)
     else:
-        return None  # COS records vary with native pet state.
-    if offset > len(data):
         return None
-    return offset, {"model": model, "name": social_label(native.get("name")), "tid1": kind, "tid2": family}
+    if offset is None or offset > len(data):
+        return None
+    return offset, item
+
+
+def skip_vsro_string(data, offset):
+    if offset + 2 <= len(data):
+        length = int.from_bytes(data[offset:offset + 2], "little")
+        if offset + 2 + length <= len(data):
+            return offset + 2 + length
+
+
+def skip_vsro_cos(data, offset, family, variant):
+    if family in (2, 3):
+        return offset + 4  # Transformation model or magic cube count.
+    if offset >= len(data) or data[offset] not in (1, 2, 3, 4):
+        return None
+    if data[offset] == 1:
+        return offset + 1
+    if variant not in (1, 2, 3) or (offset := skip_vsro_string(data, offset + 5)) is None:
+        return None
+    if variant == 2:
+        offset += 4  # Active ability pet's remaining rental time.
+    if offset >= len(data):
+        return None
+    count = data[offset]
+    offset += 1
+    for _ in range(count):
+        if offset >= len(data) or data[offset] not in (0, 5, 6, 20):
+            return None
+        offset += 14 if data[offset] == 5 else 9
+    return offset
+
+
+CHARACTER_DATA_BEGIN, CHARACTER_DATA_PART, CHARACTER_DATA_END = 0x34A5, 0x3013, 0x34A6
+AVATAR_SLOTS = 5
+AVATAR_ITEM_FAMILIES = (13, 14)
+
+
+def vsro_avatar_login(data):
+    # vSRO 1.188's fixed character header precedes the variable-length bag.
+    offset = 60
+    if len(data) < offset + 2:
+        return None
+    model = int.from_bytes(data[4:8], "little")
+    size, count = data[offset:offset + 2]
+    if not model or size < BAG_START or count > size:
+        return None
+    offset += 2
+    seen = set()
+    for _ in range(count):
+        if offset >= len(data) or data[offset] >= size or data[offset] in seen:
+            return None
+        seen.add(data[offset])
+        row = read_vsro_item_record(data, offset + 1, character_data=True)
+        if row is None:
+            return None
+        offset = row[0]
+    if offset + 2 > len(data) or data[offset] != AVATAR_SLOTS or data[offset + 1] > AVATAR_SLOTS:
+        return None
+    count = data[offset + 1]
+    offset += 2
+    avatar = {}
+    for _ in range(count):
+        if offset >= len(data) or data[offset] >= AVATAR_SLOTS or data[offset] in avatar:
+            return None
+        slot = data[offset]
+        row = read_vsro_item_record(data, offset + 1, character_data=True)
+        if row is None:
+            return None
+        offset, item = row
+        if item["tid1"] != 1 or item["tid2"] not in AVATAR_ITEM_FAMILIES or item["name"] is None:
+            return None
+        avatar[slot] = {"slot": slot, "model": item["model"], "name": item["name"],
+                        "quantity": 1, "plus": item["plus"]}
+    return (model, avatar) if offset < len(data) else None
+
+
+class AvatarInventory:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.epoch = None
+        self.login = None
+        self.model = None
+        self.scope = None
+        self.slots = None
+        self.pending_equip = None
+
+    def capture_login(self, opcode, data):
+        if opcode == CHARACTER_DATA_BEGIN:
+            self.reset()
+            if not game_loading and not data and optional_read("get_locale") == VSRO:
+                try:
+                    config = read_config()
+                    if config and config.get("avatar_characters"):
+                        self.epoch, self.login = game_epoch, bytearray()
+                except (OSError, ValueError):
+                    pass
+        elif self.epoch == game_epoch and self.login is not None:
+            if opcode == CHARACTER_DATA_PART and isinstance(data, (bytes, bytearray)):
+                if len(self.login) + len(data) <= 65536:
+                    self.login.extend(data)
+                    return
+            if opcode == CHARACTER_DATA_END and not data:
+                decoded = vsro_avatar_login(self.login)
+                if decoded is not None:
+                    self.model, self.slots = decoded
+            self.login = None
+
+    @staticmethod
+    def bag_item(source):
+        bag = optional_read("get_inventory")
+        items = bag.get("items") if isinstance(bag, dict) else None
+        item = items[source] if isinstance(items, list) and BAG_START <= source < len(items) else None
+        model = social_int(item.get("model"), 1, 2**32 - 1) if isinstance(item, dict) else None
+        native = item_model(model) if model else {}
+        if native.get("tid1") != 1 or native.get("tid2") not in AVATAR_ITEM_FAMILIES or native.get("name") is None:
+            return None
+        result = {"model": model, "name": native["name"], "quantity": 1}
+        plus = social_int(item.get("plus"), 0, 255)
+        if plus is not None:
+            result["plus"] = plus
+        return result
+
+    def capture_equip_request(self, data):
+        if (self.epoch == game_epoch and self.slots is not None and isinstance(data, (bytes, bytearray))
+                and len(data) == 3 and data[0] == 0x24):
+            source = data[1]
+            self.pending_equip = (source, time.monotonic(), self.bag_item(source))
+
+    def capture_move(self, data):
+        if (self.epoch != game_epoch or self.slots is None or not isinstance(data, (bytes, bytearray))
+                or len(data) < 2):
+            return
+        pending, self.pending_equip = self.pending_equip, None
+        if data[0] != 1 or data[1] not in (0x23, 0x24):
+            return
+        if len(data) < 7 or data[4:6] != b"\x00\x00" or len(data) != 7 + data[6] * 5:
+            self.slots = None
+            return
+        slots = self.slots.copy()
+        source, destination = data[2:4]
+        if data[1] == 0x23:
+            removals = [(source, destination)]
+            for tag, source, destination, quantity in struct.iter_unpack("<BBBH", data[7:]):
+                if tag != 0x23 or quantity:
+                    self.slots = None
+                    return
+                removals.append((source, destination))
+            for source, destination in removals:
+                if source not in slots or destination < BAG_START:
+                    self.slots = None
+                    return
+                del slots[source]
+        else:
+            item = (pending[2] if pending and pending[0] == source
+                    and time.monotonic() - pending[1] <= 15 else None) or self.bag_item(source)
+            if data[6] or destination >= AVATAR_SLOTS or destination in slots or item is None:
+                self.slots = None
+                return
+            slots[destination] = {**item, "slot": destination}
+        self.slots = slots
+
+    def snapshot(self, config, me, scope, locale):
+        if (self.epoch != game_epoch or self.slots is None or me.get("model") != self.model
+                or scope[2] is None or locale != VSRO or not matches(config.get("avatar_characters"), me)
+                or (self.scope is not None and self.scope != scope)):
+            return None
+        self.scope = scope
+        return {"size": AVATAR_SLOTS, "items": list(self.slots.values())}
+
+
+avatar_inventory = AvatarInventory()
 
 
 def stall_listing_rows(data):
@@ -4450,12 +4650,23 @@ def party_loot_receipt(config, me, data):
     return {"label": item.get("name"), "amount": model, "party_loot": loot}
 
 
+def handle_silkroad(opcode, data):
+    if opcode == 0x7034 and not game_loading:
+        avatar_inventory.capture_equip_request(data)
+    return True
+
+
 def handle_joymax(opcode, data):
+    if opcode in (CHARACTER_DATA_BEGIN, CHARACTER_DATA_PART, CHARACTER_DATA_END):
+        avatar_inventory.capture_login(opcode, data)
+        return True
     if game_loading:
         return True
     frame = active_game_frame
-    if opcode == 0xB034 and frame is not None:
-        gold_storage_moves.capture((frame[0], game_epoch), data)
+    if opcode == 0xB034:
+        avatar_inventory.capture_move(data)
+        if frame is not None:
+            gold_storage_moves.capture((frame[0], game_epoch), data)
     elif opcode in STALL_OPCODES:
         session = stall_packet_session(opcode, data, frame)
         if session is not None and (receipt := stall_sales.capture(session, opcode, data)) is not None:
@@ -4586,6 +4797,7 @@ def disconnected():
     game_epoch += 1
     game_loading = True
     chat_capture.reset()
+    avatar_inventory.reset()
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
         active_game_frame = None
@@ -4600,6 +4812,7 @@ def connected():
     game_epoch += 1
     game_loading = True
     chat_capture.reset()
+    avatar_inventory.reset()
     active_game_frame = None
 
 
@@ -4609,6 +4822,7 @@ def joined_game():
     disconnect_request = None
     game_epoch += 1
     chat_capture.reset()
+    avatar_inventory.reset()
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
     game_loading = False
@@ -7182,6 +7396,10 @@ def event_loop():
                     locale = me.get("locale")
                     if type(locale) is not int:
                         locale = optional_read("get_locale")
+                    if locale == VSRO and matches(active_config.get("avatar_characters"), me):
+                        payload["avatar"] = avatar_inventory.snapshot(active_config, me, session[0], locale)
+                    else:
+                        avatar_inventory.reset()
                     if party_loot_enabled(active_config, me, locale):
                         payload["party_loot_observation"] = True
                     premium_timer = premium.sample(session, active_config, me, locale)

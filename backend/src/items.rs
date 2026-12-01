@@ -93,7 +93,7 @@ pub async fn search(
         UNION ALL
         SELECT c.id,c.server,c.name,s.kind,s.at,json_extract(s.contents,'$.items')
         FROM visible c JOIN inventory_containers s ON s.character=c.id AND s.installation=c.installation_id AND s.account IS c.account_id
-        WHERE ?2='all' OR ?2=s.kind OR (?2='on_character' AND s.kind IN ('equipment','job_equipment','job_pouch','pickup_pet','transport'))
+        WHERE ?2='all' OR ?2=s.kind OR (?2='on_character' AND s.kind IN ('equipment','job_equipment','job_pouch','avatar','pickup_pet','transport'))
     ), slots AS (
         SELECT c.id,c.server,c.name,c.source,c.at,j.value AS item FROM containers c,json_each(c.items) j
         UNION ALL
