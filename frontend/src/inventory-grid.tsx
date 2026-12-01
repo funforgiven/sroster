@@ -40,7 +40,7 @@ const equipmentRightSlots = [
   { slot: 12, label: "Ring (right)", short: "Ring" },
 ] as const;
 
-const avatarSlotLabels = ["Hat", "Dress", "Attach", "Flag", "Spirit"] as const;
+const avatarLabels = { hat: "Hat", dress: "Dress", attachment: "Attachment", flag: "Flag", spirit: "Spirit" };
 
 function SlotTile({
   item,
@@ -134,8 +134,7 @@ export function EquipmentPaperdoll({
   }, [equipment]);
   const jobItem = jobEquipment?.find((item) => item.slot === 8) ?? bySlot.get(8);
   const jobSource = jobEquipment?.some((item) => item.slot === 8) ? "job_equipment" : "equipment";
-  const spiritItem = avatar?.find((item) => item.slot === 4)
-    ?? avatar?.find((item) => /devil.?s spirit|angel.?s spirit/i.test(item.name));
+  const spiritItem = avatar?.find((item) => item.avatar_kind === "spirit");
   const equipTarget = { character: characterId, source: "equipment" };
 
   return (
@@ -287,15 +286,16 @@ export function SlotGrid({
           const relative = start + index;
           const slot = offset + relative;
           const locked = relative >= capacity;
-          const avatarName = kind === "avatar" ? avatarSlotLabels[relative] : undefined;
+          const item = locked ? undefined : bySlot.get(slot);
+          const avatarName = kind === "avatar" && item?.avatar_kind ? avatarLabels[item.avatar_kind] : undefined;
           return (
             <SlotTile
               key={slot}
-              item={locked ? undefined : bySlot.get(slot)}
+              item={item}
               target={target}
               locked={locked}
               emptyLabel={avatarName ?? (kind === "job_equipment" && relative === 0 ? "Job suit" : `Slot ${slot}`)}
-              emptyShort={avatarName ?? (kind === "job_equipment" && relative === 0 ? "Job" : undefined)}
+              emptyShort={kind === "job_equipment" && relative === 0 ? "Job" : undefined}
               onPickRules={onPickRules}
             />
           );

@@ -257,6 +257,27 @@ async fn native_stall_item_details_follow_private_slot_identity() {
 }
 
 #[tokio::test]
+async fn spirit_listings_keep_blue_attributes_without_a_durability_value() {
+    let t = MarketTest::new().await;
+    let session = "a".repeat(32);
+    let stock = json!({"open":true,"items":[
+        {"slot":0,"model":94,"name":"Listed spirit","tid1":1,"tid2":14,"quantity":1,"total_gold":100},
+    ]});
+    let detail = json!({"slot":0,"model":94,"plus":2,"roll_source":{"family":14,"blue_options":1,
+        "blue_attributes":[{"id":321,"label":"Strength 3 Increase"}]}});
+    let mut old_detail = detail.clone();
+    old_detail["durability"] = json!(0x80000064u32);
+    for (at, detail) in [(1, old_detail), (2, detail)] {
+        assert_eq!(t.native_with_details(at, &session, stock.clone(), Some(json!([detail]))).await, 204);
+        let items = t.get(STALL, &t.friend).await.1;
+        let spirit = &items["items"][0];
+        assert_eq!(spirit["plus"], 2);
+        assert_eq!(spirit["blue_attributes"][0]["label"], "Strength 3 Increase");
+        assert!(spirit.get("durability").is_none());
+    }
+}
+
+#[tokio::test]
 async fn stall_privacy_consent_and_scope_follow_the_current_character() {
     let t = MarketTest::new().await;
     let stock = t.frame(json!([item(3, "Épée", "weapons", 75)]));

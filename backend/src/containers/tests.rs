@@ -218,22 +218,36 @@ async fn current_avatar_container_is_private_and_distinguishes_empty_from_unavai
         "at":time,"game_account_id":17,"game_session":session,"avatar":avatar});
     let avatar_path = "/api/characters/1/containers";
     let card_path = "/api/characters/1/cards/avatar/3";
-    let dress = json!({"slot":3,"name":"Native avatar","model":31,"quantity":1,"plus":7});
-    let contents = json!({"size":5,"items":[dress]});
+    let dress = json!({"slot":3,"name":"Native avatar","model":31,"quantity":1,"plus":7,"avatar_kind":"dress"});
+    let label = json!([{"id":321,"label":"Strength 7 Increase"}]);
+    let mut observed = dress.clone();
+    observed["roll_source"] = json!({"family":13,"variance":31,"blue_options":2,"blue_attributes":label});
+    let frame = json!({"size":5,"items":[observed]});
+    let mut projected = dress.clone();
+    projected["blue_options"] = json!(2);
+    projected["blue_attributes"] = label;
+    let contents = json!({"size":5,"items":[projected]});
 
-    assert_eq!(send("/v1/report", report(at, &first, contents.clone())).await, StatusCode::NO_CONTENT);
+    assert_eq!(send("/v1/report", report(at, &first, frame.clone())).await, StatusCode::NO_CONTENT);
     let (_, body) = read(avatar_path, &friend).await;
     assert_eq!(body["containers"]["avatar"]["contents"], contents);
     assert_eq!(body["containers"]["avatar"]["changed_at"], at);
-    assert_eq!(read(card_path, &friend).await.1["item"]["name"], "Native avatar");
+    let card = read(card_path, &friend).await.1;
+    assert_eq!(card["item"]["name"], "Native avatar");
+    assert_eq!(card["item"]["blue_attributes"], contents["items"][0]["blue_attributes"]);
+    for field in ["stat_rolls", "roll_source", "durability"] {
+        assert!(card["item"].get(field).is_none());
+    }
     assert_eq!(read(card_path, "").await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(read("/api/items?q=avatar&source=on_character", &friend).await.1["items"][0]["source"], "avatar");
+    let search = read("/api/items?q=avatar&source=on_character", &friend).await.1;
+    assert_eq!(search["items"][0]["source"], "avatar");
+    assert_eq!(search["items"][0]["item"]["blue_options"], 2);
     assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at,
         "containers":{"avatar":null}})).await, StatusCode::BAD_REQUEST);
-    assert_eq!(send("/v1/report", report(at+1, &first, contents.clone())).await, StatusCode::NO_CONTENT);
+    assert_eq!(send("/v1/report", report(at+1, &first, frame.clone())).await, StatusCode::NO_CONTENT);
     assert_eq!(read(avatar_path, &friend).await.1["containers"]["avatar"]["changed_at"], at);
 
-    assert_eq!(send("/v1/report", report(at+2, &second, contents.clone())).await, StatusCode::NO_CONTENT);
+    assert_eq!(send("/v1/report", report(at+2, &second, frame.clone())).await, StatusCode::NO_CONTENT);
     assert_eq!(read(avatar_path, &friend).await.1["containers"]["avatar"]["changed_at"], at+2);
     let bad_slots = json!({"size":5,"items":[dress,dress]});
     assert_eq!(send("/v1/report", report(at+3, &second, bad_slots)).await, StatusCode::NO_CONTENT);
@@ -246,7 +260,11 @@ async fn current_avatar_container_is_private_and_distinguishes_empty_from_unavai
     older_publisher.as_object_mut().unwrap().remove("avatar");
     assert_eq!(send("/v1/report", older_publisher).await, StatusCode::NO_CONTENT);
     assert!(read(avatar_path, &friend).await.1["containers"].get("avatar").is_none());
-    assert_eq!(send("/v1/report", report(at+6, &second, contents)).await, StatusCode::NO_CONTENT);
+    let mut unmatched = frame.clone();
+    unmatched["items"][0]["roll_source"]["family"] = json!(14);
+    assert_eq!(send("/v1/report", report(at+6, &second, unmatched)).await, StatusCode::NO_CONTENT);
+    assert_eq!(read(avatar_path, &friend).await.1["containers"]["avatar"]["contents"]["items"][0], dress);
+    assert_eq!(send("/v1/report", report(at+7, &second, frame)).await, StatusCode::NO_CONTENT);
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
         Ok(())

@@ -2861,17 +2861,29 @@ class PublisherTests(unittest.TestCase):
         names = {
             90: {"name": "Native potion", "tid1": 3, "tid2": 1},
             91: {"name": "Native pet", "tid1": 2, "tid2": 1, "tid3": 2},
-            92: {"name": "Native dress", "tid1": 1, "tid2": 13},
-            93: {"name": "Native attachment", "tid1": 1, "tid2": 13},
-            94: {"name": "Native spirit", "tid1": 1, "tid2": 14},
+            92: {"name": "Native dress", "tid1": 1, "tid2": 13, "tid3": 2, "servername": "ITEM_NATIVE_DRESS"},
+            93: {"name": "Native attachment", "tid1": 1, "tid2": 13, "tid3": 3, "servername": "ITEM_NATIVE_ATTACH"},
+            94: {"name": "Native spirit", "tid1": 1, "tid2": 14, "tid3": 1, "servername": "ITEM_NATIVE_SPIRIT"},
         }
+        catalog = plugin.ItemCatalog({(model, names[model]["servername"]): False for model in (92, 93, 94)}, {
+            321: ("Strength", "Strength %1 Increase (+%2%)"),
+        }, {})
+
+        def wear_record(model, plus, word, strength, rent=0):
+            attributes = b"" if strength is None else struct.pack("<II", 321, strength)
+            rental = struct.pack("<I", rent) + (bytes(10) if rent else b"")
+            return (rental + struct.pack("<IBQIB", model, plus, 31, word, int(bool(attributes)))
+                    + attributes + b"\x01\x00\x02\x00")
+
         header = bytes(4) + struct.pack("<I", me["model"]) + bytes(52)
         potion = struct.pack("<BIIH", 14, 0, 90, 3)
         pet = struct.pack("<BIIBIH", 15, 0, 91, 2, 1200, 3) + b"Pet" + struct.pack("<IB", 60, 0)
-        dress = struct.pack("<BI", 2, 1) + bytes(10) + struct.pack("<IBQI", 92, 4, 0, 0) + b"\x00\x01\x00\x02\x00"
-        attachment = struct.pack("<BIIBQI", 3, 0, 93, 0, 0, 0) + b"\x00\x01\x00\x02\x00"
-        login = header + b"\x20\x02" + potion + pet + b"\x05\x02" + dress + attachment + b"\x00\x01"
+        spirit = b"\x0d" + wear_record(94, 2, 0x80000064, 3)
+        dress = b"\x02" + wear_record(92, 4, 0, 5, rent=1)
+        attachment = b"\x03" + wear_record(93, 0, 0, None)
+        login = header + b"\x20\x03" + spirit + potion + pet + b"\x05\x02" + dress + attachment + b"\x00\x01"
         empty = header + b"\x20\x00\x05\x00\x00"
+        native = plugin.character_inventory
 
         def receive_login(body):
             plugin.handle_joymax(0x34A5, b"")
@@ -2879,33 +2891,72 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0x3013, body[49:])
             plugin.handle_joymax(0x34A6, b"")
 
-        def snapshot():
-            return plugin.character_inventory.snapshot(config, me, scope, plugin.VSRO)
+        def snapshot(publisher=config):
+            return native.snapshot(publisher, me, scope, plugin.VSRO)
+
+        def bag_rows(*slots):
+            rows = [plugin.slot_item(slot, bag[slot]) for slot in slots]
+            native.project_rolls(config, me, scope, plugin.VSRO, native.rolls, rows)
+            return rows
+
+        def blue(family, strength=None):
+            source = {"family": family, "blue_options": int(strength is not None)}
+            if strength is not None:
+                source["blue_attributes"] = [{"id": 321, "label": f"Strength {strength} Increase"}]
+            return source
+
+        bag = [None] * 18
+        bag[13] = {"model": 94, "name": "Unverified bag label", "plus": 2, "quantity": 1, "durability": 0x80000064}
+        plugin.get_inventory.return_value = {"items": bag}
 
         with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True), \
-             patch.object(plugin.phBot, "get_item", side_effect=names.get, create=True):
+             patch.object(plugin.phBot, "get_item", side_effect=names.get, create=True), \
+             patch.object(plugin, "read_item_catalog", return_value=catalog):
             self.assertIsNone(snapshot())
             plugin.joined_game()
             receive_login(login)
+            basic = [
+                {"slot": 2, "model": 92, "name": "Native dress", "quantity": 1, "plus": 4, "avatar_kind": "dress"},
+                {"slot": 3, "model": 93, "name": "Native attachment", "quantity": 1, "plus": 0, "avatar_kind": "attachment"},
+            ]
             self.assertEqual(snapshot(), {"size": 5, "items": [
-                {"slot": 2, "model": 92, "name": "Native dress", "quantity": 1, "plus": 4},
-                {"slot": 3, "model": 93, "name": "Native attachment", "quantity": 1, "plus": 0},
+                dict(basic[0], code="ITEM_NATIVE_DRESS", facts={"rare": False}, roll_source=blue(13, 5)),
+                dict(basic[1], code="ITEM_NATIVE_ATTACH", facts={"rare": False}, roll_source=blue(13)),
             ]})
+            self.assertEqual(snapshot(dict(config, equipment_roll_characters=[]))["items"], basic)
+            with patch.object(plugin, "read_item_catalog", return_value=None):
+                self.assertEqual(snapshot()["items"][0]["roll_source"], {"family": 13, "blue_options": 1})
             self.assertIsNone(plugin.character_inventory.snapshot(config, {**me, "model": 1908}, scope, plugin.VSRO))
             self.assertIsNone(plugin.character_inventory.snapshot(config, me, (*scope[:-1], b"different"), plugin.VSRO))
             plugin.handle_joymax(0xB034, b"\x02\x34\x12")
             self.assertEqual(len(snapshot()["items"]), 2)
             plugin.handle_joymax(0xB034, bytes((1, 0x23, 2, 16, 0, 0, 1, 0x23, 3, 17, 0, 0)))
             self.assertEqual(snapshot(), {"size": 5, "items": []})
-            slots = [None] * 16
-            slots[13] = {"model": 94, "name": "Unverified bag label", "plus": 2}
-            plugin.get_inventory.return_value = {"items": slots}
+            bag[16] = {"model": 92, "name": "Native dress", "plus": 4, "quantity": 1}
+            bag[17] = {"model": 93, "name": "Native attachment", "plus": 0, "quantity": 1}
+            spirit_row, dress_row, attachment_row = bag_rows(13, 16, 17)
+            self.assertNotIn("durability", spirit_row)
+            self.assertEqual(spirit_row["roll_source"], blue(14, 3))
+            self.assertEqual(dress_row["roll_source"], blue(13, 5))
+            self.assertEqual(attachment_row["roll_source"], blue(13))
+            plugin.handle_joymax(0x34AA, b"\x02\x34\x12")
+            self.assertEqual(bag_rows(16)[0]["roll_source"], blue(13, 5))
+            plugin.handle_joymax(0x34AA, b"\x01\x01\x10" + wear_record(92, 4, 0, 8))
+            self.assertEqual(bag_rows(16)[0]["roll_source"], blue(13, 8))
             self.assertTrue(plugin.handle_silkroad(0x7034, bytes((0x24, 13, 4))))
-            slots[13] = None  # phBot can process the move before the callback.
-            plugin.handle_joymax(0xB034, bytes((1, 0x24, 13, 4, 0, 0, 0)))
+            bag[13] = None  # phBot can process the move before the callback.
+            plugin.handle_joymax(0xB034, bytes((1, 0x24, 13, 0, 0, 0, 0)))
+            plugin.handle_joymax(0xB034, bytes((1, 0x24, 16, 4, 0, 0, 0)))
             self.assertEqual(snapshot()["items"], [
-                {"slot": 4, "model": 94, "name": "Native spirit", "quantity": 1, "plus": 2},
+                {"slot": 0, "model": 94, "name": "Native spirit", "quantity": 1, "plus": 2,
+                 "avatar_kind": "spirit", "code": "ITEM_NATIVE_SPIRIT", "facts": {"rare": False}, "roll_source": blue(14, 3)},
+                dict(basic[0], slot=4, code="ITEM_NATIVE_DRESS", facts={"rare": False}, roll_source=blue(13, 8)),
             ])
+            self.assertTrue(plugin.handle_silkroad(0x7034, bytes((0x24, 17, 1))))
+            plugin.handle_joymax(0x34AA, b"\x01\x01\x11" + wear_record(93, 0, 0, 9))
+            bag[17] = None  # A changed observation makes the older outgoing hint unfit for detail.
+            plugin.handle_joymax(0xB034, bytes((1, 0x24, 17, 1, 0, 0, 0)))
+            self.assertEqual(snapshot()["items"][-1], dict(basic[1], slot=1))
             plugin.handle_joymax(0xB034, bytes((1, 0x24, 14, 3, 0, 0, 0)))
             self.assertIsNone(snapshot())
             receive_login(login[:70])

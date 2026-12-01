@@ -635,7 +635,13 @@ In the final pass, compare first unopened, empty and populated chests; move two 
 
 The publisher now retains native option counts and values from the same exact slot records used for white rolls. It resolves option labels and magnitudes through the server's phBot catalog. Supported elixir and stone replies replace the affected slot's observation, including a failed fuse that returns a complete equipment record. Inventory, private search and item cards retain resolved attributes and their observed count. The qualified trade transport layout supplies cargo quantities and model IDs. Its record has no equipment variance or magic-option array. phBot's Transport projection remains the source for that cargo. [Blue attribute contract](docs/api.md#blue-attributes-on-carried-and-stored-gear) · [Transport source](docs/api.md#trade-transport-cargo)
 
-In the final pass, compare a worn item, two carried items of the same model, and a transferred pet or storage item with the game. Check the zero count, a missing catalog row, a partial label set, a blue-only reroll, a failed fuse, an older publisher and the card and picture after revocation. Exercise the report limits with translated labels. Native blue quality percentages, Avatar instance records, and enhanced absolute white values remain separate checks.
+In the final pass, compare a worn item, two carried items of the same model, and a transferred pet or storage item with the game. Check the zero count, a missing catalog row, a partial label set, a blue-only reroll, a failed fuse, an older publisher and the card and picture after revocation. Exercise the report limits with translated labels. Native blue quality percentages and enhanced absolute white values remain separate checks.
+
+#### Native Avatar equipment details — 2026-12-02
+
+The publisher reads the item type and any qualified blue options from the five-slot native login block. It tracks exact bag and avatar storage indices across equip and compound unequip, including when phBot clears the bag before the incoming callback. The server’s acknowledged destination controls the move. A complete blacksmith reply refreshes the affected bag slot. The scoped Avatar grid, equipment paperdoll, search and item cards accept the native metadata. The paperdoll identifies the Spirit by type. [Avatar protocol and access rules](docs/api.md#avatar-inventory)
+
+The written checks exercise a rented dress, a compound unequip, a native option addition, both callback orders, an unexpected destination, a missing label catalog, the detail opt-out and private card revocation. In the final pass, compare exact Avatar and carried attributes with Legion and verify a populated Spirit slot, including its period word staying out of durability. White variance for Avatar and Spirit, and any future expiry display, require their own verified interpretation on Legion.
 
 #### Native private stall equipment details — 2026-12-02
 

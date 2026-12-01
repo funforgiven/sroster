@@ -1608,7 +1608,7 @@ def item_model(model):
     native = optional_read("get_item", model)
     if not isinstance(native, dict) or not native:
         return {}
-    known = {field: value for field in ("tid1", "tid2")
+    known = {field: value for field in ("tid1", "tid2", "tid3")
              if (value := social_int(native.get(field), 0, 255)) is not None}
     code = native.get("servername")
     if valid_label(code, 128):
@@ -1660,7 +1660,10 @@ def slot_item(slot, item, catalog=None):
     model = item.get("model")
     if type(model) is int and 0 < model <= 2**32 - 1:
         row["model"] = model
-        facts = item_facts(model, item_model(model), item.get("servername"), catalog)
+        native = item_model(model)
+        if native.get("tid1") == 1 and native.get("tid2") == SPIRIT_ITEM_FAMILY:
+            row.pop("durability", None)
+        facts = item_facts(model, native, item.get("servername"), catalog)
         if facts:
             row["facts"] = facts
     return row
@@ -2269,7 +2272,9 @@ def native_magic_attributes(catalog, model, code, records):
 
 
 def equipment_instance_source(item, catalog):
-    source = {"family": item.family, "variance": item.variance, "blue_options": item.blue_options}
+    source = {"family": item.family, "blue_options": item.blue_options}
+    if item.family in ROLL_ITEM_FAMILIES:
+        source["variance"] = item.variance
     attributes = native_magic_attributes(catalog, item.model, item.code, item.blue_records)
     if attributes:
         source["blue_attributes"] = attributes
@@ -3918,6 +3923,11 @@ def post(config, data, route="report", expected_credential=None):
         if len(body) > 65536:
             data.pop("stall_item_details")
             body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and isinstance(data.get("avatar"), dict):
+        avatar = data["avatar"]
+        trimmed = without_inventory_blue_labels(avatar["items"])
+        data = {**data, "avatar": dict(avatar, items=trimmed)}
+        body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and any(
         "blue_attributes" in row.get("roll_source", {}) for row in data.get("inventory", [])
     ):
@@ -4450,12 +4460,15 @@ def read_vsro_item_record(data, offset, *, character_data=False, equipment_optio
     family = social_int(native.get("tid2"), 1, 255)
     variant = social_int(native.get("tid3"), 0, 255)
     item = {"model": model, "name": social_label(native.get("name")), "tid1": kind, "tid2": family}
+    if kind == 1 and (avatar_kind := native_avatar_kind(family, variant)) is not None:
+        item["avatar_kind"] = avatar_kind
     if kind == 1 or (character_data and kind in (4, 5)):
-        # Plus, variance, durability, then magic, socket and elixir arrays.
+        # Plus, variance and the family-specific data word, then the option arrays.
         if offset + 13 > len(data):
             return None
         item["plus"] = data[offset]
-        item["durability"] = int.from_bytes(data[offset + 9:offset + 13], "little")
+        if kind != 1 or family != SPIRIT_ITEM_FAMILY:
+            item["durability"] = int.from_bytes(data[offset + 9:offset + 13], "little")
         if (character_data or equipment_options) and kind == 1:
             item["variance"] = int.from_bytes(data[offset + 1:offset + 9], "little")
             item["code"] = social_label(native.get("servername"), 128)
@@ -4778,9 +4791,12 @@ def skip_vsro_cos(data, offset, family, variant):
 
 CHARACTER_DATA_BEGIN, CHARACTER_DATA_PART, CHARACTER_DATA_END = 0x34A5, 0x3013, 0x34A6
 AVATAR_SLOTS = 5
-AVATAR_ITEM_FAMILIES = (13, 14)
+SPIRIT_ITEM_FAMILY = 14
+AVATAR_ITEM_FAMILIES = (13, SPIRIT_ITEM_FAMILY)
+AVATAR_WEARABLE_KINDS = {1: "hat", 2: "dress", 3: "attachment", 4: "flag"}
 ROLL_ITEM_FAMILIES = frozenset((1, 2, 3, 4, 5, 6, 9, 10, 11, 12))
 RolledItem = namedtuple("RolledItem", "model plus family variance code blue_options blue_records")
+AvatarItem = namedtuple("AvatarItem", "model name plus kind instance")
 InventoryRolls = namedtuple("InventoryRolls", "player pet chests")
 PetInventoryRolls = namedtuple("PetInventoryRolls", "uid model slots")
 ChestInventoryRolls = namedtuple("ChestInventoryRolls", "target capacity slots empty opened")
@@ -4798,6 +4814,15 @@ CHEST_MOVES = {
 }
 NPC_CLOSE_RESULT = 0xB04B
 CHEST_FRAME_SECONDS = 15
+BAG_TO_AVATAR, AVATAR_TO_BAG = 0x24, 0x23
+AVATAR_OPTION_RESULT = 0x34AA
+
+
+def native_avatar_kind(family, variant):
+    if family == 13:
+        return AVATAR_WEARABLE_KINDS.get(variant)
+    if family == SPIRIT_ITEM_FAMILY:
+        return "spirit"
 
 
 def equipment_observation(item):
@@ -4807,7 +4832,7 @@ def equipment_observation(item):
 
 
 def rolled_item(item):
-    if item and item["tid2"] in ROLL_ITEM_FAMILIES:
+    if item and (item["tid2"] in ROLL_ITEM_FAMILIES or item["tid2"] in AVATAR_ITEM_FAMILIES):
         return equipment_observation(item)
 
 
@@ -4861,9 +4886,31 @@ def vsro_character_inventory(data):
         offset, item = row
         if item["tid1"] != 1 or item["tid2"] not in AVATAR_ITEM_FAMILIES or item["name"] is None:
             return None
-        avatar[slot] = {"slot": slot, "model": item["model"], "name": item["name"],
-                        "quantity": 1, "plus": item["plus"]}
+        avatar[slot] = AvatarItem(item["model"], item["name"], item["plus"],
+                                  item.get("avatar_kind"), equipment_observation(item))
     return (model, avatar, rolls) if offset < len(data) else None
+
+
+def avatar_moves(data):
+    if len(data) < 7 or data[4:6] != b"\0\0" or len(data) != 7 + data[6] * 5:
+        return None
+    operation = data[1]
+    source, destination = data[2:4]
+    if operation == BAG_TO_AVATAR:
+        if data[6] == 0 and BAG_START <= source < 0xFE and destination < AVATAR_SLOTS:
+            return [(source, destination)]
+        return None
+    if operation != AVATAR_TO_BAG:
+        return None
+    moves = [(source, destination)]
+    for tag, source, destination, quantity in struct.iter_unpack("<BBBH", data[7:]):
+        if tag != AVATAR_TO_BAG or quantity:
+            return None
+        moves.append((source, destination))
+    if (len({source for source, _ in moves}) == len(moves)
+            and len({destination for _, destination in moves}) == len(moves)
+            and all(source < AVATAR_SLOTS and BAG_START <= destination < 0xFE for source, destination in moves)):
+        return moves
 
 
 class CharacterInventory:
@@ -4875,6 +4922,7 @@ class CharacterInventory:
         self.login = None
         self.model = None
         self.scope = None
+        self.login_publisher = None
         self.slots = None
         self.pending_equip = None
         self.roll_state = None
@@ -4888,9 +4936,10 @@ class CharacterInventory:
             if not game_loading and not data and optional_read("get_locale") == VSRO:
                 try:
                     config = read_config()
-                    if any_reporters_allowed(config, "equipment_roll_characters"):
-                        self.roll_publisher = event_scope(config, None, None, None)[3:]
-                    if self.roll_publisher is not None or any_reporters_allowed(config, "avatar_characters"):
+                    roll_allowed = any_reporters_allowed(config, "equipment_roll_characters")
+                    if roll_allowed or any_reporters_allowed(config, "avatar_characters"):
+                        self.login_publisher = event_scope(config, None, None, None)[3:]
+                        self.roll_publisher = self.login_publisher if roll_allowed else None
                         self.epoch, self.login = game_epoch, bytearray()
                 except (OSError, ValueError, KeyError):
                     pass
@@ -4907,8 +4956,7 @@ class CharacterInventory:
                         self.roll_state = InventoryRolls(rolls, None, {})
             self.login = None
 
-    @staticmethod
-    def bag_item(source):
+    def bag_item(self, source):
         bag = optional_read("get_inventory")
         items = bag.get("items") if isinstance(bag, dict) else None
         item = items[source] if isinstance(items, list) and BAG_START <= source < len(items) else None
@@ -4916,15 +4964,14 @@ class CharacterInventory:
         native = item_model(model) if model else {}
         if native.get("tid1") != 1 or native.get("tid2") not in AVATAR_ITEM_FAMILIES or native.get("name") is None:
             return None
-        result = {"model": model, "name": native["name"], "quantity": 1}
         plus = social_int(item.get("plus"), 0, 255)
-        if plus is not None:
-            result["plus"] = plus
-        return result
+        observed = (self.rolls or {}).get(source)
+        instance = observed if observed is not None and self.matches_roll_item(item, observed) else None
+        return AvatarItem(model, native["name"], plus, native_avatar_kind(native["tid2"], native.get("tid3")), instance)
 
     def capture_equip_request(self, data):
         if (self.epoch == game_epoch and self.slots is not None and isinstance(data, (bytes, bytearray))
-                and len(data) == 3 and data[0] == 0x24):
+                and len(data) == 3 and data[0] == BAG_TO_AVATAR):
             source = data[1]
             self.pending_equip = (source, time.monotonic(), self.bag_item(source))
 
@@ -4933,42 +4980,67 @@ class CharacterInventory:
                 or len(data) < 2):
             return
         pending, self.pending_equip = self.pending_equip, None
-        if data[0] != 1 or data[1] not in (0x23, 0x24):
+        if data[0] != 1 or data[1] not in (AVATAR_TO_BAG, BAG_TO_AVATAR):
             return
-        if len(data) < 7 or data[4:6] != b"\x00\x00" or len(data) != 7 + data[6] * 5:
+        moves = avatar_moves(data)
+        if moves is None:
             self.slots = None
             return
         slots = self.slots.copy()
-        source, destination = data[2:4]
-        if data[1] == 0x23:
-            removals = [(source, destination)]
-            for tag, source, destination, quantity in struct.iter_unpack("<BBBH", data[7:]):
-                if tag != 0x23 or quantity:
+        if data[1] == AVATAR_TO_BAG:
+            carried = {}
+            for source, destination in moves:
+                item = slots.pop(source, None)
+                if item is None:
                     self.slots = None
                     return
-                removals.append((source, destination))
-            for source, destination in removals:
-                if source not in slots or destination < BAG_START:
-                    self.slots = None
-                    return
-                del slots[source]
+                if item.instance is not None:
+                    carried[destination] = item.instance
+            self.slots = slots
+            return carried
         else:
+            source, destination = moves[0]
             item = (pending[2] if pending and pending[0] == source
                     and time.monotonic() - pending[1] <= 15 else None) or self.bag_item(source)
-            if data[6] or destination >= AVATAR_SLOTS or destination in slots or item is None:
+            if destination in slots or item is None:
                 self.slots = None
                 return
-            slots[destination] = {**item, "slot": destination}
+            if item.instance is not (self.rolls or {}).get(source):
+                item = item._replace(instance=None)
+            slots[destination] = item
         self.slots = slots
 
     def snapshot(self, config, me, scope, locale):
         if (self.epoch != game_epoch or self.slots is None or me.get("model") != self.model
                 or scope[2] is None or locale != VSRO or not reports_character(config, me, "avatar_characters")
+                or self.login_publisher != scope[3:]
                 or (self.scope is not None and self.scope != scope)):
             return None
         self.scope = scope
-        return {"size": AVATAR_SLOTS, "items": list(self.slots.values())}
-
+        observed = self.slots
+        detail_allowed = (self.roll_publisher == scope[3:] and (self.roll_scope is None or self.roll_scope == scope)
+                          and reports_character(config, me, "equipment_roll_characters"))
+        catalog = read_item_catalog(config, scope[0]) if detail_allowed and any(
+            item.instance is not None for item in observed.values()
+        ) else None
+        rows = []
+        for slot, item in observed.items():
+            row = {"slot": slot, "model": item.model, "name": item.name, "quantity": 1}
+            if item.plus is not None:
+                row["plus"] = item.plus
+            if item.kind is not None:
+                row["avatar_kind"] = item.kind
+            if detail_allowed and item.instance is not None:
+                instance = item.instance
+                row["roll_source"] = equipment_instance_source(instance, catalog)
+                if instance.code is not None:
+                    row["code"] = instance.code
+                facts = item_facts(item.model, item_model(item.model), instance.code, catalog)
+                if facts:
+                    row["facts"] = facts
+            rows.append(row)
+        if self.slots is observed:
+            return {"size": AVATAR_SLOTS, "items": rows}
 
     @property
     def rolls(self):
@@ -5320,7 +5392,7 @@ class CharacterInventory:
                 rolls[slot] = roll
         return rolls
 
-    def capture_rolls(self, opcode, data, pickup=None, pick_pet=None):
+    def capture_rolls(self, opcode, data, pickup=None, pick_pet=None, unequipped=None):
         state = self.roll_state
         if state is None or self.epoch != game_epoch or not isinstance(data, (bytes, bytearray)):
             return
@@ -5351,21 +5423,17 @@ class CharacterInventory:
                 else:
                     for slot in destinations[0]:
                         rolls.pop(slot, None)
-            elif operation in (0x23, 0x24):
-                # Match the avatar transfer layout before trusting the affected bag slots.
-                if len(data) < 7 or data[4:6] != b"\0\0" or len(data) != 7 + data[6] * 5:
+            elif operation in (AVATAR_TO_BAG, BAG_TO_AVATAR):
+                moves = avatar_moves(data)
+                if moves is None:
                     rolls.clear()
-                elif operation == 0x23:
-                    rolls.pop(data[3], None)
-                    for tag, _, slot, quantity in struct.iter_unpack("<BBBH", data[7:]):
-                        if tag != 0x23 or quantity:
-                            rolls.clear()
-                            break
+                elif operation == AVATAR_TO_BAG:
+                    for _, slot in moves:
                         rolls.pop(slot, None)
-                elif not data[6]:
-                    rolls.pop(data[2], None)
+                    if unequipped:
+                        rolls.update(unequipped)
                 else:
-                    rolls.clear()
+                    rolls.pop(moves[0][0], None)
             elif (offset := INVENTORY_ROLL_MOVE_OFFSETS.get(operation)) is not None:
                 if len(data) <= offset:
                     rolls.clear()
@@ -5382,6 +5450,16 @@ class CharacterInventory:
             rolls.pop(data[1], None)  # Successful item use carries the consumed slot.
         elif opcode in INVENTORY_FUSE_RESULTS:
             rolls = self.refresh_fused_item(rolls, data)
+        elif opcode == AVATAR_OPTION_RESULT and data[:1] == b"\x01":
+            if len(data) < 3 or data[1] != 1 or not BAG_START <= data[2] < 0xFE:
+                rolls = {slot: roll for slot, roll in rolls.items() if slot < BAG_START}
+            else:
+                slot = data[2]
+                rolls.pop(slot, None)
+                record = read_vsro_item_record(data, 3, character_data=True)
+                if record is not None and record[0] == len(data) and record[1]["tid2"] in AVATAR_ITEM_FAMILIES:
+                    if (observed := equipment_observation(record[1])) is not None:
+                        rolls[slot] = observed
         elif opcode in INVENTORY_ROLL_BAG_CHANGES and (opcode != 0xB0B4 or data[:1] == b"\x01"):
             rolls = {slot: roll for slot, roll in rolls.items() if slot < BAG_START}
         else:
@@ -5407,7 +5485,7 @@ NON_PLAYER_INVENTORY_MOVES = frozenset((0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x21, 0x2C
 # instance without changing the model or enhancement seen by get_inventory.
 INVENTORY_ROLL_BAG_CHANGES = frozenset((0x3087, 0xB0B4, 0xB152, 0xB508, 0xB509, 0xB50A))
 INVENTORY_FUSE_RESULTS = frozenset((0xB150, 0xB151))
-INVENTORY_ROLL_OPCODES = INVENTORY_ROLL_BAG_CHANGES | INVENTORY_FUSE_RESULTS | {0x3040, 0xB04C}
+INVENTORY_ROLL_OPCODES = INVENTORY_ROLL_BAG_CHANGES | INVENTORY_FUSE_RESULTS | {0x3040, 0xB04C, AVATAR_OPTION_RESULT}
 
 
 character_inventory = CharacterInventory()
@@ -5628,7 +5706,7 @@ def stall_listing_rows(data, *, visitor_tail=False, owned=False):
         row = {key: item[key] for key in ("model", "name", "tid1", "tid2")}
         row.update(quantity=quantity, total_gold=total)
         if owned and quantity == 1 and (equipment := equipment_observation(item)) is not None:
-            row["equipment"] = equipment, item["durability"]
+            row["equipment"] = equipment, item.get("durability")
         rows[slot] = row
         offset += 11
     return None
@@ -5679,8 +5757,10 @@ class StallSales:
             items.append({"slot": slot, **{key: value for key, value in row.items() if key != "equipment"}})
             if server and (observed := row.get("equipment")) is not None:
                 item, durability = observed
-                detail = {"slot": slot, "model": item.model, "plus": item.plus, "durability": durability,
+                detail = {"slot": slot, "model": item.model, "plus": item.plus,
                           "roll_source": equipment_instance_source(item, catalog)}
+                if durability is not None:
+                    detail["durability"] = durability
                 if item.code is not None:
                     detail["code"] = item.code
                 facts = item_facts(item.model, item_model(item.model), item.code, catalog)
@@ -7280,7 +7360,7 @@ def handle_joymax(opcode, data):
         if native_pick_locale(optional_read("get_character_data") or {}) == VSRO:
             academy_notice.capture(opcode, data)
     elif opcode == 0xB034:
-        character_inventory.capture_move(data)
+        unequipped = character_inventory.capture_move(data)
         pickup, context, pick_pet = None, None, None
         if (isinstance(data, (bytes, bytearray)) and len(data) >= 2
                 and data[0] == 1 and data[1] in PICKUP_OPERATIONS):
@@ -7291,7 +7371,7 @@ def handle_joymax(opcode, data):
                     pet_id = int.from_bytes(data[2:6], "little")
                     pick_pet = active_pickup_pet(optional_read("get_pets"), pet_id)
                 pickup = inventory_pickup(data, pick_pet)
-        character_inventory.capture_rolls(opcode, data, pickup, pick_pet)
+        character_inventory.capture_rolls(opcode, data, pickup, pick_pet, unequipped)
         if shop_purchases.pending or any_reporters_allowed(active_config, "item_watch_characters"):
             shop_purchases.capture(frame, data)
         if frame is not None:

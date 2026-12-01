@@ -77,7 +77,7 @@ struct NativeItemDetail {
     slot: u8,
     model: u32,
     plus: u8,
-    durability: u32,
+    durability: Option<u32>,
     code: Option<String>,
     #[serde(default)]
     facts: Value,
@@ -112,7 +112,11 @@ impl NativeItemDetail {
         };
         let mut details = json!(observed);
         details["plus"] = json!(self.plus);
-        details["durability"] = json!(self.durability);
+        if item.tid2 != Some(14) {
+            if let Some(durability) = self.durability {
+                details["durability"] = json!(durability);
+            }
+        }
         if let Some(code) = self.code.as_ref().filter(|code| code.is_ascii() && label(code, 120)) {
             details["code"] = json!(code);
         }

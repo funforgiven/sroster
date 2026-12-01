@@ -47,6 +47,8 @@ struct Slot {
     plus: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     durability: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avatar_kind: Option<String>,
     #[serde(default, deserialize_with = "crate::items::Facts::deserialize", skip_serializing_if = "Option::is_none")]
     facts: Option<crate::items::Facts>,
     #[serde(default, skip_serializing)]
@@ -100,8 +102,24 @@ impl Container {
         })
     }
 
-    fn contents(mut self, publish_rolls: bool) -> String {
+    fn contents(mut self, kind: &str, publish_rolls: bool) -> String {
         for item in &mut self.items {
+            if kind == AVATAR {
+                let family = item.roll_source["family"].as_u64();
+                let kind_family = match item.avatar_kind.as_deref() {
+                    Some("hat" | "dress" | "attachment" | "flag") => Some(13),
+                    Some("spirit") => Some(14),
+                    _ => {
+                        item.avatar_kind = None;
+                        None
+                    }
+                };
+                if !matches!(family, Some(13 | 14)) || kind_family.is_some_and(|kind| Some(kind) != family) {
+                    item.roll_source = Value::Null;
+                }
+            } else {
+                item.avatar_kind = None;
+            }
             item.instance = if publish_rolls && item.model.is_some() && item.quantity == Some(1)
                 && item.plus.is_some_and(|plus| plus <= 255)
             {
@@ -149,7 +167,7 @@ pub(crate) fn record_avatar(
     }
     if let Some(frame) = frame {
         let contents = Container::deserialize(frame).ok().filter(|container| container.valid(AVATAR))
-            .map(|container| container.contents(false));
+            .map(|container| container.contents(AVATAR, true));
         store(db, scope, AVATAR, report.at, contents.as_deref())?;
     }
     Ok(())
@@ -198,7 +216,7 @@ pub async fn ingest(
         for (kind, container) in containers {
             let observed_guild = kind == "guild" && container.as_ref().is_some_and(|c| c.observed || !c.items.is_empty() || c.gold.is_some_and(|g| g>0));
             let publish_rolls = has_roll_scope && roll_kind(&kind) && (kind != "guild" || has_guild_scope);
-            let contents = container.map(|container| container.contents(publish_rolls));
+            let contents = container.map(|container| container.contents(&kind, publish_rolls));
             let accepted = store(&tx, (character, installation, account), &kind, report.target.at, contents.as_deref())?;
             if accepted && observed_guild {
                 tx.execute(
