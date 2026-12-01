@@ -2044,8 +2044,13 @@ def mastery_revision(session, profile, settings):
 
 
 def native_catalog_path(config, key, server):
-    sources = config.get(key)
-    filename = sources.get(server) if isinstance(sources, dict) else None
+    if not isinstance(config, dict):
+        return None
+    if key in config:
+        sources = config[key]
+        filename = sources.get(server) if isinstance(sources, dict) else None
+    else:
+        filename = server + ".db3" if isinstance(server, str) else None
     if not isinstance(filename, str) or not re.fullmatch(r"[a-zA-Z0-9_. -]{1,120}\.db3", filename):
         return None
     root = (CONFIG.parent.resolve().parent / "Data").resolve(strict=True)
@@ -2111,7 +2116,7 @@ def read_magic_options(db):
 
 def read_item_catalog(config, server):
     global item_catalog_cache
-    if not config or not config.get("item_catalogs") or optional_read("get_locale") != VSRO:
+    if optional_read("get_locale") != VSRO:
         return None
     try:
         import sqlite3
@@ -2286,8 +2291,6 @@ def spawn_portal_models(db):
 def read_spawn_layouts(config, server):
     global spawn_layout_cache
     unavailable = {}, {}, set()
-    if not config.get("mastery_catalogs"):
-        return unavailable
     try:
         import sqlite3
     except ImportError:
@@ -2317,7 +2320,7 @@ def read_spawn_layouts(config, server):
 
 def read_mastery_catalog(config, server, ids, native_skills):
     global mastery_catalog_cache
-    if not ids or not config.get("mastery_catalogs"):
+    if not ids:
         return None
     try:
         import sqlite3
@@ -2466,8 +2469,6 @@ def catalog_quests(db):
 
 def read_quest_catalog(config, server, active):
     global quest_catalog_cache
-    if not config.get("quest_catalogs"):
-        return None
     try:
         import sqlite3
     except ImportError:
@@ -2700,14 +2701,16 @@ def pick_rule_access(config, me):
     for entry in overrides:
         if matches([entry], me):
             mode = entry.get("mode")
+            if mode == "edit" and not gameplay_writes_enabled(config, me):
+                return "read_only"
             return mode if mode in ("edit", "read_only", "off") else "off"
     if "pick_rule_characters" in config:
         # Preserve configured allowlists and read-only installs from earlier publishers.
         if not matches(config["pick_rule_characters"], me):
             return "off"
-        if not setting_enabled(config, me, "pick_rules", "get_config_path"):
+        if "command_characters" not in config or not setting_enabled(config, me, "pick_rules", "get_config_path"):
             return "read_only"
-    return "edit"
+    return "edit" if gameplay_writes_enabled(config, me) else "read_only"
 
 
 def can_edit_pick_rules(config, me, saved):
@@ -2846,7 +2849,7 @@ def project_town_buy(db):
 
 
 def can_edit_town_buy(config, me, _saved=None):
-    return (matches(config.get("town_buy_characters"), me)
+    return (reports_character(config, me, "town_buy_characters")
             and setting_enabled(config, me, "town_buy", "get_config_path"))
 
 
@@ -2912,7 +2915,7 @@ class CharacterRulePublisher:
         data.pop(self.edit_field, None)
         session = data.get("game_session")
         if enabled is None:
-            enabled = matches(config.get(self.config_key), data)
+            enabled = reports_character(config, data, self.config_key)
         if not session or not enabled:
             if self.identity is not None:
                 self.reset(None)
@@ -2980,7 +2983,7 @@ def read_quest_rules(server, name):
 
 
 def can_edit_quest_rules(config, me, _saved=None):
-    return (matches(config.get("quest_rule_characters"), me)
+    return (reports_character(config, me, "quest_rule_characters")
             and setting_enabled(config, me, "quest_rules", "get_config_path"))
 
 
@@ -3062,7 +3065,7 @@ def read_trade_items(server, name):
 
 
 def can_edit_trade_items(config, me, _saved=None):
-    return (matches(config.get("trade_item_characters"), me)
+    return (reports_character(config, me, "trade_item_characters")
             and setting_enabled(config, me, "trade_items", "get_config_path"))
 
 
@@ -3157,7 +3160,7 @@ def read_stall_rules(server, name):
 
 
 def can_edit_stall_rules(config, me, _saved=None):
-    return (matches(config.get("stall_rule_characters"), me)
+    return (reports_character(config, me, "stall_rule_characters")
             and setting_enabled(config, me, "stall_rules", "get_config_path"))
 
 
@@ -3773,6 +3776,17 @@ def matches(characters, me):
         and entry.get("name") == me.get("name")
         for entry in characters
     )
+
+
+def any_reporters_allowed(config, key):
+    return bool(config) and all(
+        field not in config or (isinstance(config[field], list) and config[field])
+        for field in ("characters", key)
+    )
+
+
+def reports_character(config, me, key):
+    return selected(config, me) and (key not in config or matches(config[key], me))
 
 
 def payload_bytes(data):
@@ -4533,7 +4547,7 @@ class AvatarInventory:
             if not game_loading and not data and optional_read("get_locale") == VSRO:
                 try:
                     config = read_config()
-                    if config and config.get("avatar_characters"):
+                    if any_reporters_allowed(config, "avatar_characters"):
                         self.epoch, self.login = game_epoch, bytearray()
                 except (OSError, ValueError):
                     pass
@@ -4604,7 +4618,7 @@ class AvatarInventory:
 
     def snapshot(self, config, me, scope, locale):
         if (self.epoch != game_epoch or self.slots is None or me.get("model") != self.model
-                or scope[2] is None or locale != VSRO or not matches(config.get("avatar_characters"), me)
+                or scope[2] is None or locale != VSRO or not reports_character(config, me, "avatar_characters")
                 or (self.scope is not None and self.scope != scope)):
             return None
         self.scope = scope
@@ -4636,7 +4650,7 @@ class NativeVip:
                 return
             try:
                 config = read_config()
-                if config and config.get("vip_login_unix_characters"):
+                if any_reporters_allowed(config, "vip_login_unix_characters"):
                     self.epoch, self.prefix = game_epoch, bytearray()
             except (OSError, ValueError):
                 pass
@@ -4654,7 +4668,7 @@ class NativeVip:
     def sample(self, config, me, scope, locale):
         reading = self.observation
         if (reading is None or self.epoch != game_epoch or locale != ISRO or scope[2] is None
-                or reading[0] != me.get("model") or not matches(config.get("vip_login_unix_characters"), me)
+                or reading[0] != me.get("model") or not reports_character(config, me, "vip_login_unix_characters")
                 or (self.scope is not None and self.scope != scope)):
             return None
         self.scope = scope
@@ -4774,7 +4788,7 @@ class GamePing:
             return
         try:
             config = read_config()
-            if config and config.get("game_ping_characters"):
+            if any_reporters_allowed(config, "game_ping_characters"):
                 # Keep the address for the Gateway → Agent handoff and discard
                 # the login token and the rest of the packet.
                 self.pending = address, time.monotonic() + 90
@@ -4789,7 +4803,7 @@ class GamePing:
         target = self.target
         if (target is None or target[0] != game_epoch or scope[2] is None
                 or active_game_frame != (scope, report["at"])
-                or not matches(config.get("game_ping_characters"), report)):
+                or not reports_character(config, report, "game_ping_characters")):
             return None
         millis = windows_game_ping(target[1])
         if (millis is not None and self.target == target and game_epoch == target[0]
@@ -4847,8 +4861,8 @@ class StallSales:
         self.sold = set()
 
     def sample(self, session, config, me, locale):
-        sales = matches(config.get("stall_sale_characters"), me)
-        stock = matches(config.get("stall_stock_characters"), me)
+        sales = reports_character(config, me, "stall_sale_characters")
+        stock = reports_character(config, me, "stall_stock_characters")
         player = social_int(me.get("player_id"), 1, 2**32 - 1)
         frame = ((session, player) if player and session[0][2] is not None and locale == VSRO
                  and (sales or stock) else None)
@@ -5052,7 +5066,7 @@ class ConsignmentObserver:
 
     def sample(self, session, config, me, locale):
         selected_session = (session if session[0][2] is not None and locale == VSRO
-                            and matches(config.get("consignment_characters"), me) else None)
+                            and reports_character(config, me, "consignment_characters") else None)
         if self.session != selected_session:
             self.reset()
             self.session = selected_session
@@ -5178,7 +5192,7 @@ ShopPurchase = namedtuple("ShopPurchase", "session slots quantity at deadline")
 
 def item_watch_enabled(config, me, locale):
     return (locale == VSRO and social_int(me.get("account_id"), 1, 2**63 - 1) is not None
-            and matches(config.get("item_watch_characters"), me))
+            and reports_character(config, me, "item_watch_characters"))
 
 
 def inventory_pickup(data):
@@ -5457,7 +5471,7 @@ class PremiumObserver:
 
     def sample(self, session, config, me, locale):
         selected_session = (session if session[0][2] is not None and locale == VSRO
-                            and matches(config.get("premium_characters"), me) else None)
+                            and reports_character(config, me, "premium_characters") else None)
         if self.session != selected_session:
             self.reset()
             self.session = selected_session
@@ -5932,7 +5946,7 @@ class NearbySpawns:
         self.reset()
 
     def reset(self):
-        self.characters = None
+        self.enabled = None
         self.reporter = None
         self.config = {}
         self.clear_observations()
@@ -5948,9 +5962,8 @@ class NearbySpawns:
 
     def arm(self, config):
         self.config = config if isinstance(config, dict) else {}
-        allowed = self.config.get("nearby_spawn_characters")
-        self.characters = allowed if isinstance(allowed, list) else []
-        if not self.characters:
+        self.enabled = any_reporters_allowed(self.config, "nearby_spawn_characters")
+        if not self.enabled:
             self.reporter = None
             self.clear_observations()
         elif self.reporter is not None and self.spawn_layouts is not None:
@@ -5980,7 +5993,8 @@ class NearbySpawns:
         return model in portals
 
     def target(self, me):
-        if me.get("server") and me.get("name") and matches(self.characters, me) and native_pick_locale(me) == VSRO:
+        if (me.get("server") and me.get("name") and native_pick_locale(me) == VSRO
+                and reports_character(self.config, me, "nearby_spawn_characters")):
             return (me.get("server"), me.get("name"), me.get("account_id"), game_epoch)
 
     def snapshot(self, config, me):
@@ -6171,12 +6185,12 @@ class NearbySpawns:
             self.player_motion[uid] = moved
 
     def capture(self, opcode, data):
-        if self.characters is None:
+        if self.enabled is None:
             try:
                 self.arm(read_config())
             except (OSError, ValueError):
                 self.arm(None)
-        if not self.characters or not isinstance(data, (bytes, bytearray)):
+        if not self.enabled or not isinstance(data, (bytes, bytearray)):
             return
         if self.reporter is None and opcode in (ENTITY_SPAWN, ENTITY_GROUP_BEGIN):
             self.reporter = self.target(optional_read("get_character_data") or {})
@@ -6260,8 +6274,8 @@ def stone_scope():
     try:
         config = read_config()
         me = optional_read("get_character_data") or {}
-        if (active_game_frame is None or not config or not selected(config, me) or native_pick_locale(me) != VSRO
-                or not matches(config.get("alchemy_stone_characters"), me)):
+        if (active_game_frame is None or not config or native_pick_locale(me) != VSRO
+                or not reports_character(config, me, "alchemy_stone_characters")):
             return None
         scope = event_scope(config, me["server"], me["name"], me.get("account_id"))
         if scope[2] is not None and scope == active_game_frame[0]:
@@ -6383,7 +6397,7 @@ def handle_joymax(opcode, data):
             academy_notice.capture(opcode, data)
     elif opcode == 0xB034:
         avatar_inventory.capture_move(data)
-        if shop_purchases.pending or (active_config and active_config.get("item_watch_characters")):
+        if shop_purchases.pending or any_reporters_allowed(active_config, "item_watch_characters"):
             shop_purchases.capture(frame, data)
         if frame is not None:
             gold_storage_moves.capture((frame[0], game_epoch), data)
@@ -6470,7 +6484,7 @@ def consignment_packet_session(opcode, data, frame):
 
 def item_watch_context(frame):
     native = (native_economy_session()
-              if frame is not None and active_config and active_config.get("item_watch_characters") else None)
+              if frame is not None and any_reporters_allowed(active_config, "item_watch_characters") else None)
     if native is not None:
         session, config, me = native
         if session[0] == frame[0] and item_watch_enabled(config, me, native_pick_locale(me)):
@@ -6523,7 +6537,7 @@ def native_economy_session():
 
 
 def message_arrivals_enabled(config, me):
-    if not matches(config.get("message_alert_characters"), me):
+    if not reports_character(config, me, "message_alert_characters"):
         return False
     locale = me.get("locale")
     return (locale if type(locale) is int else optional_read("get_locale")) == VSRO
@@ -7114,7 +7128,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         outcome = type(exc).__name__
         return
     if log_source is not None:
-        console_log = matches(config.get("native_log_characters"), data)
+        console_log = reports_character(config, data, "native_log_characters")
         evidence = gold_log.read(log_source[0], scope, log_source[1], data, console=console_log,
                                  plugin_names=config.get("native_log_plugin_names"), containers=containers)
         if evidence is not None:
@@ -7397,7 +7411,7 @@ ROUTE_CALLS = {"walking": "generate_path", "allow_teleports": "generate_script"}
 
 
 def route_enabled(config, me, mode):
-    return matches(config.get("route_characters"), me) and callable(getattr(phBot, ROUTE_CALLS[mode], None))
+    return reports_character(config, me, "route_characters") and callable(getattr(phBot, ROUTE_CALLS[mode], None))
 
 
 def poll_route(config, target, session):
@@ -7465,7 +7479,7 @@ def native_route_script(job, me):
 
 
 def route_teleport_fares(config, me, script):
-    if not config.get("teleport_catalogs") or not script:
+    if not script:
         return None
     locale = me.get("locale")
     if (optional_read("get_locale") if locale is None else locale) != VSRO:
@@ -7581,7 +7595,7 @@ def handle_route():
 
 
 def radar_enabled(config, me):
-    return matches(config.get("radar_characters"), me)
+    return reports_character(config, me, "radar_characters")
 
 
 class RadarPublisher:
@@ -7610,7 +7624,7 @@ class RadarPublisher:
             pass
 
     def tick(self, config, now):
-        if (game_loading or not config.get("radar_characters")
+        if (game_loading or not any_reporters_allowed(config, "radar_characters")
                 or (self.worker and self.worker.is_alive())
                 or (self.pending.empty() and now < self.next_poll)):
             return
@@ -7620,7 +7634,7 @@ class RadarPublisher:
             job = None
         self.next_poll = now + 4
         me = get_character_data() or {}
-        if not selected(config, me) or not radar_enabled(config, me):
+        if not me.get("name") or not me.get("server") or not radar_enabled(config, me):
             return
         scope = event_scope(config, me["server"], me["name"], me.get("account_id"))
         confirmed = last_confirmed_game_frame
@@ -7645,8 +7659,22 @@ class RadarPublisher:
 radar_publisher = RadarPublisher()
 
 
+def gameplay_writes_enabled(config, me):
+    read_only = config.get("read_only_characters", [])
+    return (config.get("gameplay_writes", True) is True and isinstance(read_only, list)
+            and not matches(read_only, me))
+
+
+def command_enabled(config, me):
+    return gameplay_writes_enabled(config, me) and reports_character(config, me, "command_characters")
+
+
 def setting_enabled(config, me, setting, native):
-    return callable(getattr(phBot, native, None)) and any(
+    if not callable(getattr(phBot, native, None)) or not command_enabled(config, me):
+        return False
+    if "command_characters" not in config:
+        return True
+    return any(
         matches([entry], me) and isinstance(entry.get("settings"), list)
         and setting in entry["settings"]
         for entry in (config.get("command_characters") or [])
@@ -7680,7 +7708,8 @@ OPTIONAL_ACTIONS = {
 
 def action_entry(config, me, action):
     characters = config.get("command_characters")
-    if not isinstance(characters, list) or not callable(getattr(phBot, OPTIONAL_ACTIONS[action], None)):
+    if (not isinstance(characters, list) or not command_enabled(config, me)
+            or not callable(getattr(phBot, OPTIONAL_ACTIONS[action], None))):
         return None
     return next((
         entry for entry in characters
@@ -9511,7 +9540,7 @@ def prepare_lure_script(config, me, command, saved, session):
 def prepare_saved_training_script(config, me, command, saved, session):
     params = command["parameters"]
     camp = params.get("camp")
-    if (not matches(config.get("command_characters"), me) or params.get("scope") != "saved"
+    if (not command_enabled(config, me) or params.get("scope") != "saved"
             or "script_id" not in params or not valid_label(camp)):
         return None
     current = editable_training_areas(saved)
@@ -9639,7 +9668,7 @@ def handle_command():
         if (not game_loading and cfg == config and same_character and selected(cfg, me)
                 and type(cmd.get("expires")) is int and time.time() < cmd["expires"]
                 and (pick_rule_access(cfg, me) == "edit" if name == "edit_pick_rules"
-                     else matches(cfg.get("command_characters"), me))):
+                     else command_enabled(cfg, me))):
             # phBot's native API must run on the plugin's event thread.
             if cmd.get("action") == "set_training_radius":
                 success = change_radius(cfg, me, cmd.get("parameters"))
@@ -9768,7 +9797,7 @@ def event_loop():
                     observe_game_frame(active_config, payload)
                     chat_capture.advertise_send(active_config, me, payload)
                     payload["message_alerts"] = message_arrivals_enabled(active_config, me)
-                    payload["bot_controls"] = matches(active_config.get("command_characters"), me)
+                    payload["bot_controls"] = command_enabled(active_config, me)
                     payload["radius_controls"] = radius_enabled(active_config, me)
                     payload["return_controls"] = action_enabled(active_config, me, "return_to_town")
                     payload["disconnect_controls"] = action_enabled(active_config, me, "disconnect")
@@ -9784,7 +9813,7 @@ def event_loop():
                     locale = me.get("locale")
                     if type(locale) is not int:
                         locale = optional_read("get_locale")
-                    if locale == VSRO and matches(active_config.get("avatar_characters"), me):
+                    if locale == VSRO and reports_character(active_config, me, "avatar_characters"):
                         payload["avatar"] = avatar_inventory.snapshot(active_config, me, session[0], locale)
                     else:
                         avatar_inventory.reset()
@@ -9798,7 +9827,7 @@ def event_loop():
                     premium_timer = premium.sample(session, active_config, me, locale)
                     if premium_timer is not None:
                         payload["premium"] = premium_timer
-                    if locale == ISRO and matches(active_config.get("vip_login_unix_characters"), me):
+                    if locale == ISRO and reports_character(active_config, me, "vip_login_unix_characters"):
                         vip = native_vip.sample(active_config, me, session[0], locale)
                         if vip is not None:
                             payload["vip"] = vip
@@ -9897,9 +9926,11 @@ def event_loop():
         radar_publisher.tick(active_config, now)
     except (OSError, ValueError, TypeError, RuntimeError):
         pass
-    check_commands = ((active_config.get("command_characters") or pick_rules.snapshot is not None) and now >= next_poll
+    check_commands = (active_config.get("gameplay_writes", True) is True and now >= next_poll
+                      and (any_reporters_allowed(active_config, "command_characters") or pick_rules.snapshot is not None)
                       and not (command_worker and command_worker.is_alive()))
-    check_routes = (active_config.get("route_characters") and now >= next_route_poll and now - last_route_attempt >= 5
+    check_routes = (any_reporters_allowed(active_config, "route_characters")
+                    and now >= next_route_poll and now - last_route_attempt >= 5
                     and not (route_worker and route_worker.is_alive()) and pending_route.empty())
     if not (check_commands or check_routes):
         return
@@ -9913,7 +9944,7 @@ def event_loop():
             target = {"name": me["name"], "server": me["server"]}
             scope = event_scope(active_config, me["server"], me["name"], me.get("account_id"))
             session = (scope, game_epoch)
-            if check_commands and (matches(active_config.get("command_characters"), me)
+            if check_commands and (command_enabled(active_config, me)
                                    or (pick_rules.snapshot is not None and pick_rule_access(active_config, me) == "edit")):
                 command_worker = threading.Thread(target=poll_command, args=(active_config, target, session), daemon=True)
                 command_worker.start()

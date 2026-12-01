@@ -204,7 +204,7 @@ Open **Layouts** to browse published Characters and Overview layouts by screen a
 
 ## Browse and publish stalls
 
-Visit `/market` to search open stalls by server, item and category, compare unit prices, and see the exact stack total. It works without signing in. To share a character’s sale items, its owner opens **Stall** on the character page and selects **Publish stall to market**. **Stop publishing stall** withdraws the listings. For a vSRO server with a verified stall layout, add the telemetry-selected character’s exact `server` and `name` to `stall_stock_characters` in `Config/Sroster.json`. The collector needs to observe the owner opening a fresh stall. It updates the private Stall view even when Market publication is disabled. Native verification on Gorgonzola is pending. [Market API](docs/api.md#stalls-and-the-public-market)
+Visit `/market` to search open stalls by server, item and category, compare unit prices, and see the exact stack total. It works without signing in. To share a character’s sale items, its owner opens **Stall** on the character page and selects **Publish stall to market**. **Stop publishing stall** withdraws the listings. On supported vSRO layouts, the collector updates the private Stall view after observing the owner open a fresh stall. Use `stall_stock_characters` to limit this source. Native verification on Gorgonzola is pending. [Market API](docs/api.md#stalls-and-the-public-market)
 
 ## Configure sign-in
 
@@ -251,35 +251,44 @@ Copy [Sroster.py](plugin/Sroster.py) to the phBot `Plugins` directory. Create a 
 
 Reload the plugin list in the Blade's phBot and enable Sroster. Check for its first report in the signed-in roster. Add the remaining five server/name pairs after verifying the Blade. An empty list pauses reporting. Omitting `characters` enrolls all characters on that installation. The plugin rereads this file every 20 seconds.
 
+### Choose what enrolled characters report
+
+Enrolling a character enables supported private gameplay reporting and reviewed settings edits. Sroster discovers available phBot APIs and a matching `Data/<exact-server>.db3` for item, mastery, quest and teleport catalogs. The native data must match the feature’s schema, locale and session. The operator can specify a catalog mapping for layouts with a different filename.
+
+- To pause all settings edits and bot commands for the installation, set `"gameplay_writes": false`. To pause writes for selected characters, add their exact server/name pairs to `read_only_characters`. Both keep private reporting active. The plugin rereads the policy before executing a command.
+- To stop reporting a character, remove it from the `characters` list. Use `[]` to pause the whole installation. To limit one optional source, set its `*_characters` key to the allowed server/name pairs or to `[]` to disable that source. An existing explicit list keeps its scope.
+- An explicit `command_characters` list still limits bot commands and reviewed profile settings. Additional native actions, such as disconnect or spending a return scroll, use that list’s explicit `actions` entries.
+- Chat text uses a separate encrypted pairing. Party distribution requires the same ordered witnesses on every participating installation. Shared Pick Filter and PC-local script and sound choices require a verified local source. All friend grants, public links, and Market publication remain explicitly controlled by the owner.
+
 ### Choose the publisher network
 
 On the phBot PC, open the Sroster plugin tab. Pick **Automatic** or a Windows adapter and address under **Send from**, then choose **Save network**. **Refresh networks** rereads Windows adapters. phBots using the same `Config` directory share the selection through `SrosterNetwork.json`. New HTTPS connections read it immediately. The tab shows the saved choice and the latest report status.
 
 An explicit selection binds the Sroster HTTPS connection to the adapter and address. If the address or adapter becomes unavailable, reporting pauses and resumes on the next attempt that can use the same selection. After a network address change, refresh and select the new address or choose **Automatic**. The game keeps its own connection. [Publisher transport](docs/api.md#publisher-network)
 
-### Enable phBot Console logs
+### View phBot Console logs
 
-Add a `native_log_characters` array to `Config/Sroster.json` with the exact `server` and `name` of each telemetry-selected character. In **Console → Log → Show**, enable **phBot log**. The publisher sends recognized gold, walking, progression, town, and plugin lifecycle entries from new lines. The Console honors the character’s current friend grants. To show an embedded plugin’s name in its lifecycle entries, add its display name to the optional `native_log_plugin_names` array in `Config/Sroster.json`. Names matching a `.py` file in phBot’s `Plugins` folder are discovered locally. Raw log text stays on the machine. [Console log contract](docs/api.md#phbot-console-log)
+In **Console → Log → Show**, enable **phBot log**. The publisher sends recognized gold, walking, progression, town, and plugin lifecycle entries from new lines. Use `native_log_characters` to limit this source. The Console honors the character’s current friend grants. To show an embedded plugin’s name in its lifecycle entries, add its display name to the optional `native_log_plugin_names` array in `Config/Sroster.json`. Names matching a `.py` file in phBot’s `Plugins` folder are discovered locally. Raw log text stays on the machine. [Console log contract](docs/api.md#phbot-console-log)
 
-### Enable private stall sale receipts
+### View private stall sale receipts
 
-For a vSRO server whose packet layout has been verified, add the telemetry-selected character’s exact `server` and `name` to `stall_sale_characters` in `Config/Sroster.json`. Open a fresh in-game stall after the publisher starts observing. **Stall → Sales** shows recorded buyer names and slots. The publisher adds the item, quantity and total gold when it recognized the listing and sale. Character access controls who can read receipts. Market publication has its own consent switch. [Stall sale receipts](docs/api.md#stall-sale-receipts)
+On supported vSRO layouts, open a fresh in-game stall after the publisher starts observing. **Stall → Sales** shows recorded buyer names and slots. The publisher adds the item, quantity and total gold when it recognized the listing and sale. Use `stall_sale_characters` to limit this source. Character access controls who can read receipts. Market publication has its own consent switch. [Stall sale receipts](docs/api.md#stall-sale-receipts)
 
 ### Enable party distribution history
 
 For a vSRO server with a verified loot notice, put the party’s telemetry-selected witnesses in the ordered `party_loot_characters` array in `Config/Sroster.json`. Use each witness’s exact `server` and `name`, and keep the same order on every participating publisher. Configure at least two witnesses to cover loot assigned to the first one. **History → Drops → Party distribution** shows the item, its recipient, and the character whose publisher observed the notice. The witness’s character access controls who can read its receipts. [Party loot contract](docs/api.md#party-distribution-journal)
 
-### Enable watched item acquisitions
+### View watched item acquisitions
 
-For a vSRO server with verified inventory, stall and exchange layouts, add each telemetry-selected character’s exact `server` and `name` to `item_watch_characters` in `Config/Sroster.json`. **Alerts → Items on my list** matches supported pickups, shop and stall purchases, buybacks and completed player trades. The shop source covers supported NPC, token and item mall results. **History → Events** offers separate pickup, purchase and trade filters to viewers with current character access. The same opt-in supplies the blue-attribute count for matched equipment drops in **Stream Overlay**. [Pickup contract](docs/api.md#inventory-pickups) · [Shop contract](docs/api.md#items-purchased-from-npc-shops) · [Stall purchase contract](docs/api.md#items-purchased-from-player-stalls) · [Player exchange contract](docs/api.md#items-received-in-player-exchanges) · [Overlay contract](docs/api.md#stream-overlays)
+On supported vSRO inventory, stall and exchange layouts, **Alerts → Items on my list** matches pickups, shop and stall purchases, buybacks and completed player trades. Use `item_watch_characters` to limit this source. **History → Events** offers separate pickup, purchase and trade filters to viewers with current character access. The same observation supplies the blue-attribute count for matched equipment drops in **Stream Overlay**. [Pickup contract](docs/api.md#inventory-pickups) · [Shop contract](docs/api.md#items-purchased-from-npc-shops) · [Stall purchase contract](docs/api.md#items-purchased-from-player-stalls) · [Player exchange contract](docs/api.md#items-received-in-player-exchanges) · [Overlay contract](docs/api.md#stream-overlays)
 
-### Enable avatar inventory
+### View avatar inventory
 
-For a vSRO server with a verified character-data layout, add each telemetry-selected character’s exact `server` and `name` to `avatar_characters` in `Config/Sroster.json`. **Character → Inventory → Avatar** shows the native slots after the publisher observes the character entering the game. The same private items are available in search and item cards. A plugin loaded after login shows unavailable until it sees a fresh login. [Avatar inventory contract](docs/api.md#avatar-inventory)
+On supported vSRO layouts, **Character → Inventory → Avatar** shows the native slots after the publisher observes the character entering the game. Use `avatar_characters` to limit this source. The same private items are available in search and item cards. A plugin loaded after login shows unavailable until it sees a fresh login. [Avatar inventory contract](docs/api.md#avatar-inventory)
 
-### Enable game-host Ping
+### View game-host Ping
 
-On Windows with a direct IPv4 vSRO connection, add each telemetry-selected character’s exact `server` and `name` to `game_ping_characters` in `Config/Sroster.json`. After a fresh login, **Statistics → Live** shows the round-trip time to the connected game host, and **Statistics → History** graphs the measured samples. Enable the optional **Ping** column to see it in the roster. Servers that block ICMP echo show an unavailable reading. [Ping contract](docs/api.md#game-host-ping)
+On Windows with a direct IPv4 vSRO connection, **Statistics → Live** shows the round-trip time to the connected game host after a fresh login. **Statistics → History** graphs the measured samples. Use `game_ping_characters` to limit this source. Enable the optional **Ping** column to see it in the roster. Servers that block ICMP echo show an unavailable reading. [Ping contract](docs/api.md#game-host-ping)
 
 ### Enable encrypted incoming chat
 
@@ -299,7 +308,7 @@ To enable outgoing chat for a paired character, add a `send_channels` list to it
 
 In the unlocked chat view, choose an available channel and enter the message. Private messages and notes also need a recipient. Global sends require a separate confirmation. **Recent sends** shows whether phBot accepted a send. **Retry same send** reuses the sealed request after a lost response. A send that reached phBot without an acknowledgement stays unconfirmed.
 
-To record owner-only message arrivals on vSRO, add the telemetry-selected character to `message_alert_characters` in `Config/Sroster.json`. Use the same `server` and `name` fields as the telemetry list. This records the event type and time for the owner’s Messages history. The GM message and Private message switches in Alerts control notification delivery separately. Message text and sender names stay in the encrypted chat path, which has its own pairing. [Message arrival contract](docs/api.md#message-arrivals)
+The vSRO publisher reports the event type and time for the owner’s Messages history. Use `message_alert_characters` to limit this source. The GM message and Private message switches in Alerts control notification delivery separately. Message text and sender names stay in the encrypted chat path, which has its own pairing. [Message arrival contract](docs/api.md#message-arrivals)
 
 ### Rotate a publisher credential
 
@@ -311,11 +320,11 @@ Under **Installations → New characters**, the default **Join at once** adds a 
 
 On a character’s **Economy** tab, **Quest** shows the active quest flags and available NPC names. **Pet** shows summoned companions and the reported pickup pet and transport inventories, with a summary on Overview. These private views require character access and accept observations from the existing publisher report. [Character activity API](docs/api.md#private-character-activity)
 
-For native rarity and base equipment ranges in vSRO item cards and pictures, add an `item_catalogs` mapping to `Config/Sroster.json`. Use the exact server name and its verified phBot Data filename, for example `"item_catalogs": {"Legion": "Legion.db3"}` if that is the installed filename. The publisher reads the file on the bot PC and joins each record by exact model ID and game code. For gear pickups observed through `item_watch_characters`, the same catalog supplies native blue-attribute lines in History, item pictures and Stream Overlay. [Item card API](docs/api.md#private-inventory-containers) · [Drop metadata](docs/api.md#equipment-drop-journal)
+For native rarity and base equipment ranges in vSRO item cards and pictures, the publisher discovers the server’s phBot Data file and joins each record by exact model ID and game code. Use `item_catalogs` to specify a verified alternate file. For observed gear pickups, the same catalog supplies native blue-attribute lines in History, item pictures and Stream Overlay. [Item card API](docs/api.md#private-inventory-containers) · [Drop metadata](docs/api.md#equipment-drop-journal)
 
 **Economy → Pet → Attack pet and Fellow** also show saved behavior from the active phBot profile, including summoning, revival and fellow skill options. Add `"pet"` to the character's `command_characters` entry under `settings` to enable reviewed saves. [Pet settings API](docs/api.md#saved-pet-settings)
 
-**Economy → Masteries** shows live levels, learned skills and the active profile's saved auto-leveling settings. For unlearned books and series, set `"mastery_catalogs": {"Legion": "Legion.db3"}` using the verified server-specific file name in phBot's `Data` directory. Add `"auto_mastery"` to a character's `command_characters` entry under `settings` to let its gameplay users edit the gap and ordered lists. A save briefly selects a temporary profile, retains a backup, restores the original selection and rereads its settings. [Masteries API](docs/api.md#masteries-and-skills)
+**Economy → Masteries** shows live levels, learned skills and the active profile's saved auto-leveling settings. Unlearned books and series come from the server’s discovered Data catalog. Use `mastery_catalogs` for a verified alternate filename. A reviewed save briefly selects a temporary profile, retains a backup, restores the original selection and rereads its settings. [Masteries API](docs/api.md#masteries-and-skills)
 
 **Bot → Protection** shows saved potions, sockets, return settings, Berserk, Devil’s Spirit, Scrolls, stat allocation, miscellaneous options and monster-targeting switches. Add `"protection"` to the character's `command_characters` entry under `settings` to edit observed fields. Scrolls can be toggled in bulk before review. The save receipt and next saved snapshot show the result. [Protection API](docs/api.md#saved-protection-settings)
 
@@ -325,7 +334,7 @@ For native rarity and base equipment ranges in vSRO item cards and pictures, add
 
 **Attack → Lure** offers learned skills, movement and buff settings, and editing for the party wait list. To assign or clear a script file, add `"lure_script"` to that character’s `settings` in `Config/Sroster.json` and add a label-to-file map such as `"lure_script_files": {"Camp patrol": "C:/Walk Scripts/patrol.txt"}` to the same command entry. The picker displays eligible labels and keeps native paths and script text on the phBot PC. The script use and party wait switches are separate. [Lure script API](docs/api.md#assign-a-pc-local-lure-script)
 
-**Bot → Town → Buy** shows saved buy rules by name, code and exact item ID, plus a separate view of nearby NPC goods. List server/name pairs in `town_buy_characters` to publish the saved catalog and add `"town_buy"` under that character’s `command_characters` settings to enable reviewed changes. **Options** covers saved town-loop, guild storage, inventory, repair and gold settings. Its profile editor uses the `"town"` opt-in. [Town API](docs/api.md#town-settings-and-nearby-goods)
+**Bot → Town → Buy** shows saved buy rules by name, code and exact item ID, plus a separate view of nearby NPC goods. Use `town_buy_characters` to limit the saved catalog source. **Options** covers saved town-loop, guild storage, inventory, repair and gold settings. An explicit `command_characters` settings list limits these editors with the `town_buy` and `town` keys. [Town API](docs/api.md#town-settings-and-nearby-goods)
 
 **Bot → Pick filter** shows the active profile’s pickup, sale and storage options, separate attribute switches for sale and storage, and dismantle rules and degrees. Enable `"pick_filter"` for reviewed changes to those sections. **Store Gold** uses the same `"town"` opt-in and settings as Town. [Pick filter API](docs/api.md#saved-pick-filter-settings)
 
@@ -377,9 +386,9 @@ Select a saved area to show its center, radii and recent monster sightings. **Ge
 
 Under a saved area’s actions, use **Enable** to review a switch to that area, or **Set coordinates and radii** to paste an outdoor pair or explicit region coordinates into a draft. Cave coordinates require the region. [Training area controls](docs/api.md#saved-training-area-map)
 
-**Economy → Quest → All** reads the quest catalog from an explicitly mapped phBot `Data` file. Add a `"quest_catalogs"` object to `Config/Sroster.json`, with the exact server name as key and the filename of its native `.db3` file as value. The publisher opens that file read-only and sends catalog rows. In **Active**, the catalog can supply NPC and monster labels for matching quest IDs and codes. [Quest catalog API](docs/api.md#quest-catalog)
+**Economy → Quest → All** reads the discovered quest catalog from the server’s phBot `Data` file. Use `quest_catalogs` to specify a verified alternate file. The publisher opens the file read-only and sends catalog rows. In **Active**, the catalog can supply NPC and monster labels for matching quest IDs and codes. [Quest catalog API](docs/api.md#quest-catalog)
 
-For saved Enabled, Return and Script status, include the character in `quest_rule_characters`. Add `"quest_rules"` to its `command_characters` settings for reviewed changes to Enabled and Return. Open **Actions** on a row to view its details or prepare an edit. With a current publisher, use **Select all results** for the whole filtered list, or Shift-select a range across pages. [Per-quest rules API](docs/api.md#per-quest-rules)
+Saved Enabled, Return and Script status come from the character's native database. Use `quest_rule_characters` to limit the source. Open **Actions** on a row to view its details or review an edit. With a current publisher, use **Select all results** for the whole filtered list, or Shift-select a range across pages. [Per-quest rules API](docs/api.md#per-quest-rules)
 
 Add `quest_script_files` to the same command entry to give gameplay users labeled PC-local walk files to assign in the quest catalog. Users can also clear a saved assignment. Script paths and contents remain on the PC. [Quest walk scripts API](docs/api.md#quest-walk-scripts)
 
@@ -422,7 +431,7 @@ Copy the public CA certificate to phBot and reference it in the plugin configura
 
 ### Enable gameplay controls for a character
 
-Set `command_characters` in `Config/Sroster.json` to an explicit array of server/name pairs for bot commands and active-profile settings. The plugin checks the current character again immediately before execution. For a telemetry-only character, leave it out of this list and set its [per-item Pick Filter access](docs/api.md#saved-per-item-pick-rules) to `read_only` or `off`. During live development, enable bot controls only for Rooftrollen, the Blade. On a command-enabled character entry, add `"settings": ["training_radius"]` to allow an owner or gameplay friend to change its active training radius. The plugin checks the active profile, camp, center and previous radius immediately before calling phBot.
+Bot start/stop and supported settings edits are enabled for enrolled characters by default. Use `command_characters` in `Config/Sroster.json` to limit these controls by character and setting. Feature examples that name a setting show how to preserve it in an explicit list. For example, add `"settings": ["training_radius"]` to a listed character to allow an authorized user to change its active training radius. The plugin checks the active profile, camp, center and previous radius immediately before calling phBot. For a telemetry-only character, add it to `read_only_characters`.
 
 Add optional actions to the `actions` list in a character’s `command_characters` entry. Use `return_to_town` to spend a return scroll, `disconnect` to leave the current game session with phBot’s relog configuration intact, or `sort_inventory` to sort the carried bag. The dashboard offers each action when a fresh report advertises it. phBot acknowledges the sort before its worker finishes. Check the reported slots to see the result. Gorgonzola has all three actions disabled.
 
@@ -460,7 +469,7 @@ For an iSRO server whose login VIP field has been checked against a known native
 
 Economy → Alchemy shares a carried-item picker, 24-hour summary and Sroster queue across all seven Gear modes. **Show every item** saves a personal display preference across sessions. Plus still requires an eligible item from the current publisher. Enable the four native operations independently with `"add_alchemy_plus"`, `"start_alchemy"`, `"stop_alchemy"` and `"clear_alchemy_queue"` under `actions`. The six other modes direct players to phBot. Starting and clearing require separate confirmation because both affect phBot's entire native queue. [Alchemy API contract](docs/api.md#private-alchemy) · [phBot Alchemy API](https://plugins.phbot.org/phbot-api/alchemy)
 
-For a vSRO build with supported stone results, add exact server and character pairs under `"alchemy_stone_characters"` to show manual magic, bless and attribute stone attempts in **Alchemy → History**. The material and target come from the publisher’s native inventory and item catalog. [Alchemy API contract](docs/api.md#private-alchemy)
+On vSRO builds with supported stone results, manual magic, bless and attribute stone attempts appear in **Alchemy → History**. Use `alchemy_stone_characters` to limit this source. The material and target come from the publisher’s native inventory and item catalog. [Alchemy API contract](docs/api.md#private-alchemy)
 
 Use [plugin/update.py](plugin/update.py) with the pinned SSH configuration, Windows phBot directory and previously installed SHA-256 to stage updates. Reload the Blade first and verify its reports before reloading other instances.
 

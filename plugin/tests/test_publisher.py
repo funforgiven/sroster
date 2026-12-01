@@ -78,6 +78,41 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(data["inventory"][0]["code"], "ITEM_ETC_HP_POTION_01")
         self.assertNotIn("private-fixture", req.data.decode())
 
+    def test_enrollment_defaults_publish_native_data_and_allow_supported_settings(self):
+        blade = self.plugin.get_character_data()
+        bard = {**blade, "name": "Bard"}
+        self.assertTrue(self.plugin.reports_character(self.config, blade, "radar_characters"))
+        self.assertFalse(self.plugin.reports_character(self.config, bard, "radar_characters"))
+        self.assertFalse(self.plugin.reports_character({**self.config, "radar_characters": []}, blade, "radar_characters"))
+        read_only = {**self.config, "read_only_characters": [{"server": "Legion", "name": "Blade"}]}
+        self.assertFalse(self.plugin.command_enabled(read_only, blade))
+        self.assertEqual(self.plugin.pick_rule_access(read_only, blade), "read_only")
+        self.assertTrue(self.plugin.reports_character(read_only, blade, "radar_characters"))
+        self.assertEqual(self.plugin.pick_rule_access({**self.config, "gameplay_writes": False}, blade), "read_only")
+        with patch.object(self.plugin.phBot, "set_profile", create=True):
+            self.assertTrue(self.plugin.setting_enabled(self.config, blade, "protection", "set_profile"))
+            self.assertFalse(self.plugin.setting_enabled(read_only, blade, "protection", "set_profile"))
+            listed = {**self.config, "command_characters": [{"server": "Legion", "name": "Blade"}]}
+            self.assertFalse(self.plugin.setting_enabled(listed, blade, "protection", "set_profile"))
+        self.assertFalse(self.plugin.party_loot_enabled(self.config, blade, self.plugin.VSRO))
+        self.assertIsNone(self.plugin.chat_entry(self.config, blade))
+
+    def test_native_catalog_discovery_uses_the_exact_local_server_file(self):
+        config_dir = self.root / "Config"
+        config_dir.mkdir()
+        data_dir = self.root / "Data"
+        data_dir.mkdir()
+        catalog = data_dir / "Legion.db3"
+        catalog.touch()
+        mapped = data_dir / "Locale.db3"
+        mapped.touch()
+        with patch.object(self.plugin, "CONFIG", config_dir / "Sroster.json"):
+            self.assertEqual(self.plugin.native_catalog_path(self.config, "quest_catalogs", "Legion"), catalog.resolve())
+            self.assertIsNone(self.plugin.native_catalog_path(self.config, "quest_catalogs", "../Legion"))
+            self.assertIsNone(self.plugin.native_catalog_path({**self.config, "quest_catalogs": {}}, "quest_catalogs", "Legion"))
+            override = {**self.config, "quest_catalogs": {"Legion": mapped.name}}
+            self.assertEqual(self.plugin.native_catalog_path(override, "quest_catalogs", "Legion"), mapped.resolve())
+
     def test_stall_inventory_reports_only_confirmed_empty_profile_maps(self):
         self.plugin.get_profile.return_value = "Hunt"
         path = self.root / "Legion_Blade.Hunt.json"
@@ -1298,13 +1333,14 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(chat.report)
             self.assertFalse(chat.packets)
 
-    def test_message_arrivals_are_opted_in_game_scoped_and_metadata_only(self):
+    def test_message_arrivals_respect_opt_out_and_are_game_scoped_metadata_only(self):
         plugin = self.plugin
         me = plugin.get_character_data.return_value
         me["locale"] = 22
+        plugin.CONFIG.write_text(json.dumps({**self.config, "message_alert_characters": []}))
         plugin.handle_chat(2, "OtherName", "private text")
         self.assertFalse(plugin.event_buffer)
-        config = dict(self.config, message_alert_characters=self.config["characters"])
+        config = self.config
         plugin.CONFIG.write_text(json.dumps(config))
         plugin.handle_chat(4, "OtherName", "party text")
         plugin.handle_chat(2, "blade", "echoed text")
@@ -1642,7 +1678,7 @@ class PublisherTests(unittest.TestCase):
 
     def test_native_stall_stock_waits_for_open_and_withdraws_unknown_or_closed_state(self):
         plugin = self.plugin
-        config = dict(self.config, stall_stock_characters=self.config["characters"])
+        config = {**self.config, "stall_sale_characters": []}
         plugin.CONFIG.write_text(json.dumps(config))
         me = dict(plugin.get_character_data(), player_id=123, locale=plugin.VSRO)
         plugin.get_character_data.return_value = me
@@ -1892,7 +1928,7 @@ class PublisherTests(unittest.TestCase):
             plugin.active_game_frame = (scope, int(time.time()))
             plugin.shop_purchases.flush()
             plugin.handle_joymax(0xB034, bought((13,), 6))
-            plugin.CONFIG.write_text(json.dumps(self.config))
+            plugin.CONFIG.write_text(json.dumps({**self.config, "item_watch_characters": []}))
             plugin.shop_purchases.flush()
             self.assertEqual(len(plugin.event_buffer), 2)
 
@@ -2036,7 +2072,7 @@ class PublisherTests(unittest.TestCase):
             plugin.get_character_data.return_value = dict(me, account_id=18)
             plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + stack)
             plugin.get_character_data.return_value = me
-            plugin.CONFIG.write_text(json.dumps(self.config))
+            plugin.CONFIG.write_text(json.dumps({**self.config, "item_watch_characters": []}))
             plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + stack)
             self.assertEqual(len(plugin.event_buffer), 3)
 
@@ -2201,7 +2237,7 @@ class PublisherTests(unittest.TestCase):
 
             plugin.handle_joymax(0x3085, incoming)
             plugin.handle_joymax(0x308C, offer(450, 731))
-            plugin.CONFIG.write_text(json.dumps(self.config))
+            plugin.CONFIG.write_text(json.dumps({**self.config, "item_watch_characters": []}))
             plugin.handle_joymax(0x3087, b"")
             self.assertFalse(plugin.event_buffer)
 
@@ -2360,7 +2396,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(sample["source"], "isro_login_unix")
             self.assertIsNone(plugin.native_vip.sample(config, {**me, "model":1908}, scope, plugin.ISRO))
             self.assertIsNone(plugin.native_vip.sample(config, me, (*scope[:-1], b"other"), plugin.ISRO))
-            self.assertIsNone(plugin.native_vip.sample(self.config, me, scope, plugin.ISRO))
+            self.assertIsNone(plugin.native_vip.sample({**self.config, "vip_login_unix_characters": []}, me, scope, plugin.ISRO))
             plugin.joined_game()
             self.assertIsNone(plugin.native_vip.sample(config, me, scope, plugin.ISRO))
             observe(0)
@@ -2404,7 +2440,7 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(plugin.game_ping.measure(config, report, scope))
             plugin.joined_game()
             plugin.active_game_frame = (scope, report["at"])
-            self.assertIsNone(plugin.game_ping.measure(self.config, report, scope))
+            self.assertIsNone(plugin.game_ping.measure({**self.config, "game_ping_characters": []}, report, scope))
             self.assertIsNone(plugin.game_ping.measure(config, {**report, "at": report["at"] - 1}, scope))
             ping.assert_not_called()
             self.assertEqual(plugin.game_ping.measure(config, report, scope),
@@ -2618,7 +2654,7 @@ class PublisherTests(unittest.TestCase):
             worker.return_value.is_alive.return_value = False
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": [{"name": "Blade", "server": "Other"}]}))
             self.plugin.event_loop()
-            self.plugin.CONFIG.write_text(json.dumps(self.config))
+            self.plugin.CONFIG.write_text(json.dumps({**self.config, "gameplay_writes": False}))
             clock.return_value = 119
             self.plugin.event_loop()
             worker.assert_not_called()
@@ -2800,10 +2836,12 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(self.plugin.read_native_profile(str(outside), filename))
         data=self.plugin.collect(self.plugin.get_character_data())
         data["profile"]="Hunt"
-        with patch.object(self.plugin,"post") as post, patch.object(self.plugin.time,"monotonic",side_effect=[101,121,141]):
+        with patch.object(self.plugin,"post") as post, patch.object(self.plugin.time,"monotonic",return_value=101) as clock:
             self.plugin.publish(self.config,data,{},protection=(str(path),filename))
+            clock.return_value = 121
             self.plugin.publish(self.config,data,{},protection=(str(path),filename))
             path.write_text("incomplete")
+            clock.return_value = 141
             self.plugin.publish(self.config,data,{},protection=(str(path),filename))
             frames=[call.args[1] for call in post.call_args_list if len(call.args)>=3 and call.args[2]=="protection"]
             self.assertEqual([frame["values"] for frame in frames],[selected,None])
@@ -3296,7 +3334,7 @@ class PublisherTests(unittest.TestCase):
         with patch.object(self.plugin.phBot, "set_profile", create=True, return_value=True) as native, \
              patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(active)):
             self.assertEqual(self.plugin.available_profiles(config, live, "Camp"), ["", "Camp", "Town"])
-            self.assertFalse(self.plugin.change_profile(self.config, live, cmd))
+            self.assertFalse(self.plugin.change_profile({**self.config, "gameplay_writes": False}, live, cmd))
             self.assertFalse(self.plugin.change_profile(config, live, {
                 **cmd, "_local_session": (scope, self.plugin.game_epoch + 1),
             }))
@@ -4740,7 +4778,7 @@ class PublisherTests(unittest.TestCase):
         with patch.object(self.plugin.phBot, "set_profile", create=True, side_effect=switch) as toggle, \
              patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(base)) as path, \
              patch.object(self.plugin, "post"), patch.object(self.plugin.threading, "Thread") as worker:
-            self.assertIsNone(report(self.config))
+            self.assertIsNone(report({**self.config, "gameplay_writes": False}))
             catalog = report(config)
             choices = catalog["choices"]
             self.assertEqual([(choice["profile"], choice["date"]) for choice in choices],
@@ -4821,7 +4859,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(report["bot_notifications_edit_keys"], sorted(values))
             self.assertEqual(frame["values"], values)
             self.assertEqual(frame["revision"], revision)
-            read_only, frame = publish(self.config, post)
+            read_only, frame = publish({**self.config, "gameplay_writes": False}, post)
             self.assertNotIn("bot_notifications_edit_revision", read_only)
             self.assertIsNone(frame["revision"])
             self.assertEqual(frame["values"], values)
@@ -5490,7 +5528,7 @@ class PublisherTests(unittest.TestCase):
         with sqlite3.connect(database) as db:
             db.execute("DROP TABLE pickfilter")
         self.assertIsNone(self.plugin.read_stall_rules("Legion", "Blade")[0]["type_ids"])
-        self.plugin.stall_rules.observe(self.config, report, scope, None)
+        self.plugin.stall_rules.observe({**self.config, "stall_rule_characters": []}, report, scope, None)
         self.assertNotIn("stall_rules_revision", report)
 
     def test_stall_filter_writes_confirm_native_values_and_roll_back_a_failed_bulk_edit(self):
@@ -5597,10 +5635,10 @@ class PublisherTests(unittest.TestCase):
         with patch.object(self.plugin.phBot, "get_config_path", create=True), \
              patch.object(self.plugin, "post") as post, patch.object(self.plugin.time, "monotonic", return_value=20), \
              patch.object(self.plugin.threading, "Thread") as worker:
-            data, frames = report(self.config)
+            data, frames = report({**self.config, "town_buy_characters": []})
             self.assertNotIn("town_buy_revision", data)
             self.assertEqual(frames, [])
-            data, frames = report()
+            data, frames = report(self.config)
             self.assertTrue(data["town_buy_edit"])
             first_revision = data["town_buy_revision"]
             items = frames[0]["items"]
@@ -6488,11 +6526,14 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(captured["storage"]["items"], [])
         self.assertIsNone(captured["transport"])
         self.assertEqual(captured["pickup_pet"]["items"], [{"slot":1,"name":"Elixir","quantity":3}])
-        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.time, "monotonic", side_effect=[100,120,140,401]):
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.time, "monotonic", return_value=100) as clock:
             self.plugin.publish(self.config, report, captured)
+            clock.return_value = 120
             self.plugin.publish(self.config, report, captured)
             changed = {**captured, "pickup_pet":None}
+            clock.return_value = 140
             self.plugin.publish(self.config, report, changed)
+            clock.return_value = 401
             self.plugin.publish(self.config, report, changed)
             uploads = [call.args[1]["containers"] for call in post.call_args_list if len(call.args)==3]
             self.assertEqual(uploads, [captured, {"pickup_pet":None}, changed])
