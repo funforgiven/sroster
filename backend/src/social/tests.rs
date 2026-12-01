@@ -44,7 +44,10 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
             {"name":"Mage","online":true,"region":25000,"authority":u32::MAX},
             {"name":"Scout","online":false,"authority":0x8000_0015u32}],
         "guild_union":[{"name":"Guild A","level":5,"count":23,"master":"Bard"},
-            {"name":"Partner guild","master":"Mage"}],"academy":null,
+            {"name":"Partner guild","master":"Mage"}],
+        "academy":[{"name":"Blade","member_type":0},{"name":"Scout","member_type":1},
+            {"name":"Cleric","member_type":2},{"name":"Bard","member_type":7},{"name":"Mage"}],
+        "academy_notice":{"title":"Practice this week","body":"Bring supplies.\nMeet at the gate."},
         "players":{"source":"nearby","rows":[{"name":"Visitor","guild":"Fixture","level":66,
             "position":{"region":65519,"x":14,"y":-52},"gear":[{"name":"Test ring","model":1,"level":66,"degree":8,"plus":0}]}]},
         "taxi":[{"name":"Guest","level":30,"remaining":0,"party":true,"exchanging":false},
@@ -87,6 +90,18 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     invalid["guild"][0]["authorities"] = json!({"join":true,"withdraw":true,"union":true,"storage":true,"notice":true});
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
     let mut invalid = observations.clone();
+    invalid["academy"][1]["role"] = json!("guardian");
+    assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
+    let mut invalid = observations.clone();
+    invalid["academy"][0]["name"] = json!("blade");
+    assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
+    let mut invalid = observations.clone();
+    invalid["academy_notice"]["title"] = json!("x".repeat(129));
+    assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
+    let mut invalid = observations.clone();
+    invalid["game_locale"] = json!(18);
+    assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
+    let mut invalid = observations.clone();
     invalid["players"]["source"] = json!("party");
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
     let mut invalid = observations.clone();
@@ -124,7 +139,15 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert_eq!(accepted["observations"]["guild"][3]["authorities"],
         json!({"join":true,"withdraw":false,"union":true,"storage":false,"notice":true}));
     assert!(accepted["observations"].get("game_locale").is_none());
-    assert_eq!(accepted["observations"]["academy"],Value::Null);
+    let academy = accepted["observations"]["academy"].as_array().unwrap();
+    assert_eq!(academy[0]["role"],"guardian");
+    assert_eq!(academy[1]["role"],"assistant");
+    assert_eq!(academy[2]["role"],"apprentice");
+    assert_eq!(academy[3]["member_type"],7);
+    assert!(academy[3].get("role").is_none());
+    assert!(academy[4].get("role").is_none());
+    assert_eq!(accepted["observations"]["academy_notice"],
+        json!({"title":"Practice this week","body":"Bring supplies.\nMeet at the gate."}));
     assert_eq!(accepted["observations"]["players"]["source"],"nearby");
     assert_eq!(accepted["observations"]["players"]["rows"][0]["gear"][0]["plus"],0);
     assert_eq!(accepted["observations"]["taxi"][0]["remaining"],0);
@@ -143,23 +166,27 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert_eq!(send(read(path)).await.1["observations"],Value::Null);
     let other_guild = json!({"game_locale":18,"party":[],"guild":[{"name":"Bard","authority":31}],"guild_union":[
         {"name":"Guild A","master":"Bard"},{"name":"Guild B","master":"Absent player"},
-    ]});
+    ],"academy":[{"name":"Blade","member_type":1}]});
     assert_eq!(send(side(at+2,&session,other_guild)).await.0,StatusCode::NO_CONTENT);
     let changed_guild = send(read(path)).await.1;
     assert!(changed_guild["observations"]["guild"][0].get("role").is_none());
     assert!(changed_guild["observations"]["guild"][0].get("authorities").is_none());
     assert_eq!(changed_guild["observations"]["guild"][0]["authority"],31);
+    assert!(changed_guild["observations"]["academy"][0].get("role").is_none());
+    assert!(changed_guild["observations"].get("academy_notice").is_none());
     assert!(changed_guild["observations"]["players"].is_null());
     assert!(changed_guild["observations"]["taxi"].is_null());
     assert_eq!(send(base(at+3,&"c".repeat(32),"Guild B")).await.0,StatusCode::NO_CONTENT);
     assert_eq!(send(read(path)).await.1["observations"],Value::Null);
     assert_eq!(send(side(at+2,&session,json!({"party":[]}))).await.0,StatusCode::CONFLICT);
     let next_session = "c".repeat(32);
-    let new_values = json!({"guild":[],"players":{"source":"party","rows":[]},"taxi":[]});
+    let new_values = json!({"game_locale":22,"guild":[],"players":{"source":"party","rows":[]},"taxi":[],
+        "academy":[{"name":"Blade","member_type":2}],"academy_notice":{"title":"","body":""}});
     assert_eq!(send(side(at+3,&next_session,new_values)).await.0,StatusCode::NO_CONTENT);
     assert_eq!(send(read(path)).await.1["observations"]["guild"],json!([]));
     assert_eq!(send(read(path)).await.1["observations"]["players"]["rows"],json!([]));
     assert_eq!(send(read(path)).await.1["observations"]["taxi"],json!([]));
+    assert_eq!(send(read(path)).await.1["observations"]["academy_notice"],json!({"title":"","body":""}));
     app.db(|db| {
         db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
         Ok(())

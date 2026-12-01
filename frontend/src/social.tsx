@@ -35,7 +35,14 @@ const guildAuthorityLabels = [
   ["storage", "Storage"], ["notice", "Notice"],
 ] as const;
 type UnionGuild = Member & { count: number | null; master: string | null };
-type AcademyMember = Member & { online: boolean | null; member_type: number | null };
+type AcademyRole = "guardian" | "assistant" | "apprentice";
+type AcademyMember = Member & { online: boolean | null; member_type: number | null; role?: AcademyRole };
+type AcademyNotice = { title: string; body: string };
+const academyRoles: Record<AcademyRole, string> = {
+  guardian: "Guardian",
+  assistant: "Assistant guardian",
+  apprentice: "Apprentice",
+};
 type PlayerGear = Member & { model: number | null; degree: number | null; plus: number | null };
 type NearbyPlayer = Member & { guild: string | null; position: Position | null; gear: PlayerGear[] | null };
 type TaxiPassenger = Member & { remaining: number | null; party: boolean | null; exchanging: boolean | null; dead: boolean | null };
@@ -49,6 +56,7 @@ type SocialFrame = {
     guild: GuildMember[] | null;
     guild_union: UnionGuild[] | null;
     academy: AcademyMember[] | null;
+    academy_notice?: AcademyNotice;
     players?: { source: "nearby" | "party"; rows: NearbyPlayer[] } | null;
     taxi?: TaxiPassenger[] | null;
   } | null;
@@ -346,8 +354,28 @@ export function AcademyRoster({ id }: { id: string }) {
   const result = useSocial(id);
   const frame = result.data;
   const rows = frame?.observations?.academy;
+  const notice = frame?.observations?.academy_notice;
   return <section className="panel">
-    <h2>Academy</h2>
+    <div className="row">
+      <h2>Academy</h2>
+      {!result.error && !!rows?.length && <Dialog.Root>
+        <Dialog.Trigger render={<Button variant="outline" />}>View notice</Dialog.Trigger>
+        <Dialog.Portal>
+          <Dialog.Backdrop className="pin-backdrop" />
+          <Dialog.Popup className="panel pin-dialog stack">
+            <Dialog.Title>Academy notice</Dialog.Title>
+            <Dialog.Description>{notice
+              ? frame?.fresh ? "Observed in phBot." : "Last observed in phBot."
+              : "No notice has been observed for this login."}</Dialog.Description>
+            {notice && (notice.title || notice.body ? <>
+              {notice.title && <h3>{notice.title}</h3>}
+              {notice.body && <p className="academy-notice">{notice.body}</p>}
+            </> : <p>No notice is posted.</p>)}
+            <Dialog.Close render={<Button variant="outline" />}>Close</Dialog.Close>
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>}
+    </div>
     <SocialStatus result={result} />
     {!result.error && frame?.at != null && (
       rows == null ? <p>Academy information unavailable for this observation.</p>
@@ -355,7 +383,8 @@ export function AcademyRoster({ id }: { id: string }) {
       : <RosterTable rows={rows} columns={[
         { label: "Level", value: (row) => display(row.level) },
         { label: "Status", value: (row) => online(row.online) },
-        { label: "Native role code", value: (row) => display(row.member_type) },
+        { label: "Role", value: (row) => row.role ? academyRoles[row.role]
+          : row.member_type == null ? "—" : `Native type ${row.member_type}` },
       ]} />
     )}
   </section>;

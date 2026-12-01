@@ -287,6 +287,62 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(observed["guild_union"][0]["master"],"Master")
         self.assertEqual(observed["academy"],[{"name":"Apprentice","level":None,"online":True,"member_type":0}])
 
+    def test_academy_notice_follows_the_current_camp_and_exact_native_text(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, guild="")
+        plugin.get_character_data.return_value = me
+        camp_id = 237
+        native = {"id": camp_id, 6699: {"name": "Blade", "type": 0, "online": 1, "level": 51}}
+
+        def text(value):
+            encoded = value.encode("cp1252")
+            return struct.pack("<H", len(encoded)) + encoded
+
+        member = (struct.pack("<III", camp_id, 6699, 1907) + text("Blade")
+                  + struct.pack("<BB16sBBiBIHhhh", 0, 51, bytes(16), 51, 51, 0, 0, 0x10001, 25000, 1, 2, 3)
+                  + text("Blade"))
+        header = struct.pack("<I16sB", camp_id, bytes(16), 5)
+
+        def packet(title, body):
+            return header + text(title) + text(body) + b"\x01" + member
+
+        def observe():
+            return plugin.social_snapshot(me, {}, {})
+
+        with patch.object(plugin.phBot, "get_academy", return_value=native, create=True) as get_academy, \
+             patch.object(plugin.phBot, "get_encoding", return_value="cp1252", create=True):
+            self.assertNotIn("academy_notice", observe())
+            plugin.handle_joymax(0x3C81, packet("Résumé", "Bring supplies.\nMeet outside."))
+            frame = observe()
+            self.assertEqual(frame["academy_notice"], {"title": "Résumé", "body": "Bring supplies.\nMeet outside."})
+            self.assertEqual(frame["game_locale"], 22)
+            self.assertEqual(frame["academy"][0]["member_type"], 0)
+            self.assertNotIn("id", frame["academy"][0])
+            self.assertNotIn(str(camp_id), json.dumps(frame))
+
+            plugin.handle_joymax(0x3C80, b"\x07" + text("Updated") + text("Tomorrow"))
+            self.assertEqual(observe()["academy_notice"]["body"], "Tomorrow")
+            get_academy.return_value = {"id": camp_id, 1241: {"name": "Other member"}}
+            self.assertNotIn("academy_notice", observe())
+            get_academy.return_value = {"id": 99, 6699: native[6699]}
+            self.assertNotIn("academy_notice", observe())
+            get_academy.return_value = native
+            self.assertNotIn("academy_notice", observe())
+
+            plugin.handle_joymax(0xB470, b"\x01" + packet("", ""))
+            self.assertEqual(observe()["academy_notice"], {"title": "", "body": ""})
+            plugin.handle_joymax(0x3C80, b"\x0a\x01" + packet("Joined", "Current camp"))
+            self.assertEqual(observe()["academy_notice"]["title"], "Joined")
+            plugin.handle_joymax(0x3C81, packet("Truncated", "Title")[:-1])
+            self.assertNotIn("academy_notice", observe())
+
+            plugin.handle_joymax(0x3C81, packet("Valid", "Current camp"))
+            plugin.handle_joymax(0x3C80, b"\x01")
+            self.assertNotIn("academy_notice", observe())
+            plugin.handle_joymax(0x3C81, packet("Again", "Current camp"))
+            plugin.joined_game()
+            self.assertNotIn("academy_notice", observe())
+
     def test_party_locations_use_native_zones_and_comparable_coordinates(self):
         # The reporter is just west of an outdoor section boundary.
         me = {"name": "Blade", "guild": "", "region": (92 << 8) | 135, "x": 190, "y": 10}

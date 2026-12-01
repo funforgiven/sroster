@@ -1836,6 +1836,7 @@ def social_snapshot(me, party, native_players=UNREAD_PLAYERS):
     joined_guild = me.get("guild") != ""
     guild = optional_read("get_guild") if joined_guild else {}
     union = optional_read("get_guild_union") if joined_guild else {}
+    academy = optional_read("get_academy")
     zones = {}
     observations = {
         "party": social_rows(party, 32, lambda row: party_member(row, me, zones)),
@@ -1844,15 +1845,20 @@ def social_snapshot(me, party, native_players=UNREAD_PLAYERS):
             "level": social_int(row.get("level"), 1, 255), "count": social_int(row.get("count"), 0, 65535),
             "master": social_label(row.get("master")),
         }),
-        "academy": social_rows(optional_read("get_academy"), 64, lambda row: {
+        "academy": social_rows(academy, 64, lambda row: {
             "level": social_int(row.get("level"), 1, 255), "online": social_flag(row.get("online")),
             "member_type": social_int(row.get("type"), 0, 255),
         }),
         "players": players_observation(me, party, native_players),
         "taxi": taxi_passengers(optional_read("get_taxi")),
     }
-    if observations["guild"] and (locale := native_pick_locale(me)) is not None:
+    locale = native_pick_locale(me)
+    if locale is not None and (observations["guild"] or observations["academy"]):
         observations["game_locale"] = locale
+    if locale == VSRO:
+        notice = academy_notice.for_member(me, academy, observations["academy"])
+        if notice is not None:
+            observations["academy_notice"] = notice
     return observations
 
 
@@ -4130,6 +4136,90 @@ def skip_vsro_string(data, offset):
             return offset + 2 + length
 
 
+ACADEMY_CAMP, ACADEMY_UPDATE, ACADEMY_FORMED = 0x3C81, 0x3C80, 0xB470
+ACADEMY_NOTICE_LIMITS = (128, 2048)  # Title and body in native encoded bytes.
+
+
+def academy_notice_at(data, offset):
+    fields = []
+    encoding = optional_read("get_encoding") or "ascii"
+    try:
+        for limit in ACADEMY_NOTICE_LIMITS:
+            end = skip_vsro_string(data, offset)
+            if end is None or end - offset - 2 > limit:
+                return None
+            fields.append(data[offset + 2:end].decode(encoding))
+            offset = end
+    except (LookupError, TypeError, UnicodeError):
+        return None
+    title, body = fields
+    if all(char.isprintable() for char in title) and all(char.isprintable() or char in "\n\r\t" for char in body):
+        return offset, {"title": title, "body": body}
+
+
+def academy_camp_notice(data):
+    # CampInfo has an ID, a 16-byte timestamp and a one-byte honor rank.
+    camp = int.from_bytes(data[:4], "little")
+    if not camp or len(data) <= 21 or (header := academy_notice_at(data, 21)) is None:
+        return None
+    offset, notice = header
+    if offset >= len(data) or not 1 <= data[offset] <= 8:
+        return None
+    count = data[offset]
+    offset += 1
+    for _ in range(count):
+        if int.from_bytes(data[offset:offset + 4], "little") != camp:
+            return None
+        # Three IDs precede the member name. The fixed fields after it occupy
+        # 37 bytes (class, joined/current/max level, date, honor, state and position).
+        name_end = skip_vsro_string(data, offset + 12)
+        if name_end is None or (offset := skip_vsro_string(data, name_end + 37)) is None:
+            return None
+    if offset == len(data):
+        return camp, notice
+
+
+def native_academy_id(roster):
+    return social_int(roster.get("id"), 1, 2**32 - 1) if isinstance(roster, dict) else None
+
+
+class AcademyNotice:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.record = None
+
+    def capture(self, opcode, data):
+        if not isinstance(data, (bytes, bytearray)):
+            return
+        if opcode == ACADEMY_CAMP:
+            self.record = academy_camp_notice(data)
+        elif opcode == ACADEMY_FORMED and data[:1] == b"\x01":
+            self.record = academy_camp_notice(data[1:])
+        elif opcode == ACADEMY_UPDATE and data[:2] == b"\x0a\x01":
+            self.record = academy_camp_notice(data[2:])
+        elif opcode == ACADEMY_UPDATE and data == b"\x01":
+            self.reset()
+        elif opcode == ACADEMY_UPDATE and data[:1] == b"\x07":
+            parsed = academy_notice_at(data, 1)
+            camp = native_academy_id(optional_read("get_academy"))
+            self.record = (camp, parsed[1]) if camp and parsed and parsed[0] == len(data) else None
+
+    def for_member(self, me, roster, rows):
+        if self.record is None or not isinstance(roster, dict):
+            return None
+        camp, notice = self.record
+        if native_academy_id(roster) != camp:
+            self.reset()
+            return None
+        if any(member["name"] == me.get("name") for member in rows or []):
+            return notice
+
+
+academy_notice = AcademyNotice()
+
+
 def skip_vsro_cos(data, offset, family, variant):
     if family in (2, 3):
         return offset + 4  # Transformation model or magic cube count.
@@ -4860,7 +4950,10 @@ def handle_joymax(opcode, data):
     if game_loading:
         return True
     frame = active_game_frame
-    if opcode == 0xB034:
+    if opcode in (ACADEMY_CAMP, ACADEMY_UPDATE, ACADEMY_FORMED):
+        if native_pick_locale(optional_read("get_character_data") or {}) == VSRO:
+            academy_notice.capture(opcode, data)
+    elif opcode == 0xB034:
         avatar_inventory.capture_move(data)
         if frame is not None:
             gold_storage_moves.capture((frame[0], game_epoch), data)
@@ -5003,6 +5096,7 @@ def disconnected():
     game_ping.target = None
     guild_donation.reset()
     guild_invite.reset()
+    academy_notice.reset()
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
         active_game_frame = None
@@ -5022,6 +5116,7 @@ def connected():
     game_ping.target = None
     guild_donation.reset()
     guild_invite.reset()
+    academy_notice.reset()
     active_game_frame = None
 
 
@@ -5036,6 +5131,7 @@ def joined_game():
     game_ping.joined()
     guild_donation.reset()
     guild_invite.reset()
+    academy_notice.reset()
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
     game_loading = False

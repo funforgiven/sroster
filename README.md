@@ -208,6 +208,8 @@ On a fresh Party roster, open **Lists** beside a member to review the exact invi
 
 **Social → Academy** has separate roster, Options and Matching views. Add `"academy"` under the exact character’s publisher `settings` to let gameplay users review and save invitation policies, graduation and matching options. Set the password and manage the invite list in phBot. Sroster displays their saved status. [Academy settings API](docs/api.md#saved-academy-settings)
 
+On vSRO, the Academy roster names its native roles and **View notice** shows the current notice when the publisher has observed it for the reporter’s academy. [Academy roster API](docs/api.md#academy-roster-and-notice)
+
 **Social → Guild** shows guild members, native locations and saved invitation policies. Add `"guild"` to the character’s publisher `settings` to enable reviewed changes to the automatic invitation and acceptance settings. [Guild API](docs/api.md#guild-roster-and-invitations)
 
 Open a vSRO guild member’s name or row menu and choose **View authority** to read its five native permission flags. Each character viewer sees the latest scoped observation and its freshness. [Guild API](docs/api.md#guild-roster-and-invitations)

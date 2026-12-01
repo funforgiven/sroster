@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 
 use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE, telemetry::{ReportTarget, installation_hash, label}};
 
+const VSRO_LOCALE: u8 = 22;
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Position { region: Option<u16>, x: f64, y: f64 }
@@ -87,6 +89,38 @@ struct AcademyMember {
     level: Option<u8>,
     online: Option<bool>,
     member_type: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<AcademyRole>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum AcademyRole { Guardian, Assistant, Apprentice }
+
+impl AcademyRole {
+    fn from_vsro(member_type: u8) -> Option<Self> {
+        match member_type {
+            0 => Some(Self::Guardian),
+            1 => Some(Self::Assistant),
+            2 => Some(Self::Apprentice),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct AcademyNotice {
+    title: String,
+    body: String,
+}
+
+impl AcademyNotice {
+    fn valid(&self) -> bool {
+        self.title.chars().count() <= 128 && self.title.chars().all(|ch| !ch.is_control())
+            && self.body.chars().count() <= 2048
+            && self.body.chars().all(|ch| !ch.is_control() || matches!(ch, '\t' | '\r' | '\n'))
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -155,12 +189,14 @@ struct Observations {
     guild: Option<Vec<GuildMember>>,
     guild_union: Option<Vec<UnionGuild>>,
     academy: Option<Vec<AcademyMember>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    academy_notice: Option<AcademyNotice>,
     players: Option<Players>,
     taxi: Option<Vec<TaxiPassenger>>,
 }
 
 impl Observations {
-    fn valid(&self) -> bool {
+    fn valid(&self, reporter: &str) -> bool {
         self.game_locale != Some(0) && valid_roster(&self.party, 32, |m| m.name.as_str(), |m| {
             let has_region = m.position.as_ref().and_then(|p| p.region).is_some_and(|region| region > 0);
             m.guild.as_deref().is_none_or(|guild| label(guild,120))
@@ -174,7 +210,11 @@ impl Observations {
                 && m.zone.as_deref().is_none_or(|zone| m.region.is_some_and(|region| region > 0) && label(zone, 120))
         })
             && valid_roster(&self.guild_union, 64, |g| g.name.as_str(), |g| g.master.as_deref().is_none_or(|name| label(name,120)))
-            && valid_roster(&self.academy, 64, |m| m.name.as_str(), |_| true)
+            && valid_roster(&self.academy, 64, |m| m.name.as_str(), |m| m.role.is_none())
+            && self.academy_notice.as_ref().is_none_or(|notice| {
+                self.game_locale == Some(VSRO_LOCALE) && notice.valid()
+                    && self.academy.as_ref().is_some_and(|rows| rows.iter().any(|m| m.name == reporter))
+            })
             && self.players.as_ref().is_none_or(Players::valid)
             && valid_roster(&self.taxi, 64, |m| m.name.as_str(), |m| m.level != Some(0))
     }
@@ -191,14 +231,17 @@ impl Observations {
         }
     }
 
-    fn derive_guild_authorities(&mut self, has_guild: bool) {
-        const VSRO_LOCALE: u8 = 22;
-        if self.game_locale.take() != Some(VSRO_LOCALE) || !has_guild {
-            return;
-        }
-        if let Some(members) = self.guild.as_mut() {
-            for member in members {
-                member.authorities = member.authority.map(GuildAuthorities::from_vsro);
+    fn derive_native_roles(&mut self, has_guild: bool) {
+        if self.game_locale.take() == Some(VSRO_LOCALE) {
+            if let Some(members) = self.guild.as_mut().filter(|_| has_guild) {
+                for member in members {
+                    member.authorities = member.authority.map(GuildAuthorities::from_vsro);
+                }
+            }
+            if let Some(members) = self.academy.as_mut() {
+                for member in members {
+                    member.role = member.member_type.and_then(AcademyRole::from_vsro);
+                }
             }
         }
     }
@@ -245,7 +288,7 @@ pub struct Frame {
 
 pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
-    if !valid_session(&frame.game_session) || !frame.observations.valid() {
+    if !valid_session(&frame.game_session) || !frame.observations.valid(&frame.target.name) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid social observations."));
     }
     app.db(move |db| {
@@ -282,7 +325,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         let mut observations = raw.map(|value| serde_json::from_str::<Observations>(&value)).transpose()
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
         if let Some(frame) = observations.as_mut() {
-            frame.derive_guild_authorities(guild.is_some());
+            frame.derive_native_roles(guild.is_some());
             if let Some(guild) = guild {
                 frame.derive_guild_roles(&guild);
             }

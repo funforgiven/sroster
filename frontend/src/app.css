@@ -927,7 +927,7 @@ body:has(.stream-page) {
 .quest-details-dialog { width: min(36rem, calc(100vw - 2rem)); }
 .trade-items-review { width: min(38rem, calc(100vw - 2rem)); }
 .trade-item-review-rows { max-block-size: 18rem; overflow: auto; overflow-wrap: anywhere; }
-.quest-notice { white-space: pre-wrap; overflow-wrap: anywhere; }
+:is(.quest-notice, .academy-notice) { white-space: pre-wrap; overflow-wrap: anywhere; }
 :is(.quest-details-facts, .guild-authority-facts) {
   display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .25rem .8rem;
 }
