@@ -72,3 +72,81 @@ async fn native_spawns_use_exact_server_read_access_and_stable_paging() {
     }).await.unwrap();
     assert_eq!(read(&friend, "&source=spawns").await.0, 404);
 }
+
+#[tokio::test]
+async fn saved_area_spawn_overlay_uses_nearby_sections_and_calibrated_cave_floors_while_offline() {
+    let (temp, mut app, viewer) = fixture().await;
+    let spawns = temp.path().join("spawns");
+    std::fs::create_dir(&spawns).unwrap();
+    let point = |id, model, region, x, y, z| json!({
+        "id":id,"model":model,"name":"Native monster","level":31,"region":region,"x":x,"y":y,"z":z
+    });
+    let mut rows = vec![
+        point(1, 30, 25000, 6519., 1100., 0.),
+        point(2, 30, 25001, 6529., 1100., 0.),
+        point(3, 30, 24999, 6200., 1100., 0.),
+        point(4, 30, 32769, -24390., 0., 0.),
+        point(5, 30, 32769, -24390., 0., 10.),
+        point(6, 30, 32769, -24390., 0., 50.),
+    ];
+    rows.extend((0..129).map(|index| point(1000 + index, 31, 23687, 100. + f64::from(index) / 10., 100., 0.)));
+    std::fs::write(spawns.join("legion.json"), json!({"version":1,"server":"Legion","locale":"vSRO","spawns":rows}).to_string()).unwrap();
+    app.monster_spawns = Some(Arc::new(Catalog::load(&spawns).unwrap()));
+    let tile = |id, min, max| json!({
+        "id":id,"server":"Legion","region":32769,
+        "bounds":{"left":-24400,"bottom":-20,"right":-24300,"top":20},
+        "altitude":{"min":min,"max":max}
+    });
+    std::fs::write(temp.path().join("manifest.json"),
+        json!({"version":1,"tiles":[tile("lower",-10,10),tile("upper",10,50)]}).to_string()).unwrap();
+    app.terrain = Some(Arc::new(Terrain::load(temp.path()).unwrap()));
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET received_at=datetime('now','-2 minutes'),
+            latest=json_object('profile','Hunt','game_locale',22) WHERE id=1", [])?;
+        let areas = json!([
+            {"name":"Field","region":25000,"x":6519,"y":1100,"z":0,"radius":5,"radius_based":true,"enabled":true},
+            {"name":"Lower","region":32769,"x":-24390,"y":0,"z":0,"radius":5,"radius_based":true,"enabled":false},
+            {"name":"Unknown","region":32769,"x":-24390,"y":0,"enabled":false},
+            {"name":"Empty","region":32770,"x":-24390,"y":0,"enabled":false},
+            {"name":"Dense","region":23687,"x":100,"y":100,"enabled":false}
+        ]);
+        db.execute("INSERT INTO training_frames(character,installation,account,profile,at,areas)
+            SELECT id,installation_id,account_id,'Hunt',reported_at,?1 FROM sroster_character WHERE id=1",
+            [areas.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let read = async |area: &str, include: bool| {
+        let response = api.clone().oneshot(Request::get(format!(
+            "/api/characters/1/training/area-map?profile=Hunt&area={area}&include_spawns={include}"))
+            .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 32_000).await.unwrap()).unwrap();
+        (status, data)
+    };
+    let legacy = read("Field", false).await.1;
+    assert_eq!(legacy["spawn_catalog"], true);
+    assert!(legacy["spawns"].is_null());
+    let field = read("Field", true).await.1;
+    assert!(field["live"].is_null());
+    assert!(field["monsters"].is_null());
+    assert_eq!(field["spawns"]["total"], 2);
+    assert_eq!(field["spawns"]["in_radius"], 1);
+    assert_eq!(field["spawns"]["sightings"][1]["region"], 25001);
+    assert_eq!(field["spawns"]["species"][0]["model"], 30);
+    let lower = read("Lower", true).await.1;
+    assert_eq!(lower["spawns"]["nearby"], 1);
+    assert_eq!(lower["spawns"]["unknown_floor"], 1);
+    assert_eq!(lower["spawns"]["sightings"][0]["spawn_id"], 4);
+    assert!(read("Unknown", true).await.1["spawns"].is_null());
+    assert_eq!(read("Empty", true).await.1["spawns"]["total"], 0);
+    let dense = read("Dense", true).await.1;
+    assert_eq!(dense["spawns"]["nearby"], 128);
+    assert_eq!(dense["spawns"]["total"], 129);
+    assert_eq!(dense["spawns"]["sightings"][127]["spawn_id"], 1127);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("Field", true).await.0, 404);
+}

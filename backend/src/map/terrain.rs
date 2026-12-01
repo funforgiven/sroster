@@ -154,7 +154,7 @@ impl Terrain {
             .transpose()
     }
 
-    fn load(root: &FilePath) -> anyhow::Result<Self> {
+    pub(super) fn load(root: &FilePath) -> anyhow::Result<Self> {
         let root = root.canonicalize().context("Open Sroster terrain directory")?;
         let manifest = root.join("manifest.json");
         ensure!(manifest.metadata()?.is_file(), "Terrain manifest must be a regular file");

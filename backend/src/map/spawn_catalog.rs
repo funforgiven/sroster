@@ -12,11 +12,16 @@ use serde_json::{Value, json};
 
 use crate::telemetry::label;
 
-use super::{coordinates::outdoor_region, terrain::Terrain};
+use super::{
+    Marker, MonsterMarker,
+    coordinates::{MapArea, SECTION_WIDTH, outdoor_region},
+    terrain::{CaveFloor, FloorRelation, Terrain},
+};
 
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_SPAWNS: usize = 100_000;
 const VSRO_LOCALE: u8 = 22;
+const MAX_AREA_MARKERS: usize = 128;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,8 +59,19 @@ struct Species {
     locations: Vec<Location>,
 }
 
+struct ServerSpawns {
+    species: BTreeMap<u32, Species>,
+    regions: HashMap<u16, Vec<(u32, usize)>>,
+}
+
+pub(crate) struct NearbySpawns {
+    pub points: Vec<(u32, MonsterMarker)>,
+    pub total: usize,
+    pub unknown_floor: usize,
+}
+
 pub(crate) struct Catalog {
-    servers: HashMap<String, BTreeMap<u32, Species>>,
+    servers: HashMap<String, ServerSpawns>,
 }
 
 impl Catalog {
@@ -96,19 +112,27 @@ impl Catalog {
             for group in species.values_mut() {
                 group.locations.sort_unstable_by_key(|location| location.id);
             }
-            ensure!(servers.insert(manifest.server, species).is_none(), "Duplicate monster spawn server");
+            let mut regions = HashMap::<_, Vec<_>>::new();
+            for (&model, group) in &species {
+                for (index, point) in group.locations.iter().enumerate() {
+                    regions.entry(point.region).or_default().push((model, index));
+                }
+            }
+            ensure!(servers.insert(manifest.server, ServerSpawns { species, regions }).is_none(),
+                "Duplicate monster spawn server");
         }
         Ok(Self { servers })
     }
 
-    pub(super) fn matches(&self, server: &str, locale: Option<u8>) -> bool {
+    pub(crate) fn matches(&self, server: &str, locale: Option<u8>) -> bool {
         locale == Some(VSRO_LOCALE) && self.servers.contains_key(server)
     }
 
     pub(super) fn browse(&self, server: &str, level: u8, model: Option<u32>, offset: u32,
         page_size: u32, terrain: Option<&Terrain>,
     ) -> (Vec<Value>, Vec<Value>) {
-        let Some(species) = self.servers.get(server) else { return (vec![], vec![]) };
+        let Some(server_spawns) = self.servers.get(server) else { return (vec![], vec![]) };
+        let species = &server_spawns.species;
         let mut groups: Vec<_> = species.iter().filter(|(_, group)| group.level == level).collect();
         groups.sort_by_cached_key(|(model, group)| (group.name.to_ascii_lowercase(), **model));
         let monsters = groups.into_iter().take(256).map(|(model, group)| json!({
@@ -122,6 +146,45 @@ impl Catalog {
                     "zone":null,"seen_at":null})
             }).collect();
         (monsters, areas)
+    }
+
+    pub(crate) fn nearby(
+        &self, server: &str, region: u16, [x, y]: [f64; 2], radius: f64, floor: &CaveFloor<'_>,
+    ) -> Option<NearbySpawns> {
+        if region < 0x8000 && outdoor_region(x, y) != Some(region) {
+            return None;
+        }
+        let data = self.servers.get(server)?;
+        let space = MapArea::new(region, Some(x), Some(y));
+        let radius = radius.max(SECTION_WIDTH);
+        let mut unknown_floor = 0;
+        let mut candidates = Vec::new();
+        for nearby in space.regions() {
+            for &(model, index) in data.regions.get(&nearby).into_iter().flatten() {
+                let group = &data.species[&model];
+                let point = &group.locations[index];
+                let distance = (point.x - x).hypot(point.y - y);
+                if distance > radius {
+                    continue;
+                }
+                match floor.compare(Some(point.z)) {
+                    FloorRelation::Same => candidates.push((distance, point.id, model, group, point)),
+                    FloorRelation::Other => {}
+                    FloorRelation::Unknown => unknown_floor += 1,
+                }
+            }
+        }
+        candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let total = candidates.len();
+        let points = candidates.into_iter().take(MAX_AREA_MARKERS).map(|(_, id, model, group, point)| {
+            (id, MonsterMarker {
+                position: Marker {
+                    name: group.name.clone(), region: point.region, x: point.x, y: point.y, estimated: None,
+                },
+                level: Some(group.level), model: Some(model), z: Some(point.z),
+            })
+        }).collect();
+        Some(NearbySpawns { points, total, unknown_floor })
     }
 }
 

@@ -6,8 +6,12 @@ import { MapTerrain } from "./map-terrain";
 
 type Position = { region: number; x: number; y: number; z?: number | null };
 type Monster = { name: string; model?: number | null; level?: number | null };
-type Sighting = Monster & Position & { in_radius: boolean | null };
+type Sighting = Monster & Position & { in_radius: boolean | null; spawn_id?: number };
 type Species = Monster & { nearby: number; in_radius: number | null };
+type MonsterOverlay = {
+  nearby: number; in_radius: number | null; unknown_floor?: number; total?: number;
+  species: Species[]; sightings: Sighting[];
+};
 type Preview = {
   area: string;
   center: Position | null;
@@ -15,7 +19,9 @@ type Preview = {
   live_on_map?: boolean;
   radius: number | null;
   pick_radius: number | null;
-  monsters: { nearby: number; in_radius: number | null; unknown_floor?: number; species: Species[]; sightings: Sighting[] } | null;
+  monsters: MonsterOverlay | null;
+  spawn_catalog?: boolean;
+  spawns?: MonsterOverlay | null;
 };
 
 function identity(monster: Monster, useModel = true) {
@@ -40,6 +46,7 @@ function PreviewMap({ preview, source, terrain }: {
   const reported = (live_on_map ?? (live?.region === center.region)) ? live : null;
   const sightings = monsters?.sightings ?? [];
   const unknownFloor = monsters?.unknown_floor ?? 0;
+  const floorLabel = source === "spawns" ? "spawn location" : "sighting";
   const species = monsters?.species ?? [];
   const hasModelGroups = species.some((row) => row.model != null);
   const highlight = [hovered, focused, selected].find((key) => key && species.some((row) => identity(row) === key));
@@ -85,11 +92,11 @@ function PreviewMap({ preview, source, terrain }: {
             <title>Pickup radius {pickup}</title>
           </circle>}
           <path className="training-map-center" d="M 296 170 H 304 M 300 166 V 174">
-            <title>{source ? "Selected location" : "Saved area center"}</title>
+            <title>{terrain ? "Saved area center" : "Selected location"}</title>
           </path>
           {sightings.map((marker, index) => {
             const active = !highlight || identity(marker, hasModelGroups) === highlight;
-            return <circle key={index} cx={projectX(marker.x)} cy={projectY(marker.y)}
+            return <circle key={marker.spawn_id ?? index} cx={projectX(marker.x)} cy={projectY(marker.y)}
               r={highlight && active ? 5 : 3} opacity={active ? 1 : 0.25}
               className={marker.in_radius ? "training-map-inside" : "training-map-sighting"}>
               <title>{displayName(marker)}</title>
@@ -105,10 +112,14 @@ function PreviewMap({ preview, source, terrain }: {
     </div>
     <aside className="stack" aria-label={source === "spawns" ? "Spawn locations" : "Monster sightings"}>
       <h4>{source === "spawns" ? "Server spawn locations" : source === "sightings" ? "Recent sightings" : "Monsters here"}</h4>
-      {monsters === null ? <p>Fresh sightings are unavailable for this area.</p> : <>
+      {monsters === null ? <p>{source === "spawns" ? "Spawn locations are unavailable for this area."
+        : "Fresh sightings are unavailable for this area."}</p> : <>
         <p>{monsters.in_radius !== null && `${monsters.in_radius} in attack radius · `}
           {monsters.nearby} {source ? "locations shown on this map" : "reported nearby"}</p>
-        {unknownFloor > 0 && <p>{unknownFloor} {unknownFloor === 1 ? "sighting has" : "sightings have"} an unknown floor.</p>}
+        {monsters.total != null && monsters.total > monsters.nearby && (
+          <p>Showing the nearest {monsters.nearby} of {monsters.total} spawn locations.</p>
+        )}
+        {unknownFloor > 0 && <p>{unknownFloor} {floorLabel}{unknownFloor === 1 ? "" : "s"} with an unknown floor.</p>}
         {species.length > 0 && <ul className="training-map-species">
           {species.map((row) => {
             const key = identity(row);
@@ -140,18 +151,30 @@ export function TrainingMonsterMap({ center, name, level, locations, radius, pic
 export function TrainingAreaMap({ id, character, profile, area, sampledAt }: {
   id: string; character: Character; profile: string; area: string; sampledAt: number | null;
 }) {
+  const [layer, setLayer] = useState<"sightings" | "spawns">("sightings");
   const query = useQuery({
     meta: { characterAccess: true },
     queryKey: ["training", id, "area-map", profile, area, sampledAt, character.online],
     queryFn: ({ signal }) => api<Preview>(
-      `/api/characters/${encodeURIComponent(id)}/training/area-map?${new URLSearchParams({ profile, area })}`, { signal }),
+      `/api/characters/${encodeURIComponent(id)}/training/area-map?${new URLSearchParams({
+        profile, area, include_spawns: "true",
+      })}`, { signal }),
     refetchInterval: character.online ? 5000 : false,
   });
-  const display = query.data && (character.online ? query.data : { ...query.data, live: null, monsters: null });
+  const showSpawns = layer === "spawns" && query.data?.spawn_catalog;
+  const display = query.data && { ...query.data, live: character.online ? query.data.live : null,
+    monsters: showSpawns ? query.data.spawns ?? null : character.online ? query.data.monsters : null };
   return <section className="stack" aria-label="Saved training area map">
     <h3>{area} on the map</h3>
+    {query.data?.spawn_catalog && !query.error && (
+      <label>Monster layer <select value={layer} onChange={(event) => setLayer(event.target.value === "spawns" ? "spawns" : "sightings")}>
+        <option value="sightings">Nearby sightings</option>
+        <option value="spawns">Server spawn locations</option>
+      </select></label>
+    )}
     {query.error ? <p role="alert">{query.error.message}</p>
       : display ? <PreviewMap key={JSON.stringify([profile, area])} preview={display}
+        source={showSpawns ? "spawns" : undefined}
         terrain={{ id: character.id, server: character.server, profile }} />
         : <p role="status">Loading area map…</p>}
   </section>;

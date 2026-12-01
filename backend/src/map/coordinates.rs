@@ -1,4 +1,4 @@
-const SECTION_WIDTH: f64 = 192.0;
+pub(crate) const SECTION_WIDTH: f64 = 192.0;
 const X_ORIGIN: f64 = 135.0;
 const Y_ORIGIN: f64 = 92.0;
 
