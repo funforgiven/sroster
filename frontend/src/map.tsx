@@ -522,7 +522,7 @@ function Scene({
   const plottedReporters = radarReporters.filter(({ id }) => !hidden.includes(id));
   const rosterNames = new Set(members.filter((member) => showCharacters || hidden.includes(member.id))
     .map((member) => member.name.toLowerCase()));
-  function layerMarkers(kind: Layer) {
+  function layerMarkers(kind: Layer): Marker[] | undefined {
     const reports = group ? plottedReporters.flatMap(({ layers, name }) => {
       const markers = layers[kind];
       return markers ? [markers.map((marker) => ({ ...marker, reporter: name }))] : [];
