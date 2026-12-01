@@ -68,6 +68,11 @@ pub(super) fn include(
     while let Some(row) = rows.next()? {
         let kind: String = row.get(0)?;
         let start: i64 = row.get(1)?;
+        let rare = kind == "rare_drop";
+        let blue = kind == "blue_drop";
+        if kind != "characters" && !settings.drop_filter.includes(rare, blue) {
+            continue;
+        }
         let end = start + DURATION;
         earliest = Some(earliest.unwrap_or(end).min(end));
         if kind == "characters" {
@@ -90,10 +95,9 @@ pub(super) fn include(
                     .push(p);
             }
         } else {
-            let rare = kind == "rare_drop";
             let mut card = json!({"name":"Sample character","sample":true,"at":start,"rare":rare,
                 "item":if rare {"Seal of Star blade"} else {"Sword with blue attributes"}});
-            if !rare {
+            if blue {
                 card["attributes"] = json!(["Strength +3", "Intelligence +2"]);
             }
             frame["drops"]

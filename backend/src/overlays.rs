@@ -31,6 +31,25 @@ enum Theme {
     Light,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DropFilter {
+    #[default]
+    All,
+    Rare,
+    RareAndBlue,
+}
+
+impl DropFilter {
+    fn includes(self, rare: bool, blue: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Rare => rare,
+            Self::RareAndBlue => rare || blue,
+        }
+    }
+}
+
 fn normal_scale() -> u16 {
     100
 }
@@ -50,6 +69,8 @@ pub struct Settings {
     #[serde(default)]
     job: bool,
     drops: bool,
+    #[serde(default)]
+    drop_filter: DropFilter,
     session_totals: bool,
     #[serde(default)]
     theme: Theme,
@@ -306,11 +327,19 @@ fn data(
             panels.push(panel);
         }
         if with_drops {
-            let mut q=db.prepare("SELECT id,at,kind,label FROM character_events WHERE character=?1 AND account IS ?2
-                AND id>?4 AND kind IN ('drop','rare_drop') AND at>=?3 ORDER BY at DESC,id DESC LIMIT 8")?;
-            for row in q.query_map(params![id,account,since,after_event],|r|{
+            let include_unclassified = settings.drop_filter.includes(false, false);
+            let mut q = db.prepare(
+                "SELECT id,at,rare,label FROM (
+                    SELECT e.id,e.at,e.label,
+                        e.kind='rare_drop' OR coalesce(json_type(d.facts,'$.rare')='true',0) AS rare
+                    FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
+                    WHERE e.character=?1 AND e.account IS ?2 AND e.at>=?3
+                      AND e.id>?4 AND e.kind IN ('drop','rare_drop')
+                ) WHERE ?5 OR rare ORDER BY at DESC,id DESC LIMIT 8",
+            )?;
+            for row in q.query_map(params![id,account,since,after_event,include_unclassified],|r|{
                 let at:i64=r.get(1)?;
-                Ok((at,r.get::<_,i64>(0)?,json!({"name":display,"at":at,"rare":r.get::<_,String>(2)?=="rare_drop","item":r.get::<_,Option<String>>(3)?})))
+                Ok((at,r.get::<_,i64>(0)?,json!({"name":display,"at":at,"rare":r.get::<_,bool>(2)?,"item":r.get::<_,Option<String>>(3)?})))
             })? { drops.push(row?); }
         }
     }

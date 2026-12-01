@@ -27,6 +27,7 @@ async fn drop_cards_follow_scope_duration_and_session_in_both_displays() {
         let mut settings: Settings = serde_json::from_value(legacy).unwrap();
         assert_eq!(settings.scale,100);
         assert_eq!(settings.drop_seconds,15);
+        assert_eq!(json!(settings.drop_filter), "all");
         for duration in [5,8,12,15,20] {
             settings.drop_seconds=duration;
             let frame=data(db,1,&settings,false,0,0,false)?;
@@ -49,6 +50,75 @@ async fn drop_cards_follow_scope_duration_and_session_in_both_displays() {
         assert_eq!(data(db,1,&settings,false,now-25,0,true)?["drops"],json!([]));
         Ok(())
     }).await.unwrap();
+}
+
+#[tokio::test]
+async fn overlay_drop_filters_preserve_the_source_and_apply_before_the_card_limit() {
+    let (_temp, app, _) = fixture().await;
+    let owner = auth::random();
+    let hash = auth::digest(&owner);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [hash])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let call = async |method: &str, path: &str, body: Value| {
+        api.clone().oneshot(
+            Request::builder().method(method).uri(path)
+                .header("cookie", format!("sroster_session={owner}"))
+                .header("x-csrf-token", "csrf")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string())).unwrap()
+        ).await.unwrap()
+    };
+    let mut settings = json!({"characters":[1],"corner":"top_left","hide_names":true,"split":false,
+        "panels":false,"level_xp":false,"hp_mp":false,"drops":true,"session_totals":false,"keep_drops":true});
+    let saved = response(call("PUT", "/api/overlay", json!({"revision":0,"settings":settings})).await).await;
+    assert_eq!(saved["revision"], 1);
+    let issued = response(call("POST", "/api/overlay/links", json!({"revision":1})).await).await;
+    let token = issued["panel"].as_str().unwrap().split_once('#').unwrap().1;
+    let read_source = async || {
+        let request = Request::get("/api/public/stream")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty()).unwrap();
+        response(api.clone().oneshot(request).await.unwrap()).await
+    };
+    app.db(|db| {
+        for (label, kind, rare) in [("Catalog rare", "drop", true), ("Callback rare", "rare_drop", false)] {
+            db.execute("INSERT INTO character_events(character,event_key,kind,label,at) VALUES(1,?1,?2,?1,unixepoch())",
+                rusqlite::params![label, kind])?;
+            db.execute("INSERT INTO drop_items(event,source,facts) VALUES(?1,'equipment',?2)",
+                rusqlite::params![db.last_insert_rowid(), json!({"rare":rare}).to_string()])?;
+        }
+        for number in 1..=10 {
+            db.execute("INSERT INTO character_events(character,event_key,kind,label,at) VALUES(1,?1,'drop',?1,unixepoch())",
+                [format!("Ordinary {number}")])?;
+        }
+        Ok(())
+    }).await.unwrap();
+    let initial = read_source().await;
+    let cards = initial["drops"].as_array().unwrap();
+    assert_eq!(cards.len(), 8);
+    assert!(cards.iter().all(|card| card["rare"] == false));
+    for kind in ["rare_drop", "blue_drop"] {
+        response(call("POST", "/api/overlay/preview/samples", json!({"kind":kind})).await).await;
+    }
+    for (revision, filter, blue_samples) in [(2, "rare", 0), (3, "rare_and_blue", 1)] {
+        settings["drop_filter"] = json!(filter);
+        let saved = response(call("PUT", "/api/overlay", json!({"revision":revision,"settings":settings})).await).await;
+        assert_eq!(saved["revision"], revision + 1);
+        let reread = response(call("GET", "/api/overlay", Value::Null).await).await;
+        assert_eq!(reread["settings"]["drop_filter"], filter);
+        let live = read_source().await;
+        assert_eq!(live["drops"].as_array().unwrap().len(), 2);
+        assert_eq!(live["drops"][0]["item"], "Callback rare");
+        assert_eq!(live["drops"][1]["item"], "Catalog rare");
+        assert!(live["drops"].as_array().unwrap().iter().all(|card| card["rare"] == true && card.get("sample").is_none()));
+        let preview = response(call("GET", "/api/overlay/preview", Value::Null).await).await;
+        assert_eq!(preview["drops"].as_array().unwrap().iter().filter(|card| card["attributes"].is_array()).count(), blue_samples);
+    }
+    settings["drop_filter"] = json!("blue");
+    assert_eq!(call("PUT", "/api/overlay", json!({"revision":4,"settings":settings})).await.status(), 422);
 }
 
 #[tokio::test]

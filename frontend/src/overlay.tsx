@@ -15,6 +15,7 @@ interface Settings {
   hp_mp: boolean;
   job: boolean;
   drops: boolean;
+  drop_filter: "all" | "rare" | "rare_and_blue";
   session_totals: boolean;
   theme: "light" | "dark";
   scale: number;
@@ -302,6 +303,20 @@ function SettingsForm({
         {d.drops && (
           <>
             <label>
+              Which drops to show
+              <select
+                value={d.drop_filter}
+                onChange={(e) => set({ ...d, drop_filter: e.target.value as Settings["drop_filter"] })}
+              >
+                <option value="all">Every drop</option>
+                <option value="rare">Rares only</option>
+                <option value="rare_and_blue">Rares and blues</option>
+              </select>
+            </label>
+            {d.drop_filter === "rare_and_blue" && (
+              <p className="muted">Blue attributes are available in test cards. Live collected drops currently report rarity.</p>
+            )}
+            <label>
               Drop display
               <select
                 value={d.keep_drops ? "keep" : "timed"}
@@ -463,7 +478,7 @@ export function Overlay({ csrf }: { csrf: string }) {
             </Button>
             <Button
               variant="outline"
-              disabled={sample.isPending}
+              disabled={sample.isPending || s.settings.drop_filter === "rare"}
               onClick={() => sample.mutate("blue_drop")}
             >
               Test drop with blues
