@@ -44,7 +44,8 @@ async fn group_radar_reads_fresh_visible_reports_in_the_focused_space() {
                 id,frame_at,json!({"monsters":[{"name":"Wolf","region":region,"x":x,"y":1095,"model":44}],
                     "npcs":[{"name":"Elsewhere","region":26000,"x":8,"y":12}],
                     "drops":[{"name":"Blue bow","region":25000,"x":5,"y":8,"blue":true,"plus":0}],
-                    "players":null}).to_string(),
+                    "players":(id==10).then(|| json!([{"name":"Moving visitor","region":25001,"x":6528,"y":1095,
+                        "estimated":true}]))}).to_string(),
             ])?;
         }
         let organization = |groups: Value| json!({"revision":1,"order":[],"groups":groups}).to_string();
@@ -89,6 +90,7 @@ async fn group_radar_reads_fresh_visible_reports_in_the_focused_space() {
     assert!(reporters[0]["layers"]["players"].is_null());
     assert_eq!(reporters[1]["id"], 10);
     assert_eq!(reporters[1]["layers"]["monsters"][0]["region"], 25001);
+    assert_eq!(reporters[1]["layers"]["players"][0]["estimated"], true);
     let request = api.clone().oneshot(Request::post("/api/characters/1/map/radar/request")
         .header("cookie", format!("sroster_session={viewer}"))
         .header("x-csrf-token", "fixture-csrf").header("content-type","application/json")

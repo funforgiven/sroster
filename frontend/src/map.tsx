@@ -19,7 +19,7 @@ import type { Organization } from "./roster-organization";
 import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
 
 type Point = { x: number; y: number };
-type Marker = Point & { name: string; region: number; plus?: number; blue?: boolean; can_pick?: boolean; reporter?: string };
+type Marker = Point & { name: string; region: number; plus?: number; blue?: boolean; can_pick?: boolean; estimated?: boolean; reporter?: string };
 type Located = Character & Point & { region: number };
 type Layers = Record<Layer, Marker[] | null>;
 type MapFit = "focus" | "party" | "route" | "waypoints" | "event";
@@ -62,6 +62,7 @@ const radarCopy = {
   recent: ["Reporting characters", "Rapor gönderen karakterler", "Meldende Figuren", "Personajes que informan", "Personagens que enviam dados"],
   limited: ["Showing the 16 latest reporters.", "En yeni raporu gönderen 16 karakter gösteriliyor.", "Die 16 zuletzt meldenden Figuren werden angezeigt.", "Se muestran los 16 informantes más recientes.", "Exibindo os 16 relatores mais recentes."],
   reportedBy: ["Reported by {name}", "Raporlayan: {name}", "Gemeldet von {name}", "Informado por {name}", "Informado por {name}"],
+  estimated: ["Estimated position", "Tahmini konum", "Geschätzte Position", "Posición estimada", "Posição estimada"],
   sample: ["Request live radar", "Canlı radar iste", "Live-Radar anfordern", "Solicitar radar en directo", "Solicitar radar ao vivo"],
   unavailable: ["Live radar is unavailable for this source.", "Bu kaynak için canlı radar kullanılamıyor.", "Für diese Quelle ist kein Live-Radar verfügbar.", "Esta fuente no ofrece radar en directo.", "O radar ao vivo está indisponível para esta fonte."],
 } as const;
@@ -381,6 +382,7 @@ function Scene({
       if (marker.can_pick != null) info.push(dropText(marker.can_pick ? "pickable" : "unavailable"));
     }
     if (marker.reporter) info.push(radarText("reportedBy", { name: marker.reporter }));
+    if (marker.estimated) info.push(radarText("estimated"));
     return info.join(" · ");
   }
   function center(target: MapFit) {
@@ -579,6 +581,7 @@ function Scene({
                     transform={`translate(${projectX(m.x)} ${projectY(m.y)})`}
                     className={`map-marker ${kind}`}
                     data-blue={kind === "drops" && m.blue === true || undefined}
+                    data-estimated={kind === "players" && m.estimated === true || undefined}
                   >
                     <title>{markerTitle(kind, m)}</title>
                     {kind === "drops" ? (

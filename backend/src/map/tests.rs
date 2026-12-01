@@ -335,7 +335,7 @@ async fn map_frame_belongs_to_one_matching_report_and_current_grant() {
             .unwrap()
     };
     let marker = json!({"name":"Wolf","region":1,"x":3,"y":4,"debug":"private fixture"});
-    let actor = json!({"name":"Visitor","region":65519,"x":8,"y":-3,"items":"private fixture"});
+    let actor = json!({"name":"Visitor","region":23943,"x":8,"y":210,"estimated":true,"items":"private fixture"});
     let drop = json!({"name":"Fixture bow","region":65519,"x":8,"y":-3,"model":4188,
         "plus":0,"blue":true,"can_pick":false,"pick_id":56720,"unrecognized":"private fixture"});
     let layers = json!({"monsters":[marker],"npcs":null,"drops":[drop],"party":[],"players":[actor]});
@@ -357,6 +357,11 @@ async fn map_frame_belongs_to_one_matching_report_and_current_grant() {
         let mut oversized = json!({});
         oversized[key] = json!(vec![actor.clone();129]);
         assert_eq!(api.clone().oneshot(publish(at, "Blade", oversized)).await.unwrap().status(), 400);
+    }
+    let mut outside = actor.clone();
+    outside["region"] = json!(65519);
+    for invalid in [json!({"players":[outside]}), json!({"party":[actor]})] {
+        assert_eq!(api.clone().oneshot(publish(at, "Blade", invalid)).await.unwrap().status(), 400);
     }
     assert_eq!(
         api.clone()
@@ -385,7 +390,8 @@ async fn map_frame_belongs_to_one_matching_report_and_current_grant() {
     }]));
     assert!(frame["layers"]["npcs"].is_null());
     assert_eq!(frame["layers"]["party"], json!([]));
-    assert_eq!(frame["layers"]["players"], json!([{"name":"Visitor","region":65519,"x":8.0,"y":-3.0}]));
+    assert_eq!(frame["layers"]["players"],
+        json!([{"name":"Visitor","region":23943,"x":8.0,"y":210.0,"estimated":true}]));
     app.db(|db| {
         db.execute("UPDATE sroster_character SET received_at=datetime('now','-91 seconds') WHERE id=1", [])?;
         Ok(())

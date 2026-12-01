@@ -1781,6 +1781,8 @@ def nearby_player(member, native):
     position = None
     if all(type(v) in (int, float) and abs(v) <= 1_000_000 for v in (x, y)):
         position = {"region": social_region(member.get("region")), "x": x, "y": y}
+        if member.get("_spawn_position_estimated") is True:
+            position["estimated"] = True
     return {
         "guild": social_label(member.get("guild")), "level": social_int(member.get("level"), 1, 255),
         "position": position, "gear": gear,
@@ -3108,6 +3110,8 @@ def map_markers(objects, me, *, fallback_region=None, monsters=False, drops=Fals
         if not all(type(n) in (float, int) and abs(n) <= 1_000_000 for n in (x, y)):
             continue
         marker = {"name": name, "region": region, "x": x, "y": y}
+        if entry.get("_spawn_position_estimated") is True:
+            marker["estimated"] = True
         if monsters:
             level = social_int(entry.get("level"), 1, 255)
             model = social_int(entry.get("model"), 1, 2**32 - 1)
@@ -4933,9 +4937,12 @@ def party_loot_receipt(config, me, data):
 
 ENTITY_SPAWN, ENTITY_DESPAWN = 0x3015, 0x3016
 ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA = 0x3017, 0x3018, 0x3019
-ENTITY_MOVEMENT = (0xB021, 0xB023)
+ENTITY_MOVE, ENTITY_STOP = 0xB021, 0xB023
 PLAYER_MODELS = ("CHAR_CH_MAN_", "CHAR_CH_WOMAN_", "CHAR_EU_MAN_", "CHAR_EU_WOMAN_")
 MAX_ENTITY_GROUP_BYTES, MAX_ENTITY_GROUP_ROWS, MAX_SPAWN_PLAYERS = 262144, 1024, 512
+SpawnPoint = namedtuple("SpawnPoint", "region x y")
+SpawnLeg = namedtuple("SpawnLeg", "destination duration started")
+SpawnPlayer = namedtuple("SpawnPlayer", "name guild gear position speed leg")
 
 
 @lru_cache(maxsize=2048)
@@ -4988,7 +4995,86 @@ class PlayerSpawnReader:
         return items, wearing_job_suit
 
 
-def read_player_spawn(data, offset):
+def spawn_point(region, local_x, local_y):
+    if not region or not math.isfinite(local_x) or not math.isfinite(local_y):
+        return None
+    column, row = region & 255, region >> 8
+    if region & 0x8000:
+        # phBot anchors cave coordinates on the two region bytes, at 128.
+        x = (column - 128) * 192 + local_x / 10
+        y = (row - 128) * 192 + local_y / 10
+        if abs(x) <= 1_000_000 and abs(y) <= 1_000_000:
+            return SpawnPoint(region, x, y)
+    elif 0 <= local_x < 1920 and 0 <= local_y < 1920:
+        x = (column - 135) * 192 + local_x / 10
+        y = (row - 92) * 192 + local_y / 10
+        if outdoor_map_region(x, y) == region:
+            return SpawnPoint(region, x, y)
+
+
+def spawn_destination(reader):
+    region, = reader.unpack("H")
+    local_x, _, local_y = reader.unpack("iii" if region & 0x8000 else "hhh")
+    # Cave destination coordinates need a matching move-source calibration.
+    return None if region & 0x8000 else spawn_point(region, local_x, local_y)
+
+
+def start_spawn_leg(origin, destination, speed, now):
+    if origin is None or destination is None or speed is None or (origin.region | destination.region) & 0x8000:
+        return None
+    if (abs((origin.region & 255) - (destination.region & 255)) > 1
+            or abs((origin.region >> 8) - (destination.region >> 8)) > 1):
+        return None
+    duration = math.hypot(destination.x - origin.x, destination.y - origin.y) / speed
+    return SpawnLeg(destination, duration, now)
+
+
+def current_spawn_point(player, now):
+    start, leg = player.position, player.leg
+    if leg is None:
+        return start
+    elapsed = max(0, now - leg.started)
+    if elapsed >= leg.duration:
+        return leg.destination
+    fraction = elapsed / leg.duration
+    x = start.x + (leg.destination.x - start.x) * fraction
+    y = start.y + (leg.destination.y - start.y) * fraction
+    if (region := outdoor_map_region(x, y)) is not None:
+        return SpawnPoint(region, x, y)
+
+
+def read_spawn_move(data):
+    reader = PlayerSpawnReader(data, 4)
+    try:
+        kind, = reader.unpack("B")
+        if kind == 1:
+            destination = spawn_destination(reader)
+            moving = True
+        elif kind == 0:
+            command, _ = reader.unpack("BH")
+            destination = None
+            moving = bool(command & 1)
+        else:
+            return None
+        flag, = reader.unpack("B")
+        source = None
+        if flag == 1:
+            region, = reader.unpack("H")
+            if region & 0x8000:
+                reader.take(12)
+            else:
+                x, height, y = reader.unpack("HfH")
+                if math.isfinite(height):
+                    source = spawn_point(region, x / 10, y / 10)
+        elif flag != 0 or kind == 0:
+            return None
+        if reader.offset == len(data):
+            return moving, destination, flag, source
+    except (ValueError, struct.error):
+        return None
+
+
+def read_player_spawn(data, offset, now):
     reader = PlayerSpawnReader(data, offset)
     try:
         model, = reader.unpack("I")
@@ -5001,17 +5087,20 @@ def read_player_spawn(data, offset):
         avatars, _ = reader.gear(avatars=True)
         if reader.unpack("B")[0]:
             return None  # Mask-dependent bodies have a different layout.
-        uid, region, local_x, _, local_y, _, has_destination, _ = reader.unpack("IHfffHBB")
+        uid, region, local_x, _, local_y, _, has_destination, run_flag = reader.unpack("IHfffHBB")
         if not uid or not region or has_destination not in (0, 1):
             return None
+        destination = None
         if has_destination:
-            dest_region, = reader.unpack("H")
-            reader.take(12 if dest_region & 0x8000 else 6)
+            destination = spawn_destination(reader)
             moving = True
         else:
             command, _ = reader.unpack("BH")
             moving = bool(command & 1)
-        reader.take(16)  # Stance and speed fields.
+        reader.take(4)  # Life and stance.
+        walk, run, _ = reader.unpack("fff")
+        speed = {0: walk, 1: run}.get(run_flag)
+        speed = speed / 10 if speed is not None and math.isfinite(speed) and speed > 0 else None
         if reader.unpack("B")[0]:
             return None  # Buff widths depend on native skill metadata.
         name = social_label(reader.text(decode=True))
@@ -5030,12 +5119,9 @@ def read_player_spawn(data, offset):
         reader.take(2)  # Timer and team.
         if name is None:
             return None
-        player = {"name": name, "guild": guild, "items": gear + avatars, "region": region}
-        if not moving and region < 0x8000 and 0 <= local_x < 1920 and 0 <= local_y < 1920:
-            x = ((region & 255) - 135) * 192 + local_x / 10
-            y = ((region >> 8) - 92) * 192 + local_y / 10
-            if outdoor_map_region(x, y) == region:
-                player.update(x=x, y=y)
+        point = spawn_point(region, local_x, local_y)
+        leg = start_spawn_leg(point, destination, speed, now)
+        player = SpawnPlayer(name, guild, gear + avatars, point if not moving or leg is not None else None, speed, leg)
         return reader.offset, uid, player
     except (ValueError, struct.error, LookupError, TypeError):
         return None
@@ -5076,7 +5162,18 @@ class NearbySpawns:
             self.reporter = current
             self.observed = False
         if self.observed and current is not None:
-            return self.players.copy()
+            now = time.monotonic()
+            region = social_region(me.get("region"))
+            rows = {}
+            for uid, player in self.players.copy().items():
+                row = {"name": player.name, "guild": player.guild, "items": player.gear}
+                position = current_spawn_point(player, now)
+                if position is not None and (position.region < 0x8000 or position.region == region):
+                    row.update(position._asdict())
+                    if player.leg is not None:
+                        row["_spawn_position_estimated"] = True
+                rows[uid] = row
+            return rows
 
     def remember(self, uid, row):
         self.players.pop(uid, None)
@@ -5084,6 +5181,30 @@ class NearbySpawns:
             self.players.pop(next(iter(self.players)))
         self.players[uid] = row
         self.observed = True
+
+    def movement(self, opcode, data):
+        if len(data) <= 4:
+            return
+        uid = int.from_bytes(data[:4], "little")
+        player = self.players.get(uid)
+        if player is None:
+            return
+        point, leg = None, None
+        if opcode == ENTITY_STOP and len(data) == 20:
+            region, x, height, y, _ = struct.unpack_from("<HfffH", data, 4)
+            if math.isfinite(height):
+                point = spawn_point(region, x, y)
+        elif opcode == ENTITY_MOVE and (movement := read_spawn_move(data)) is not None:
+            moving, destination, has_source, observed = movement
+            now = time.monotonic()
+            if not moving:
+                point = observed
+            else:
+                origin = observed if has_source else current_spawn_point(player, now)
+                leg = start_spawn_leg(origin, destination, player.speed, now)
+                if leg is not None:
+                    point = origin
+        self.players[uid] = player._replace(position=point, leg=leg)
 
     def capture(self, opcode, data):
         if self.characters is None:
@@ -5098,17 +5219,13 @@ class NearbySpawns:
         if self.reporter is None:
             return
         if opcode == ENTITY_SPAWN:
-            result = read_player_spawn(data, 0)
+            result = read_player_spawn(data, 0, time.monotonic())
             if result and result[0] + 1 == len(data) and data[-1] not in (5, 6):
                 self.remember(result[1], result[2])
-        elif opcode in (ENTITY_DESPAWN, *ENTITY_MOVEMENT):
-            if opcode == ENTITY_DESPAWN and len(data) == 4:
-                self.players.pop(int.from_bytes(data, "little"), None)
-            elif opcode in ENTITY_MOVEMENT and len(data) > 4:
-                uid = int.from_bytes(data[:4], "little")
-                row = self.players.get(uid)
-                if row is not None:
-                    self.players[uid] = {key: value for key, value in row.items() if key not in ("x", "y")}
+        elif opcode == ENTITY_DESPAWN and len(data) == 4:
+            self.players.pop(int.from_bytes(data, "little"), None)
+        elif opcode in (ENTITY_MOVE, ENTITY_STOP):
+            self.movement(opcode, data)
         elif opcode == ENTITY_GROUP_BEGIN:
             count = int.from_bytes(data[1:], "little") if len(data) == 3 else 0
             self.group = ((data[0], count, bytearray())
@@ -5131,10 +5248,11 @@ class NearbySpawns:
                     self.players.pop(uid, None)
             return
         offset, players = 0, {}
+        now = time.monotonic()
         for _ in range(count):
             if offset == len(data):
                 return
-            result = read_player_spawn(data, offset)
+            result = read_player_spawn(data, offset, now)
             if result is None:
                 # Retail vSRO orders its players before the layer's other entities.
                 # Keep verified leading records and never scan for record boundaries.
@@ -5278,7 +5396,7 @@ def handle_joymax(opcode, data):
     if game_loading:
         return True
     frame = active_game_frame
-    if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA, *ENTITY_MOVEMENT):
+    if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA, ENTITY_MOVE, ENTITY_STOP):
         nearby_spawns.capture(opcode, data)
     elif opcode in (ACADEMY_CAMP, ACADEMY_UPDATE, ACADEMY_FORMED):
         if native_pick_locale(optional_read("get_character_data") or {}) == VSRO:

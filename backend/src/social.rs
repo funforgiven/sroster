@@ -11,7 +11,13 @@ const VSRO_LOCALE: u8 = 22;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Position { region: Option<u16>, x: f64, y: f64 }
+struct Position {
+    region: Option<u16>,
+    x: f64,
+    y: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimated: Option<bool>,
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -172,7 +178,12 @@ impl Players {
             label(&player.name, 120) && names.insert(player.name.to_lowercase())
                 && player.guild.as_deref().is_none_or(|guild| label(guild, 120))
                 && player.level != Some(0)
-                && player.position.as_ref().is_none_or(|p| p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0)
+                && player.position.as_ref().is_none_or(|p| {
+                    p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0 && (p.estimated.is_none()
+                    || matches!(self.source, PlayerSource::Spawns) && p.region.is_some_and(|region| {
+                        region & 0x8000 == 0 && crate::map::coordinates::outdoor_region(p.x, p.y) == Some(region)
+                    }))
+                })
                 && player.gear.as_ref().is_none_or(|gear| matches!(self.source, PlayerSource::Nearby | PlayerSource::Spawns)
                     && gear.len() <= 32 && gear.iter().all(|item| label(&item.name, 120)
                         && item.model != Some(0) && item.degree.is_none_or(|degree| degree <= 32)))
@@ -202,7 +213,7 @@ impl Observations {
             m.guild.as_deref().is_none_or(|guild| label(guild,120))
                 && m.hp.is_none_or(|hp| hp <= 10) && m.mp.is_none_or(|mp| mp <= 10)
                 && m.position.as_ref().is_none_or(|p| m.nearby == Some(true)
-                    && p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0)
+                    && p.estimated.is_none() && p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0)
                 && m.zone.as_deref().is_none_or(|zone| has_region && label(zone, 120))
                 && m.distance.is_none_or(|distance| has_region && (0.0..=3_000_000.0).contains(&distance))
         }) && valid_roster(&self.guild, 256, |m| m.name.as_str(), |m| {

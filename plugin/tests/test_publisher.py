@@ -287,7 +287,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(observed["guild_union"][0]["master"],"Master")
         self.assertEqual(observed["academy"],[{"name":"Apprentice","level":None,"online":True,"member_type":0}])
 
-    def test_nearby_spawn_fallback_keeps_verified_players_and_invalidates_moved_positions(self):
+    def test_nearby_spawns_track_outdoor_legs_and_use_observed_stops(self):
         plugin = self.plugin
         region = (93 << 8) | 135
         me = dict(plugin.get_character_data(), locale=plugin.VSRO, region=region, x=0, y=192)
@@ -300,11 +300,11 @@ class PublisherTests(unittest.TestCase):
             encoded = value.encode("ascii")
             return struct.pack("<H", len(encoded)) + encoded
 
-        def record(uid, name):
+        def record(uid, name, section=region, x=100, y=180):
             return (struct.pack("<IBBBBBBIBI", 990001, 0, 0, 0, 0, 90, 2, 100, 7, 101)
                     + bytes((5, 0, 0))
-                    + struct.pack("<IHfffHBBBH", uid, region, 100, 0, 180, 0, 0, 1, 0, 0)
-                    + bytes(17) + text(name) + bytes(8) + text("Native Guild")
+                    + struct.pack("<IHfffHBBBH", uid, section, x, 0, y, 0, 0, 1, 0, 0)
+                    + struct.pack("<IfffB", 0, 40, 60, 100, 0) + text(name) + bytes(8) + text("Native Guild")
                     + bytes(4) + text("") + bytes(16))
 
         def collect():
@@ -317,7 +317,8 @@ class PublisherTests(unittest.TestCase):
                  101: {"name": "Native Arrows", "tid1": 3, "tid2": 4}}
         with patch.object(plugin.phBot, "get_monster", side_effect=bodies.get, create=True), \
              patch.object(plugin.phBot, "get_item", side_effect=items.get, create=True), \
-             patch.object(plugin.phBot, "get_players", return_value=None, create=True) as native_players:
+             patch.object(plugin.phBot, "get_players", return_value=None, create=True) as native_players, \
+             patch.object(plugin.time, "monotonic", return_value=10) as clock:
             first = record(41, "Native Visitor")
             second = record(42, "Stationary Visitor")
             mixed = first + struct.pack("<I", 990999) + second
@@ -334,8 +335,26 @@ class PublisherTests(unittest.TestCase):
                 {"name": "Native Arrows", "model": 101, "level": None, "degree": None, "plus": None}])
             self.assertIsNone(players["rows"][0]["level"])
 
+            east = region + 1
+            # Source X/Z use finer wire units. The accepted destination crosses
+            # the outdoor section boundary at X=192 with a speed of 6 map units/s.
+            plugin.handle_joymax(0xB021, struct.pack("<IBHhhhBHHfH", 41, 1, east, 100, 0, 180,
+                                                    1, region, 19000, 0, 1800))
+            clock.return_value = 11
+            players, markers = collect()
+            self.assertEqual(markers, [{"name": "Native Visitor", "region": east, "x": 196.0, "y": 210.0,
+                                        "estimated": True}])
+            self.assertTrue(players["rows"][0]["position"]["estimated"])
+            clock.return_value = 13
+            self.assertEqual(collect()[1][0]["x"], 202.0)
+            plugin.handle_joymax(0xB023, struct.pack("<IHfffH", 41, east, 30, 0, 180, 0))
+            self.assertEqual(collect()[1], [{"name": "Native Visitor", "region": east, "x": 195.0, "y": 210.0}])
+
+            plugin.handle_joymax(0xB021, struct.pack("<IBHhhhB", 41, 1, east, 150, 0, 180, 0))
+            clock.return_value = 14
+            self.assertEqual(collect()[1][0]["x"], 201.0)
             plugin.handle_joymax(0x3015, second + b"\x04")
-            plugin.handle_joymax(0xB021, struct.pack("<IB", 41, 1))
+            plugin.handle_joymax(0xB021, struct.pack("<IBBHBHHfH", 41, 0, 1, 0, 1, east, 1000, 0, 1800))
             players, markers = collect()
             self.assertEqual([pin["name"] for pin in markers], ["Stationary Visitor"])
             self.assertIsNone(players["rows"][0]["position"])
@@ -353,6 +372,15 @@ class PublisherTests(unittest.TestCase):
             native_players.return_value = None
             plugin.teleported()
             self.assertIsNone(collect()[1])
+
+            cave = (129 << 8) | 127
+            me["region"] = cave - 65536
+            plugin.handle_joymax(0x3015, record(41, "Native Visitor", cave, 125, -75) + b"\x04")
+            self.assertEqual(collect()[1], [{"name": "Native Visitor", "region": cave, "x": -179.5, "y": 184.5}])
+            plugin.handle_joymax(0xB023, struct.pack("<IHfffH", 41, cave, 150, 0, 80, 0))
+            self.assertEqual(collect()[1], [{"name": "Native Visitor", "region": cave, "x": -177.0, "y": 200.0}])
+            me["region"] = cave + 1
+            self.assertEqual(collect()[1], [])
 
     def test_academy_notice_follows_the_current_camp_and_exact_native_text(self):
         plugin = self.plugin

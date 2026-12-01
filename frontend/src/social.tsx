@@ -10,7 +10,7 @@ import { taxiObservationAge, taxiTimeLabel } from "./lib/taxi-time";
 import { display } from "./measurements";
 
 type Member = { name: string; level: number | null };
-type Position = { region: number | null; x: number; y: number };
+type Position = { region: number | null; x: number; y: number; estimated?: boolean };
 type PartyMember = Member & {
   guild: string | null;
   hp: number | null;
@@ -153,7 +153,8 @@ export function PlayersRoster({ id }: { id: string }) {
     {details && <section id={detailId} aria-label={`Observed player ${details.name}`}>
       <h3>{details.name}</h3>
       {details.position && <p>{details.position.region == null ? "" : `Region ${details.position.region} · `}
-        X {display(details.position.x)} · Y {display(details.position.y)}</p>}
+        X {display(details.position.x)} · Y {display(details.position.y)}
+        {details.position.estimated && " · Estimated position"}</p>}
       {details.gear == null ? <p>Gear observation unavailable.</p>
         : details.gear.length === 0 ? <p>No gear reported for this player.</p>
         : <RosterTable rows={details.gear} nameLabel="Item" rowKey={(item, index) => item.name + ":" + index} columns={[

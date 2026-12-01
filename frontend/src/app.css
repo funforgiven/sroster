@@ -498,6 +498,12 @@
 .map-marker.players {
   fill: var(--lilac);
 }
+.map-marker.players[data-estimated] > circle {
+  fill: none;
+  stroke: var(--lilac);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 1;
+}
 .map-key.players {
   color: var(--lilac);
 }

@@ -28,11 +28,22 @@ pub(crate) struct Marker {
     pub(crate) region: u16,
     pub(crate) x: f64,
     pub(crate) y: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimated: Option<bool>,
 }
 
 impl Marker {
     fn valid(&self) -> bool {
         label(&self.name, 120) && self.x.abs() <= 1_000_000.0 && self.y.abs() <= 1_000_000.0
+    }
+
+    fn valid_observation(&self) -> bool {
+        self.estimated.is_none() && self.valid()
+    }
+
+    fn valid_player(&self) -> bool {
+        self.valid() && (self.estimated.is_none()
+            || self.region & 0x8000 == 0 && coordinates::outdoor_region(self.x, self.y) == Some(self.region))
     }
 }
 
@@ -114,18 +125,20 @@ pub async fn ingest(
 
 fn validate_layers(layers: &Layers) -> Result<()> {
     if layers.monsters.as_ref().is_some_and(|monsters| {
-        monsters.len() > 128 || monsters.iter().any(|marker| !marker.position.valid() || marker.level == Some(0)
+        monsters.len() > 128 || monsters.iter().any(|marker| !marker.position.valid_observation() || marker.level == Some(0)
             || marker.model == Some(0) || marker.z.is_some_and(|z| z.abs() > 1_000_000.0))
     }) || layers.drops.as_ref().is_some_and(|drops| {
-        drops.len() > 128 || drops.iter().any(|drop| !drop.position.valid())
+        drops.len() > 128 || drops.iter().any(|drop| !drop.position.valid_observation())
     }) || [
         &layers.npcs,
         &layers.party,
-        &layers.players,
     ]
     .into_iter()
     .flatten()
-    .any(|layer| layer.len() > 128 || layer.iter().any(|marker| !marker.valid()))
+    .any(|layer| layer.len() > 128 || layer.iter().any(|marker| !marker.valid_observation()))
+        || layers.players.as_ref().is_some_and(|players| {
+            players.len() > 128 || players.iter().any(|marker| !marker.valid_player())
+        })
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid map observations."));
     }
