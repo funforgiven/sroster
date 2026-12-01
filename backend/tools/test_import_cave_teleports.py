@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from import_cave_teleports import import_cave_teleports
+from plan_job_route import cave_network
 
 
 def write_rows(path, rows):
@@ -70,6 +71,11 @@ class CaveTeleportsTest(unittest.TestCase):
             self.assertNotIn("arrival", stations[137])
             self.assertIn({"source": 11, "destination": 10, "gold": 0, **required}, data["links"])
             self.assertNotIn("boarding", stations[10])
+            named, unresolved = cave_network(data, "Legion", 90, True)
+            self.assertTrue(unresolved)
+            self.assertEqual([(edge.source_code, edge.destination_code, edge.reverse_gold) for edge in named],
+                             [("GATE_JINSI_06x01-bldg2", "GATE_DUNGEON_DH_OUT", None)])
+            self.assertEqual(cave_network(data, "Legion", 40, False), (named, False))
 
             # A walk-on source with two enabled destinations becomes ambiguous
             # even if one destination has an unsupported arrival.

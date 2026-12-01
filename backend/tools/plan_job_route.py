@@ -1,15 +1,19 @@
 """Calculate a private outdoor phBot preview using the selected route policy."""
 
 import argparse
+from dataclasses import dataclass
 import json
 from pathlib import Path
 
+from import_cave_teleports import KIND as CAVE_TELEPORTS, read_crossing
 from import_job_ferries import FERRY_CODE, MAX_NATIVE_ID, native_id
 from import_outdoor_teleports import GATE_CODE
+from import_teleport_events import GATE_CODE as REGIONAL_GATE_CODE
 from route_cave_search import CaveRouteSearch
 from route_cave_walk import WalkingDungeon
 from route_dungeon import CAVE_BIT, read_dungeon
 from route_objects import ObjectCatalog
+from route_regions import RegionalRouteSearch
 from route_search import TELEPORT_WAIT_MS, RouteSearch, Teleport, WorldPoint, manifest_point
 from route_terrain import read_section
 
@@ -22,38 +26,54 @@ def teleport_network(raw, server, level, without_transport):
     return native_network(raw, server, True, level, without_transport)
 
 
-def native_network(raw, server, outdoor, level, without_transport):
-    kind = "outdoor_teleports" if outdoor else None
+def manifest_rows(raw, server, kind):
     if (not isinstance(raw, dict) or type(raw.get("version")) is not int or raw["version"] != 1
             or raw.get("kind") != kind or raw.get("locale") != "vSRO" or raw.get("server") != server):
         raise ValueError("Use a matching vSRO teleport catalog for the exact server")
     stations, links = raw.get("stations"), raw.get("links")
     if not isinstance(stations, list) or not isinstance(links, list) or len(stations) > 256 or not links or len(links) > 256:
         raise ValueError("Invalid directed teleport network")
+    return stations, links
+
+
+def station_identity(station, known, codes, code_format):
+    if not isinstance(station, dict):
+        raise ValueError("Invalid teleport station")
+    native, code, name = (station.get(field) for field in ("id", "code", "name"))
+    if (not native_id(native) or native in known or not isinstance(code, str) or len(code) > 120
+            or not code_format.fullmatch(code) or code in codes
+            or not isinstance(name, str) or len(name) > 120 or not name.strip() or not name.isprintable()):
+        station_kind = "ferry" if code_format is FERRY_CODE else "teleport"
+        raise ValueError(f"Invalid or duplicate native {station_kind} station")
+    codes.add(code)
+    return native, code, name
+
+
+def directed_link(link, known, seen):
+    if not isinstance(link, dict):
+        raise ValueError("Invalid teleport link")
+    source, target, gold = (link.get(field) for field in ("source", "destination", "gold"))
+    if (not native_id(source) or not native_id(target) or source not in known or target not in known
+            or source == target or (source, target) in seen or type(gold) is not int or not 0 <= gold <= MAX_NATIVE_ID):
+        raise ValueError("Invalid or duplicate directed teleport link")
+    seen.add((source, target))
+    return source, target, gold
+
+
+def native_network(raw, server, outdoor, level, without_transport):
+    stations, links = manifest_rows(raw, server, "outdoor_teleports" if outdoor else None)
     code_format = GATE_CODE if outdoor else FERRY_CODE
     known, codes = {}, set()
     for station in stations:
-        if not isinstance(station, dict):
-            raise ValueError("Invalid teleport station")
-        native, code, name = (station.get(field) for field in ("id", "code", "name"))
-        if (not native_id(native) or native in known or not isinstance(code, str) or len(code) > 120
-                or not code_format.fullmatch(code) or code in codes
-                or not isinstance(name, str) or len(name) > 120 or not name.strip() or not name.isprintable()):
-            raise ValueError("Invalid or duplicate native teleport station")
+        native, code, name = station_identity(station, known, codes, code_format)
         board = manifest_point(station.get("boarding")) if "boarding" in station or not outdoor else None
         arrival = manifest_point(station.get("arrival"))
         known[native] = (board, arrival, code, name)
-        codes.add(code)
     fares, seen = {}, set()
     for link in links:
-        if not isinstance(link, dict):
-            raise ValueError("Invalid teleport link")
-        source, target, gold = (link.get(field) for field in ("source", "destination", "gold"))
-        if (not native_id(source) or not native_id(target) or source not in known or target not in known
-                or source == target or (source, target) in seen or known[source][0] is None
-                or type(gold) is not int or not 0 <= gold <= MAX_NATIVE_ID):
-            raise ValueError("Invalid or duplicate directed teleport link")
-        seen.add((source, target))
+        source, target, gold = directed_link(link, known, seen)
+        if known[source][0] is None:
+            raise ValueError("Native teleport link lacks a boarding point")
         if not outdoor or link_allowed(link, level, without_transport):
             fares[source, target] = gold
     return tuple(
@@ -63,10 +83,78 @@ def native_network(raw, server, outdoor, level, without_transport):
     )
 
 
+@dataclass(frozen=True, slots=True)
+class RegionalStation:
+    code: str
+    name: str
+    boarding: WorldPoint | None
+    arrival: WorldPoint | None
+    crossings: tuple[tuple[WorldPoint, WorldPoint], ...]
+
+
+def cave_network(raw, server, level, without_transport):
+    stations, links = manifest_rows(raw, server, CAVE_TELEPORTS)
+    known, codes = {}, set()
+    for station in stations:
+        key, code, name = station_identity(station, known, codes, REGIONAL_GATE_CODE)
+        board = manifest_point(station["boarding"], cave=True) if "boarding" in station else None
+        arrival = manifest_point(station["arrival"], cave=True) if "arrival" in station else None
+        events = station.get("crossings", [])
+        if not isinstance(events, list) or len(events) > 4096 or (board is not None and events):
+            raise ValueError("Invalid cave teleport boarding")
+        crossings = tuple(read_crossing(entry) for entry in events)
+        if any(entry is None for entry in crossings):
+            raise ValueError("Invalid cave event region")
+        known[key] = RegionalStation(code, name, board, arrival, crossings)
+    fares, seen = {}, set()
+    unresolved = False
+    for link in links:
+        source, destination, gold = directed_link(link, known, seen)
+        origin, target = known[source], known[destination]
+        if target.arrival is None or (origin.boarding is None and not origin.crossings):
+            raise ValueError("Cave teleport link lacks boarding or arrival evidence")
+        departure_regions = [entry[0].region for entry in origin.crossings]
+        if origin.boarding is not None:
+            departure_regions.append(origin.boarding.region)
+        if target.arrival.region < CAVE_BIT and max(departure_regions) < CAVE_BIT:
+            raise ValueError("Cave teleport needs at least one cave endpoint")
+        if not link_allowed(link, level, without_transport):
+            continue
+        if origin.boarding is None:
+            # Event geometry alone does not establish a playable phBot line.
+            unresolved = True
+            continue
+        fares[source, destination] = gold
+    return tuple(
+        Teleport(known[source].boarding, known[target].arrival, known[source].code, known[target].code,
+                 known[source].name, known[target].name, gold, fares.get((target, source)))
+        for (source, target), gold in fares.items()
+    ), unresolved
+
+
+def read_catalog(path):
+    with path.open("rb") as stream:
+        raw = stream.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        raise ValueError("Teleport manifest exceeds its maximum size")
+    return json.loads(raw)
+
+
+def regional_position(point):
+    region, *world = point
+    if not 0 < region <= 65535 or region != int(region):
+        raise ValueError("Use an exact native region on each regional waypoint")
+    region = int(region)
+    result = WorldPoint.from_cave(region, *world) if region >= CAVE_BIT else WorldPoint.from_world(*world)
+    if result.region != region:
+        raise ValueError("Outdoor waypoint region disagrees with its coordinates")
+    return result
+
+
 def link_allowed(link, level, without_transport):
     needs_no_transport = link.get("without_job_transport")
     if type(needs_no_transport) is not bool:
-        raise ValueError("Outdoor link lacks a known transport restriction")
+        raise ValueError("Native teleport link lacks a known transport restriction")
     required_level = link.get("level")
     if required_level is not None:
         if not isinstance(required_level, dict) or set(required_level) != {"minimum", "maximum"}:
@@ -114,6 +202,8 @@ def main():
     topology.add_argument("--ferries", type=Path, help="Private output from import_job_ferries.py")
     topology.add_argument("--teleports", type=Path, help="Private output from import_outdoor_teleports.py")
     topology.add_argument("--cave", type=lambda value: int(value, 0), help="Exact native cave region")
+    topology.add_argument("--regional", type=Path, help="Private output from import_cave_teleports.py")
+    parser.add_argument("--outdoor-network", type=Path, help="Include the outdoor teleport manifest in a regional route")
     parser.add_argument("--walking-only", action="store_true", help="Exclude teleport crossings")
     parser.add_argument("--level", type=int)
     parser.add_argument("--without-job-transport", action="store_true")
@@ -122,36 +212,45 @@ def main():
                         help="An ordered intermediate point with X Y and optional Z")
     parser.add_argument("--end", required=True, type=float, nargs="+", metavar="COORD", help="Destination X Y and optional Z")
     args = parser.parse_args()
-    if (not (args.walking_only or args.ferries or args.teleports or args.cave is not None)
-            or args.walking_only and (args.teleports or args.cave is not None)):
-        parser.error("Choose walking, ferries, outdoor teleports or a cave region")
-    if len(args.stop) > 30 or any(len(p) not in (2, 3) for p in (args.start, *args.stop, args.end)):
-        parser.error("Use X Y and an optional height for the start, destination and up to 30 ordered stops")
+    if (not (args.walking_only or args.ferries or args.teleports or args.cave is not None or args.regional)
+            or args.walking_only and (args.teleports or args.cave is not None or args.regional)
+            or args.outdoor_network and not args.regional):
+        parser.error("Choose one route policy. The additional outdoor network requires regional mode.")
+    points = args.start, args.end, *args.stop
+    widths = (3, 4) if args.regional else (2, 3)
+    if len(args.stop) > 30 or any(len(point) not in widths for point in points):
+        parser.error("Use REGION X Y [Z] in regional mode, or X Y [Z] for a single coordinate system. Use up to 30 stops.")
     if args.level is not None and not 1 <= args.level <= 65535:
         parser.error("Use a valid character level")
     try:
-        links = ()
-        if path := args.teleports or args.ferries:
-            with path.open("rb") as stream:
-                raw = stream.read(1024 * 1024 + 1)
-            if len(raw) > 1024 * 1024:
-                raise ValueError("Teleport manifest exceeds its maximum size")
-            parsed = json.loads(raw)
-            loaded = (teleport_network(parsed, args.server, args.level, args.without_job_transport)
-                      if args.teleports else ferry_network(parsed, args.server))
-            if not args.walking_only:
-                links = loaded
-        if args.cave is None:
+        if args.regional:
+            links, unresolved = cave_network(read_catalog(args.regional), args.server, args.level, args.without_job_transport)
+            if args.outdoor_network:
+                links += teleport_network(read_catalog(args.outdoor_network), args.server, args.level, args.without_job_transport)
+            navmesh = args.client_assets / "navmesh"
+            index = navmesh / "object.ifo"
+            catalog = ObjectCatalog(args.client_assets, index if index.is_file() else None)
+            outdoor = RouteSearch(lambda region: read_section(navmesh, region), catalog, ())
+            search = RegionalRouteSearch(outdoor, catalog, lambda region: read_dungeon(catalog, region),
+                                         links, incomplete=unresolved)
+            start, end, *stops = map(regional_position, points)
+        elif args.cave is None:
+            links = ()
+            if path := args.teleports or args.ferries:
+                manifest = read_catalog(path)
+                loaded = (teleport_network(manifest, args.server, args.level, args.without_job_transport)
+                          if args.teleports else ferry_network(manifest, args.server))
+                if not args.walking_only:
+                    links = loaded
             navmesh = args.client_assets / "navmesh"
             catalog = ObjectCatalog(args.client_assets, navmesh / "object.ifo")
             search = RouteSearch(lambda region: read_section(navmesh, region), catalog, links)
-            start, end, *stops = (WorldPoint.from_world(*point) for point in (args.start, args.end, *args.stop))
+            start, end, *stops = (WorldPoint.from_world(*point) for point in points)
         else:
             catalog = ObjectCatalog(args.client_assets)
             dungeon = read_dungeon(catalog, args.cave)
             search = CaveRouteSearch(WalkingDungeon(dungeon, catalog))
-            start, end, *stops = (WorldPoint.from_cave(dungeon.region, *point)
-                                  for point in (args.start, args.end, *args.stop))
+            start, end, *stops = (WorldPoint.from_cave(dungeon.region, *point) for point in points)
         result = preview(search.find(start, end, stops=stops))
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")

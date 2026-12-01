@@ -2,14 +2,16 @@ from math import pi
 from pathlib import PurePosixPath
 import unittest
 
-from plan_job_route import preview
+from plan_job_route import cave_network, preview, regional_position
 from route_cave_search import CaveRouteSearch
 from route_cave_walk import Obstacle, WalkingDungeon
 from route_dungeon import Block, CollisionObject, Dungeon
 from route_objects import NO_CELL, ObjectEdge, ObjectMesh, OutlineGrid, Triangle
-from route_search import WorldPoint
+from route_regions import RegionalRouteSearch
+from route_search import RouteSearch, WorldPoint
 from route_terrain import BLOCK_SOURCE_TO_TARGET, GLOBAL
 from route_walk import Face
+from test_route_walk import section
 
 
 def mesh(vertices, rim, flags=GLOBAL):
@@ -81,3 +83,30 @@ class CaveWalkTests(unittest.TestCase):
         self.assertEqual(CaveRouteSearch(cave).find(end, start).status, "no_path")
         upstairs = WorldPoint.from_cave(32769, -24377, 2, 14)
         self.assertEqual(CaveRouteSearch(cave).find(start, end, stops=(upstairs,)).status, "no_path")
+
+    def test_regional_search_preserves_ordered_stops_across_a_named_gate(self):
+        def at(region, x, y, z=0):
+            return {"region": region, "x": x, "y": y, "z": z}
+
+        data = {"version": 1, "locale": "vSRO", "server": "Legion", "kind": "cave_teleports",
+                "stations": [{"id": 1, "name": "Outdoor gate", "code": "GATE_OUT",
+                              "boarding": at(25000, 6344, 965)},
+                             {"id": 2, "name": "Cave gate", "code": "GATE_JINSI_06x01-bldg2",
+                              "arrival": at(32769, -24378, 2)}],
+                "links": [{"source": 1, "destination": 2, "gold": 500, "without_job_transport": True}]}
+        catalog = Catalog()
+        outdoor = RouteSearch(lambda _: section(), catalog, ())
+        links, pending = cave_network(data, "Legion", 90, True)
+        search = RegionalRouteSearch(outdoor, catalog, lambda _: dungeon(), links, incomplete=pending)
+        start = regional_position((25000, 6340, 965, 0))
+        before = regional_position((25000, 6342, 965))
+        after = regional_position((32769, -24377, 2))
+        end = regional_position((32769, -24368, 2, 0))
+        result = preview(search.find(start, end, stops=(before, after)))
+        self.assertEqual(result["status"], "ready")
+        script = result["script"]
+        gate = "teleport,GATE_OUT,GATE_JINSI_06x01-bldg2"
+        self.assertLess(script.index("walk,6342.0000,965.0000,0.0000"), script.index(gate))
+        self.assertLess(script.index(gate), script.index("walk,32769,-24377.0000,2.0000,0.0000"))
+        self.assertEqual(result["teleport_fares"], [{"gold": 500, "source_name": "Outdoor gate", "destination_name": "Cave gate"}])
+        self.assertEqual(cave_network(data, "Legion", 90, None), ((), False))

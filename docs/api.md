@@ -562,7 +562,13 @@ The private v1 catalog supplies event crossing geometry. A complete route edge s
 
 `backend/tools/import_cave_teleports.py` joins the exact server's qualified cave regions and optional event crossings with the matching Media teleport tables and phBot Data catalog. It checks the default world, native station ID, model, exact code, arrival region and XY, directed gold and recognized restrictions. It normalizes signed cave regions to unsigned IDs and retains the native display name and code, including the lowercase letter and hyphen used by some Qin-Shi identifiers. Object boarding requires an independently matching native placement. The importer treats a cave station with an all-zero native arrival triple as outbound-only until another source confirms its arrival. [phBot teleport lookup](https://plugins.phbot.org/phbot-api/teleport)
 
-A model-zero departure uses matching named event crossings when the native source has exactly one enabled destination. The catalog preserves each approach and trigger pair separately from the destination's arrival, including when the outdoor placement and arrival use different sections. It omits unqualified cave regions, ambiguous event departures and unknown restrictions. This private v1 catalog records `kind: "cave_teleports"`, `stations` and directed `links`. It supplies the data for cross-region waypoints. Walk-on script behavior still requires matching phBot evidence.
+A model-zero departure uses matching named event crossings when the native source has exactly one enabled destination. The catalog preserves each approach and trigger pair separately from the destination's arrival, including when the outdoor placement and arrival use different sections. It omits unqualified cave regions, ambiguous event departures and unknown restrictions. This private v1 catalog records `kind: "cave_teleports"`, `stations` and directed `links`.
+
+### Private regional route worker
+
+The `--regional` worker combines cave and outdoor walking graphs and uses the same ordered waypoint search across eligible named gates. Each point includes its explicit region. An outdoor point must agree with the outdoor coordinate grid. A cave point uses that cave's phBot origin and native floor. Use `--outdoor-network` to include a matching outdoor teleport catalog and the same level and transport eligibility.
+
+Ready scripts keep regional cave walk lines, world-coordinate outdoor lines, directed phBot teleport names, timing, and fare quotes. The reverse fare is included only for a separately eligible and available return edge. The worker reads walk-on candidates and reports unavailable when an unresolved candidate could affect an exhausted route. Those events still need matching phBot replay evidence. The authenticated waypoint API currently offers outdoor itineraries and single-cave walking. [phBot script commands](https://guide.phbot.org/phbot/script-commands)
 
 ## Recurring gameplay schedules
 

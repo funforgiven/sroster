@@ -135,6 +135,8 @@ Join the cave and walk-on event catalogs with the matching phBot database to pre
 python backend/tools/import_cave_teleports.py --server Legion --catalog /path/to/Legion.db3 --source /path/to/exported-textdata --caves .local/routes/Legion-caves.json --events .local/routes/Legion-teleport-events.json --destination .local/routes/Legion-cave-teleports.json
 ```
 
+Pass that file as `--regional` to the route worker for an offline itinerary across named gates. Each `--start`, `--stop` and `--end` takes a decimal region followed by `X Y [Z]`, using the phBot coordinates for that region. Add `--outdoor-network` with the outdoor teleport catalog to include its eligible links. The existing level and transport options apply to both catalogs. [Regional route worker](docs/api.md#private-regional-route-worker)
+
 ## Configure native item art
 
 With Pillow installed, import locally exported client textures using the matching phBot `Data` catalog and exact roster server name. Point `--source` to the texture directory relative to the catalog’s `items.icon` paths.

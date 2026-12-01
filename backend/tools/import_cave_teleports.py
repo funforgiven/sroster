@@ -71,13 +71,13 @@ def read_caves(path, server):
     return set(regions)
 
 
-def read_crossing(row, caves):
+def read_crossing(row, caves=None):
     if not isinstance(row, dict) or set(row) != {"approach", "trigger"}:
         raise ValueError("Invalid walk-on event crossing")
     points = tuple(manifest_point(row[key], cave=True) for key in ("approach", "trigger"))
     origin, trigger = points
     cave = origin.region >= CAVE_BIT or trigger.region >= CAVE_BIT
-    if cave and (origin.region != trigger.region or origin.region not in caves):
+    if cave and (origin.region != trigger.region or caves is not None and origin.region not in caves):
         return None
     if not 0 < math.dist(origin.world(), trigger.world()) <= MAX_RIM_DISTANCE:
         raise ValueError("Walk-on event points must be on opposite sides of a nearby rim")
