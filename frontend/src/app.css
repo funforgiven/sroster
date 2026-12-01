@@ -981,6 +981,27 @@ body:has(.stream-page) {
 .gold-axis, .gold-summary { display: flex; gap: 1rem; justify-content: space-between; flex-wrap: wrap; }
 .gold-axis { margin-bottom: 1rem; font-size: .85rem; }
 .gold-summary dd { margin: .3rem 0; font-variant-numeric: tabular-nums; }
+.gold-preference-table { width: 100%; border-collapse: collapse; }
+.gold-preference-table th, .gold-preference-table td { padding: .5rem; vertical-align: top; }
+.gold-preference-table th { text-align: start; }
+.gold-preference-table thead, .gold-preference-table tfoot { border-block-start: 1px solid var(--line); }
+.gold-preference-table tbody small { display: block; padding-inline-start: 1.55rem; font-weight: 400; }
+.gold-preference-table .gold-preference-amount { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gold-preference-choice { display: flex; gap: .5rem; align-items: baseline; overflow-wrap: anywhere; }
+.gold-exclusion-position { z-index: 40; }
+.gold-exclusion-popup {
+  width: min(22rem, calc(100vw - 2rem), var(--available-width));
+  max-height: var(--available-height);
+  overflow: auto;
+  display: grid;
+  gap: .6rem;
+  padding: .75rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--panel);
+  box-shadow: 0 12px 30px #0004;
+}
+.gold-exclusion-choices { display: grid; gap: .5rem; }
 
 .console-scope { min-width: 0; }
 .console-reporter-tabs {

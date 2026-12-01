@@ -2,14 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type { Locale } from "./locale";
 
-export const goldComponents = [
-  ["picked_up", "Picked up", "Amounts from phBot’s pickup log."],
-  ["town_sales", "Sales in town (estimate)", "Net gains between reports near the same merchant."],
-  ["town_spend", "Spent in town (estimate)", "Net losses between reports near the same merchant. Simultaneous sales and purchases contribute only their difference."],
-  ["other", "Other", "Remaining balance change, including older and unattributed amounts."],
-] as const;
+export const goldComponents = ["picked_up", "town_sales", "town_spend", "other"] as const;
 
-type GoldComponent = (typeof goldComponents)[number][0];
+export type GoldComponent = (typeof goldComponents)[number];
 export type GoldComponents = Record<GoldComponent, number | null>;
 export type GoldSelection = Record<GoldComponent, boolean>;
 
@@ -32,8 +27,8 @@ export function useTodayGold(character?: number) {
   return useQuery({
     meta: { characterAccess: true },
     queryKey: [...todayGoldKey, timezone, character],
-    queryFn: () => api<{ change: number | null; components: GoldComponents | null }>(
-      "/api/history/gold/today?" + params,
+    queryFn: ({ signal }) => api<{ change: number | null; components: GoldComponents | null }>(
+      "/api/history/gold/today?" + params, { signal },
     ),
     refetchInterval: 15000,
   });

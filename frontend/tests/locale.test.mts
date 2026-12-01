@@ -11,6 +11,7 @@ import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories
 import { consoleMessage, type ConsoleEntry } from "../src/lib/console-events.ts";
 import { eventDetailCopy, eventKindCopy, historyCopy, historyItemCopy } from "../src/lib/history-copy.ts";
 import { expiryWarningCopy } from "../src/lib/expiry-warning-copy.ts";
+import { goldComponentHelp, goldPreferencesCopy } from "../src/lib/gold-preferences-copy.ts";
 import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from "../src/lib/history-day.ts";
 import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent } from "../src/lib/history-events.ts";
 import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history-measurement-copy.ts";
@@ -52,7 +53,8 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
     consoleCopy, consoleLogCategories, nativeLogCopy, commandActionCopy, commandStatusCopy,
     chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy,
     alertCopy, alertGroupCopy, alertGuideCopy, alertKindCopy, quietHoursCopy,
-    deliveryCopy, deliveryStateCopy, discordCopy, pushCopy, expiryWarningCopy]) {
+    deliveryCopy, deliveryStateCopy, discordCopy, pushCopy, expiryWarningCopy,
+    goldComponentHelp, goldPreferencesCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {
@@ -147,6 +149,14 @@ test("History localizes coverage without rewriting the observer or counted amoun
   const day = copyFor(dailyCopy, "pt-BR");
   assert.equal(day("oneReport", { count: "1", first: "14:00", last: "14:00" }), "1 relatório · 14:00 – 14:00");
   assert.equal(day("multipleReports", { count: "2", first: "14:00", last: "14:30" }), "2 relatórios · 14:00 – 14:30");
+});
+
+test("Gold preferences preserve native names in the character picker label", () => {
+  const t = copyFor(goldPreferencesCopy, "de");
+  assert.equal(t("none"), "Kein Charakter");
+  assert.equal(t("selected", { count: "2" }), "2 Charaktere");
+  assert.equal(t("chooseExclusions", { selection: "Bard $& {selection} · Legion" }),
+    "Wähle auszuschließende Charaktere. Aktuelle Auswahl ist Bard $& {selection} · Legion.");
 });
 
 test("Statistics format preserves the API percentage unit, observed zero, and missing values", () => {
