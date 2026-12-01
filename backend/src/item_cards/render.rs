@@ -1,4 +1,4 @@
-use super::{Item, Theme, labels::{count, labels}};
+use super::{Item, Theme, labels::{base_stats, count, equipment_stat, labels}};
 use crate::{db::{ApiError, Result}, locale::Locale};
 use axum::http::StatusCode;
 use resvg::{tiny_skia, usvg};
@@ -27,6 +27,18 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+fn stat_number(value: f64, locale: Locale) -> String {
+    let scaled = (value * 10_000.0).round() as u64;
+    let whole = count(scaled / 10_000, locale);
+    let fraction = scaled % 10_000;
+    if fraction == 0 {
+        return whole;
+    }
+    let separator = if locale == Locale::En { '.' } else { ',' };
+    let decimals = format!("{fraction:04}");
+    format!("{whole}{separator}{}", decimals.trim_end_matches('0'))
 }
 
 // Long unbroken names occur in untranslated game data, too.
@@ -108,6 +120,20 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
         if let Some(value) = value {
             body.push_str(&format!(r#"<path d="M42 {} H678" stroke="{rule}"/><text x="42" y="{y}" fill="{muted}">{}</text><text x="678" y="{y}" text-anchor="end" fill="{ink}">{}</text>"#, y - 27, escape(label), escape(&value)));
             y += 43;
+        }
+    }
+    if let Some(facts) = item.facts.as_ref().filter(|facts| !facts.base_stats.is_empty()) {
+        body.push_str(&format!(r#"<text x="42" y="{y}" fill="{accent}">{}</text>"#, escape(base_stats(locale))));
+        y += 34;
+        for (&stat, &[low, high]) in &facts.base_stats {
+            let mut value = stat_number(low, locale);
+            if low != high {
+                value.push_str(&format!("–{}", stat_number(high, locale)));
+            }
+            value.push_str(stat.unit());
+            body.push_str(&format!(r#"<path d="M42 {} H678" stroke="{rule}"/><text x="42" y="{y}" fill="{muted}">{}</text><text x="678" y="{y}" text-anchor="end" fill="{ink}">{}</text>"#,
+                y - 25, escape(equipment_stat(stat, locale)), escape(&value)));
+            y += 34;
         }
     }
     for attribute in &item.blue_attributes {
@@ -222,5 +248,16 @@ mod tests {
             "blue_attributes":[{"id":11,"label":"Str 5 & Stamina"}]}"#).unwrap();
         let (picture, _) = svg(&item, None, Theme::Light, Locale::Tr, false);
         assert!(picture.contains("Str 5 &amp; Stamina"));
+    }
+
+    #[test]
+    fn base_ranges_render_separately_from_current_durability() {
+        let item: Item = serde_json::from_str(r#"{"name":"Guard","durability":27,
+            "facts":{"base_stats":{"durability_capacity":[46,56],"physical_reinforcement":[4.2,5.2],
+                       "magical_defense":[-0.0,4]}}}"#).unwrap();
+        let (picture, _) = svg(&item, None, Theme::Dark, Locale::Tr, false);
+        for content in ["Temel ekipman değerleri", "Azami dayanıklılık", ">27</text>", "46–56", "4,2–5,2 %", "0–4"] {
+            assert!(picture.contains(content), "Expected {content}");
+        }
     }
 }

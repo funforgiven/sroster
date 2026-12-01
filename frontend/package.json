@@ -11,6 +11,7 @@
     "test:chat": "node --test tests/chat-crypto.test.mts tests/console-scope.test.mts",
     "test:character-navigation": "node --test tests/character-navigation.test.mts tests/overview-layouts.test.mts tests/dashboard-visibility.test.mts",
     "test:dashboard-navigation": "node --test tests/dashboard-navigation.test.mts",
+    "test:equipment-stats": "node --test tests/equipment-stats.test.mts",
     "test:install": "node --test tests/app-install.test.mts",
     "test:inventory-pick-rules": "node --test tests/inventory-pick-rules.test.mts",
     "test:locale": "node --test tests/locale.test.mts",

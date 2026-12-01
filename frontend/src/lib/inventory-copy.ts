@@ -21,6 +21,7 @@ export const inventoryCopy = {
   cashItem: ["Cash item", "Mağaza eşyası", "Shopgegenstand", "Objeto de la tienda", "Item da loja"],
   rarity: ["Rarity", "Nadirlik", "Seltenheit", "Rareza", "Raridade"],
   blueOptions: ["Blue attributes", "Mavi özellikler", "Blaue Attribute", "Atributos azules", "Atributos azuis"],
+  baseEquipmentStats: ["Base equipment stats", "Temel ekipman değerleri", "Ausrüstungsbasiswerte", "Estadísticas base del equipo", "Atributos base do equipamento"],
   goldPerItem: ["Gold per item", "Eşya başına altın", "Gold pro Gegenstand", "Oro por objeto", "Ouro por item"],
   totalGold: ["Total gold", "Toplam altın", "Gold gesamt", "Oro total", "Ouro total"],
   yes: ["Yes", "Evet", "Ja", "Sí", "Sim"],

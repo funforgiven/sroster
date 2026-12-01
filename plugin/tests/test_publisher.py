@@ -110,6 +110,25 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(projected[0], {key: value for key, value in report["inventory"][0].items() if key != "code"})
         self.assertNotIn("code", projected[-1])
 
+    def test_report_size_keeps_inventory_and_activity_when_base_stats_do_not_fit(self):
+        report = self.plugin.collect(self.plugin.get_character_data())
+        bounds = {name: [2616, 3178] for name, *_ in self.plugin.WEAPON_BASE_STATS}
+        facts = {"rare": True, "level": 114, "base_stats": bounds}
+        report["activity"] = {"quests": {"active": []}}
+        report["inventory"] = [dict(slot=slot, name="Gear fixture", model=4085, plus=7, facts=facts)
+                               for slot in range(13, 256)]
+        self.assertGreater(len(self.plugin.payload_bytes(report)), 65536)
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.status = 204
+        with patch.object(self.plugin.request, "build_opener", return_value=opener):
+            self.plugin.post(self.config, report)
+        body = opener.open.call_args.args[0].data
+        self.assertLessEqual(len(body), 65536)
+        sent = json.loads(body)
+        self.assertEqual(sent["activity"], report["activity"])
+        self.assertEqual(sent["inventory"], [dict(row, facts={"rare": True, "level": 114}) for row in report["inventory"]])
+        self.assertIn("base_stats", report["inventory"][0]["facts"])
+
     def test_explicit_publisher_network_is_used_for_reports_and_auxiliary_requests(self):
         source = self.plugin.network_source(19, "192.0.2.10")
         self.assertIsNone(self.plugin.read_network_source())
@@ -6386,7 +6405,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(self.plugin.slot_item(13, item)["facts"], {"level": 48})
             self.assertEqual(read.call_count, 2)
 
-    def test_item_rarity_joins_native_identity_in_bag_containers_and_drop_callbacks(self):
+    def test_item_catalog_joins_native_identity_in_bag_containers_and_drop_callbacks(self):
         config_dir = self.root / "Config"
         data_dir = self.root / "Data"
         config_dir.mkdir()
@@ -6397,13 +6416,19 @@ class PublisherTests(unittest.TestCase):
         config_path.write_text(json.dumps(config))
         (config_dir / config["token_file"]).write_text(self.token)
         catalog = sqlite3.connect(catalog_path)
+        combat = [0] * 43
+        for index, value in {0: 15, 3: 18, 5: 25, 8: 31, 10: 306, 13: 366, 34: 62, 35: 76, 36: 6}.items():
+            combat[index] = value
+        weapon = ",".join(map(str, combat))
         try:
             catalog.executescript("""
-                CREATE TABLE items(id INTEGER PRIMARY KEY, servername TEXT, rare BOOLEAN);
+                CREATE TABLE items(id INTEGER PRIMARY KEY, servername TEXT, rare BOOLEAN, tid1 INTEGER, tid2 INTEGER, combat TEXT);
                 INSERT INTO items VALUES
-                    (4108,'ITEM_CH_BLADE_10_A',1),(8,'ITEM_ETC_HP_POTION_01',0),
-                    (72,'ITEM_MISMATCH',1),(99,'ITEM_INVALID',2);
+                    (4108,'ITEM_CH_BLADE_10_A',1,1,6,NULL),(8,'ITEM_ETC_HP_POTION_01',0,3,3,NULL),
+                    (72,'ITEM_MISMATCH',1,1,6,NULL),(99,'ITEM_INVALID',2,1,6,'invalid');
             """)
+            catalog.execute("UPDATE items SET combat=? WHERE id IN (4108,72)", (weapon,))
+            catalog.commit()
         finally:
             catalog.close()
         plugin = self.plugin
@@ -6411,6 +6436,10 @@ class PublisherTests(unittest.TestCase):
         slots = plugin.get_inventory.return_value["items"]
         slots[14] = {"model": 72, "name": "Different item", "servername": "ITEM_mismatch"}
         slots[15] = {"model": 99, "name": "Invalid flag", "servername": "ITEM_INVALID"}
+        expected = {"level": 80, "rare": True, "base_stats": {
+            "physical_attack": [15, 18], "magical_attack": [25, 31], "physical_reinforcement": [30.6, 36.6],
+            "durability_capacity": [62, 76], "attack_distance": [0.6, 0.6],
+        }}
         with patch.object(plugin, "CONFIG", config_path), \
              patch.object(plugin.phBot, "get_locale", create=True, return_value=plugin.VSRO) as locale, \
              patch.object(plugin.phBot, "get_item", create=True, return_value={
@@ -6421,21 +6450,41 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual([row["facts"] for row in bag], [
                 {"level": 80, "rare": False}, {"level": 80}, {"level": 80},
             ])
-            self.assertEqual(snapshots["equipment"]["items"][0]["facts"], {"level": 80, "rare": True})
+            self.assertEqual(snapshots["equipment"]["items"][0]["facts"], expected)
             plugin.handle_event(6, "4108")
             event = plugin.event_buffer[-1][1]
             self.assertEqual(event["kind"], "drop")
-            self.assertEqual(event["drop_item"], {"source": "equipment", "facts": {"level": 80, "rare": True}})
+            self.assertEqual(event["drop_item"], {"source": "equipment", "facts": expected})
 
-            self.assertIsNone(plugin.read_item_rarities(config, "Other"))
-            self.assertIsNone(plugin.read_item_rarities({"item_catalogs": {"Legion": "../Legion.db3"}}, "Legion"))
+            self.assertIsNone(plugin.read_item_catalog(config, "Other"))
+            self.assertIsNone(plugin.read_item_catalog({"item_catalogs": {"Legion": "../Legion.db3"}}, "Legion"))
             locale.return_value = plugin.VSRO + 1
-            self.assertIsNone(plugin.read_item_rarities(config, "Legion"))
+            self.assertIsNone(plugin.read_item_catalog(config, "Legion"))
             locale.return_value = plugin.VSRO
             catalog_path.unlink()
-            self.assertIsNone(plugin.read_item_rarities(config, "Legion"))
+            self.assertIsNone(plugin.read_item_catalog(config, "Legion"))
             bag = plugin.collect(me, publisher_config=config)["inventory"]
             self.assertTrue(all(row["facts"] == {"level": 80} for row in bag))
+
+    def test_equipment_base_stats_use_the_native_family_positions(self):
+        stats = self.plugin.base_equipment_stats
+        numbers = [0] * 43
+        for index, value in {10: 42, 11: 52, 14: 71, 15: 87, 22: 2, 23: 2.5, 25: 3.2, 26: 4,
+                             28: 6, 29: 8, 31: 10, 32: 20, 34: 46, 35: 56, 37: 0.2, 38: 0.3,
+                             40: 0.4, 41: 0.5}.items():
+            numbers[index] = value
+        raw = ",".join(map(str, numbers))
+        shield = {"physical_defense": [2, 2.5], "magical_defense": [3.2, 4], "parry_rate": [6, 8],
+                  "physical_reinforcement": [4.2, 5.2], "magical_reinforcement": [7.1, 8.7],
+                  "block_rate": [10, 20], "durability_capacity": [46, 56]}
+        self.assertEqual(stats(4, raw), shield)
+        self.assertEqual(stats(11, raw), {key: value for key, value in shield.items() if key != "block_rate"})
+        self.assertEqual(stats(12, raw), {"physical_absorption": [0.2, 0.3], "magical_absorption": [0.4, 0.5]})
+        self.assertEqual(stats(13, raw), {})
+        self.assertEqual(stats(4, ",".join(["0"] * 43)), {})
+        self.assertEqual(stats(4, raw.rsplit(",", 1)[0]), {})
+        self.assertEqual(stats(4, raw.replace("2.5", "nan")), {})
+        self.assertNotIn("physical_defense", stats(4, raw.replace("2.5", "1.5")))
 
     def test_native_events_retry_without_retargeting_or_collecting_chat(self):
         with patch.object(self.plugin.phBot, "get_item", create=True, return_value={

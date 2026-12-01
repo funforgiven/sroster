@@ -308,6 +308,14 @@ async fn active_public_link_sections_change_independently_without_reissuing_the_
         json!({"activity":{"online":true}})
     );
     app.db(|db| {
+        db.execute(r#"UPDATE sroster_character SET latest=json_set(latest,'$.inventory',json('[
+            {"slot":13,"name":"Copper Sword","model":71,"quantity":1,"facts":{"base_stats":{"physical_attack":[15,18]}}}]
+        ')) WHERE id=1"#, [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(edit(&owner, "csrf", "inventory", true).await, 204);
+    assert_eq!(read().await.1["sections"]["inventory"], json!([{"slot":13,"name":"Copper Sword","quantity":1}]));
+    app.db(|db| {
         db.execute(
             "INSERT INTO dashboard_pins(player,encoded) VALUES(1,'fixture')",
             [],

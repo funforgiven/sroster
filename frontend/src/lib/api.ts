@@ -1,4 +1,5 @@
 import type { GrantPermission } from "./grant-permissions";
+import type { BaseEquipmentStats } from "./equipment-stats";
 
 export interface Session {
   user: {
@@ -52,7 +53,7 @@ export interface Item {
   durability?: number;
   facts?: ItemFacts;
 }
-export type ItemFacts = { level?: number; max_stack?: number; cash_item?: boolean; rare?: boolean };
+export type ItemFacts = { level?: number; max_stack?: number; cash_item?: boolean; rare?: boolean; base_stats?: BaseEquipmentStats };
 export type BlueAttribute = { id: number; label: string };
 export type PickRuleSource = "personal" | "unconfirmed" | "locale_shared";
 export type SessionEvents = {

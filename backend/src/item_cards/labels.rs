@@ -1,4 +1,4 @@
-use crate::locale::Locale;
+use crate::{items::EquipmentStat, locale::Locale};
 
 pub(super) struct Labels {
     pub unknown_item: &'static str,
@@ -100,4 +100,33 @@ pub(super) fn count(value: u64, locale: Locale) -> String {
         grouped.push(char::from(digit));
     }
     grouped
+}
+
+pub(super) fn base_stats(locale: Locale) -> &'static str {
+    equipment_translation(locale, ["Base equipment stats", "Temel ekipman değerleri", "Ausrüstungsbasiswerte",
+        "Estadísticas base del equipo", "Atributos base do equipamento"])
+}
+
+pub(super) fn equipment_stat(stat: EquipmentStat, locale: Locale) -> &'static str {
+    use EquipmentStat::*;
+    equipment_translation(locale, match stat {
+        PhysicalAttack => ["Physical attack", "Fiziksel saldırı", "Physischer Angriff", "Ataque físico", "Ataque físico"],
+        MagicalAttack => ["Magical attack", "Büyü saldırısı", "Magischer Angriff", "Ataque mágico", "Ataque mágico"],
+        PhysicalDefense => ["Physical defense", "Fiziksel savunma", "Physische Verteidigung", "Defensa física", "Defesa física"],
+        MagicalDefense => ["Magical defense", "Büyü savunması", "Magische Verteidigung", "Defensa mágica", "Defesa mágica"],
+        PhysicalReinforcement => ["Physical reinforcement", "Fiziksel güçlendirme", "Physische Verstärkung", "Refuerzo físico", "Reforço físico"],
+        MagicalReinforcement => ["Magical reinforcement", "Büyü güçlendirmesi", "Magische Verstärkung", "Refuerzo mágico", "Reforço mágico"],
+        PhysicalAbsorption => ["Physical absorption", "Fiziksel soğurma", "Physische Absorption", "Absorción física", "Absorção física"],
+        MagicalAbsorption => ["Magical absorption", "Büyü soğurması", "Magische Absorption", "Absorción mágica", "Absorção mágica"],
+        AttackRate => ["Attack rate", "İsabet oranı", "Trefferrate", "Tasa de ataque", "Taxa de ataque"],
+        ParryRate => ["Parry rate", "Savuşturma oranı", "Parierrate", "Tasa de parada", "Taxa de aparo"],
+        BlockRate => ["Block rate", "Blok oranı", "Blockrate", "Tasa de bloqueo", "Taxa de bloqueio"],
+        Critical => ["Critical", "Kritik", "Kritisch", "Crítico", "Crítico"],
+        DurabilityCapacity => ["Durability capacity", "Azami dayanıklılık", "Maximale Haltbarkeit", "Durabilidad máxima", "Durabilidade máxima"],
+        AttackDistance => ["Attack distance", "Saldırı mesafesi", "Angriffsreichweite", "Distancia de ataque", "Alcance de ataque"],
+    })
+}
+
+fn equipment_translation(locale: Locale, text: [&'static str; 5]) -> &'static str {
+    text[match locale { Locale::En => 0, Locale::Tr => 1, Locale::De => 2, Locale::Es => 3, Locale::PtBr => 4 }]
 }

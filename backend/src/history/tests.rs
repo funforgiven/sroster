@@ -628,7 +628,8 @@ async fn native_drop_categories_preserve_models_unknowns_and_grant_boundaries() 
     };
     let mut bow = item("Ébène bow", 1234, 6);
     bow["kind"] = json!("rare_drop");
-    bow["drop_item"]["facts"] = json!({"level":72,"max_stack":0,"cash_item":false,"rare":false,"ignored":"private"});
+    bow["drop_item"]["facts"] = json!({"level":72,"max_stack":0,"cash_item":false,"rare":false,"ignored":"private",
+        "base_stats":{"physical_attack":[15,18],"attack_distance":[-1,0.6]}});
     let mut legacy = item("Legacy", 24, 6);
     legacy.as_object_mut().unwrap().remove("drop_item");
     let events = json!([
@@ -674,7 +675,8 @@ async fn native_drop_categories_preserve_models_unknowns_and_grant_boundaries() 
         1234
     );
     let bow = get("kind=rare_drop&item=%C3%89B").await.1;
-    assert_eq!(bow["events"][0]["drop_item"]["facts"], json!({"level":72,"cash_item":false,"rare":false}));
+    assert_eq!(bow["events"][0]["drop_item"]["facts"], json!({"level":72,"cash_item":false,"rare":false,
+        "base_stats":{"physical_attack":[15.0,18.0]}}));
     assert!(get("kind=drops&item=Shield").await.1["events"][0]["drop_item"].get("facts").is_none());
     assert_eq!(
         get("kind=drops&item=1234").await.1["events"][0]["label"],

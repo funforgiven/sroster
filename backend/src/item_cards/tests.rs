@@ -290,7 +290,8 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
             INSERT INTO character_events(id,character,event_key,at,kind,label,amount) VALUES
                 (10,1,'drop',100,'rare_drop','Mirage Bow',4188),(11,1,'level',100,'level_up','Level up',45),
                 (12,1,'unknown',100,'drop',NULL,25),(13,1,'literal',100,'drop','Unknown item',26);
-            INSERT INTO drop_items(event,source,category,facts) VALUES(10,'equipment','weapons','{"level":80,"cash_item":true,"blue_options":0}');"#)?;
+            INSERT INTO drop_items(event,source,category,facts) VALUES(10,'equipment','weapons',
+                '{"level":80,"cash_item":true,"blue_options":0,"base_stats":{"physical_attack":[15,18]}}');"#)?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
@@ -326,16 +327,22 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
     assert_eq!(drop["item"]["rare"], true);
     assert_eq!(drop["item"]["category"], "weapons");
     assert_eq!(drop["item"]["blue_options"], 0);
-    assert_eq!(drop["item"]["facts"], serde_json::json!({"level":80,"cash_item":true}));
+    assert_eq!(drop["item"]["facts"], serde_json::json!({"level":80,"cash_item":true,
+        "base_stats":{"physical_attack":[15.0,18.0]}}));
     let drop_picture = format!("drop/10/picture?expected={}&theme=dark&show_name=false",
         drop["fingerprint"].as_str().unwrap());
     assert_eq!(get(&drop_picture, &friend).await.0, 200);
+    app.db(|db| {
+        db.execute("UPDATE drop_items SET facts=json_set(facts,'$.base_stats.physical_attack[1]',19)
+            WHERE event=10", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(get(&drop_picture, &friend).await.0, 409);
     app.db(|db| {
         db.execute("UPDATE drop_items SET facts=json_set(facts,'$.blue_options',3,'$.blue_attributes',json(?1))
             WHERE event=10", [r#"[{"id":11,"label":"Str 5 Increase"}]"#])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(get(&drop_picture, &friend).await.0, 409);
     let updated_drop = as_json(&get("drop/10", &friend).await.2);
     assert_eq!(updated_drop["item"]["blue_attributes"], serde_json::json!([{"id":11,"label":"Str 5 Increase"}]));
     assert_eq!(get("drop/11", &friend).await.0, 404);

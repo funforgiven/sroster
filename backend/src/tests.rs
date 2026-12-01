@@ -775,7 +775,9 @@ async fn private_containers_bind_to_the_character_report_and_current_grant() {
             .unwrap()
     };
     let snapshots = json!({"equipment":{"size":13,"items":[{"slot":6,"name":"Dao","model":4108,"plus":10,"hidden":"private",
-                       "facts":{"level":72,"max_stack":1,"cash_item":false,"rare":true,"hidden":"private"}},
+                       "facts":{"level":72,"max_stack":1,"cash_item":false,"rare":true,"hidden":"private",
+                                "base_stats":{"physical_attack":[15,18],"attack_distance":[0.6,0.6],
+                                    "block_rate":[20,10],"private_tag":[1,2],"critical":[0,0]}}},
                        {"slot":7,"name":"Unidentified","facts":{"level":50}}]},
                    "storage":{"size":32,"items":[]},"pickup_pet":null});
     assert_eq!(
@@ -835,7 +837,8 @@ async fn private_containers_bind_to_the_character_report_and_current_grant() {
         6
     );
     assert_eq!(result["containers"]["equipment"]["contents"]["items"][0]["facts"],
-        json!({"level":72,"max_stack":1,"cash_item":false,"rare":true}));
+        json!({"level":72,"max_stack":1,"cash_item":false,"rare":true,
+            "base_stats":{"physical_attack":[15.0,18.0],"attack_distance":[0.6,0.6]}}));
     assert!(result["containers"]["equipment"]["contents"]["items"][1].get("facts").is_none());
     assert_eq!(
         result["containers"]["storage"]["contents"]["items"],

@@ -4,6 +4,8 @@ use crate::{
     db::{ApiError, App, Result},
     roster::VISIBLE,
 };
+use std::collections::BTreeMap;
+
 use axum::{
     Json,
     extract::{Query, State},
@@ -46,6 +48,36 @@ pub(crate) struct BlueAttribute {
     pub label: String,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EquipmentStat {
+    PhysicalAttack,
+    MagicalAttack,
+    PhysicalDefense,
+    MagicalDefense,
+    PhysicalReinforcement,
+    MagicalReinforcement,
+    PhysicalAbsorption,
+    MagicalAbsorption,
+    AttackRate,
+    ParryRate,
+    BlockRate,
+    Critical,
+    DurabilityCapacity,
+    AttackDistance,
+}
+
+impl EquipmentStat {
+    pub(crate) fn unit(self) -> &'static str {
+        match self {
+            Self::PhysicalReinforcement | Self::MagicalReinforcement
+            | Self::PhysicalAbsorption | Self::MagicalAbsorption => " %",
+            Self::AttackDistance => " m",
+            _ => "",
+        }
+    }
+}
+
 #[derive(Clone, Serialize)]
 pub(crate) struct Facts {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -56,6 +88,8 @@ pub(crate) struct Facts {
     pub cash_item: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rare: Option<bool>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub base_stats: BTreeMap<EquipmentStat, [f64; 2]>,
 }
 
 impl Facts {
@@ -65,8 +99,14 @@ impl Facts {
             .and_then(std::num::NonZeroU32::new);
         let cash_item = value["cash_item"].as_bool();
         let rare = value["rare"].as_bool();
-        (level.is_some() || max_stack.is_some() || cash_item.is_some() || rare.is_some())
-            .then_some(Self { level, max_stack, cash_item, rare })
+        let base_stats = value["base_stats"].as_object().into_iter().flatten().filter_map(|(key, range)| {
+            let key = EquipmentStat::deserialize(Value::String(key.clone())).ok()?;
+            let [low, high] = range.as_array()?.as_slice() else { return None; };
+            let (low, high) = (low.as_f64()?, high.as_f64()?);
+            (0.0 <= low && low <= high && 0.0 < high && high <= 1_000_000_000.0).then_some((key, [low, high]))
+        }).collect::<BTreeMap<_, _>>();
+        (level.is_some() || max_stack.is_some() || cash_item.is_some() || rare.is_some() || !base_stats.is_empty())
+            .then_some(Self { level, max_stack, cash_item, rare, base_stats })
     }
 
     pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Self>, D::Error> {

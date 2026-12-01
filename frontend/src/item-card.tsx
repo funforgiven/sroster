@@ -3,6 +3,7 @@ import { lazy, Suspense, useState } from "react";
 const ItemPicture = lazy(() => import("./item-picture"));
 import type { ItemCategory } from "./lib/item-categories";
 import type { BlueAttribute, ItemFacts } from "./lib/api";
+import { equipmentRange, equipmentStatCopy, equipmentStatKeys } from "./lib/equipment-stats";
 import { historyItemCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { pictureItemName } from "./lib/item-picture-copy";
@@ -50,10 +51,15 @@ export function ItemCard({
   const [picture, setPicture] = useState(false);
   const t = useCopy(inventoryCopy);
   const itemCategory = useCopy(historyItemCopy);
+  const statLabel = useCopy(equipmentStatCopy);
   const locale = useLocale();
   const name = pictureItemName(item, locale);
   const rarity = item.facts?.rare;
   const rare = rarity === true || item.rare === true;
+  const baseStats = equipmentStatKeys.flatMap((key) => {
+    const bounds = item.facts?.base_stats?.[key];
+    return bounds ? [{ key, display: equipmentRange(key, bounds, locale) }] : [];
+  });
   const facts: [keyof typeof inventoryCopy, string | number | null | undefined][] = [
     ["type", item.category && itemCategory(item.category)],
     ["model", item.model],
@@ -105,6 +111,12 @@ export function ItemCard({
                   </div>
                 ))}
             </dl>
+            {baseStats.length > 0 && <section aria-label={t("baseEquipmentStats")}>
+              <h3>{t("baseEquipmentStats")}</h3>
+              <dl>{baseStats.map(({ key, display }) => <div key={key}>
+                <dt>{statLabel(key)}</dt><dd>{display}</dd>
+              </div>)}</dl>
+            </section>}
             {!!item.blue_attributes?.length && (
               <ul className="item-blue-attributes" aria-label={t("blueOptions")}>
                 {item.blue_attributes.map((attribute, index) => (

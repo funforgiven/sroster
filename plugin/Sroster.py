@@ -1589,16 +1589,22 @@ def item_model(model):
     return known
 
 
-def item_facts(model, native_model, native_code, rarities):
+def item_facts(model, native_model, native_code, catalog):
     facts = native_model.get("facts", {})
-    if rarities is not None and isinstance(native_code, str):
-        rarity = rarities.get((model, native_code))
-        if rarity is not None:
-            return {**facts, "rare": rarity}
+    if catalog is None or not isinstance(native_code, str):
+        return facts
+    facts = dict(facts)
+    key = (model, native_code)
+    rarity = catalog.rarities.get(key)
+    if rarity is not None:
+        facts["rare"] = rarity
+    combat = catalog.combat.get(key)
+    if combat is not None and (stats := base_equipment_stats(*combat)):
+        facts["base_stats"] = stats
     return facts
 
 
-def slot_item(slot, item, rarities=None):
+def slot_item(slot, item, catalog=None):
     if not isinstance(item, dict):
         return None
     name = item.get("name")
@@ -1612,30 +1618,30 @@ def slot_item(slot, item, rarities=None):
     model = item.get("model")
     if type(model) is int and 0 < model <= 2**32 - 1:
         row["model"] = model
-        facts = item_facts(model, item_model(model), item.get("servername"), rarities)
+        facts = item_facts(model, item_model(model), item.get("servername"), catalog)
         if facts:
             row["facts"] = facts
     return row
 
 
-def container(slots, size, *, allow_empty=False, rarities=None):
+def container(slots, size, *, allow_empty=False, catalog=None):
     if not isinstance(slots, list) or type(size) is not int or not 0 < size <= 2048:
         return None
     if not slots and not allow_empty:
         return None
     items = []
     for slot, item in enumerate(slots[:size]):
-        row = slot_item(slot, item, rarities)
+        row = slot_item(slot, item, catalog)
         if row is not None:
             items.append(row)
     return {"size": size, "items": items}
 
 
-def native_container(data, *, allow_empty=False, rarities=None):
+def native_container(data, *, allow_empty=False, catalog=None):
     if isinstance(data, dict):
         slots = data.get("items")
         if isinstance(slots, list):
-            return container(slots, data.get("size", len(slots)), allow_empty=allow_empty, rarities=rarities)
+            return container(slots, data.get("size", len(slots)), allow_empty=allow_empty, catalog=catalog)
     return None
 
 
@@ -1865,9 +1871,9 @@ def social_snapshot(me, party, native_players=UNREAD_PLAYERS, *, player_source="
     return observations
 
 
-def guild_container(me, native, rarities=None):
+def guild_container(me, native, catalog=None):
     global observed_guild_scope
-    contents = native_container(native, rarities=rarities)
+    contents = native_container(native, catalog=catalog)
     guild = me.get("guild")
     if contents is None or not isinstance(guild, str) or not guild.strip():
         observed_guild_scope = None
@@ -1932,8 +1938,8 @@ def transport_goods_units(pets):
     return total
 
 
-def equipment_snapshot(slots, rarities=None):
-    equipment = container(slots[:BAG_START], min(len(slots), BAG_START), rarities=rarities)
+def equipment_snapshot(slots, catalog=None):
+    equipment = container(slots[:BAG_START], min(len(slots), BAG_START), catalog=catalog)
     if equipment is None or len(slots) < BAG_START or optional_read("get_locale") != VSRO:
         return equipment
     worn = slots[JOB_SLOT]
@@ -1943,16 +1949,16 @@ def equipment_snapshot(slots, rarities=None):
     return equipment
 
 
-def collect_containers(me, slots, storage, pets, job_pouch, rarities):
+def collect_containers(me, slots, storage, pets, job_pouch, catalog):
     by_type = {p.get("type"): p for p in pets.values() if isinstance(p, dict)
                and p.get("type") in ("pick", "transport")} if isinstance(pets, dict) else {}
     return {
-        "equipment": equipment_snapshot(slots, rarities),
-        "job_pouch": native_container(job_pouch, allow_empty=True, rarities=rarities),
-        "storage": native_container(storage, rarities=rarities),
-        "guild": guild_container(me, optional_read("get_guild_storage"), rarities),
-        "pickup_pet": native_container(by_type.get("pick"), rarities=rarities),
-        "transport": native_container(by_type.get("transport"), rarities=rarities),
+        "equipment": equipment_snapshot(slots, catalog),
+        "job_pouch": native_container(job_pouch, allow_empty=True, catalog=catalog),
+        "storage": native_container(storage, catalog=catalog),
+        "guild": guild_container(me, optional_read("get_guild_storage"), catalog),
+        "pickup_pet": native_container(by_type.get("pick"), catalog=catalog),
+        "transport": native_container(by_type.get("transport"), catalog=catalog),
     }
 
 
@@ -2045,8 +2051,43 @@ def native_catalog_path(config, key, server):
     return path if path.parent == root and path.is_file() else None
 
 
-ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options")
+ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options combat")
 MAX_DROP_ATTRIBUTES = 32
+
+# Zero-based positions in the 43-field vSRO items.combat column. Attack
+# and weapon reinforcement use the outer bounds of two native pairs.
+WEAPON_BASE_STATS = (
+    ("physical_attack", 0, 3, 1), ("magical_attack", 5, 8, 1),
+    ("physical_reinforcement", 10, 13, 10), ("magical_reinforcement", 14, 17, 10),
+    ("attack_rate", 18, 19, 1), ("critical", 20, 21, 1),
+    ("durability_capacity", 34, 35, 1), ("attack_distance", 36, 36, 10),
+)
+ARMOR_BASE_STATS = (
+    ("physical_defense", 22, 23, 1), ("magical_defense", 25, 26, 1),
+    ("physical_reinforcement", 10, 11, 10), ("magical_reinforcement", 14, 15, 10),
+    ("parry_rate", 28, 29, 1), ("durability_capacity", 34, 35, 1),
+)
+ACCESSORY_BASE_STATS = (("physical_absorption", 37, 38, 1), ("magical_absorption", 40, 41, 1))
+EQUIPMENT_BASE_STATS = {
+    **dict.fromkeys((1, 2, 3, 9, 10, 11), ARMOR_BASE_STATS),
+    4: ARMOR_BASE_STATS + (("block_rate", 31, 32, 1),),
+    5: ACCESSORY_BASE_STATS, 6: WEAPON_BASE_STATS, 12: ACCESSORY_BASE_STATS,
+}
+
+
+@lru_cache(maxsize=2048)
+def base_equipment_stats(family, raw):
+    mapped = EQUIPMENT_BASE_STATS.get(family)
+    if mapped is None or len(raw) > 1024 or raw.count(",") != 42:
+        return {}
+    try:
+        values = [float(field) for field in raw.split(",")]
+    except ValueError:
+        return {}
+    if not all(0 <= value <= 10**9 for value in values):
+        return {}
+    return {key: [round(values[low] / divisor, 4), round(values[high] / divisor, 4)]
+            for key, low, high, divisor in mapped if 0 <= values[low] <= values[high] and values[high] > 0}
 
 
 def read_magic_options(db):
@@ -2084,17 +2125,24 @@ def read_item_catalog(config, server):
             return item_catalog_cache[1]
         db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
         try:
-            if [row[1] for row in db.execute("PRAGMA table_info(items)") if row[5]] != ["id"]:
+            columns = db.execute("PRAGMA table_info(items)").fetchall()
+            if [row[1] for row in columns if row[5]] != ["id"]:
                 return None
+            has_combat = {"tid1", "tid2", "combat"} <= {row[1] for row in columns}
+            combat_columns = "tid1,tid2,combat" if has_combat else "NULL,NULL,NULL"
             rarities = {}
-            for index, (model, code, rare) in enumerate(db.execute(
-                "SELECT id,servername,rare FROM items LIMIT 40001"
+            combat = {}
+            for index, (model, code, rare, kind, family, raw) in enumerate(db.execute(
+                f"SELECT id,servername,rare,{combat_columns} FROM items LIMIT 40001"
             )):
                 if index == 40000:
                     return None
-                if (social_int(model, 1, 2**32 - 1) is not None
-                        and valid_label(code, 128) and social_int(rare, 0, 1) is not None):
+                if social_int(model, 1, 2**32 - 1) is None or not valid_label(code, 128):
+                    continue
+                if social_int(rare, 0, 1) is not None:
                     rarities[(model, code)] = bool(rare)
+                if kind == 1 and family in EQUIPMENT_BASE_STATS and isinstance(raw, str) and 0 < len(raw) <= 1024:
+                    combat[(model, code)] = (family, raw)
             try:
                 magic_options = read_magic_options(db)
             except sqlite3.Error:
@@ -2104,16 +2152,11 @@ def read_item_catalog(config, server):
         after = path.stat()
         if (after.st_ino, after.st_mtime_ns, after.st_size) != signature[2:]:
             return None
-        catalog = ItemCatalog(rarities, magic_options)
+        catalog = ItemCatalog(rarities, magic_options, combat)
         item_catalog_cache = signature, catalog
         return catalog
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         return None
-
-
-def read_item_rarities(config, server):
-    catalog = read_item_catalog(config, server)
-    return catalog.rarities if catalog is not None else None
 
 
 def pickup_magic_attributes(config, server, item):
@@ -3427,7 +3470,7 @@ def nearby_snapshot(me, party, players, monsters, npcs):
 def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social=None, publisher_config=None):
     bag = get_inventory() or {}
     slots = bag.get("items") or []
-    rarities = read_item_rarities(publisher_config, me.get("server"))
+    catalog = read_item_catalog(publisher_config, me.get("server"))
     weapon = slots[6] if len(slots) > 6 else None
     shield = slots[7] if len(slots) > 7 else None
     code = (weapon or {}).get("servername") or ""
@@ -3540,7 +3583,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
         capacity = bag.get("size") or len(slots)
         data["inventory"] = []
         for slot, item in enumerate(slots[BAG_START:capacity], start=BAG_START):
-            row = slot_item(slot, item, rarities)
+            row = slot_item(slot, item, catalog)
             if row is not None:
                 identity = item_identity(item)
                 if identity is not None and valid_label(identity[1]):
@@ -3574,7 +3617,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     if containers is not None:
         pets = optional_read("get_pets")
         job_pouch = optional_read("get_job_pouch")
-        containers.update(collect_containers(me, slots, storage, pets, job_pouch, rarities))
+        containers.update(collect_containers(me, slots, storage, pets, job_pouch, catalog))
         goods = {source: count for source, count in (
             ("pouch_units", cargo_units(job_pouch)),
             ("transport_units", transport_goods_units(pets)),
@@ -3729,6 +3772,11 @@ def post(config, data, route="report", expected_credential=None):
     context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
     client = publisher_client(context)
     body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and any("base_stats" in row.get("facts", {}) for row in data.get("inventory", [])):
+        inventory = [dict(row, facts={key: value for key, value in row["facts"].items() if key != "base_stats"})
+                     if "base_stats" in row.get("facts", {}) else row for row in data["inventory"]]
+        data = {**data, "inventory": inventory}
+        body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and "activity" in data:
         # Keep the existing report limit and roster delivery even with a large quest dictionary.
         activity = {**data["activity"]}
@@ -6618,7 +6666,7 @@ def handle_event(t, data):
             # phBot callbacks 5 and 6 identify equippable drops even when the
             # current game's item database cannot resolve the model.
             drop = {"source": "equipment", **{key: item[key] for key in ("tid1", "tid2") if key in item}}
-            facts = item_facts(model, item, item.get("code"), read_item_rarities(config, me["server"]))
+            facts = item_facts(model, item, item.get("code"), read_item_catalog(config, me["server"]))
             if facts:
                 drop["facts"] = facts
             event["drop_item"] = drop
