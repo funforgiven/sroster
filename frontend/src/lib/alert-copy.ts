@@ -1,4 +1,4 @@
-import { eventKindCopy, historyCopy } from "./history-copy.ts";
+import { eventDetailCopy, eventKindCopy, historyCopy } from "./history-copy.ts";
 import { notesCopy } from "./notes-copy.ts";
 import { shellCopy } from "./shell-copy.ts";
 import { copyFor, type Locale, type Translation } from "./locale.ts";
@@ -23,6 +23,7 @@ export const alertKindCopy = {
   unique: ["Unique spawned", "Benzersiz canavar ortaya çıktı", "Einzigartiges Monster erschienen", "Apareció un monstruo único", "Um monstro único apareceu"],
   alchemy: ["Alchemy finished", "Simya tamamlandı", "Alchemie abgeschlossen", "Alquimia completada", "Alquimia concluída"],
   stall_sale: ["Stall sale", "Tezgâh satışı", "Standverkauf", "Venta del puesto", "Venda da banca"],
+  entitlement_ending: eventKindCopy.entitlement_ending,
   rare_drop: ["Rare equipment drop", "Nadir ekipman düştü", "Seltene Ausrüstung erbeutet", "Se obtuvo equipo raro", "Equipamento raro obtido"],
   drop: ["Standard equipment drop", "Normal ekipman düştü", "Normale Ausrüstung erbeutet", "Se obtuvo equipo normal", "Equipamento comum obtido"],
   drop_weapons: ["Weapon drop", "Silah düştü", "Waffe erbeutet", "Se obtuvo un arma", "Arma obtida"],
@@ -60,6 +61,7 @@ export const alertCopy = {
   progress: ["Progress and loot", "İlerleme ve ganimet", "Fortschritt und Beute", "Progreso y botín", "Progresso e espólios"],
   drops: historyCopy.drops,
   messageHelp: ["Message alerts need publisher opt-in. They show the arrival type and time to the character owner.", "Mesaj uyarıları yayıncıda etkinleştirilmelidir. Karakter sahibi mesajın türünü ve geliş saatini görür.", "Nachrichtenwarnungen müssen im Publisher aktiviert sein. Der Charakterbesitzer sieht die Art und den Zeitpunkt der Nachricht.", "Las alertas de mensajes deben habilitarse en el publicador. El propietario del personaje ve el tipo de mensaje y la hora de llegada.", "Os alertas de mensagens precisam ser ativados no publicador. O dono do personagem vê o tipo e o horário da mensagem."],
+  entitlementHelp: ["Alerts at under 3 days and under 1 day when the publisher has a native expiry reading.", "Yayıncıda oyundan gelen süre bilgisi varsa 3 ve 1 günden az kaldığında uyarır.", "Warnungen bei weniger als 3 und weniger als 1 Tag, sobald der Publisher eine native Laufzeit erhält.", "Avisa cuando quedan menos de 3 días y menos de 1 día si el publicador recibe el vencimiento del juego.", "Avisa quando restam menos de 3 dias e menos de 1 dia se o publicador receber o vencimento do jogo."],
   after: ["No progress after", "İlerleme yoksa uyar", "Warnen ohne Fortschritt nach", "Avisar si no hay progreso tras", "Avisar sem progresso após"],
   minutes: ["{count} minutes", "{count} dakika", "{count} Minuten", "{count} minutos", "{count} minutos"],
   watch: ["Items on my list", "Listemdeki eşyalar", "Gegenstände auf meiner Liste", "Objetos de mi lista", "Itens da minha lista"],
@@ -117,6 +119,11 @@ export function alertTitle(kind: string, amount: number | null, locale: Locale) 
     return copyFor(alertCopy, locale)("stalledFor", { minutes: amount.toLocaleString(locale) });
   }
   const label = alertKindLabel(kind, locale);
+  if (kind === "entitlement_ending" && amount !== null) {
+    return `${label} · ${copyFor(eventDetailCopy, locale)(amount === 1 ? "entitlementOneDay" : "entitlementDays", {
+      number: amount.toLocaleString(locale),
+    })}`;
+  }
   return kind === "level_up" && amount !== null ? `${label} · ${amount.toLocaleString(locale)}` : label;
 }
 

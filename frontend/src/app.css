@@ -41,6 +41,12 @@
 .feedback-fields textarea { resize: vertical; }
 .feedback-entry { max-width: 48rem; overflow-wrap: anywhere; }
 .feedback-message { white-space: pre-wrap; color: var(--text); }
+.premium-timer { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
+.premium-timer[data-warning] { color: var(--gold); font-weight: 600; }
+@media (prefers-reduced-motion: no-preference) {
+  .premium-timer[data-warning="pulsing"] svg { animation: premium-warning 1.8s ease-in-out infinite; }
+  @keyframes premium-warning { 50% { transform: scale(1.2); } }
+}
 .theme-positioner { z-index: 4; }
 .theme-menu {
   min-width: 9rem;

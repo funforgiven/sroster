@@ -12,3 +12,13 @@ export const expiryWarningCopy = {
   loading: ["Loading warning preferences…", "Uyarı tercihleri yükleniyor…", "Warneinstellungen werden geladen…", "Cargando preferencias de aviso…", "Carregando preferências de aviso…"],
   saved: ["Warning preferences saved.", "Uyarı tercihleri kaydedildi.", "Warneinstellungen gespeichert.", "Preferencias de aviso guardadas.", "Preferências de aviso salvas."],
 } satisfies Record<string, Translation>;
+
+export const premiumCopy = {
+  title: ["Premium", "Premium", "Premium", "Premium", "Premium"],
+  ended: ["Ended", "Sona erdi", "Beendet", "Finalizado", "Encerrado"],
+  endingSoon: ["Ending soon", "Yakında sona erecek", "Endet bald", "Termina pronto", "Termina em breve"],
+  remaining: ["Period remaining", "Kalan süre", "Restlaufzeit", "Tiempo restante", "Tempo restante"],
+  goldTime: ["Gold Time at observation", "Gözlemdeki Gold Time", "Gold Time bei Erfassung", "Gold Time al observar", "Gold Time na observação"],
+  paused: ["Paused", "Duraklatıldı", "Pausiert", "En pausa", "Em pausa"],
+  observed: ["Observed {time}", "{time} tarihinde gözlemlendi", "Beobachtet am {time}", "Observado el {time}", "Observado em {time}"],
+} satisfies Record<string, Translation>;

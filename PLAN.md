@@ -75,9 +75,15 @@ On 2026-12-01 Sroster added the account-scoped Light, Dark and System choices an
 
 #### Premium and VIP warning preferences — 2026-12-01
 
-The reference’s 3-day warning persisted across a reload while In color stayed selected. Restoring one day also persisted. Sroster’s Features tab now saves Warn and Show independently under a separate account revision. It uses the observed one-day and In color choices as defaults and displays all five languages. Schema v93 adds a private preference table and the account export includes saved values. The native timer, visual warning and entitlement alert thresholds each retain their own acceptance items. [Preference evidence](FEATURES.md#shell-roster-and-personalization) · [Warning preference API](docs/api.md#premium-and-vip-warning-preferences)
+The reference’s 3-day warning persisted across a reload while In color stayed selected. Restoring one day also persisted. Sroster’s Features tab now saves Warn and Show independently under a separate account revision. It uses the observed one-day and In color choices as defaults and displays all five languages. Schema v93 adds a private preference table and the account export includes saved values. The Premium countdown uses these settings in roster and Overview. [Preference evidence](FEATURES.md#shell-roster-and-personalization) · [Warning preference API](docs/api.md#premium-and-vip-warning-preferences)
 
-During final verification, check the v92 upgrade, each choice and account export, separate sessions and accounts, a stale revision, a locked dashboard, and language changes while the panel is open. Once the native source is qualified, compare both timers in roster and Overview at 1, 3 and 7 days, including an absent timer, a measured expiration and a renewed entitlement. Compare In color and Pulsing with reduced motion enabled. Verify that these display settings leave push, Discord and in-app alert thresholds unchanged.
+During final verification, check the v92 upgrade, each choice and account export, separate sessions and accounts, a stale revision, a locked dashboard, and language changes while the panel is open. Compare the Premium timer in roster and Overview at 1, 3 and 7 days, including an absent timer, a measured expiration and a renewed entitlement. Compare In color and Pulsing with reduced motion enabled. Verify that these display settings leave push, Discord and in-app alert thresholds unchanged. VIP still needs an independently verified source.
+
+#### Premium Gold Time and expiry alerts — 2026-12-01
+
+The native `0x3206` Gold Time frame reports the calendar period and the sampled previous-day and current-day bonus quota separately. The opt-in vSRO adapter resolves the reference item through phBot and validates the current session. The private Premium column and Overview use the period for the countdown and preserve the quota as its own observed field. Schema v98 tracks 3-day and 1-day alert crossings by character, linked game account and period, including relog and renewal. [Native Premium API](docs/api.md#native-premium-gold-time) · [Alerts API](docs/api.md#in-app-gameplay-alerts)
+
+Verify the v97 migration, then use the Blade to compare phBot Statistics and SROverseer with a fresh state, paused quota, observed zero period, expiry and next activation. Include initial discovery below one day, exact time boundaries, clock correction, a reporting gap and a relog. Compare owner, shared read-only friend and revoked access, per-group mute, both external queues and a changed visual threshold. Compare two characters on different accounts and check the public profile. VIP and login queue evidence remain open.
 
 #### Gold preference readout and exclusions — 2026-12-01
 
@@ -759,7 +765,7 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | Roster / Level up in column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
 | Roster / Gold column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
 | Roster / Gold / h column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
-| Roster / Premium column | Already enabled. The Blade showed `2d 0h`. | Compare a countdown and expiration in the roster and character Overview with the native measurement. | Positive value observed. Publisher source open. |
+| Roster / Premium column | Already enabled. The Blade showed `2d 0h`. | Compare a countdown and expiration in the roster and character Overview with the native measurement. | Written · native Premium-period countdown and appearance preferences. Live verification remains. |
 | Roster / SP per hour column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
 | Roster / Kills column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
 | Roster / Kills / h column | Present as an individual column toggle. | Toggle this column, reload, verify its value against scoped telemetry, and restore the preference. | Observed in reference, exercised in Sroster |
@@ -900,7 +906,7 @@ Prerequisite for this table: Signed-in owner with live reporters.
 | Alerts / Unique | Unique spawned is enabled. | Receive the named unique from a fixture event. | Observed only |
 | Alerts / Alchemy | Alchemy finished is disabled by default. | Turn it on, publish a completed alchemy event and check its recipient. | Observed only |
 | Alerts / Stall sale | Item, buyer and price come from the bot log. | Verify a synthetic sale at the correct quantity and price. | Written from native stall packets. Live delivery pending. |
-| Alerts / Expiring Premium or VIP | Reference describes alerts at under three days and under one day of the in-game entitlement. | Capture both thresholds once each. These are gameplay timers. | Observed only |
+| Alerts / Expiring Premium or VIP | Reference describes alerts at under three days and under one day of the in-game entitlement. | Capture both thresholds once each. These are gameplay timers. | Written for Premium Gold Time. VIP source and live delivery remain. |
 | Alerts / Rare drops | Equipment drops can be limited to rare seal grades. | Match a native rare equipment drop and its name. | Observed only |
 | Alerts / Watch words | The watch list accepts matching names from loot, purchases or trades. | With a fixture inventory, match an added word once and remove it. | Observed only |
 | Alerts / Shared characters | Their alerts too is disabled by default. | Enable for a friend, check delivery, revoke access and verify the open inbox loses the entry. | Observed only |

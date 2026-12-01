@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 pub(crate) const EVENT_PRIVACY: &str = "(e.private_owner IS NULL OR (
     e.private_owner=?1 AND c.owner_id=?1 AND e.account IS c.account_id))";
-pub(crate) const EVENT_ACCOUNT: &str = "(e.kind!='stall_sale' OR e.account IS c.account_id)";
+pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('stall_sale','entitlement_ending') OR e.account IS c.account_id)";
 
 fn message_arrival(kind: &str) -> bool {
     matches!(kind, "private_message" | "gm_message")
@@ -267,6 +267,7 @@ const SERVER_EVENTS: &[&str] = &[
     "storage_withdrawal",
     "guild_storage_deposit",
     "guild_storage_withdrawal",
+    "entitlement_ending",
     "bot_start",
     "bot_stop",
 ];

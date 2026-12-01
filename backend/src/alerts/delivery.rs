@@ -49,6 +49,10 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
                 WHERE e.id=?2 AND {EVENT_PRIVACY} AND {EVENT_ACCOUNT}
                 AND (c.owner_id=?1 OR (?3 AND e.account IS c.account_id AND {VISIBLE}))
                 AND NOT EXISTS(SELECT 1 FROM muted_group_alerts m WHERE m.player=?1 AND m.kind=?4 AND m.character=c.id)
+                AND (e.kind!='entitlement_ending' OR EXISTS(SELECT 1 FROM premium_periods p
+                    WHERE p.character=c.id AND p.account IS c.account_id AND p.expires_at>unixepoch()
+                    AND json_extract(c.latest,'$.premium.period_ends_at')>unixepoch()
+                    AND e.event_key=printf('premium:%d:%d:%d',p.account,p.cycle,e.amount)))
                 AND (e.kind!='no_progress' OR (e.account IS c.account_id
                     AND unixepoch(c.received_at)>=unixepoch()-90
                     AND EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
@@ -58,7 +62,7 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
                 &sql, params![source.player,source.event,rules.shared,kind],
                 |r| Ok((Content::Event {
                     character:r.get(0)?, name:r.get(1)?, server:r.get(2)?, kind:kind.to_owned(),
-                    amount: if matches!(kind, "level_up" | "no_progress") { r.get(3)? } else { None },
+                    amount: if matches!(kind, "level_up" | "no_progress" | "entitlement_ending") { r.get(3)? } else { None },
                     stall_sale: StallSale::from_row(r, 5)?,
                 }, r.get::<_, Option<String>>(4)?)),
             ).optional()?;
@@ -98,6 +102,7 @@ pub(super) fn label(kind: &str) -> &str {
         "unique" => "Unique spawned",
         "alchemy" => "Alchemy finished",
         "stall_sale" => "Stall sale",
+        "entitlement_ending" => "Premium or VIP ending",
         "rare_drop" => "Rare equipment drop",
         "drop" => "Equipment drop",
         "drop_weapons" => "Weapon drop",

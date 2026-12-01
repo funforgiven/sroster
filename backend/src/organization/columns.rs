@@ -51,6 +51,7 @@ const AVAILABLE: &[&str] = &[
     "botting_seconds",
     "job",
     "job_goods",
+    "premium",
     "inventory",
 ];
 

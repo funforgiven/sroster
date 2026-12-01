@@ -250,6 +250,16 @@ CREATE TABLE IF NOT EXISTS character_events (
 CREATE INDEX IF NOT EXISTS events_by_time ON character_events(at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS events_by_character ON character_events(character,at DESC,id DESC);
 
+CREATE TABLE IF NOT EXISTS premium_periods (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER NOT NULL REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    model INTEGER NOT NULL CHECK(model BETWEEN 1 AND 4294967295),
+    cycle INTEGER NOT NULL CHECK(cycle>0),
+    expires_at INTEGER NOT NULL CHECK(expires_at>=0),
+    stage INTEGER NOT NULL CHECK(stage BETWEEN 0 AND 2),
+    PRIMARY KEY(character,account)
+);
+
 CREATE TABLE IF NOT EXISTS stall_sales (
     event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
     slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 9),

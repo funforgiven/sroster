@@ -9,6 +9,7 @@ import {
 import { NavigationIcon } from "./components/navigation-icon";
 import { PageTour } from "./guided-tours";
 import { api, type Character, type CharacterDetails } from "./lib/api";
+import { PremiumSummary } from "./premium-timer";
 import { canPerform, grantAccessLabel, grantPermissionSummary, type GrantPermission } from "./lib/grant-permissions";
 import { useAppearance, type CharacterPageStyle, type NavigationIconStyle } from "./lib/appearance";
 import {
@@ -257,6 +258,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           <CharacterPets key={id} id={id} compact />
         </Suspense>,
         details: <div className="stack">
+          {character.premium && <PremiumSummary premium={character.premium} />}
           <Fields title="Job" character={character} fields={job} />
           <Fields title="Equipment and skills" character={character} fields={equipment} />
         </div>,

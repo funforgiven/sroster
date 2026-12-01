@@ -122,7 +122,7 @@ pub async fn list(
         FROM visible c JOIN character_events e ON e.character=c.id
         LEFT JOIN character_level_times t ON t.event=e.id
         WHERE ?3 AND (c.owned OR e.account IS c.account_id) AND e.at>=unixepoch()-86400
-          AND e.private_owner IS NULL AND e.kind NOT IN ('bot_start','bot_stop','no_progress','stall_sale')
+          AND e.private_owner IS NULL AND e.kind NOT IN ('bot_start','bot_stop','no_progress','stall_sale','entitlement_ending')
         UNION ALL
         SELECT g.rowid*2+1,coalesce(g.completed,g.created),c.id,c.name,c.server,'command',g.action,NULL,NULL,NULL,
         {RECEIPT_STATUS},NULL,NULL,NULL,NULL,NULL,NULL,NULL

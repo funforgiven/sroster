@@ -27,6 +27,8 @@ pub(super) fn payload(content: &Content, origin: &str) -> Value {
         Content::Event { character, name, server, kind, amount, stall_sale } => {
             let measured = match (kind.as_str(), amount) {
                 ("no_progress", Some(minutes)) => format!(" for at least {minutes} min"),
+                ("entitlement_ending", Some(1)) => " in under 1 day".to_owned(),
+                ("entitlement_ending", Some(days)) => format!(" in under {days} days"),
                 (_, Some(level)) => format!(" · {level}"),
                 _ => String::new(),
             };

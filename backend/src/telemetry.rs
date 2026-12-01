@@ -640,6 +640,10 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     experience(&mut samples, &report, &mut measurements);
     let session = report.measurements.get("game_session").and_then(Value::as_str)
         .filter(|session| crate::social::valid_session(session));
+    let premium = crate::premium::read(&report, account, session);
+    if let Some(premium) = premium.as_ref() {
+        measurements.insert("premium".into(), premium.view());
+    }
     let same_run = previous_state.filter(|old| session.is_some() && old.game_session.as_deref() == session
         && old.installation == Some(install) && now - old.received <= 90 && report.at - old.at <= 90);
     if session.is_some() {
@@ -666,6 +670,9 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     )?;
     crate::market::record_native(&tx, target, install, account, &report, session)?;
     crate::consignment::record(&tx, target, install, account, &report, session)?;
+    if let Some(premium) = premium {
+        premium.record(&tx, target, now)?;
+    }
     crate::activity::save(&tx, target, report.at, report.measurements.get("activity"))?;
     crate::console::native_log::record(&tx, target, owner, install, account, report.at,
         report.measurements.get("native_log"))?;

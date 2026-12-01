@@ -1076,6 +1076,44 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(observe.sample(next_session, config, me, 18))
             self.assertIsNone(observe.snapshot())
 
+    def test_premium_period_and_gold_time_have_separate_native_fields(self):
+        plugin = self.plugin
+        config = dict(self.config, premium_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        session = (scope, plugin.game_epoch)
+        model = 731
+        period = 2 * 86400
+        state = b"\x03\x01" + struct.pack("<III", model, period, 750 << 16 | 500) + b"\x01"
+        expired = b"\x03\x01" + struct.pack("<III", model, 0, 0)
+        native = {"name": "Native premium", "tid1": 3, "tid2": 13, "tid3": 4}
+        with patch.object(plugin.phBot, "get_item", return_value=native, create=True) as get_item:
+            self.assertTrue(plugin.handle_joymax(0x3206, state))  # State can arrive before the first report.
+            observation = plugin.premium.sample(session, config, me, plugin.VSRO)
+            self.assertEqual(observation["period_seconds"], period)
+            self.assertEqual(observation["quota_seconds"], 1250)
+            self.assertEqual(observation["name"], "Native premium")
+            self.assertTrue(observation["paused"])
+            self.assertEqual(observation["game_session"], plugin.game_session_id(plugin.game_epoch))
+            self.assertTrue(plugin.handle_joymax(0x3206, b"\x03\x02" + bytes(6)))
+            self.assertTrue(plugin.handle_joymax(0x3206, state[:-1]))
+            self.assertTrue(plugin.handle_joymax(0x3206, b"\x03\x01" + struct.pack("<III", model + 1, 0, 0)))
+            self.assertEqual(plugin.premium.observation, observation)
+
+            get_item.return_value = {**native, "tid3": 2}
+            plugin.handle_joymax(0x3206, expired)
+            self.assertEqual(plugin.premium.observation, observation)
+            get_item.return_value = None  # The native model and clock survive a missing display name.
+            plugin.handle_joymax(0x3206, expired)
+            self.assertEqual(plugin.premium.observation["period_seconds"], 0)
+            self.assertEqual(plugin.premium.observation["quota_seconds"], 0)
+            self.assertIsNone(plugin.premium.observation["name"])
+            plugin.joined_game()
+            self.assertIsNone(plugin.premium.sample((scope, plugin.game_epoch), config, me, plugin.VSRO))
+            self.assertIsNone(plugin.premium.sample((scope, plugin.game_epoch), config, me, 18))
+
     def test_gold_log_follows_only_new_complete_native_lines_for_one_game_session(self):
         logs=self.root/"Log"
         logs.mkdir()

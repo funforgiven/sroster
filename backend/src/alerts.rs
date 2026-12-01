@@ -42,6 +42,7 @@ const KINDS: &[&str] = &[
     "unique",
     "alchemy",
     "stall_sale",
+    "entitlement_ending",
     "rare_drop",
     "drop",
     "drop_weapons",
@@ -223,7 +224,8 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
 // The account predicate is also checked when reading or dispatching a receipt.
 const EVENT_RECIPIENTS: &str = "WITH source AS (
         SELECT e.id,e.at,e.account,e.kind,e.private_owner,c.id AS character,c.owner_id,c.account_id FROM character_events e
-        JOIN sroster_character c ON c.id=e.character WHERE e.id=?1 AND (e.kind!='stall_sale' OR e.account IS c.account_id)
+        JOIN sroster_character c ON c.id=e.character WHERE e.id=?1
+        AND (e.kind NOT IN ('stall_sale','entitlement_ending') OR e.account IS c.account_id)
     ), recipients AS (
         SELECT s.owner_id AS recipient FROM source s WHERE s.kind!='no_progress'
           AND (s.private_owner IS NULL OR (s.private_owner=s.owner_id AND s.account IS s.account_id))

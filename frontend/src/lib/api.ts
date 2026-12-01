@@ -14,7 +14,15 @@ export interface Session {
 
 export type Measurement =
   number | string | boolean | null | string[] | Record<string, number> | Record<string, string> | Item[] | AlchemyQueueRow[]
-  | ProfileBackups;
+  | ProfileBackups | Premium;
+export type Premium = {
+  model: number;
+  name: string | null;
+  observed_at: number;
+  period_ends_at: number | null;
+  quota_seconds: number;
+  paused: boolean;
+};
 export interface ProfileBackups {
   revision: string;
   choices: { id: string; profile: string; date: string }[];
@@ -63,6 +71,7 @@ export interface Character {
   inventory?: Item[];
   session_events?: SessionEvents;
   job_goods?: { pouch_units?: number; transport_units?: number };
+  premium?: Premium;
   alchemy_plus_items?: Record<string, string>;
   alchemy_queue?: AlchemyQueueRow[];
   [field: string]: Measurement | undefined;

@@ -4350,6 +4350,52 @@ class ConsignmentObserver:
 consignment = ConsignmentObserver()
 
 
+PREMIUM_OPCODE = 0x3206
+
+
+class PremiumObserver:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.session = None
+        self.observation = None
+
+    def sample(self, session, config, me, locale):
+        selected_session = (session if session[0][2] is not None and locale == VSRO
+                            and matches(config.get("premium_characters"), me) else None)
+        if self.session != selected_session:
+            self.reset()
+            self.session = selected_session
+        return self.observation
+
+    def capture(self, session, data):
+        if self.session is None or self.session != session or not isinstance(data, (bytes, bytearray)):
+            return
+        if data[:2] != b"\x03\x01" or len(data) not in (14, 15):
+            return
+        model, period, quotas = struct.unpack_from("<III", data, 2)
+        if not model or (len(data) == 14 and (period or quotas)) or (len(data) == 15 and data[14] not in (0, 1)):
+            return
+        if not period and not quotas and self.observation and self.observation["model"] != model:
+            return
+        native = optional_read("get_item", model)
+        if isinstance(native, dict):
+            # phBot's tid1..3 omit the leading item kind in native refs.
+            kind = tuple(native.get(field) for field in ("tid1", "tid2", "tid3"))
+            if None not in kind and kind != (3, 13, 4):
+                return
+        self.observation = {
+            "game_session": game_session_id(session[1]), "observed_at": int(time.time()),
+            "model": model, "name": social_label(native.get("name")) if isinstance(native, dict) else None,
+            "period_seconds": period, "quota_seconds": (quotas >> 16) + (quotas & 0xFFFF),
+            "paused": len(data) == 15 and data[14] == 1,
+        }
+
+
+premium = PremiumObserver()
+
+
 def handle_joymax(opcode, data):
     if game_loading:
         return True
@@ -4366,6 +4412,10 @@ def handle_joymax(opcode, data):
         session = consignment_packet_session(opcode, data, frame)
         if session is not None:
             consignment.capture(session, opcode, data)
+    elif opcode == PREMIUM_OPCODE and isinstance(data, (bytes, bytearray)) and data[:2] == b"\x03\x01":
+        session = premium_packet_session(frame)
+        if session is not None:
+            premium.capture(session, data)
     return True
 
 
@@ -4396,6 +4446,18 @@ def consignment_packet_session(opcode, data, frame):
             session, config, me = native
             if consignment.sample(session, config, me, native_pick_locale(me)):
                 return session
+
+
+def premium_packet_session(frame):
+    if frame is not None:
+        return frame[0], game_epoch
+    if premium.session is not None and premium.session[1] == game_epoch:
+        return premium.session
+    native = native_economy_session()
+    if native is not None:
+        session, config, me = native
+        premium.sample(session, config, me, native_pick_locale(me))
+        return session
 
 
 def native_economy_session():
@@ -7056,6 +7118,9 @@ def event_loop():
                     locale = me.get("locale")
                     if type(locale) is not int:
                         locale = optional_read("get_locale")
+                    premium_timer = premium.sample(session, active_config, me, locale)
+                    if premium_timer is not None:
+                        payload["premium"] = premium_timer
                     payload["consignment_observation"] = consignment.sample(session, active_config, me, locale)
                     consignment_stock = consignment.snapshot()
                     if consignment_stock is not None:
@@ -7103,6 +7168,7 @@ def event_loop():
                     gold_log.source = None
                     stall_sales.reset()
                     consignment.reset()
+                    premium.reset()
                     if me.get("name") and me.get("server"):
                         active_game_frame = lost_game_scope = None
                     with event_lock:
@@ -7114,10 +7180,12 @@ def event_loop():
                 gold_log.source = None
                 stall_sales.reset()
                 consignment.reset()
+                premium.reset()
         except Exception as exc:
             gold_log.source = None
             stall_sales.reset()
             consignment.reset()
+            premium.reset()
             active_config = None
             outcome = type(exc).__name__
     chat_capture.tick(active_config, now)

@@ -56,6 +56,12 @@ export function levelDuration(seconds: number | null, locale: Locale = "en"): st
 export function describe(e: HistoryEvent, locale: Locale = "en"): string {
   const t = copyFor(eventDetailCopy, locale);
   if (e.stall_sale) return describeStallSale(e.stall_sale, locale);
+  if (e.kind === "entitlement_ending" && e.amount != null) {
+    const threshold = t(e.amount === 1 ? "entitlementOneDay" : "entitlementDays", {
+      number: e.amount.toLocaleString(locale),
+    });
+    return e.label ? `${e.label} · ${threshold}` : threshold;
+  }
   if (e.alchemy_attempt) {
     const attempt = e.alchemy_attempt;
     const item = e.label ?? (attempt.model == null

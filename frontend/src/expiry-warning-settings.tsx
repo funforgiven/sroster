@@ -1,29 +1,19 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "./lib/api";
 import { expiryWarningCopy } from "./lib/expiry-warning-copy";
+import { expiryWarningsPath, useExpiryWarnings, type ExpiryOptions, type ExpirySettings, type ExpiryStyle } from "./lib/expiry-warnings";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
-
-type Style = "color" | "pulsing";
-type Settings = { revision: number; days: number; style: Style };
-type Options = { settings: Settings; days: number[]; styles: Style[] };
-
-const path = "/api/preferences/expiry-warnings";
 
 export function ExpiryWarningSettings() {
   const t = useCopy(expiryWarningCopy);
   const locale = useLocale();
   const { data: session } = useSession();
   const csrf = session?.csrf_token;
-  const key = ["expiry-warning-preferences", session?.cache_scope];
   const cache = useQueryClient();
-  const query = useQuery({
-    queryKey: key,
-    queryFn: ({ signal }) => api<Options>(path, { signal }),
-    enabled: !!session?.user,
-  });
+  const { key, query } = useExpiryWarnings(session?.cache_scope, !!session?.user);
   const save = useMutation({
-    mutationFn: (settings: Settings) => api<Options>(path, {
+    mutationFn: (settings: ExpirySettings) => api<ExpiryOptions>(expiryWarningsPath, {
       method: "PUT",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf ?? "" },
       body: JSON.stringify(settings),
@@ -40,7 +30,7 @@ export function ExpiryWarningSettings() {
   const options = query.data;
   const values = save.isPending ? save.variables : options?.settings;
   const disabled = !csrf || !!session?.user?.locked || save.isPending;
-  function change(patch: Partial<Pick<Settings, "days" | "style">>) {
+  function change(patch: Partial<Pick<ExpirySettings, "days" | "style">>) {
     if (values && !disabled) save.mutate({ ...values, ...patch });
   }
 
@@ -58,7 +48,7 @@ export function ExpiryWarningSettings() {
         </select>
       </label>
       <label>{t("show")}{" "}
-        <select value={values.style} disabled={disabled} onChange={(event) => change({ style: event.target.value as Style })}>
+        <select value={values.style} disabled={disabled} onChange={(event) => change({ style: event.target.value as ExpiryStyle })}>
           {options.styles.map((style) => <option key={style} value={style}>{t(style)}</option>)}
         </select>
       </label>

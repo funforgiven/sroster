@@ -23,6 +23,7 @@ const defaultWidths: Record<string, number> = {
   botting_seconds: 116,
   job: 126,
   job_goods: 158,
+  premium: 126,
   inventory: 122,
 };
 

@@ -41,7 +41,7 @@ type Alert = {
 const triggerGroups = [
   ["stopped", ["offline", "game_disconnect", "back_in_game", "observed_bot_stop", "no_progress", "death", "repeated_deaths", "transport_death"]],
   ["people", ["gm", "gm_message", "private_message", "attack", "hunter", "thief"]],
-  ["progress", ["level_up", "unique", "alchemy", "stall_sale"]],
+  ["progress", ["level_up", "unique", "alchemy", "stall_sale", "entitlement_ending"]],
   ["drops", ["rare_drop", "drop_weapons", "drop_armor", "drop_shields", "drop_accessories", "drop"]],
 ] as const;
 const settingsKey = ["alert-settings"],
@@ -222,6 +222,7 @@ export function Alerts({ csrf }: { csrf: string }) {
               {title === "people" && (prefs.kinds.includes("gm_message") || prefs.kinds.includes("private_message")) && (
                 <p>{t("messageHelp")}</p>
               )}
+              {title === "progress" && prefs.kinds.includes("entitlement_ending") && <p>{t("entitlementHelp")}</p>}
               {title === "stopped" && prefs.kinds.includes("no_progress") && (
                 <label>
                   {t("after")}{" "}

@@ -33,6 +33,7 @@ mod notes;
 mod onboarding;
 mod organization;
 mod overlays;
+mod premium;
 mod progress;
 mod profile_settings;
 mod reminders;
