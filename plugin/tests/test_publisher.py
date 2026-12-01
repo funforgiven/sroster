@@ -976,6 +976,91 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0x3015, spawn(41, "Returned visitor"))
             self.assertEqual(observe(), {"Returned visitor": original, "Other visitor": original})
 
+    def test_native_guild_ranks_match_the_current_roster_without_a_union(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, guild="Fixture")
+        plugin.get_character_data.return_value = me
+        native = {71: {"name": "Blade", "authority": 0}, 72: {"name": "Leader", "online": 0},
+                  73: {"name": "Éclaireur", "authority": 2**32 - 1}}
+
+        def text(value):
+            encoded = value.encode("cp1252")
+            return struct.pack("<H", len(encoded)) + encoded
+
+        def member(member_id, name, rank):
+            return (struct.pack("<I", member_id) + text(name) + struct.pack("<BB5I", rank, 51, 0, 0, 0, 0, 0)
+                    + text("Private title") + struct.pack("<IBB", 1907, 0, 1))
+
+        original = (struct.pack("<I", 901) + text("Fixture") + struct.pack("<BI", 4, 5978)
+                    + text("Private notice") + text("Private body") + struct.pack("<IBB", 0, 0, 3)
+                    + member(71, "Blade", 10) + member(72, "Leader", 0) + member(73, "Éclaireur", 5) + b"\0")
+
+        def block(data):
+            plugin.handle_joymax(0x34B3, b"")
+            for part in (data[:11], data[11:62], data[62:]):
+                plugin.handle_joymax(0x3101, part)
+            plugin.handle_joymax(0x34B4, b"")
+
+        def observe(character=me):
+            return plugin.social_snapshot(character, {}, {})
+
+        def ranks(character=me):
+            return {row["name"]: row["member_class"] for row in observe(character)["guild"]
+                    if "member_class" in row}
+
+        with patch.object(plugin.phBot, "get_guild", return_value=native, create=True) as get_guild, \
+             patch.object(plugin.phBot, "get_guild_union", return_value={}, create=True), \
+             patch.object(plugin.phBot, "get_encoding", return_value="cp1252", create=True):
+            plugin.connected()
+            plugin.joined_game()
+            plugin.handle_joymax(0x3101, original)
+            plugin.handle_joymax(0x34B4, b"")
+            self.assertEqual(ranks(), {})
+            block(original)
+            expected = {"Blade": 10, "Leader": 0, "Éclaireur": 5}
+            self.assertEqual(ranks(), expected)
+            block(original[:-1] + b"\x01" + struct.pack("<IBI", 9487, 0, 300_000))
+            self.assertEqual(ranks(), expected)
+            self.assertEqual(observe()["guild_union"], [])
+            self.assertNotIn("Private", json.dumps(observe()))
+            self.assertNotIn("id", observe()["guild"][0])
+            self.assertEqual(ranks(dict(me, guild="Other")), {})
+            self.assertEqual(ranks(dict(me, name="Unexpected")), {})
+            self.assertEqual(ranks(dict(me, locale=18)), {})
+            get_guild.return_value = {**native, 73: {"name": "Another"}}
+            self.assertEqual(ranks(), {})
+            get_guild.return_value = {71: native[71], 72: native[72], 74: native[73]}
+            self.assertEqual(ranks(), {})
+            get_guild.return_value = native
+
+            handover = (b"\x16\x02\x54" + struct.pack("<IBIB", 71, 0, 2**32 - 1, 1)
+                        + struct.pack("<IBIB", 72, 10, 0, 0))
+            plugin.handle_joymax(0x38F5, handover)
+            self.assertEqual(ranks(), {"Blade": 0, "Leader": 10, "Éclaireur": 5})
+            plugin.handle_joymax(0x38F5, b"\x06" + struct.pack("<IBBBB", 73, 0x27, 52, 1, 99) + text("Scout"))
+            self.assertEqual(ranks(), {})
+            native[73]["name"] = "Scout"
+            self.assertEqual(ranks(), {"Blade": 0, "Leader": 10, "Scout": 99})
+            plugin.handle_joymax(0x38F5, b"\x03" + struct.pack("<IB", 72, 1))
+            del native[72]
+            plugin.handle_joymax(0x38F5, b"\x02" + member(74, "Guest", 10))
+            native[74] = {"name": "Guest"}
+            self.assertEqual(ranks(), {"Blade": 0, "Scout": 99, "Guest": 10})
+            plugin.handle_joymax(0x38F5, handover[:-1])
+            self.assertEqual(ranks(), {})
+
+            native.clear()
+            native.update({71: {"name": "Blade"}, 72: {"name": "Leader"}, 73: {"name": "Éclaireur"}})
+            block(original[:-1])
+            self.assertEqual(ranks(), {})
+            plugin.handle_joymax(0xB0F0, b"\x01" + original)
+            self.assertEqual(ranks(), expected)
+            plugin.handle_joymax(0x38F5, b"\x01")
+            self.assertEqual(ranks(), {})
+            block(original)
+            plugin.disconnected()
+            self.assertEqual(ranks(), {})
+
     def test_academy_notice_follows_the_current_camp_and_exact_native_text(self):
         plugin = self.plugin
         me = dict(plugin.get_character_data(), locale=plugin.VSRO, guild="")

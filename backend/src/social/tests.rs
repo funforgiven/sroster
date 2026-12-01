@@ -192,6 +192,32 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert_eq!(send(read(path)).await.1["observations"]["players"]["rows"],json!([]));
     assert_eq!(send(read(path)).await.1["observations"]["taxi"],json!([]));
     assert_eq!(send(read(path)).await.1["observations"]["academy_notice"],json!({"title":"","body":""}));
+
+    assert_eq!(send(base(at+4,&next_session,"Guild B")).await.0,StatusCode::NO_CONTENT);
+    let ranked = json!({"game_locale":22,"guild":[
+        {"name":"Blade","member_class":0,"authority":1},
+        {"name":"Bard","member_class":5,"authority":u32::MAX},
+        {"name":"Mage","member_class":10},
+        {"name":"Other","member_class":17},
+    ],"guild_union":[],"players":{"source":"party","rows":[]},"taxi":[]});
+    for (index, key, invalid_value) in [(0usize, "name", json!("Other reporter")),
+        (1, "member_class", Value::Null), (1, "member_class", json!(0))] {
+        let mut invalid = ranked.clone();
+        invalid["guild"][index][key] = invalid_value;
+        assert_eq!(send(side(at+4,&next_session,invalid)).await.0,StatusCode::BAD_REQUEST);
+    }
+    let mut invalid = ranked.clone();
+    invalid["game_locale"] = json!(18);
+    assert_eq!(send(side(at+4,&next_session,invalid)).await.0,StatusCode::BAD_REQUEST);
+    assert_eq!(send(side(at+4,&next_session,ranked)).await.0,StatusCode::NO_CONTENT);
+    let ranked = send(read(path)).await.1;
+    let guild = &ranked["observations"]["guild"];
+    assert_eq!(guild[0]["role"], "master");
+    assert_eq!(guild[0]["authorities"]["storage"], false);
+    assert_eq!(guild[1]["role"], "staff");
+    assert_eq!(guild[2]["role"], "member");
+    assert_eq!(guild[3]["member_class"], 17);
+    assert!(guild[3].get("role").is_none());
     app.db(|db| {
         db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
         Ok(())

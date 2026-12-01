@@ -21,8 +21,10 @@ type PartyMember = Member & {
   zone?: string;
   distance?: number;
 };
+type GuildRole = "master" | "staff" | "member";
+const guildRoles: Record<GuildRole, string> = { master: "Master", staff: "Staff", member: "Member" };
 type GuildMember = Member & {
-  role?: "master" | "member";
+  role?: GuildRole;
   online: boolean | null;
   region: number | null;
   zone?: string;
@@ -283,7 +285,7 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
           setSelected(row.name);
         }} />} columns={[
         { label: "Level", value: (row) => display(row.level) },
-        { label: "Type", value: (row) => row.role === "master" ? "Master" : row.role === "member" ? "Member" : "—" },
+        { label: "Type", value: (row) => row.role ? guildRoles[row.role] : "—" },
         { label: "Online", value: (row) => online(row.online) },
         { label: "Location", value: (row) => row.zone
           ? <span title={`Region ${row.region}`}>{row.zone}</span>

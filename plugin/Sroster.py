@@ -1867,6 +1867,10 @@ def social_snapshot(me, party, native_players=UNREAD_PLAYERS, *, player_source="
     if locale is not None and (observations["guild"] or observations["academy"]):
         observations["game_locale"] = locale
     if locale == VSRO:
+        ranks = guild_ranks.for_roster(me, guild)
+        if ranks is not None:
+            for member in observations["guild"]:
+                member["member_class"] = ranks[member["name"]]
         notice = academy_notice.for_member(me, academy, observations["academy"])
         if notice is not None:
             observations["academy_notice"] = notice
@@ -4379,6 +4383,167 @@ def skip_vsro_string(data, offset):
             return offset + 2 + length
 
 
+GUILD_BLOCK_BEGIN, GUILD_BLOCK_PART, GUILD_BLOCK_END = 0x34B3, 0x3101, 0x34B4
+GUILD_CREATED, GUILD_UPDATED = 0xB0F0, 0x38F5
+GUILD_RANK_OPCODES = (GUILD_BLOCK_BEGIN, GUILD_BLOCK_PART, GUILD_BLOCK_END, GUILD_CREATED, GUILD_UPDATED)
+GUILD_BLOCK_LIMIT = 64 * 1024
+GUILD_MEMBER_LIMIT = 255  # The native block and batch update use a one-byte row count.
+
+
+def guild_wire_name(data, offset, encoding):
+    end = skip_vsro_string(data, offset)
+    name = social_label(data[offset + 2:end].decode(encoding)) if end is not None else None
+    if name is None:
+        raise ValueError("Invalid native guild name.")
+    return end, name
+
+
+def guild_rank_record(data, offset, encoding):
+    member_id, = struct.unpack_from("<I", data, offset)
+    offset, name = guild_wire_name(data, offset + 4, encoding)
+    # Class and level, then five u32 counters/flags, grant name and six trailing bytes.
+    member_class, = struct.unpack_from("<B", data, offset)
+    end = skip_vsro_string(data, offset + 22)
+    if not member_id or end is None or end + 6 > len(data):
+        raise ValueError("Invalid native guild member.")
+    return end + 6, member_id, (name, member_class)
+
+
+def guild_rank_block(data, encoding):
+    guild_id, = struct.unpack_from("<I", data)
+    offset, guild = guild_wire_name(data, 4, encoding)
+    title_end = skip_vsro_string(data, offset + 5)  # Level and guild points.
+    body_end = skip_vsro_string(data, title_end) if title_end is not None else None
+    if not guild_id or body_end is None:
+        raise ValueError("Invalid native guild header.")
+    count, = struct.unpack_from("<B", data, body_end + 5)  # Crest revision and soldier flags.
+    offset = body_end + 6
+    members = {}
+    for _ in range(count):
+        offset, member_id, member = guild_rank_record(data, offset, encoding)
+        if member_id in members:
+            raise ValueError("Duplicate native guild member.")
+        members[member_id] = member
+    votes, = struct.unpack_from("<B", data, offset)
+    if len(data) != offset + 1 + 9 * votes:
+        raise ValueError("Invalid native guild block length.")
+    return guild, members
+
+
+def update_guild_ranks(data, members, encoding):
+    kind, = struct.unpack_from("<B", data)
+    if kind == 2:
+        end, member_id, member = guild_rank_record(data, 1, encoding)
+        if end != len(data) or (len(members) >= GUILD_MEMBER_LIMIT and member_id not in members):
+            raise ValueError("Invalid guild member addition.")
+        members[member_id] = member
+    elif kind == 3:
+        member_id, reason = struct.unpack("<IB", data[1:])
+        if reason not in (1, 2):
+            raise ValueError("Invalid guild departure.")
+        members.pop(member_id, None)
+    elif kind in (6, 0x16):
+        if kind == 6:
+            mask, = struct.unpack_from("<B", data, 5)
+            count, offset = 1, 1
+        else:
+            count, mask = struct.unpack_from("<BB", data, 1)
+            offset = 3
+        if not mask & 0x24:  # Only class and name changes affect the rank observation.
+            return
+        if mask & 0x80:
+            raise ValueError("Unknown guild member update field.")
+        seen = set()
+        for _ in range(count):
+            member_id, = struct.unpack_from("<I", data, offset)
+            if member_id in seen or member_id not in members:
+                raise ValueError("Invalid guild member update identity.")
+            seen.add(member_id)
+            name, member_class = members[member_id]
+            offset += 5 if kind == 6 else 4
+            offset += bool(mask & 1) + bool(mask & 2)  # Level and offline state.
+            if mask & 4:
+                member_class, = struct.unpack_from("<B", data, offset)
+                offset += 1
+            offset += 4 * (bool(mask & 8) + bool(mask & 0x10))  # GP and authority.
+            if mask & 0x20:
+                offset, name = guild_wire_name(data, offset, encoding)
+            offset += bool(mask & 0x40)  # Siege role.
+            members[member_id] = name, member_class
+        if offset != len(data):
+            raise ValueError("Invalid guild member update length.")
+
+
+class GuildRanks:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.block = None
+        self.record = None
+
+    def capture(self, opcode, data):
+        if not isinstance(data, (bytes, bytearray)):
+            return
+        if opcode == GUILD_BLOCK_BEGIN:
+            self.reset()
+            self.block = bytearray() if not data else None
+        elif opcode == GUILD_BLOCK_PART:
+            if self.block is not None:
+                if 0 < len(data) <= 0x1000 and len(self.block) + len(data) <= GUILD_BLOCK_LIMIT:
+                    self.block.extend(data)
+                else:
+                    self.reset()
+        elif opcode == GUILD_BLOCK_END:
+            block, self.block = self.block, None
+            if block is not None and not data:
+                self.parse_block(block)
+        elif opcode == GUILD_CREATED and data[:1] == b"\x01":
+            self.reset()
+            self.parse_block(data[1:])
+        elif opcode == GUILD_UPDATED and data:
+            if data[0] == 1 or (data[0] == 5 and (len(data) < 2 or data[1] & 2)):
+                self.reset()  # Disbanded or the guild name changed.
+            elif data[0] in (2, 3, 6, 0x16) and self.record is not None:
+                guild, members = self.record
+                updated = members.copy()
+                try:
+                    update_guild_ranks(data, updated, optional_read("get_encoding") or "ascii")
+                except (ValueError, TypeError, LookupError, struct.error):
+                    self.reset()
+                else:
+                    self.record = guild, updated
+
+    def parse_block(self, block):
+        if len(block) <= GUILD_BLOCK_LIMIT:
+            try:
+                self.record = guild_rank_block(block, optional_read("get_encoding") or "ascii")
+            except (ValueError, TypeError, LookupError, struct.error):
+                self.reset()
+
+    def for_roster(self, me, native):
+        record = self.record
+        if record is None or not isinstance(native, dict):
+            return None
+        guild, members = record
+        if me.get("guild") != guild or len(native) != len(members) or any(type(key) is not int for key in native):
+            return None
+        ranks = {}
+        names = set()
+        for member_id, (name, member_class) in members.items():
+            row = native.get(member_id)
+            if (not isinstance(row, dict) or row.get("name") != name
+                    or name.casefold() in names):
+                return None
+            ranks[name] = member_class
+            names.add(name.casefold())
+        if me.get("name") in ranks and list(ranks.values()).count(0) == 1:
+            return ranks
+
+
+guild_ranks = GuildRanks()
+
+
 ACADEMY_CAMP, ACADEMY_UPDATE, ACADEMY_FORMED = 0x3C81, 0x3C80, 0xB470
 ACADEMY_NOTICE_LIMITS = (128, 2048)  # Title and body in native encoded bytes.
 
@@ -6445,6 +6610,10 @@ def handle_joymax(opcode, data):
         avatar_inventory.capture_login(opcode, data)
         native_vip.capture_login(opcode, data)
         return True
+    if opcode in GUILD_RANK_OPCODES:
+        if native_pick_locale(optional_read("get_character_data") or {}) == VSRO:
+            guild_ranks.capture(opcode, data)
+        return True
     if game_loading:
         return True
     if shop_purchases.pending and opcode in SHOP_PURCHASE_INTERRUPTS:
@@ -6655,6 +6824,7 @@ def disconnected():
     game_ping.target = None
     guild_donation.reset()
     guild_invite.reset()
+    guild_ranks.reset()
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
@@ -6679,6 +6849,7 @@ def connected():
     game_ping.target = None
     guild_donation.reset()
     guild_invite.reset()
+    guild_ranks.reset()
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()
@@ -6698,6 +6869,7 @@ def joined_game():
     game_ping.joined()
     guild_donation.reset()
     guild_invite.reset()
+    guild_ranks.reset()
     academy_notice.reset()
     stone_attempts.reset()
     nearby_spawns.reset()

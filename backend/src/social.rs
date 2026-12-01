@@ -48,6 +48,8 @@ struct GuildMember {
     donated_gp: Option<u32>,
     authority: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    member_class: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     role: Option<GuildRole>,
     #[serde(skip_serializing_if = "Option::is_none")]
     authorities: Option<GuildAuthorities>,
@@ -55,7 +57,18 @@ struct GuildMember {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum GuildRole { Master, Member }
+enum GuildRole { Master, Staff, Member }
+
+impl GuildRole {
+    fn from_vsro(member_class: u8) -> Option<Self> {
+        match member_class {
+            0 => Some(Self::Master),
+            5 => Some(Self::Staff),
+            10 => Some(Self::Member),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -207,7 +220,17 @@ struct Observations {
 }
 
 impl Observations {
+    fn has_guild_ranks(&self) -> bool {
+        self.guild.as_ref().is_some_and(|rows| rows.iter().any(|member| member.member_class.is_some()))
+    }
+
     fn valid(&self, reporter: &str) -> bool {
+        let valid_guild_ranks = !self.has_guild_ranks() || self.game_locale == Some(VSRO_LOCALE)
+            && self.guild.as_ref().is_some_and(|rows| {
+                rows.iter().all(|member| member.member_class.is_some())
+                    && rows.iter().any(|member| member.name == reporter)
+                    && rows.iter().filter(|member| member.member_class == Some(0)).count() == 1
+            });
         self.game_locale != Some(0) && valid_roster(&self.party, 32, |m| m.name.as_str(), |m| {
             let has_region = m.position.as_ref().and_then(|p| p.region).is_some_and(|region| region > 0);
             m.guild.as_deref().is_none_or(|guild| label(guild,120))
@@ -220,6 +243,7 @@ impl Observations {
             m.role.is_none() && m.authorities.is_none() && (m.region.is_none() || m.online == Some(true))
                 && m.zone.as_deref().is_none_or(|zone| m.region.is_some_and(|region| region > 0) && label(zone, 120))
         })
+            && valid_guild_ranks
             && valid_roster(&self.guild_union, 64, |g| g.name.as_str(), |g| g.master.as_deref().is_none_or(|name| label(name,120)))
             && valid_roster(&self.academy, 64, |m| m.name.as_str(), |m| m.role.is_none())
             && self.academy_notice.as_ref().is_none_or(|notice| {
@@ -231,6 +255,9 @@ impl Observations {
     }
 
     fn derive_guild_roles(&mut self, own_guild: &str) {
+        if self.has_guild_ranks() {
+            return;
+        }
         let master = self.guild_union.as_deref()
             .and_then(|guilds| guilds.iter().find(|guild| guild.name == own_guild))
             .and_then(|guild| guild.master.as_deref());
@@ -247,6 +274,7 @@ impl Observations {
             if let Some(members) = self.guild.as_mut().filter(|_| has_guild) {
                 for member in members {
                     member.authorities = member.authority.map(GuildAuthorities::from_vsro);
+                    member.role = member.member_class.and_then(GuildRole::from_vsro);
                 }
             }
             if let Some(members) = self.academy.as_mut() {
@@ -305,8 +333,9 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
-        let mut scope = tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account IS ?3 AND session=?4")?;
-        if !scope.exists(params![character,installation,account,frame.game_session])? {
+        let mut scope = tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account IS ?3
+            AND session=?4 AND (NOT ?5 OR guild IS NOT NULL)")?;
+        if !scope.exists(params![character,installation,account,frame.game_session,frame.observations.has_guild_ranks()])? {
             return Err(ApiError(StatusCode::CONFLICT, "Social observations do not match the accepted game session."));
         }
         drop(scope);
