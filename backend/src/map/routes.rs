@@ -29,6 +29,26 @@ pub struct Point {
     region: Option<u16>,
 }
 
+impl Point {
+    pub(super) fn native_region(&self) -> Option<u16> {
+        match self.region {
+            Some(region) => (region >= 0x8000).then_some(region),
+            None => super::coordinates::outdoor_region(self.x, self.y),
+        }
+    }
+
+    fn matches_position(&self, ([x, y], z): ([f64; 2], Option<f64>)) -> bool {
+        // The solver can project an explicit height to a standing surface
+        // within two units. The remaining tolerance is script rounding.
+        (self.x - x).abs() <= 0.001 && (self.y - y).abs() <= 0.001
+            && z.is_none_or(|height| (self.z - height).abs() <= 2.001)
+    }
+
+    pub(super) fn matches_region(&self, region: u16, position: ([f64; 2], Option<f64>)) -> bool {
+        self.native_region() == Some(region) && self.matches_position(position)
+    }
+}
+
 #[derive(Serialize)]
 struct TeleportStep {
     line: usize,
@@ -145,13 +165,7 @@ impl Preview {
         if cave.is_some() && (self.legs.len() != 1 || self.wait_ms > 0 || self.teleports > 0) {
             return false;
         }
-        // The solver projects explicit heights to a standing surface
-        // up to two world units away. The remaining tolerance is script rounding.
-        let matches = |p: &Point, ([x, y], z): ([f64; 2], Option<f64>)| {
-            (p.x - x).abs() <= 0.001 && (p.y - y).abs() <= 0.001
-                && z.is_none_or(|height| (p.z - height).abs() <= 2.001)
-        };
-        if !(matches(first, start) && matches(last, end)) {
+        if !(first.matches_position(start) && last.matches_position(end)) {
             return false;
         }
         let mut stops = stops.peekable();
@@ -159,9 +173,49 @@ impl Preview {
             if point.region != cave || (cave.is_none() && super::coordinates::outdoor_region(point.x, point.y).is_none()) {
                 return false;
             }
+            while stops.next_if(|&stop| point.matches_position(stop)).is_some() {}
+        }
+        stops.next().is_none()
+    }
+
+    pub(super) fn matches_regional_itinerary(
+        &self,
+        start: (u16, [f64; 2], Option<f64>),
+        stops: impl Iterator<Item = (u16, [f64; 2], Option<f64>)>,
+        end: (u16, [f64; 2], Option<f64>),
+        allowed: impl Fn(u16) -> bool,
+    ) -> bool {
+        let matches = |p: &Point, (region, xy, z)| p.matches_region(region, (xy, z));
+        let Some(first) = self.legs.first().and_then(|leg| leg.first()) else { return false };
+        let Some(last) = self.legs.last().and_then(|leg| leg.last()) else { return false };
+        if !(matches(first, start) && matches(last, end)) {
+            return false;
+        }
+        let mut stops = stops.peekable();
+        for point in self.legs.iter().flatten() {
+            if !point.native_region().is_some_and(&allowed) {
+                return false;
+            }
             while stops.next_if(|&stop| matches(point, stop)).is_some() {}
         }
         stops.next().is_none()
+    }
+
+    pub(super) fn regional_fares(
+        &self,
+        mut quote: impl FnMut(&str, &str, &Point, &Point) -> Option<TeleportFare>,
+    ) -> Option<Vec<Option<TeleportFare>>> {
+        if self.legs.len() != self.teleport_steps.len() + 1 {
+            return None;
+        }
+        self.teleport_steps.iter().zip(self.legs.windows(2)).map(|(step, legs)| {
+            let before = legs[0].last()?;
+            let after = legs[1].first()?;
+            if !(before.line < step.line && step.line < after.line) {
+                return None;
+            }
+            quote(&step.source, &step.destination, before, after).map(Some)
+        }).collect()
     }
 
     pub(super) fn set_training(&mut self, input: &Training, active_radius: Option<f64>) {

@@ -53,6 +53,7 @@ impl Destination {
 
     fn xy(&self) -> [f64; 2] { [self.x, self.y] }
     fn position(&self) -> ([f64; 2], Option<f64>) { (self.xy(), self.z) }
+    fn regional_position(&self) -> (u16, [f64; 2], Option<f64>) { (self.region, self.xy(), self.z) }
     fn cave_region(&self) -> Option<u16> { (self.region >= 0x8000).then_some(self.region) }
 }
 

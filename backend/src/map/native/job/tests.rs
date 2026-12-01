@@ -33,7 +33,7 @@ fn configured(root: &Path) -> Arc<Planner> {
     Arc::new(Planner::from_settings(Settings {
         python: ferries.clone(), planner: ferries.clone(),
         datasets: vec![DatasetSettings { server: "Legion".into(), client_assets: root.into(),
-            ferries: Some(ferries), teleports: Some(teleports), caves: None }],
+            ferries: Some(ferries), teleports: Some(teleports), caves: None, cave_teleports: None }],
     }).unwrap())
 }
 
@@ -244,7 +244,7 @@ async fn cave_itineraries_are_scoped_to_the_current_cave_and_keep_the_selected_f
     let settings = || Settings {
         python: caves.clone(), planner: caves.clone(),
         datasets: vec![DatasetSettings { server: "Legion".into(), client_assets: root.path().into(),
-            ferries: None, teleports: None, caves: Some(caves.clone()) }],
+            ferries: None, teleports: None, caves: Some(caves.clone()), cave_teleports: None }],
     };
     let mut wrong_server = settings();
     wrong_server.datasets[0].server = "Another server".into();
@@ -264,7 +264,8 @@ async fn cave_itineraries_are_scoped_to_the_current_cave_and_keep_the_selected_f
     let caps = "/api/characters/1/routes/capabilities";
     assert_eq!(request(&api, None, caps, None, false).await.0, 401);
     assert_eq!(request(&api, Some(&viewer), caps, None, false).await.1,
-        json!({"job_ferries":false,"outdoor_walking":false,"outdoor_teleports":false,"cave_walking":true}));
+        json!({"job_ferries":false,"outdoor_walking":false,"outdoor_teleports":false,"cave_walking":true,
+               "regional_teleports":false,"cave_regions":[]}));
     let calculate = "/api/characters/1/routes/calculate";
     let id = Uuid::new_v4();
     let route = json!({"request_id":id,"mode":"walking",
@@ -326,4 +327,104 @@ async fn cave_itineraries_are_scoped_to_the_current_cave_and_keep_the_selected_f
     }).await.unwrap();
     assert_eq!(request(&api, Some(&viewer), caps, None, false).await.0, 404);
     assert_eq!(request(&api, Some(&viewer), &path, None, false).await.0, 404);
+}
+
+#[tokio::test]
+async fn regional_routes_verify_gate_positions_and_cancel_a_changed_travel_state() {
+    let (root, mut app, viewer) = fixture().await;
+    let nav = root.path().join("navmesh");
+    std::fs::create_dir(&nav).unwrap();
+    for name in ["object.ifo", "nv_61a8.nvm"] {
+        std::fs::write(nav.join(name), b"").unwrap();
+    }
+    let caves = root.path().join("caves.json");
+    std::fs::write(&caves, json!({"version":1,"server":"Legion","locale":"vSRO","regions":[32769,32770]}).to_string()).unwrap();
+    let regionals = root.path().join("regional.json");
+    let outdoor = json!({"region":25000,"x":6470,"y":1095,"z":0});
+    let interior = json!({"region":32769,"x":-24378,"y":2,"z":0});
+    std::fs::write(&regionals, json!({
+        "version":1,"server":"Legion","locale":"vSRO","kind":"cave_teleports",
+        "stations":[
+            {"id":1,"code":"GATE_OUT","name":"Outdoor gate","boarding":outdoor,"arrival":outdoor},
+            {"id":2,"code":"GATE_CAVE_06x01-bldg2","name":"Native cave gate","arrival":interior,
+             "boarding":{"region":32769,"x":-24380,"y":2,"z":0}},
+            {"id":3,"code":"GATE_EVENT","name":"Event entry","crossings":[
+                {"approach":{"region":32770,"x":-24184,"y":2,"z":0},
+                 "trigger":{"region":32770,"x":-24183.8,"y":2,"z":0}}]}
+        ],
+        "links":[
+            {"source":1,"destination":2,"gold":500,"without_job_transport":true,"level":{"minimum":80,"maximum":999}},
+            {"source":2,"destination":1,"gold":750,"without_job_transport":true},
+            {"source":3,"destination":2,"gold":0,"without_job_transport":false}
+        ]
+    }).to_string()).unwrap();
+    let planner = Arc::new(Planner::from_settings(Settings {
+        python: caves.clone(), planner: caves.clone(),
+        datasets: vec![DatasetSettings { server: "Legion".into(), client_assets: root.path().into(),
+            ferries: None, teleports: None, caves: Some(caves), cave_teleports: Some(regionals) }],
+    }).unwrap());
+    app.job_routes = Some(planner.clone());
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [json!({
+            "region":25000,"x":6461,"y":1095,"z":0,"game_session":"current","level":100
+        }).to_string()])?;
+        db.execute("INSERT INTO activity_frames(character,at,observations)
+            SELECT id,reported_at,'{\"pets\":[]}' FROM sroster_character WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let caps = request(&api, Some(&viewer), "/api/characters/1/routes/capabilities", None, false).await.1;
+    assert_eq!(caps["regional_teleports"], true);
+    assert_eq!(caps["cave_regions"], json!([{"region":32769,"name":"Native cave gate"}]));
+
+    let id = Uuid::new_v4();
+    let input = json!({"request_id":id,"mode":"allow_teleports",
+        "itinerary":{"stops":[{"region":32769,"x":-24376,"y":2,"z":0}]},
+        "destination":{"region":32769,"x":-24370,"y":2,"z":null}});
+    let calculate = "/api/characters/1/routes/calculate";
+    let mut wrong = input.clone();
+    wrong["destination"]["region"] = json!(32771);
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(wrong), true).await.0, 409);
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(input.clone()), true).await.0, 202);
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert!(claimed.regional);
+    assert_eq!(claimed.travel.level, Some(100));
+    let script = concat!("walk,6461,1095,0\nwalk,6470,1095,0\nwait,5000\n",
+        "teleport,GATE_OUT,GATE_CAVE_06x01-bldg2\nwait,5000\nwalk,32769,-24378,2,0\n",
+        "walk,32769,-24376,2,0\nwalk,32769,-24370,2,0");
+    let outcome = |job: &Pending, script: String| planner.outcome(job,
+        Some(WorkerReply { status: Outcome::Ready, script: Some(script) }));
+    for invalid in [
+        script.replacen("walk,6470,1095,0", "walk,6471,1095,0", 1),
+        script.replacen("walk,32769,-24378,2,0", "walk,32769,-24377,2,0", 1),
+        script.replacen("walk,32769,-24376,2,0", "walk,32770,-24376,2,0", 1),
+        script.replacen("teleport,GATE_OUT,GATE_CAVE_06x01-bldg2\n", "", 1),
+    ] {
+        assert_eq!(outcome(&claimed, invalid).state, "unavailable");
+    }
+    let stored = outcome(&claimed, script.into());
+    complete(&app, claimed, stored).await.unwrap();
+    let path = format!("/api/characters/1/routes/calculations/{id}");
+    let result = request(&api, Some(&viewer), &path, None, false).await.1;
+    assert_eq!(result["script"], script);
+    assert_eq!(result["preview"]["estimated_gold"], 500);
+    assert!(result["preview"]["teleport_steps"][0]["fare"].get("reverse_gold").is_none());
+
+    app.db(|db| {
+        db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
+        Ok(())
+    }).await.unwrap();
+    let new_id = Uuid::new_v4();
+    let mut next = input;
+    next["request_id"] = json!(new_id);
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(next), true).await.0, 202);
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.level',70) WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let stored = outcome(&claimed, script.into());
+    complete(&app, claimed, stored).await.unwrap();
+    let path = format!("/api/characters/1/routes/calculations/{new_id}");
+    assert_eq!(request(&api, Some(&viewer), &path, None, false).await.1["status"], "cancelled");
 }
