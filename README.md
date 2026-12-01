@@ -47,6 +47,19 @@ python backend/tools/import_cave_minimap.py --server Legion --source /path/to/Me
 
 Keep the tiles in the private backend directory. The World, character and dashboard Live maps choose terrain from the reporter’s server, position, native region and floor height. A prepared asset set is shared by every character on its matching server. Each importer refreshes that server’s verified terrain. Cave regions without a verified native mapping can still be added as calibrated manifest entries. Restart the API after changing the manifest. [Terrain API and manifest](docs/api.md#private-2d-terrain) · [Pillow DDS support](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html#dds)
 
+## Configure private 3D world assets
+
+To serve pre-imported Silkroad Online outdoor/cave 3D terrain, placed objects, meshes, materials, skeletons, animations and particle definitions directly from the backend, export from an authorized client's extracted `Map`, `Data` and `Particles` directories using the exact server name:
+
+```sh
+python backend/tools/import_3d_assets.py --server Legion \
+  --map /path/to/exported-Map --data /path/to/exported-Data --particles /path/to/exported-Particles \
+  --destination .local/world3d
+SROSTER_3D_ASSETS="$PWD/.local/world3d" cargo run --manifest-path backend/Cargo.toml
+```
+
+When `SROSTER_3D_ASSETS` does not contain a server pack, Axum can also cache on-demand regions extracted by phBot's local `native_asset_worker.py` in the SQLite cache pointed to by `SROSTER_3D_DISCOVERED_ASSETS` (or fallback `SROSTER_DISCOVERED_ASSETS`), gated by the viewer's per-region first-open consent. Without either source, the 3D viewer falls back to procedural terrain while still rendering live actors, teleports, effects and HUD controls. [Private 3D viewer API](docs/api.md#private-3d-viewer)
+
 ### Configure monster spawn locations
 
 The training-area picker can use an authorized vSRO spawn export prepared for the exact server and matching phBot Data database. Import each server into its own JSON file in a private directory. For an export with cave rows, pass the matching `--caves` manifest from the cave route importer. Start or restart the API with `SROSTER_MONSTER_SPAWNS` pointing to the output directory. Servers without a matching catalog use observed phBot sightings. [Native export and picker contract](docs/api.md#native-monster-spawn-catalog)
