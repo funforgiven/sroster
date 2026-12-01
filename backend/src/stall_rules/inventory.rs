@@ -1,10 +1,58 @@
-use axum::{Json, extract::{Path, State}, http::{HeaderMap, StatusCode}};
+use std::cmp::Ordering;
+
+use axum::{Json, extract::{Path, Query, State}, http::{HeaderMap, StatusCode}};
 use rusqlite::params;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{auth, db::{ApiError, App, Result}, roster::{ONLINE_SECONDS, VISIBLE}};
+use crate::{auth, db::{ApiError, App, Result}, roster::{ONLINE_SECONDS, VISIBLE}, telemetry::label};
 
-use super::{Rule, decode};
+use super::{Rule, decode, price};
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Sort {
+    #[default]
+    Slot,
+    Name,
+    Quantity,
+    Stall,
+    Consignment,
+    StallPrice,
+    ConsignmentPrice,
+}
+
+#[derive(Deserialize)]
+pub struct Filter {
+    q: Option<String>,
+    #[serde(default)]
+    sort: Sort,
+    #[serde(default)]
+    descending: bool,
+}
+
+struct Row<'a> {
+    item: &'a Value,
+    rule: Option<&'a Rule>,
+}
+
+impl Row<'_> {
+    fn slot(&self) -> Option<u64> {
+        self.item["slot"].as_u64()
+    }
+}
+
+fn sort_by<T: Ord>(rows: &mut [Row<'_>], descending: bool, key: impl Fn(&Row<'_>) -> Option<T>) {
+    rows.sort_by(|left, right| {
+        let order = match (key(left), key(right)) {
+            (Some(a), Some(b)) => if descending { b.cmp(&a) } else { a.cmp(&b) },
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        };
+        order.then_with(|| left.slot().cmp(&right.slot()))
+    });
+}
 
 fn matching_rule<'a>(item: &Value, rules: &'a [Rule]) -> Option<&'a Rule> {
     let model = u32::try_from(item["model"].as_u64()?).ok()?;
@@ -14,8 +62,16 @@ fn matching_rule<'a>(item: &Value, rules: &'a [Rule]) -> Option<&'a Rule> {
     (rule.code.as_deref() == Some(code)).then_some(rule)
 }
 
-pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap,
+    Query(filter): Query<Filter>,
+) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
+    let term = filter.q.as_deref().unwrap_or_default().trim();
+    if !term.is_empty() && !label(term, 120) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Use up to 120 characters for the stall inventory search."));
+    }
+    let term = term.to_lowercase();
+    let model = term.parse::<u64>().ok().filter(|model| model.to_string() == term);
     app.db(move |db| {
         let (latest, at, fresh, rules_at, raw_rules): (Option<String>, i64, bool, Option<i64>, Option<String>) = db.query_row(
             &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN c.latest END,
@@ -37,8 +93,24 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         let bag = latest["inventory"].as_array();
         let rows = if let Some(items) = bag {
             let rules = raw_rules.as_deref().map(decode).transpose()?.unwrap_or_default();
-            Some(items.iter().map(|item| {
-                let rule = matching_rule(item, &rules).map(|rule| json!({
+            let mut rows: Vec<_> = items.iter().filter(|item| {
+                term.is_empty()
+                    || ["name", "code"].iter().any(|&key| item[key].as_str()
+                        .is_some_and(|name| name.to_lowercase().contains(&term)))
+                    || model.is_some_and(|id| item["model"].as_u64() == Some(id))
+            }).map(|item| Row { item, rule: matching_rule(item, &rules) }).collect();
+            let descending = filter.descending;
+            match filter.sort {
+                Sort::Slot => sort_by(&mut rows, descending, |row| row.slot()),
+                Sort::Name => sort_by(&mut rows, descending, |row| row.item["name"].as_str().map(str::to_lowercase)),
+                Sort::Quantity => sort_by(&mut rows, descending, |row| row.item["quantity"].as_u64()),
+                Sort::Stall => sort_by(&mut rows, descending, |row| row.rule.and_then(|rule| rule.stall)),
+                Sort::Consignment => sort_by(&mut rows, descending, |row| row.rule.and_then(|rule| rule.consignment)),
+                Sort::StallPrice => sort_by(&mut rows, descending, |row| row.rule.and_then(|rule| rule.stall_price.as_deref()).and_then(price)),
+                Sort::ConsignmentPrice => sort_by(&mut rows, descending, |row| row.rule.and_then(|rule| rule.consignment_price.as_deref()).and_then(price)),
+            }
+            Some(rows.into_iter().map(|Row { item, rule }| {
+                let rule = rule.map(|rule| json!({
                     "id":rule.id,"stall":rule.stall,"stall_price":rule.stall_price,"consignment":rule.consignment,
                     "consignment_price":rule.consignment_price,"quantity":rule.quantity,
                 }));
@@ -54,7 +126,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
             "status":if bag.is_some() { "ready" } else { "unavailable" },
             "at":bag.map(|_| at),"fresh":bag.is_some() && fresh,"profile":latest["profile"].as_str(),
             "item_settings":{"stall":map_state("items"),"consignment":map_state("consignment")},
-            "rules_status":rules_status,"rules_at":rules_at,"rows":rows,
+            "rules_status":rules_status,"rules_at":rules_at,"total":bag.map(Vec::len),"rows":rows,
         })))
     }).await
 }

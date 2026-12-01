@@ -22,14 +22,16 @@ async fn stall_inventory_joins_exact_native_bag_identity_and_preserves_access_bo
     let publish = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
         .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
         .body(Body::from(payload.to_string())).unwrap()).await.unwrap().status();
-    let read = async || {
-        let response = api.clone().oneshot(Request::get("/api/characters/1/stall-inventory")
+    let read = async |suffix: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/characters/1/stall-inventory{suffix}"))
             .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
         let status = response.status();
         let body = serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16384).await.unwrap()).unwrap();
         (status, body)
     };
-    assert!(read().await.1["rows"].is_null());
+    let unobserved = read("").await.1;
+    assert!(unobserved["rows"].is_null());
+    assert!(unobserved["total"].is_null());
     let revision = "a".repeat(64);
     let bag = json!([
         {"slot":12,"name":"Fixture equipped","model":16,"code":"ITEM_A_16"},
@@ -38,24 +40,26 @@ async fn stall_inventory_joins_exact_native_bag_identity_and_preserves_access_bo
         {"slot":15,"name":"Fixture tonic","model":16,"code":"ITEM_a_16","quantity":1},
         {"slot":16,"name":"Legacy item","model":16,"quantity":1},
         {"slot":17,"name":"Unqualified item","model":16,"code":"ITEM_A_16\n"},
-        {"slot":18,"name":"Missing model","code":"ITEM_A_16"}
+        {"slot":18,"name":"Missing model","code":"ITEM_A_16"},
+        {"slot":19,"name":"Ébène tonic","model":17,"code":"ITEM_OTHER_16","quantity":2}
     ]);
     let report = |at, revision: &str, inventory: Value| json!({"version":1,"server":"Legion","name":"Blade",
         "level":114,"at":at,"profile":"Hunt","inventory":inventory,"stall_rules_revision":revision,
         "stall_empty_item_maps":["items","unknown-private-value","items"]});
     assert_eq!(publish("/v1/report", report(at, &revision, bag.clone())).await, 204);
-    let waiting = read().await.1;
+    let waiting = read("").await.1;
     assert_eq!(waiting["rules_status"], "waiting");
-    assert_eq!(waiting["rows"].as_array().unwrap().len(), 6);
+    assert_eq!(waiting["rows"].as_array().unwrap().len(), 7);
     assert!(waiting["rows"][0]["filter_rule"].is_null());
     let rules = json!([
         {"id":16,"code":"ITEM_A_16","name":"Fixture tonic","stall":true,"stall_price":"9007199254740993",
          "consignment":false,"consignment_price":"0","quantity":1},
-        {"id":17,"code":"ITEM_OTHER_16","name":"Different model","stall":false}
+        {"id":17,"code":"ITEM_OTHER_16","name":"Different model","stall":false,"stall_price":"9007199254740992",
+         "consignment":true,"consignment_price":"1"}
     ]);
     assert_eq!(publish("/v1/stall-rules", json!({"server":"Legion","name":"Blade","at":at,"revision":revision,
         "rows":rules})).await, 204);
-    let snapshot = read().await.1;
+    let snapshot = read("").await.1;
     assert_eq!(snapshot["status"], "ready");
     assert_eq!(snapshot["rules_status"], "ready");
     assert_eq!(snapshot["rules_at"], at);
@@ -69,6 +73,25 @@ async fn stall_inventory_joins_exact_native_bag_identity_and_preserves_access_bo
         assert!(snapshot["rows"][index]["filter_rule"].is_null());
     }
     assert!(snapshot["rows"][5]["item"]["code"].is_null());
+    let slots = |body: Value| body["rows"].as_array().unwrap().iter()
+        .map(|row| row["item"]["slot"].as_u64().unwrap()).collect::<Vec<_>>();
+    let found = read("?q=%C3%89B%C3%88NE").await.1;
+    assert_eq!(found["total"], 7);
+    assert_eq!(slots(found), [19]);
+    assert_eq!(slots(read("?q=item_other_16").await.1), [19]);
+    assert_eq!(slots(read("?q=17").await.1), [19]);
+    assert_eq!(slots(read("?q=tonic&sort=name&descending=true").await.1), [19, 13, 14, 15]);
+    assert_eq!(slots(read("?sort=slot&descending=true").await.1), [19, 18, 17, 16, 15, 14, 13]);
+    assert_eq!(slots(read("?sort=quantity&descending=true").await.1), [14, 19, 15, 16, 13, 17, 18]);
+    assert_eq!(slots(read("?sort=stall").await.1), [19, 13, 14, 15, 16, 17, 18]);
+    assert_eq!(slots(read("?sort=consignment").await.1), [13, 14, 19, 15, 16, 17, 18]);
+    assert_eq!(slots(read("?sort=stall_price").await.1), [19, 13, 14, 15, 16, 17, 18]);
+    assert_eq!(slots(read("?sort=stall_price&descending=true").await.1), [13, 14, 19, 15, 16, 17, 18]);
+    assert_eq!(slots(read("?sort=consignment_price").await.1), [13, 14, 19, 15, 16, 17, 18]);
+    let unmatched = read("?q=nothing_matches").await.1;
+    assert_eq!(unmatched["total"], 7);
+    assert_eq!(unmatched["rows"], json!([]));
+    assert_eq!(read("?q=a%0Ab").await.0, 400);
     let selected = api.clone().oneshot(Request::get("/api/characters/1/stall-rules?q=16")
         .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
     let selected: Value = serde_json::from_slice(&to_bytes(selected.into_body(), 4096).await.unwrap()).unwrap();
@@ -83,20 +106,21 @@ async fn stall_inventory_joins_exact_native_bag_identity_and_preserves_access_bo
     assert!(profile["sections"].get("item_settings").is_none());
 
     assert_eq!(publish("/v1/report", report(at + 1, &"b".repeat(64), json!([]))).await, 204);
-    let empty = read().await.1;
+    let empty = read("?q=tonic&sort=quantity").await.1;
     assert_eq!(empty["status"], "ready");
     assert_eq!(empty["rules_status"], "waiting");
+    assert_eq!(empty["total"], 0);
     assert_eq!(empty["rows"], json!([]));
     app.db(|db| {
         db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(read().await.1["status"], "unavailable");
+    assert_eq!(read("").await.1["status"], "unavailable");
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(read().await.0, 404);
+    assert_eq!(read("?q=tonic&sort=quantity").await.0, 404);
 }
 
 #[tokio::test]

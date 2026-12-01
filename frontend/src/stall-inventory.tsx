@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ItemCard } from "./item-card";
@@ -14,7 +14,8 @@ type ItemState = "empty" | "unavailable";
 type Snapshot = {
   status: "ready" | "unavailable"; at: number | null; fresh: boolean; profile: string | null;
   item_settings: { stall: ItemState; consignment: ItemState };
-  rules_status: "ready" | "waiting" | "unavailable"; rules_at: number | null; rows: Row[] | null;
+  rules_status: "ready" | "waiting" | "unavailable"; rules_at: number | null;
+  total: number | null; rows: Row[] | null;
 };
 
 const columns = {
@@ -26,46 +27,21 @@ const columnKeys = Object.keys(columns) as Column[];
 const flag = (value: boolean | null | undefined) => value == null ? "—" : value ? "Yes" : "No";
 const gold = (value: string | null | undefined) => value == null ? "—" : BigInt(value).toLocaleString();
 
-function sortable(row: Row, column: Column): string | number | bigint | null {
-  const { item, filter_rule: rule } = row;
-  switch (column) {
-    case "slot": return item.slot;
-    case "name": return item.name;
-    case "quantity": return item.quantity ?? null;
-    case "stall": case "consignment": return rule?.[column] == null ? null : Number(rule[column]);
-    default: {
-      const price = rule?.[column];
-      return price == null ? null : BigInt(price);
-    }
-  }
-}
-
-function order(a: Row, b: Row, column: Column, descending: boolean) {
-  const left = sortable(a, column);
-  const right = sortable(b, column);
-  if (left === null || right === null) return Number(left === null) - Number(right === null) || a.item.slot - b.item.slot;
-  const result = typeof left === "string" && typeof right === "string" ? left.localeCompare(right)
-    : typeof left === "bigint" && typeof right === "bigint" ? Number(left > right) - Number(left < right)
-    : Number(left) - Number(right);
-  return (descending ? -result : result) || a.item.slot - b.item.slot;
-}
-
 export function StallInventory({ id, character, onRule }: {
   id: string; character: Character; onRule: (model: number) => void;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ column: Column; descending: boolean }>({ column: "slot", descending: false });
+  const term = useDeferredValue(query.trim());
+  const params = new URLSearchParams({ q: term, sort: sort.column, descending: String(sort.descending) });
   const request = useQuery({
-    queryKey: ["stall-inventory", id],
+    queryKey: ["stall-inventory", id, term, sort.column, sort.descending],
     meta: { characterAccess: true },
-    queryFn: ({ signal }) => api<Snapshot>(`/api/characters/${encodeURIComponent(id)}/stall-inventory`, { signal }),
+    queryFn: ({ signal }) => api<Snapshot>(`/api/characters/${encodeURIComponent(id)}/stall-inventory?${params}`, { signal }),
     refetchInterval: 15000,
   });
-  const page = request.data;
-  const term = query.trim().toLowerCase();
-  const rows = page?.rows?.filter(({ item }) => !term || item.name.toLowerCase().includes(term)
-    || item.code?.toLowerCase().includes(term) || item.model?.toString() === term)
-    .sort((a, b) => order(a, b, sort.column, sort.descending)) ?? [];
+  const page = request.error ? undefined : request.data;
+  const rows = page?.rows ?? [];
 
   return <section className="panel stack" aria-label="Stall inventory">
     <h2>Carried items</h2>
@@ -87,7 +63,8 @@ export function StallInventory({ id, character, onRule }: {
         <div><dt>Item-specific stall settings</dt><dd>{page.item_settings.stall === "empty" ? "None saved" : "Unavailable"}</dd></div>
         <div><dt>Item-specific consignment settings</dt><dd>{page.item_settings.consignment === "empty" ? "None saved" : "Unavailable"}</dd></div>
       </dl>
-      {rows.length > 0 ? <div className="table-scroll"><table>
+    </>}
+    <div className="table-scroll"><table aria-busy={request.isFetching || term !== query.trim()}>
         <thead><tr>{columnKeys.map((column) => <th key={column} scope="col" aria-sort={sort.column === column
           ? sort.descending ? "descending" : "ascending" : undefined}>
           <button type="button" className="item-name" onClick={() => setSort({ column,
@@ -102,7 +79,9 @@ export function StallInventory({ id, character, onRule }: {
           <td>{rule && <Button size="sm" variant="outline" onClick={() => onRule(rule.id)}
             aria-label={`Open filter rule for ${item.name}, slot ${item.slot}`}>Open filter rule</Button>}</td>
         </tr>)}</tbody>
-      </table></div> : page.status === "ready" && <p>{term ? "No carried items match this search." : "No carried items reported."}</p>}
-    </>}
+    </table></div>
+    {rows.length === 0 && page?.status === "ready" && (
+      <p>{page.total === 0 ? "No carried items reported." : "No carried items match this search."}</p>
+    )}
   </section>;
 }
