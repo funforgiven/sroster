@@ -20,6 +20,7 @@ This catalog specifies Sroster’s target feature set and the checks that close 
   - [Layout gallery and publication](#layout-gallery-and-publication)
 - [Commands and recurring schedules](#commands-and-recurring-schedules)
 - [Legacy monitor and telemetry](#legacy-monitor-and-telemetry)
+- [Live update cadence](#live-update-cadence--2026-12-02)
 - [Inventory, item search and item cards](#inventory-item-search-and-item-cards)
 - [Map and route planner](#map-and-route-planner)
 - [History and statistics](#history-and-statistics)
@@ -35,6 +36,20 @@ This catalog specifies Sroster’s target feature set and the checks that close 
   - [Saved protection field read contract](#verified-saved-protection-read-catalog)
 - [3D viewer](#3d-viewer)
 - [Recovery, production acceptance and cutover](#recovery-production-acceptance-and-cutover)
+
+## Live update cadence — 2026-12-02
+
+The main agent watched naturally changing values in the signed-in SROverseer browser during live play, using the six enrolled Gorgonzola characters. The site showed build `v2026.12.01-2201` and publisher `1.1.9`. The timings below measure visible changes between browser snapshots. Field rounding, unchanged game state, elapsed-time displays and marker interpolation can affect what the browser shows.
+
+| Surface | Visible behavior | Sroster acceptance |
+| --- | --- | --- |
+| 2D map, Blade | In 115 samples over 21.9 seconds, the map center changed 20 times and party, nearby player and monster marker groups changed 20, 22 and 17 times respectively. Median observed gaps were 0.95 seconds for the center, party and nearby players and 1.14 seconds for monsters. Marker offsets were measured relative to a terrain tile. [2D map](https://sroverseer.com/c/Legion/Rooftrollen/map) | Track the selected character and observed party members without waiting for a full report. Verify that nearby players and monsters also move or disappear on fresh native observations between reports, without replacing the terrain or leaking inaccessible characters. Sroster has the first two paths. The remaining nearby actors still use a regular report or a requested radar read. |
+| Statistics and native Console, Blade | In 34 samples over 15.2 seconds, position, Premium countdown and SP/hour changed seven times each, with most gaps around 2.23 seconds. Gold and bot status changed once each, EXP gained twice and SP gained three times. Three native Console changes had gaps of 6.27 and 2.23 seconds and coincided with changes to SP gained in the sample. [Statistics](https://sroverseer.com/c/Legion/Rooftrollen/statistics) | Position, vitals and selected gains can change between full reports. A qualified native log entry arrives in an already-open Console without waiting for the next report. Check each derived statistic against its underlying native source before declaring it equally fast. |
+| Social → Party, Blade observer | Five of the six member rows changed during 43 samples over 24 seconds, with several repeat gaps near 2.23 seconds. The rows included individual HP and MP meters and a location column. The observation measured changed rows. [Party](https://sroverseer.com/c/Legion/Rooftrollen/party) | Verify a real change to another member’s HP or MP on the open Party page before the next full report. Clear a departed member on a confirmed empty or updated list. Preserve the fallback when the native source becomes unavailable. Sroster’s individual Party meters still depend on the full social report. |
+| Roster | In 38 samples over 22.1 seconds, visible EXP changed on four sampled characters and MP changed on three. Their visible HP and Today totals stayed steady. [Characters](https://sroverseer.com/) | Add no full-report dependency to the existing live vitals and progress path. Observe a natural change on several roster rows and verify that sorting and focus stay stable. Time Today totals separately with a qualifying change. |
+| Inventory, Blade and Wizard | Carried gold changed once in 31.4 seconds on the Blade and twice in 30.9 seconds on the Wizard. Occupied slots, grid stack labels and Count quantities stayed steady in both samples. [Blade inventory](https://sroverseer.com/c/Legion/Rooftrollen/inventory) · [Wizard inventory](https://sroverseer.com/c/Legion/RooftrollenM/inventory) | Time a safe item move or stack change separately from gold and confirm consistent results in the open grid, Count, search and item details. Sroster samples carried and worn slots about once a second and reads the scoped subset about every two seconds while Inventory is open. |
+
+No native commands, item mutations or messages were sent for this check. The cadence of equipment changes, storage, history, Market, settings and chat stays open until a qualifying change can be observed on those surfaces. See [PLAN.md](PLAN.md#faster-full-reports-and-console-delivery--2026-12-02) for the Sroster rollout and remaining live checks.
 
 ## Product, architecture and authorization
 
