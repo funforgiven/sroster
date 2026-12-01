@@ -239,7 +239,8 @@ async fn current_avatar_container_is_private_and_distinguishes_empty_from_unavai
     let card = read(card_path, &friend).await.1;
     assert_eq!(card["item"]["name"], "Native avatar");
     assert_eq!(card["item"]["blue_attributes"], contents["items"][0]["blue_attributes"]);
-    for field in ["stat_rolls", "roll_source", "durability"] {
+    assert_eq!(card["item"].get("durability"), Some(&Value::Null));
+    for field in ["stat_rolls", "roll_source"] {
         assert!(card["item"].get(field).is_none());
     }
     assert_eq!(read(card_path, "").await.0, StatusCode::UNAUTHORIZED);
