@@ -8116,6 +8116,8 @@ class LiveMeasurementPublisher:
         for field in ("level", "job_level"):
             if (value := social_int(me.get(field), 1, 255)) is not None:
                 values[field] = value
+        if (job := social_label(me.get("job_type"))) is not None:
+            values["job_type"] = job
         for field in ("hp", "hp_max", "mp", "mp_max", "xp", "max_xp", "job_xp", "job_max_xp", "gold", "sp", "kill_count"):
             native = {"xp": "current_exp", "max_xp": "max_exp", "job_xp": "job_current_exp"}.get(field, field)
             if (value := social_int(me.get(native), 0, 2**53 - 1)) is not None:
@@ -8134,7 +8136,7 @@ class LiveMeasurementPublisher:
         self.next_refresh = now + 3
         self.sequence += 1
         body = {"server": target[0], "name": target[1], "at": report_at, "game_session": session,
-                "sequence": self.sequence, "teleport": gold_location_epoch, "values": values}
+                "sequence": self.sequence, "teleport": gold_location_epoch, "observed_at": int(time.time()), "values": values}
         if position is not None:
             body["position"] = dict(zip(("region", "x", "y", "z"), position))
         if self.party is not None:

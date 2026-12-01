@@ -391,6 +391,12 @@ The publisher tails qualified, complete phBot lines about once a second after th
 
 Regressions are written for the handoff checkpoint, raw lines staying local, a lost acknowledgement across a report rollover, Gold History’s original window, exact session scope, stable clear cursors and grant loss. In the final pass, upgrade a disposable schema 113 database with retained Console rows, compare a qualified append in both open dashboards, and verify partial lines, log rotation, label qualification, rollback with a legacy publisher, and account or installation changes. Notifications and additional native line formats still need qualified evidence.
 
+#### Live observed gains — 2026-12-02
+
+Statistics Details and Overview extra measurements now read one provisional interval between the exact accepted full report and the current native sample. The backend applies the same EXP, Job EXP, SP, gold and kill gain rules that it uses for the durable interval. A fresh result includes the native observation time and advances elapsed in-game time. It drops back to the committed span when the sample expires, and the next full report replaces the estimate. [Overview measurement contract](docs/api.md#private-overview-measurements) · [phBot character data](https://plugins.phbot.org/phbot-api/character)
+
+Regressions are written for a level baseline with rollover, same-job progress, job changes, a kill-counter reset, spent SP, losses in carried gold, an invalid sample clock, grant loss and replacement by the matching full report. In the final pass, measure the browser update delay and compare gain and elapsed-time reset windows with the reference and native readings, including a full-report stall, a different installation and a relog. [Reference Live Details](FEATURES.md#character-page-layout-and-nested-controls)
+
 #### Map controls and events in the saved language — 2026-12-01
 
 The World map, character map and roster Live panel now use the saved language for focus, layers, pan and zoom, marker labels, waypoints, event filters, report ages and draft recovery. The World map guide also follows the saved language. Character, zone, player, monster and item names retain their native text. Coordinate readouts label the axes and use local decimal formatting. Map and event requests continue to use exact native region IDs and the existing numerics. [Map API](docs/api.md#private-2d-map)

@@ -364,7 +364,7 @@ export function OverviewLayout({ character, cards }: { character: Character; car
   const visible = board.filter((block) => block.visible);
   const measure = visible.some((block) => needsMetrics(block.kind)
     || block.tiles?.some((tile) => tile.visible && needsMetrics(tile.kind)));
-  const measurements = useOverviewMetrics(id, measure);
+  const measurements = useOverviewMetrics(id, measure, character.online);
   const failure = save.error ?? query.error;
   if (query.isPending) return <p role="status">Loading Overview layout…</p>;
   const sample = measurements.error ? undefined : measurements.data;

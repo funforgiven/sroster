@@ -16,15 +16,16 @@ export type OverviewMetrics = {
   start: number | null;
   at: number;
   fresh: boolean;
+  observed_at?: number;
   values: ObservedValues | null;
 };
 
-export function useOverviewMetrics(character: number, enabled = true) {
+export function useOverviewMetrics(character: number, enabled: boolean, live: boolean) {
   return useQuery({
-    queryKey: ["overview-metrics", character],
-    queryFn: () => api<OverviewMetrics>(`/api/characters/${character}/overview-metrics`),
+    queryKey: ["overview-metrics", character, live],
+    queryFn: ({ signal }) => api<OverviewMetrics>(`/api/characters/${character}/overview-metrics${live ? "?live=true" : ""}`, { signal }),
     enabled,
-    refetchInterval: enabled ? 20000 : false,
+    refetchInterval: enabled ? (live ? 2000 : 20000) : false,
     meta: { characterAccess: true },
   });
 }

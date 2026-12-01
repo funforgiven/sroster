@@ -570,6 +570,25 @@ pub struct Previous {
     pub kills: Option<i64>,
 }
 
+impl Previous {
+    pub(crate) fn measured(at: i64, latest: &Value) -> Self {
+        Self {
+            at,
+            level: latest["level"].as_i64(),
+            xp: latest["xp"].as_f64(),
+            max_xp: latest["max_xp"].as_f64(),
+            sp: latest["sp"].as_f64(),
+            gold: latest["gold"].as_i64(),
+            kills: latest["kill_count"].as_i64(),
+            job_level: latest["job_level"].as_i64(),
+            job_type: latest["job_type"].as_str().map(str::to_owned),
+            job_xp: latest["job_xp"].as_i64(),
+            job_max_xp: latest["job_max_xp"].as_i64(),
+            ..Self::default()
+        }
+    }
+}
+
 pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -> Result<bool> {
     if report.version != 1
         || report.at.abs_diff(now) > REPORT_CLOCK_SKEW as u64
@@ -591,16 +610,13 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         params![owner,report.server,report.name], |r| {
             let raw:String=r.get(4)?;
             let latest:Value=serde_json::from_str(&raw).map_err(|e|rusqlite::Error::FromSqlConversionFailure(4,rusqlite::types::Type::Text,Box::new(e)))?;
-            Ok(Previous{installation:r.get(5)?,at:r.get(0)?,received:r.get(1)?,xp_samples:r.get(2)?,account:r.get(3)?,
+            Ok(Previous{installation:r.get(5)?,received:r.get(1)?,xp_samples:r.get(2)?,account:r.get(3)?,
                 dead:latest["dead"].as_bool(),botting:latest["botting"].as_bool(),botting_since:latest["botting_since"].as_i64(),
                 tracing:latest["tracing"].as_bool(),
-                level:latest["level"].as_i64(),gold:latest["gold"].as_i64(),bank_gold:latest["bank_gold"].as_i64(),
+                bank_gold:latest["bank_gold"].as_i64(),
                 guild:latest["guild"].as_str().map(str::to_owned),
-                job_level:latest["job_level"].as_i64(),job_type:latest["job_type"].as_str().map(str::to_owned),
-                job_xp:latest["job_xp"].as_i64(),job_max_xp:latest["job_max_xp"].as_i64(),
                 game_session:r.get(6)?,overview_since:latest["overview_since"].as_i64(),
-                xp:latest["xp"].as_f64(),max_xp:latest["max_xp"].as_f64(),
-                sp:latest["sp"].as_f64(),kills:latest["kill_count"].as_i64()})
+                ..Previous::measured(r.get(0)?,&latest)})
         }
     ).optional()?;
     if previous.is_none()

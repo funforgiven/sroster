@@ -11,7 +11,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
     let measurements = Measurements::default();
     let reporter = || Reporter { installation: 1, account: None, session: "c".repeat(32), credential: "test".into() };
     let sample = |sequence, received| Sample {
-        reporter: reporter(), at: 25, sequence, teleport: 0, received,
+        reporter: reporter(), at: 25, observed_at: Some(26), sequence, teleport: 0, received,
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
         party: Some(Vec::new()),
         values: values(json!({"hp":38}).as_object().unwrap().clone()),
@@ -28,6 +28,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
         assert!(!latest[&1].current(&reporter(), 25));
         assert!(latest[&1].point.is_none() && latest[&1].values.is_empty());
         assert!(latest[&1].party.is_none());
+        assert!(latest[&1].observed_at.is_none());
     }
     measurements.record(1, sample(3, Instant::now()));
     assert!(changes.has_changed().unwrap());
@@ -166,7 +167,7 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     assert_eq!(frame(&mut socket, 1000).await, json!([]));
     let sample = |sequence, party| Sample {
         reporter: Reporter { installation: 1, account: None, session: session.clone(), credential: "test".into() },
-        at, sequence, teleport: 0, received: Instant::now(),
+        at, observed_at: None, sequence, teleport: 0, received: Instant::now(),
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
         party: Some(serde_json::from_value(party).unwrap()),
         values: values(json!({"hp":38,"xp":15,"max_xp":100}).as_object().unwrap().clone()),

@@ -92,12 +92,14 @@ class PublisherTests(unittest.TestCase):
             thread.return_value.is_alive.return_value = False
             publisher.tick(self.config, 1)
             upload = thread.call_args.kwargs["args"][1]
-            self.assertEqual({key: value for key, value in upload.items() if key != "values"}, {
+            self.assertEqual({key: value for key, value in upload.items() if key not in ("values", "observed_at")}, {
                 "server": "Legion", "name": "Blade", "at": 50,
                 "game_session": plugin.game_session_id(plugin.game_epoch),
                 "sequence": 1, "teleport": 0, "position": native, "party": [],
             })
             self.assertEqual(upload["values"]["hp"], 100)
+            self.assertLess(abs(upload["observed_at"] - time.time()), 2)
+            self.assertEqual(upload["values"]["job_type"], "Hunter")
             self.assertEqual(upload["values"]["xp"], 20)
             self.assertEqual(upload["values"]["potions"], {"hp": 19, "mp": 0})
             self.assertEqual(upload["values"]["buffs"], ["Shield"])

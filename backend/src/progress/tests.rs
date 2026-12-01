@@ -158,6 +158,92 @@ async fn overview_metrics_use_only_the_current_observed_login_and_visible_accoun
     assert_eq!(api.oneshot(request()).await.unwrap().status(), 404);
 }
 
+#[tokio::test]
+async fn live_overview_adds_one_provisional_interval_and_replaces_it_at_the_next_report() {
+    let (_temp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", crate::auth::random());
+    let hash = crate::auth::digest(&credential);
+    let first = Utc::now().timestamp() - 64;
+    let at = first + 60;
+    let observed = at + 10;
+    let session = "a".repeat(32);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [first - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, payload: serde_json::Value| {
+        api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap().status()
+    };
+    let request = |query: &str| Request::get(format!("/api/characters/1/overview-metrics{query}"))
+        .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap();
+    let read = async |query: &str| {
+        let response = api.clone().oneshot(request(query)).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<serde_json::Value>(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+    };
+    let report = |anchor, values: &serde_json::Value| {
+        let mut payload = json!({"version":1,"server":"Legion","name":"Blade","at":anchor,
+            "game_session":session,"game_account_id":17});
+        payload.as_object_mut().unwrap().extend(values.as_object().unwrap().clone());
+        payload
+    };
+    let latest = json!({"level":6,"xp":30,"max_xp":200,"sp":51,"kill_count":3,"gold":115,
+        "job_type":"Trader","job_level":2,"job_xp":25,"job_max_xp":200});
+    let upload = |sequence, sample_at, values| json!({"server":"Legion","name":"Blade","at":at,
+        "game_session":session,"sequence":sequence,"teleport":0,"observed_at":sample_at,"values":values});
+    let path = "/v1/telemetry/live";
+    assert_eq!(publish("/v1/report", report(first, &json!({"level":5,"xp":80,"max_xp":100,"sp":50,
+        "kill_count":10,"gold":100,"job_type":"Trader","job_level":1,"job_xp":90,"job_max_xp":100}))).await, 204);
+    assert_eq!(publish("/v1/report", report(at, &json!({"level":6,"xp":10,"max_xp":200,"sp":53,
+        "kill_count":11,"gold":120,"job_type":"Trader","job_level":2,"job_xp":5,"job_max_xp":200}))).await, 204);
+    let saved = read("").await;
+    assert_eq!(read("?live=true").await, saved);
+    assert_eq!(publish(path, upload(1, at - 1, latest.clone())).await, 204);
+    assert_eq!(read("?live=true").await, saved);
+
+    let mut other_job = latest.clone();
+    other_job["job_type"] = json!("Hunter");
+    assert_eq!(publish(path, upload(2, observed, other_job)).await, 204);
+    let switched = read("?live=true").await;
+    assert_eq!(switched["observed_at"], observed);
+    assert_eq!(switched["values"]["job_xp_gained"], 15);
+    assert!(switched["values"]["job_xp_per_hour"].is_null());
+
+    assert_eq!(publish(path, upload(3, observed, latest.clone())).await, 204);
+    let projected = read("?live=true").await;
+    assert_eq!(read("").await, saved);
+    assert_eq!(projected["start"], first);
+    assert_eq!(projected["at"], at);
+    assert_eq!(projected["observed_at"], observed);
+    for (field, expected) in [
+        ("in_game_time", 70.0), ("xp_gained", 50.0), ("xp_percent_gained", 35.0), ("sp_gained", 3.0),
+        ("gold_gained", 15.0), ("kill_count", 1.0), ("job_xp_gained", 35.0), ("job_xp_percent_gained", 22.5),
+        ("job_xp_percent_per_hour", 22.5 * 3600.0 / 70.0),
+    ] {
+        assert!((projected["values"][field].as_f64().unwrap() - expected).abs() < 1e-8, "{field}");
+    }
+    assert_eq!(publish("/v1/report", report(observed, &latest)).await, 204);
+    let committed = read("?live=true").await;
+    assert!(committed.get("observed_at").is_none());
+    assert_eq!(committed["at"], observed);
+    for (field, expected) in projected["values"].as_object().unwrap() {
+        let actual = &committed["values"][field];
+        if let Some(expected) = expected.as_f64() {
+            assert!((actual.as_f64().unwrap() - expected).abs() < 1e-8, "{field}");
+        } else {
+            assert_eq!(actual, expected, "{field}");
+        }
+    }
+
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?; Ok(()) }).await.unwrap();
+    assert_eq!(api.oneshot(request("?live=true")).await.unwrap().status(), 404);
+}
+
 #[test]
 fn same_job_raw_gain_is_available_when_the_level_fraction_is_unknown() {
     let previous = Previous { job_level: Some(2), job_type: Some("Trader".into()), job_xp: Some(5), ..Default::default() };

@@ -70,7 +70,7 @@ function Live({ character }: { character: Character }) {
   const xpPercentValue = typeof character.xp_percent === "number" ? character.xp_percent : undefined;
   const jobPercent = typeof jobXp === "number" && typeof maxJobXp === "number" && maxJobXp > 0 && jobXp <= maxJobXp
     ? 100 * jobXp / maxJobXp : undefined;
-  const run = useOverviewMetrics(character.id);
+  const run = useOverviewMetrics(character.id, true, character.online);
   const gains = run.isError ? null : run.data?.values;
   const now = Math.floor(Date.now() / 1000);
   function skillPointReading(native: number | undefined, observed: unknown) {

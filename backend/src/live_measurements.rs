@@ -43,6 +43,7 @@ pub struct Upload {
     game_session: String,
     sequence: u64,
     teleport: u64,
+    observed_at: Option<i64>,
     position: Option<Point>,
     party: Option<Vec<Marker>>,
     #[serde(default)]
@@ -68,6 +69,7 @@ struct Reporter {
 struct Sample {
     reporter: Reporter,
     at: i64,
+    observed_at: Option<i64>,
     sequence: u64,
     teleport: u64,
     received: Instant,
@@ -84,6 +86,7 @@ impl Sample {
     fn retain_sequence(&mut self) -> bool {
         let age = self.received.elapsed();
         if age >= MAX_AGE {
+            self.observed_at = None;
             self.point = None;
             self.party = None;
             self.values.clear();
@@ -115,7 +118,7 @@ pub struct Scope {
 
 impl Measurements {
     // The caller has already authorized the character in this database snapshot.
-    pub(crate) fn current_position(&self, db: &Connection, id: i64) -> Result<Option<Point>> {
+    fn current<T>(&self, db: &Connection, id: i64, select: impl FnOnce(&Sample) -> Option<T>) -> Result<Option<T>> {
         let reporter = db.query_row(&format!(
             "SELECT c.installation_id,c.account_id,f.session,i.credential_digest,c.reported_at
              FROM sroster_character c
@@ -127,7 +130,15 @@ impl Measurements {
         }, row.get::<_, i64>(4)?))).optional()?;
         let Some((reporter, at)) = reporter else { return Ok(None) };
         let latest = self.latest.lock().unwrap();
-        Ok(latest.get(&id).filter(|sample| sample.current(&reporter, at)).and_then(|sample| sample.point))
+        Ok(latest.get(&id).filter(|sample| sample.current(&reporter, at)).and_then(select))
+    }
+
+    pub(crate) fn current_position(&self, db: &Connection, id: i64) -> Result<Option<Point>> {
+        self.current(db, id, |sample| sample.point)
+    }
+
+    pub(crate) fn current_observation(&self, db: &Connection, id: i64) -> Result<Option<(i64, Value)>> {
+        self.current(db, id, |sample| Some((sample.observed_at?, Value::Object(sample.values.clone()))))
     }
 
     fn record(&self, id: i64, sample: Sample) {
@@ -190,6 +201,7 @@ fn values(mut values: Map<String, Value>) -> Map<String, Value> {
         "hp" | "hp_max" | "mp" | "mp_max" | "xp" | "max_xp" | "job_xp" | "job_max_xp"
         | "gold" | "sp" | "kill_count" => value.as_u64().is_some_and(|n| n <= 9_007_199_254_740_991),
         "dead" => value.is_boolean(),
+        "job_type" => value.as_str().is_some_and(|job| label(job, 120)),
         _ => false,
     });
     if !input.is_empty() {
@@ -238,7 +250,10 @@ pub async fn ingest(
         }
         measurements.record(id, Sample {
             reporter: Reporter { installation, account, session: upload.game_session, credential: hash },
-            at: upload.target.at, sequence: upload.sequence, teleport: upload.teleport,
+            at: upload.target.at, observed_at: upload.observed_at.filter(|at| {
+                (1..=ONLINE_SECONDS).contains(&at.saturating_sub(upload.target.at))
+                    && at.abs_diff(chrono::Utc::now().timestamp()) <= REPORT_CLOCK_SKEW as u64
+            }), sequence: upload.sequence, teleport: upload.teleport,
             received: Instant::now(), point, party: upload.party, values,
         });
         Ok(())
