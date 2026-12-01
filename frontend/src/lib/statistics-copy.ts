@@ -35,6 +35,7 @@ export const statisticsCopy = {
   characterStatistics: ["Character statistics", "Karakter istatistikleri", "Charakterstatistik", "Estadísticas del personaje", "Estatísticas do personagem"],
   liveStatistics: ["Live statistics", "Canlı istatistikler", "Live-Statistik", "Estadísticas en directo", "Estatísticas em tempo real"],
   statisticsHistory: ["Statistics history", "İstatistik geçmişi", "Statistikverlauf", "Historial de estadísticas", "Histórico de estatísticas"],
+  sessionActivity: ["Session: kills, drops, deaths", "Oturum: öldürme, düşen, ölüm", "Sitzung: Abschüsse, Beute, Tode", "Sesión: bajas, botín, muertes", "Sessão: abates, espólios, mortes"],
   level: ["Level", "Seviye", "Stufe", "Nivel", "Nível"],
   jobLevel: ["Job level", "Meslek seviyesi", "Berufsstufe", "Nivel de oficio", "Nível da profissão"],
   killCount: ["Kill count", "Öldürme sayısı", "Abschusszahl", "Número de bajas", "Número de abates"],

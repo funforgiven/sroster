@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
+import { DivergingBarChart } from "./components/charts";
 import { api } from "./lib/api";
 import { goldAmount as amount, goldComponents, type GoldComponents } from "./lib/gold";
 import { formatHistoryDay } from "./lib/history-day";
@@ -48,33 +49,24 @@ type Basis = keyof typeof measures;
 function GoldByDay({ days }: Pick<GoldHistory, "days">) {
   const locale = useLocale();
   const t = useCopy(goldHistoryCopy);
-  const maximum = Math.max(1, ...days.map((d) => Math.abs(d.change ?? 0)));
   return (
-    <section className="panel">
+    <section className="panel stack">
       <h2>{t("byDay")}</h2>
-      <figure aria-label={t("dailyChanges")} className="gold-chart">
-        {days.map((d) => (
-          <div
-            className="gold-chart-day"
-            key={d.date}
-            title={`${formatHistoryDay(d.date, locale)} · ${amount(d.change, locale)}`}
-          >
-            {d.change !== null && (
-              <span
-                className={d.change < 0 ? "spend" : "gain"}
-                style={{
-                  height:
-                    Math.max(1, (Math.abs(d.change) / maximum) * 49) + "%",
-                }}
-              />
-            )}
-          </div>
-        ))}
-      </figure>
-      <div className="gold-axis">
-        <time dateTime={days[0].date}>{formatHistoryDay(days[0].date, locale)}</time>
-        <time dateTime={days[days.length - 1].date}>{formatHistoryDay(days[days.length - 1].date, locale)}</time>
-      </div>
+      <DivergingBarChart
+        items={days}
+        valueOf={(day) => day.change}
+        formatDay={(date) => formatHistoryDay(date, locale)}
+        formatValue={(value) => amount(value, locale)}
+        tooltipMeta={(day) => {
+          const parts = [`${t("measured")}: ${day.measured_characters.toLocaleString(locale)}`];
+          if (day.partial_baselines > 0) {
+            parts.push(`${t("partial")}: ${day.partial_baselines.toLocaleString(locale)}`);
+          }
+          return parts.join(" · ");
+        }}
+        locale={locale}
+        ariaLabel={t("dailyChanges")}
+      />
       <details>
         <summary>{t("dailyAmounts")}</summary>
         <div className="table-scroll">

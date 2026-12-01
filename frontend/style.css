@@ -33,6 +33,11 @@
   --loss: #b2483a;
   --map-background: #e8eef0;
   --map-grid: #c8d4d8;
+  --chart-1: var(--mint);
+  --chart-2: var(--sky);
+  --chart-3: var(--gold);
+  --chart-4: var(--danger);
+  --chart-5: var(--lilac);
   --control-height: 2.25rem;
   --control-radius: 0.5rem;
   --panel-radius: 0.7rem;

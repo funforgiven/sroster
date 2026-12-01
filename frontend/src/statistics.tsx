@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./lib/api";
 import { Button } from "./components/ui/button";
+import { HourlyBarChart, TimeSeriesChart, type ChartSeries } from "./components/charts";
 import type { Mark } from "./history-mark";
 import { copyFor, useLocale } from "./lib/locale";
 import { statisticsCopy } from "./lib/statistics-copy";
@@ -40,72 +41,12 @@ const ranges = {
   "30d": "days30",
 } as const;
 
-function Chart({ metric, buckets }: { metric: Metric; buckets: Bucket[] }) {
-  const locale = useLocale();
-  const t = copyFor(statisticsCopy, locale);
-  const { number, percent } = formatStatistics(locale);
-  const ping = metric === "ping_ms";
-  const format = ping ? (value: unknown) => formatPing(value, locale) : metric === "xp_percent_per_hour" ? percent : number;
-  const values = buckets.flatMap((bucket) => {
-    const value = bucket[metric];
-    return value == null ? [] : [value];
-  });
-  const name = t(metrics[metric]);
-  if (!values.length)
-    return (
-      <figure className="statistics-chart">
-        <figcaption>{name}</figcaption>
-        <p>{t("noMeasurements")}</p>
-      </figure>
-    );
-  const low = Math.min(...values),
-    high = Math.max(...values);
-  const extent = { low: format(low), high: format(high) };
-  const x = (index: number) =>
-    4 + (index / Math.max(1, buckets.length - 1)) * 232;
-  const y = (value: number) =>
-    high === low ? 35 : 65 - ((value - low) / (high - low)) * 60;
-  let path = "";
-  let previous = false;
-  for (const [index, bucket] of buckets.entries()) {
-    const value = bucket[metric];
-    if (value != null)
-      path += (previous ? " L" : " M") + x(index) + " " + y(value);
-    previous = value != null;
-  }
-  return (
-    <figure className="statistics-chart">
-      <figcaption>{name}</figcaption>
-      {ping && <p>{t("gameHostRoundTrip")}</p>}
-      <svg
-        role="img"
-        aria-label={t("chartExtent", { metric: name, ...extent })}
-        viewBox="0 0 240 70"
-      >
-        <path
-          d={path.trim()}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-        />
-        {buckets.map((bucket, index) => {
-          const value = bucket[metric];
-          return value == null ? null : (
-            <circle key={bucket.at} cx={x(index)} cy={y(value)} r="2" fill="currentColor">
-              <title>
-                {new Date(bucket.at * 1000).toLocaleString(locale)} · {format(value)}
-                {ping && bucket.ping_max_ms != null &&
-                  ` · ${t("pingCoverage", { peak: format(bucket.ping_max_ms), count: number(bucket.ping_samples) })}`}
-              </title>
-            </circle>
-          );
-        })}
-      </svg>
-      <small>
-        {t("extremes", extent)}
-      </small>
-    </figure>
-  );
+function rangeSummary(values: number[], format: (v: unknown) => string) {
+  if (!values.length) return undefined;
+  return {
+    low: format(Math.min(...values)),
+    high: format(Math.max(...values)),
+  };
 }
 
 export function LiveExperienceChart({ id }: { id: number }) {
@@ -123,16 +64,42 @@ export function LiveExperienceChart({ id }: { id: number }) {
   if (query.error) return <p role="alert" lang="en">{query.error.message}</p>;
   if (!query.data) return <p role="status" lang={locale}>{t("loadingToday")}</p>;
   const buckets = query.data.buckets;
-  return <section className="panel" lang={locale} aria-label={t("todayRate")}>
-    <Chart metric="xp_percent_per_hour" buckets={buckets} />
-    <details>
-      <summary>{t("hourlyRates")}</summary>
-      <dl>{buckets.map(({ at, xp_percent_per_hour }) => <div key={at}>
-        <dt><time dateTime={new Date(at * 1000).toISOString()}>{formatStatisticsHour(at, locale, timezone)}</time></dt>
-        <dd>{percent(xp_percent_per_hour)}</dd>
-      </div>)}</dl>
-    </details>
-  </section>;
+  const numeric = buckets.flatMap((b) =>
+    typeof b.xp_percent_per_hour === "number" && Number.isFinite(b.xp_percent_per_hour)
+      ? [b.xp_percent_per_hour]
+      : [],
+  );
+  const extent = rangeSummary(numeric, percent);
+  return (
+    <HourlyBarChart
+      title={t("xpPercentHour")}
+      items={buckets.map((bucket) => ({ at: bucket.at, value: bucket.xp_percent_per_hour }))}
+      locale={locale}
+      timeZone={timezone}
+      formatValue={percent}
+      formatHourLabel={(at) => formatStatisticsHour(at, locale, timezone)}
+      summary={extent ? t("extremes", extent) : undefined}
+      emptyMessage={t("noMeasurements")}
+      ariaLabel={extent ? t("chartExtent", { metric: t("xpPercentHour"), ...extent }) : t("todayRate")}
+      footer={
+        <details>
+          <summary>{t("hourlyRates")}</summary>
+          <dl>
+            {buckets.map(({ at, xp_percent_per_hour }) => (
+              <div key={at}>
+                <dt>
+                  <time dateTime={new Date(at * 1000).toISOString()}>
+                    {formatStatisticsHour(at, locale, timezone)}
+                  </time>
+                </dt>
+                <dd>{percent(xp_percent_per_hour)}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      }
+    />
+  );
 }
 
 export function HistoryCharts({ id, initialMark, markSelection, active = true }: {
@@ -171,37 +138,102 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
           new URLSearchParams(mark ? { mark } : { range: period }),
       ),
   });
+
+  const buckets = query.data?.buckets ?? [];
+  const metricValues = (metric: Metric) =>
+    buckets.flatMap((bucket) => {
+      const value = bucket[metric];
+      return typeof value === "number" && Number.isFinite(value) ? [value] : [];
+    });
+
+  const xpExtent = rangeSummary(metricValues("xp_percent_per_hour"), percent);
+  const spExtent = rangeSummary(metricValues("sp_per_hour"), number);
+  const levelExtent = rangeSummary(metricValues("level"), number);
+  const goldExtent = rangeSummary(metricValues("gold"), number);
+  const pingValues = metricValues("ping_ms");
+  const pingExtent = rangeSummary(pingValues, (v) => formatPing(v, locale));
+  const hasPingPeak = buckets.some(
+    (b) => typeof b.ping_max_ms === "number" && b.ping_max_ms !== b.ping_ms,
+  );
+
+  const sessionSeries: ChartSeries<Bucket>[] = [
+    { key: "kills", label: t("kills"), color: "var(--chart-1)", value: (b) => b.kills, format: number },
+    { key: "drops", label: t("drops"), color: "var(--chart-2)", value: (b) => b.drops, format: number },
+    { key: "rare_drops", label: t("rareDrops"), color: "var(--chart-3)", value: (b) => b.rare_drops, format: number },
+    { key: "deaths", label: t("deaths"), color: "var(--chart-4)", value: (b) => b.deaths, format: number },
+  ];
+
+  const pingSeries: ChartSeries<Bucket>[] = [
+    {
+      key: "ping_ms",
+      label: t("ping"),
+      color: "var(--chart-5)",
+      value: (b) => b.ping_ms,
+      format: (v) => formatPing(v, locale),
+      area: true,
+    },
+    ...(hasPingPeak
+      ? [
+          {
+            key: "ping_max_ms",
+            label: t("ping"),
+            color: "var(--chart-5)",
+            value: (b: Bucket) => b.ping_max_ms,
+            format: (v: number | null | undefined) => formatPing(v, locale),
+            dashed: true,
+            area: false,
+            optional: true,
+            inTooltip: false,
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <>
-      <div className="actions">
-        {Object.entries(ranges).map(([p, title]) => (
-          <Button
-            key={p}
-            variant={!mark && p === period ? "default" : "outline"}
-            aria-pressed={!mark && p === period}
-            onClick={() => { changeMark(undefined); setPeriod(p); }}
-          >
-            {t(title)}
-          </Button>
-        ))}
-        {(available.length > 0 || mark) && (
-          <label>
-            {t("sinceMark")}{" "}
-            <select
-              value={mark ?? ""}
-              onChange={(e) => changeMark(e.target.value || undefined)}
-            >
-              <option value="">{t("chooseMark")}</option>
-              {mark && !available.some((m) => m.id === mark) && (
-                <option value={mark}>{t("selectedMark")}</option>
-              )}
-              {available.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} · {moment(m.at)}
-                </option>
-              ))}
-            </select>
-          </label>
+    <div className="stack">
+      <div className="row">
+        <div className="actions">
+          <div className="segmented" role="group" aria-label={t("statisticsHistory")}>
+            {Object.entries(ranges).map(([p, title]) => (
+              <Button
+                key={p}
+                size="sm"
+                variant="ghost"
+                aria-pressed={!mark && p === period}
+                onClick={() => {
+                  changeMark(undefined);
+                  setPeriod(p);
+                }}
+              >
+                {t(title)}
+              </Button>
+            ))}
+          </div>
+          {(available.length > 0 || mark) && (
+            <label className="actions">
+              <small className="muted">{t("sinceMark")}</small>
+              <select
+                value={mark ?? ""}
+                onChange={(e) => changeMark(e.target.value || undefined)}
+              >
+                <option value="">{t("chooseMark")}</option>
+                {mark && !available.some((m) => m.id === mark) && (
+                  <option value={mark}>{t("selectedMark")}</option>
+                )}
+                {available.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} · {moment(m.at)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        {query.data && (
+          <small className="muted">
+            {moment(query.data.start)} – {moment(query.data.end)} ·{" "}
+            {t("minPerPoint", { minutes: number(query.data.bucket_seconds / 60) })}
+          </small>
         )}
       </div>
       {marks.error && <p role="alert" lang="en">{marks.error.message}</p>}
@@ -211,19 +243,121 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
         <p role="status">{t("loadingStatistics")}</p>
       ) : (
         <>
-          <p>
-            {moment(query.data.start)} – {moment(query.data.end)} ·{" "}
-            {t("minPerPoint", { minutes: number(query.data.bucket_seconds / 60) })}
-          </p>
           <div className="statistics-charts">
-            {keys.map((metric) => (
-              <Chart
-                key={metric}
-                metric={metric}
-                buckets={query.data.buckets}
-              />
-            ))}
+            <TimeSeriesChart
+              title={t("xpPercentHour")}
+              items={buckets}
+              series={[
+                {
+                  key: "xp_percent_per_hour",
+                  label: t("xpPercentHour"),
+                  color: "var(--chart-1)",
+                  value: (b) => b.xp_percent_per_hour,
+                  format: percent,
+                },
+              ]}
+              locale={locale}
+              axisKind="percent"
+              scaleOptions={{ zeroFloor: true }}
+              summary={xpExtent ? t("extremes", xpExtent) : undefined}
+              emptyMessage={t("noMeasurements")}
+              ariaLabel={xpExtent ? t("chartExtent", { metric: t("xpPercentHour"), ...xpExtent }) : t("xpPercentHour")}
+            />
+
+            <TimeSeriesChart
+              title={t("spHour")}
+              items={buckets}
+              series={[
+                {
+                  key: "sp_per_hour",
+                  label: t("spHour"),
+                  color: "var(--chart-2)",
+                  value: (b) => b.sp_per_hour,
+                  format: number,
+                },
+              ]}
+              locale={locale}
+              axisKind="number"
+              scaleOptions={{ zeroFloor: false }}
+              summary={spExtent ? t("extremes", spExtent) : undefined}
+              emptyMessage={t("noMeasurements")}
+              ariaLabel={spExtent ? t("chartExtent", { metric: t("spHour"), ...spExtent }) : t("spHour")}
+            />
+
+            <TimeSeriesChart
+              title={t("level")}
+              items={buckets}
+              series={[
+                {
+                  key: "level",
+                  label: t("level"),
+                  color: "var(--chart-5)",
+                  value: (b) => b.level,
+                  format: number,
+                },
+              ]}
+              locale={locale}
+              axisKind="number"
+              scaleOptions={{ zeroFloor: false, integer: true }}
+              summary={levelExtent ? t("extremes", levelExtent) : undefined}
+              emptyMessage={t("noMeasurements")}
+              ariaLabel={levelExtent ? t("chartExtent", { metric: t("level"), ...levelExtent }) : t("level")}
+            />
+
+            <TimeSeriesChart
+              title={t("carriedGold")}
+              items={buckets}
+              series={[
+                {
+                  key: "gold",
+                  label: t("carriedGold"),
+                  color: "var(--chart-3)",
+                  value: (b) => b.gold,
+                  format: number,
+                },
+              ]}
+              locale={locale}
+              axisKind="number"
+              scaleOptions={{ zeroFloor: false }}
+              summary={goldExtent ? t("extremes", goldExtent) : undefined}
+              emptyMessage={t("noMeasurements")}
+              ariaLabel={goldExtent ? t("chartExtent", { metric: t("carriedGold"), ...goldExtent }) : t("carriedGold")}
+            />
+
+            <TimeSeriesChart
+              title={t("sessionActivity")}
+              items={buckets}
+              series={sessionSeries}
+              locale={locale}
+              axisKind="number"
+              scaleOptions={{ zeroFloor: true, integer: true }}
+              toggleable
+              emptyMessage={t("noMeasurements")}
+              ariaLabel={t("sessionActivity")}
+            />
+
+            <TimeSeriesChart
+              title={t("ping")}
+              subtitle={t("gameHostRoundTrip")}
+              items={buckets}
+              series={pingSeries}
+              locale={locale}
+              axisKind="ms"
+              scaleOptions={{ zeroFloor: true }}
+              summary={pingExtent ? t("extremes", pingExtent) : undefined}
+              emptyMessage={t("noMeasurements")}
+              ariaLabel={pingExtent ? t("chartExtent", { metric: t("ping"), ...pingExtent }) : t("ping")}
+              tooltipNote={(bucket) =>
+                bucket.ping_max_ms != null
+                  ? t("pingCoverage", {
+                      peak: formatPing(bucket.ping_max_ms, locale),
+                      count: number(bucket.ping_samples),
+                    })
+                  : null
+              }
+            />
           </div>
+
           <details>
             <summary>{t("coverage")}</summary>
             <div className="table-scroll">
@@ -238,7 +372,7 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
                   </tr>
                 </thead>
                 <tbody>
-                  {query.data.buckets.map((b) => (
+                  {buckets.map((b) => (
                     <tr key={b.at}>
                       <td><time dateTime={new Date(b.at * 1000).toISOString()}>{moment(b.at)}</time></td>
                       <td>{number(b.samples)}</td>
@@ -253,7 +387,7 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
           </details>
         </>
       )}
-    </>
+    </div>
   );
 }
 
