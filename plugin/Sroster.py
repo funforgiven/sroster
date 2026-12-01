@@ -4938,11 +4938,14 @@ def party_loot_receipt(config, me, data):
 ENTITY_SPAWN, ENTITY_DESPAWN = 0x3015, 0x3016
 ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA = 0x3017, 0x3018, 0x3019
 ENTITY_MOVE, ENTITY_STOP = 0xB021, 0xB023
+ENTITY_GAIT, ENTITY_SPEED, ENTITY_RIDE = 0x30BF, 0x30D0, 0xB0CB
 PLAYER_MODELS = ("CHAR_CH_MAN_", "CHAR_CH_WOMAN_", "CHAR_EU_MAN_", "CHAR_EU_WOMAN_")
-MAX_ENTITY_GROUP_BYTES, MAX_ENTITY_GROUP_ROWS, MAX_SPAWN_PLAYERS = 262144, 1024, 512
+MAX_ENTITY_GROUP_BYTES, MAX_ENTITY_GROUP_ROWS, MAX_SPAWN_ACTORS = 262144, 1024, 512
 SpawnPoint = namedtuple("SpawnPoint", "region x y")
 SpawnLeg = namedtuple("SpawnLeg", "destination duration started")
-SpawnPlayer = namedtuple("SpawnPlayer", "name guild gear position speed leg")
+SpawnMotion = namedtuple("SpawnMotion", "position speeds running leg")
+SpawnPlayer = namedtuple("SpawnPlayer", "name guild gear mount")
+UNKNOWN_SPAWN_MOTION = SpawnMotion(None, (None, None), None, None)
 
 
 @lru_cache(maxsize=2048)
@@ -5029,8 +5032,8 @@ def start_spawn_leg(origin, destination, speed, now):
     return SpawnLeg(destination, duration, now)
 
 
-def current_spawn_point(player, now):
-    start, leg = player.position, player.leg
+def current_spawn_point(motion, now):
+    start, leg = motion.position, motion.leg
     if leg is None:
         return start
     elapsed = max(0, now - leg.started)
@@ -5041,6 +5044,37 @@ def current_spawn_point(player, now):
     y = start.y + (leg.destination.y - start.y) * fraction
     if (region := outdoor_map_region(x, y)) is not None:
         return SpawnPoint(region, x, y)
+
+
+def spawn_speeds(walk, run):
+    return tuple(speed / 10 if math.isfinite(speed) and speed > 0 else None for speed in (walk, run))
+
+
+def current_spawn_speed(motion):
+    if motion.running in (0, 1):
+        return motion.speeds[motion.running]
+
+
+def spawn_motion(reader, now):
+    uid, region, local_x, _, local_y, _, has_destination, running = reader.unpack("IHfffHBB")
+    if not uid or not region or has_destination not in (0, 1):
+        raise ValueError("Unsupported mover header")
+    destination = None
+    if has_destination:
+        destination = spawn_destination(reader)
+        moving = True
+    else:
+        command, _ = reader.unpack("BH")
+        moving = bool(command & 1)
+    reader.take(4)  # Life and stance.
+    walk, run, _ = reader.unpack("fff")
+    speeds = spawn_speeds(walk, run)
+    if reader.unpack("B")[0]:
+        raise ValueError("Inline buff widths require native skill metadata")
+    point = spawn_point(region, local_x, local_y)
+    motion = SpawnMotion(point, speeds, running, None)
+    leg = start_spawn_leg(point, destination, current_spawn_speed(motion), now)
+    return uid, motion._replace(position=point if not moving or leg is not None else None, leg=leg)
 
 
 def read_spawn_move(data):
@@ -5074,39 +5108,41 @@ def read_spawn_move(data):
         return None
 
 
-def read_player_spawn(data, offset, now):
+def read_actor_spawn(data, offset, now):
     reader = PlayerSpawnReader(data, offset)
     try:
         model, = reader.unpack("I")
         native = spawn_catalog(game_epoch, "get_monster", model) if model else None
         code = native.get("servername") if isinstance(native, dict) else None
-        if not isinstance(code, str) or not code.startswith(PLAYER_MODELS):
+        if not isinstance(code, str):
+            return None
+        if code.startswith(("COS_C_", "COS_T_")):
+            uid, motion = spawn_motion(reader, now)
+            flags, = reader.unpack("B")
+            if flags & ~3:
+                return None  # The qualified ride and transport forms use two tail flags.
+            if flags & 1:
+                reader.text()
+            if flags & 2:
+                count, = reader.unpack("B")
+                reader.take(count)
+            if code.startswith("COS_T_"):
+                reader.text()   # Owner name.
+                reader.take(6)  # Owner job and PvP state, then owner UID.
+            return reader.offset, uid, None, motion
+        if not code.startswith(PLAYER_MODELS):
             return None
         reader.take(4)  # Scale, title, cape and automatic EXP investment.
         gear, in_job = reader.gear()
         avatars, _ = reader.gear(avatars=True)
         if reader.unpack("B")[0]:
             return None  # Mask-dependent bodies have a different layout.
-        uid, region, local_x, _, local_y, _, has_destination, run_flag = reader.unpack("IHfffHBB")
-        if not uid or not region or has_destination not in (0, 1):
-            return None
-        destination = None
-        if has_destination:
-            destination = spawn_destination(reader)
-            moving = True
-        else:
-            command, _ = reader.unpack("BH")
-            moving = bool(command & 1)
-        reader.take(4)  # Life and stance.
-        walk, run, _ = reader.unpack("fff")
-        speed = {0: walk, 1: run}.get(run_flag)
-        speed = speed / 10 if speed is not None and math.isfinite(speed) and speed > 0 else None
-        if reader.unpack("B")[0]:
-            return None  # Buff widths depend on native skill metadata.
+        uid, motion = spawn_motion(reader, now)
         name = social_label(reader.text(decode=True))
         _, _, _, riding, _ = reader.unpack("BBBBB")
-        if riding == 1:
-            reader.take(4)
+        mount = reader.unpack("I")[0] if riding == 1 else None
+        if riding not in (0, 1) or mount in (0, uid):
+            return None
         _, interaction, _ = reader.unpack("BBB")
         guild = social_label(reader.text(decode=True))
         if not in_job:
@@ -5119,10 +5155,7 @@ def read_player_spawn(data, offset, now):
         reader.take(2)  # Timer and team.
         if name is None:
             return None
-        point = spawn_point(region, local_x, local_y)
-        leg = start_spawn_leg(point, destination, speed, now)
-        player = SpawnPlayer(name, guild, gear + avatars, point if not moving or leg is not None else None, speed, leg)
-        return reader.offset, uid, player
+        return reader.offset, uid, SpawnPlayer(name, guild, gear + avatars, mount), motion
     except (ValueError, struct.error, LookupError, TypeError):
         return None
 
@@ -5132,20 +5165,24 @@ class NearbySpawns:
         self.reset()
 
     def reset(self):
-        self.players = {}
-        self.group = None
         self.characters = None
         self.reporter = None
+        self.clear_observations()
+
+    def clear_observations(self):
+        self.players = {}
+        self.player_motion = {}
+        self.vehicle_motion = {}
+        self.riders = {}
+        self.group = None
         self.observed = False
 
     def arm(self, config):
         allowed = config.get("nearby_spawn_characters") if isinstance(config, dict) else None
         self.characters = allowed if isinstance(allowed, list) else []
         if not self.characters:
-            self.players.clear()
-            self.group = None
             self.reporter = None
-            self.observed = False
+            self.clear_observations()
 
     def target(self, me):
         if me.get("server") and me.get("name") and matches(self.characters, me) and native_pick_locale(me) == VSRO:
@@ -5157,37 +5194,136 @@ class NearbySpawns:
         self.arm(config)
         current = self.target(me)
         if self.reporter is not None and self.reporter != current:
-            self.players.clear()
-            self.group = None
             self.reporter = current
-            self.observed = False
+            self.clear_observations()
         if self.observed and current is not None:
             now = time.monotonic()
             region = social_region(me.get("region"))
             rows = {}
             for uid, player in self.players.copy().items():
                 row = {"name": player.name, "guild": player.guild, "items": player.gear}
-                position = current_spawn_point(player, now)
+                motion = self.active_motion(uid, player)
+                position = current_spawn_point(motion, now)
                 if position is not None and (position.region < 0x8000 or position.region == region):
                     row.update(position._asdict())
-                    if player.leg is not None:
+                    if motion.leg is not None:
                         row["_spawn_position_estimated"] = True
                 rows[uid] = row
             return rows
 
-    def remember(self, uid, row):
-        self.players.pop(uid, None)
-        if len(self.players) >= MAX_SPAWN_PLAYERS:
-            self.players.pop(next(iter(self.players)))
-        self.players[uid] = row
+    def active_motion(self, uid, player):
+        if player.mount is None:
+            return self.player_motion.get(uid, UNKNOWN_SPAWN_MOTION)
+        if self.riders.get(player.mount) == uid:
+            return self.vehicle_motion.get(player.mount, UNKNOWN_SPAWN_MOTION)
+        return UNKNOWN_SPAWN_MOTION
+
+    def unlink(self, uid, mount):
+        if self.riders.get(mount) == uid:
+            self.riders.pop(mount)
+
+    def forget(self, uid):
+        player = self.players.pop(uid, None)
+        if player is not None:
+            self.unlink(uid, player.mount)
+            self.player_motion.pop(uid, None)
+        self.vehicle_motion.pop(uid, None)
+        self.riders.pop(uid, None)
+
+    def remember_vehicle(self, uid, motion):
+        self.vehicle_motion.pop(uid, None)
+        if len(self.vehicle_motion) >= MAX_SPAWN_ACTORS:
+            self.vehicle_motion.pop(next(iter(self.vehicle_motion)))
+        self.vehicle_motion[uid] = motion
+
+    def remember(self, uid, player, motion):
+        if player is None:
+            if uid not in self.players:
+                self.remember_vehicle(uid, motion)
+            return
+        self.forget(uid)
+        if len(self.players) >= MAX_SPAWN_ACTORS:
+            self.forget(next(iter(self.players)))
+        self.players[uid] = player
+        if player.mount is None:
+            self.player_motion[uid] = motion
+        else:
+            self.player_motion[uid] = UNKNOWN_SPAWN_MOTION._replace(running=motion.running)
+            if player.mount not in self.players:
+                self.riders[player.mount] = uid
+                self.remember_vehicle(player.mount, motion)
         self.observed = True
+
+    def set_ride(self, data):
+        if len(data) != 10 or data[0] != 1:
+            return
+        uid, mounted, mount = struct.unpack_from("<IBI", data, 1)
+        player = self.players.get(uid)
+        if player is None or mounted not in (0, 1) or not mount:
+            return
+        foot = self.player_motion[uid]
+        if mounted == 1:
+            if player.mount == mount or mount in self.players:
+                return
+            self.unlink(uid, player.mount)
+            self.players[uid] = player._replace(mount=mount)
+            self.riders[mount] = uid
+            self.player_motion[uid] = UNKNOWN_SPAWN_MOTION._replace(running=foot.running)
+            vehicle = self.vehicle_motion.get(mount, UNKNOWN_SPAWN_MOTION)
+            self.remember_vehicle(mount, vehicle._replace(
+                position=vehicle.position if vehicle.leg is None else None,
+                running=foot.running, leg=None))
+        elif player.mount == mount:
+            self.unlink(uid, mount)
+            self.players[uid] = player._replace(mount=None)
+
+    def rebase_pace(self, motion, **change):
+        changed = motion._replace(**change)
+        speed = current_spawn_speed(changed)
+        if motion.leg is not None and speed != current_spawn_speed(motion):
+            now = time.monotonic()
+            point = current_spawn_point(motion, now)
+            leg = start_spawn_leg(point, motion.leg.destination, speed, now)
+            return changed._replace(position=point if leg is not None else None, leg=leg)
+        return changed
+
+    def update_speeds(self, data):
+        if len(data) != 12:
+            return
+        uid, walk, run = struct.unpack("<Iff", data)
+        speeds = spawn_speeds(walk, run)
+        if uid in self.player_motion:
+            self.player_motion[uid] = self.rebase_pace(self.player_motion[uid], speeds=speeds)
+        elif uid in self.vehicle_motion or uid in self.riders:
+            current = self.vehicle_motion.get(uid, UNKNOWN_SPAWN_MOTION)
+            self.remember_vehicle(uid, self.rebase_pace(current, speeds=speeds))
+
+    def update_gait(self, data):
+        if len(data) != 6 or data[4] != 1 or data[5] not in (2, 3):
+            return
+        uid = int.from_bytes(data[:4], "little")
+        running = data[5] - 2
+        if uid in self.players:
+            self.player_motion[uid] = self.rebase_pace(self.player_motion[uid], running=running)
+            mount = self.players[uid].mount
+            uid = mount if self.riders.get(mount) == uid else None
+        elif (rider := self.riders.get(uid)) is not None:
+            self.player_motion[rider] = self.rebase_pace(self.player_motion[rider], running=running)
+        if uid in self.vehicle_motion or uid in self.riders:
+            current = self.vehicle_motion.get(uid, UNKNOWN_SPAWN_MOTION)
+            self.remember_vehicle(uid, self.rebase_pace(current, running=running))
 
     def movement(self, opcode, data):
         if len(data) <= 4:
             return
         uid = int.from_bytes(data[:4], "little")
         player = self.players.get(uid)
-        if player is None:
+        vehicle = uid in self.vehicle_motion or uid in self.riders
+        if vehicle:
+            motion = self.vehicle_motion.get(uid, UNKNOWN_SPAWN_MOTION)
+        elif player is not None and player.mount is None:
+            motion = self.player_motion[uid]
+        else:
             return
         point, leg = None, None
         if opcode == ENTITY_STOP and len(data) == 20:
@@ -5200,11 +5336,15 @@ class NearbySpawns:
             if not moving:
                 point = observed
             else:
-                origin = observed if has_source else current_spawn_point(player, now)
-                leg = start_spawn_leg(origin, destination, player.speed, now)
+                origin = observed if has_source else current_spawn_point(motion, now)
+                leg = start_spawn_leg(origin, destination, current_spawn_speed(motion), now)
                 if leg is not None:
                     point = origin
-        self.players[uid] = player._replace(position=point, leg=leg)
+        moved = motion._replace(position=point, leg=leg)
+        if vehicle:
+            self.remember_vehicle(uid, moved)
+        else:
+            self.player_motion[uid] = moved
 
     def capture(self, opcode, data):
         if self.characters is None:
@@ -5219,13 +5359,19 @@ class NearbySpawns:
         if self.reporter is None:
             return
         if opcode == ENTITY_SPAWN:
-            result = read_player_spawn(data, 0, time.monotonic())
+            result = read_actor_spawn(data, 0, time.monotonic())
             if result and result[0] + 1 == len(data) and data[-1] not in (5, 6):
-                self.remember(result[1], result[2])
+                self.remember(*result[1:])
         elif opcode == ENTITY_DESPAWN and len(data) == 4:
-            self.players.pop(int.from_bytes(data, "little"), None)
+            self.forget(int.from_bytes(data, "little"))
         elif opcode in (ENTITY_MOVE, ENTITY_STOP):
             self.movement(opcode, data)
+        elif opcode == ENTITY_RIDE:
+            self.set_ride(data)
+        elif opcode == ENTITY_SPEED:
+            self.update_speeds(data)
+        elif opcode == ENTITY_GAIT:
+            self.update_gait(data)
         elif opcode == ENTITY_GROUP_BEGIN:
             count = int.from_bytes(data[1:], "little") if len(data) == 3 else 0
             self.group = ((data[0], count, bytearray())
@@ -5245,27 +5391,27 @@ class NearbySpawns:
         if group_type == 2:
             if len(data) == 4 * count:
                 for uid, in struct.iter_unpack("<I", data):
-                    self.players.pop(uid, None)
+                    self.forget(uid)
             return
-        offset, players = 0, {}
+        offset, actors = 0, {}
         now = time.monotonic()
         for _ in range(count):
             if offset == len(data):
                 return
-            result = read_player_spawn(data, offset, now)
+            result = read_actor_spawn(data, offset, now)
             if result is None:
-                # Retail vSRO orders its players before the layer's other entities.
-                # Keep verified leading records and never scan for record boundaries.
+                # Keep supported leading records. An unknown actor's width
+                # cannot be used to find the next record.
                 break
-            offset, uid, row = result
-            if uid in players:
+            offset, uid, player, motion = result
+            if uid in actors:
                 return
-            players[uid] = row
+            actors[uid] = (player, motion)
         else:
             if offset != len(data):
                 return
-        for uid, row in players.items():
-            self.remember(uid, row)
+        for uid, (player, motion) in actors.items():
+            self.remember(uid, player, motion)
 
 
 nearby_spawns = NearbySpawns()
@@ -5396,7 +5542,8 @@ def handle_joymax(opcode, data):
     if game_loading:
         return True
     frame = active_game_frame
-    if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA, ENTITY_MOVE, ENTITY_STOP):
+    if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
+                  ENTITY_MOVE, ENTITY_STOP, ENTITY_GAIT, ENTITY_SPEED, ENTITY_RIDE):
         nearby_spawns.capture(opcode, data)
     elif opcode in (ACADEMY_CAMP, ACADEMY_UPDATE, ACADEMY_FORMED):
         if native_pick_locale(optional_read("get_character_data") or {}) == VSRO:

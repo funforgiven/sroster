@@ -382,6 +382,82 @@ class PublisherTests(unittest.TestCase):
             me["region"] = cave + 1
             self.assertEqual(collect()[1], [])
 
+    def test_nearby_spawns_follow_mounts_and_apply_gait_to_the_active_actor(self):
+        plugin = self.plugin
+        region = (93 << 8) | 135
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, region=region, x=0, y=192)
+        plugin.get_character_data.return_value = me
+        plugin.get_party.return_value = {}
+        config = {**self.config, "nearby_spawn_characters": [{"server": "Legion", "name": "Blade"}]}
+        plugin.CONFIG.write_text(json.dumps(config))
+
+        def motion(uid, walk, run):
+            return (struct.pack("<IHfffHBBBH", uid, region, 100, 0, 180, 0, 0, 1, 0, 0)
+                    + struct.pack("<IfffB", 0, walk, run, 100, 0))
+
+        def player(uid, mount=None):
+            return (struct.pack("<I", 970001) + bytes((0, 0, 0, 0, 90, 0, 5, 0, 0))
+                    + motion(uid, 40, 100) + b"\x07\x00Visitor"
+                    + bytes((0, 0, 0, int(mount is not None), 0))
+                    + (struct.pack("<I", mount) if mount is not None else b"")
+                    + bytes(3 + 2 + 4 + 2 + 14 + 2))
+
+        def ride(rider, mounted, uid):
+            plugin.handle_joymax(0xB0CB, struct.pack("<BIBI", 1, rider, mounted, uid))
+
+        def move(uid, source=None):
+            frame = struct.pack("<IBHhhhB", uid, 1, region, 500, 0, 180, int(source is not None))
+            if source is not None:
+                frame += struct.pack("<HHfH", region, source, 0, 1800)
+            plugin.handle_joymax(0xB021, frame)
+
+        def marker():
+            layers = {}
+            plugin.collect(me, nearby=layers, publisher_config=config)
+            return next((pin for pin in layers["players"] if pin["name"] == "Visitor"), None)
+
+        bodies = {970001: {"servername": "CHAR_CH_MAN_FIXTURE"}, 970002: {"servername": "COS_C_HORSE_FIXTURE"},
+                  970003: {"servername": "COS_T_FIXTURE"}}
+        with patch.object(plugin.phBot, "get_monster", side_effect=bodies.get, create=True), \
+             patch.object(plugin.time, "monotonic", return_value=10) as clock:
+            horse = struct.pack("<I", 970002) + motion(700, 40, 100) + b"\x00"
+            transport = (struct.pack("<I", 970003) + motion(701, 35, 75)
+                         + b"\x00\x07\x00Visitor" + struct.pack("<BBI", 4, 0, 41))
+            plugin.handle_joymax(0x3017, struct.pack("<BH", 1, 3))
+            plugin.handle_joymax(0x3019, horse + transport + player(41))
+            plugin.handle_joymax(0x3018, b"")
+            self.assertEqual(marker()["x"], 10.0)
+            ride(41, 1, 700)
+            move(700)
+            clock.return_value = 11
+            self.assertEqual(marker()["x"], 20.0)
+            self.assertTrue(marker()["estimated"])
+
+            plugin.handle_joymax(0x30BF, struct.pack("<IBB", 41, 1, 2))
+            clock.return_value = 12
+            self.assertAlmostEqual(marker()["x"], 24.0)
+            plugin.handle_joymax(0x30D0, struct.pack("<Iff", 700, 80, 120))
+            clock.return_value = 13
+            self.assertAlmostEqual(marker()["x"], 32.0)
+            plugin.handle_joymax(0x30D0, struct.pack("<Iff", 41, 30, 50))
+            clock.return_value = 14
+            self.assertAlmostEqual(marker()["x"], 40.0)
+
+            plugin.handle_joymax(0x3016, struct.pack("<I", 700))
+            self.assertIsNone(marker())
+            ride(41, 0, 700)
+            plugin.handle_joymax(0x3015, horse + b"\x04")
+            move(700, source=2200)
+            self.assertIsNone(marker())
+            move(41, source=2200)
+            clock.return_value = 15
+            self.assertAlmostEqual(marker()["x"], 25.0)
+
+            plugin.handle_joymax(0x3015, player(41, mount=702) + b"\x04")
+            plugin.handle_joymax(0xB023, struct.pack("<IHfffH", 702, region, 280, 0, 180, 0))
+            self.assertEqual(marker()["x"], 28.0)
+            self.assertNotIn("estimated", marker())
+
     def test_academy_notice_follows_the_current_camp_and_exact_native_text(self):
         plugin = self.plugin
         me = dict(plugin.get_character_data(), locale=plugin.VSRO, guild="")
