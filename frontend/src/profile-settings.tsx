@@ -8,6 +8,8 @@ type Setting = number | boolean | string | string[];
 type Draft = string | boolean | string[];
 type Panel = "protection" | "attack" | "town" | "pick_filter" | "party" | "training" | "trace"
   | "auto_configure" | "bot_notifications" | "pet" | "quest_options" | "trade_options" | "stall_options" | "exchange";
+type SkillGroup = "attack" | "buff" | "healing" | "resurrect";
+type SkillOption = { name: string; level: number | null; groups: SkillGroup[]; normal_only: boolean };
 
 const panelTitles: Record<Panel, string> = {
   attack: "Attack", protection: "Protection", town: "Town", party: "Party",
@@ -23,7 +25,8 @@ type Field = {
   key: string;
   label: string;
   unit: "toggle" | "percent" | "ms" | "count" | "minutes" | "seconds" | "clock" | "integer_percent" | "distance"
-    | "ordered_names" | "invite_rules" | "player_names" | "player_name" | "choice" | "skill_name" | "text" | "level";
+    | "ordered_names" | "invite_rules" | "player_names" | "skill_names" | "player_name" | "choice" | "skill_name" | "text" | "level";
+  skill_group?: SkillGroup;
   max?: number;
   whole_number?: boolean;
   bulk_toggle?: boolean;
@@ -53,6 +56,7 @@ type Profile = {
   values: Record<string, Setting> | null;
   revision: string | null;
   fields: Field[];
+  skill_options?: SkillOption[];
   areas?: SavedTrainingArea[] | null;
   area_revision?: string | null;
   local_scripts?: { id: string; label: string }[] | null;
@@ -70,7 +74,7 @@ export type ProfileUpdate = {
 
 const unitLabel: Record<Field["unit"], string> = {
   toggle: "", percent: "%", integer_percent: "%", count: "", minutes: "min", seconds: "s", clock: "", ms: "ms",
-  distance: "units", ordered_names: "", invite_rules: "", player_names: "", player_name: "", choice: "", skill_name: "", text: "", level: "",
+  distance: "units", ordered_names: "", invite_rules: "", player_names: "", skill_names: "", player_name: "", choice: "", skill_name: "", text: "", level: "",
 };
 const exactPlayerName = /^[A-Za-z0-9_]{1,64}$/;
 const clockTime = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
@@ -99,7 +103,7 @@ function usesChoices(field: Field) {
 }
 
 function parseValue(field: Field, raw: Draft): Setting | undefined {
-  if (field.unit === "ordered_names" || field.unit === "invite_rules" || field.unit === "player_names") {
+  if (field.unit === "ordered_names" || field.unit === "invite_rules" || field.unit === "player_names" || field.unit === "skill_names") {
     return Array.isArray(raw) ? raw : undefined;
   }
   if (field.unit === "toggle") return typeof raw === "boolean" ? raw : undefined;
@@ -149,13 +153,21 @@ function ProfileFieldList({ fields, renderValue }: { fields: Field[]; renderValu
   </Fragment>);
 }
 
-function OrderedSettings({ field, names, pending, onChange }: {
-  field: Field; names: string[]; pending: boolean; onChange: (names: string[]) => void;
+function OrderedSettings({ field, names, pending, skillOptions, onChange }: {
+  field: Field; names: string[]; pending: boolean; skillOptions?: SkillOption[]; onChange: (names: string[]) => void;
 }) {
   const [name, setName] = useState("");
-  const membership = field.unit === "invite_rules" || field.unit === "player_names";
+  const [showAll, setShowAll] = useState(false);
+  const [search, setSearch] = useState("");
+  const skillNames = field.unit === "skill_names";
+  const membership = field.unit === "invite_rules" || field.unit === "player_names" || skillNames;
+  const group = field.skill_group;
+  const available = skillNames && group ? (skillOptions ?? []).filter((skill) => !names.includes(skill.name)
+    && (!skill.normal_only || group === "attack") && (skill.groups.includes(group) || showAll && group !== "resurrect")
+    && skill.name.toLowerCase().includes(search.trim().toLowerCase())) : [];
   const newEntry = field.unit === "invite_rules" ? `^${name}$` : name;
-  const canAdd = !pending && names.length < 48 && exactPlayerName.test(name) && !names.includes(newEntry);
+  const canAdd = !pending && names.length < 48 && !names.includes(newEntry)
+    && (skillNames ? available.some((skill) => skill.name === name) : exactPlayerName.test(name));
   function move(index: number, nextIndex: number) {
     const next = [...names];
     [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
@@ -179,10 +191,22 @@ function OrderedSettings({ field, names, pending, onChange }: {
       </li>)}
     </ol>}
     {membership && <div className="actions">
-      <input type="text" aria-label={`Player name for ${field.label}`} placeholder="Player name"
+      {skillNames ? <>
+        {group !== "resurrect" && <Button type="button" size="sm" variant="outline" aria-pressed={showAll}
+          onClick={() => { setShowAll(!showAll); setName(""); }}>Show all skills</Button>}
+        <input type="search" aria-label={`Filter skills for ${field.label}`} placeholder="Filter skills"
+          value={search} onChange={(event) => { setSearch(event.target.value); setName(""); }} />
+        <select aria-label={`Learned skill for ${field.label}`} value={available.some((skill) => skill.name === name) ? name : ""}
+          disabled={pending || names.length >= 48 || available.length === 0} onChange={(event) => setName(event.target.value)}>
+          <option value="">{available.length ? "Choose a skill" : "No matching learned skills"}</option>
+          {available.map((skill) => <option key={skill.name} value={skill.name}>
+            {skill.name.trim()}{skill.level ? ` · Lv ${skill.level}` : ""}
+          </option>)}
+        </select>
+      </> : <input type="text" aria-label={`Player name for ${field.label}`} placeholder="Player name"
         maxLength={64} value={name} disabled={pending || names.length >= 48}
         aria-invalid={name !== "" && !exactPlayerName.test(name)}
-        onChange={(event) => setName(event.target.value)} />
+        onChange={(event) => setName(event.target.value)} />}
       <Button type="button" size="sm" variant="outline" disabled={!canAdd} onClick={() => {
         onChange([...names, newEntry]);
         setName("");
@@ -199,7 +223,11 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
 }) {
   const [draft, setDraft] = useState<Record<string, Draft>>({});
   const [review, setReview] = useState(false);
-  const sectionFields = data.fields.filter((field) => field.section === section);
+  const [selectedSkillList, setSelectedSkillList] = useState<string>();
+  const fields = data.fields.filter((field) => field.section === section);
+  const skillLists = fields.filter((field) => field.skill_group === "attack" || field.skill_group === "buff");
+  const skillList = skillLists.find((field) => field.key === selectedSkillList)?.key ?? skillLists[0]?.key;
+  const sectionFields = fields.filter((field) => !skillLists.includes(field) || field.key === skillList);
   const bulkFields = sectionFields.filter((field) => field.bulk_toggle && typeof data.values?.[field.key] === "boolean");
   const edits = data.fields.flatMap((field) => {
     const raw = draft[field.key];
@@ -240,6 +268,12 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
         disabled={pending || bulkFields.every((field) => (draft[field.key] ?? data.values?.[field.key]) === enabled)}
         onClick={() => toggleBulk(enabled)}>{enabled ? "Enable all" : "Disable all"}</Button>)}
     </div>}
+    {skillLists.length > 1 && <label>Skill group{" "}<select value={skillList} onChange={(event) => {
+      setSelectedSkillList(event.target.value);
+      setReview(false);
+    }}>
+      {skillLists.map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}
+    </select></label>}
     <ProfileFieldList fields={sectionFields} renderValue={(field) => {
       const previous = data.values?.[field.key];
       const raw = draft[field.key];
@@ -250,7 +284,7 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
       const inactiveMinimum = field.key === "stall.Count"
         && (draft["stall.Automatic Stall"] ?? data.values?.["stall.Automatic Stall"]) !== true;
       return previous === undefined || readOnly ? displayValue(field, previous) : Array.isArray(previous) ? (
-        <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending}
+        <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending} skillOptions={data.skill_options}
           onChange={(names) => change(field.key, names)} />
       ) : typeof previous === "boolean" ? (
         <label className="protection-value">

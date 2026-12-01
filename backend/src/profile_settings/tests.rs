@@ -7,6 +7,73 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn combat_skill_membership_uses_current_learned_choices_and_preserves_legacy_occurrences() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let revision = "f".repeat(64);
+    let values = json!({"skills.sNormal":["Old ","Old "],"skills.bNormal":[],"skills.Healing":[],"skills.Resurrect":[]});
+    let keys: Vec<_> = values.as_object().unwrap().keys().collect();
+    let mut report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":"Hunt","bot_controls":true,"attack_edit_revision":revision,"attack_edit_keys":keys,
+        "attack_skill_list_edit":true,"activity":{"mastery":{"profile":"Hunt","skills":[
+            {"id":1,"name":"Normal Attack","level":0,"skill_groups":["attack"]},
+            {"id":2,"name":"Guard ","mastery":200,"level":3,"skill_groups":["buff"]},
+            {"id":3,"name":"Revive","mastery":200,"level":8,"skill_groups":["resurrect"]},
+            {"id":4,"name":"Restore","mastery":200,"level":9,"skill_groups":["buff","healing"]}
+        ]}}});
+    assert_eq!(send("/v1/report", report.clone()).await.status(), 204);
+    assert_eq!(send("/v1/attack", json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt",
+        "revision":revision,"values":values})).await.status(), 204);
+    let get = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/attack")
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap()
+    };
+    let snapshot = get().await;
+    assert!(snapshot["fields"].as_array().unwrap().iter().any(|field| field["key"] == "skills.sNormal"
+        && field["skill_group"] == "attack" && field["unit"] == "skill_names"));
+    assert!(snapshot["skill_options"].as_array().unwrap().iter().any(|skill| skill["name"] == "Restore"
+        && skill["groups"] == json!(["buff","healing"])));
+    let queue = async |changes: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"set_attack","request_id":uuid::Uuid::new_v4(),
+            "parameters":{"profile":"Hunt","expected_revision":revision,"changes":changes}}).to_string())).unwrap())
+        .await.unwrap().status();
+    assert_eq!(queue(json!({"skills.sNormal":["Guard"]})).await, 409);
+    assert_eq!(queue(json!({"skills.sNormal":["Old ","Old ","Old "]})).await, 409);
+    assert_eq!(queue(json!({"skills.Healing":["Normal Attack"]})).await, 409);
+    assert_eq!(queue(json!({"skills.Resurrect":["Restore"]})).await, 409);
+    let changes = json!({"skills.sNormal":["Old ","Normal Attack","Guard "],"skills.Healing":["Restore"],
+        "skills.Resurrect":["Revive"]});
+    assert_eq!(queue(changes.clone()).await, 202);
+    let target = json!({"server":"Legion","name":"Blade"});
+    let claim = async || {
+        let response = send("/v1/commands/next", target.clone()).await;
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+    };
+    assert_eq!(claim().await["command"]["parameters"]["changes"], changes);
+    assert_eq!(queue(changes).await, 202);
+    report["at"] = json!(at + 1);
+    report.as_object_mut().unwrap().remove("activity");
+    assert_eq!(send("/v1/report", report).await.status(), 204);
+    assert!(claim().await["command"].is_null());
+    assert_eq!(queue(json!({"skills.sNormal":[]})).await, 202);
+}
+
+#[tokio::test]
 async fn lure_skill_choices_follow_the_current_native_learned_snapshot() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

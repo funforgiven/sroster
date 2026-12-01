@@ -130,7 +130,7 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Bot → Protection** shows saved potions, sockets, return settings, Berserk, Devil’s Spirit, Scrolls, stat allocation, miscellaneous options and monster-targeting switches. Add `"protection"` to the character's `command_characters` entry under `settings` to edit observed fields. Scrolls can be toggled in bulk before review. The save receipt and next saved snapshot show the result. [Protection API](docs/api.md#saved-protection-settings)
 
-**Bot → Attack** shows saved targeting, skill and buff order, party options, resurrection, healing and lure settings. Add `"attack"` to a character's `command_characters` entry under `settings` to enable editing for that character. The editor changes observed values and reorders saved lists. Confirm the profile and review the changes before saving. [Attack API](docs/api.md#saved-attack-settings)
+**Bot → Attack** shows saved targeting, skill and buff order, party options, resurrection, healing and lure settings. Add `"attack"` to a character's `command_characters` entry under `settings` to enable reviewed changes. Attack, Buffs, Healing and Resurrect support adding learned skills, removing entries and changing their order. Configure the server’s native Data file under `mastery_catalogs` for vSRO suggestions and resurrection choices. [Attack API](docs/api.md#saved-attack-settings)
 
 **Attack → Lure** offers learned skills from the selected character and the saved movement, stop and buff settings. Assign the lure script in desktop phBot. [Lure settings API](docs/api.md#saved-attack-settings)
 

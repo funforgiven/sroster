@@ -329,8 +329,10 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         use crate::profile_settings::Panel;
         Panel::Protection.advertise(input, &mut out);
         Panel::Attack.advertise(input, &mut out);
-        if out.contains_key("attack_edit_revision") && input.get("attack_player_list_edit").and_then(Value::as_bool) == Some(true) {
-            out.insert("attack_player_list_edit".into(), json!(true));
+        for field in ["attack_player_list_edit", "attack_skill_list_edit"] {
+            if out.contains_key("attack_edit_revision") && input.get(field).and_then(Value::as_bool) == Some(true) {
+                out.insert(field.into(), json!(true));
+            }
         }
         Panel::Town.advertise(input, &mut out);
         Panel::PickFilter.advertise(input, &mut out);

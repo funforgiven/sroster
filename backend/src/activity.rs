@@ -115,6 +115,28 @@ struct LearnedSkill {
     can_cast: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     book: Option<NonZeroU32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skill_groups: Vec<SkillGroup>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SkillGroup { Attack, Buff, Healing, Resurrect }
+
+#[derive(Serialize)]
+pub(crate) struct SkillOption {
+    pub name: String,
+    level: Option<u8>,
+    groups: std::collections::BTreeSet<SkillGroup>,
+    normal_only: bool,
+}
+
+impl SkillOption {
+    pub fn allows(&self, group: SkillGroup) -> bool {
+        if self.normal_only || group == SkillGroup::Resurrect {
+            self.groups.contains(&group)
+        } else { true }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -149,6 +171,9 @@ impl Mastery {
             }))
             && self.skills.as_ref().is_none_or(|rows| rows.len() <= 512 && rows.iter().all(|row| {
                 learned.insert(row.id) && label(&row.name, 120) && (row.book.is_none() || row.mastery.is_some())
+                    && row.skill_groups.len() <= 4
+                    && (row.skill_groups.is_empty() || row.mastery.is_some()
+                        || row.id.get() == 1 && row.skill_groups == [SkillGroup::Attack])
             }))
             && self.catalog.as_ref().is_none_or(|rows| rows.len() <= 768 && rows.iter().all(|row| {
                 books.insert((row.mastery, row.id)) && label(&row.name, 120) && row.required_level > 0
@@ -213,6 +238,24 @@ pub(crate) fn learned_lure_skills(db: &Connection, character: i64, profile: &str
         skills.entry(skill.name).and_modify(|level| *level = std::cmp::max(*level, skill.level)).or_insert(skill.level);
     }
     Ok(skills)
+}
+
+pub(crate) fn combat_skill_options(db: &Connection, character: i64, profile: &str) -> Result<Vec<SkillOption>> {
+    let mut options = BTreeMap::new();
+    let observed = current_mastery(db, character)?.filter(|frame| frame.profile.as_deref() == Some(profile))
+        .and_then(|frame| frame.skills).unwrap_or_default();
+    for row in observed {
+        if row.mastery.is_none() && row.skill_groups != [SkillGroup::Attack] {
+            continue;
+        }
+        let option = options.entry(row.name.clone()).or_insert_with(|| SkillOption {
+            name: row.name, level: row.level, groups: Default::default(), normal_only: row.mastery.is_none(),
+        });
+        option.level = std::cmp::max(option.level, row.level);
+        option.groups.extend(row.skill_groups);
+        option.normal_only &= row.mastery.is_none();
+    }
+    Ok(options.into_values().collect())
 }
 
 pub(crate) fn matches_mastery_edit(db: &Connection, character: i64, profile: &str, revision: &str,

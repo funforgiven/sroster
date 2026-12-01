@@ -454,6 +454,13 @@ ATTACK_FIELDS = {
 }
 
 
+ATTACK_SKILL_GROUPS = {
+    "skills." + key: ("attack" if key.startswith("s") else "buff")
+    for key, (unit, _) in ATTACK_FIELDS["skills"].items() if unit == "ordered_names" and key.startswith(("s", "b"))
+}
+ATTACK_SKILL_GROUPS.update({"skills.Healing": "healing", "skills.Resurrect": "resurrect"})
+
+
 TOWN_SECTIONS = {"loop": "Loop", "town": "Town", "gold": "GoldStorage"}
 TOWN_FIELDS = {
     "loop": {
@@ -872,14 +879,19 @@ def valid_member_list_edit(previous, desired, unit):
                for name, count in Counter(desired).items())
 
 
-def patch_profile_fields(updated, current, changes, sections, catalog):
+def patch_profile_fields(updated, current, changes, sections, catalog, skill_choices=None):
     for key, value in changes.items():
         prefix, name = key.split(".", 1)
         unit, maximum = catalog[prefix][name]
         if not valid_profile_value(value, unit, maximum):
             return False
-        if unit == "ordered_names" and sorted(value) != sorted(current[key]):
-            return False
+        if unit == "ordered_names":
+            if skill_choices is not None and key in skill_choices:
+                old = Counter(current[key])
+                if any(count > (old[name] or int(name in skill_choices[key])) for name, count in Counter(value).items()):
+                    return False
+            elif sorted(value) != sorted(current[key]):
+                return False
         if unit in ("invite_rules", "player_names") and not valid_member_list_edit(current[key], value, unit):
             return False
         if unit == "player_name" and value and not re.fullmatch(r"[A-Za-z0-9_]{1,64}", value):
@@ -891,22 +903,42 @@ def patch_profile_fields(updated, current, changes, sections, catalog):
     return True
 
 
-def edit_profile_fields(saved, current, changes, sections, catalog):
+def edit_profile_fields(saved, current, changes, sections, catalog, skill_choices=None):
     if not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys():
         return None
     updated = deepcopy(saved)
-    if not patch_profile_fields(updated, current, changes, sections, catalog):
+    if not patch_profile_fields(updated, current, changes, sections, catalog, skill_choices):
         return None
     result = read_profile_fields(updated, sections, catalog)
     return (result, updated) if result != current else None
 
 
-def edit_attack(saved, current, changes):
+def edit_attack(saved, current, changes, *, config=None, me=None):
+    keys = ATTACK_SKILL_GROUPS.keys() & changes.keys() if isinstance(changes, dict) else set()
+    native = optional_read("get_skills") if keys or isinstance(changes, dict) and "lure.CastSkillName" in changes else None
     if isinstance(changes, dict) and "lure.CastSkillName" in changes:
         name = changes["lure.CastSkillName"]
-        if name and name != current.get("lure.CastSkillName") and not known_lure_skill(name, optional_read("get_skills")):
+        if name and name != current.get("lure.CastSkillName") and not known_lure_skill(name, native):
             return None
-    return edit_profile_fields(saved, current, changes, ATTACK_SECTIONS, ATTACK_FIELDS)
+    choices = None
+    if keys and config is not None:
+        kinds = {}
+        if "skills.Resurrect" in keys and (me.get("locale") == VSRO or optional_read("get_locale") == VSRO):
+            catalog = read_mastery_catalog(config, me.get("server"), learned_mastery_ids(native), native)
+            if catalog is not None:
+                kinds = catalog[3]
+        choices = {key: set() for key in keys}
+        if isinstance(native, dict) and len(native) <= 512:
+            for skill_id, row in native.items():
+                if social_int(skill_id, 1, 2**32 - 1) is None or not isinstance(row, dict) or not valid_label(row.get("name")):
+                    continue
+                for key in keys:
+                    group = ATTACK_SKILL_GROUPS[key]
+                    if (group == "attack" and native_normal_attack(skill_id, row)
+                            or social_int(row.get("mastery"), 1, 2**32 - 1) is not None
+                            and (group != "resurrect" or group in kinds.get(skill_id, []))):
+                        choices[key].add(row["name"])
+    return edit_profile_fields(saved, current, changes, ATTACK_SECTIONS, ATTACK_FIELDS, choices)
 
 
 def known_lure_skill(name, skills):
@@ -1816,6 +1848,46 @@ def native_catalog_path(config, key, server):
     return path if path.parent == root and path.is_file() else None
 
 
+def native_normal_attack(skill_id, row):
+    return (skill_id == 1 and type(row.get("mastery")) is int and row["mastery"] == 0
+            and row.get("servername") == "SKILL_PUNCH_01")
+
+
+def learned_mastery_ids(skills):
+    if not isinstance(skills, dict) or len(skills) > 512:
+        return []
+    return sorted({mastery for row in skills.values() if isinstance(row, dict)
+                   and (mastery := social_int(row.get("mastery"), 1, 2**32 - 1)) is not None})
+
+
+def read_skill_groups(db, learned):
+    # These Legion skill attributes distinguish debuffs, healing and resurrection.
+    columns = {row[1] for row in db.execute("PRAGMA table_info(skills)")}
+    if not learned or not {"attack_type", "attack_hits", "target_required", "duration", "attributes"} <= columns:
+        return {}
+    bindings = ",".join("?" for _ in learned)
+    rows = db.execute("SELECT id,mastery,servername,attack_type,attack_hits,target_required,duration,attributes "
+                      "FROM skills WHERE id IN (" + bindings + ")", tuple(learned))
+    kinds = {}
+    for skill_id, mastery, code, attack, hits, target, duration, attributes in rows:
+        if learned.get(skill_id) != (mastery, code):
+            continue
+        tags = set(attributes.split(",")) if isinstance(attributes, str) else set()
+        group = []
+        if ((attack in (5, 6) and target == 1 and social_int(hits, 1, 2**32 - 1) is not None)
+                or (attack == 0 and "1886876788" in tags)):
+            group.append("attack")
+        if attack == 0 and social_int(duration, 1, 2**32 - 1) is not None:
+            group.append("buff")
+        if "1836542056" in tags:
+            group.append("healing")
+        if "1919251317" in tags:
+            group.append("resurrect")
+        if group:
+            kinds[skill_id] = group
+    return kinds
+
+
 def read_mastery_catalog(config, server, ids, native_skills):
     global mastery_catalog_cache
     if not ids or not config.get("mastery_catalogs"):
@@ -1830,7 +1902,7 @@ def read_mastery_catalog(config, server, ids, native_skills):
             return None
         info = path.stat()
         known = []
-        if isinstance(native_skills, dict):
+        if isinstance(native_skills, dict) and len(native_skills) <= 512:
             for skill_id, skill in native_skills.items():
                 if (social_int(skill_id, 1, 2**32 - 1) is not None and isinstance(skill, dict)
                         and skill.get("mastery") in ids and valid_label(skill.get("servername"))):
@@ -1870,7 +1942,7 @@ def read_mastery_catalog(config, server, ids, native_skills):
                     books[key]["series"] = None
                 if learned.get(skill_id) == (mastery, code):
                     linked[skill_id] = group
-            result = categories, list(books.values()), linked
+            result = categories, list(books.values()), linked, read_skill_groups(db, learned)
         finally:
             db.close()
         after = path.stat()
@@ -2546,13 +2618,21 @@ def mastery_observation(config, me, native_masteries, native_skills):
                    if social_int(key, 1, 2**32 - 1) is not None and isinstance(row, dict) and valid_label(row.get("name"))]
     catalog = read_mastery_catalog(config, me["server"], [row["id"] for row in disciplines or []], native_skills)
     books = None
+    kinds = {}
     if catalog is not None:
-        categories, books, linked = catalog
+        categories, books, linked, groups = catalog
+        if me.get("locale") == VSRO or optional_read("get_locale") == VSRO:
+            kinds = groups
         for row in disciplines:
             row["category"] = social_label(categories.get(row["id"]))
         for row in learned or []:
             if row["id"] in linked:
                 row["book"] = linked[row["id"]]
+    for row in learned or []:
+        if native_normal_attack(row["id"], native_skills[row["id"]]):
+            row["skill_groups"] = ["attack"]
+        elif row["id"] in kinds:
+            row["skill_groups"] = kinds[row["id"]]
     return {"disciplines": disciplines, "skills": learned, "catalog": books}
 
 
@@ -3901,6 +3981,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
             data[panel + "_edit_keys"] = sorted(values)
             if panel == "attack":
                 data["attack_player_list_edit"] = True
+                data["attack_skill_list_edit"] = True
         frames[panel] = (values, revision)
     send(config, data, scope[-1])
     if outcome != "sent":
@@ -5001,6 +5082,8 @@ def prepare_profile_edit(config, me, command, saved):
         reader, fingerprint, edit = field_write
         current = reader(saved)
         if current is not None and expected == fingerprint(session, profile, current):
+            if command["action"] == "set_attack":
+                return edit(saved, current, params["changes"], config=config, me=me)
             return edit(saved, current, params["changes"])
         return None
     current = saved_mastery(saved)
