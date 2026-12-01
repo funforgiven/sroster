@@ -91,22 +91,7 @@ pub async fn ingest(
     Json(frame): Json<Frame>,
 ) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
-    if frame.layers.monsters.as_ref().is_some_and(|monsters| {
-        monsters.len() > 128 || monsters.iter().any(|marker| !marker.position.valid() || marker.level == Some(0)
-            || marker.model == Some(0) || marker.z.is_some_and(|z| z.abs() > 1_000_000.0))
-    }) || frame.layers.drops.as_ref().is_some_and(|drops| {
-        drops.len() > 128 || drops.iter().any(|drop| !drop.position.valid())
-    }) || [
-        &frame.layers.npcs,
-        &frame.layers.party,
-        &frame.layers.players,
-    ]
-    .into_iter()
-    .flatten()
-    .any(|layer| layer.len() > 128 || layer.iter().any(|marker| !marker.valid()))
-    {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid map observations."));
-    }
+    validate_layers(&frame.layers)?;
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = frame.target.resolve(&tx, &hash)?;
@@ -126,6 +111,26 @@ pub async fn ingest(
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn validate_layers(layers: &Layers) -> Result<()> {
+    if layers.monsters.as_ref().is_some_and(|monsters| {
+        monsters.len() > 128 || monsters.iter().any(|marker| !marker.position.valid() || marker.level == Some(0)
+            || marker.model == Some(0) || marker.z.is_some_and(|z| z.abs() > 1_000_000.0))
+    }) || layers.drops.as_ref().is_some_and(|drops| {
+        drops.len() > 128 || drops.iter().any(|drop| !drop.position.valid())
+    }) || [
+        &layers.npcs,
+        &layers.party,
+        &layers.players,
+    ]
+    .into_iter()
+    .flatten()
+    .any(|layer| layer.len() > 128 || layer.iter().any(|marker| !marker.valid()))
+    {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid map observations."));
+    }
+    Ok(())
+}
+
 pub async fn nearby(
     State(app): State<App>,
     Path(id): Path<i64>,
@@ -136,8 +141,15 @@ pub async fn nearby(
         .db(move |db| {
             let (at, raw): (Option<i64>, Option<String>) = db.query_row(
                 &format!(
-                    "SELECT f.at,f.layers FROM sroster_character c LEFT JOIN map_frames f
+                    "SELECT coalesce(r.at,f.at),coalesce(r.layers,f.layers)
+                       FROM sroster_character c LEFT JOIN map_frames f
                       ON f.character=c.id AND f.at=c.reported_at
+                      AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+                      AND EXISTS(SELECT 1 FROM sroster_installation i
+                          WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
+                      LEFT JOIN map_radar_frames r ON r.character=c.id AND r.report_at=c.reported_at
+                      AND r.installation=c.installation_id AND r.account IS c.account_id
+                      AND r.at>=unixepoch()-20 AND c.latest->>'radar_sampling'=1
                       AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
                       AND EXISTS(SELECT 1 FROM sroster_installation i
                           WHERE i.id=c.installation_id AND i.revoked_at IS NULL)

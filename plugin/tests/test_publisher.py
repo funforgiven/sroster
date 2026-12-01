@@ -4109,6 +4109,37 @@ class PublisherTests(unittest.TestCase):
             self.plugin.start_bot.assert_not_called()
             self.plugin.stop_bot.assert_not_called()
 
+    def test_requested_radar_samples_only_the_confirmed_scope_and_native_login(self):
+        plugin = self.plugin
+        config = {**self.config, "radar_characters": [{"server": "Legion", "name": "Blade"}]}
+        plugin.CONFIG.write_text(json.dumps(config))
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        at = int(time.time())
+        target = {"server": "Legion", "name": "Blade", "at": at}
+        session = (scope, plugin.game_epoch)
+        radar = plugin.RadarPublisher()
+        plugin.active_game_frame = plugin.last_confirmed_game_frame = (scope, at)
+        with patch.object(plugin, "post", return_value={"claim": at}) as post, \
+             patch.object(plugin.threading, "Thread") as thread, \
+             patch.object(plugin.phBot, "get_npcs", create=True, return_value={}) as read:
+            radar.tick(config, 200)
+            poll = thread.call_args.kwargs
+            self.assertEqual(poll["target"], radar.poll)
+            poll["target"](*poll["args"])
+            post.assert_called_once_with(config, target, "map/radar/next", expected_credential=scope[-1])
+            read.assert_not_called()
+            radar.worker = None
+            radar.tick(config, 201)
+            send = thread.call_args.kwargs
+            self.assertEqual(send["target"], radar.send)
+            self.assertEqual(send["args"][1]["claim"], at)
+            self.assertEqual(send["args"][1]["layers"]["npcs"], [])
+            read.assert_called_once()
+            radar.worker = None
+            radar.pending.put_nowait((config, target, (scope, plugin.game_epoch + 1), at))
+            radar.tick(config, 202)
+            read.assert_called_once()
+
     def test_route_fares_bind_exact_native_hops_and_keep_zero_and_unknown_distinct(self):
         config = self.root / "Config"
         data = self.root / "Data"

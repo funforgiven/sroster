@@ -3119,6 +3119,18 @@ def town_shops(npcs, me, goods):
 UNREAD_AREA = object()
 
 
+def nearby_snapshot(me, party, players, monsters, npcs):
+    layers = {
+        "monsters": map_markers(monsters, me, monsters=True),
+        "npcs": map_markers(npcs, me),
+        "drops": map_markers(optional_read("get_drops"), me, drops=True),
+        **map_actor_layers(me, party, players),
+    }
+    if isinstance(monsters, dict):
+        layers["monster_models"] = True
+    return layers
+
+
 def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social=None, publisher_config=None):
     bag = get_inventory() or {}
     slots = bag.get("items") or []
@@ -3210,11 +3222,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     npcs = optional_read("get_npcs") if nearby is not None else None
     npc_goods = cached_npc_goods() if isinstance(npcs, dict) else None
     if nearby is not None:
-        nearby.update(monsters=map_markers(monsters, me, monsters=True), npcs=map_markers(npcs, me),
-                      drops=map_markers(optional_read("get_drops"), me, drops=True))
-        nearby.update(map_actor_layers(me, native_party, native_players))
-        if isinstance(monsters, dict):
-            nearby["monster_models"] = True
+        nearby.update(nearby_snapshot(me, native_party, native_players, monsters, npcs))
         merchant = gold_merchant(npcs, me, npc_goods)
         if merchant is not None:
             data["gold_merchant"] = merchant
@@ -4731,6 +4739,70 @@ def handle_route():
     route_worker = threading.Thread(target=send_route, args=(config, target, session[0][-1], job_id, status, script),
                                     kwargs={"teleport_fares": fares}, daemon=True)
     route_worker.start()
+
+
+def radar_enabled(config, me):
+    return matches(config.get("radar_characters"), me)
+
+
+class RadarPublisher:
+    def __init__(self):
+        self.next_poll = 0
+        self.worker = None
+        self.pending = queue.Queue(maxsize=1)
+
+    def poll(self, config, target, session):
+        try:
+            response = post(config, target, "map/radar/next", expected_credential=session[0][-1])
+            claim = response.get("claim")
+            if type(claim) is int and claim > 0:
+                self.pending.put_nowait((config, target, session, claim))
+        except error.HTTPError as exc:
+            exc.close()
+        except (OSError, ValueError, AttributeError, queue.Full):
+            pass
+
+    def send(self, config, body, credential):
+        try:
+            post(config, body, "map/radar/result", expected_credential=credential)
+        except error.HTTPError as exc:
+            exc.close()
+        except (OSError, ValueError):
+            pass
+
+    def tick(self, config, now):
+        if (game_loading or not config.get("radar_characters")
+                or (self.worker and self.worker.is_alive())
+                or (self.pending.empty() and now < self.next_poll)):
+            return
+        try:
+            job = self.pending.get_nowait()
+        except queue.Empty:
+            job = None
+        self.next_poll = now + 4
+        me = get_character_data() or {}
+        if not selected(config, me) or not radar_enabled(config, me):
+            return
+        scope = event_scope(config, me["server"], me["name"], me.get("account_id"))
+        confirmed = last_confirmed_game_frame
+        if not confirmed or confirmed[0] != scope or active_game_frame != confirmed:
+            return
+        target = {"server": me["server"], "name": me["name"], "at": confirmed[1]}
+        session = (scope, game_epoch)
+        if job is None:
+            self.worker = threading.Thread(target=self.poll, args=(config, target, session), daemon=True)
+        else:
+            proposed_config, proposed_target, proposed_session, claim = job
+            if (config, target, session) != (proposed_config, proposed_target, proposed_session) or read_config() != config:
+                return
+            layers = nearby_snapshot(me, optional_read("get_party"), optional_read("get_players"),
+                                     optional_read("get_monsters"), optional_read("get_npcs"))
+            body = dict(target, claim=claim, layers=layers)
+            self.worker = threading.Thread(target=self.send, args=(config, body, session[0][-1]), daemon=True)
+        self.worker.start()
+
+
+radar_publisher = RadarPublisher()
 
 
 def setting_enabled(config, me, setting, native):
@@ -6389,6 +6461,7 @@ def event_loop():
                     payload.update(transition_fields)
                     payload["route_walk"] = route_enabled(active_config, me, "walking")
                     payload["route_teleports"] = route_enabled(active_config, me, "allow_teleports")
+                    payload["radar_sampling"] = radar_enabled(active_config, me)
                     protection = None
                     training = None
                     script_target = None
@@ -6427,6 +6500,10 @@ def event_loop():
     chat_capture.tick(active_config, now)
     if game_loading or not active_config:
         return
+    try:
+        radar_publisher.tick(active_config, now)
+    except (OSError, ValueError, TypeError, RuntimeError):
+        pass
     check_commands = (active_config.get("command_characters") and now >= next_poll
                       and not (command_worker and command_worker.is_alive()))
     check_routes = (active_config.get("route_characters") and now >= next_route_poll and now - last_route_attempt >= 5

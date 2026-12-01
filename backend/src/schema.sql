@@ -352,6 +352,29 @@ CREATE TABLE IF NOT EXISTS map_frames (
     layers TEXT NOT NULL CHECK(json_valid(layers))
 );
 
+CREATE TABLE IF NOT EXISTS map_radar_demands (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    actor INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    focus INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    group_id TEXT,
+    requested INTEGER NOT NULL,
+    expires INTEGER NOT NULL,
+    claimed_at INTEGER,
+    claimed_report_at INTEGER,
+    claimed_installation INTEGER REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    claimed_account INTEGER REFERENCES sroster_gameaccount(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS map_radar_frames (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    report_at INTEGER NOT NULL,
+    claim INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    layers TEXT NOT NULL CHECK(json_valid(layers))
+);
+
 CREATE TABLE IF NOT EXISTS monster_area_sightings (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
     installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,

@@ -415,6 +415,7 @@ fn router(state: db::App) -> Router {
         .route("/api/map/preferences/events", axum::routing::put(map::events::set_preferences))
         .route("/api/characters/{id}/map/events", get(map::events::list))
         .route("/api/characters/{id}/map/radar/{group}", get(map::radar::group))
+        .route("/api/characters/{id}/map/radar/request", post(map::radar::sampling::request))
         .route(
             "/api/map/preferences/{layer}",
             axum::routing::put(map::preferences::set),
@@ -470,6 +471,9 @@ fn publisher_routes() -> Router<db::App> {
             "/v1/containers",
             post(containers::ingest).layer(axum::extract::DefaultBodyLimit::max(1_048_576)),
         )
+        .route("/v1/map/radar/next", post(map::radar::sampling::next))
+        .route("/v1/map/radar/result",
+            post(map::radar::sampling::result).layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)))
         .route(
             "/v1/map",
             post(map::ingest).layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)),

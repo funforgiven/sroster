@@ -257,6 +257,8 @@ Use [plugin/update.py](plugin/update.py) with the pinned SSH configuration, Wind
 
 Set `route_characters` to an explicit array of server/name pairs to offer native route calculations. This is independent of bot controls. The dashboard can request a walking-only path within the current region or an itinerary that allows teleports. It opens the result as a map preview and script. The publisher calls phBot's pathfinding functions while the selected character is in game. [phBot Paths API](https://plugins.phbot.org/phbot-api/paths)
 
+Set `radar_characters` to an explicit array of server/name pairs to enable extra native map samples. In World map, choose the focus or a saved group and enable **Request live radar**. A visible browser asks once every ten seconds. Regular map reports continue at the usual cadence. [Radar API](docs/api.md#private-2d-map)
+
 For calculated teleport fares on vSRO, add an exact server-to-file mapping under `teleport_catalogs` in `Config/Sroster.json`. Use the verified filename in that installation’s phBot `Data` directory. The preview shows known fares per step and displays a total when every fare is known. [Route API](docs/api.md#calculate-a-route-from-the-live-position)
 
 ## Configure Discord alert delivery

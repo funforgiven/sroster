@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 82;
+const SCHEMA_VERSION: i64 = 83;
 
 #[derive(Clone)]
 pub struct App {

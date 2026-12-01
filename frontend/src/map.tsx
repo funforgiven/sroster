@@ -1,4 +1,4 @@
-import { useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "./lib/session";
 import { Link } from "@tanstack/react-router";
@@ -37,6 +37,8 @@ type RadarSelection = {
   groups: Organization["groups"];
   selected: string;
   select: (id: string) => void;
+  sampling: boolean;
+  setSampling: (enabled: boolean) => void;
 };
 const kinds: Record<Layer, string> = {
   party: "Party members",
@@ -60,6 +62,8 @@ const radarCopy = {
   recent: ["Reporting characters", "Rapor gönderen karakterler", "Meldende Figuren", "Personajes que informan", "Personagens que enviam dados"],
   limited: ["Showing the 16 latest reporters.", "En yeni raporu gönderen 16 karakter gösteriliyor.", "Die 16 zuletzt meldenden Figuren werden angezeigt.", "Se muestran los 16 informantes más recientes.", "Exibindo os 16 relatores mais recentes."],
   reportedBy: ["Reported by {name}", "Raporlayan: {name}", "Gemeldet von {name}", "Informado por {name}", "Informado por {name}"],
+  sample: ["Request live radar", "Canlı radar iste", "Live-Radar anfordern", "Solicitar radar en directo", "Solicitar radar ao vivo"],
+  unavailable: ["Live radar is unavailable for this source.", "Bu kaynak için canlı radar kullanılamıyor.", "Für diese Quelle ist kein Live-Radar verfügbar.", "Esta fuente no ofrece radar en directo.", "O radar ao vivo está indisponível para esta fonte."],
 } as const;
 
 function located(c: Character): c is Located {
@@ -173,13 +177,45 @@ function Scene({
   const labels = shown("names");
   const visibleLayers = layerKeys.filter(shown);
   const group = radar?.selected ?? "";
+  const groupMembers = radar?.groups.find(({ id }) => id === group)?.members ?? [];
+  const canSample = group
+    ? members.some((member) => member.online && member.radar_sampling === true && groupMembers.includes(member.id))
+    : focus.online && focus.radar_sampling === true;
+  const sampling = radar?.sampling === true && canSample;
+  const csrf = session.data?.csrf_token;
+  const [radarRequestError, setRadarRequestError] = useState<string>();
+  useEffect(() => {
+    if (!sampling || !csrf) return;
+    let request: AbortController | undefined;
+    const refresh = () => {
+      if (document.hidden || request) return;
+      const current = new AbortController();
+      request = current;
+      void api(`/api/characters/${focus.id}/map/radar/request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ group: group || null }),
+        signal: current.signal,
+      }).then(() => setRadarRequestError(undefined), (error: Error) => {
+        if (!current.signal.aborted) setRadarRequestError(error.message);
+      }).finally(() => { request = undefined; });
+    };
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    const timer = window.setInterval(refresh, 10000);
+    return () => {
+      request?.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [focus.id, group, sampling, csrf]);
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const frame = useQuery({
     meta: { characterAccess: true },
     queryKey: ["nearby", focus.id, focus.received_at],
     queryFn: ({ signal }) => api<Frame>(`/api/characters/${focus.id}/nearby`, { signal }),
     enabled: !group && focus.online,
-    refetchInterval: worldEvents ? 10000 : 5000,
+    refetchInterval: worldEvents && !sampling ? 10000 : 5000,
     gcTime: 15000,
   });
   const groupRadar = useQuery({
@@ -187,7 +223,7 @@ function Scene({
     queryKey: ["map-radar", focus.id, focus.server, focus.region, group],
     queryFn: ({ signal }) => api<GroupRadar>(`/api/characters/${focus.id}/map/radar/${group}`, { signal }),
     enabled: Boolean(group),
-    refetchInterval: 10000,
+    refetchInterval: sampling ? 5000 : 10000,
     gcTime: 15000,
     retry: false,
   });
@@ -318,7 +354,6 @@ function Scene({
   const radarSnapshot = group && !groupRadar.isError &&
     groupRadar.data?.server === focus.server && groupRadar.data.region === focus.region
     ? groupRadar.data : null;
-  const groupMembers = radar?.groups.find(({ id }) => id === group)?.members ?? [];
   const radarReporters = radarSnapshot?.reporters.filter((row) =>
     groupMembers.includes(row.id) && members.some((member) => member.id === row.id && member.online)
   ) ?? [];
@@ -658,14 +693,21 @@ function Scene({
           </fieldset>
           {eventSettings?.visible && <EventFilters settings={eventSettings}
             update={updateEvents.mutate} disabled={updateEvents.isPending || updateLayer.isPending || !!session.data?.user?.locked} />}
-          {radar && radar.groups.length > 0 && <fieldset>
+          {radar && <fieldset>
             <legend>{radarText("radar")}</legend>
-            <label>{radarText("source")}
+            {radar.groups.length > 0 && <label>{radarText("source")}
               <select value={group} onChange={(event) => radar.select(event.target.value)}>
                 <option value="">{radarText("focus")}</option>
                 {radar.groups.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
               </select>
+            </label>}
+            <label title={!canSample ? radarText("unavailable") : undefined}>
+              <input type="checkbox" checked={sampling} disabled={!canSample || !csrf}
+                onChange={(event) => radar.setSampling(event.target.checked)} />
+              {radarText("sample")}
             </label>
+            {radar.sampling && !canSample && <p>{radarText("unavailable")}</p>}
+            {sampling && radarRequestError && <p role="alert">{radarRequestError}</p>}
             {group && (groupRadar.isError ? <p role="alert">{groupRadar.error.message}</p>
               : groupRadar.isPending ? <p role="status">{radarText("loading")}</p>
               : radarReporters.length ? <details>
@@ -813,6 +855,7 @@ export function CharacterMap({ member, draft, onDraft }: {
 export type MapWorkspace = {
   selected?: number;
   radarGroup?: string;
+  radarSampling?: boolean;
   drafts: Record<number, string>;
 };
 
@@ -911,8 +954,11 @@ function FleetMap({
             )}
             at={roster.data.now}
             worldEvents={!embedded}
-            radar={embedded ? undefined : { groups, selected: radarGroup, select: (group) =>
-              setWorkspace((previous) => ({ ...previous, radarGroup: group })) }}
+            radar={embedded ? undefined : {
+              groups, selected: radarGroup, sampling: workspace.radarSampling === true,
+              select: (group) => setWorkspace((previous) => ({ ...previous, radarGroup: group })),
+              setSampling: (enabled) => setWorkspace((previous) => ({ ...previous, radarSampling: enabled })),
+            }}
           />
         ) : (
           <p>
