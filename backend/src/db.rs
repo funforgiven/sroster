@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 76;
+const SCHEMA_VERSION: i64 = 77;
 
 #[derive(Clone)]
 pub struct App {
@@ -68,6 +68,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if !tx.prepare("SELECT 1 FROM pragma_table_info('pick_rule_frames') WHERE name='source'")?.exists([])? {
         tx.execute_batch("ALTER TABLE pick_rule_frames ADD COLUMN source TEXT NOT NULL DEFAULT 'personal'
             CHECK(source IN ('personal','locale_shared'))")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('training_script_catalogs') WHERE name='saved_area_choices'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE training_script_catalogs ADD COLUMN saved_area_choices TEXT
+            CHECK(saved_area_choices IS NULL OR json_type(saved_area_choices)='array')")?;
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('character_admissions') WHERE name='report_after'")?.exists([])? {
         tx.execute_batch("ALTER TABLE character_admissions ADD COLUMN report_after INTEGER")?;
@@ -243,6 +247,25 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_76_keeps_configured_training_script_choices_when_adding_native_ones() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE training_script_catalogs DROP COLUMN saved_area_choices;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO training_frames(character,installation,profile,at,areas,area_revision)
+                VALUES(1,1,'Hunt',12,'[]','native-revision');
+            INSERT INTO training_script_catalogs(character,choices) VALUES(1,'[{\"label\":\"Configured route\"}]');
+            PRAGMA user_version=76;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM training_frames f JOIN training_script_catalogs c ON c.character=f.character
+            WHERE f.area_revision='native-revision' AND c.saved_area_choices IS NULL
+                AND json_extract(c.choices,'$[0].label')='Configured route'").unwrap().exists([]).unwrap());
+    }
 
     #[test]
     fn version_75_adds_the_monster_location_index_and_preserves_existing_maps() {

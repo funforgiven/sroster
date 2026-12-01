@@ -799,7 +799,8 @@ CREATE TABLE IF NOT EXISTS training_frames (
 
 CREATE TABLE IF NOT EXISTS training_script_catalogs (
     character INTEGER PRIMARY KEY REFERENCES training_frames(character) ON DELETE CASCADE,
-    choices TEXT NOT NULL CHECK(json_type(choices)='array')
+    choices TEXT NOT NULL CHECK(json_type(choices)='array'),
+    saved_area_choices TEXT CHECK(saved_area_choices IS NULL OR json_type(saved_area_choices)='array')
 );
 
 CREATE TABLE IF NOT EXISTS trace_settings_frames (

@@ -1369,8 +1369,10 @@ class PublisherTests(unittest.TestCase):
             self.plugin.publish(config, report, {}, protection=(str(base), base.name))
             frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "training")
             self.assertEqual(frame["local_scripts"], [{"id": choice_id, "label": label}])
+            self.assertEqual([entry["label"] for entry in frame["saved_area_scripts"]], ["Hill"])
             self.assertNotIn(source.name, json.dumps(frame))
             self.assertNotIn("40, -8, 0", json.dumps(frame))
+            self.assertNotIn("walk,90,50,0", json.dumps(frame))
 
         _, updated = self.plugin.prepare_profile_edit(config, target, command, saved)
         self.assertEqual(updated["Loop"]["Script"]["Hill"], {**current, "Path": str(source.resolve()), "Data": []})
@@ -1379,6 +1381,52 @@ class PublisherTests(unittest.TestCase):
         source.write_text("walk,20,30,0\n")
         self.assertIsNone(self.plugin.prepare_profile_edit(config, target, command, saved))
         self.assertNotEqual(list(self.plugin.local_training_scripts(config, target, session, "Hunt"))[0][0], choice_id)
+
+    def test_saved_training_scripts_copy_native_inline_data_or_the_current_local_reference(self):
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "command_characters": [{**target, "settings": ["training_script"]}]}
+        source = self.root / "native private route.txt"
+        source.write_text("walk,-20,30,0\nwait,400\n")
+        inline = ["walk,-32761,10,20,2.5", "wait,1500", "teleport,GATE_CH,GATE_WC"]
+        destination = {"Enabled": False, "X": 12, "Radius": 45, "Polygon": [], "Path": "", "Data": []}
+        definitions = {
+            "Destination": destination,
+            "Current area": {**destination, "Enabled": True, "Data": inline},
+            "PC route": {**destination, "Path": str(source)},
+            "Mixed": {**destination, "Path": str(source), "Data": inline},
+            "Unsupported": {**destination, "Data": ["walk,1,2,3", "start_bot"]},
+            "Unknown relative base": {**destination, "Path": source.name},
+            "Unsegmented multiline script": {**destination, "Data": ["walk,1,2,3\nwait,500"]},
+        }
+        saved = {"Loop": {"Script": definitions, "Conditions": [{"Name": "Destination", "Type": 0, "Value": "35"}]}}
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+
+        def choices(profile="Hunt"):
+            return {name: token for token, name, _, _ in self.plugin.native_training_script_choices(definitions, session, profile)}
+
+        selected = choices()
+        self.assertEqual(set(selected), {"Current area", "PC route"})
+        self.assertNotEqual(selected["Current area"], choices("Other profile")["Current area"])
+        revision = self.plugin.training_area_edit_revision(session, "Hunt", self.plugin.editable_training_areas(saved))
+
+        def assignment(token, camp="Destination"):
+            return {"action": "assign_training_script", "parameters": {"profile": "Hunt", "scope": "saved",
+                    "camp": camp, "expected_revision": revision, "script_id": None, "local_script_id": token}}
+
+        result = self.plugin.prepare_profile_edit(config, target, assignment(selected["Current area"]), saved)
+        _, updated = result
+        self.assertEqual(updated["Loop"]["Script"], {**definitions, "Destination": {**destination, "Data": inline}})
+        self.assertIsNot(updated["Loop"]["Script"]["Destination"]["Data"], inline)
+        self.assertEqual(updated["Loop"]["Conditions"], saved["Loop"]["Conditions"])
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, target, assignment(selected["Current area"], "Current area"), saved))
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, {**target, "name": "Other"}, assignment(selected["PC route"]), saved))
+
+        request = assignment(selected["PC route"])
+        _, updated = self.plugin.prepare_profile_edit(config, target, request, saved)
+        self.assertEqual(updated["Loop"]["Script"], {**definitions, "Destination": {**destination, "Path": str(source.resolve())}})
+        source.write_text("walk,-20,50,0\n")
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, target, request, saved))
+        self.assertNotEqual(choices()["PC route"], selected["PC route"])
 
     def test_lure_scripts_publish_private_choices_and_patch_only_the_saved_path(self):
         target = {"server": "Legion", "name": "Blade"}

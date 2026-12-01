@@ -4218,6 +4218,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         data["training_flowers_edit_revision"] = flower_revision
     area_revision = None
     local_scripts = None
+    saved_area_scripts = None
     if areas is not None and writable_profile and data.get("bot_controls") is True:
         edit_areas = setting_enabled(config, data, "training_area_edit", "set_profile")
         edit_script = (any("has_script" in area for area in areas)
@@ -4235,6 +4236,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 data["saved_training_script_revision"] = area_revision
                 local_scripts = [{"id": token, "label": label} for token, label, _ in
                                  local_training_scripts(config, data, data["game_session"], active_profile)]
+                saved_area_scripts = [{"id": token, "label": name} for token, name, _, _ in
+                                      native_training_script_choices(area_state[0], data["game_session"], active_profile)]
     mastery = data.get("activity", {}).get("mastery")
     if mastery is not None and valid_profile_name(active_profile):
         settings = saved_mastery(profile)
@@ -4324,6 +4327,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         for panel, (values, revision) in frames.items():
             extra = {"areas": areas, "area_revision": area_revision,
                      "local_scripts": local_scripts,
+                     "saved_area_scripts": saved_area_scripts,
                      "conditions": conditions, "condition_revision": condition_revision,
                      "flowers": flowers, "flower_revision": flower_revision} if panel == "training" else {}
             if panel == "attack" and lure_script is not None:
@@ -5794,6 +5798,32 @@ def local_training_scripts(config, me, session, profile):
     return local_script_choices(config, me, session, profile, "training_script", "training_script_files")
 
 
+def native_training_script_choices(definitions, session, profile):
+    for name, area in sorted(definitions.items()):
+        if not training_area_has_script(area):
+            continue
+        path, lines = area["Path"], area.get("Data", [])
+        if path.strip():
+            if lines or not Path(path).is_absolute():
+                continue
+            source = read_local_training_script(path)
+            if source is None:
+                continue
+            file, digest = source
+            path = str(file)
+            fingerprint = ["file", path, digest]
+        else:
+            if not lines or any("\r" in line or "\n" in line for line in lines):
+                continue
+            payload = training_script_bytes("\n".join(lines) + "\n")
+            if payload is None:
+                continue
+            path = ""
+            fingerprint = ["inline", hashlib.sha256(payload).hexdigest()]
+        token = mastery_revision(session, "saved-area-script:" + profile, [name, fingerprint])
+        yield token, name, path, lines
+
+
 def local_quest_scripts(config, me, session, profile):
     return local_script_choices(config, me, session, profile, "quest_rules", "quest_script_files", quest=True)
 
@@ -5891,10 +5921,15 @@ def prepare_saved_training_script(config, me, command, saved, session):
             return None
         found = next((file for token, _, file in local_training_scripts(config, me, session, params["profile"])
                       if token == local_id), None)
-        if found is None:
-            return None
-        path = str(found)
-        lines = []
+        if found is not None:
+            path, lines = str(found), []
+        else:
+            source = next(((file, rows) for token, name, file, rows in
+                           native_training_script_choices(current[0], session, params["profile"])
+                           if token == local_id and name != camp), None)
+            if source is None:
+                return None
+            path, lines = source
     elif script_id is None:
         if command.get("script") is not None or not has_script:
             return None
@@ -5911,7 +5946,7 @@ def prepare_saved_training_script(config, me, command, saved, session):
     area = updated["Loop"]["Script"][camp]
     area["Path"] = path
     if lines or "Data" in area:
-        area["Data"] = lines
+        area["Data"] = lines.copy()
     return editable_training_areas(updated), updated
 
 

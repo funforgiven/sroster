@@ -24,32 +24,49 @@ pub(crate) struct LocalScript {
 }
 
 pub(crate) fn valid_local_scripts(scripts: &[LocalScript]) -> bool {
+    scripts.len() <= 64 && valid_choices(scripts) && scripts.iter().all(|choice| choice.label.trim() == choice.label)
+}
+
+fn valid_choices(scripts: &[LocalScript]) -> bool {
     let mut ids = BTreeSet::new();
-    scripts.len() <= 64 && scripts.iter().all(|script| {
-        hex_revision(&script.id) && ids.insert(script.id.as_str())
-            && label(&script.label, 120) && script.label.trim() == script.label
+    scripts.iter().all(|script| {
+        hex_revision(&script.id) && ids.insert(script.id.as_str()) && label(&script.label, 120)
     })
 }
 
-pub(super) fn local_scripts(db: &Connection, viewer: i64, character: i64) -> Result<Option<Value>> {
-    let raw: Option<String> = db.query_row(&format!(
-        "SELECT s.choices FROM training_script_catalogs s
+pub(super) fn valid_saved_area_scripts(scripts: &[LocalScript], areas: &[SavedArea], configured: &[LocalScript]) -> bool {
+    let eligible: BTreeSet<_> = areas.iter().filter(|area| area.has_script == Some(true)).map(|area| area.name.as_str()).collect();
+    let configured_ids: BTreeSet<_> = configured.iter().map(|choice| choice.id.as_str()).collect();
+    let mut seen = BTreeSet::new();
+    scripts.len() <= eligible.len() && valid_choices(scripts) && scripts.iter().all(|choice| {
+        eligible.contains(choice.label.as_str()) && seen.insert(choice.label.as_str())
+            && !configured_ids.contains(choice.id.as_str())
+    })
+}
+
+pub(super) fn script_choices(db: &Connection, viewer: i64, character: i64) -> Result<(Option<Value>, Option<Value>)> {
+    let (configured, native): (Option<String>, Option<String>) = db.query_row(&format!(
+        "SELECT s.choices,s.saved_area_choices FROM training_script_catalogs s
          JOIN training_frames f ON f.character=s.character
          JOIN sroster_character c ON c.id=f.character AND c.installation_id=f.installation AND c.account_id IS f.account
          JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL
          WHERE c.id=?2 AND {PLAY} AND f.profile=json_extract(c.latest,'$.profile')
            AND f.area_revision=json_extract(c.latest,'$.saved_training_script_revision')
            AND unixepoch(c.received_at)>=unixepoch()-90"),
-        params![viewer, character], |row| row.get(0),
-    ).optional()?;
-    raw.map(|raw| serde_json::from_str(&raw)).transpose().map_err(|_| {
+        params![viewer, character], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?.unwrap_or_default();
+    let decode = |raw: Option<String>| raw.map(|raw| serde_json::from_str(&raw)).transpose().map_err(|_| {
         ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Local training scripts unavailable.")
-    })
+    });
+    Ok((decode(configured)?, decode(native)?))
 }
 
-pub(crate) fn has_local_script(db: &Connection, character: i64, id: &str) -> Result<bool> {
+pub(crate) fn has_local_script(db: &Connection, character: i64, id: &str, target_area: &str) -> Result<bool> {
     Ok(db.prepare("SELECT 1 FROM training_script_catalogs s, json_each(s.choices) choice
-        WHERE s.character=?1 AND json_extract(choice.value,'$.id')=?2")?.exists(params![character, id])?)
+        WHERE s.character=?1 AND json_extract(choice.value,'$.id')=?2
+        UNION ALL SELECT 1 FROM training_script_catalogs s, json_each(s.saved_area_choices) choice
+        WHERE s.character=?1 AND json_extract(choice.value,'$.id')=?2 AND json_extract(choice.value,'$.label')<>?3")?
+        .exists(params![character, id, target_area])?)
 }
 
 #[derive(Deserialize, Serialize)]

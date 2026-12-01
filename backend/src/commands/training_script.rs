@@ -83,7 +83,7 @@ impl Assignment {
             return Ok(false);
         }
         match self.local_script_id.as_deref() {
-            Some(id) => training::has_local_script(db, character, id),
+            Some(id) => training::has_local_script(db, character, id, camp),
             None => Ok(true),
         }
     }
@@ -296,9 +296,13 @@ mod tests {
             serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16000).await.unwrap()).unwrap()
         };
         let local_id = "c".repeat(64);
+        let native_id = "d".repeat(64);
         let choices = json!([{"id":local_id,"label":"North passage"}]);
+        let native_choices = json!([{"id":native_id,"label":"Hill"}]);
         let mut from_pc = parameters("Field", None);
         from_pc["local_script_id"] = json!(local_id);
+        let mut from_area = parameters("Field", None);
+        from_area["local_script_id"] = json!(native_id);
         let frame = |at, local_scripts| json!({"server":"Legion","name":"Blade","at":at,
             "profile":"Hunt","areas":areas,"area_revision":saved,"local_scripts":local_scripts});
         assert_eq!(send("/v1/report", report(at, &saved, "Field")).await.status(), 204);
@@ -310,9 +314,24 @@ mod tests {
         assert_eq!(queue(ACTION, parameters("Hill", Some(1))).await, 409);
         assert_eq!(queue(ACTION, from_pc.clone()).await, 409);
         assert_eq!(send("/v1/training", frame(at, choices.clone())).await.status(), 204);
+        assert!(read_training().await["saved_area_scripts"].is_null());
+        for invalid in [
+            json!([{"id":native_id,"label":"Field"}]),
+            json!([{"id":native_id,"label":"Missing"}]),
+            json!([{"id":local_id,"label":"Hill"}]),
+            json!([{"id":native_id,"label":"Hill"},{"id":next,"label":"Hill"}]),
+        ] {
+            let mut sample = frame(at, choices.clone());
+            sample["saved_area_scripts"] = invalid;
+            assert_eq!(send("/v1/training", sample).await.status(), 400);
+        }
+        let mut sample = frame(at, choices.clone());
+        sample["saved_area_scripts"] = native_choices.clone();
+        assert_eq!(send("/v1/training", sample).await.status(), 204);
         let observed = read_training().await;
         assert_eq!(observed["area_revision"], saved.as_str());
         assert_eq!(observed["local_scripts"], choices);
+        assert_eq!(observed["saved_area_scripts"], native_choices);
         assert_eq!(queue("edit_training_area", json!({"profile":"Hunt","expected_revision":saved,
             "changes":{"operation":"create","name":"New","position":{"region":1,"x":1,"y":2,"z":3},
                 "radius":10,"pick_radius":10}})).await, 409);
@@ -326,6 +345,9 @@ mod tests {
         let mut unknown_local = from_pc.clone();
         unknown_local["local_script_id"] = json!("f".repeat(64));
         assert_eq!(queue(ACTION, unknown_local).await, 409);
+        let mut self_copy = from_area.clone();
+        self_copy["camp"] = json!("Hill");
+        assert_eq!(queue(ACTION, self_copy).await, 409);
         let mut omitted = parameters("Hill", None);
         omitted.as_object_mut().unwrap().remove("script_id");
         assert_eq!(queue(ACTION, omitted).await, 400);
@@ -347,24 +369,33 @@ mod tests {
         let result: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
         assert_eq!(result["command"]["parameters"], from_pc);
         assert!(result["command"].get("script").is_none());
+        assert_eq!(queue(ACTION, from_area.clone()).await, 202);
+        let claim = send("/v1/commands/next", target.clone()).await;
+        let result: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(result["command"]["parameters"], from_area);
+        assert!(result["command"].get("script").is_none());
 
         app.db(|db| {
             db.execute("UPDATE sroster_friendgrant SET access='read' WHERE character_id=1", [])?;
             Ok(())
         }).await.unwrap();
         assert!(read_training().await["local_scripts"].is_null());
+        assert!(read_training().await["saved_area_scripts"].is_null());
         assert_eq!(queue(ACTION, from_pc.clone()).await, 404);
+        assert_eq!(queue(ACTION, from_area.clone()).await, 404);
         app.db(|db| {
             db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
             Ok(())
         }).await.unwrap();
         assert_eq!(queue(ACTION, from_pc.clone()).await, 202);
+        assert_eq!(queue(ACTION, from_area.clone()).await, 202);
         assert_eq!(send("/v1/report", report(at + 1, &saved, "Field")).await.status(), 204);
         assert_eq!(send("/v1/training", frame(at + 1, json!([]))).await.status(), 204);
         let claim = send("/v1/commands/next", target.clone()).await;
         let result: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
         assert!(result["command"].is_null());
         assert_eq!(queue(ACTION, from_pc).await, 409);
+        assert_eq!(queue(ACTION, from_area).await, 409);
 
         assert_eq!(queue(ACTION, parameters("Hill", None)).await, 202);
         assert_eq!(send("/v1/report", report(at + 2, &next, "Hill")).await.status(), 204);
