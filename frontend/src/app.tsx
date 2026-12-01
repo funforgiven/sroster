@@ -26,6 +26,7 @@ import { useLiveRoster } from "./lib/live";
 import { PartyView } from "./roster";
 import { parseCharacterPanel, type CharacterPanel } from "./lib/character-panels";
 import { gallerySearch } from "./lib/layout-gallery";
+import { historyDayParam } from "./lib/history-day";
 import { copyFor, localeSearch, LocaleContext } from "./lib/locale";
 import { shellCopy } from "./lib/shell-copy";
 import { type ChangelogSearch } from "./changelog";
@@ -54,7 +55,7 @@ function DashboardLayout() {
   const changelogPage = pathname.replace(/\/$/, "") === "/changelog";
   const feedbackReviewPage = pathname === "/feedback/review" || pathname.startsWith("/feedback/review/");
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
-  const localizedPage = ["/notes", "/notifications", "/account"].includes(pathname.replace(/\/$/, ""));
+  const localizedPage = ["/notes", "/notifications", "/account", "/history"].includes(pathname.replace(/\/$/, ""));
   const englishPage = marketPage || galleryPage || feedbackReviewPage || publicPage ||
     (!!user && !localizedPage && !newsPage && !changelogPage);
   const online = useLiveRoster(user && !publicPage ? session.data?.cache_scope ?? null : null);
@@ -217,8 +218,9 @@ const history = createRoute({
     mark?: string;
     view?: "events" | "drops" | "levels" | "guild-storage" | "gold" | "summary";
     character?: number;
+    date?: string;
   } => {
-    const { view, mark, character } = search;
+    const { view, mark, character, date } = search;
     return {
       mark: typeof mark === "string" &&
         /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(mark)
@@ -228,6 +230,7 @@ const history = createRoute({
         ? view : undefined,
       character: view === "gold" && typeof character === "number" &&
         Number.isSafeInteger(character) && character > 0 ? character : undefined,
+      date: view === "summary" ? historyDayParam(date) : undefined,
     };
   },
   component: lazyRouteComponent(() => import("./history"), "History"),

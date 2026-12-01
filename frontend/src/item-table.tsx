@@ -1,6 +1,9 @@
 import { ItemCard, type CardTarget } from "./item-card";
 import type { Item } from "./lib/api";
-import { display } from "./measurements";
+import { inventoryCopy } from "./lib/inventory-copy";
+import { useCopy, useLocale } from "./lib/locale";
+
+const columns = ["slot", "item", "quantity", "plus", "durability"] as const;
 
 export default function ItemTable({
   items,
@@ -9,13 +12,16 @@ export default function ItemTable({
   items: Item[];
   target?: Omit<CardTarget, "index">;
 }) {
+  const t = useCopy(inventoryCopy);
+  const locale = useLocale();
+  const number = (value: number | undefined) => value?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? "—";
   return (
-    <div className="table-scroll">
+    <div className="table-scroll" lang={locale}>
       <table>
         <thead>
           <tr>
-            {["Slot", "Item", "Quantity", "Plus", "Durability"].map((h) => (
-              <th key={h}>{h}</th>
+            {columns.map((column) => (
+              <th key={column} scope="col">{t(column)}</th>
             ))}
           </tr>
         </thead>
@@ -29,9 +35,9 @@ export default function ItemTable({
                   target={target && { ...target, index: i.slot }}
                 />
               </td>
-              <td>{display(i.quantity)}</td>
-              <td>{display(i.plus)}</td>
-              <td>{display(i.durability)}</td>
+              <td>{number(i.quantity)}</td>
+              <td>{number(i.plus)}</td>
+              <td>{number(i.durability)}</td>
             </tr>
           ))}
         </tbody>

@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accountCopy, deletionWord } from "../src/lib/account-copy.ts";
 import { eventDetailCopy, eventKindCopy, historyCopy, historyItemCopy } from "../src/lib/history-copy.ts";
+import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from "../src/lib/history-day.ts";
 import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent } from "../src/lib/history-events.ts";
+import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history-measurement-copy.ts";
+import { inventoryCopy } from "../src/lib/inventory-copy.ts";
 import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
 
 function placeholders(message: string) {
@@ -32,7 +35,8 @@ test("interpolating a character label preserves native names and supports transl
 });
 
 test("History copy has a translation with the same placeholders in each supported language", () => {
-  for (const dictionary of [historyCopy, historyItemCopy, eventKindCopy, eventDetailCopy]) {
+  for (const dictionary of [historyCopy, historyItemCopy, eventKindCopy, eventDetailCopy,
+    dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {
@@ -63,4 +67,27 @@ test("History descriptions localize measured values and preserve names, model ID
   assert.equal(levelDuration(3660), "1h 1m");
   assert.equal(levelDuration(0, "de"), "0 Sek.");
   assert.equal(levelDuration(null, "de"), null);
+});
+
+test("Summary links use real calendar days across month, year, and local clock changes", () => {
+  assert.equal(localDay(new Date(2026, 11, 1, 0, 15)), "2026-12-01");
+  assert.equal(historyDayParam("2024-02-29"), "2024-02-29");
+  for (const invalid of ["2026-02-29", "2026-2-09", "2026-04-31", "0000-01-01", "31/03/2024", 20260331, null]) {
+    assert.equal(historyDayParam(invalid), undefined);
+  }
+  assert.equal(offsetHistoryDay("2024-03-01", -1), "2024-02-29");
+  assert.equal(offsetHistoryDay("2024-03-31", 1), "2024-04-01");
+  assert.equal(offsetHistoryDay("2026-12-31", 1), "2027-01-01");
+  assert.equal(formatHistoryDay("2024-03-31", "de"), "31.03.2024");
+  assert.equal(formatHistoryDay("2024-03-31", "en"), "Mar 31, 2024");
+});
+
+test("History localizes coverage without rewriting the observer or counted amounts", () => {
+  const guild = copyFor(guildStorageCopy, "de");
+  assert.equal(guild("firstSeen", { character: "Légion {time} $&", time: "31.03.2024" }),
+    "Légion {time} $& hat diesen Inhalt erstmals am 31.03.2024 beobachtet.");
+  assert.equal(guild("occupied", { used: "0", capacity: "128" }), "Belegte Plätze 0/128");
+  const day = copyFor(dailyCopy, "pt-BR");
+  assert.equal(day("oneReport", { count: "1", first: "14:00", last: "14:00" }), "1 relatório · 14:00 – 14:00");
+  assert.equal(day("multipleReports", { count: "2", first: "14:00", last: "14:30" }), "2 relatórios · 14:00 – 14:30");
 });

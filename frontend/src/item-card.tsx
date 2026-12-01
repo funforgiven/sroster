@@ -1,8 +1,11 @@
 import { Popover } from "@base-ui/react/popover";
 import { lazy, Suspense, useState } from "react";
 const ItemPicture = lazy(() => import("./item-picture"));
-import { itemCategories, type ItemCategory } from "./lib/item-categories";
+import type { ItemCategory } from "./lib/item-categories";
 import type { ItemFacts } from "./lib/api";
+import { historyItemCopy } from "./lib/history-copy";
+import { inventoryCopy } from "./lib/inventory-copy";
+import { useCopy, useLocale } from "./lib/locale";
 
 export type CardItem = {
   name: string;
@@ -27,17 +30,20 @@ export function ItemCard({
   target?: CardTarget;
 }) {
   const [picture, setPicture] = useState(false);
-  const facts: [string, string | number | null | undefined][] = [
-    ["Type", item.category && itemCategories[item.category]],
-    ["Model", item.model],
-    ["Quantity", item.quantity],
-    ["Enhancement", item.plus != null ? `+${item.plus}` : null],
-    ["Durability", item.durability],
-    ["Item level", item.facts?.level],
-    ["Max stack", item.facts?.max_stack],
-    ["Cash item", item.facts?.cash_item == null ? null : item.facts.cash_item ? "Yes" : "No"],
-    ["Gold per item", item.unit_gold],
-    ["Drop", item.rare == null ? null : item.rare ? "Rare" : "Standard"],
+  const t = useCopy(inventoryCopy);
+  const itemCategory = useCopy(historyItemCopy);
+  const locale = useLocale();
+  const facts: [keyof typeof inventoryCopy, string | number | null | undefined][] = [
+    ["type", item.category && itemCategory(item.category)],
+    ["model", item.model],
+    ["quantity", item.quantity],
+    ["enhancement", item.plus != null ? `+${item.plus}` : null],
+    ["durability", item.durability],
+    ["itemLevel", item.facts?.level],
+    ["maxStack", item.facts?.max_stack],
+    ["cashItem", item.facts?.cash_item == null ? null : t(item.facts.cash_item ? "yes" : "no")],
+    ["goldPerItem", item.unit_gold],
+    ["drop", item.rare == null ? null : t(item.rare ? "rare" : "standard")],
   ];
   return (
     <Popover.Root
@@ -61,15 +67,15 @@ export function ItemCard({
           sideOffset={6}
           collisionPadding={8}
         >
-          <Popover.Popup className="item-card">
+          <Popover.Popup className="item-card" lang={locale}>
             <Popover.Title>{item.name}</Popover.Title>
             <dl>
               {facts
                 .filter(([, value]) => value != null)
                 .map(([name, value]) => (
                   <div key={name}>
-                    <dt>{name}</dt>
-                    <dd>{typeof value === "number" ? String(value) : value}</dd>
+                    <dt>{t(name)}</dt>
+                    <dd>{typeof value === "number" && name !== "model" ? value.toLocaleString(locale) : value}</dd>
                   </div>
                 ))}
             </dl>
@@ -80,15 +86,15 @@ export function ItemCard({
                 aria-expanded={picture}
                 onClick={() => setPicture(!picture)}
               >
-                Item picture
+                {t("itemPicture")}
               </button>
             )}
             {target && picture && (
-              <Suspense fallback={<p role="status">Opening picture…</p>}>
-                <ItemPicture item={item} target={target} />
+              <Suspense fallback={<p role="status">{t("openingPicture")}</p>}>
+                <div lang="en"><ItemPicture item={item} target={target} /></div>
               </Suspense>
             )}
-            <Popover.Close className="item-card-close">Close</Popover.Close>
+            <Popover.Close className="item-card-close">{t("close")}</Popover.Close>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

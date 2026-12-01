@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
 import { api, type Character, type Item } from "./lib/api";
 import type { CardTarget } from "./item-card";
+import { inventoryCopy } from "./lib/inventory-copy";
+import { useCopy, useLocale } from "./lib/locale";
 import { InventorySort } from "./inventory-sort";
 import { SavedProfileSettings } from "./profile-settings";
 const InventoryTable = lazy(() => import("./item-table"));
@@ -31,8 +33,10 @@ export function ItemTable({
   items: Item[];
   target?: Omit<CardTarget, "index">;
 }) {
+  const t = useCopy(inventoryCopy);
+  const locale = useLocale();
   return (
-    <Suspense fallback={<p role="status">Loading inventory…</p>}>
+    <Suspense fallback={<p role="status" lang={locale}>{t("loadingInventory")}</p>}>
       <InventoryTable items={items} target={target} />
     </Suspense>
   );

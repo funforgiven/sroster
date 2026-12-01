@@ -116,7 +116,7 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
 
 export function History() {
   const t = useCopy(historyCopy);
-  const { view = "events", character, mark } = useSearch({ from: "/history" });
+  const { view = "events", character, mark, date } = useSearch({ from: "/history" });
   const navigate = useNavigate({ from: "/history" });
   return (
     <>
@@ -130,7 +130,7 @@ export function History() {
             aria-pressed={view === value}
             onClick={() => void navigate({
               to: "/history",
-              search: (old) => ({ ...old, view: value, character: undefined }),
+              search: (old) => ({ ...old, view: value, character: undefined, date: value === "summary" ? old.date : undefined }),
             })}
           >
             {t(label)}
@@ -147,7 +147,9 @@ export function History() {
         </Suspense>
       ) : view === "summary" ? (
         <Suspense fallback={<p role="status">{t("loadingSummary")}</p>}>
-          <DailySummary />
+          <DailySummary date={date} onDateChange={(next) => void navigate({
+            to: "/history", search: (old) => ({ ...old, view: "summary", date: next }),
+          })} />
         </Suspense>
       ) : (
         <EventHistory key={view} view={view === "drops" ? "Drops" : view === "levels" ? "Levels" : "Events"}
@@ -161,6 +163,7 @@ export function History() {
 
 function MarkedStatistics({ mark }: { mark: Mark }) {
   const t = useCopy(historyCopy);
+  const locale = useLocale();
   const [id, setId] = useState(mark.characters[0].id);
   const selected = mark.characters.some((c) => c.id === id)
     ? id
@@ -168,7 +171,7 @@ function MarkedStatistics({ mark }: { mark: Mark }) {
   return (
     <div className="marked-charts">
       {mark.characters.length > 1 && (
-        <label>
+        <label lang={locale}>
           {t("chartCharacter")}{" "}
           <select
             value={selected}
@@ -182,9 +185,11 @@ function MarkedStatistics({ mark }: { mark: Mark }) {
           </select>
         </label>
       )}
-      <Suspense fallback={null}>
-        <Statistics key={selected} id={selected} mark={mark.id} />
-      </Suspense>
+      <div lang="en">
+        <Suspense fallback={null}>
+          <Statistics key={selected} id={selected} mark={mark.id} />
+        </Suspense>
+      </div>
     </div>
   );
 }
@@ -274,7 +279,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   }
   return (
     <>
-      <form className="panel actions" onSubmit={search}>
+      <form className="panel actions" lang={locale} onSubmit={search}>
         <label>
           {t("period")}{" "}
           <select
@@ -364,7 +369,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
       </form>
       {marks.error && <p role="alert" lang="en">{marks.error.message}</p>}
       {selectedMark && (
-        <div className="actions">
+        <div className="actions" lang={locale}>
           <p>
             {t("sinceNamedMark", { name: selectedMark.name })} ·{" "}
             {selectedMark.characters.map((c) => c.name).join(", ")}
@@ -392,9 +397,9 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
       {history.isError ? (
         <p role="alert" lang="en">{history.error.message}</p>
       ) : history.isPending ? (
-        <p role="status">{t("loadingHistory")}</p>
+        <p role="status" lang={locale}>{t("loadingHistory")}</p>
       ) : history.data.events.length ? (
-        <div className="panel table-scroll">
+        <div className="panel table-scroll" lang={locale}>
           <table>
             <thead>
               <tr>
@@ -426,10 +431,10 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
           </table>
         </div>
       ) : (
-        <p>{t(journal.empty)}</p>
+        <p lang={locale}>{t(journal.empty)}</p>
       )}
       {(pages.length > 0 || history.data?.next) && (
-        <nav className="actions" aria-label={t("pages")}>
+        <nav className="actions" lang={locale} aria-label={t("pages")}>
           <Button
             variant="outline"
             disabled={!pages.length}

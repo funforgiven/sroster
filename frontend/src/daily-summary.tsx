@@ -1,9 +1,13 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { goldAmount, useTodayGold } from "./lib/gold";
+import { historyDayParam, localDay, offsetHistoryDay } from "./lib/history-day";
+import { eventDetailCopy } from "./lib/history-copy";
+import { levelDuration } from "./lib/history-events";
+import { dailyCopy } from "./lib/history-measurement-copy";
+import { useCopy, useLocale, type Locale } from "./lib/locale";
 
 type Metrics = Record<
   | "xp_change"
@@ -36,38 +40,18 @@ interface Summary {
     characters: { id: number; change: number | null }[];
   };
 }
-function localDay(date: Date) {
-  return [
-    String(date.getFullYear()).padStart(4, "0"),
-    String(date.getMonth() + 1).padStart(2, "0"),
-    String(date.getDate()).padStart(2, "0"),
-  ].join("-");
-}
-function dayOffset(day: string, offset: number) {
-  const date = new Date(day + "T12:00:00");
-  date.setDate(date.getDate() + offset);
-  return localDay(date);
-}
-function number(n: number | null, digits = 0) {
+function number(n: number | null, locale: Locale, digits = 0) {
   return n == null
     ? "—"
-    : n.toLocaleString(undefined, { maximumFractionDigits: digits });
+    : n.toLocaleString(locale, { maximumFractionDigits: digits });
 }
-function duration(n: number | null) {
-  if (n == null) return "—";
-  if (n < 60) return Math.floor(n) + "s";
-  const minutes = Math.floor(n / 60);
-  return minutes < 60
-    ? minutes + "m"
-    : Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
-}
-const measures: [keyof Metrics, string][] = [
-  ["levels_change", "Levels gained"],
-  ["kills", "Kills"],
-  ["deaths", "Deaths"],
-  ["rare_drops", "Rare drops"],
-  ["bot_seconds", "Botting time"],
-];
+const measures = [
+  ["levels_change", "levelsGained"],
+  ["kills", "kills"],
+  ["deaths", "deaths"],
+  ["rare_drops", "rareDrops"],
+  ["bot_seconds", "botTime"],
+] as const satisfies readonly (readonly [keyof Metrics, keyof typeof dailyCopy])[];
 function useDay(day: string, today: string) {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const params = new URLSearchParams({ date: day, timezone });
@@ -81,52 +65,56 @@ function useDay(day: string, today: string) {
 }
 
 export function CharacterGold({ id }: { id: number }) {
+  const locale = useLocale();
+  const t = useCopy(dailyCopy);
   const today = useTodayGold(id);
   return (
-    <div>
-      <dt>Gold today</dt>
-      <dd>{today.isError ? "Unavailable" : goldAmount(today.data?.change)}</dd>
+    <div lang={locale}>
+      <dt>{t("goldToday")}</dt>
+      <dd>{today.isError ? t("unavailable") : goldAmount(today.data?.change, locale)}</dd>
     </div>
   );
 }
 
 export function TodayPanel() {
+  const locale = useLocale();
+  const t = useCopy(dailyCopy);
   const today = localDay(new Date());
   const { result } = useDay(today, today);
   const data = result.data;
   return (
-    <section className="panel" aria-label="Today">
-      <h2>Today</h2>
+    <section className="panel" lang={locale} aria-label={t("today")}>
+      <h2>{t("today")}</h2>
       <div className="actions">
-        <Link to="/preferences" search={{ section: "features" }}>Change what gold counts</Link>
-        <Link to="/history" search={{ view: "summary" }}>Day summary</Link>
+        <Link to="/preferences" search={{ section: "features" }}>{t("goldChoices")}</Link>
+        <Link to="/history" search={{ view: "summary", date: today }}>{t("daySummary")}</Link>
       </div>
       {result.error ? (
-        <p role="alert">{result.error.message}</p>
+        <p role="alert" lang="en">{result.error.message}</p>
       ) : !data ? (
-        <p role="status">Loading today’s totals…</p>
+        <p role="status">{t("loadingToday")}</p>
       ) : (
         <>
           <dl className="gold-summary">
-            {[
-              ["Gold change", number(data.gold.change)],
-              ["EXP gained", number(data.totals.xp_change)],
-              ["Botting time", duration(data.totals.bot_seconds)],
-              ["Deaths", number(data.totals.deaths)],
-              ["Rare drops", number(data.totals.rare_drops)],
-            ].map(([title, value]) => (
+            {([
+              ["goldChange", number(data.gold.change, locale)],
+              ["xpGained", number(data.totals.xp_change, locale)],
+              ["botTime", levelDuration(data.totals.bot_seconds, locale) ?? "—"],
+              ["deaths", number(data.totals.deaths, locale)],
+              ["rareDrops", number(data.totals.rare_drops, locale)],
+            ] as const).map(([title, value]) => (
               <div key={title}>
-                <dt>{title}</dt>
+                <dt>{t(title)}</dt>
                 <dd>{value}</dd>
               </div>
             ))}
           </dl>
           {data.gold.aggregation === "by_group" && data.gold.groups.length > 0 && (
-            <dl aria-label="Gold by group" className="gold-summary">
+            <dl aria-label={t("goldByGroup")} className="gold-summary">
               {data.gold.groups.map((group) => (
                 <div key={group.id}>
                   <dt>{group.name}{group.server && ` · ${group.server}`}</dt>
-                  <dd>{number(group.change)}</dd>
+                  <dd>{number(group.change, locale)}</dd>
                 </div>
               ))}
             </dl>
@@ -137,9 +125,12 @@ export function TodayPanel() {
   );
 }
 
-export function DailySummary() {
+export function DailySummary({ date, onDateChange }: { date?: string; onDateChange: (date: string) => void }) {
+  const locale = useLocale();
+  const t = useCopy(dailyCopy);
+  const detail = useCopy(eventDetailCopy);
   const today = localDay(new Date());
-  const [day, setDay] = useState(today);
+  const day = date && date <= today ? date : today;
   const { result, timezone } = useDay(day, today);
   const gold = new Map<number, number | null>(
     result.data?.gold.characters.map((row) => [row.id, row.change]),
@@ -147,51 +138,53 @@ export function DailySummary() {
   return (
     <>
       <div className="panel actions">
-        <Button variant="outline" onClick={() => setDay(dayOffset(day, -1))}>
-          Day before
+        <Button variant="outline" disabled={day === "0001-01-01"} onClick={() => onDateChange(offsetHistoryDay(day, -1))}>
+          {t("dayBefore")}
         </Button>
         <label>
-          Summary date{" "}
+          {t("summaryDate")}{" "}
           <input
             type="date"
+            min="0001-01-01"
             max={today}
             value={day}
             onChange={(e) => {
-              const d = e.target.value;
-              if (d && d <= today) setDay(d);
+              const d = historyDayParam(e.target.value);
+              if (d && d !== day && d <= today) onDateChange(d);
             }}
           />
         </label>
         <Button
           variant="outline"
           disabled={day >= today}
-          onClick={() => setDay(dayOffset(day, 1))}
+          onClick={() => onDateChange(offsetHistoryDay(day, 1))}
         >
-          Day after
+          {t("dayAfter")}
         </Button>
         <small>{timezone}</small>
       </div>
       {result.isError ? (
-        <p role="alert">{result.error.message}</p>
+        <p role="alert" lang="en">{result.error.message}</p>
       ) : result.isPending ? (
-        <p role="status">Loading daily summary…</p>
+        <p role="status">{t("loadingSummary")}</p>
       ) : result.data.characters.length === 0 && result.data.gold.change == null ? (
-        <p>No character activity recorded for this day.</p>
+        <p>{t("noActivity")}</p>
       ) : (
         <>
-          <div className="summary-metrics" aria-label="Fleet totals">
+          <div className="summary-metrics" role="group" aria-label={t("fleetTotals")}>
             <div className="panel">
-              <span>Gold change</span>
-              <strong>{number(result.data.gold.change)}</strong>
+              <span>{t("goldChange")}</span>
+              <strong>{number(result.data.gold.change, locale)}</strong>
             </div>
             {measures.map(([key, title]) => (
               <div className="panel" key={key}>
-                <span>{title}</span>
+                <span>{t(title)}</span>
                 <strong>
                   {key === "bot_seconds"
-                    ? duration(result.data.totals[key])
+                    ? levelDuration(result.data.totals[key], locale) ?? "—"
                     : number(
                         result.data.totals[key],
+                        locale,
                         key === "levels_change" ? 2 : 0,
                       )}
                 </strong>
@@ -210,18 +203,18 @@ export function DailySummary() {
                   {c.server}
                   {c.from_level != null &&
                     c.to_level != null &&
-                    ` · Level ${c.from_level} → ${c.to_level}`}
+                    ` · ${detail("level", { number: `${c.from_level} → ${c.to_level}` })}`}
                 </p>
                 <dl>
                   {[
-                    ["EXP change", number(c.xp_change)],
-                    ["Levels gained", number(c.levels_change, 3)],
-                    ...(gold.has(c.id) ? [["Gold change", number(gold.get(c.id) ?? null)]] : []),
-                    ["SP change", number(c.sp_change)],
-                    ["Kills", number(c.kills)],
-                    ["Deaths", number(c.deaths)],
-                    ["Rare drops", number(c.rare_drops)],
-                    ["Botting time", duration(c.bot_seconds)],
+                    [t("xpChange"), number(c.xp_change, locale)],
+                    [t("levelsGained"), number(c.levels_change, locale, 3)],
+                    ...(gold.has(c.id) ? [[t("goldChange"), number(gold.get(c.id) ?? null, locale)]] : []),
+                    [t("spChange"), number(c.sp_change, locale)],
+                    [t("kills"), number(c.kills, locale)],
+                    [t("deaths"), number(c.deaths, locale)],
+                    [t("rareDrops"), number(c.rare_drops, locale)],
+                    [t("botTime"), levelDuration(c.bot_seconds, locale) ?? "—"],
                   ].map(([k, v]) => (
                     <div key={k}>
                       <dt>{k}</dt>
@@ -231,8 +224,12 @@ export function DailySummary() {
                 </dl>
                 <small>
                   {c.samples > 0 && c.first_at != null && c.last_at != null
-                    ? `${c.samples.toLocaleString()} reports · ${new Date(c.first_at * 1000).toLocaleTimeString()} – ${new Date(c.last_at * 1000).toLocaleTimeString()}`
-                    : "Event history only"}
+                    ? t(c.samples === 1 ? "oneReport" : "multipleReports", {
+                      count: c.samples.toLocaleString(locale),
+                      first: new Date(c.first_at * 1000).toLocaleTimeString(locale),
+                      last: new Date(c.last_at * 1000).toLocaleTimeString(locale),
+                    })
+                    : t("eventsOnly")}
                 </small>
               </section>
             ))}

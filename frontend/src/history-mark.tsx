@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { post } from "./lib/api";
 import { historyCopy } from "./lib/history-copy";
-import { useCopy } from "./lib/locale";
+import { useCopy, useLocale } from "./lib/locale";
 import { Button } from "./components/ui/button";
 
 export type Mark = {
@@ -22,6 +22,7 @@ export default function MarkButton({
   onView?: (id: string) => void;
 }) {
   const t = useCopy(historyCopy);
+  const locale = useLocale();
   const [open, setOpen] = useState(false);
   const cache = useQueryClient();
   const [id, setId] = useState(() => crypto.randomUUID());
@@ -41,6 +42,7 @@ export default function MarkButton({
     return (
       <form
         className="actions"
+        lang={locale}
         aria-label={t("markNow")}
         onSubmit={(event) => {
           event.preventDefault();
@@ -69,7 +71,7 @@ export default function MarkButton({
     );
   const saved = create.data;
   return (
-    <div className="actions">
+    <div className="actions" lang={locale}>
       <Button
         variant="outline"
         disabled={characters.length === 0 || characters.length > 100}

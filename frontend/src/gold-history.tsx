@@ -4,6 +4,9 @@ import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { goldAmount as amount, goldComponents, type GoldComponents } from "./lib/gold";
+import { formatHistoryDay } from "./lib/history-day";
+import { goldHistoryCopy } from "./lib/history-measurement-copy";
+import { useCopy, useLocale } from "./lib/locale";
 
 type Summary = {
   today: number | null;
@@ -25,34 +28,36 @@ type GoldHistory = {
 
 const measures = {
   selected: {
-    label: "Saved gold components",
-    title: "Gold change",
-    description: "Uses the saved gold components. Confirmed personal deposits are added back.",
+    label: "savedComponents",
+    title: "goldChange",
+    description: "savedExplanation",
   },
   carried: {
-    label: "Carried gold",
-    title: "Carried gold change",
-    description: "Five-minute observations include money moved into and out of storage.",
+    label: "carriedGold",
+    title: "carriedChange",
+    description: "carriedExplanation",
   },
   adjusted: {
-    label: "Adjust for confirmed deposits",
-    title: "Deposit-adjusted gold change",
-    description: "Five-minute observations add back confirmed personal deposits. Withdrawals, guild transfers and unconfirmed deposits still affect this measure.",
+    label: "adjustDeposits",
+    title: "adjustedChange",
+    description: "adjustedExplanation",
   },
 } as const;
 type Basis = keyof typeof measures;
 
 function GoldByDay({ days }: Pick<GoldHistory, "days">) {
+  const locale = useLocale();
+  const t = useCopy(goldHistoryCopy);
   const maximum = Math.max(1, ...days.map((d) => Math.abs(d.change ?? 0)));
   return (
     <section className="panel">
-      <h2>Gold by day</h2>
-      <figure aria-label="Daily gold changes" className="gold-chart">
+      <h2>{t("byDay")}</h2>
+      <figure aria-label={t("dailyChanges")} className="gold-chart">
         {days.map((d) => (
           <div
             className="gold-chart-day"
             key={d.date}
-            title={d.date + " · " + amount(d.change)}
+            title={`${formatHistoryDay(d.date, locale)} · ${amount(d.change, locale)}`}
           >
             {d.change !== null && (
               <span
@@ -67,28 +72,28 @@ function GoldByDay({ days }: Pick<GoldHistory, "days">) {
         ))}
       </figure>
       <div className="gold-axis">
-        <span>{days[0].date}</span>
-        <span>{days[days.length - 1].date}</span>
+        <time dateTime={days[0].date}>{formatHistoryDay(days[0].date, locale)}</time>
+        <time dateTime={days[days.length - 1].date}>{formatHistoryDay(days[days.length - 1].date, locale)}</time>
       </div>
       <details>
-        <summary>Daily amounts and coverage</summary>
+        <summary>{t("dailyAmounts")}</summary>
         <div className="table-scroll">
           <table>
             <thead>
               <tr>
-                <th>Date</th>
-                <th>Change</th>
-                <th>Characters measured</th>
-                <th>Started within day</th>
+                <th scope="col">{t("date")}</th>
+                <th scope="col">{t("change")}</th>
+                <th scope="col">{t("measured")}</th>
+                <th scope="col">{t("partial")}</th>
               </tr>
             </thead>
             <tbody>
               {days.map((d) => (
                 <tr key={d.date}>
-                  <td>{d.date}</td>
-                  <td>{amount(d.change)}</td>
-                  <td>{d.measured_characters}</td>
-                  <td>{d.partial_baselines}</td>
+                  <td><time dateTime={d.date}>{formatHistoryDay(d.date, locale)}</time></td>
+                  <td>{amount(d.change, locale)}</td>
+                  <td>{d.measured_characters.toLocaleString(locale)}</td>
+                  <td>{d.partial_baselines.toLocaleString(locale)}</td>
                 </tr>
               ))}
             </tbody>
@@ -100,6 +105,8 @@ function GoldByDay({ days }: Pick<GoldHistory, "days">) {
 }
 
 export default function GoldHistoryView({ character }: { character?: number }) {
+  const locale = useLocale();
+  const t = useCopy(goldHistoryCopy);
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const [basis, setBasis] = useState<Basis>("selected");
   const [period, setPeriod] = useState(30);
@@ -133,31 +140,31 @@ export default function GoldHistoryView({ character }: { character?: number }) {
   const data = result.data;
   const today = data?.days.at(-1)?.components;
   const fields: [keyof Summary, string][] = [
-    ["today", "Today so far"],
-    ["yesterday", "Yesterday"],
-    ["average_per_day", "Average per completed day"],
-    ["total", period + " days"],
+    ["today", t("todaySoFar")],
+    ["yesterday", t("yesterday")],
+    ["average_per_day", t("completedAverage")],
+    ["total", t("days", { count: period.toLocaleString(locale) })],
   ];
   return (
     <>
       <div className="panel actions">
         <label>
-          Gold measure{" "}
+          {t("measure")}{" "}
           <select value={basis} onChange={(e) => setBasis(e.target.value as Basis)}>
             {Object.entries(measures).map(([key, measure]) => (
-              <option key={key} value={key}>{measure.label}</option>
+              <option key={key} value={key}>{t(measure.label)}</option>
             ))}
           </select>
         </label>
         <label>
-          Period{" "}
+          {t("period")}{" "}
           <select
             value={period}
             onChange={(e) => setPeriod(Number(e.target.value))}
           >
             {[7, 14, 30].map((n) => (
               <option value={n} key={n}>
-                {n} days
+                {t("days", { count: n.toLocaleString(locale) })}
               </option>
             ))}
           </select>
@@ -165,18 +172,18 @@ export default function GoldHistoryView({ character }: { character?: number }) {
         {character === undefined ? (
           <>
             <label>
-              Roster group{" "}
+              {t("rosterGroup")}{" "}
               <select value={activeGroup} onChange={(e) => setGroup(e.target.value)}>
-                <option value="">All included characters</option>
+                <option value="">{t("allIncluded")}</option>
                 {org.data?.groups.map((g) => (
                   <option value={g.id} key={g.id}>{g.name}</option>
                 ))}
               </select>
             </label>
-            <Link to="/preferences" search={{ section: "features" }}>Gold preferences</Link>
+            <Link to="/preferences" search={{ section: "features" }}>{t("goldPreferences")}</Link>
           </>
         ) : (
-          <Link to="/history" search={{ view: "gold" }}>Show roster gold history</Link>
+          <Link to="/history" search={{ view: "gold" }}>{t("showRosterGold")}</Link>
         )}
         <form
           className="actions"
@@ -186,14 +193,14 @@ export default function GoldHistoryView({ character }: { character?: number }) {
           }}
         >
           <label>
-            A day starts at{" "}
+            {t("dayStarts")}{" "}
             <input
               type="text"
               required
               pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
               maxLength={5}
               placeholder="HH:MM"
-              title="24-hour time, HH:MM"
+              title={t("clockFormat")}
               value={draftStart}
               onChange={(e) => setDraftStart(e.target.value)}
             />
@@ -203,43 +210,42 @@ export default function GoldHistoryView({ character }: { character?: number }) {
             variant="outline"
             disabled={start === draftStart}
           >
-            Apply day start
+            {t("applyStart")}
           </Button>
         </form>
         <small>
           {start} · {timezone}
         </small>
       </div>
-      {org.error && <p role="alert">{org.error.message}</p>}
+      {org.error && <p role="alert" lang="en">{org.error.message}</p>}
       {result.error ? (
-        <p role="alert">{result.error.message}</p>
+        <p role="alert" lang="en">{result.error.message}</p>
       ) : !data ? (
-        <p role="status">Loading gold history…</p>
+        <p role="status">{t("loadingGold")}</p>
       ) : (
         <>
           <section className="panel">
             <h2>
               {character !== undefined && data.characters[0] && `${data.characters[0].name} · `}
-              {measures[basis].title}
+              {t(measures[basis].title)}
             </h2>
             <dl className="gold-summary">
               {fields.map(([key, label]) => (
                 <div key={key}>
                   <dt>{label}</dt>
-                  <dd>{amount(data.summary[key])}</dd>
+                  <dd>{amount(data.summary[key], locale)}</dd>
                 </div>
               ))}
             </dl>
             <p>
-              {measures[basis].description}{" "}
-              A dash means there were too few observations to measure a change.
+              {t(measures[basis].description)} {t("missingBaseline")}
             </p>
             {basis === "selected" && today && (
-              <dl className="gold-summary" aria-label="Today’s observed components">
-                {goldComponents.map(([key, label]) => (
+              <dl className="gold-summary" aria-label={t("observedComponents")}>
+                {goldComponents.map(([key]) => (
                   <div key={key}>
-                    <dt>{label}</dt>
-                    <dd>{amount(today[key])}</dd>
+                    <dt>{t(key)}</dt>
+                    <dd>{amount(today[key], locale)}</dd>
                   </div>
                 ))}
               </dl>
@@ -247,15 +253,15 @@ export default function GoldHistoryView({ character }: { character?: number }) {
           </section>
           <GoldByDay days={data.days} />
           <section className="panel">
-            <h2>By character</h2>
+            <h2>{t("byCharacter")}</h2>
             {data.characters.length ? (
               <div className="table-scroll">
                 <table>
                   <thead>
                     <tr>
-                      <th>Character</th>
+                      <th scope="col">{t("character")}</th>
                       {fields.map(([key, label]) => (
-                        <th key={key}>{label}</th>
+                        <th key={key} scope="col">{label}</th>
                       ))}
                     </tr>
                   </thead>
@@ -273,7 +279,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
                           <small>{c.server}</small>
                         </td>
                         {fields.map(([key]) => (
-                          <td key={key}>{amount(c.summary[key])}</td>
+                          <td key={key}>{amount(c.summary[key], locale)}</td>
                         ))}
                       </tr>
                     ))}
@@ -281,7 +287,7 @@ export default function GoldHistoryView({ character }: { character?: number }) {
                 </table>
               </div>
             ) : (
-              <p>No characters counted in this selection.</p>
+              <p>{t("noCharacters")}</p>
             )}
           </section>
         </>

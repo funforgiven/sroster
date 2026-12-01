@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
+import type { Locale } from "./locale";
 
 export const goldComponents = [
   ["picked_up", "Picked up", "Amounts from phBot’s pickup log."],
@@ -13,13 +14,15 @@ export type GoldComponents = Record<GoldComponent, number | null>;
 export type GoldSelection = Record<GoldComponent, boolean>;
 
 export const todayGoldKey = ["gold-today"];
-const signed = new Intl.NumberFormat(undefined, {
+const signedOptions = {
   signDisplay: "exceptZero",
   maximumFractionDigits: 0,
-});
+} as const;
+const signed = new Intl.NumberFormat(undefined, signedOptions);
 
-export function goldAmount(value: number | null | undefined) {
-  return value == null ? "—" : signed.format(value);
+export function goldAmount(value: number | null | undefined, locale?: Locale) {
+  if (value == null) return "—";
+  return locale ? value.toLocaleString(locale, signedOptions) : signed.format(value);
 }
 
 export function useTodayGold(character?: number) {

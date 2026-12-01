@@ -196,11 +196,11 @@ export default function DashboardConsole({
             <ol className="console-entries" aria-label="Recent activity">
               {rows.map((e) => (
                 <li key={e.id}>
-                  <time dateTime={new Date(e.at * 1000).toISOString()} title={e.source === "log" ? "Observed by the publisher" : undefined}>
+                  <time lang={locale} dateTime={new Date(e.at * 1000).toISOString()} title={e.source === "log" ? "Observed by the publisher" : undefined}>
                     {new Date(e.at * 1000).toLocaleTimeString(locale)}
                   </time>
                   {e.source === "log" && <span className="muted">phBot log</span>}
-                  <strong>{e.character}</strong> <span lang={e.source === "event" ? undefined : "en"}>{message(e, locale)}</span>
+                  <strong>{e.character}</strong> <span lang={e.source === "event" ? locale : "en"}>{message(e, locale)}</span>
                 </li>
               ))}
             </ol>

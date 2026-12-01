@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { Button } from "./components/ui/button";
 import { accountCopy } from "./lib/account-copy";
+import { historyCopy } from "./lib/history-copy";
 import { copyFor, useLocale } from "./lib/locale";
 import { useTourChange, useTours, type TourId, type TourProgress } from "./lib/tours";
 
@@ -19,10 +20,6 @@ const tours = {
   world_map: [
     ["Find your party", "Choose which characters to show, then pan or zoom. Training areas and optional event layers give context to the latest positions."],
     ["Plan a route", "Pick a reporter before planning stops. Review the script and its server before saving it to your route library."],
-  ],
-  history: [
-    ["Find an event or item drop", "Choose a view and time window, then filter by character or search for an event. Drops has separate item and equipment filters."],
-    ["Compare a session or a day", "Use a history mark to start at a specific point. Gold and Summary follow your configured day boundary and gold preferences."],
   ],
   schedules: [
     ["Schedule an eligible bot action", "Choose the intended target, action, local time and days. Check the time zone and repeat days before adding the schedule."],
@@ -64,7 +61,7 @@ const tours = {
     ["Choose who can see or operate characters", "Use a provisioned friend’s code, select a character or account scope, and choose read or gameplay access before sending the grant."],
     ["Review and revoke access", "Review incoming and granted access on this page. Manage anonymous read-only links separately on the owned character’s Sharing panel."],
   ],
-} satisfies Record<Exclude<TourId, "account">, readonly Step[]>;
+} satisfies Record<Exclude<TourId, "account" | "history">, readonly Step[]>;
 
 export function PageTour({ tour }: { tour: TourId }) {
   const context = useTours();
@@ -78,8 +75,9 @@ function TourVisit({ tour, progress, context }: {
   progress: TourProgress;
   context: ReturnType<typeof useTours>;
 }) {
-  const locale = useLocale(tour === "account" ? undefined : "en");
+  const locale = useLocale(tour === "account" || tour === "history" ? undefined : "en");
   const t = copyFor(accountCopy, locale);
+  const history = copyFor(historyCopy, locale);
   const [generation] = useState(progress.generation);
   const [index, setIndex] = useState(0);
   const heading = useId();
@@ -95,6 +93,9 @@ function TourVisit({ tour, progress, context }: {
   const steps = tour === "account" ? [
     [t("guideProfile"), t("guideProfileHelp")],
     [t("guideExport"), t("guideExportHelp")],
+  ] : tour === "history" ? [
+    [history("guideFind"), history("guideFindHelp")],
+    [history("guideCompare"), history("guideCompareHelp")],
   ] : tours[tour];
   const [title, guidance] = steps[index];
   const last = index === steps.length - 1;
