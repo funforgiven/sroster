@@ -429,7 +429,9 @@ pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<
     match user(&app, &headers).await {
         Ok(u) => {
             let cache_scope = digest(&format!("browser-cache:{}", u.session_digest()));
-            Ok(Json(json!({"user":u,"csrf_token":u.csrf,"cache_scope":cache_scope,"item_art":app.item_art.is_some()})))
+            Ok(Json(json!({"user":u,"csrf_token":u.csrf,"cache_scope":cache_scope,
+                "item_art":app.item_art.is_some() || app.native_assets.is_some(),
+                "native_asset_discovery":app.native_assets.is_some()})))
         }
         Err(ApiError(StatusCode::UNAUTHORIZED, _)) => {
             Ok(Json(json!({"user":null,"csrf_token":null,"cache_scope":null})))

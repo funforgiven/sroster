@@ -61,6 +61,9 @@ pub struct Report {
 pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
     out.insert("level".into(), json!(level));
+    if let Some(build) = input.get("native_asset_build").and_then(Value::as_str).filter(|build| hex_revision(build)) {
+        out.insert("native_asset_build".into(), json!(build));
+    }
     if let Some(revision) = input.get("quest_catalog_revision").and_then(Value::as_str).filter(|revision| hex_revision(revision)) {
         out.insert("quest_catalog_revision".into(), json!(revision));
     }

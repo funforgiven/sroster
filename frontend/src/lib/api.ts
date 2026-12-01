@@ -11,6 +11,7 @@ export interface Session {
   csrf_token: string | null;
   cache_scope?: string | null;
   item_art?: boolean;
+  native_asset_discovery?: boolean;
 }
 
 export type Measurement =

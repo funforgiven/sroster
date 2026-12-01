@@ -1,4 +1,5 @@
 import { Popover } from "@base-ui/react/popover";
+import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useState } from "react";
 const ItemPicture = lazy(() => import("./item-picture"));
 import type { ItemCategory } from "./lib/item-categories";
@@ -46,12 +47,25 @@ function ItemDetails({ rows }: { rows: Detail[] }) {
 function ItemIcon({ item, target }: { item: CardItem; target: CardTarget }) {
   const session = useSession(false);
   const [failed, setFailed] = useState<string>();
-  if (!session.data?.item_art || !item.model || (!item.code && item.name_known === false)) return null;
+  const canFetch = Boolean(session.data?.item_art && item.model && (item.code || item.name_known !== false));
   const query = new URLSearchParams(item.code ? { code: item.code } : { name: item.name });
-  const url = `/api/characters/${target.character}/item-icons/${item.model}?${query}`;
-  return failed === url ? null : <img className="item-icon" data-seal={item.facts?.rare || undefined}
+  const url = item.model ? `/api/characters/${target.character}/item-icons/${item.model}?${query}` : "";
+  const readiness = useQuery({
+    queryKey: ["native-item-icon", url],
+    queryFn: async ({ signal }) => {
+      const response = await fetch(url, { signal });
+      await response.body?.cancel();
+      return response.status;
+    },
+    enabled: canFetch && !!url && failed === url && !!session.data?.native_asset_discovery,
+    refetchInterval: ({ state }) => state.data === 202 && state.dataUpdateCount < 26 ? 3000 : false,
+    meta: { characterAccess: true },
+    retry: false,
+  });
+  if (!canFetch || !url || failed === `${url}#retry` || (failed === url && readiness.data !== 200)) return null;
+  return <img className="item-icon" data-seal={item.facts?.rare || undefined}
     src={url} alt="" width="24" height="24"
-    loading="lazy" decoding="async" onError={() => setFailed(url)} />;
+    loading="lazy" decoding="async" onError={() => setFailed(readiness.data === 200 ? `${url}#retry` : url)} />;
 }
 
 export function ItemCard({

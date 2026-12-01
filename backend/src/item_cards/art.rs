@@ -11,7 +11,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 
-use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE, telemetry::label};
+use crate::{auth, db::{ApiError, App, Result}, native_assets, roster::VISIBLE, telemetry::label};
 
 const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_ICON_BYTES: u64 = 64 * 1024;
@@ -155,8 +155,31 @@ pub async fn image(
             params![user.id,character], |r| r.get(0))?)
     }).await?;
     let missing = || ApiError(StatusCode::NOT_FOUND, "Item icon unavailable.");
-    let art = app.item_art.as_ref().ok_or_else(missing)?;
-    let icon = art.lookup(&server, model, identity.code.as_deref(), identity.name.as_deref(), false)
-        .await.ok_or_else(missing)?;
-    Ok(response(icon))
+    if let Some(art) = &app.item_art {
+        if let Some(icon) = art.lookup(&server, model, identity.code.as_deref(), identity.name.as_deref(), false).await {
+            return Ok(response(icon));
+        }
+    }
+    let (icon, pending) = discovered(&app, user.id, character, model, identity.code, identity.name).await?;
+    if let Some(icon) = icon {
+        return Ok(response(icon));
+    }
+    if pending {
+        return Ok((StatusCode::ACCEPTED, [(header::RETRY_AFTER, "3")]).into_response());
+    }
+    Err(missing())
+}
+
+pub(super) async fn discovered(app: &App, viewer: i64, character: i64, model: u32,
+    code: Option<String>, name: Option<String>) -> Result<(Option<Vec<u8>>, bool)> {
+    let Some(assets) = &app.native_assets else { return Ok((None, false)); };
+    let Some(scope) = app.db(move |db| native_assets::Scope::visible(db, viewer, character)).await? else {
+        return Ok((None, false));
+    };
+    let name = if code.is_some() { None } else { name.map(|value| value.trim().to_owned()) };
+    let request = native_assets::Request::Icon { model, code, name };
+    match assets.read(&scope, vec![request.clone()]).await?.pop() {
+        Some((_, Some(images))) => Ok((images.first().and_then(native_assets::Image::bytes), false)),
+        _ => Ok((None, assets.demand(&scope, viewer, character, [request]))),
+    }
 }

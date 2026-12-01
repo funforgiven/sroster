@@ -28,6 +28,7 @@ mod items;
 mod live;
 mod locale;
 mod map;
+mod native_assets;
 mod market;
 mod news;
 mod notes;
@@ -98,6 +99,7 @@ async fn main() -> anyhow::Result<()> {
     state.monster_spawns = map::spawn_catalog::Catalog::configured()?;
     state.job_routes = map::native::job::Planner::configured()?;
     state.item_art = item_cards::art::Art::configured()?;
+    state.native_assets = native_assets::Assets::configured()?;
     if state.feedback.notices_enabled() {
         tokio::spawn(feedback::run(state.clone()));
     }
@@ -549,6 +551,9 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/quest-catalog", post(quest_catalog::ingest).layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)))
         .route("/v1/quest-rules", post(quest_catalog::rules::ingest).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
         .route("/v1/report", post(telemetry::ingest))
+        .route("/v1/native-assets/next", post(native_assets::next))
+        .route("/v1/native-assets/result", post(native_assets::finish)
+            .layer(axum::extract::DefaultBodyLimit::max(6 * 1024 * 1024)))
         .route("/v1/chat/binding", post(chat::publisher_binding))
         .route("/v1/chat/messages", post(chat::ingest))
         .route("/v1/chat/send/next", post(chat::outgoing::next))

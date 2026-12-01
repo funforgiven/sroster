@@ -15,6 +15,7 @@ type Terrain = {
   z: number | null;
   tiles: Tile[];
   truncated: boolean;
+  pending?: boolean;
 };
 
 const worldLimit = 1_000_000;
@@ -66,6 +67,7 @@ export function MapTerrain({ focus, source, centerX, centerY, factor, projectX, 
     enabled: usable && bounds.left < bounds.right && bounds.bottom < bounds.top,
     meta: { characterAccess: true },
     staleTime: 5 * 60_000,
+    refetchInterval: ({ state }) => state.data?.pending && state.dataUpdateCount < 30 ? 3000 : false,
     gcTime: 60_000,
     retry: false,
   });

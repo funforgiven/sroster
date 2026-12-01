@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
-use super::{coordinates::outdoor_region, native};
-use crate::{auth, db::{ApiError, App, Result}, profile_settings::area_map, roster::VISIBLE, telemetry::label};
+use super::{coordinates::{SECTION_WIDTH, outdoor_region}, native};
+use crate::{auth, db::{ApiError, App, Result}, native_assets, profile_settings::area_map, roster::VISIBLE, telemetry::label};
 
 const MAX_TILES: usize = 64;
 const MAX_IMAGE_BYTES: u64 = 512 * 1024;
@@ -105,7 +105,7 @@ impl CaveFloor<'_> {
     }
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bounds {
     left: f64,
@@ -218,6 +218,8 @@ fn valid_png_header(png: &[u8]) -> bool {
 }
 
 struct Scope {
+    viewer: i64,
+    character: i64,
     server: String,
     region: Option<u16>,
     outdoor: bool,
@@ -225,6 +227,19 @@ struct Scope {
 }
 
 impl Scope {
+    fn grid(&self) -> Option<Grid> {
+        let region = self.region?;
+        if self.outdoor {
+            return Some(Grid { cave: None, x: -135. * SECTION_WIDTH, y: -92. * SECTION_WIDTH, rows: 128 });
+        }
+        (region >= 0x8000).then(|| Grid {
+            cave: Some(region),
+            x: (f64::from(region & 255) - 256.) * SECTION_WIDTH,
+            y: (f64::from(region >> 8) - 256.) * SECTION_WIDTH,
+            rows: 256,
+        })
+    }
+
     fn cave_floor<'a>(&self, terrain: Option<&'a Terrain>) -> CaveFloor<'a> {
         self.region.zip(terrain).map(|(region, terrain)| terrain.cave_floor(&self.server, region, self.z))
             .unwrap_or_default()
@@ -246,6 +261,50 @@ impl Scope {
     }
 }
 
+// The local PK2 importers use this same north-up 192-unit grid. The dungeon
+// origin includes the native region offset and a second 128-cell local origin.
+struct Grid {
+    cave: Option<u16>,
+    x: f64,
+    y: f64,
+    rows: u16,
+}
+
+impl Grid {
+    fn tile(&self, column: u8, row: u8) -> Bounds {
+        let left = self.x + f64::from(column) * SECTION_WIDTH;
+        let bottom = self.y + f64::from(row) * SECTION_WIDTH;
+        Bounds { left, bottom, right: left + SECTION_WIDTH, top: bottom + SECTION_WIDTH }
+    }
+
+    fn candidates(&self, viewport: Bounds) -> Vec<(u8,u8,Bounds)> {
+        let axis = |min: f64, max: f64, origin: f64, cells: u16| {
+            let lo = (min - origin) / SECTION_WIDTH;
+            let hi = (max - origin) / SECTION_WIDTH;
+            let center = ((lo + hi) / 2.).clamp(0., f64::from(cells - 1));
+            let first = lo.floor().max(0.).max(center.floor() - 8.) as u16;
+            let end = hi.ceil().min(f64::from(cells)).min(center.ceil() + 9.).max(0.) as u16;
+            first..end
+        };
+        let xs = axis(viewport.left, viewport.right, self.x, 256);
+        let ys = axis(viewport.bottom, viewport.top, self.y, self.rows);
+        let mut cells: Vec<_> = ys.flat_map(|y| xs.clone().filter_map(move |x| {
+            (self.cave.is_some() || x != 0 || y != 0).then(|| (x as u8, y as u8, self.tile(x as u8, y as u8)))
+        })).collect();
+        cells.sort_by(|(_,_,a),(_,_,b)| a.distance_to_center(viewport).total_cmp(&b.distance_to_center(viewport)));
+        cells.truncate(MAX_TILES);
+        cells
+    }
+
+    fn id(&self, build: &str, column: u8, row: u8) -> String {
+        format!("native-{:04x}-{column}x{row}-{build}", self.cave.unwrap_or(0))
+    }
+}
+
+fn discovery_image(images: &[native_assets::Image], height: Option<f64>) -> Option<&native_assets::Image> {
+    images.iter().find(|image| image.band.is_none_or(|[low, high]| height.is_some_and(|z| low <= z && z < high)))
+}
+
 fn unavailable() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Terrain tile unavailable.")
 }
@@ -259,7 +318,7 @@ async fn scope(app: &App, headers: &HeaderMap, id: i64) -> Result<Scope> {
              WHERE c.id=?2 AND i.revoked_at IS NULL AND {VISIBLE}"),
             params![viewer, id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?;
         let outdoor = x.zip(y).and_then(|(x, y)| outdoor_region(x, y)).is_some_and(|r| region == Some(r));
-        Ok(Scope { server, region, outdoor, z: if outdoor { None } else { z } })
+        Ok(Scope { viewer, character: id, server, region, outdoor, z: if outdoor { None } else { z } })
     }).await
 }
 
@@ -267,13 +326,14 @@ pub async fn list(
     State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap, Query(viewport): Query<Bounds>,
 ) -> Result<Json<Value>> {
     let scope = scope(&app, &headers, id).await?;
-    list_tiles(app.terrain.as_deref(), &scope, viewport)
+    list_tiles(&app, &scope, viewport).await
 }
 
-fn list_tiles(terrain: Option<&Terrain>, scope: &Scope, viewport: Bounds) -> Result<Json<Value>> {
+async fn list_tiles(app: &App, scope: &Scope, viewport: Bounds) -> Result<Json<Value>> {
     if !viewport.valid() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Use a valid terrain viewport."));
     }
+    let terrain = app.terrain.as_deref();
     let floor = scope.cave_floor(terrain);
     let mut tiles: Vec<_> = terrain
         .and_then(|terrain| terrain.servers.get(&scope.server))
@@ -282,22 +342,67 @@ fn list_tiles(terrain: Option<&Terrain>, scope: &Scope, viewport: Bounds) -> Res
         .collect();
     tiles.sort_by(|(left_id, left), (right_id, right)| left.bounds.distance_to_center(viewport)
         .total_cmp(&right.bounds.distance_to_center(viewport)).then_with(|| left_id.cmp(right_id)));
-    let truncated = tiles.len() > MAX_TILES;
-    let tiles: Vec<_> = tiles.into_iter().take(MAX_TILES)
-        .map(|(id, tile)| json!({"id":id, "bounds":tile.bounds})).collect();
-    Ok(Json(json!({"server":scope.server,"region":scope.region,"outdoor":scope.outdoor,"z":scope.z,
-        "tiles":tiles,"truncated":truncated})))
+    let mut truncated = tiles.len() > MAX_TILES;
+    let mut tiles: Vec<_> = tiles.into_iter().take(MAX_TILES).map(|(id, tile)| (id.clone(), tile.bounds)).collect();
+    let mut pending = false;
+    if let (Some(assets), Some(grid)) = (&app.native_assets, scope.grid()) {
+        let (viewer, character) = (scope.viewer, scope.character);
+        if let Some(source) = app.db(move |db| native_assets::Scope::visible(db, viewer, character)).await? {
+            let requests = grid.candidates(viewport).into_iter()
+                .filter(|(_,_,bounds)| !tiles.iter().any(|(_, configured)| configured == bounds))
+                .map(|(column,row,_)| native_assets::Request::Terrain { cave: grid.cave, column, row }).collect();
+            let mut missing = Vec::new();
+            for (request, found) in assets.read(&source, requests).await? {
+                let native_assets::Request::Terrain { column,row,.. } = request else { continue; };
+                match found {
+                    Some(images) if discovery_image(&images, scope.z).is_some() => {
+                        tiles.push((grid.id(source.build(), column, row), grid.tile(column, row)));
+                    }
+                    Some(_) => {},
+                    None => missing.push(request),
+                }
+            }
+            pending = assets.demand(&source, viewer, character, missing);
+        }
+    }
+    tiles.sort_by(|(a_id,a),(b_id,b)| a.distance_to_center(viewport).total_cmp(&b.distance_to_center(viewport)).then_with(|| a_id.cmp(b_id)));
+    truncated |= tiles.len() > MAX_TILES;
+    let tiles: Vec<_> = tiles.into_iter().take(MAX_TILES).map(|(id,bounds)| json!({"id":id, "bounds":bounds})).collect();
+    let mut response = json!({"server":scope.server,"region":scope.region,"outdoor":scope.outdoor,"z":scope.z,
+        "tiles":tiles,"truncated":truncated});
+    if app.native_assets.is_some() {
+        response["pending"] = json!(pending);
+    }
+    Ok(Json(response))
 }
 
 pub async fn image(
     State(app): State<App>, Path((id, tile_id)): Path<(i64, String)>, headers: HeaderMap,
 ) -> Result<Response> {
     let scope = scope(&app, &headers, id).await?;
-    tile_image(app.terrain.as_deref(), &scope, &tile_id).await
+    tile_image(&app, &scope, &tile_id).await
 }
 
-async fn tile_image(terrain: Option<&Terrain>, scope: &Scope, tile_id: &str) -> Result<Response> {
-    let terrain = terrain.ok_or_else(unavailable)?;
+async fn tile_image(app: &App, scope: &Scope, tile_id: &str) -> Result<Response> {
+    if tile_id.starts_with("native-") {
+        let assets = app.native_assets.as_ref().ok_or_else(unavailable)?;
+        let grid = scope.grid().ok_or_else(unavailable)?;
+        let (_,rest) = tile_id.strip_prefix("native-").and_then(|id| id.split_once('-')).ok_or_else(unavailable)?;
+        let (cell,_) = rest.split_once('-').ok_or_else(unavailable)?;
+        let (column,row) = cell.split_once('x').and_then(|(x,y)| Some((x.parse::<u8>().ok()?,y.parse::<u8>().ok()?)))
+            .ok_or_else(unavailable)?;
+        let (viewer, character) = (scope.viewer, scope.character);
+        let source = app.db(move |db| native_assets::Scope::visible(db, viewer, character)).await?.ok_or_else(unavailable)?;
+        if grid.id(source.build(), column, row) != tile_id {
+            return Err(unavailable());
+        }
+        let (_, images) = assets.read(&source, vec![native_assets::Request::Terrain { cave: grid.cave, column, row }])
+            .await?.pop().ok_or_else(unavailable)?;
+        let png = discovery_image(images.as_deref().ok_or_else(unavailable)?, scope.z)
+            .and_then(native_assets::Image::bytes).ok_or_else(unavailable)?;
+        return Ok(crate::item_cards::art::response(png));
+    }
+    let terrain = app.terrain.as_deref().ok_or_else(unavailable)?;
     let floor = scope.cave_floor(Some(terrain));
     terrain.servers.get(&scope.server)
         .and_then(|tiles| tiles.get(tile_id)).filter(|tile| scope.contains(tile, &floor)).ok_or_else(unavailable)?;
@@ -314,7 +419,7 @@ async fn training_scope(app: &App, headers: &HeaderMap, id: i64, selection: area
         if !outdoor && center.region < 0x8000 {
             return Err(unavailable());
         }
-        Ok(Scope { server, region: Some(center.region), outdoor, z: if outdoor { None } else { center.z } })
+        Ok(Scope { viewer, character: id, server, region: Some(center.region), outdoor, z: if outdoor { None } else { center.z } })
     }).await
 }
 
@@ -323,14 +428,14 @@ pub(crate) async fn training_list(
 ) -> Result<Json<Value>> {
     let TrainingBounds { selection, left, bottom, right, top } = query;
     let scope = training_scope(&app, &headers, id, selection).await?;
-    list_tiles(app.terrain.as_deref(), &scope, Bounds { left, bottom, right, top })
+    list_tiles(&app, &scope, Bounds { left, bottom, right, top }).await
 }
 
 pub(crate) async fn training_image(
     State(app): State<App>, Path((id, tile)): Path<(i64, String)>, headers: HeaderMap, Query(selection): Query<area_map::Selection>,
 ) -> Result<Response> {
     let scope = training_scope(&app, &headers, id, selection).await?;
-    tile_image(app.terrain.as_deref(), &scope, &tile).await
+    tile_image(&app, &scope, &tile).await
 }
 
 async fn route_scope(app: &App, headers: &HeaderMap, character: i64, request: Uuid,
@@ -339,7 +444,7 @@ async fn route_scope(app: &App, headers: &HeaderMap, character: i64, request: Uu
     app.db(move |db| {
         let tx = db.transaction()?;
         let (server, region, z) = native::terrain_anchor(&tx, actor, character, request, leg, waypoint)?;
-        Ok(Scope { server, region: Some(region), outdoor: region < 0x8000, z })
+        Ok(Scope { viewer: actor, character, server, region: Some(region), outdoor: region < 0x8000, z })
     }).await
 }
 
@@ -348,7 +453,7 @@ pub async fn route_list(
     headers: HeaderMap, Query(viewport): Query<Bounds>,
 ) -> Result<Json<Value>> {
     let scope = route_scope(&app, &headers, character, request, leg, waypoint).await?;
-    list_tiles(app.terrain.as_deref(), &scope, viewport)
+    list_tiles(&app, &scope, viewport).await
 }
 
 pub async fn route_image(
@@ -356,7 +461,7 @@ pub async fn route_image(
     headers: HeaderMap,
 ) -> Result<Response> {
     let scope = route_scope(&app, &headers, character, request, leg, waypoint).await?;
-    tile_image(app.terrain.as_deref(), &scope, &tile).await
+    tile_image(&app, &scope, &tile).await
 }
 
 #[cfg(test)]

@@ -51,6 +51,10 @@ pub struct Card {
     character: String,
     #[serde(skip)]
     server: String,
+    #[serde(skip)]
+    character_id: i64,
+    #[serde(skip)]
+    viewer: i64,
     can_share: bool,
     fingerprint: String,
 }
@@ -116,15 +120,26 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
         item,
         character,
         server,
+        character_id: *id,
+        viewer,
         can_share: owner == viewer,
         fingerprint,
     })
 }
 
 async fn icon(app: &App, card: &Card, public: bool) -> Option<Vec<u8>> {
-    let art = app.item_art.as_ref()?;
+    let model = card.item.model?;
     let name = (card.item.name_known != Some(false)).then_some(card.item.name.as_str());
-    art.lookup(&card.server, card.item.model?, card.item.code.as_deref(), name, public).await
+    if let Some(art) = &app.item_art {
+        if let Some(icon) = art.lookup(&card.server, model, card.item.code.as_deref(), name, public).await {
+            return Some(icon);
+        }
+    }
+    if public {
+        return None;
+    }
+    art::discovered(app, card.viewer, card.character_id, model, card.item.code.clone(), name.map(str::to_owned))
+        .await.ok()?.0
 }
 
 async fn read(app: &App, headers: &HeaderMap, target: Target) -> Result<Card> {

@@ -179,6 +179,21 @@ SROSTER_ITEM_ART="$PWD/.local/item-art" cargo run --manifest-path backend/Cargo.
 
 The API reads the prepared art on restart. Characters automatically resolve icons against their reported server, native model and item identity. A catalog-backed rare item gets a gold accent on its icon. Matched icons appear in private item rows, cards, downloaded pictures and the stream overlay preview. Add `--public` when importing an art set authorized for public use to include its icons in newly published item pictures and live OBS drop cards. The importer updates the chosen server and preserves other configured servers. [Item art API](docs/api.md#native-item-art) · [phBot inventory guide](https://guide.phbot.org/phbot/inventory)
 
+### Discover missing 2D assets from phBot
+
+Configured icons and terrain serve immediately. For a supported vSRO client, a private inventory or map view can ask the publisher for a missing item or visible tile. Once the installation includes the optional asset worker, this requires no player action beyond connecting phBot and opening the view. The current worker reads a matching local client with the default PK2 key. It supports clientless mode using phBot’s saved private-server profile and leaves unrecognized sources unavailable.
+
+Set `SROSTER_DISCOVERED_ASSETS` to a SQLite cache filename in a writable private directory separate from the app database. Build the optional Windows worker with Python and `uv` on the development machine. Use the x64 Windows embeddable CPython 3.14 archive from python.org and verify its published SHA-256. Copy the resulting `SrosterAssets` directory to phBot’s `Config` alongside `Sroster.json` and install the current `Sroster.py`. For a native Unix rehearsal, omit `--windows-python`. [CPython embeddable distribution](https://www.python.org/downloads/windows/)
+
+```sh
+python plugin/package_asset_worker.py .local/SrosterAssets \
+  --windows-python /path/to/python-3.14-embed-amd64.zip
+SROSTER_DISCOVERED_ASSETS="$PWD/.local/discovered-assets.sqlite3" \
+  cargo run --manifest-path backend/Cargo.toml
+```
+
+The worker keeps game archives, catalog files and local paths on the bot PC. Sroster stores only the rendered 2D images in the private cache. Reconnecting or opening a cached view reuses them. [On-demand asset API](docs/api.md#on-demand-private-2d-assets)
+
 ## Browse and share layouts
 
 Open **Layouts** to browse published Characters and Overview layouts by screen and sort order. Signed-in players can like a layout or use it as the read-only default for its screen and page. **Stop using** restores the preset. To publish a personal layout, open **Share this layout** from the roster or Overview layout controls and choose a screen to preview its board. Choose a public author name and **Public gallery** or **Link only** before sharing. Later edits to the board reach adopters automatically. [Gallery API](docs/api.md#layout-gallery)

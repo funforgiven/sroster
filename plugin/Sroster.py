@@ -26,6 +26,7 @@ SOFTWARE.
 
 import base64
 import hashlib
+import importlib.util
 import ipaddress
 import json
 import math
@@ -3816,9 +3817,9 @@ def post(config, data, route="report", expected_credential=None):
     with client.open(req, timeout=3 if route == "social" else 8) as response:
         if response.status == 204:
             return None
-        if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next"):
+        if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next", "native-assets/next"):
             # A stall filter command can contain up to 40,000 exact unsigned item IDs.
-            limit = 512 * 1024 if route == "commands/next" else 4096
+            limit = {"commands/next": 512 * 1024, "native-assets/next": 24 * 1024}.get(route, 4096)
             raw = response.read(limit + 1)
             if len(raw) <= limit:
                 return json.loads(raw)
@@ -7011,8 +7012,79 @@ class GoldLog:
 gold_log = GoldLog()
 
 
+@lru_cache(maxsize=2)
+def asset_worker_module(script, modified):
+    spec = importlib.util.spec_from_file_location("sroster_native_asset_worker", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class NativeAssetSupply:
+    def __init__(self):
+        self.confirmed = None
+        self.worker = None
+        self.next_poll = 0
+
+    def source(self, server, discovery):
+        if discovery is None:
+            return None
+        locale, client_path = discovery
+        folder = CONFIG.parent / "SrosterAssets"
+        script = folder / "native_asset_worker.py"
+        runtime = folder / ("python/python.exe" if os.name == "nt" else "python/bin/python")
+        try:
+            if not runtime.is_file():
+                return None
+            module = asset_worker_module(script, script.stat().st_mtime_ns)
+            source = module.discover(CONFIG.parent.parent, server, locale, client_path)
+            return (source, runtime, script) if source else None
+        except (OSError, ValueError, ImportError):
+            return None
+
+    def tick(self, frame, epoch):
+        confirmed = self.confirmed
+        if not confirmed or not frame or (frame[0], epoch) != confirmed[0]:
+            return
+        now = time.monotonic()
+        if now < self.next_poll or self.worker and self.worker.is_alive():
+            return
+        self.next_poll = now + 5
+        self.worker = threading.Thread(target=self.transfer, args=(confirmed,), daemon=True)
+        self.worker.start()
+
+    def transfer(self, confirmed):
+        session, config, envelope, installation, local = confirmed
+        source, runtime, script = local
+        try:
+            jobs = post(config, envelope, "native-assets/next", installation)
+            if not jobs:
+                return
+            payload = payload_bytes({"source": source, "jobs": jobs})
+            command = subprocess.run([str(runtime), str(script)], input=payload, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, timeout=70, check=True,
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            for result in json.loads(command.stdout):
+                current = self.confirmed
+                if not current or current[0] != session or current[4][0]["build"] != source["build"]:
+                    break
+                try:
+                    post(current[1], dict(current[2], **result), "native-assets/result", current[3])
+                except error.HTTPError as exc:
+                    exc.close()
+                    if exc.code != 409:
+                        break
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # Archive paths and transport errors can contain private data. The
+            # API leases expire and another report can pick up remaining work.
+            return
+
+
+native_assets = NativeAssetSupply()
+
+
 def publish(config, data, containers, nearby=None, protection=None, log_source=None, training=None, social=None,
-            script_target=None, pick_rules_locale=None):
+            script_target=None, pick_rules_locale=None, asset_discovery=None):
     global last_containers, last_social, last_quest_catalog, last_confirmed_game_frame, outcome
     try:
         scope = event_scope(config, data["server"], data["name"], data.get("game_account_id"))
@@ -7172,12 +7244,16 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     ping = game_ping.measure(config, data, scope)
     if ping is not None:
         data["ping"] = ping
+    asset_source = native_assets.source(data["server"], asset_discovery)
+    if asset_source is not None:
+        data["native_asset_build"] = asset_source[0]["build"]
     send(config, data, scope[-1])
     if outcome != "sent":
         last_containers = None
         return
     last_confirmed_game_frame = (scope, data["at"])
     envelope = {k: data[k] for k in ("server", "name", "at")}
+    native_assets.confirmed = ((scope, log_source[1]), config, envelope, scope[-1], asset_source) if asset_source and log_source is not None else None
     if log_source is not None and config.get("chat_characters"):
         chat_capture.accept_report(config, envelope, (scope, log_source[1]))
     publish_events(config, data, scope)
@@ -9632,6 +9708,7 @@ def event_loop():
     check_reverse_arrival()
     guild_invite.tick()
     frame = active_game_frame
+    native_assets.tick(frame, game_epoch)
     drop_pickups.flush((frame[0], game_epoch) if frame is not None else None)
     shop_purchases.flush()
     try:
@@ -9752,10 +9829,16 @@ def event_loop():
                         if setting_enabled(active_config, me, "training_script", "set_training_script"):
                             script_target = training_script_target(profile, native_area)
                     log_source = (optional_read("get_log_dir"), game_epoch)
+                    asset_discovery = None
+                    if (CONFIG.parent / "SrosterAssets" / "native_asset_worker.py").is_file():
+                        client = optional_read("get_client")
+                        path = client.get("path") if isinstance(client, dict) else None
+                        asset_discovery = (optional_read("get_locale"), path if isinstance(path, str) else None)
                     worker = threading.Thread(target=publish,
                                               args=(active_config, payload, containers, nearby, protection, log_source, training, social),
                                               kwargs={"script_target": script_target,
-                                                      "pick_rules_locale": native_pick_locale(me)},
+                                                      "pick_rules_locale": native_pick_locale(me),
+                                                      "asset_discovery": asset_discovery},
                                               daemon=True)
                     worker.start()
                 else:
