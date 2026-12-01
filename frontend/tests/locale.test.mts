@@ -12,6 +12,7 @@ import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from ".
 import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent } from "../src/lib/history-events.ts";
 import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history-measurement-copy.ts";
 import { inventoryCopy } from "../src/lib/inventory-copy.ts";
+import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.ts";
 import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
 import { statisticsCopy } from "../src/lib/statistics-copy.ts";
 import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-format.ts";
@@ -46,7 +47,7 @@ test("History, Statistics, and Console copy keep the same placeholders in every 
   for (const dictionary of [historyCopy, historyItemCopy, eventKindCopy, eventDetailCopy,
     dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy,
     consoleCopy, consoleLogCategories, nativeLogCopy, commandActionCopy, commandStatusCopy,
-    chatCopy, chatCategoryCopy, chatReceiptCopy]) {
+    chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {
@@ -177,4 +178,13 @@ test("Chat translations preserve protocol choices and publisher acknowledgement 
   assert.equal(de("manyInvalid", { count: "3" }), "3 Nachrichten konnten nicht authentifiziert werden.");
   assert.equal(copyFor(chatReceiptCopy, "pt-BR")("sent"), "Aceito pelo phBot");
   assert.equal(copyFor(chatReceiptCopy, "en")("unconfirmed"), "Send unconfirmed");
+});
+
+test("Item-picture captions translate only the fallback name and preserve private name choices", () => {
+  assert.equal(pictureItemName({ name: "Unknown item", name_known: false }, "tr"), "Bilinmeyen eşya");
+  assert.equal(pictureItemName({ name: "Unknown item" }, "tr"), "Unknown item");
+  assert.equal(pictureItemName({ name: "Jade & 冷気" }, "de"), "Jade & 冷気");
+  const t = copyFor(itemPictureCopy, "tr");
+  assert.equal(t("previewAlt", { item: "Jade $& {character}" }), "Jade $& {character} eşyasının görseli");
+  assert.equal(t("namedPreviewAlt", { item: "Jade", character: "Scout" }), "Scout karakterinin Jade eşyasının görseli");
 });

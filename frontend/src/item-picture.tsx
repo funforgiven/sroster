@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, type ItemFacts } from "./lib/api";
+import { api, ApiError, type ItemFacts } from "./lib/api";
+import { itemPictureCopy, pictureItemName } from "./lib/item-picture-copy";
+import { copyFor, useLocale } from "./lib/locale";
 import type { CardItem, CardTarget } from "./item-card";
 import { Button } from "./components/ui/button";
 import { SharePicture } from "./picture-links";
@@ -29,9 +31,11 @@ export default function ItemPicture({
   target: CardTarget;
   item: CardItem;
 }) {
+  const locale = useLocale();
+  const t = copyFor(itemPictureCopy, locale);
   const [theme, setTheme] = useState("dark");
   const [showName, setShowName] = useState(false);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<"pictureCopied" | "copyPictureUnavailable">();
   const path = `/api/characters/${target.character}/cards/${target.source}/${target.index}`;
   const details = useQuery({
     queryKey: ["item-card", path],
@@ -42,6 +46,7 @@ export default function ItemPicture({
   const matches = !!details.data && sameItem(item, details.data.item);
   const query = new URLSearchParams({
     theme,
+    locale,
     show_name: String(showName),
     expected: details.data?.fingerprint ?? "",
   });
@@ -55,11 +60,10 @@ export default function ItemPicture({
         cache: "no-store",
         signal,
       });
-      if (!response.ok)
-        throw new Error(
-          (await response.json().catch(() => null))?.error ??
-            "Picture unavailable.",
-        );
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw typeof body?.error === "string" ? new ApiError(response.status, body.error) : new Error();
+      }
       return response.blob();
     },
     gcTime: 0,
@@ -75,23 +79,24 @@ export default function ItemPicture({
     return () => URL.revokeObjectURL(url);
   }, [image.data]);
   const error = details.error || image.error;
+  const changed = (details.data && !matches) || (image.error instanceof ApiError && image.error.status === 409);
   const available =
     matches && !error && preview && preview.blob === image.data
       ? preview
       : null;
   return (
-    <section className="item-picture" aria-label="Item picture">
+    <section className="item-picture" lang={locale} aria-label={t("title")}>
       <label>
-        Picture theme{" "}
+        {t("pictureTheme")}{" "}
         <select
           value={theme}
           onChange={(e) => {
             setTheme(e.target.value);
-            setStatus("");
+            setStatus(undefined);
           }}
         >
-          <option value="dark">Dark</option>
-          <option value="light">Light</option>
+          <option value="dark">{t("dark")}</option>
+          <option value="light">{t("light")}</option>
         </select>
       </label>
       <label>
@@ -100,20 +105,24 @@ export default function ItemPicture({
           checked={showName}
           onChange={(e) => {
             setShowName(e.target.checked);
-            setStatus("");
+            setStatus(undefined);
           }}
         />{" "}
-        Include character name
+        {t("includeName")}
       </label>
-      {error ? (
-        <p role="alert">{error.message}</p>
-      ) : details.data && !matches ? (
-        <p role="alert">The item changed. Reopen its card.</p>
+      {changed ? (
+        <p role="alert">{t("changed")}</p>
+      ) : error ? (
+        <p role="alert" lang={error instanceof ApiError ? "en" : undefined}>
+          {error instanceof ApiError ? error.message : t("unavailable")}
+        </p>
       ) : available ? (
         <>
           <img
             src={available.url}
-            alt={`${item.name} item picture${showName ? " for " + details.data?.character : ""}`}
+            alt={showName && details.data
+              ? t("namedPreviewAlt", { item: pictureItemName(item, locale), character: details.data.character })
+              : t("previewAlt", { item: pictureItemName(item, locale) })}
           />
           <div className="actions">
             <a
@@ -121,7 +130,7 @@ export default function ItemPicture({
               href={available.url}
               download="sroster-item.png"
             >
-              Download PNG
+              {t("download")}
             </a>
             <Button
               variant="outline"
@@ -131,22 +140,20 @@ export default function ItemPicture({
                   await navigator.clipboard.write([
                     new ClipboardItem({ "image/png": available.blob }),
                   ]);
-                  setStatus("Picture copied.");
+                  setStatus("pictureCopied");
                 } catch {
-                  setStatus(
-                    "Clipboard unavailable. Use Download PNG to save the picture.",
-                  );
+                  setStatus("copyPictureUnavailable");
                 }
               }}
             >
-              Copy picture
+              {t("copyPicture")}
             </Button>
           </div>
         </>
       ) : (
-        <p role="status">Preparing picture…</p>
+        <p role="status">{t("preparing")}</p>
       )}
-      {status && <p role="status">{status}</p>}
+      {status && <p role="status">{t(status)}</p>}
       {details.data?.can_share && matches && !details.error && (
         <SharePicture
           key={details.data.fingerprint}
@@ -154,6 +161,7 @@ export default function ItemPicture({
           fingerprint={details.data.fingerprint}
           theme={theme}
           showName={showName}
+          locale={locale}
           ready={!!available}
         />
       )}

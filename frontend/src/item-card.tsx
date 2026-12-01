@@ -5,10 +5,12 @@ import type { ItemCategory } from "./lib/item-categories";
 import type { ItemFacts } from "./lib/api";
 import { historyItemCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
+import { pictureItemName } from "./lib/item-picture-copy";
 import { useCopy, useLocale } from "./lib/locale";
 
 export type CardItem = {
   name: string;
+  name_known?: boolean | null;
   quantity?: number;
   plus?: number;
   durability?: number;
@@ -22,7 +24,7 @@ export type CardTarget = { character: number; source: string; index: number };
 
 export function ItemCard({
   item,
-  label = item.name,
+  label,
   target,
 }: {
   item: CardItem;
@@ -33,6 +35,7 @@ export function ItemCard({
   const t = useCopy(inventoryCopy);
   const itemCategory = useCopy(historyItemCopy);
   const locale = useLocale();
+  const name = pictureItemName(item, locale);
   const facts: [keyof typeof inventoryCopy, string | number | null | undefined][] = [
     ["type", item.category && itemCategory(item.category)],
     ["model", item.model],
@@ -57,7 +60,7 @@ export function ItemCard({
         delay={180}
         closeDelay={140}
       >
-        {label}
+        {label ?? name}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner
@@ -68,7 +71,7 @@ export function ItemCard({
           collisionPadding={8}
         >
           <Popover.Popup className="item-card" lang={locale}>
-            <Popover.Title>{item.name}</Popover.Title>
+            <Popover.Title>{name}</Popover.Title>
             <dl>
               {facts
                 .filter(([, value]) => value != null)
@@ -91,7 +94,7 @@ export function ItemCard({
             )}
             {target && picture && (
               <Suspense fallback={<p role="status">{t("openingPicture")}</p>}>
-                <div lang="en"><ItemPicture item={item} target={target} /></div>
+                <ItemPicture item={item} target={target} />
               </Suspense>
             )}
             <Popover.Close className="item-card-close">{t("close")}</Popover.Close>

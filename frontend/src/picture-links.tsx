@@ -2,12 +2,15 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, post } from "./lib/api";
 import { Button } from "./components/ui/button";
+import { itemPictureCopy, pictureItemName } from "./lib/item-picture-copy";
+import { copyFor, localeNames, useLocale, type Locale } from "./lib/locale";
 import { useSession } from "./lib/session";
 
-type Appearance = { theme: string; show_name: boolean };
+type Appearance = { theme: string; show_name: boolean; locale: Locale };
 type Entry = Appearance & {
   id: number;
   name: string;
+  name_known?: boolean | null;
   revision: number;
   expires_at: number;
 };
@@ -31,23 +34,26 @@ export function SharePicture({
   fingerprint,
   theme,
   showName,
+  locale,
   ready,
 }: {
   path: string;
   fingerprint: string;
   theme: string;
   showName: boolean;
+  locale: Locale;
   ready: boolean;
 }) {
+  const t = copyFor(itemPictureCopy, locale);
   const session = useSession();
   const client = useQueryClient();
   const csrf = session.data?.csrf_token ?? "";
   const [requestId] = useState(() => crypto.randomUUID());
   const [issued, setIssued] = useState<Issued | null>(null);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<"sharedUpdated" | "linkCopied" | "linkCopyUnavailable">();
   const mutation = useMutation({
     mutationFn: async () => {
-      const appearance = { theme, show_name: showName };
+      const appearance = { theme, show_name: showName, locale };
       if (!issued)
         return post<Issued>(path + "/links", csrf, {
           ...appearance,
@@ -59,7 +65,7 @@ export function SharePicture({
     },
     onSuccess: async (next) => {
       setIssued(next);
-      setMessage(issued ? "Shared picture updated." : "");
+      setMessage(issued ? "sharedUpdated" : undefined);
       await client.invalidateQueries({ queryKey: ["picture-links"] });
     },
   });
@@ -72,12 +78,12 @@ export function SharePicture({
         }
         onClick={() => mutation.mutate()}
       >
-        {issued ? "Update shared picture" : "Create seven-day picture link"}
+        {t(issued ? "updateShared" : "share")}
       </Button>
       {issued && (
         <>
           <a href={issued.url} target="_blank" rel="noreferrer">
-            Open shared PNG
+            {t("openShared")}
           </a>
           <Button
             size="sm"
@@ -85,36 +91,40 @@ export function SharePicture({
             onClick={async () => {
               try {
                 await navigator.clipboard.writeText(issued.url);
-                setMessage("Link copied.");
+                setMessage("linkCopied");
               } catch {
-                setMessage("Use Open shared PNG to copy the address.");
+                setMessage("linkCopyUnavailable");
               }
             }}
           >
-            Copy link
+            {t("copyLink")}
           </Button>
           <small>
-            Expires {new Date(issued.expires_at * 1000).toLocaleString()}
+            {t("expires", { time: new Date(issued.expires_at * 1000).toLocaleString(locale) })}
           </small>
         </>
       )}
-      {message && <p role="status">{message}</p>}
-      {mutation.error && <p role="alert">{mutation.error.message}</p>}
+      {message && <p role="status">{t(message)}</p>}
+      {mutation.error && <p role="alert" lang="en">{mutation.error.message}</p>}
     </div>
   );
 }
 
 function ManagedPicture({ entry, csrf }: { entry: Entry; csrf: string }) {
+  const locale = useLocale();
+  const t = copyFor(itemPictureCopy, locale);
   const client = useQueryClient();
   const session = useSession();
   const [theme, setTheme] = useState(entry.theme);
   const [name, setName] = useState(entry.show_name);
+  const [pictureLanguage, setPictureLanguage] = useState(entry.locale ?? "en");
   const mutation = useMutation({
     mutationFn: async (action: "update" | "revoke") => {
       if (action === "update")
         return update(entry.id, csrf, entry.revision, {
           theme,
           show_name: name,
+          locale: pictureLanguage,
         });
       return api<void>(`/api/picture-links/${entry.id}`, {
         method: "DELETE",
@@ -127,15 +137,23 @@ function ManagedPicture({ entry, csrf }: { entry: Entry; csrf: string }) {
     <fieldset
       disabled={mutation.isPending || !csrf || session.data?.user?.locked}
     >
-      <legend>{entry.name}</legend>
+      <legend>{pictureItemName(entry, locale)}</legend>
       <small>
-        Expires {new Date(entry.expires_at * 1000).toLocaleString()}
+        {t("expires", { time: new Date(entry.expires_at * 1000).toLocaleString(locale) })}
       </small>
       <label>
-        Shared picture theme{" "}
+        {t("sharedTheme")}{" "}
         <select value={theme} onChange={(e) => setTheme(e.target.value)}>
-          <option value="dark">Dark</option>
-          <option value="light">Light</option>
+          <option value="dark">{t("dark")}</option>
+          <option value="light">{t("light")}</option>
+        </select>
+      </label>
+      <label>
+        {t("pictureLanguage")}{" "}
+        <select value={pictureLanguage} onChange={(e) => setPictureLanguage(e.target.value as Locale)}>
+          {(Object.keys(localeNames) as Locale[]).map((name) => (
+            <option key={name} value={name} lang={name}>{localeNames[name]}</option>
+          ))}
         </select>
       </label>
       <label>
@@ -144,26 +162,26 @@ function ManagedPicture({ entry, csrf }: { entry: Entry; csrf: string }) {
           checked={name}
           onChange={(e) => setName(e.target.checked)}
         />{" "}
-        Show character name
+        {t("showName")}
       </label>
       <div className="actions">
         <Button
           size="sm"
           variant="outline"
-          disabled={name === entry.show_name && theme === entry.theme}
+          disabled={name === entry.show_name && theme === entry.theme && pictureLanguage === (entry.locale ?? "en")}
           onClick={() => mutation.mutate("update")}
         >
-          Update picture
+          {t("update")}
         </Button>
         <Button
           size="sm"
           variant="outline"
           onClick={() => mutation.mutate("revoke")}
         >
-          Revoke picture link
+          {t("revoke")}
         </Button>
       </div>
-      {mutation.error && <p role="alert">{mutation.error.message}</p>}
+      {mutation.error && <p role="alert" lang="en">{mutation.error.message}</p>}
     </fieldset>
   );
 }
@@ -175,6 +193,8 @@ export function PictureLinks({
   character: string;
   csrf: string;
 }) {
+  const locale = useLocale();
+  const t = copyFor(itemPictureCopy, locale);
   const [open, setOpen] = useState(false);
   const list = useQuery({
     queryKey: ["picture-links", character],
@@ -187,12 +207,13 @@ export function PictureLinks({
   return (
     <details
       className="picture-links"
+      lang={locale}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary>Shared item pictures</summary>
+      <summary>{t("sharedPictures")}</summary>
       {open &&
         (list.error ? (
-          <p role="alert">{list.error.message}</p>
+          <p role="alert" lang="en">{list.error.message}</p>
         ) : list.data?.links.length ? (
           list.data.links.map((l) => (
             <ManagedPicture
@@ -202,9 +223,9 @@ export function PictureLinks({
             />
           ))
         ) : list.data ? (
-          <p>No active picture links.</p>
+          <p>{t("empty")}</p>
         ) : (
-          <p role="status">Loading picture links…</p>
+          <p role="status">{t("loadingLinks")}</p>
         ))}
     </details>
   );
