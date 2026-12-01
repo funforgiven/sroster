@@ -1,5 +1,9 @@
 use axum::{body::{Body, to_bytes}, http::Request};
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::net::TcpStream;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::{Message, client::IntoClientRequest}};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -146,4 +150,84 @@ async fn plus_jobs_follow_current_gear_and_attempts_are_scoped_and_deduplicated(
         Ok(())
     }).await.unwrap();
     assert_eq!(read("/api/characters/1/alchemy").await.status(), 404);
+}
+
+async fn next_view(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(message) = socket.next().await {
+            let message = message.unwrap();
+            if let Message::Text(body) = message {
+                let value: Value = serde_json::from_str(body.as_str()).unwrap();
+                if value["type"] == "view" { return value; }
+            }
+        }
+        panic!("dashboard socket closed before its view update");
+    }).await.unwrap()
+}
+
+#[tokio::test]
+async fn committed_attempts_update_open_alchemy_views_and_revocation_clears_them() {
+    let (_tmp, app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let at = chrono::Utc::now().timestamp() - 1;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at])?;
+        Ok(())
+    }).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let api = router(app.clone());
+    let service = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let mut request = format!("ws://{addr}/api/live").into_client_request().unwrap();
+    request.headers_mut().insert("origin", "http://localhost:8000".parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let initial: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(initial["view_topics"].as_array().unwrap().contains(&json!("alchemy_summary")));
+    assert!(initial["view_topics"].as_array().unwrap().contains(&json!("alchemy_history")));
+    let summary = json!({"topic":"alchemy_summary","character":1});
+    let history = json!({"topic":"alchemy_history","character":1,"range":"7d"});
+    socket.send(Message::Text(json!({"type":"subscribe","views":[summary,history]}).to_string().into())).await.unwrap();
+    assert_eq!(next_view(&mut socket).await, json!({"type":"view","view":summary,"data":{"items":[]}}));
+    assert_eq!(next_view(&mut socket).await, json!({"type":"view","view":history,"data":{"count":0,"latest_id":null}}));
+
+    let publish = async |event: &Value| {
+        let batch = json!({"at":at,"server":"Legion","name":"Blade","events":[event]});
+        let response = api.clone().oneshot(Request::post("/v1/events")
+            .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
+            .body(Body::from(batch.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 204);
+    };
+    let elixir = json!({"id":Uuid::new_v4(),"at":at,"kind":"alchemy_attempt","label":"Native Blade","amount":5,
+        "alchemy_attempt":{"slot":13,"success":true,"model":14}});
+    publish(&elixir).await;
+    let updated = next_view(&mut socket).await;
+    assert_eq!(updated["view"], summary);
+    let http = api.clone().oneshot(Request::get("/api/characters/1/alchemy")
+        .header("cookie", format!("sroster_session={viewer}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    let http: Value = serde_json::from_slice(&to_bytes(http.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(updated["data"], http);
+    assert_eq!(updated["data"]["items"][0]["attempts"], 1);
+    assert_eq!(next_view(&mut socket).await, json!({"type":"view","view":history,"data":{
+        "count":1,"latest_id":http["items"][0]["latest_event_id"]
+    }}));
+
+    publish(&elixir).await;
+    let stone = json!({"id":Uuid::new_v4(),"at":at-1,"kind":"alchemy_attempt","label":"Native Blade","amount":5,
+        "alchemy_attempt":{"slot":13,"success":true,"model":14,"stone":{"kind":"attribute","model":123,"name":"Native Stone"}}});
+    publish(&stone).await;
+    let changed = next_view(&mut socket).await;
+    assert_eq!(changed["view"], history);
+    assert_eq!(changed["data"]["count"], 2);
+    assert_ne!(changed["data"]["latest_id"], http["items"][0]["latest_event_id"]);
+
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?; Ok(()) }).await.unwrap();
+    app.notify();
+    assert_eq!(next_view(&mut socket).await, json!({"type":"view","view":summary,"data":null}));
+    assert_eq!(next_view(&mut socket).await, json!({"type":"view","view":history,"data":null}));
+    server.abort();
 }

@@ -1,6 +1,7 @@
 use crate::{
     chat, commands, containers,
     db::{ApiError, Result},
+    history::{self, AlchemyRange},
     live_measurements::Measurements,
     map, progress, social,
 };
@@ -11,6 +12,10 @@ use serde_json::Value;
 use uuid::Uuid;
 
 pub(super) const MAX_VIEWS: usize = 12;
+pub(super) const TOPICS: &[&str] = &[
+    "containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing",
+    "alchemy_summary", "alchemy_history",
+];
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(tag = "topic", rename_all = "snake_case", deny_unknown_fields)]
@@ -40,6 +45,13 @@ pub(super) enum View {
     ChatOutgoing {
         character: i64,
     },
+    AlchemySummary {
+        character: i64,
+    },
+    AlchemyHistory {
+        character: i64,
+        range: AlchemyRange,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -51,6 +63,7 @@ pub(crate) enum Change {
     Radar(i64),
     Commands(i64),
     ChatOutgoing(i64),
+    Alchemy(i64),
 }
 
 impl View {
@@ -62,7 +75,9 @@ impl View {
             | Self::Nearby { character }
             | Self::Radar { character, .. }
             | Self::Commands { character, .. }
-            | Self::ChatOutgoing { character } => character > 0,
+            | Self::ChatOutgoing { character }
+            | Self::AlchemySummary { character }
+            | Self::AlchemyHistory { character, .. } => character > 0,
         }
     }
 
@@ -73,6 +88,7 @@ impl View {
             | (Self::Social { character }, Change::Social(id))
             | (Self::Commands { character, .. }, Change::Commands(id))
             | (Self::ChatOutgoing { character }, Change::ChatOutgoing(id))
+            | (Self::AlchemySummary { character } | Self::AlchemyHistory { character, .. }, Change::Alchemy(id))
             | (Self::Nearby { character }, Change::Map(id) | Change::Radar(id)) => character == id,
             // Any member of an open group can supply a radar frame.
             (Self::Radar { .. }, Change::Map(_) | Change::Radar(_)) => true,
@@ -115,6 +131,8 @@ impl View {
                 commands::snapshot(db, viewer, character, receipt)
             }
             Self::ChatOutgoing { character } => chat::outgoing::snapshot(db, viewer, character),
+            Self::AlchemySummary { character } => commands::alchemy::summary_snapshot(db, viewer, character),
+            Self::AlchemyHistory { character, range } => history::alchemy_history_version(db, viewer, character, range),
         };
         match result {
             Ok(data) => Ok(Some(data)),

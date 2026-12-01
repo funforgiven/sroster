@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
@@ -8,7 +8,7 @@ import {
 } from "./lib/alchemy-copy";
 import { alchemyChoices, type AlchemyChoice } from "./lib/alchemy-choices";
 import { ApiError, api, post, type Character } from "./lib/api";
-import { useLiveView } from "./lib/live-views";
+import { useLiveView, type AlchemyRange } from "./lib/live-views";
 import { useAppearance, useSaveAppearance } from "./lib/appearance";
 import type { AlchemyAction } from "./lib/commands";
 import { commandActionCopy } from "./lib/console-copy";
@@ -119,25 +119,45 @@ function AttemptHistory({ id }: { id: string }) {
   const text = useCopy(alchemyCopy);
   const mode = useCopy(alchemyModes);
   const locale = useLocale();
-  const [range, setRange] = useState("7d");
+  const [range, setRange] = useState<AlchemyRange>("7d");
+  const client = useQueryClient();
+  const versionKey = ["alchemy-history-version", id, range];
+  const streaming = useLiveView({ topic: "alchemy_history", character: Number(id), range }, versionKey, true);
+  const version = useQuery<{ count: number; latest_id: number | null }>({
+    queryKey: versionKey, enabled: false, meta: { characterAccess: true },
+  }).data;
+  const appliedVersion = useRef<{ id: string; range: AlchemyRange; version: typeof version } | null>(null);
   const history = useInfiniteQuery({
     queryKey: ["alchemy-history", id, range], meta: { characterAccess: true },
+    enabled: !streaming || version !== undefined,
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam }) => {
+    queryFn: ({ pageParam, signal }) => {
       const search = new URLSearchParams({ character: id, range, kind: "alchemy_attempt" });
       if (pageParam) search.set("before", pageParam);
-      return api<{ events: HistoryEvent[]; next: string | null }>(`/api/history?${search}`);
+      return api<{ events: HistoryEvent[]; next: string | null }>(`/api/history?${search}`, { signal });
     },
     getNextPageParam: (page) => page.next ?? undefined,
-    refetchInterval: 15000,
+    refetchInterval: (query) => streaming && query.state.error === null ? false : 15000,
+    refetchOnWindowFocus: !streaming,
   });
+  useEffect(() => {
+    if (!streaming || !version) {
+      appliedVersion.current = null;
+      return;
+    }
+    const applied = appliedVersion.current;
+    // Let an already requested older page finish, then re-read the loaded cursor chain.
+    if (history.isFetching || (applied?.id === id && applied.range === range && applied.version === version)) return;
+    appliedVersion.current = { id, range, version };
+    void client.invalidateQueries({ queryKey: ["alchemy-history", id, range], exact: true });
+  }, [client, id, range, streaming, version, history.isFetching]);
   const attempts = history.data?.pages.flatMap((page) => page.events) ?? [];
   return <section className="panel">
     <h2>{text("attemptHistory")}</h2>
-    <label>{text("period")} <select value={range} onChange={(event) => setRange(event.target.value)}>
+    <label>{text("period")} <select value={range} onChange={(event) => setRange(event.target.value as AlchemyRange)}>
       <option value="24h">{text("hours24")}</option><option value="7d">{text("days7")}</option><option value="30d">{text("days30")}</option>
     </select></label>
-    {history.error ? <p role="alert">{text("historyError")}</p>
+    {history.error || (streaming && version === undefined) ? <p role="alert">{text("historyError")}</p>
       : history.isPending ? <p role="status">{text("loadingAttempts")}</p>
       : attempts.length === 0 ? <p>{text("noAttempts")}</p>
       : <div className="table-scroll"><table>
@@ -154,7 +174,7 @@ function AttemptHistory({ id }: { id: string }) {
           <td>{alchemyGrade(event.amount, locale)}</td>
         </tr>)}</tbody>
       </table></div>}
-    {history.hasNextPage && <Button variant="outline" disabled={history.isFetchingNextPage}
+    {(!streaming || version !== undefined) && history.hasNextPage && <Button variant="outline" disabled={history.isFetching}
       onClick={() => void history.fetchNextPage()}>{text("olderAttempts")}</Button>}
   </section>;
 }
@@ -162,10 +182,13 @@ function AttemptHistory({ id }: { id: string }) {
 function GearSummary({ id }: { id: string }) {
   const text = useCopy(alchemyCopy);
   const locale = useLocale();
+  const queryKey = ["alchemy-summary", id];
+  const streaming = useLiveView({ topic: "alchemy_summary", character: Number(id) }, queryKey, true);
   const summary = useQuery({
-    queryKey: ["alchemy-summary", id], meta: { characterAccess: true },
-    queryFn: () => api<{ items: Summary[] }>(`/api/characters/${encodeURIComponent(id)}/alchemy`),
-    refetchInterval: 15000,
+    queryKey, meta: { characterAccess: true },
+    queryFn: ({ signal }) => api<{ items: Summary[] }>(`/api/characters/${encodeURIComponent(id)}/alchemy`, { signal }),
+    refetchInterval: streaming ? false : 15000,
+    refetchOnWindowFocus: !streaming,
   });
   return <section className="panel">
     <h2>{text("last24")}</h2>

@@ -28,3 +28,29 @@ test("subscriptions are shared and reset while the socket reconnects", () => {
   assert.deepEqual(sent.slice(-2), [[social], []]);
   assert.deepEqual(snapshots, [[{ containers: {} }, true]]);
 });
+
+test("alchemy subscriptions use only advertised topics and isolate their history windows", () => {
+  const views = new LiveViews();
+  const summary = { topic: "alchemy_summary", character: 42 } as const;
+  const week = { topic: "alchemy_history", character: 42, range: "7d" } as const;
+  const day = { ...week, range: "24h" } as const;
+  const social = { topic: "social", character: 42 } as const;
+  const sent: unknown[] = [];
+  const weeklyFrames: unknown[] = [];
+  const dailyFrames: unknown[] = [];
+  views.add(summary, () => {});
+  views.add(week, (data) => weeklyFrames.push(data));
+  views.add(day, (data) => dailyFrames.push(data));
+  views.add(social, () => {});
+  views.connect((requested) => sent.push(requested));
+  assert.deepEqual(sent.at(-1), [social]);
+  views.disconnect();
+  weeklyFrames.length = 0;
+  dailyFrames.length = 0;
+  views.connect((requested) => sent.push(requested), ["alchemy_summary", "alchemy_history", "social"]);
+  assert.deepEqual(sent.at(-1), [summary, week, day, social]);
+  views.receive(week, { count: 20, latest_id: 42 });
+  views.receive(day, { count: 0, latest_id: null });
+  assert.deepEqual(weeklyFrames, [{ count: 20, latest_id: 42 }]);
+  assert.deepEqual(dailyFrames, [{ count: 0, latest_id: null }]);
+});

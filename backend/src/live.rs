@@ -167,7 +167,7 @@ async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap) {
                 last = Some(data["members"].clone());
                 let message = json!({
                     "type": "roster", "data": data, "access_changed": access_changed,
-                    "visibility_updates": true, "view_subscriptions": true
+                    "visibility_updates": true, "view_subscriptions": true, "view_topics": views::TOPICS
                 });
                 if !send(&mut socket, Message::Text(message.to_string().into())).await {
                     return;

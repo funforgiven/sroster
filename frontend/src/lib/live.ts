@@ -43,7 +43,8 @@ export function useLiveRoster(scope: string | null) {
       socket.onmessage = ({ data }) => {
         if (stopped) return;
         lastMessage = Date.now();
-        const event: { type: "roster"; data: Party; access_changed?: boolean; visibility_updates?: boolean; view_subscriptions?: boolean }
+        const event: { type: "roster"; data: Party; access_changed?: boolean; visibility_updates?: boolean;
+          view_subscriptions?: boolean; view_topics?: string[] }
           | { type: "chat_changed" | "heartbeat" }
           | { type: "view"; view: Parameters<LiveViews["receive"]>[0]; data: unknown } = JSON.parse(data);
         if (event.type === "roster") {
@@ -57,7 +58,7 @@ export function useLiveRoster(scope: string | null) {
               if (socket?.readyState === WebSocket.OPEN) {
                 socket.send(JSON.stringify({ type: "subscribe", views: requested }));
               }
-            });
+            }, event.view_topics);
             heartbeat = setInterval(() => {
               if (socket?.readyState !== WebSocket.OPEN) return;
               if (Date.now() - lastMessage > 40000) socket.close();

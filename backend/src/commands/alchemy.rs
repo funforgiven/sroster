@@ -1,6 +1,6 @@
 use super::{ApiError, Result};
 use axum::{Json, extract::{Path, State}, http::{HeaderMap, StatusCode}};
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use crate::{auth, db::App, roster::{ONLINE_SECONDS, VISIBLE}};
@@ -87,13 +87,18 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
 
 pub(crate) async fn summary(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    let rows = app.db(move |db| {
+    app.db(move |db| {
         let tx = db.transaction()?;
-        let (owner, account): (i64, Option<i64>) = tx.query_row(
-            &format!("SELECT c.owner_id,c.account_id FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
-            params![viewer, id], |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        let mut query = tx.prepare(&format!("WITH attempts AS (
+        summary_snapshot(&tx, viewer, id).map(Json)
+    }).await
+}
+
+pub(crate) fn summary_snapshot(db: &Connection, viewer: i64, id: i64) -> Result<Value> {
+    let (owner, account): (i64, Option<i64>) = db.query_row(
+        &format!("SELECT c.owner_id,c.account_id FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
+        params![viewer, id], |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut query = db.prepare(&format!("WITH attempts AS (
             SELECT e.label,a.slot,a.model,e.amount,e.at,e.id,e.account,
                 count(*) OVER item AS attempts,max(e.amount) OVER item AS best,
                 row_number() OVER (item ORDER BY e.at DESC,e.id DESC) AS latest
@@ -109,14 +114,12 @@ pub(crate) async fn summary(State(app): State<App>, Path(id): Path<i64>, headers
             END AS current_plus
         FROM attempts a JOIN sroster_character c ON c.id=?1 JOIN sroster_installation i ON i.id=c.installation_id
         WHERE a.latest=1 ORDER BY a.at DESC,a.id DESC"))?;
-        let rows = query.query_map(params![id, owner == viewer, account], |r| Ok(json!({
-            "name":r.get::<_,Option<String>>(0)?,"slot":r.get::<_,u8>(1)?,"attempts":r.get::<_,i64>(2)?,
-            "best":r.get::<_,Option<u8>>(3)?,"latest_plus":r.get::<_,Option<u8>>(4)?,
-            "model":r.get::<_,Option<u32>>(5)?,"latest_event_id":r.get::<_,i64>(6)?,"current_plus":r.get::<_,Option<u8>>(7)?
-        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
-    }).await?;
-    Ok(Json(json!({"items":rows})))
+    let rows = query.query_map(params![id, owner == viewer, account], |r| Ok(json!({
+        "name":r.get::<_,Option<String>>(0)?,"slot":r.get::<_,u8>(1)?,"attempts":r.get::<_,i64>(2)?,
+        "best":r.get::<_,Option<u8>>(3)?,"latest_plus":r.get::<_,Option<u8>>(4)?,
+        "model":r.get::<_,Option<u32>>(5)?,"latest_event_id":r.get::<_,i64>(6)?,"current_plus":r.get::<_,Option<u8>>(7)?
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"items":rows}))
 }
 
 #[cfg(test)]

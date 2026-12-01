@@ -431,7 +431,7 @@ pub async fn ingest(
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid game events."));
     }
-    app.db(move |db| {
+    let (character, alchemy_changed) = app.db(move |db| {
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         // A disconnected character cannot send a fresh roster sample. Only a
         // disconnect may use an older timestamp, still matched to the latest
@@ -445,6 +445,7 @@ pub async fn ingest(
         };
         // A phBot may retry events buffered while its character was awaiting review.
         let admitted_at = admitted_at(&tx, target)?;
+        let mut alchemy_changed = false;
         for e in batch.events {
             if admitted_at.is_some_and(|start| e.at < start) {
                 continue;
@@ -536,6 +537,7 @@ pub async fn ingest(
                 if let Some(attempt) = e.alchemy_attempt {
                     tx.execute("INSERT INTO alchemy_attempts(event,slot,success,model,stone) VALUES(?1,?2,?3,?4,?5)",
                         params![id, attempt.slot, attempt.success, attempt.model, attempt.stone.map(|s| json!(s).to_string())])?;
+                    alchemy_changed = true;
                 }
                 if let Some(loot) = e.party_loot {
                     loot.record(&tx, id)?;
@@ -547,9 +549,12 @@ pub async fn ingest(
             }
         }
         tx.commit()?;
-        Ok(())
+        Ok((target, alchemy_changed))
     })
     .await?;
+    if alchemy_changed {
+        let _ = app.view_changes.send(crate::live::Change::Alchemy(character));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -581,6 +586,39 @@ pub struct Filter {
 fn bad_filter() -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, "Invalid history filter.")
 }
+
+#[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub(crate) enum AlchemyRange {
+    #[serde(rename = "24h")]
+    Day,
+    #[serde(rename = "7d")]
+    Week,
+    #[serde(rename = "30d")]
+    Month,
+}
+
+impl AlchemyRange {
+    fn seconds(self) -> i64 {
+        86400 * match self {
+            Self::Day => 1,
+            Self::Week => 7,
+            Self::Month => 30,
+        }
+    }
+}
+
+pub(crate) fn alchemy_history_version(db: &Connection, viewer: i64, id: i64, range: AlchemyRange) -> Result<Value> {
+    let start = chrono::Utc::now().timestamp() - range.seconds();
+    let (count, latest_id): (i64, Option<i64>) = db.query_row(&format!(
+        "SELECT count(e.id),max(e.id)
+         FROM sroster_character c LEFT JOIN character_events e
+           ON e.character=c.id AND e.kind='alchemy_attempt' AND e.at>=?3
+           AND {EVENT_PRIVACY} AND {EVENT_ACCOUNT} AND (c.owner_id=?1 OR e.account IS c.account_id)
+         WHERE c.id=?2 AND {VISIBLE} GROUP BY c.id"
+    ), params![viewer, id, start], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(json!({"count":count,"latest_id":latest_id}))
+}
+
 pub async fn list(
     State(app): State<App>,
     headers: HeaderMap,
@@ -589,9 +627,9 @@ pub async fn list(
     let user = auth::user(&app, &headers).await?;
     let now = chrono::Utc::now().timestamp();
     let start = match f.range.as_deref().unwrap_or("7d") {
-        "24h" => now - 86400,
-        "7d" => now - 7 * 86400,
-        "30d" => now - 30 * 86400,
+        "24h" => now - AlchemyRange::Day.seconds(),
+        "7d" => now - AlchemyRange::Week.seconds(),
+        "30d" => now - AlchemyRange::Month.seconds(),
         "all" => 0,
         _ => return Err(bad_filter()),
     };

@@ -232,6 +232,12 @@ Alchemy Gear, attempt History, material fallbacks, queue statuses and Start/Clea
 
 In the final pass, change language with a selected eligible item, entered target and delay, enabled threshold, open confirmation and an existing command receipt. Compare invalid focused fields and read-only states, a mixed set of elixir and stone attempts, a missing material name, and localized times and counts. Verify native labels and command payloads across all locales on desktop and phone. Run `test:alchemy` for stable picker identity, five-language coverage and receipt fallback. The reference’s disabled attempt limit still requires a qualified native encoding.
 
+#### Live Alchemy summary and attempt history — 2026-12-02
+
+An accepted native elixir or stone attempt now signals open Alchemy views once its transaction commits. Gear subscribes to the same private Last 24 hours projection as the HTTP endpoint. History receives a small period-specific marker and refreshes its existing cursor pages. Unrelated events and retries leave the views stable, and a stone changes the attempt history without changing the elixir total. Normal report timing still qualifies the summary’s Now column. [Alchemy API and socket topics](docs/api.md#private-alchemy)
+
+Acceptance covers matching the HTTP summary, a late stone with an earlier time, duplicated publisher upload, selecting a different History period, loading an older page during an update, a held-open view during revocation and the window boundaries. Compare the published callback and already-open panels on disposable gear during final verification, and check the normal polling fallback on an older receiver and during a network interruption. The adapter still uploads history with its existing event batches.
+
 #### Roster next steps — 2026-12-01
 
 The Sroster roster now shows Next steps above its dashboard panels once a character is visible. It links to Alerts, an authorized Overview, and the Chat keys section when an owned character is present. Schema v50 saves dismissal per player. Verify the v49 upgrade, the transition from first report, an offline roster and a roster with shared characters only. On desktop and phone, follow all three links, then dismiss by keyboard, refresh, revisit in another browser session and sign in as another player. Check locked-session dismissal, a lost-response retry, account export and deletion. [Next steps API](docs/api.md#roster-next-steps)

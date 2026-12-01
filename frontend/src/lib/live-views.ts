@@ -1,19 +1,25 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
+export type AlchemyRange = "24h" | "7d" | "30d";
+
 type View = { character: number } & (
   | { topic: "containers"; carried_and_worn: boolean }
   | { topic: "overview"; live: boolean }
-  | { topic: "social" | "nearby" | "chat_outgoing" }
+  | { topic: "social" | "nearby" | "chat_outgoing" | "alchemy_summary" }
   | { topic: "radar"; group: string }
   | { topic: "commands"; receipt: string | null }
+  | { topic: "alchemy_history"; range: AlchemyRange }
 );
+
+const legacyTopics = ["containers", "overview", "social", "nearby", "radar", "commands", "chat_outgoing"];
 
 function identity(view: View): string {
   return [view.topic, view.character,
     view.topic === "containers" ? view.carried_and_worn : view.topic === "overview" ? view.live
       : view.topic === "radar" ? view.group.toLowerCase()
-        : view.topic === "commands" ? view.receipt?.toLowerCase() : ""].join(":");
+        : view.topic === "commands" ? view.receipt?.toLowerCase()
+          : view.topic === "alchemy_history" ? view.range : ""].join(":");
 }
 
 type ViewListener = (data: unknown, connected: boolean) => void;
@@ -21,10 +27,12 @@ type Subscription = { view: View; listeners: Set<ViewListener>; latest?: { data:
 
 export class LiveViews {
   private subscriptions = new Map<string, Subscription>();
+  private topics = new Set(legacyTopics);
   private send?: (views: View[]) => void;
 
   private publish() {
-    this.send?.(Array.from(this.subscriptions.values(), ({ view }) => view).slice(0, 12));
+    this.send?.(Array.from(this.subscriptions.values(), ({ view }) => view)
+      .filter(({ topic }) => this.topics.has(topic)).slice(0, 12));
   }
 
   add(view: View, listener: ViewListener) {
@@ -47,7 +55,8 @@ export class LiveViews {
     };
   }
 
-  connect(send: (views: View[]) => void) {
+  connect(send: (views: View[]) => void, topics: readonly string[] = legacyTopics) {
+    this.topics = new Set(topics);
     this.send = send;
     this.publish();
   }
