@@ -9,7 +9,7 @@ Sroster is a local-first development project for a free Silkroad Online dashboar
 | `frontend/` | Browser application. Vite builds React and TypeScript, TanStack Router handles navigation, TanStack Query manages server data, and shadcn/ui uses Base UI primitives. |
 | `backend/` | Rust service. Axum owns the HTTP API and WebSocket subscriptions, including identity, access checks, persistence and plugin operations. |
 | `plugin/` | phBot's Python publisher and game-side integration. |
-| `docs/` | Shared HTTP, WebSocket and publisher contracts. |
+| `docs/` | Shared HTTP, WebSocket and publisher contracts and the [deployment handoff](docs/deployment.md). |
 | [AGENTS.md](AGENTS.md) | Standing product, security, development and engineering rules. |
 | [FEATURES.md](FEATURES.md) | Parity catalog with signed-in desktop and phone layouts, exact setting choices and acceptance checks. |
 | [PLAN.md](PLAN.md) | Live reference audit, verified development status, migration milestones and production acceptance. |

@@ -1433,7 +1433,7 @@ The previously exercised Blade comparison covers 92 explicitly projected fields.
 
 ## Recovery, production acceptance and cutover
 
-The recovery and deployment contract covers the current Sroster receiver, publisher and gateway. Use the sibling infra definitions as the authority for identity provisioning, public HTTPS and deployment. The live PartyStats monitor remains an independent comparison until cutover succeeds. [Milestones](PLAN.md#implementation-milestones-and-dependencies) · [Delivery order](PLAN.md#delivery-order) · [PiKVM runbook](../infra/deployments/homelab/pikvm/README.md) · [Existing production monitor](../infra/deployments/homelab/cluster/apps/legion-party/README.md)
+The recovery and deployment contract covers the current Sroster receiver, publisher and gateway. Use the sibling infra definitions as the authority for identity provisioning, public HTTPS and deployment. The live PartyStats monitor remains an independent comparison until cutover succeeds. [Dated verification](PLAN.md#release-verification--2026-12-01) · [Deployment handoff](docs/deployment.md) · [PiKVM runbook](../infra/deployments/homelab/pikvm/README.md) · [Existing production monitor](../infra/deployments/homelab/cluster/apps/legion-party/README.md)
 
 | ID | Gate | Required evidence |
 | --- | --- | --- |
