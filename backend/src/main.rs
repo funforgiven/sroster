@@ -485,6 +485,14 @@ fn router(state: db::App) -> Router {
             get(map::native::status),
         )
         .route(
+            "/api/characters/{id}/routes/calculations/{request}/terrain/{leg}/{waypoint}",
+            get(map::terrain::route_list),
+        )
+        .route(
+            "/api/characters/{id}/routes/calculations/{request}/terrain/{leg}/{waypoint}/{tile}",
+            get(map::terrain::route_image),
+        )
+        .route(
             "/api/characters/{id}/commands",
             get(commands::list).post(commands::queue),
         )

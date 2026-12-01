@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::*;
-use crate::{router, tests::fixture};
+use crate::{auth, router, tests::fixture};
 
 const PATH: &str = "/api/characters/1/map/terrain";
 const VIEW: &str = "?left=6300&bottom=960&right=6600&top=1140";
@@ -97,6 +97,90 @@ async fn terrain_uses_the_current_reporters_server_space_and_grant() {
     }).await.unwrap();
     assert_eq!(read(&app, &friend, &listing).await.status(), 404);
     assert_eq!(read(&app, &friend, &format!("{PATH}/cave")).await.status(), 404);
+}
+
+#[tokio::test]
+async fn route_terrain_uses_only_the_current_viewers_ready_receipt_and_waypoint_height() {
+    let (temp, mut app, friend) = fixture().await;
+    let dir = temp.path();
+    let mut low = tile("Legion", "low_floor", Some(32769), 6336);
+    low["altitude"] = json!({"min":-10,"max":10});
+    let mut high = tile("Legion", "high_floor", Some(32769), 6336);
+    high["altitude"] = json!({"min":10,"max":30});
+    let manifest = json!({"version":1,"tiles":[low,high,
+        tile("Legion","outdoors",None,6336),
+        tile("Legion","other_area",Some(32770),6336),
+        tile("Other","other_server",Some(32769),6336)
+    ]});
+    std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+    let png = resvg::tiny_skia::Pixmap::new(1, 1).unwrap().encode_png().unwrap();
+    for name in ["low_floor", "high_floor", "outdoors", "other_area", "other_server"] {
+        std::fs::write(dir.join(format!("{name}.png")), &png).unwrap();
+    }
+    app.terrain = Some(Arc::new(Terrain::load(dir).unwrap()));
+
+    let request = Uuid::new_v4();
+    let inspection = Uuid::new_v4();
+    let expired = Uuid::new_v4();
+    let queued = Uuid::new_v4();
+    let owner = auth::random();
+    let digest = auth::digest(&owner);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [digest])?;
+        db.execute("UPDATE sroster_character SET latest=json_object('region',25000,'x',6428.2,'y',1086.7) WHERE id=1", [])?;
+        let script = "walk,6428,1087,0\nteleport,GATE_A,GATE_B\nwalk,32769,6428,1087,0\nwalk,32769,6429,1087,10";
+        for (id, state, offset) in [(request, "ready", 45), (expired, "ready", -901), (queued, "queued", 45)] {
+            db.execute("INSERT INTO native_route_requests
+                (id,actor,character,installation,destination,mode,status,created,expires,script)
+                VALUES(?1,2,1,1,'{}','allow_teleports',?2,unixepoch()-5,unixepoch()+?3,?4)",
+                params![id.to_string(), state, offset, (state == "ready").then_some(script)])?;
+        }
+        let preview = json!({"legs":[[{"line":1,"x":6428,"y":1087,"z":0,"region":32769}]],
+            "distance":0,"estimated_seconds":25,"wait_ms":0,"teleports":1,"teleport_steps":[],
+            "estimated_gold":0,"skipped_lines":[],"preview_only":true});
+        db.execute("INSERT INTO native_route_requests
+            (id,actor,character,installation,destination,mode,status,created,expires,walk_on_preview)
+            VALUES(?1,2,1,1,'{}','allow_teleports','ready',unixepoch()-5,unixepoch()+45,?2)",
+            params![inspection.to_string(), preview.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let result = |id| format!("/api/characters/1/routes/calculations/{id}");
+    let prefix = format!("{}/terrain", result(request));
+    let selected = format!("{prefix}/1/1");
+    let listing = format!("{selected}{VIEW}");
+    let result_body = read(&app, &friend, &result(request)).await;
+    let body: Value = serde_json::from_slice(&to_bytes(result_body.into_body(), 16_000).await.unwrap()).unwrap();
+    assert_eq!(body["preview"]["terrain_source"]["request"], request.to_string());
+    assert!(body["preview"]["terrain_source"]["expires_at"].as_i64().is_some());
+    assert_eq!(read(&app, &owner, &listing).await.status(), 404);
+    assert_eq!(read(&app, "", &listing).await.status(), 401);
+    let view = read(&app, &friend, &listing).await;
+    assert_eq!(view.status(), 200);
+    let body: Value = serde_json::from_slice(&to_bytes(view.into_body(), 16_000).await.unwrap()).unwrap();
+    assert_eq!(body["region"], 32769);
+    assert_eq!(body["z"], 10.);
+    assert_eq!(body["tiles"].as_array().unwrap().len(), 1);
+    assert_eq!(body["tiles"][0]["id"], "high_floor");
+    for id in ["low_floor", "outdoors", "other_area", "other_server"] {
+        assert_eq!(read(&app, &friend, &format!("{selected}/{id}")).await.status(), 404);
+    }
+    let image_path = format!("{selected}/high_floor");
+    let image = read(&app, &friend, &image_path).await;
+    assert_eq!(image.status(), 200);
+    assert_eq!(image.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(read(&app, &friend, &format!("{prefix}/0/0/outdoors")).await.status(), 200);
+    assert_eq!(read(&app, &friend, &format!("{prefix}/1/2{VIEW}")).await.status(), 404);
+    assert_eq!(read(&app, &friend, &format!("{}/terrain/0/0/low_floor", result(inspection))).await.status(), 200);
+    for id in [expired, queued] {
+        assert_eq!(read(&app, &friend, &format!("{}/terrain/1/1{VIEW}", result(id))).await.status(), 404);
+    }
+    assert_eq!(read(&app, &friend, &format!("{PATH}/high_floor")).await.status(), 404);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&app, &friend, &listing).await.status(), 404);
+    assert_eq!(read(&app, &friend, &image_path).await.status(), 404);
 }
 
 #[test]

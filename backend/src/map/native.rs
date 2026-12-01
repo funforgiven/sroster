@@ -201,40 +201,76 @@ pub async fn queue(
     Ok((StatusCode::ACCEPTED,Json(receipt)))
 }
 
+struct Calculation {
+    state: String,
+    script: Option<String>,
+    fares: Option<String>,
+    quoted_at: i64,
+    itinerary: Option<String>,
+    inspection: Option<String>,
+    expires: i64,
+}
+
+impl Calculation {
+    fn read(db: &Connection, scope: &Scope, actor: i64, character: i64, request: Uuid) -> Result<Self> {
+        let now = Utc::now().timestamp();
+        Ok(db.query_row(
+            "SELECT CASE WHEN expires<=?6 AND status IN ('running','queued') THEN 'expired' ELSE status END,
+                script,teleport_fares,coalesce(dispatched,created),itinerary,walk_on_preview,expires
+             FROM native_route_requests WHERE id=?1 AND actor=?2 AND character=?3 AND installation=?4 AND account IS ?5 AND expires>?6-?7",
+             params![request.to_string(),actor,character,scope.installation,scope.account,now,RESULT_LIFETIME],
+            |r| Ok(Self { state: r.get(0)?, script: r.get(1)?, fares: r.get(2)?, quoted_at: r.get(3)?,
+                itinerary: r.get(4)?, inspection: r.get(5)?, expires: r.get(6)? }),
+        ).optional()?.ok_or_else(unavailable)?)
+    }
+
+    fn preview(&self) -> Result<Option<routes::Preview>> {
+        if let Some(raw) = &self.inspection {
+            serde_json::from_str::<routes::Preview>(raw).map(Some).map_err(|_| unavailable())
+        } else {
+            self.script.as_deref().map(routes::parse).transpose()
+        }
+    }
+}
+
+pub(super) fn terrain_anchor(db: &Connection, actor: i64, character: i64, request: Uuid,
+    leg: usize, waypoint: usize) -> Result<(String, u16, Option<f64>)> {
+    let scope = scope(db, actor, character)?.ok_or_else(unavailable)?;
+    let calculation = Calculation::read(db, &scope, actor, character, request)?;
+    if calculation.state != "ready" {
+        return Err(unavailable());
+    }
+    let (region, height) = calculation.preview()?.and_then(|preview| preview.terrain_position(leg, waypoint))
+        .ok_or_else(unavailable)?;
+    Ok((scope.server, region, height))
+}
+
 pub async fn status(
     State(app): State<App>, Path((character,request)): Path<(i64,Uuid)>, headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let actor = auth::user(&app,&headers).await?.id;
     app.db(move |db| {
         let tx = db.transaction()?;
-        let scope = scope(&tx,actor,character)?.ok_or_else(unavailable)?;
-        let now = Utc::now().timestamp();
-        let (state, script, fares, quoted_at, itinerary, inspection): (String, Option<String>, Option<String>, i64, Option<String>, Option<String>) = tx.query_row(
-            "SELECT CASE WHEN expires<=?6 AND status IN ('running','queued') THEN 'expired' ELSE status END,
-                script,teleport_fares,coalesce(dispatched,created),itinerary,walk_on_preview
-             FROM native_route_requests WHERE id=?1 AND actor=?2 AND character=?3 AND installation=?4 AND account IS ?5 AND expires>?6-?7",
-             params![request.to_string(),actor,character,scope.installation,scope.account,now,RESULT_LIFETIME],
-            |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)),
-        ).optional()?.ok_or_else(unavailable)?;
-        let mut preview = if let Some(raw) = inspection {
-            Some(serde_json::from_str::<routes::Preview>(&raw).map_err(|_| unavailable())?)
-        } else {
-            script.as_deref().map(routes::parse).transpose()?
-        };
-        if let (Some(preview), Some(raw)) = (&mut preview, fares) {
-            let fares = serde_json::from_str(&raw).map_err(|_| unavailable())?;
-            let quote = routes::FareQuote { at: quoted_at, fares };
+        let scope = scope(&tx, actor, character)?.ok_or_else(unavailable)?;
+        let calculation = Calculation::read(&tx, &scope, actor, character, request)?;
+        let mut preview = calculation.preview()?;
+        if let (Some(preview), Some(raw)) = (&mut preview, &calculation.fares) {
+            let fares = serde_json::from_str(raw).map_err(|_| unavailable())?;
+            let quote = routes::FareQuote { at: calculation.quoted_at, fares };
             if !preview.apply_quote(&quote, routes::FareSource::Calculation(request)) {
                 return Err(unavailable());
             }
         }
-        if let (Some(preview), Some(raw)) = (&mut preview, itinerary) {
-            let plan: Itinerary = serde_json::from_str(&raw).map_err(|_| unavailable())?;
+        if let (Some(preview), Some(raw)) = (&mut preview, &calculation.itinerary) {
+            let plan: Itinerary = serde_json::from_str(raw).map_err(|_| unavailable())?;
             if let Some(training) = plan.training {
                 preview.set_training(&training, scope.report["radius"].as_f64());
             }
         }
-        Ok(Json(json!({"status":state,"script":script,"preview":preview})))
+        if let Some(preview) = preview.as_mut().filter(|_| calculation.state == "ready") {
+            preview.set_terrain_source(request, calculation.expires.saturating_add(RESULT_LIFETIME));
+        }
+        Ok(Json(json!({"status":calculation.state,"script":calculation.script,"preview":preview})))
     }).await
 }
 

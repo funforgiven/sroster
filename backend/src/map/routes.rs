@@ -127,6 +127,12 @@ struct FareEstimate {
     source: FareSource,
 }
 
+#[derive(Deserialize, Serialize)]
+struct TerrainSource {
+    request: uuid::Uuid,
+    expires_at: i64,
+}
+
 impl TeleportFare {
     pub(super) fn catalog(gold: u32, source: &str, destination: &str, reverse_gold: Option<u32>) -> Self {
         Self { gold, source_name: Some(source.into()), destination_name: Some(destination.into()), reverse_gold }
@@ -154,12 +160,24 @@ pub struct Preview {
     training: Option<TrainingPreview>,
     #[serde(skip_serializing_if = "Option::is_none")]
     preview_only: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    terrain_source: Option<TerrainSource>,
 }
 
 #[derive(Deserialize, Serialize)]
 struct TrainingPreview { x: f64, y: f64, radius: Option<f64> }
 
 impl Preview {
+    pub(super) fn set_terrain_source(&mut self, request: uuid::Uuid, expires_at: i64) {
+        self.terrain_source = Some(TerrainSource { request, expires_at });
+    }
+
+    pub(super) fn terrain_position(&self, leg: usize, waypoint: usize) -> Option<(u16, Option<f64>)> {
+        let point = self.legs.get(leg)?.get(waypoint)?;
+        let region = point.native_region()?;
+        Some((region, (region >= 0x8000).then_some(point.z)))
+    }
+
     pub(super) fn inspected(
         legs: Vec<Vec<Point>>,
         teleport_steps: Vec<TeleportStep>,

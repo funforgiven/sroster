@@ -16,8 +16,9 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
+use uuid::Uuid;
 
-use super::coordinates::outdoor_region;
+use super::{coordinates::outdoor_region, native};
 use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE, telemetry::label};
 
 const MAX_TILES: usize = 64;
@@ -188,10 +189,14 @@ pub async fn list(
     State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap, Query(viewport): Query<Bounds>,
 ) -> Result<Json<Value>> {
     let scope = scope(&app, &headers, id).await?;
+    list_tiles(app.terrain.as_deref(), &scope, viewport)
+}
+
+fn list_tiles(terrain: Option<&Terrain>, scope: &Scope, viewport: Bounds) -> Result<Json<Value>> {
     if !viewport.valid() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Use a valid terrain viewport."));
     }
-    let mut tiles: Vec<_> = app.terrain.as_ref()
+    let mut tiles: Vec<_> = terrain
         .and_then(|terrain| terrain.servers.get(&scope.server))
         .into_iter().flatten()
         .filter(|(_, tile)| scope.contains(tile) && tile.bounds.intersects(viewport))
@@ -209,12 +214,42 @@ pub async fn image(
     State(app): State<App>, Path((id, tile_id)): Path<(i64, String)>, headers: HeaderMap,
 ) -> Result<Response> {
     let scope = scope(&app, &headers, id).await?;
-    let terrain = app.terrain.as_ref().ok_or_else(unavailable)?;
+    tile_image(app.terrain.as_deref(), &scope, &tile_id).await
+}
+
+async fn tile_image(terrain: Option<&Terrain>, scope: &Scope, tile_id: &str) -> Result<Response> {
+    let terrain = terrain.ok_or_else(unavailable)?;
     terrain.servers.get(&scope.server)
-        .and_then(|tiles| tiles.get(&tile_id)).filter(|tile| scope.contains(tile)).ok_or_else(unavailable)?;
-    let png = terrain.png(&tile_id).await?;
+        .and_then(|tiles| tiles.get(tile_id)).filter(|tile| scope.contains(tile)).ok_or_else(unavailable)?;
+    let png = terrain.png(tile_id).await?;
     Ok(([(header::CONTENT_TYPE, "image/png"), (header::HeaderName::from_static("cross-origin-resource-policy"), "same-origin")], png)
         .into_response())
+}
+
+async fn route_scope(app: &App, headers: &HeaderMap, character: i64, request: Uuid,
+    leg: usize, waypoint: usize) -> Result<Scope> {
+    let actor = auth::user(app, headers).await?.id;
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        let (server, region, z) = native::terrain_anchor(&tx, actor, character, request, leg, waypoint)?;
+        Ok(Scope { server, region: Some(region), outdoor: region < 0x8000, z })
+    }).await
+}
+
+pub async fn route_list(
+    State(app): State<App>, Path((character, request, leg, waypoint)): Path<(i64, Uuid, usize, usize)>,
+    headers: HeaderMap, Query(viewport): Query<Bounds>,
+) -> Result<Json<Value>> {
+    let scope = route_scope(&app, &headers, character, request, leg, waypoint).await?;
+    list_tiles(app.terrain.as_deref(), &scope, viewport)
+}
+
+pub async fn route_image(
+    State(app): State<App>, Path((character, request, leg, waypoint, tile)): Path<(i64, Uuid, usize, usize, String)>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let scope = route_scope(&app, &headers, character, request, leg, waypoint).await?;
+    tile_image(app.terrain.as_deref(), &scope, &tile).await
 }
 
 #[cfg(test)]
