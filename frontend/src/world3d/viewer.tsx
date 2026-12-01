@@ -3,11 +3,13 @@ import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCcw, ShieldAlert } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { useDashboardLanguage } from "../language";
 import { api, ApiError } from "../lib/api";
 import { useAppearance } from "../lib/appearance";
 import { useLiveRoster } from "../lib/live";
-import { useCopy, useLocale } from "../lib/locale";
+import { LocaleContext, useCopy, useLocale } from "../lib/locale";
 import { useSession } from "../lib/session";
+import { shellCopy } from "../lib/shell-copy";
 import { mapPreferencesKey, MapViewerSettings, useMapViewer } from "../map-viewer-settings";
 import { RequestErrorText } from "../request-error-text";
 import { useDashboardTheme } from "../theme";
@@ -22,6 +24,7 @@ import {
   subscribeViewer3dSync,
 } from "./settings";
 import { Viewer3dSettingsDialog } from "./settings-dialog";
+import { viewerCopy } from "./viewer-copy";
 import type {
   AssetStatus3d,
   Region3dBundle,
@@ -844,7 +847,18 @@ export function DetachedWorld3d({ id }: { id: string }) {
   const user = session.data?.user;
   const appearance = useAppearance(Boolean(user));
   useDashboardTheme(session.data, appearance.data);
+  const language = useDashboardLanguage(session.data, appearance.data);
   useLiveRoster(user ? session.data?.cache_scope ?? null : null);
+  return (
+    <LocaleContext.Provider value={language.locale}>
+      <DetachedContent id={id} session={session} />
+    </LocaleContext.Provider>
+  );
+}
+
+function DetachedContent({ id, session }: { id: string; session: ReturnType<typeof useSession> }) {
+  const t = useCopy(viewerCopy);
+  const shell = useCopy(shellCopy);
   const viewer = useMapViewer();
   const characterId = Number(id);
 
@@ -852,22 +866,22 @@ export function DetachedWorld3d({ id }: { id: string }) {
     return (
       <main className="world3d-detached-shell">
         <div className="world3d-state-card" role="status">
-          <p>Checking session…</p>
+          <p>{t("checkingSession")}</p>
         </div>
       </main>
     );
   }
 
-  if (!user) {
+  if (!session.data?.user) {
     return (
       <main className="world3d-detached-shell">
         <div className="world3d-state-card">
           <div>
-            <h2>Sign in required</h2>
-            <p>Sign in to open the 3D viewer in its own window.</p>
+            <h2>{t("signInRequired")}</h2>
+            <p>{t("signInDetached")}</p>
             <div className="actions">
               <a href="/auth/login" className="world3d-back-link">
-                Sign in
+                {shell("signIn")}
               </a>
             </div>
           </div>
@@ -881,8 +895,8 @@ export function DetachedWorld3d({ id }: { id: string }) {
       <main className="world3d-detached-shell">
         <div className="world3d-state-card" role="alert">
           <div>
-            <h2>Invalid character</h2>
-            <Link to="/">Back to roster</Link>
+            <h2>{t("invalidCharacter")}</h2>
+            <Link to="/">{shell("backToRoster")}</Link>
           </div>
         </div>
       </main>
