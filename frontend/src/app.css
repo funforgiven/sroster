@@ -63,7 +63,7 @@
 .theme-menu-item[data-highlighted] { background: var(--table-surface); }
 .theme-menu-item[data-disabled] { opacity: .65; cursor: default; }
 .quest-review-rows { max-block-size: 22rem; overflow: auto; }
-:is([data-quest-selected], [data-trade-selected], [data-stall-selected]) > * { background: color-mix(in srgb, var(--mint) 12%, var(--table-surface)); }
+:is([data-quest-selected], [data-trade-selected], [data-stall-selected], [data-pick-selected]) > * { background: color-mix(in srgb, var(--mint) 12%, var(--table-surface)); }
 .mastery-tree, .mastery-tree-children { list-style: none; padding: 0; margin-block: .35rem; }
 .mastery-tree-children { margin-inline-start: clamp(.6rem, 3vw, 1.5rem); border-inline-start: 1px solid var(--line); }
 .mastery-tree-row { display: flex; justify-content: space-between; align-items: center; gap: .45rem; padding: .2rem; }
