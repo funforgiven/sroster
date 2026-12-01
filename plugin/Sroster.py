@@ -52,6 +52,11 @@ from importlib import util
 from pathlib import Path
 from urllib import error, parse, request
 
+try:
+    import websocket
+except ImportError:
+    websocket = None
+
 import phBot
 try:
     import QtBind
@@ -4072,6 +4077,90 @@ def without_inventory_source_fields(rows, *fields):
     return trimmed
 
 
+PUBLISHER_SOCKET_KINDS = {
+    "telemetry/live": "measurements", "telemetry/inventory": "inventory", "telemetry/console": "console",
+}
+
+
+class PublisherSocket:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.connection = None
+        self.scope = None
+        self.retry_at = 0
+
+    def close(self):
+        if self.connection is not None:
+            self.connection.shutdown()
+            self.connection = None
+
+    def upload(self, config, url, token, route, body):
+        kind = PUBLISHER_SOCKET_KINDS.get(route)
+        if kind is None or websocket is None or not config.get("publisher_websocket", True):
+            return None
+        if len(body) > (262144 if route == "telemetry/inventory" else 32 * 1024):
+            return None
+        if not self.lock.acquire(timeout=0.25):
+            return None
+        try:
+            ca_file = config.get("ca_file")
+            ca_path = CONFIG.parent / ca_file if ca_file else None
+            source = read_network_source()
+            endpoint = url._replace(scheme="wss", path=url.path[:-len("report")] + "telemetry/socket").geturl()
+            scope = endpoint, hashlib.sha256(token.encode()).digest(), source, ca_path, ca_path.stat().st_mtime_ns if ca_path else None
+            if scope != self.scope:
+                self.close()
+                self.scope = scope
+                self.retry_at = 0
+            if self.connection is None and time.monotonic() < self.retry_at:
+                return None
+            try:
+                if self.connection is None:
+                    self.connection = self.connect(endpoint, url, token, ca_path, source)
+                envelope = b'{"kind":' + payload_bytes(kind) + b',"payload":' + body + b'}'
+                self.connection.send(envelope)
+                raw = self.connection.recv()
+                response = json.loads(raw) if isinstance(raw, str) and len(raw) <= 128 else None
+                status = response.get("status") if isinstance(response, dict) else None
+                if type(status) is not int or not (status == 204 or 400 <= status <= 599):
+                    raise ValueError("Invalid publisher acknowledgement")
+                if status in (401, 403):
+                    self.close()
+                    self.retry_at = time.monotonic() + 15
+                return status
+            except (websocket.WebSocketException, OSError, ValueError):
+                # The existing endpoint accepts an identical retry after a lost reply.
+                self.close()
+                self.retry_at = time.monotonic() + 15
+                return None
+        finally:
+            self.lock.release()
+
+    @staticmethod
+    def connect(endpoint, url, token, ca_path, source):
+        context = ssl.create_default_context(cafile=str(ca_path) if ca_path else None)
+        options = {"sslopt": {"context": context}}
+        stream = None
+        if source is not None:
+            tcp = connect_from_source(source, (url.hostname, url.port or 443), 2)
+            try:
+                stream = context.wrap_socket(tcp, server_hostname=url.hostname)
+            except BaseException:
+                tcp.close()
+                raise
+            options["socket"] = stream
+        try:
+            return websocket.create_connection(endpoint, timeout=2, redirect_limit=0, suppress_origin=True,
+                                               header={"Authorization": "Bearer " + token}, **options)
+        except BaseException:
+            if stream is not None:
+                stream.close()
+            raise
+
+
+publisher_socket = PublisherSocket()
+
+
 def post(config, data, route="report", expected_credential=None):
     endpoint = config["endpoint"]
     url = parse.urlsplit(endpoint)
@@ -4087,9 +4176,6 @@ def post(config, data, route="report", expected_credential=None):
         raise ValueError("Invalid installation credential")
     if expected_credential is not None and hashlib.sha256(token.encode()).digest() != expected_credential:
         raise ValueError("Installation changed")
-    ca_file = config.get("ca_file")
-    context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
-    client = publisher_client(context)
     body = payload_bytes(data)
     if route == "telemetry/live" and len(body) > 32 * 1024 and "nearby" in data:
         data = {key: value for key, value in data.items() if key != "nearby"}
@@ -4160,6 +4246,14 @@ def post(config, data, route="report", expected_credential=None):
         trimmed = {kind: dict(value, items=without_inventory_source_fields(value["items"], "blue_attributes", "stat_values")) if value else value
                    for kind, value in data["containers"].items()}
         body = payload_bytes(dict(data, containers=trimmed))
+    status = publisher_socket.upload(config, url, token, route, body)
+    if status == 204:
+        return None
+    if status is not None:
+        raise error.HTTPError(endpoint, status, "Publisher rejected the frame", {}, None)
+    ca_file = config.get("ca_file")
+    context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
+    client = publisher_client(context)
     req = request.Request(endpoint, body,
         headers={"Content-Type":"application/json", "Authorization":"Bearer " + token}, method="POST")
     with client.open(req, timeout={"telemetry/live": 2, "telemetry/console": 2, "social": 3}.get(route, 8)) as response:

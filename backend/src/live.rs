@@ -1,3 +1,4 @@
+pub(crate) mod publisher;
 mod views;
 
 use crate::{

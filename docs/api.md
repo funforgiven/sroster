@@ -33,6 +33,10 @@ When a roster message includes `view_subscriptions: true`, send `{"type":"subscr
 
 Inventory renewal alone and the social response’s wall clock alone do not send a new snapshot. Container changes, source transitions, grant changes and cache expiration still update the stream. `chat_changed` tells the owner’s open inbox to fetch the scoped ciphertext over HTTP. Writes and radar sampling requests continue to use their CSRF-protected HTTP endpoints.
 
+### Publisher WebSocket
+
+Connect to `/v1/telemetry/socket` on the configured publisher endpoint with `Authorization: Bearer <installation credential>` over WSS and with no browser Origin. Send one text message `{"kind":"measurements|inventory|console","payload":{...}}` at a time, then read `{"status":204}` or the corresponding HTTP error status. Each kind uses its existing `/v1/telemetry/live`, `/v1/telemetry/inventory` or `/v1/telemetry/console` validation, size limit, authorization, idempotency and report/session scope. An invalid wrapper receives 400. The server closes an idle connection after 30 seconds or reports an unauthorized frame and closes when a credential has been rotated or revoked. A missing acknowledgement can be retried using the same HTTP payload. Full reports still create the accepted report anchor over HTTPS.
+
 ### Live measurements
 
 `POST /v1/telemetry/live` accepts a publisher message up to 32 KiB with `{server,name,at,game_session,sequence,teleport,position,values,party?,party_members?,nearby?,observed_at?}`. The installation bearer, exact accepted report time and current opaque game session bind the sample to one character. The plugin samples on phBot’s 500 ms event loop, sends changes through a separate worker and refreshes unchanged values about every three seconds. `live_measurement_characters` optionally limits the enrolled reporters for this source. The coordinates come from `get_position()` with normalized unsigned region. If that source is unavailable, `position` is omitted. [phBot event loop](https://plugins.phbot.org/phbot-api/events#event_loop) · [phBot character data and position](https://plugins.phbot.org/phbot-api/character)

@@ -46,7 +46,7 @@ class PublisherTests(unittest.TestCase):
             spec.loader.exec_module(self.plugin)
         self.token = "sroster_" + secrets.token_urlsafe(32)
         (self.root / "credential").write_text(self.token)
-        self.config = {"endpoint": "https://local.example/v1/report", "token_file": "credential",
+        self.config = {"endpoint": "https://local.example/v1/report", "token_file": "credential", "publisher_websocket": False,
                        "characters": [{"server": "Legion", "name": "Blade"}]}
         self.plugin.CONFIG.write_text(json.dumps(self.config))
 
@@ -78,6 +78,54 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(data["inventory"][0]["quantity"], 19)
         self.assertEqual(data["inventory"][0]["code"], "ITEM_ETC_HP_POTION_01")
         self.assertNotIn("private-fixture", req.data.decode())
+
+    def test_publisher_reuses_one_secure_socket_and_falls_back_after_a_lost_acknowledgement(self):
+        plugin = self.plugin
+        config = dict(self.config, publisher_websocket=True)
+        connection = MagicMock()
+        connection.recv.side_effect = ['{"status":204}', '{"status":204}', OSError("connection closed")]
+        transport = MagicMock(WebSocketException=RuntimeError)
+        transport.create_connection.return_value = connection
+        https = MagicMock()
+        https.open.return_value.__enter__.return_value.status = 204
+        bodies = [{"sequence": value} for value in range(1, 5)]
+        with patch.object(plugin, "websocket", transport), patch.object(plugin, "publisher_client", return_value=https):
+            plugin.post(config, bodies[0], "telemetry/live")
+            plugin.post(config, bodies[1], "telemetry/console")
+            https.open.assert_not_called()
+            plugin.post(config, bodies[2], "telemetry/console")
+            plugin.post(config, bodies[3], "telemetry/live")
+        self.assertEqual(transport.create_connection.call_count, 1)
+        call = transport.create_connection.call_args
+        self.assertEqual(call.args, ("wss://local.example/v1/telemetry/socket",))
+        self.assertEqual(call.kwargs["redirect_limit"], 0)
+        self.assertTrue(call.kwargs["suppress_origin"])
+        self.assertTrue(call.kwargs["sslopt"]["context"].check_hostname)
+        self.assertEqual([json.loads(call.args[0]) for call in connection.send.call_args_list], [
+            {"kind": kind, "payload": body} for kind, body in zip(("measurements", "console", "console"), bodies)
+        ])
+        self.assertEqual([json.loads(call.args[0].data) for call in https.open.call_args_list], bodies[2:])
+        connection.shutdown.assert_called_once_with()
+
+    def test_publisher_socket_preserves_the_selected_network_and_reports_application_rejections(self):
+        plugin = self.plugin
+        config = dict(self.config, publisher_websocket=True)
+        source = plugin.network_source(7, "192.0.2.10")
+        connection, tcp, tls = MagicMock(), MagicMock(), MagicMock()
+        connection.recv.return_value = '{"status":409}'
+        transport = MagicMock(WebSocketException=RuntimeError)
+        transport.create_connection.return_value = connection
+        with patch.object(plugin, "websocket", transport), patch.object(plugin, "read_network_source", return_value=source), \
+             patch.object(plugin, "connect_from_source", return_value=tcp) as connect, \
+             patch.object(plugin.ssl.SSLContext, "wrap_socket", return_value=tls) as wrap, \
+             patch.object(plugin, "publisher_client") as https:
+            with self.assertRaises(plugin.error.HTTPError) as failure:
+                plugin.post(config, {"sequence": 1}, "telemetry/live")
+            self.assertEqual(failure.exception.code, 409)
+            https.assert_not_called()
+        connect.assert_called_once_with(source, ("local.example", 443), 2)
+        wrap.assert_called_once_with(tcp, server_hostname="local.example")
+        self.assertIs(transport.create_connection.call_args.kwargs["socket"], tls)
 
     def test_normal_report_interval_has_a_faster_default_and_safe_bounds(self):
         interval = self.plugin.report_interval_seconds
