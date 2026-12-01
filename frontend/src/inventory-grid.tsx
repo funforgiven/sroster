@@ -71,7 +71,6 @@ function SlotTile({
       </span>
     );
   }
-  const rare = item.facts?.rare === true;
   const openRule = onPickRules && hasInventoryRuleModel(item)
     ? (origin: HTMLButtonElement) => onPickRules(item, origin)
     : undefined;
@@ -94,21 +93,17 @@ function SlotTile({
         openRule(event.currentTarget);
       } : undefined}
       footer={openRule ? (
-        <div className="sro-slot-footer-action">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-pick-rules
-            onClick={(event) => openRule(event.currentTarget)}
-          >
-            {rules("pickRules")}
-          </Button>
-        </div>
+        <button
+          type="button"
+          className="item-tip-action"
+          data-pick-rules
+          onClick={(event) => openRule(event.currentTarget)}
+        >
+          <span>{rules("pickRules")}</span>
+        </button>
       ) : undefined}
     >
-      <ItemIcon item={item} target={cardTarget} size={36} fallback />
-      {rare && <span className="sro-rare-edge" aria-hidden="true" />}
+      <ItemIcon item={item} target={cardTarget} size={44} fallback />
       {item.plus != null && item.plus > 0 && (
         <span className="sro-slot-plus" aria-hidden="true">+{item.plus}</span>
       )}
@@ -272,8 +267,8 @@ export function SlotGrid({
             <Button
               key={index}
               type="button"
-              size="xs"
-              variant={safePage === index ? "default" : "outline"}
+              size="sm"
+              variant="ghost"
               aria-pressed={safePage === index}
               onClick={() => setPage(index)}
             >
@@ -351,6 +346,7 @@ export function ItemCountSummary({
                     item={item}
                     label={item.plus ? `${item.name} (+${item.plus})` : item.name}
                     target={target}
+                    iconSize={26}
                   />
                   <span className="sro-count-qty">×{total.toLocaleString(locale)}</span>
                 </li>

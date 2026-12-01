@@ -38,6 +38,20 @@
   --chart-3: var(--gold);
   --chart-4: var(--danger);
   --chart-5: var(--lilac);
+  --sro-tip-bg: rgb(22 32 77 / .92);
+  --sro-tip-control-bg: rgb(14 21 54 / .95);
+  --sro-tip-border: rgb(154 166 214 / .58);
+  --sro-tip-divider: rgb(154 166 214 / .24);
+  --sro-tip-shadow: rgb(0 0 0 / .85);
+  --sro-tip-text: #f0f0f0;
+  --sro-tip-meta: #e8cf94;
+  --sro-tip-rare: #f6c94a;
+  --sro-tip-blue: #3fd4f4;
+  --sro-tip-muted: #c3cbe0;
+  --sro-sox-edge: #e5a31a;
+  --sro-sox-glow: #ffd85a;
+  --sro-sox-spark: #fff8d6;
+  --sro-slot-plus: #b86c08;
   --control-height: 2.25rem;
   --control-radius: 0.5rem;
   --panel-radius: 0.7rem;
@@ -86,6 +100,7 @@
   --loss: #e5574d;
   --map-background: #101617;
   --map-grid: #263234;
+  --sro-slot-plus: #f6c94a;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -119,6 +134,7 @@
     --loss: #e5574d;
     --map-background: #101617;
     --map-grid: #263234;
+    --sro-slot-plus: #f6c94a;
   }
 }
 

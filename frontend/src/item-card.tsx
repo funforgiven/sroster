@@ -1,6 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useState, type MouseEventHandler, type ReactNode } from "react";
+import { Share2, X } from "lucide-react";
+import { lazy, Suspense, useState, type CSSProperties, type MouseEventHandler, type ReactNode } from "react";
 const ItemPicture = lazy(() => import("./item-picture"));
 import type { ItemCategory } from "./lib/item-categories";
 import type { BlueAttribute, ItemFacts } from "./lib/api";
@@ -30,18 +31,21 @@ export type CardItem = {
 };
 export type CardTarget = { character: number; source: string; index: number };
 
-type Detail = [string, string | number | null | undefined];
+type Line = [string, string | number | null | undefined];
 
-function ItemDetails({ rows }: { rows: Detail[] }) {
+function TipLines({ rows, className }: { rows: Line[]; className?: string }) {
   const locale = useLocale();
   const visible = rows.filter(([, value]) => value != null);
   if (!visible.length) return null;
-  return <dl>{visible.map(([label, value]) => (
-    <div key={label}>
-      <dt>{label}</dt>
-      <dd>{typeof value === "number" ? value.toLocaleString(locale) : value}</dd>
+  return (
+    <div className={className}>
+      {visible.map(([label, value]) => (
+        <div key={label} className="item-tip-line">
+          {label}: {typeof value === "number" ? value.toLocaleString(locale) : value}
+        </div>
+      ))}
     </div>
-  ))}</dl>;
+  );
 }
 
 export function ItemIcon({
@@ -57,6 +61,7 @@ export function ItemIcon({
 }) {
   const session = useSession(false);
   const [failed, setFailed] = useState<string>();
+  const rare = item.facts?.rare === true || item.rare === true;
   const canFetch = Boolean(session.data?.item_art && item.model && (item.code || item.name_known !== false));
   const query = new URLSearchParams(item.code ? { code: item.code } : { name: item.name });
   const url = item.model ? `/api/characters/${target.character}/item-icons/${item.model}?${query}` : "";
@@ -72,14 +77,35 @@ export function ItemIcon({
     meta: { characterAccess: true },
     retry: false,
   });
+  const frameStyle = { "--icon-size": `${size}px` } as CSSProperties;
   if (!canFetch || !url || failed === `${url}#retry` || (failed === url && readiness.data !== 200)) {
     if (!fallback) return null;
     const initials = item.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "?";
-    return <span className="sro-slot-glyph" aria-hidden="true">{initials}</span>;
+    return (
+      <span className="sro-icon-frame sro-icon-fallback" data-rare={rare || undefined} style={frameStyle}>
+        <span className="sro-slot-glyph" aria-hidden="true">{initials}</span>
+        {rare && <span className="sro-sox-edge" aria-hidden="true" />}
+        {rare && <span className="sro-sox-sheen" aria-hidden="true" />}
+      </span>
+    );
   }
-  return <img className="item-icon" data-seal={item.facts?.rare || undefined}
-    src={url} alt="" width={size} height={size}
-    loading="lazy" decoding="async" onError={() => setFailed(readiness.data === 200 ? `${url}#retry` : url)} />;
+  return (
+    <span className="sro-icon-frame" data-rare={rare || undefined} style={frameStyle}>
+      <img
+        className="item-icon"
+        data-seal={rare || undefined}
+        src={url}
+        alt=""
+        width={size}
+        height={size}
+        loading="lazy"
+        decoding="async"
+        onError={() => setFailed(readiness.data === 200 ? `${url}#retry` : url)}
+      />
+      {rare && <span className="sro-sox-edge" aria-hidden="true" />}
+      {rare && <span className="sro-sox-sheen" aria-hidden="true" />}
+    </span>
+  );
 }
 
 export function ItemCard({
@@ -91,6 +117,7 @@ export function ItemCard({
   ariaLabel,
   onContextMenu,
   footer,
+  iconSize = 24,
 }: {
   item: CardItem;
   label?: string;
@@ -100,6 +127,7 @@ export function ItemCard({
   ariaLabel?: string;
   onContextMenu?: MouseEventHandler<HTMLButtonElement>;
   footer?: ReactNode;
+  iconSize?: number;
 }) {
   const [picture, setPicture] = useState(false);
   const t = useCopy(inventoryCopy);
@@ -110,19 +138,40 @@ export function ItemCard({
   const enhancedName = item.plus ? `${name} (+${item.plus.toLocaleString(locale)})` : name;
   const rarity = item.facts?.rare;
   const rare = rarity === true || item.rare === true;
+  const hasBlue = (item.blue_attributes?.length ?? 0) > 0 || (item.blue_options != null && item.blue_options > 0);
+  const titleTone = rare ? "rare" : hasBlue ? "blue" : "normal";
+
   const baseStats = equipmentStatKeys.flatMap((key) => {
     const bounds = item.facts?.base_stats?.[key];
     return bounds ? [{ key, display: equipmentRange(key, bounds, locale) }] : [];
   });
-  const details: Detail[] = [
-    [t("quantity"), item.quantity],
-    [t("maxStack"), item.facts?.max_stack],
+
+  const quantityLine =
+    item.quantity != null && item.facts?.max_stack != null && item.facts.max_stack > 1
+      ? `${item.quantity.toLocaleString(locale)} / ${item.facts.max_stack.toLocaleString(locale)}`
+      : item.quantity;
+
+  const metaRows: Line[] = [
+    [t("type"), item.category && itemCategory(item.category)],
+    [t("itemLevel"), item.facts?.level],
+    [t("quantity"), quantityLine],
+    [t("maxStack"), item.quantity == null ? item.facts?.max_stack : null],
+    [t("cashItem"), item.facts?.cash_item == null ? null : t(item.facts.cash_item ? "yes" : "no")],
+    [t("drop"), item.rare != null && rarity == null && !item.rare ? t("standard") : null],
+  ];
+
+  const statRows: Line[] = [
+    ...baseStats.map(({ key, display }): Line => [statLabel(key), display]),
+    [t("durability"), item.durability],
+  ];
+
+  const priceRows: Line[] = [
     [t("goldPerItem"), unitPrice(item, locale)],
     [t("totalGold"), stackPrice(item, locale)],
-    [t("cashItem"), item.facts?.cash_item == null ? null : t(item.facts.cash_item ? "yes" : "no")],
-    [t("drop"), item.rare == null ? null : t(item.rare ? "rare" : "standard")],
-    [t("model"), item.model?.toString()],
   ];
+
+  const hasFooterContent = Boolean(item.model != null || footer || target);
+
   return (
     <Popover.Root
       onOpenChange={(open) => {
@@ -135,65 +184,100 @@ export function ItemCard({
         aria-label={ariaLabel}
         onContextMenu={onContextMenu}
         openOnHover
-        delay={180}
-        closeDelay={140}
+        delay={110}
+        closeDelay={120}
       >
         {children ?? <>
-          {target && item.model != null && <ItemIcon item={item} target={target} />}
-          {label ?? name}
+          {target && item.model != null && <ItemIcon item={item} target={target} size={iconSize} />}
+          <span className="item-name-text">{label ?? name}</span>
         </>}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner
           className="item-card-position"
-          side="bottom"
+          side="right"
           align="start"
-          sideOffset={6}
-          collisionPadding={8}
+          sideOffset={8}
+          collisionPadding={10}
         >
           <Popover.Popup className="item-card" lang={locale} data-rare={rare || undefined}>
-            <Popover.Title className="item-card-heading">
-              {target && <ItemIcon item={item} target={target} />}
-              <span>{enhancedName}</span>
-            </Popover.Title>
-            <ItemDetails rows={[
-              [t("rarity"), rarity == null ? null : t(rarity ? "rare" : "standard")],
-              [t("type"), item.category && itemCategory(item.category)],
-              [t("itemLevel"), item.facts?.level],
-              [t("durability"), item.durability],
-            ]} />
-            {baseStats.length > 0 && <section className="item-card-section" aria-label={t("baseEquipmentStats")}>
-              <h3>{t("baseEquipmentStats")}</h3>
-              <ItemDetails rows={baseStats.map(({ key, display }) => [statLabel(key), display])} />
-            </section>}
+            <div className="item-tip-header">
+              {target && <ItemIcon item={item} target={target} size={36} fallback />}
+              <Popover.Title className="item-card-heading" data-tone={titleTone}>
+                {enhancedName}
+              </Popover.Title>
+            </div>
+            {rare && <div className="item-tip-rare">{t("rare")}</div>}
+            <TipLines rows={metaRows} className="item-tip-meta" />
+            <TipLines rows={statRows} className="item-tip-stats" />
+            <TipLines rows={priceRows} className="item-tip-prices" />
             {(item.blue_options != null || !!item.blue_attributes?.length) && (
-              <section className="item-card-section" aria-label={t("blueOptions")}>
-                <h3>{t("blueOptions")} {item.blue_options?.toLocaleString(locale)}</h3>
-                {!!item.blue_attributes?.length && <ul className="item-blue-attributes">
-                  {item.blue_attributes.map((attribute, index) => (
-                    <li key={`${attribute.id}-${index}`}>{attribute.label}</li>
-                  ))}
-                </ul>}
-              </section>
-            )}
-            <ItemDetails rows={details} />
-            {footer}
-            {target && (
-              <button
-                type="button"
-                className="item-card-close"
-                aria-expanded={picture}
-                onClick={() => setPicture(!picture)}
+              <div
+                className={hasBlue ? "item-tip-blues" : "item-tip-blues item-tip-blues-none"}
+                aria-label={t("blueOptions")}
               >
-                {t("itemPicture")}
-              </button>
+                {item.blue_attributes?.length ? (
+                  item.blue_attributes.map((attribute, index) => (
+                    <div key={`${attribute.id}-${index}`}>{attribute.label}</div>
+                  ))
+                ) : (
+                  <div>
+                    {t("blueOptions")}: {item.blue_options?.toLocaleString(locale)}
+                  </div>
+                )}
+              </div>
+            )}
+            {hasFooterContent && (
+              <div className="item-tip-footer">
+                {item.model != null ? (
+                  <span className="item-tip-model">
+                    {t("model")} #{item.model}
+                  </span>
+                ) : (
+                  <span />
+                )}
+                <div className="item-tip-actions">
+                  {footer}
+                  {target && (
+                    <button
+                      type="button"
+                      className="item-tip-action"
+                      aria-expanded={picture}
+                      onClick={() => setPicture(!picture)}
+                    >
+                      <Share2 aria-hidden="true" />
+                      <span>{t("itemPicture")}</span>
+                    </button>
+                  )}
+                  <Popover.Close
+                    className="item-tip-action item-tip-close-icon"
+                    aria-label={t("close")}
+                    title={t("close")}
+                  >
+                    <X aria-hidden="true" />
+                  </Popover.Close>
+                </div>
+              </div>
+            )}
+            {!hasFooterContent && (
+              <div className="item-tip-footer">
+                <span />
+                <div className="item-tip-actions">
+                  <Popover.Close
+                    className="item-tip-action item-tip-close-icon"
+                    aria-label={t("close")}
+                    title={t("close")}
+                  >
+                    <X aria-hidden="true" />
+                  </Popover.Close>
+                </div>
+              </div>
             )}
             {target && picture && (
               <Suspense fallback={<p role="status">{t("openingPicture")}</p>}>
                 <ItemPicture item={item} target={target} />
               </Suspense>
             )}
-            <Popover.Close className="item-card-close">{t("close")}</Popover.Close>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
