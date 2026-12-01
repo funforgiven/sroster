@@ -181,7 +181,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         LEFT JOIN friend_grant_expirations x ON x.grant_id=g.id WHERE g.grantee_id=?1 ORDER BY g.id", &[]),
     ("public_links", "SELECT character_id,label,sections,created_at,revoked_at FROM sroster_publiclink
         WHERE character_id IN (SELECT id FROM owned) ORDER BY id", &["sections"]),
-    ("item_pictures", "SELECT character,item,theme,show_name,revision,expires_at,png AS png_base64
+    ("item_pictures", "SELECT character,item,theme,show_name,revision,expires_at,locale,png AS png_base64
         FROM item_picture_links WHERE owner=?1 AND character IN (SELECT id FROM owned) ORDER BY id", &["item"]),
     ("browser_sessions", "SELECT d.device,d.started,d.last_used,s.expires FROM web_sessions s
         JOIN browser_session_details d ON d.session=s.digest WHERE s.player=?1 AND s.expires>unixepoch() ORDER BY s.expires,d.started", &[]),

@@ -47,7 +47,7 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
     let collection = "/api/characters/1/picture-links";
     let issue_path = format!("{base}/links");
     let card = data(&call("GET", base, &owner, "", Value::Null).await.2);
-    let request = json!({"theme":"dark","show_name":false,"expected":card["fingerprint"],"request_id":uuid::Uuid::new_v4()});
+    let request = json!({"theme":"dark","show_name":false,"locale":"de","expected":card["fingerprint"],"request_id":uuid::Uuid::new_v4()});
     assert_eq!(
         call(
             "POST",
@@ -89,17 +89,19 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
     );
     let rows = data(&call("GET", collection, &owner, "", Value::Null).await.2);
     assert_eq!(rows["links"].as_array().unwrap().len(), 1);
+    assert_eq!(rows["links"][0]["locale"], "de");
     assert!(!rows.to_string().contains(raw_url));
     let (status, headers, original) = call("GET", image_path, "", "", Value::Null).await;
     assert_eq!(status, 200);
     assert_eq!(headers["content-type"], "image/png");
+    assert_eq!(headers["content-language"], "de");
     assert_eq!(headers["cache-control"], "no-store");
     assert_eq!(
         original,
         call(
             "GET",
             &format!(
-                "{base}/picture?theme=dark&show_name=false&expected={}",
+                "{base}/picture?theme=dark&show_name=false&locale=de&expected={}",
                 card["fingerprint"].as_str().unwrap()
             ),
             &owner,
@@ -134,9 +136,20 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
     let fresh = data(&call("GET", collection, &owner, "", Value::Null).await.2);
     assert_eq!(fresh["links"][0]["expires_at"], expires);
     assert_eq!(fresh["links"][0]["revision"], 2);
-    let (status, _, updated) = call("GET", image_path, "", "", Value::Null).await;
+    assert_eq!(fresh["links"][0]["locale"], "de");
+    let (status, headers, updated) = call("GET", image_path, "", "", Value::Null).await;
     assert_eq!(status, 200);
+    assert_eq!(headers["content-language"], "de");
     assert_ne!(original, updated);
+    let change_locale = json!({"revision":2,"theme":"light","show_name":true,"locale":"pt-BR"});
+    assert_eq!(call("PUT", &manage, &owner, "csrf", change_locale).await.0, 204);
+    let (status, headers, translated) = call("GET", image_path, "", "", Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(headers["content-language"], "pt-BR");
+    assert_ne!(updated, translated);
+    let fresh = data(&call("GET", collection, &owner, "", Value::Null).await.2);
+    assert_eq!(fresh["links"][0]["expires_at"], expires);
+    assert_eq!(fresh["links"][0]["locale"], "pt-BR");
     app.db(move |db| {
         db.execute(
             "UPDATE item_picture_links SET expires_at=unixepoch() WHERE id=?1",
@@ -177,7 +190,7 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
             &manage,
             &owner,
             "csrf",
-            json!({"revision":2,"theme":"dark","show_name":false})
+            json!({"revision":3,"theme":"dark","show_name":false})
         )
         .await
         .0,
@@ -192,7 +205,9 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
         db.execute_batch(r#"UPDATE sroster_character SET latest='{"inventory":[{"slot":13,"name":"Ébène & jade","model":108,"quantity":1,"plus":7,"private":"private-tag","facts":{"level":66,"max_stack":1,"cash_item":false,"private":"private-tag"}}]}' WHERE id=1;
             INSERT INTO inventory_containers(character,kind,installation,at,contents)
               VALUES(1,'storage',1,10,'{"size":12,"items":[{"slot":1,"name":"Jade <ring>","plus":4}]}');
-            INSERT INTO character_events(id,character,event_key,at,kind,label,amount) VALUES(10,1,'drop',100,'rare_drop','Mirage Bow',4188),(11,1,'level',100,'level_up','Level up',45);
+            INSERT INTO character_events(id,character,event_key,at,kind,label,amount) VALUES
+                (10,1,'drop',100,'rare_drop','Mirage Bow',4188),(11,1,'level',100,'level_up','Level up',45),
+                (12,1,'unknown',100,'drop',NULL,25),(13,1,'literal',100,'drop','Unknown item',26);
             INSERT INTO drop_items(event,source,category,facts) VALUES(10,'equipment','weapons','{"level":80,"cash_item":true}');"#)?;
         Ok(())
     }).await.unwrap();
@@ -230,6 +245,13 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
     assert_eq!(drop["item"]["category"], "weapons");
     assert_eq!(drop["item"]["facts"], serde_json::json!({"level":80,"cash_item":true}));
     assert_eq!(get("drop/11", &friend).await.0, 404);
+    let unnamed = as_json(&get("drop/12", &friend).await.2);
+    assert_eq!(unnamed["item"]["name"], "Unknown item");
+    assert_eq!(unnamed["item"]["name_known"], false);
+    assert!(as_json(&get("drop/13", &friend).await.2)["item"].get("name_known").is_none());
+    let unnamed_path = format!("drop/12/picture?expected={}&theme=dark&show_name=false&locale=tr",
+        unnamed["fingerprint"].as_str().unwrap());
+    assert_eq!(get(&unnamed_path, &friend).await.1["content-language"], "tr");
     assert_eq!(get("storage/1", "").await.0, 401);
     let picture = |theme: &str, name: bool| {
         format!(
@@ -240,6 +262,9 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
     let (status, headers, dark) = get(&picture("dark", false), &friend).await;
     assert_eq!(status, 200);
     assert_eq!(headers["content-type"], "image/png");
+    assert_eq!(headers["content-language"], "en");
+    let unsupported = format!("{}&locale=fr", picture("dark", false));
+    assert_eq!(get(&unsupported, &friend).await.0, 400);
     let light = get(&picture("light", false), &friend).await.2;
     let named = get(&picture("dark", true), &friend).await.2;
     assert_eq!(&dark[..8], b"\x89PNG\r\n\x1a\n");

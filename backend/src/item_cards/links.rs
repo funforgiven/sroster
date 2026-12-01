@@ -2,6 +2,7 @@ use super::{Item, Target, Theme, current, png_response, render};
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    locale::Locale,
 };
 use axum::{
     Json,
@@ -43,6 +44,7 @@ pub struct Issue {
     expected: String,
     theme: Theme,
     show_name: bool,
+    locale: Option<Locale>,
 }
 
 pub async fn issue(
@@ -67,12 +69,14 @@ pub async fn issue(
     if card.fingerprint != input.expected {
         return Err(conflict());
     }
+    let locale = input.locale.unwrap_or(Locale::En);
     let item = json!(card.item).to_string();
     let png = tokio::task::spawn_blocking(move || {
         render::png(
             &card.item,
             input.show_name.then_some(card.character.as_str()),
             input.theme,
+            locale,
         )
     })
     .await
@@ -101,9 +105,9 @@ pub async fn issue(
             return Err(ApiError(StatusCode::CONFLICT, "You already have 100 active picture links."));
         }
         let result: (i64,i64) = tx.query_row(
-            "INSERT INTO item_picture_links(digest,owner,request_id,character,item,theme,show_name,png,revision,expires_at)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,unixepoch()+?9) RETURNING id,expires_at",
-            params![digest, owner, input.request_id.to_string(), target.0, item, input.theme.name(), input.show_name, png, WEEK],
+            "INSERT INTO item_picture_links(digest,owner,request_id,character,item,theme,show_name,png,revision,expires_at,locale)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,unixepoch()+?9,?10) RETURNING id,expires_at",
+            params![digest, owner, input.request_id.to_string(), target.0, item, input.theme.name(), input.show_name, png, WEEK, locale.tag()],
             |r| Ok((r.get(0)?,r.get(1)?)),
         )?;
         tx.commit()?;
@@ -125,11 +129,12 @@ pub async fn list(
     app.db(move|db|{
         let tx=db.transaction()?;
         tx.query_row("SELECT 1 FROM sroster_character WHERE id=?1 AND owner_id=?2",params![character,owner],|_|Ok(()))?;
-        let links=tx.prepare(&format!("SELECT l.id,l.item->>'name',l.theme,l.show_name,l.revision,l.expires_at
+        let links=tx.prepare(&format!("SELECT l.id,l.item->>'name',l.theme,l.show_name,l.revision,l.expires_at,l.locale,l.item->>'name_known'
             FROM item_picture_links l JOIN sroster_character c ON c.id=l.character WHERE {ACTIVE}
             AND c.id=?1 AND l.owner=?2 ORDER BY l.expires_at DESC,l.id DESC"))?
             .query_map(params![character,owner],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
-                "theme":r.get::<_,String>(2)?,"show_name":r.get::<_,bool>(3)?,"revision":r.get::<_,i64>(4)?,"expires_at":r.get::<_,i64>(5)?})))?
+                "theme":r.get::<_,String>(2)?,"show_name":r.get::<_,bool>(3)?,"revision":r.get::<_,i64>(4)?,
+                "expires_at":r.get::<_,i64>(5)?,"locale":r.get::<_,String>(6)?,"name_known":r.get::<_,Option<bool>>(7)?})))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(Json(json!({"links":links})))
     }).await
@@ -141,6 +146,7 @@ pub struct Edit {
     revision: i64,
     theme: Theme,
     show_name: bool,
+    locale: Option<Locale>,
 }
 
 pub async fn update(
@@ -150,38 +156,40 @@ pub async fn update(
     Json(input): Json<Edit>,
 ) -> Result<StatusCode> {
     let owner = auth::writer(&app, &headers).await?.id;
-    let (item, name): (String, String) = app
+    let (item, name, stored_locale): (String, String, String) = app
         .db(move |db| {
-            let (raw, name, revision): (String, String, i64) = db.query_row(
+            let (raw, name, revision, locale): (String, String, i64, String) = db.query_row(
                 &format!(
-                    "SELECT l.item,c.name,l.revision FROM item_picture_links l
+                    "SELECT l.item,c.name,l.revision,l.locale FROM item_picture_links l
             JOIN sroster_character c ON c.id=l.character WHERE l.id=?1 AND l.owner=?2 AND {ACTIVE}"
                 ),
                 params![id, owner],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?;
             if revision != input.revision {
                 return Err(conflict());
             }
-            Ok((raw, name))
+            Ok((raw, name, locale))
         })
         .await?;
     let item: Item = serde_json::from_str(&item).map_err(|_| missing())?;
+    let locale = input.locale.or_else(|| Locale::parse(&stored_locale)).unwrap_or(Locale::En);
     let png = tokio::task::spawn_blocking(move || {
-        render::png(&item, input.show_name.then_some(name.as_str()), input.theme)
+        render::png(&item, input.show_name.then_some(name.as_str()), input.theme, locale)
     })
     .await
     .map_err(|_| render::unavailable())??;
     auth::writer(&app, &headers).await?;
     app.db(move |db| {
         let changed = db.execute(
-            "UPDATE item_picture_links SET png=?1,theme=?2,show_name=?3,revision=revision+1
-            WHERE id=?4 AND owner=?5 AND revision=?6 AND png IS NOT NULL AND expires_at>unixepoch()
-            AND character IN (SELECT id FROM sroster_character WHERE owner_id=?5)",
+            "UPDATE item_picture_links SET png=?1,theme=?2,show_name=?3,locale=?4,revision=revision+1
+            WHERE id=?5 AND owner=?6 AND revision=?7 AND png IS NOT NULL AND expires_at>unixepoch()
+            AND character IN (SELECT id FROM sroster_character WHERE owner_id=?6)",
             params![
                 png,
                 input.theme.name(),
                 input.show_name,
+                locale.tag(),
                 id,
                 owner,
                 input.revision
@@ -225,10 +233,10 @@ pub async fn public(State(app): State<App>, Path(file): Path<String>) -> Result<
         })
         .ok_or_else(missing)?;
     let digest = auth::digest(token);
-    let png: Vec<u8> = app.db(move |db| {
-        let query = format!("SELECT l.png FROM item_picture_links l JOIN sroster_character c ON c.id=l.character
+    let (png, locale): (Vec<u8>, String) = app.db(move |db| {
+        let query = format!("SELECT l.png,l.locale FROM item_picture_links l JOIN sroster_character c ON c.id=l.character
                              WHERE l.digest=?1 AND {ACTIVE}");
-        Ok(db.query_row(&query, [digest], |r| r.get(0))?)
+        Ok(db.query_row(&query, [digest], |r| Ok((r.get(0)?, r.get(1)?)))?)
     }).await?;
-    Ok(png_response(png))
+    Ok(png_response(png, Locale::parse(&locale).unwrap_or(Locale::En)))
 }

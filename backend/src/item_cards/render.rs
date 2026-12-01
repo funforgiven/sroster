@@ -1,5 +1,5 @@
-use super::{Item, Theme};
-use crate::db::{ApiError, Result};
+use super::{Item, Theme, labels::{count, labels}};
+use crate::{db::{ApiError, Result}, locale::Locale};
 use axum::http::StatusCode;
 use resvg::{tiny_skia, usvg};
 use std::sync::{Arc, OnceLock};
@@ -54,7 +54,8 @@ fn lines(text: &str, limit: usize) -> Vec<String> {
     result
 }
 
-pub(super) fn png(item: &Item, character: Option<&str>, theme: Theme) -> Result<Vec<u8>> {
+fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale) -> (String, u32) {
+    let text = labels(locale);
     let (bg, panel, ink, muted, rule, accent, gold) = match theme {
         Theme::Dark => (
             "#101a1e", "#19262c", "#f2f1e9", "#b9c8c6", "#36464a", "#91d3bd", "#f0c475",
@@ -66,7 +67,8 @@ pub(super) fn png(item: &Item, character: Option<&str>, theme: Theme) -> Result<
     let mut body = String::new();
     let mut y = 110;
     let title_color = if item.rare == Some(true) { gold } else { ink };
-    for line in lines(&item.name, 21) {
+    let name = if item.name_known == Some(false) { text.unknown_item } else { &item.name };
+    for line in lines(name, 21) {
         body.push_str(&format!(
             r#"<text x="42" y="{y}" fill="{title_color}" font-size="32">{}</text>"#,
             escape(&line)
@@ -74,31 +76,29 @@ pub(super) fn png(item: &Item, character: Option<&str>, theme: Theme) -> Result<
         y += 40;
     }
     y += 12;
+    let number = |value| count(value, locale);
     let stats = [
-        ("Type", item.category.clone()),
-        ("Model", item.model.map(|v| v.to_string())),
-        ("Quantity", item.quantity.map(|v| v.to_string())),
-        ("Enhancement", item.plus.map(|v| format!("+{v}"))),
-        ("Durability", item.durability.map(|v| v.to_string())),
-        ("Item level", item.facts.as_ref().and_then(|facts| facts.level).map(|v| v.to_string())),
-        ("Max stack", item.facts.as_ref().and_then(|facts| facts.max_stack).map(|v| v.to_string())),
-        ("Cash item", item.facts.as_ref().and_then(|facts| facts.cash_item).map(|v| if v { "Yes" } else { "No" }.into())),
-        ("Gold per item", item.unit_gold.map(|v| v.to_string())),
-        (
-            "Drop",
-            item.rare
-                .map(|v| if v { "Rare" } else { "Standard" }.into()),
-        ),
+        (text.kind, item.category.as_deref().map(|value| text.category(value).to_owned())),
+        (text.model, item.model.map(|value| value.to_string())),
+        (text.quantity, item.quantity.map(number)),
+        (text.enhancement, item.plus.map(|value| format!("+{value}"))),
+        (text.durability, item.durability.map(number)),
+        (text.item_level, item.facts.as_ref().and_then(|facts| facts.level).map(|value| value.to_string())),
+        (text.max_stack, item.facts.as_ref().and_then(|facts| facts.max_stack).map(|value| number(u64::from(value)))),
+        (text.cash_item, item.facts.as_ref().and_then(|facts| facts.cash_item)
+            .map(|value| if value { text.yes } else { text.no }.to_owned())),
+        (text.gold_per_item, item.unit_gold.map(number)),
+        (text.drop, item.rare.map(|value| if value { text.rare } else { text.standard }.to_owned())),
     ];
     for (label, value) in stats {
         if let Some(value) = value {
-            body.push_str(&format!(r#"<path d="M42 {} H678" stroke="{rule}"/><text x="42" y="{y}" fill="{muted}">{label}</text><text x="678" y="{y}" text-anchor="end" fill="{ink}">{}</text>"#,y-27,escape(&value)));
+            body.push_str(&format!(r#"<path d="M42 {} H678" stroke="{rule}"/><text x="42" y="{y}" fill="{muted}">{}</text><text x="678" y="{y}" text-anchor="end" fill="{ink}">{}</text>"#, y - 27, escape(label), escape(&value)));
             y += 43;
         }
     }
     if let Some(name) = character {
         body.push_str(&format!(
-            r#"<text x="42" y="{y}" fill="{muted}" font-size="17">Character</text>"#
+            r#"<text x="42" y="{y}" fill="{muted}" font-size="17">{}</text>"#, escape(text.character)
         ));
         y += 28;
         for line in lines(name, 29) {
@@ -109,7 +109,7 @@ pub(super) fn png(item: &Item, character: Option<&str>, theme: Theme) -> Result<
             y += 28;
         }
     }
-    let height = y + 20;
+    let height = (y + 20) as u32;
     let panel_height = height - 20;
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="{height}">
@@ -121,13 +121,42 @@ pub(super) fn png(item: &Item, character: Option<&str>, theme: Theme) -> Result<
         {body}
       </g></svg>"#
     );
+    (svg, height)
+}
+
+pub(super) fn png(item: &Item, character: Option<&str>, theme: Theme, locale: Locale) -> Result<Vec<u8>> {
+    let (svg, height) = svg(item, character, theme, locale);
     let options = usvg::Options {
         fontdb: fonts(),
         font_family: "Roboto".to_owned(),
         ..Default::default()
     };
     let tree = usvg::Tree::from_str(&svg, &options).map_err(|_| unavailable())?;
-    let mut image = tiny_skia::Pixmap::new(720, height as u32).ok_or_else(unavailable)?;
+    let mut image = tiny_skia::Pixmap::new(720, height).ok_or_else(unavailable)?;
     resvg::render(&tree, tiny_skia::Transform::identity(), &mut image.as_mut());
     image.encode_png().map_err(|_| unavailable())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn localizes_app_owned_labels_and_counts_without_changing_native_names_or_ids() {
+        let mut item: Item = serde_json::from_str(r#"{
+            "name":"Ébène & Jade", "model":12345, "quantity":12345, "plus":7, "category":"weapons",
+            "facts":{"cash_item":false}, "rare":true
+        }"#).unwrap();
+        let (picture, _) = svg(&item, Some("Çağ & Kılıç"), Theme::Dark, Locale::Tr);
+        for text in ["Miktar", "12.345", "12345", "Silahlar", "Hayır", "Nadir", "Ébène &amp; Jade", "Çağ &amp; Kılıç", "+7"] {
+            assert!(picture.contains(text), "Expected {text}");
+        }
+        item.name_known = Some(false);
+        let (picture, _) = svg(&item, None, Theme::Light, Locale::Tr);
+        assert!(picture.contains("Bilinmeyen eşya"));
+        assert!(!picture.contains("Ébène"));
+        assert_eq!(count(1_234, Locale::Es), "1234");
+        assert_eq!(count(12_345, Locale::Es), "12.345");
+        assert_eq!(count(0, Locale::En), "0");
+    }
 }

@@ -1,0 +1,95 @@
+use crate::locale::Locale;
+
+pub(super) struct Labels {
+    pub unknown_item: &'static str,
+    pub kind: &'static str,
+    pub model: &'static str,
+    pub quantity: &'static str,
+    pub enhancement: &'static str,
+    pub durability: &'static str,
+    pub item_level: &'static str,
+    pub max_stack: &'static str,
+    pub cash_item: &'static str,
+    pub gold_per_item: &'static str,
+    pub drop: &'static str,
+    pub character: &'static str,
+    pub yes: &'static str,
+    pub no: &'static str,
+    pub rare: &'static str,
+    pub standard: &'static str,
+    pub weapons: &'static str,
+    pub armor: &'static str,
+    pub shields: &'static str,
+    pub accessories: &'static str,
+    pub other: &'static str,
+}
+
+impl Labels {
+    pub fn category<'a>(&self, category: &'a str) -> &'a str {
+        match category {
+            "weapons" => self.weapons,
+            "armor" => self.armor,
+            "shields" => self.shields,
+            "accessories" => self.accessories,
+            "other" => self.other,
+            _ => category,
+        }
+    }
+}
+
+pub(super) fn labels(locale: Locale) -> Labels {
+    match locale {
+        Locale::En => Labels {
+            unknown_item: "Unknown item", kind: "Type", model: "Model", quantity: "Quantity",
+            enhancement: "Enhancement", durability: "Durability", item_level: "Item level",
+            max_stack: "Max stack", cash_item: "Cash item", gold_per_item: "Gold per item",
+            drop: "Drop", character: "Character", yes: "Yes", no: "No", rare: "Rare", standard: "Standard",
+            weapons: "Weapons", armor: "Armor", shields: "Shields", accessories: "Accessories", other: "Other",
+        },
+        Locale::Tr => Labels {
+            unknown_item: "Bilinmeyen eşya", kind: "Tür", model: "Model", quantity: "Miktar",
+            enhancement: "Güçlendirme", durability: "Dayanıklılık", item_level: "Eşya seviyesi",
+            max_stack: "Yığın sınırı", cash_item: "Mağaza eşyası", gold_per_item: "Eşya başına altın",
+            drop: "Düşen eşya", character: "Karakter", yes: "Evet", no: "Hayır", rare: "Nadir", standard: "Normal",
+            weapons: "Silahlar", armor: "Zırhlar", shields: "Kalkanlar", accessories: "Aksesuarlar", other: "Diğer",
+        },
+        Locale::De => Labels {
+            unknown_item: "Unbekannter Gegenstand", kind: "Art", model: "Modell", quantity: "Menge",
+            enhancement: "Verstärkung", durability: "Haltbarkeit", item_level: "Gegenstandsstufe",
+            max_stack: "Maximale Stapelgröße", cash_item: "Shopgegenstand", gold_per_item: "Gold pro Gegenstand",
+            drop: "Beute", character: "Charakter", yes: "Ja", no: "Nein", rare: "Selten", standard: "Standard",
+            weapons: "Waffen", armor: "Rüstungen", shields: "Schilde", accessories: "Schmuck", other: "Sonstiges",
+        },
+        Locale::Es => Labels {
+            unknown_item: "Objeto desconocido", kind: "Tipo", model: "Modelo", quantity: "Cantidad",
+            enhancement: "Mejora", durability: "Durabilidad", item_level: "Nivel del objeto",
+            max_stack: "Tamaño máximo de la pila", cash_item: "Objeto de la tienda", gold_per_item: "Oro por objeto",
+            drop: "Botín", character: "Personaje", yes: "Sí", no: "No", rare: "Raro", standard: "Normal",
+            weapons: "Armas", armor: "Armaduras", shields: "Escudos", accessories: "Accesorios", other: "Otros",
+        },
+        Locale::PtBr => Labels {
+            unknown_item: "Item desconhecido", kind: "Tipo", model: "Modelo", quantity: "Quantidade",
+            enhancement: "Melhoria", durability: "Durabilidade", item_level: "Nível do item",
+            max_stack: "Pilha máxima", cash_item: "Item da loja", gold_per_item: "Ouro por item",
+            drop: "Espólio", character: "Personagem", yes: "Sim", no: "Não", rare: "Raro", standard: "Comum",
+            weapons: "Armas", armor: "Armaduras", shields: "Escudos", accessories: "Acessórios", other: "Outros",
+        },
+    }
+}
+
+pub(super) fn count(value: u64, locale: Locale) -> String {
+    let digits = value.to_string();
+    let minimum = if locale == Locale::Es { 5 } else { 4 };
+    if digits.len() < minimum {
+        return digits;
+    }
+    let separator = if locale == Locale::En { ',' } else { '.' };
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.bytes().enumerate() {
+        if index != 0 && (digits.len() - index) % 3 == 0 {
+            grouped.push(separator);
+        }
+        grouped.push(char::from(digit));
+    }
+    grouped
+}

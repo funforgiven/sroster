@@ -1,4 +1,5 @@
 pub mod links;
+mod labels;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -6,6 +7,7 @@ mod tests;
 use crate::{
     auth, containers,
     db::{ApiError, App, Result},
+    locale::Locale,
     roster::VISIBLE,
 };
 use axum::{
@@ -21,6 +23,8 @@ use serde_json::json;
 #[derive(Clone, Deserialize, Serialize)]
 struct Item {
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name_known: Option<bool>,
     model: Option<u32>,
     quantity: Option<u64>,
     plus: Option<u64>,
@@ -53,6 +57,7 @@ pub struct Picture {
     theme: Theme,
     show_name: bool,
     expected: String,
+    locale: Option<Locale>,
 }
 
 type Target = (i64, String, i64);
@@ -71,6 +76,7 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
         )?,
         "drop" => db.query_row(
             "SELECT json_object('name',coalesce(e.label,'Unknown item'),'model',e.amount,'category',d.category,'facts',json(d.facts),
+                    'name_known',json(CASE WHEN e.label IS NULL THEN 'false' ELSE 'null' END),
                     'rare',json(CASE e.kind WHEN 'rare_drop' THEN 'true' ELSE 'false' END))
              FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
              WHERE e.character=?1 AND e.id=?2 AND e.kind IN ('drop','rare_drop') AND (?3 OR e.account IS ?4)",
@@ -131,22 +137,25 @@ pub async fn picture(
             "This item changed. Reopen its picture.",
         ));
     }
+    let locale = options.locale.unwrap_or(Locale::En);
     let png = tokio::task::spawn_blocking(move || {
         render::png(
             &card.item,
             options.show_name.then_some(card.character.as_str()),
             options.theme,
+            locale,
         )
     })
     .await
     .map_err(|_| render::unavailable())??;
-    Ok(png_response(png))
+    Ok(png_response(png, locale))
 }
 
-fn png_response(png: Vec<u8>) -> Response {
+fn png_response(png: Vec<u8>, locale: Locale) -> Response {
     (
         [
             (header::CONTENT_TYPE, "image/png"),
+            (header::CONTENT_LANGUAGE, locale.tag()),
             (
                 header::CONTENT_DISPOSITION,
                 "inline; filename=\"sroster-item.png\"",

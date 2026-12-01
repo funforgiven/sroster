@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 80;
+const SCHEMA_VERSION: i64 = 81;
 
 #[derive(Clone)]
 pub struct App {
@@ -118,6 +118,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if !tx.prepare("SELECT 1 FROM pragma_table_info('appearance_preferences') WHERE name='alchemy_show_all_items'")?.exists([])? {
         tx.execute_batch("ALTER TABLE appearance_preferences ADD COLUMN alchemy_show_all_items INTEGER NOT NULL DEFAULT 0
             CHECK(alchemy_show_all_items IN (0,1))")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('item_picture_links') WHERE name='locale'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE item_picture_links ADD COLUMN locale TEXT NOT NULL DEFAULT 'en'
+            CHECK(locale IN ('en','tr','de','es','pt-BR'))")?;
     }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('progress_intervals') WHERE name='job_xp_gain'")?
@@ -258,6 +262,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_80_keeps_existing_picture_bytes_and_metadata_with_english_locale() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE item_picture_links DROP COLUMN locale;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO item_picture_links(id,digest,owner,request_id,character,item,theme,show_name,png,revision,expires_at)
+                VALUES(5,'picture-digest',1,'request',1,'{\"name\":\"Bow\"}','dark',0,X'89504E47',4,12345);
+            PRAGMA user_version=80;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM item_picture_links WHERE id=5 AND digest='picture-digest'
+            AND locale='en' AND png=X'89504E47' AND revision=4 AND expires_at=12345").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_79_preserves_native_console_progress_fields_when_adding_plugin_versions() {
