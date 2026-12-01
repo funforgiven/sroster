@@ -235,7 +235,7 @@ function OverviewLayoutEditor({ data, editing, device, disabled, commit, onDevic
         <GridControls key={`${editing.id}:${device}`} board={grid} labels={titles} saving={disabled} update={updateGrid} />
         <DashboardGrid key={`${editing.id}:${device}`} board={grid} labels={titles} panels={previewPanels}
           regionLabel="Overview grid preview" edit saving={disabled} phone={device === "phone"} update={updateGrid} />
-      </> : <FlowCardsEditor blocks={board} titles={titles} label={`${deviceNames[device]} Overview cards`}
+      </> : <FlowCardsEditor key={`${editing.id}:${device}`} blocks={board} titles={titles} label={`${deviceNames[device]} Overview cards`}
         saving={disabled} update={updateBoard} visibilityControl={({ kind }) => {
           if (!isMetric(kind)) return null;
           return <MetricPlacement board={board} kind={kind} disabled={disabled} update={updateBoard} />;

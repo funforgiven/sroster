@@ -400,6 +400,7 @@ export default function DashboardLayout({
             </>
           ) : (
             <FlowCardsEditor
+              key={`${current.id}:${device}`}
               label="Dashboard blocks"
               titles={titles}
               blocks={blocks}

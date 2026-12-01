@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { activeLayout, addOverviewLayout, deleteLayout, fallbackBoard, newOverviewLayout,
   setOverride, type Settings } from "../src/lib/overview-layouts.ts";
+import { reorderLayoutRows } from "../src/lib/layout-reordering.ts";
 
 const settings: Settings = {
   revision: 3,
@@ -24,6 +25,29 @@ test("the offline layout fallback has the same ordered Now and Pace tiles for bo
     ]);
     assert.deepEqual(tiles.filter(({ visible }) => !visible).map(({ kind }) => kind), ["xp_per_hour", "sp_per_hour"]);
   }
+});
+
+test("dropping a Simple card in either direction gives it the destination index", () => {
+  const computer = fallbackBoard("computer");
+  const phone = fallbackBoard("phone");
+  const start = computer.map(({ kind }) => kind);
+  const now = computer[0];
+  const target = computer[4];
+  const movedDown = reorderLayoutRows(computer, now.kind, target.kind)!;
+  assert.equal(movedDown[4], now);
+  assert.equal(movedDown[3], target);
+  assert.deepEqual(movedDown[4].tiles, now.tiles);
+  assert.deepEqual(reorderLayoutRows(movedDown, now.kind, movedDown[0].kind), computer);
+  assert.deepEqual(computer.map(({ kind }) => kind), start);
+  assert.deepEqual(phone.map(({ kind }) => kind), start);
+});
+
+test("same-row and unknown-row moves have no order to save", () => {
+  const board = fallbackBoard("computer");
+  assert.equal(reorderLayoutRows(board, "now", "now"), null);
+  assert.equal(reorderLayoutRows(board, "missing", "now"), null);
+  assert.equal(reorderLayoutRows(board, "now", "missing"), null);
+  assert.equal(reorderLayoutRows([], "now", "map"), null);
 });
 
 test("an explicit preset override is distinct from device inheritance", () => {

@@ -1225,7 +1225,31 @@ body:has(.stream-page) {
 .layout-editor form, .layout-editor .actions { margin-block: .55rem; }
 .layout-blocks { margin: .8rem 0; padding: 0; list-style: none; }
 .layout-blocks li { display: flex; justify-content: space-between; gap: .75rem; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding-block: .45rem; }
-.layout-blocks li[draggable="true"] { cursor: grab; }
+.layout-row-title { display: flex; align-items: center; gap: .45rem; min-width: 0; }
+.layout-drag-handle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: var(--control-radius);
+  color: var(--soft);
+  user-select: none;
+}
+.layout-drag-handle[data-enabled] { cursor: grab; touch-action: none; }
+.layout-drag-handle[data-enabled]:hover { color: var(--text); background: var(--surface); }
+.layout-drag-handle[data-dragging] { cursor: grabbing; }
+.layout-blocks li[data-layout-row] { position: relative; }
+.layout-blocks li[data-layout-drop]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 2px;
+  background: var(--mint);
+  pointer-events: none;
+}
+.layout-blocks li[data-layout-drop="before"]::after { inset-block-start: -1px; }
+.layout-blocks li[data-layout-drop="after"]::after { inset-block-end: -1px; }
 .dashboard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
 .dashboard-block { min-width: 0; overflow-wrap: anywhere; container-type: inline-size; }
 .dashboard-block.width-2 { grid-column: span 2; }
