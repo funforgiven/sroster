@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, post, type Character } from "./lib/api";
+import { api, post, type Character, type PickRuleSource } from "./lib/api";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { profileLabel } from "./native-selection";
 
@@ -12,9 +12,10 @@ type Flag = keyof typeof columns;
 type Group = { key: string; label: string; matched: number; complete: boolean; flags: Flag[] };
 type Catalog = {
   status: "waiting" | "unavailable" | "ready"; fresh: boolean; revision: string | null;
+  source: PickRuleSource | null;
   edit_profile: string | null; groups: Group[];
 };
-type Draft = { profile: string; expected_revision: string; groups: Record<string, Flag[]> };
+type Draft = { profile: string; expected_revision: string; scope?: "locale_shared"; groups: Record<string, Flag[]> };
 type Preview = { changed: number; groups: { group: string; matched: number; changed: number; on: Flag[]; off: Flag[] }[] };
 type Command = { action: "edit_pick_rules"; request_id: string; parameters: Draft };
 
@@ -27,7 +28,7 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
   const save = useProfileSave<Command>(id, csrf, canWrite);
   const path = `/api/characters/${encodeURIComponent(id)}/pick-rules/ez`;
   const query = useQuery({
-    queryKey: ["pick-rules-ez", id, character.pick_rules_revision, character.profile, character.pick_rules_ez],
+    queryKey: ["pick-rules-ez", id, character.pick_rules_revision, character.pick_rules_source, character.profile, character.pick_rules_ez],
     meta: { characterAccess: true },
     queryFn: () => api<Catalog>(path),
     refetchInterval: 15000,
@@ -39,9 +40,11 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
   const data = query.data;
   const profile = data?.edit_profile;
   const revision = data?.revision;
+  const source = data?.source ?? null;
+  const scope = source === "locale_shared" ? source : undefined;
   const live = data?.status === "ready" && data.fresh && character.online
-    && revision === character.pick_rules_revision && profile === character.profile;
-  const stale = draft !== null && (draft.expected_revision !== revision || draft.profile !== profile);
+    && revision === character.pick_rules_revision && profile === character.profile && source === (character.pick_rules_source ?? null);
+  const stale = draft !== null && (draft.expected_revision !== revision || draft.profile !== profile || draft.scope !== scope);
   const busy = save.blocked || preview.isPending;
   const ready = canWrite && live && !stale && !busy && profile != null && revision != null;
   const editableGroups = data?.groups.filter((group) => group.matched > 0 && group.complete) ?? [];
@@ -64,7 +67,7 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
       if (flags.size) groups[key] = [...flags];
       else delete groups[key];
     }
-    setDraft(Object.keys(groups).length ? { profile, expected_revision: revision, groups } : null);
+    setDraft(Object.keys(groups).length ? { profile, expected_revision: revision, scope, groups } : null);
     setReview(null);
     preview.reset();
   }
@@ -72,8 +75,11 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
   return <section className="panel stack" aria-label="EZ Pick Filter">
     <h2>EZ Filter</h2>
     {query.error ? <p role="alert">{query.error.message}</p> : !data ? <p role="status">Loading item groups…</p>
-      : data.status === "unavailable" ? <p>This publisher has no qualified EZ Filter catalog.</p>
+      : data.status === "unavailable" ? <p>{source === "locale_shared" ? "The shared locale EZ Filter is unavailable."
+        : "This publisher has no qualified EZ Filter catalog."}</p>
       : data.status === "waiting" ? <p role="status">Waiting for the current item catalog from phBot.</p> : <>
+        {scope && <p>Shared locale filter. Saves affect every bot on this installation using this shared locale filter.</p>}
+        {source === "unconfirmed" && <p>Personal item rules. phBot’s active filter source is unconfirmed.</p>}
         <p>For each group you select, the checked rules turn on and its other applicable rules turn off.</p>
         <div className="table-scroll">
           <table>
@@ -122,7 +128,7 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
             save.submit({ action: "edit_pick_rules", request_id: crypto.randomUUID(), parameters: draft });
             setDraft(null);
             setReview(null);
-          }}>Apply reviewed changes</Button> : <Button disabled={!ready || !draft} onClick={() => {
+          }}>{scope ? "Save shared filter" : "Apply reviewed changes"}</Button> : <Button disabled={!ready || !draft} onClick={() => {
             if (draft) preview.mutate(draft);
           }}>Review changes</Button>}
           <Button variant="outline" disabled={!draft || preview.isPending} onClick={() => {

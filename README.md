@@ -142,6 +142,8 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Pick Filter** shows the saved per-item rules. Add the exact server and character name to `pick_rule_characters` in `Config/Sroster.json` to publish the catalog. Search by name, code or ID, then filter by category or enabled rule. Add `"pick_rules"` to that character’s `command_characters` settings to review and save selected item flags when the active profile uses a personal filter. The receipt confirms the database save. Check the active filter in phBot when verifying a change. [Per-item rules API](docs/api.md#saved-per-item-pick-rules)
 
+If the active phBot profile uses the locale-wide filter, configure the verified native database path under `shared_pick_rules`. The owner of both the reporter and installation can view it. An additional `edit` opt-in permits reviewed saves to that shared source. The shared database path stays on the bot PC. [Shared filter configuration](docs/api.md#locale-wide-pick-filter)
+
 For pickup sounds, add a map such as `"pick_rule_sound_files": {"Rare pickup": "C:/phBot Sounds/rare.wav"}` to the same command entry. The editor lists eligible file labels and can remove a saved sound. The WAV and path stay on the phBot PC. [Pickup sound API](docs/api.md#per-item-pickup-sounds)
 
 **Bot → Auto configure** shows the active profile and its four saved switches. Under `settings` in the character’s `command_characters` entry, `"profile"` enables switching, `"auto_configure"` enables edits to the switches, and `"profile_restore"` enables reviewed restoration from phBot’s dated backups for that character. The review names the backup and the active destination profile. [Auto configure API](docs/api.md#saved-auto-configure-settings)

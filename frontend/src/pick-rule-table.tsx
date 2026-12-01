@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, type Character } from "./lib/api";
+import { api, type Character, type PickRuleSource } from "./lib/api";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { profileLabel } from "./native-selection";
 
@@ -48,6 +48,7 @@ type Page = {
   at: number | null;
   fresh: boolean;
   revision: string | null;
+  source: PickRuleSource | null;
   edit_profile: string | null;
   selection_limit: number | null;
   facets: Facets | null;
@@ -61,6 +62,7 @@ type EditDraft = {
   scope: string;
   revision: string;
   profile: string;
+  source: PickRuleSource | null;
   rows: Map<number, PickRule>;
   anchor?: number;
   changes: Partial<Record<Flag, boolean>>;
@@ -72,7 +74,8 @@ type EditDraft = {
 type SaveRequest = {
   action: "edit_pick_rules";
   request_id: string;
-  parameters: { profile: string; expected_revision: string; item_ids: number[]; changes: RuleChanges; sound?: SoundEdit };
+  parameters: { profile: string; expected_revision: string; scope?: "locale_shared";
+    item_ids: number[]; changes: RuleChanges; sound?: SoundEdit };
 };
 
 function ruleLabel(value: RuleValue | null | undefined) {
@@ -126,7 +129,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
   if (flag) filter.set("flag", flag);
   const path = `/api/characters/${encodeURIComponent(id)}/pick-rules?${filter}`;
   const request = useQuery({
-    queryKey: ["pick-rules", id, character.pick_rules_revision, character.pick_rules_ez, character.pick_rules_edit,
+    queryKey: ["pick-rules", id, character.pick_rules_revision, character.pick_rules_source, character.pick_rules_ez, character.pick_rules_edit,
       character.profile, path, offset, category === null],
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<Page>(`${path}&offset=${offset}&limit=${category === null ? 1 : pageSize}`, { signal }),
@@ -134,15 +137,16 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
     refetchInterval: 30000,
   });
   const page = request.isPlaceholderData ? undefined : request.data;
+  const source = page?.source ?? null;
   const facets = request.data?.facets;
   const categoryChoice = facets?.categories.find((choice) => choice.key === category);
   const editProfile = category !== null && page?.status === "ready" && page.fresh && !request.error && character.online && canWrite && csrf
     && typeof page.edit_profile === "string" && page.edit_profile === character.profile
-    && page.revision === character.pick_rules_revision
+    && page.revision === character.pick_rules_revision && source === (character.pick_rules_source ?? null)
     ? page.edit_profile : null;
   const editRevision = editProfile !== null ? page?.revision ?? null : null;
   const selectionLimit = editRevision === null ? 0 : page?.selection_limit ?? 100;
-  const scope = editRevision === null ? null : JSON.stringify([path, editRevision, editProfile]);
+  const scope = editRevision === null ? null : JSON.stringify([path, editRevision, editProfile, source]);
   const draftEdit = editing?.scope === scope ? editing : null;
   const selected = draftEdit ? [...draftEdit.rows.values()] : [];
   const status = selectionStatus?.scope === scope ? selectionStatus : null;
@@ -217,7 +221,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
       return;
     }
     setSelectionStatus(null);
-    setEditing({ scope, revision: editRevision, profile: editProfile, rows, anchor, changes: {}, quantities: {}, review: false });
+    setEditing({ scope, revision: editRevision, profile: editProfile, source, rows, anchor, changes: {}, quantities: {}, review: false });
   }
 
   async function selectResults(range?: { start: number; end: number; extend: boolean }) {
@@ -287,6 +291,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
       parameters: {
         profile: draftEdit.profile,
         expected_revision: draftEdit.revision,
+        scope: draftEdit.source === "locale_shared" ? draftEdit.source : undefined,
         item_ids: [...draftEdit.rows.keys()],
         changes: Object.fromEntries(changes.map(({ column, value }) => [column, value])),
         sound,
@@ -344,10 +349,16 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
         Refresh view
       </Button>
     </div>
+    {page?.status === "ready" && source === "locale_shared" && <p>
+      Shared locale filter. Saves affect every bot on this installation using this shared locale filter.
+    </p>}
+    {page?.status === "ready" && source === "unconfirmed" && <p>Personal item rules. phBot’s active source is unconfirmed.</p>}
     {request.error ? <p role="alert">{request.error.message}</p> : !page ? (
       <p role="status">Loading saved item rules…</p>
     ) : page.status === "waiting" ? <p role="status">Waiting for the latest item rules from phBot.</p>
-      : page.status === "unavailable" ? <p>Saved item rules are unavailable from this reporter.</p>
+      : page.status === "unavailable" ? <p>{source === "locale_shared"
+        ? "Shared rules are available to the character and installation owner after the native database is configured."
+        : "Saved item rules are unavailable from this reporter."}</p>
       : category === null ? <p>Choose a category or search for an item.</p>
       : <>
         {page.at !== null && <p className="muted">{page.fresh ? "Observed" : "Last observed · reporter stale"}{" "}
@@ -467,7 +478,8 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
           {invalidQuantity && <p role="alert">Enter a whole quantity from 0 to {quantityLimit.toLocaleString()}.</p>}
           {invalidSound && <p role="alert">The selected sound is unavailable. Choose a current sound or keep the saved setting.</p>}
           {draftEdit.review ? <>
-            <p>Save to {character.name} on {character.server} using {profileLabel(draftEdit.profile)}.
+            <p>{draftEdit.source === "locale_shared" ? "Save to the shared locale filter" : `Save to ${character.name} on ${character.server}`}
+              {` using ${profileLabel(draftEdit.profile)}. `}
               The receipt confirms the database save. Verify the active filter in phBot before relying on the change.</p>
             <PickRuleReview rows={selected} renderChanges={(row) => {
               const review = changes.filter(({ column, value }) => row[column] !== value)
@@ -477,7 +489,9 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
               return review.join(", ") || "No change";
             }} />
             <div className="actions">
-              <Button disabled={blocked || !changed || invalidQuantity || invalidSound} onClick={confirm}>Confirm save</Button>
+              <Button disabled={blocked || !changed || invalidQuantity || invalidSound} onClick={confirm}>
+                {draftEdit.source === "locale_shared" ? "Save shared filter" : "Confirm save"}
+              </Button>
               <Button variant="outline" onClick={() => setEditing({ ...draftEdit, review: false })}>Cancel review</Button>
             </div>
           </> : <div className="actions">

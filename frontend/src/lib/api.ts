@@ -33,6 +33,7 @@ export interface Item {
   facts?: ItemFacts;
 }
 export type ItemFacts = { level?: number; max_stack?: number; cash_item?: boolean };
+export type PickRuleSource = "personal" | "unconfirmed" | "locale_shared";
 export type SessionEvents = {
   started_at: number;
   deaths: number;
