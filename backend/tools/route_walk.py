@@ -6,8 +6,8 @@ import json
 import math
 from pathlib import Path
 
-from route_events import gate_entry_index
-from route_objects import NO_CELL, ObjectCatalog, ObjectMesh
+from route_events import gate_entries
+from route_objects import NO_CELL, ObjectCatalog, ObjectEdge, ObjectMesh
 from route_terrain import (
     BLOCK_SOURCE_TO_TARGET,
     BLOCK_TARGET_TO_SOURCE,
@@ -59,12 +59,13 @@ class Portal:
 class ProjectedObject:
     vertices: tuple[XYZ, ...]
     mesh: ObjectMesh
+    gate_events: dict[ObjectEdge, tuple[int, ...]] = field(init=False, compare=False, repr=False)
     gate_rim: tuple[tuple[XYZ, XYZ], ...] = field(init=False)
 
     def __post_init__(self):
-        object.__setattr__(self, "gate_rim", tuple(
-            self.segment(edge) for edge in self.mesh.inline if gate_entry_index(self.mesh, edge) is not None
-        ))
+        events = dict(gate_entries(self.mesh))
+        object.__setattr__(self, "gate_events", events)
+        object.__setattr__(self, "gate_rim", tuple(self.segment(edge) for edge in events))
 
     def triangle(self, index):
         return tuple(self.vertices[i] for i in self.mesh.triangles[index].vertices)
@@ -225,7 +226,7 @@ def inline_portals(index, obj):
             continue
         if not all(obj.uses_edge(cell, edge) for cell in (source, target)):
             continue
-        if gate_entry_index(obj.mesh, edge) is not None:
+        if edge in obj.gate_events:
             continue
         segment = obj.segment(edge)
         if edge_permits(edge.flags, leaving=True):

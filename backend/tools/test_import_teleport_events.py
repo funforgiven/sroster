@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from import_teleport_events import event_crossings, import_teleport_events, teleport_zones
-from route_objects import ObjectEdge, ObjectMesh, OutlineGrid, Triangle
+from route_objects import CELL_EVENTS, EDGE_EVENTS, EVENT_LIST, ObjectEdge, ObjectMesh, OutlineGrid, Triangle
 from route_terrain import BLOCK_TARGET_TO_SOURCE, LOCAL
 from test_route_dungeon import definition
 from test_route_objects import reference
@@ -28,7 +28,17 @@ def ring():
         ObjectEdge((2, 3), (4, 1), LOCAL, 0x40),
         ObjectEdge((3, 0), (1, 5), LOCAL, 0x40),
     )
-    return ObjectMesh(vertices, (), triangles, (), edges, (EVENT.lower(),), OutlineGrid((0, 0), 0, 0, ()), 5)
+    return ObjectMesh(vertices, (), triangles, (), edges, (EVENT.lower(),), OutlineGrid((0, 0), 0, 0, ()),
+                      EDGE_EVENTS | EVENT_LIST)
+
+
+def cell_ring():
+    mesh = ring()
+    inside = tuple(replace(cell, event=0xC1) for cell in mesh.triangles[:2])
+    rim = tuple(replace(edge, event=None) for edge in mesh.inline)
+    interior = ObjectEdge((0, 2), (0, 1), LOCAL, None)
+    return replace(mesh, triangles=(*inside, *mesh.triangles[2:]), inline=(*rim, interior),
+                   events=("NON_GATE_EVENT", *mesh.events), flags=CELL_EVENTS | EVENT_LIST)
 
 
 def mesh_bytes(mesh):
@@ -37,8 +47,12 @@ def mesh_bytes(mesh):
     pack_into("<I", header, 40, len(header))
     pack_into("<I", header, 56, mesh.flags)
     vertices = b"".join(pack("<fffB", x, z, y, 0) for x, y, z in mesh.vertices)
-    cells = b"".join(pack("<4H", *cell.vertices, cell.flags) for cell in mesh.triangles)
-    inline = b"".join(pack("<4HBB", *edge.vertices, *edge.cells, edge.flags, edge.event) for edge in mesh.inline)
+    cells = b"".join(pack("<4H", *cell.vertices, cell.flags)
+                     + (bytes((cell.event or 0,)) if mesh.flags & CELL_EVENTS else b"")
+                     for cell in mesh.triangles)
+    inline = b"".join(pack("<4HB", *edge.vertices, *edge.cells, edge.flags)
+                      + (bytes((edge.event or 0,)) if mesh.flags & EDGE_EVENTS else b"")
+                      for edge in mesh.inline)
     events = b"".join(pack("<I", len(name)) + name.encode("ascii") for name in mesh.events)
     return (bytes(header) + pack("<I", len(mesh.vertices)) + vertices + pack("<I", len(mesh.triangles)) + cells
             + pack("<II", 0, len(mesh.inline)) + inline + pack("<I", len(mesh.events)) + events
@@ -77,7 +91,8 @@ class TeleportEventTests(unittest.TestCase):
             (root / "dungeon/main.dof").write_bytes(definition(32769))
             (root / "res/dungeon").mkdir(parents=True)
             (root / "res/dungeon/hall.bsr").write_bytes(reference(b"JMXVRES 0109", 40, "portal.bms"))
-            (root / "portal.bms").write_bytes(mesh_bytes(ring()))
+            portal = root / "portal.bms"
+            portal.write_bytes(mesh_bytes(ring()))
             manifest = root / "out/events.json"
             self.assertEqual(import_teleport_events("Legion", root, root, manifest), 3)
             payload = json.loads(manifest.read_text())
@@ -90,3 +105,16 @@ class TeleportEventTests(unittest.TestCase):
                     self.assertEqual(point["z"], 30)
                     self.assertTrue(-24383 < point["x"] < -24379)
                 self.assertNotEqual(item["approach"], item["trigger"])
+            portal.write_bytes(mesh_bytes(cell_ring()))
+            self.assertEqual(import_teleport_events("Legion", root, root, manifest), 3)
+            self.assertEqual(json.loads(manifest.read_text()), payload)
+
+    def test_cell_event_requires_a_closed_boundary_at_the_matching_name_index(self):
+        mesh = cell_ring()
+        zones = {EVENT.lower(): STATION}
+        self.assertEqual(tuple(event_crossings(mesh, zones)), tuple(event_crossings(ring(), zones)))
+        unknown = replace(mesh, triangles=tuple(replace(cell, event=0xC2) for cell in mesh.triangles))
+        self.assertEqual(tuple(event_crossings(unknown, zones)), ())
+        exit_only = replace(mesh, triangles=tuple(replace(cell, event=0x81) for cell in mesh.triangles))
+        self.assertEqual(tuple(event_crossings(exit_only, zones)), ())
+        self.assertEqual(tuple(event_crossings(replace(mesh, inline=mesh.inline[1:]), zones)), ())

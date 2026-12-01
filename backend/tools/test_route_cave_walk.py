@@ -7,7 +7,7 @@ from plan_job_route import cave_network, inspect_itinerary, preview, regional_po
 from route_cave_search import CaveRouteSearch
 from route_cave_walk import Obstacle, WalkingDungeon
 from route_dungeon import Block, CollisionObject, Dungeon
-from route_objects import NO_CELL, ObjectEdge, ObjectMesh, OutlineGrid, Triangle
+from route_objects import CELL_EVENTS, EVENT_LIST, NO_CELL, ObjectEdge, ObjectMesh, OutlineGrid, Triangle
 from route_regions import RegionalRouteSearch
 from route_search import RouteSearch, WorldPoint
 from route_terrain import BLOCK_SOURCE_TO_TARGET, GLOBAL, LOCAL
@@ -79,6 +79,27 @@ class CaveWalkTests(unittest.TestCase):
         self.assertEqual(cave.handoff((0,), (60, 30, 0), (30, 60, 0)), "blocked")
         self.assertEqual(cave.direct_leg(Face(0, 0), (60, 30), (50, 50)), "blocked")
         self.assertEqual(cave.handoff((2,), (60, 30, 140), (30, 60, 140)), "walkable")
+
+    def test_tagged_cave_cells_block_entry_and_keep_their_internal_seam(self):
+        catalog = Catalog()
+        vertices = ((40, 40, 0), (80, 40, 0), (80, 80, 0), (40, 80, 0), (20, 60, 0))
+        center_left = Triangle((0, 2, 3), 0, 0xC0)
+        center_right = Triangle((0, 1, 2), 0, 0xC0)
+        outside = Triangle((0, 3, 4), 0, 0)
+        boundary = ObjectEdge((0, 3), (2, 0), LOCAL, None)
+        interior = ObjectEdge((0, 2), (0, 1), LOCAL, None)
+        catalog.meshes["a.bsr"] = ObjectMesh(vertices, (), (center_left, center_right, outside),
+                                             (), (boundary, interior), ("gate_sample",),
+                                             OutlineGrid((0, 0), 0, 0, ()), CELL_EVENTS | EVENT_LIST)
+        native = dungeon()
+        only = replace(native.blocks[0], connected=())
+        cave = WalkingDungeon(replace(native, blocks=(only,)), catalog)
+        portals, unresolved = cave.portals(0)
+        self.assertFalse(unresolved)
+        self.assertEqual({(p.source, p.destination) for p in portals},
+                         {(Face(0, 0), Face(1, 0)), (Face(1, 0), Face(0, 0))})
+        self.assertEqual(cave.handoff((0,), (30, 60, 0), (50, 60, 0)), "blocked")
+        self.assertEqual(cave.handoff((0,), (50, 70, 0), (70, 50, 0)), "walkable")
 
     def test_rotates_a_door_box_and_leaves_adjacent_motion_clear(self):
         door = Obstacle((90, 20, 50), pi / 2, (1, 1, 1), ((0, -10, -50), (0, 10, 25)))

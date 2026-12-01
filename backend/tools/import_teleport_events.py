@@ -13,7 +13,7 @@ from client_textures import atomic_write
 from import_job_ferries import native_rows
 from route_cave_walk import center
 from route_dungeon import MAX_DUNGEON_BYTES, decode_dungeon, dungeon_paths
-from route_events import GATE_CODE, gate_entry_index
+from route_events import GATE_CODE
 from route_objects import NO_CELL, ObjectCatalog, bounded_read
 from route_search import WorldPoint
 from route_terrain import read_section
@@ -109,13 +109,13 @@ def crossings_in_rim(code, obj, vertices, edges):
 
 
 def event_crossings(mesh, zones):
+    obj = ProjectedObject(mesh.vertices, mesh)
     names = tuple(zones.get(name.casefold()) for name in mesh.events)
     by_event = defaultdict(list)
-    for edge in mesh.inline:
-        index = gate_entry_index(mesh, edge)
-        if index is not None and names[index] is not None:
-            by_event[index].append(edge)
-    obj = ProjectedObject(mesh.vertices, mesh)
+    for edge, indices in obj.gate_events.items():
+        for index in indices:
+            if names[index] is not None:
+                by_event[index].append(edge)
     for index, edges in by_event.items():
         for vertices, rim in rim_loops(edges):
             yield from crossings_in_rim(names[index], obj, vertices, rim)
