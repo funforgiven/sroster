@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
@@ -14,8 +14,8 @@ import { ShareLayout, StopUsingLayout } from "./layout-sharing";
 import { useSession } from "./lib/session";
 import { useLayoutDevice } from "./lib/layout-device";
 import {
-  activeLayout, deleteLayout, deviceNames, devices, fallbackBoard, isMetric, metricTitles,
-  overrideFor, placement, placeMetric, setOverride, tileGroups, tileTitles, titles,
+  activeLayout, addOverviewLayout, deleteLayout, deviceNames, devices, fallbackBoard, isMetric, metricTitles,
+  newOverviewLayout, overrideFor, placement, placeMetric, setOverride, tileGroups, tileTitles, titles,
   type Card, type Device, type Devices, type FixedCard, type Layout, type Metric, type OverviewBlock,
   type Settings, type Tile, type TileGroup, type TileKind,
 } from "./lib/overview-layouts";
@@ -25,6 +25,7 @@ type Response = {
   preset: { name: string; devices: Devices; grid: Grids<Card> };
   adoptions?: Adoptions<OverviewBoard>;
 };
+type SaveOverview = (settings: Settings, onSuccess?: () => void) => void;
 const path = "/api/preferences/overview-layouts";
 const key = ["overview-layouts"];
 const asItComes = "preset";
@@ -48,13 +49,39 @@ function useOverviewLayouts() {
     }),
     onSuccess: (next) => cache.setQueryData(key, next),
   });
-  return { query, save, disabled: !session.data?.csrf_token || !!session.data?.user?.locked || save.isPending };
+  const commit: SaveOverview = (settings, onSuccess) => save.mutate(settings, { onSuccess });
+  return { query, save, commit, disabled: !session.data?.csrf_token || !!session.data?.user?.locked || save.isPending };
 }
 
 function Choices({ data }: { data: Response }) {
   return <>
     <option value={asItComes}>{data.preset.name}</option>
     {data.settings.layouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
+  </>;
+}
+
+function OverviewDefaultPicker({ data, device, label, disabled, commit }: {
+  data: Response; device: Device; label: string; disabled: boolean; commit: SaveOverview;
+}) {
+  const { change, locked } = useGalleryChange();
+  const { settings } = data;
+  const incoming = data.adoptions?.[device];
+  return <>
+    <label>{label}{" "}
+      <select disabled={disabled || locked || change.isPending} value={incoming ? "gallery" : settings.defaults[device] ?? asItComes}
+        onChange={(event) => {
+          const selection = event.target.value;
+          if (incoming && selection === asItComes) {
+            change.mutate({ url: `${galleryPath}/${incoming.id}/use`, method: "DELETE" });
+          } else {
+            commit({ ...settings, defaults: { ...settings.defaults, [device]: selection === asItComes ? null : selection } });
+          }
+        }}>
+        {incoming && <option value="gallery" disabled>{incoming.title} · Gallery</option>}
+        <Choices data={data} />
+      </select>
+    </label>
+    {change.error && <p role="alert">{change.error.message}</p>}
   </>;
 }
 
@@ -94,12 +121,10 @@ function TilesEditor({ group, tiles, disabled, update }: {
 }
 
 export function OverviewLayoutPreferences() {
-  const { query, save, disabled } = useOverviewLayouts();
-  const adoptedChoice = useGalleryChange();
+  const { query, save, commit, disabled } = useOverviewLayouts();
   const screen = useLayoutDevice();
   const [selected, setSelected] = useState("");
   const [device, setDevice] = useState<Device>(screen);
-  const [confirm, setConfirm] = useState(false);
   const data = query.data;
   if (!data) return <section id="overview-layouts" className="panel">
     <h2>Character Overview layouts</h2>
@@ -108,25 +133,63 @@ export function OverviewLayoutPreferences() {
   </section>;
   const { settings, preset } = data;
   const editing = settings.layouts.find((layout) => layout.id === selected);
-  const board = editing?.devices[device];
-  const grid = editing ? (editing.grid ?? preset.grid)[device] : undefined;
+  function create() {
+    if (disabled) return;
+    const layout = newOverviewLayout(settings, crypto.randomUUID(), preset);
+    commit(addOverviewLayout(settings, layout), () => { setSelected(layout.id); setDevice(screen); });
+  }
+  return <section id="overview-layouts" className="panel layout-editor">
+    <h2>Character Overview layouts</h2>
+    <div className="actions">
+      {devices.map((device) => <OverviewDefaultPicker key={device} data={data} device={device}
+        label={`${deviceNames[device]} default`} disabled={disabled} commit={commit} />)}
+      <Link to="/layouts" search={{ surface: "overview" }}>Layouts gallery</Link>
+    </div>
+    <div className="actions">
+      <Button variant="outline" disabled={disabled} onClick={create}>New Overview layout</Button>
+      {!!settings.layouts.length && <label>
+        Edit layout{" "}
+        <select value={editing?.id ?? ""} onChange={(event) => setSelected(event.target.value)}>
+          <option value="">Choose a layout</option>
+          {settings.layouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
+        </select>
+      </label>}
+    </div>
+    {editing && <OverviewLayoutEditor key={editing.id} data={data} editing={editing} device={device}
+      disabled={disabled} commit={commit} onDeviceChange={setDevice}
+      onSelect={(layout) => { setSelected(layout); if (layout) setDevice(screen); }} />}
+    {save.error && <ReloadLayouts message={save.error.message} reload={() => { save.reset(); void query.refetch(); }} />}
+  </section>;
+}
+
+function OverviewLayoutEditor({ data, editing, device, disabled, commit, onDeviceChange, onSelect, onDone }: {
+  data: Response; editing: Layout; device: Device; disabled: boolean; commit: SaveOverview;
+  onDeviceChange: (device: Device) => void; onSelect: (layout: string) => void; onDone?: () => void;
+}) {
+  const { settings, preset } = data;
+  const [confirm, setConfirm] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusOnOpen = !!onDone;
+  useEffect(() => {
+    if (focusOnOpen) heading.current?.focus();
+  }, [focusOnOpen]);
+  const board = editing.devices[device];
+  const grid = (editing.grid ?? preset.grid)[device];
 
   function update(layout: Layout, anchor?: Card) {
     if (disabled) return;
-    save.mutate({ ...settings,
+    commit({ ...settings,
       layouts: settings.layouts.map((existing) => existing.id === layout.id ? layout : existing),
       placement: anchor ? { layout: layout.id, device, kind: anchor } : undefined,
     });
   }
 
   function updateBoard(blocks: OverviewBlock[]) {
-    if (!editing || !board) return;
     const revealed = blocks.find((block) => block.visible && !board.some((old) => old.kind === block.kind && old.visible));
     update({ ...editing, devices: { ...editing.devices, [device]: blocks } }, revealed?.kind);
   }
 
   function updateGrid(next: Board<Card>, anchor?: Card) {
-    if (!editing || !board) return;
     const shown = new Set(next.blocks.filter(({ visible }) => visible).map(({ kind }) => kind));
     const arranged = anchor && isMetric(anchor) && shown.has(anchor) && placement(board, anchor) !== "card"
       ? placeMetric(board, anchor, "card") : board;
@@ -136,50 +199,17 @@ export function OverviewLayoutPreferences() {
     }, anchor);
   }
 
-  function create(copy?: Layout) {
-    if (disabled || !data) return;
-    const base = copy ? `${copy.name.slice(0, 64)} copy` : "Overview layout";
-    let name = base;
-    for (let i = 2; settings.layouts.some((layout) => layout.name === name); i++) name = `${base} ${i}`;
-    const layout = { id: crypto.randomUUID(), name, devices: copy?.devices ?? preset.devices, grid: copy?.grid ?? preset.grid };
-    save.mutate({ ...settings, layouts: [...settings.layouts, layout] }, {
-      onSuccess: () => { setSelected(layout.id); setDevice(screen); setConfirm(false); },
-    });
+  function duplicate() {
+    if (disabled) return;
+    const layout = newOverviewLayout(settings, crypto.randomUUID(), preset, editing);
+    commit(addOverviewLayout(settings, layout), () => onSelect(layout.id));
   }
-  return <section id="overview-layouts" className="panel layout-editor">
-    <h2>Character Overview layouts</h2>
-    <div className="actions">
-      {devices.map((device) => {
-        const incoming = data.adoptions?.[device];
-        return <label key={device}>
-        {deviceNames[device]} default{" "}
-        <select disabled={disabled || adoptedChoice.change.isPending} value={incoming ? "gallery" : settings.defaults[device] ?? asItComes}
-          onChange={(event) => {
-            const selection = event.target.value;
-            if (incoming && selection === asItComes) {
-              adoptedChoice.change.mutate({ url: `${galleryPath}/${incoming.id}/use`, method: "DELETE" });
-            } else {
-              save.mutate({ ...settings, defaults: { ...settings.defaults, [device]: selection === asItComes ? null : selection } });
-            }
-          }}>
-          {incoming && <option value="gallery" disabled>{incoming.title} · Gallery</option>}
-          <Choices data={data} />
-        </select>
-      </label>;
-      })}
-      <Link to="/layouts" search={{ surface: "overview" }}>Layouts gallery</Link>
-    </div>
-    <div className="actions">
-      <Button variant="outline" disabled={disabled} onClick={() => create()}>New Overview layout</Button>
-      {!!settings.layouts.length && <label>
-        Edit layout{" "}
-        <select value={editing?.id ?? ""} onChange={(event) => { setSelected(event.target.value); setConfirm(false); }}>
-          <option value="">Choose a layout</option>
-          {settings.layouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
-        </select>
-      </label>}
-    </div>
-    {editing && board && grid && <>
+  return <section id={onDone ? "character-overview-editor" : undefined}
+    className={onDone ? "panel layout-editor" : "layout-editor"} aria-label={`Edit ${editing.name}`}>
+      {onDone && <div className="actions">
+        <h2 ref={heading} tabIndex={-1}>Edit {editing.name}</h2>
+        <Button variant="outline" onClick={onDone}>Done</Button>
+      </div>}
       <form key={`${editing.id}/${editing.name}`} className="actions" onSubmit={(event) => {
         event.preventDefault();
         const name = String(new FormData(event.currentTarget).get("name") ?? "").trim();
@@ -190,7 +220,7 @@ export function OverviewLayoutPreferences() {
       </form>
       <div className="actions" role="group" aria-label="Edit Overview device layout">
         {devices.map((value) => <Button key={value} variant="outline" aria-pressed={device === value}
-          onClick={() => setDevice(value)}>{deviceNames[value]}</Button>)}
+          onClick={() => onDeviceChange(value)}>{deviceNames[value]}</Button>)}
       </div>
       <div className="actions" role="group" aria-label="Overview layout mode">
         {(["simple", "advanced"] as const).map((mode) => <Button key={mode}
@@ -223,17 +253,14 @@ export function OverviewLayoutPreferences() {
           devices: { ...editing.devices, [device]: preset.devices[device] },
           grid: { ...(editing.grid ?? preset.grid), [device]: { ...preset.grid[device], mode: grid.mode } },
         })}>Restore this device</Button>
-        <Button variant="outline" disabled={disabled} onClick={() => create(editing)}>Duplicate</Button>
+        <Button variant="outline" disabled={disabled} onClick={duplicate}>Duplicate</Button>
         <Button variant="outline" disabled={disabled} onClick={() => {
-          if (confirm) save.mutate(deleteLayout(settings, editing.id), { onSuccess: () => { setSelected(""); setConfirm(false); } });
+          if (confirm) commit(deleteLayout(settings, editing.id), () => onSelect(""));
           else setConfirm(true);
         }}>{confirm ? "Confirm delete layout" : "Delete layout"}</Button>
         {confirm && <Button variant="outline" onClick={() => setConfirm(false)}>Cancel</Button>}
       </div>
       {confirm && <p>Characters using this layout revert to their account defaults.</p>}
-    </>}
-    {save.error && <ReloadLayouts message={save.error.message} reload={() => { save.reset(); void query.refetch(); }} />}
-    {adoptedChoice.change.error && <p role="alert">{adoptedChoice.change.error.message}</p>}
   </section>;
 }
 
@@ -285,8 +312,11 @@ function TodayGoldValue({ id }: { id: number }) {
 }
 
 export function OverviewLayout({ character, cards }: { character: Character; cards: Record<FixedCard, ReactNode> }) {
-  const { query, save, disabled } = useOverviewLayouts();
+  const { query, save, commit, disabled } = useOverviewLayouts();
   const device = useLayoutDevice();
+  const [editor, setEditor] = useState<{ layout: string; screen: Device } | null>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const newButton = useRef<HTMLButtonElement>(null);
   const { id } = character;
   const data = query.data;
   const active = data && activeLayout(data.settings, id, device);
@@ -296,6 +326,8 @@ export function OverviewLayout({ character, cards }: { character: Character; car
   const adopted = selected ? null : defaultAdoption;
   const inheritedName = defaultAdoption?.title ?? data?.settings.layouts.find((layout) => layout.id === defaultId)?.name ?? "As it comes";
   const personal = data?.settings.layouts.find((layout) => layout.id === active);
+  const editing = data?.settings.layouts.find((layout) => layout.id === editor?.layout);
+  const creationScope = selected ? character.name : `every character on ${deviceNames[device]}`;
   const board = adopted?.board.blocks ?? (personal?.devices ?? data?.preset.devices)?.[device] ?? fallbackBoard(device);
   const grid = adopted ? adopted.board.grid : personal?.grid?.[device];
   const visible = board.filter((block) => block.visible);
@@ -305,6 +337,19 @@ export function OverviewLayout({ character, cards }: { character: Character; car
   const failure = save.error ?? query.error;
   if (query.isPending) return <p role="status">Loading Overview layout…</p>;
   const sample = measurements.error ? undefined : measurements.data;
+  function create() {
+    if (disabled || !data) return;
+    const layout = newOverviewLayout(data.settings, crypto.randomUUID(), data.preset);
+    const activation = { device, characterId: selected ? id : undefined };
+    commit(addOverviewLayout(data.settings, layout, activation), () => setEditor({ layout: layout.id, screen: device }));
+  }
+
+  function closeEditor() {
+    setEditor(null);
+    const button = editButton.current?.disabled ? newButton.current : editButton.current;
+    button?.focus();
+  }
+
   function content(block: OverviewBlock) {
     const { kind, tiles } = block;
     const title = titles[kind];
@@ -327,20 +372,32 @@ export function OverviewLayout({ character, cards }: { character: Character; car
   }
   return <>
     <div className="actions layout-toolbar">
-      {data && <label>{deviceNames[device]} Overview layout{" "}
+      {data && <OverviewDefaultPicker data={data} device={device} label={`Every character · ${deviceNames[device]}`}
+        disabled={disabled} commit={commit} />}
+      {data && <label>Only for {character.name}{" "}
         <select disabled={disabled} value={selected ? selected.layout ?? asItComes : inherited}
-          onChange={(event) => save.mutate(setOverride(data.settings, id, device,
+          onChange={(event) => commit(setOverride(data.settings, id, device,
             event.target.value === inherited ? undefined : event.target.value === asItComes ? null : event.target.value,
           ))}>
-          <option value={inherited}>Account default · {inheritedName}</option>
+          <option value={inherited}>Device default · {inheritedName}</option>
           <Choices data={data} />
         </select>
       </label>}
-      <Link to="/preferences" search={{ section: "appearance" }} hash="overview-layouts">Manage Overview layouts</Link>
+      <Button ref={editButton} variant="outline" disabled={disabled || !personal} aria-expanded={!!editing}
+        aria-controls={editing ? "character-overview-editor" : undefined}
+        onClick={() => { if (personal) setEditor({ layout: personal.id, screen: device }); }}>Edit layout</Button>
+      <Button ref={newButton} variant="outline" disabled={disabled || !data}
+        title={`Apply to ${creationScope}`} onClick={create}>{selected ? "New layout for this character" : "New layout"}</Button>
+      <Link to="/preferences" search={{ section: "appearance" }} hash="overview-layouts">Manage layouts</Link>
       <Link to="/layouts" search={{ surface: "overview" }}>Layouts gallery</Link>
       {adopted && <StopUsingLayout id={adopted.id} disabled={disabled} />}
-      <ShareLayout key={personal?.id ?? "preset"} source={personal} surface="overview" device={device} disabled={disabled || !!adopted} />
+      {!editing && <ShareLayout key={personal?.id ?? "preset"} source={personal} surface="overview" device={device}
+        disabled={disabled || !!adopted} />}
     </div>
+    {data && editing && editor && <OverviewLayoutEditor key={editing.id} data={data} editing={editing}
+      device={editor.screen} disabled={disabled} commit={commit} onDone={closeEditor}
+      onDeviceChange={(screen) => setEditor({ ...editor, screen })}
+      onSelect={(layout) => { if (layout) setEditor({ ...editor, layout }); else closeEditor(); }} />}
     {failure && <ReloadLayouts message={failure.message}
       reload={() => { save.reset(); void query.refetch(); }} />}
     {measure && measurements.error && <p role="alert">{measurements.error.message}</p>}

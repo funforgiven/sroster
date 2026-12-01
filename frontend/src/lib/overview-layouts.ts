@@ -39,6 +39,7 @@ export type Settings = {
   overrides: Override[];
   placement?: { layout: string; device: Device; kind: Card };
 };
+export type LayoutActivation = { device: Device; characterId?: number };
 
 export const deviceNames: Record<Device, string> = { computer: "Computer", phone: "Phone" };
 export const devices: Device[] = ["computer", "phone"];
@@ -98,6 +99,24 @@ export function setOverride(settings: Settings, id: number, device: Device, layo
   const overrides = settings.overrides.filter((pick) => pick.character_id !== id || pick.device !== device);
   if (layout !== undefined) overrides.push({ character_id: id, device, layout });
   return { ...settings, overrides };
+}
+
+export function newOverviewLayout(settings: Settings, id: string, preset: Pick<Layout, "devices" | "grid">, copy?: Layout): Layout {
+  const base = copy ? `${copy.name.slice(0, 64)} copy` : "Layout";
+  const names = new Set(settings.layouts.map((layout) => layout.name));
+  let index = copy ? 2 : 1;
+  let name = copy ? base : `${base} ${index++}`;
+  while (names.has(name)) name = `${base} ${index++}`;
+  return { id, name, devices: copy?.devices ?? preset.devices, grid: copy?.grid ?? preset.grid };
+}
+
+export function addOverviewLayout(settings: Settings, layout: Layout, activation?: LayoutActivation): Settings {
+  const next = { ...settings, layouts: [...settings.layouts, layout] };
+  if (!activation) return next;
+  const { device, characterId } = activation;
+  return characterId === undefined
+    ? { ...next, defaults: { ...next.defaults, [device]: layout.id } }
+    : setOverride(next, characterId, device, layout.id);
 }
 
 export function deleteLayout(settings: Settings, id: string): Settings {

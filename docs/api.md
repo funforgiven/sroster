@@ -563,6 +563,8 @@ The `now` and `pace` card rows have ordered `tiles` arrays of `{kind, visible}`.
 
 An override is `{character_id, device, layout}`. Missing overrides follow the matching device default. An explicit null requests the preset for that character and device. Overrides require current character access, and revoked targets are omitted on reads. A friend sets their own layout and overrides. The owner’s settings and the character projections are unaffected by those choices. Deleting a named layout requires removing its references in the same request. Account exports include the layout library and overrides for owned characters.
 
+The character page exposes the device default and the current character override separately. **New layout** adds a preset-based personal layout and selects it in one revision-checked write. While the character follows its device default, the new layout becomes that device’s default. With an explicit override, creation selects the new layout for that character and device. **Edit layout** opens the active personal layout inline. Adopted layouts stay read-only. Creation from Preferences and duplication add to the library for later selection.
+
 ### Private Overview measurements
 
 `GET /api/characters/{id}/overview-metrics` uses the same current character access as its details route. It returns `{start, at, fresh, values}`. `start` and `at` are Unix seconds for the tracked observation span. A game session change, publisher or account change, or gap greater than 90 seconds starts a new span. With a publisher that lacks a session marker, `start` and `values` are null. A stale report retains its last sample with `fresh: false`. Anonymous routes expose none of these metrics.

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeLayout, deleteLayout, fallbackBoard, setOverride, type Settings } from "../src/lib/overview-layouts.ts";
+import { activeLayout, addOverviewLayout, deleteLayout, fallbackBoard, newOverviewLayout,
+  setOverride, type Settings } from "../src/lib/overview-layouts.ts";
 
 const settings: Settings = {
   revision: 3,
@@ -43,4 +44,41 @@ test("deleting a layout repairs its defaults and overrides without changing othe
   assert.equal(activeLayout(next, 1, "phone"), "compact");
   assert.equal(activeLayout(next, 2, "phone"), null);
   assert.deepEqual(settings.overrides, []);
+});
+
+test("a new Overview opens at the requested device default without changing personal exceptions", () => {
+  const before = setOverride(settings, 1, "computer", null);
+  const preset = { devices: { computer: fallbackBoard("computer"), phone: fallbackBoard("phone") } };
+  const layout = newOverviewLayout(before, "fresh", preset);
+  const next = addOverviewLayout(before, layout, { device: "computer" });
+  assert.equal(layout.name, "Layout 1");
+  assert.equal(next.layouts.at(-1), layout);
+  assert.equal(next.revision, 3);
+  assert.deepEqual(next.defaults, { computer: "fresh", phone: "compact" });
+  assert.equal(activeLayout(next, 1, "computer"), null);
+  assert.equal(activeLayout(next, 2, "computer"), "fresh");
+  assert.equal(activeLayout(next, 2, "phone"), "compact");
+  assert.deepEqual(next.overrides, before.overrides);
+  assert.equal(before.layouts.length, 2);
+});
+
+test("a character-scoped creation replaces only its selected override and library copies stay inactive", () => {
+  let before = setOverride(settings, 1, "phone", null);
+  before = setOverride(before, 2, "phone", "raid");
+  const preset = { devices: { computer: fallbackBoard("computer"), phone: fallbackBoard("phone") } };
+  const first = addOverviewLayout(before, newOverviewLayout(before, "first", preset));
+  const next = newOverviewLayout(first, "one-phone", preset);
+  const created = addOverviewLayout(first, next, { device: "phone", characterId: 1 });
+  assert.equal(next.name, "Layout 2");
+  assert.deepEqual(created.defaults, before.defaults);
+  assert.equal(activeLayout(created, 1, "phone"), "one-phone");
+  assert.equal(activeLayout(created, 1, "computer"), "raid");
+  assert.equal(activeLayout(created, 2, "phone"), "raid");
+  const copy = newOverviewLayout(created, "unselected-copy", preset, next);
+  assert.equal(copy.name, "Layout 2 copy");
+  assert.deepEqual(copy.devices, next.devices);
+  const duplicated = addOverviewLayout(created, copy);
+  assert.deepEqual(duplicated.overrides, created.overrides);
+  assert.deepEqual(duplicated.defaults, created.defaults);
+  assert.equal(activeLayout(deleteLayout(duplicated, "one-phone"), 1, "phone"), "compact");
 });
