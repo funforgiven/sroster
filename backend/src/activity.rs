@@ -232,12 +232,26 @@ pub(crate) fn save(db: &Connection, character: i64, at: i64, value: Option<&Valu
     Ok(())
 }
 
-fn current_mastery(db: &Connection, character: i64) -> Result<Option<Mastery>> {
+fn current_activity(db: &Connection, character: i64) -> Result<Option<Observation>> {
     let raw: Option<String> = db.query_row("SELECT f.observations FROM activity_frames f JOIN sroster_character c
         ON c.id=f.character AND c.reported_at=f.at WHERE c.id=?1", [character], |row| row.get(0)).optional()?;
-    Ok(raw.as_deref().map(serde_json::from_str::<Observation>).transpose()
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Character activity unavailable."))?
-        .and_then(|frame| frame.mastery))
+    raw.as_deref().map(serde_json::from_str::<Observation>).transpose()
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Character activity unavailable."))
+}
+
+fn current_mastery(db: &Connection, character: i64) -> Result<Option<Mastery>> {
+    Ok(current_activity(db, character)?.and_then(|frame| frame.mastery))
+}
+
+pub(crate) fn job_transport_present(db: &Connection, character: i64) -> Result<Option<bool>> {
+    let Some(pets) = current_activity(db, character)?.and_then(|frame| frame.pets) else { return Ok(None) };
+    Ok(if pets.iter().any(|pet| matches!(pet.kind, PetKind::Transport)) {
+        Some(true)
+    } else if pets.iter().any(|pet| matches!(pet.kind, PetKind::Unknown)) {
+        None
+    } else {
+        Some(false)
+    })
 }
 
 pub(crate) fn learned_cast_skills(db: &Connection, character: i64, profile: &str, group: Option<SkillGroup>)

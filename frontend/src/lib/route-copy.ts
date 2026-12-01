@@ -83,10 +83,10 @@ export const routeCopy = {
 } satisfies Record<string, Translation>;
 
 export const routeStatusCopy = {
-  outdoor_queued: ["Waiting to calculate the walking route.", "Yürüme rotası hesaplanmak için bekliyor.", "Die Fußroute wartet auf die Berechnung.", "La ruta a pie está en espera.", "A rota a pé está na fila."],
-  outdoor_running: ["Calculating the walking route.", "Yürüme rotası hesaplanıyor.", "Die Fußroute wird berechnet.", "Calculando la ruta a pie.", "Calculando a rota a pé."],
-  outdoor_no_path: ["No walking route found.", "Yürüme rotası bulunamadı.", "Keine Fußroute gefunden.", "No se encontró una ruta a pie.", "Nenhuma rota a pé encontrada."],
-  outdoor_unavailable: ["The walking route could not be calculated.", "Yürüme rotası hesaplanamadı.", "Die Fußroute konnte nicht berechnet werden.", "No se pudo calcular la ruta a pie.", "Não foi possível calcular a rota a pé."],
+  outdoor_queued: ["Waiting to calculate the route.", "Rota hesaplanmak için bekliyor.", "Die Route wartet auf die Berechnung.", "La ruta está en espera.", "A rota está na fila."],
+  outdoor_running: ["Calculating the route.", "Rota hesaplanıyor.", "Die Route wird berechnet.", "Calculando la ruta.", "Calculando a rota."],
+  outdoor_no_path: ["No route found.", "Rota bulunamadı.", "Keine Route gefunden.", "No se encontró una ruta.", "Nenhuma rota encontrada."],
+  outdoor_unavailable: ["The route could not be calculated.", "Rota hesaplanamadı.", "Die Route konnte nicht berechnet werden.", "No se pudo calcular la ruta.", "Não foi possível calcular a rota."],
   job_queued: ["Waiting to calculate the Job route.", "Meslek rotası hesaplanmak için bekliyor.", "Die Jobroute wartet auf die Berechnung.", "La ruta de oficio está en espera.", "A rota de profissão está na fila."],
   job_running: ["Calculating the Job route.", "Meslek rotası hesaplanıyor.", "Die Jobroute wird berechnet.", "Calculando la ruta de oficio.", "Calculando a rota de profissão."],
   job_no_path: ["No Job route found.", "Meslek rotası bulunamadı.", "Keine Jobroute gefunden.", "No se encontró una ruta de oficio.", "Nenhuma rota de profissão encontrada."],

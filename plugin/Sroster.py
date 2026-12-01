@@ -1993,7 +1993,7 @@ def pet_observations(native):
     rows = []
     for pet in native.values():
         if not isinstance(pet, dict):
-            continue
+            return None
         kind = pet.get("type")
         if kind not in PET_KINDS:
             kind = "unknown"

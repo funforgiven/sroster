@@ -6272,6 +6272,10 @@ class PublisherTests(unittest.TestCase):
             quests.return_value = {}
             pets.return_value = None
             self.assertEqual(self.plugin.collect(me, {})["activity"], {"quests": [], "pets": None})
+            pets.return_value = {555: {"type": "fellow"}, 556: None}
+            self.assertIsNone(self.plugin.collect(me, {})["activity"]["pets"])
+            pets.return_value = {}
+            self.assertEqual(self.plugin.collect(me, {})["activity"]["pets"], [])
 
     def test_large_quest_reports_preserve_the_normal_publisher_heartbeat(self):
         report = self.plugin.collect(self.plugin.get_character_data())

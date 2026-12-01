@@ -14,7 +14,7 @@ export type WaypointPlan = {
 export type DraftRequest = { region: number; points: Coordinates[]; training?: { radius: number | null } };
 export type RoutePoint = { region: number; x: number; y: number; z: number | null };
 export type RouteItinerary = { start?: RoutePoint; stops: RoutePoint[]; training?: { radius: number | null } };
-export type WaypointStyle = "manual" | "walking" | "job_ferries";
+export type WaypointStyle = "manual" | "walking" | "allow_teleports" | "job_ferries";
 export const maxStops = 30;
 
 function waypoint(id: string, point: Coordinates): WaypointDraft {

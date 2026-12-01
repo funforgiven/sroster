@@ -173,8 +173,7 @@ export function NativeRoute({
 }
 
 export function calculationStatus(status: string, request: RouteRequest | undefined): keyof typeof routeStatusCopy {
-  const local = request?.itinerary && request.mode === "walking" ? "outdoor"
-    : request?.mode === "job_ferries" ? "job" : null;
+  const local = request?.mode === "job_ferries" ? "job" : request?.itinerary ? "outdoor" : null;
   const localStatus = `${local}_${status}`;
   if (local && Object.hasOwn(routeStatusCopy, localStatus)) return localStatus as keyof typeof routeStatusCopy;
   return Object.hasOwn(routeStatusCopy, status) ? status as keyof typeof routeStatusCopy : "unknown";

@@ -139,16 +139,18 @@ function Scene({
   const routeCapabilities = useQuery({
     queryKey: ["route-capabilities", focus.id, focus.server, focus.region],
     enabled: canInspectJob,
-    queryFn: () => api<{ job_ferries: boolean; outdoor_walking: boolean }>(`/api/characters/${focus.id}/routes/capabilities`),
+    queryFn: () => api<{ job_ferries: boolean; outdoor_walking: boolean; outdoor_teleports: boolean }>(`/api/characters/${focus.id}/routes/capabilities`),
     meta: { characterAccess: true },
     staleTime: 30_000,
     retry: false,
   });
   const jobFerries = canInspectJob && routeCapabilities.data?.job_ferries === true && !routeCapabilities.isError;
   const outdoorWalking = canInspectJob && routeCapabilities.data?.outdoor_walking === true && !routeCapabilities.isError;
+  const outdoorTeleports = canInspectJob && routeCapabilities.data?.outdoor_teleports === true && !routeCapabilities.isError;
   const [preferredWaypointStyle, setPreferredWaypointStyle] = useState<WaypointStyle | null>(null);
   const waypointStyle = preferredWaypointStyle === "manual" || preferredWaypointStyle === "walking" && outdoorWalking
     || preferredWaypointStyle === "job_ferries" && jobFerries
+    || preferredWaypointStyle === "allow_teleports" && outdoorTeleports
     ? preferredWaypointStyle : outdoorWalking ? "walking" : "manual";
   function placeWaypoint(target: Placement, point: Coordinates, before?: string) {
     editor.place(target, point, before, waypointStyle !== "manual");
@@ -812,7 +814,7 @@ function Scene({
         character={focus.id}
         fromWaypoints={preview?.source != null}
         waypoints={planning ? { region: focus.region, origin, editor, style: waypointStyle, setStyle: setWaypointStyle,
-          outdoor: outdoorWalking, jobFerries, onFit: () => center("waypoints"),
+          outdoor: outdoorWalking, outdoorTeleports, jobFerries, onFit: () => center("waypoints"),
           onClear: () => { editor.clear(); setPicking(null); setContext(null); } } : undefined}
         native={
           canCalculate

@@ -136,7 +136,8 @@ pub async fn capabilities(
     app.db(move |db| {
         let scope = scope(db, actor, character)?.ok_or_else(unavailable)?;
         let available = planner.as_ref().is_some_and(|planner| planner.available(&scope));
-        Ok(Json(json!({"job_ferries": available, "outdoor_walking": available})))
+        let teleports = planner.as_ref().is_some_and(|planner| planner.available_teleports(&scope));
+        Ok(Json(json!({"job_ferries": available, "outdoor_walking": available, "outdoor_teleports": teleports})))
     }).await
 }
 
@@ -153,9 +154,6 @@ pub async fn queue(
         return Err(ApiError(StatusCode::BAD_REQUEST,"Use finite destination coordinates within one million units."));
     }
     if let Some(itinerary) = &input.itinerary {
-        if input.mode == Mode::AllowTeleports {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "Choose Walking or Job for an edited outdoor itinerary."));
-        }
         if !itinerary.valid_coordinates() {
             return Err(ApiError(StatusCode::BAD_REQUEST, "Use a valid outdoor start, up to 30 stops and a training radius from 0 to 1000."));
         }
@@ -181,7 +179,7 @@ pub async fn queue(
             return Err(ApiError(StatusCode::CONFLICT,"Request ID already used."));
         }
         if local {
-            if !planner.is_some_and(|planner| planner.supports(&scope, &input.destination, input.itinerary.as_ref())) {
+            if !planner.is_some_and(|planner| planner.supports(&scope, mode, &input.destination, input.itinerary.as_ref())) {
                 return Err(ApiError(StatusCode::CONFLICT, "Outdoor routing is unavailable for this character or one of the waypoints."));
             }
         } else if !scope.supports(mode, &input.destination) {

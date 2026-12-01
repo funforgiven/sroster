@@ -47,7 +47,7 @@ Use the exact roster server name, a read-only copy of its phBot `Data` catalog, 
 python backend/tools/import_job_ferries.py --server Legion --catalog /path/to/Legion.db3 --source /path/to/exported-textdata --destination .local/routes/Legion-ferries.json
 ```
 
-Keep the generated manifest in local storage and regenerate it from matching inputs after a native catalog change. The manifest supplies the ferry edges for the Job planner. Walking between their endpoints still needs a routing source before the Job option can be enabled. [Ferry catalog schema](docs/api.md#job-route-ferry-source)
+Keep the generated manifest in local storage and regenerate it from matching inputs after a native catalog change. The Job planner uses the manifest for ferry crossings and the matching native terrain export for walking between them. [Ferry catalog schema](docs/api.md#job-route-ferry-source)
 
 To inspect the underlying walking data, export the matching client's `Data.pk2/navmesh` to a private directory and pass hexadecimal section IDs to the terrain reader. It reports open cells, object references, and directed connections inside and between sections. A missing neighbor is reported as `null`, and a present neighbor with no usable connection is reported as zero.
 
@@ -85,9 +85,17 @@ To enable Job mode in the local API and map, save a private configuration file w
 }
 ```
 
-Set `SROSTER_JOB_ROUTE_CONFIG` to the configuration file when starting the API. Restart the API after updating the configuration or ferry catalog. The route selector offers **Job (ferries, no town gates)** for a fresh outdoor character backed by a matching dataset. [Job route API](docs/api.md#outdoor-job-route-search)
+Set `SROSTER_JOB_ROUTE_CONFIG` to the configuration file when starting the API. Restart the API after updating the configuration or a route catalog. The route selector offers **Job (ferries, no town gates)** for a fresh outdoor character backed by a matching dataset. [Job route API](docs/api.md#outdoor-job-route-search)
 
-The waypoint editor also offers calculated Walking and Job routes for configured outdoor characters. Edit the start, add or reorder stops, and leave the height blank to use a reachable surface. **Follow waypoints directly** builds a script from the entered points. The CLI takes ordered `--stop X Y [Z]` arguments and a `--walking-only` switch. [Waypoint calculation API](docs/api.md#outdoor-waypoint-calculations)
+The waypoint editor offers calculated Walking and Job routes for configured outdoor characters. Edit the start, add or reorder stops, and leave the height blank to use a reachable surface. **Follow waypoints directly** builds a script from the entered points. The CLI takes ordered `--stop X Y [Z]` arguments and a `--walking-only` switch. [Waypoint calculation API](docs/api.md#outdoor-waypoint-calculations)
+
+To offer **Allow teleports** in the waypoint editor, prepare the outdoor teleport catalog from the same client export and phBot database. Add its absolute path as the optional `teleports` field in the matching dataset and restart the API.
+
+```sh
+python backend/tools/import_outdoor_teleports.py --server Legion --catalog /path/to/Legion.db3 --source /path/to/exported-textdata --destination .local/routes/Legion-teleports.json
+```
+
+The API applies the character’s latest level and transport observations to link eligibility. For offline CLI previews, use `--teleports` with the generated file, supply `--level` if known, and pass `--without-job-transport` only when absence is confirmed. [Outdoor teleport catalog](docs/api.md#native-outdoor-teleport-catalog)
 
 ## Configure native item art
 

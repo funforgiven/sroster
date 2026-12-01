@@ -10,10 +10,12 @@ import { draftRequest, maxStops, orderedPoints, routedDraft, type Coordinates, t
 import { calculationStatus, useRouteCalculation } from "./native-route";
 import type { RoutePreview } from "./route-preview";
 
-export function WaypointRoute({ character, region, origin, editor, onClear, onFit, busy, outdoor, jobFerries, style, setStyle, onUse }: {
+export function WaypointRoute({
+  character, region, origin, editor, onClear, onFit, busy, outdoor, outdoorTeleports, jobFerries, style, setStyle, onUse,
+}: {
   character: number; region: number; origin: Coordinates; editor: WaypointEditor;
   onClear: () => void; onFit: () => void;
-  busy: boolean; outdoor: boolean; jobFerries: boolean;
+  busy: boolean; outdoor: boolean; outdoorTeleports: boolean; jobFerries: boolean;
   style: WaypointStyle; setStyle: (style: WaypointStyle) => void;
   onUse: (script: string, preview: RoutePreview) => void;
 }) {
@@ -40,6 +42,7 @@ export function WaypointRoute({ character, region, origin, editor, onClear, onFi
     <h3>{t("waypoints")}</h3>
     <p>{t("waypointHelp")}</p>
     {outdoor && <label>{t("mode")} <select value={style} onChange={(event) => setStyle(event.target.value as WaypointStyle)}>
+      {outdoorTeleports && <option value="allow_teleports">{t("allowTeleports")}</option>}
       <option value="walking">{t("walking")}</option>
       {jobFerries && <option value="job_ferries">{t("jobFerries")}</option>}
       <option value="manual">{t("manualWaypoints")}</option>

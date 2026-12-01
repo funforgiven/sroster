@@ -14,8 +14,8 @@ from route_walk import ICE_PLANE, Face, MAX_STEP_HEIGHT, Portal, WalkingSection,
 
 SECTION_WIDTH = WIDTH / 10
 WALK_SPEED = 5.0
-FERRY_WAIT_MS = 5000
-FERRY_TIME = 15 + 2 * FERRY_WAIT_MS / 1000
+TELEPORT_WAIT_MS = 5000
+TELEPORT_TIME = 15 + 2 * TELEPORT_WAIT_MS / 1000
 PORTAL_SPACING = 40
 MAX_PORTAL_SAMPLES = 72
 INSET = 0.25
@@ -58,7 +58,7 @@ class Site:
 
 
 @dataclass(frozen=True, slots=True)
-class Ferry:
+class Teleport:
     departure: WorldPoint
     arrival: WorldPoint
     source_code: str
@@ -73,24 +73,24 @@ class Ferry:
 class Itinerary:
     status: str
     start: Site | None = None
-    steps: tuple[tuple[Site, Ferry | None], ...] = ()
+    steps: tuple[tuple[Site, Teleport | None], ...] = ()
 
 
 def walk_seconds(source, destination):
     return math.dist(source.world()[:2], destination.world()[:2]) / WALK_SPEED
 
 
-def relaxed_distances(ferries, end):
-    """Admissible lower bound using straight walking plus the real ferry directions."""
-    costs = [walk_seconds(ferry.arrival, end) for ferry in ferries]
+def relaxed_distances(teleports, end):
+    """Admissible lower bound using straight walking plus directed teleports."""
+    costs = [walk_seconds(link.arrival, end) for link in teleports]
     queue = sorted((cost, index) for index, cost in enumerate(costs))
     while queue:
         cost, index = heappop(queue)
         if cost != costs[index]:
             continue
-        boarding = ferries[index].departure
-        for i, ferry in enumerate(ferries):
-            candidate = cost + FERRY_TIME + walk_seconds(ferry.arrival, boarding)
+        boarding = teleports[index].departure
+        for i, link in enumerate(teleports):
+            candidate = cost + TELEPORT_TIME + walk_seconds(link.arrival, boarding)
             if candidate < costs[i]:
                 costs[i] = candidate
                 heappush(queue, (candidate, i))
@@ -316,10 +316,10 @@ def in_section(point, region):
 
 
 class RouteSearch:
-    def __init__(self, read_native_section, catalog, ferries):
+    def __init__(self, read_native_section, catalog, teleports):
         self.read_native_section = read_native_section
         self.catalog = catalog
-        self.ferries = tuple(ferries)
+        self.teleports = tuple(teleports)
         self.incomplete = False
 
     @lru_cache(maxsize=64)
@@ -425,27 +425,27 @@ class RouteSearch:
             return Itinerary("unavailable" if self.incomplete else "no_path")
         goal_sites = []
         boarding = defaultdict(dict)
-        ferry_steps = defaultdict(list)
+        teleport_steps = defaultdict(list)
         for choices in goals:
             scoped = defaultdict(dict)
             for goal in choices:
                 scoped[(goal.point.region, goal.face)][goal] = None
             goal_sites.append(scoped)
         # Resolve boarding and arrival locations only once for this search.
-        for ferry in self.ferries:
-            boards, arrivals = (self.locate(point) for point in (ferry.departure, ferry.arrival))
+        for link in self.teleports:
+            boards, arrivals = (self.locate(point) for point in (link.departure, link.arrival))
             if not boards or not arrivals:
                 self.incomplete = True
                 continue
             for board in boards:
                 boarding[(board.point.region, board.face)][board] = None
-                ferry_steps[board].extend((arrival, ferry) for arrival in arrivals)
-        lower = [relaxed_distances(self.ferries, target) for target in targets]
+                teleport_steps[board].extend((arrival, link) for arrival in arrivals)
+        lower = [relaxed_distances(self.teleports, target) for target in targets]
 
         def leg_bound(point, stage):
             return min([walk_seconds(point, targets[stage])] + [
-                walk_seconds(point, ferry.departure) + FERRY_TIME + cost
-                for ferry, cost in zip(self.ferries, lower[stage])
+                walk_seconds(point, link.departure) + TELEPORT_TIME + cost
+                for link, cost in zip(self.teleports, lower[stage])
             ])
 
         suffix = [0.0] * len(targets)
@@ -457,12 +457,12 @@ class RouteSearch:
         best = {}
         parents = {}
 
-        def visit(site, stage, cost, previous=None, ferry=None):
+        def visit(site, stage, cost, previous=None, teleport=None):
             state = (site, stage)
             if cost < best.get(state, math.inf):
                 best[state] = cost
                 if previous is not None:
-                    parents[state] = (previous, ferry)
+                    parents[state] = (previous, teleport)
                 estimate = leg_bound(site.point, stage) + suffix[stage]
                 heappush(items, (cost + estimate, next(serial), cost, state))
 
@@ -491,21 +491,21 @@ class RouteSearch:
                                              goal_sites[stage].get((region, face), ())))
             moves = chain(
                 ((destination, None) for destination in crossings.get(site, ())),
-                ferry_steps.get(site, ()),
+                teleport_steps.get(site, ()),
                 ((destination, None) for destination in candidates
                  if destination != site and self.walk_status(walking, site, destination) == "walkable"),
             )
-            for destination, ferry in moves:
-                cost = spent + (FERRY_TIME if ferry else walk_seconds(site.point, destination.point))
-                visit(destination, stage, cost, state, ferry)
+            for destination, teleport in moves:
+                cost = spent + (TELEPORT_TIME if teleport else walk_seconds(site.point, destination.point))
+                visit(destination, stage, cost, state, teleport)
         return Itinerary("unavailable" if self.incomplete else "no_path")
 
 
 def reconstruct(state, parents):
     itinerary = []
     while state in parents:
-        previous, ferry = parents[state]
-        if previous[0] != state[0] or ferry is not None:
-            itinerary.append((state[0], ferry))
+        previous, teleport = parents[state]
+        if previous[0] != state[0] or teleport is not None:
+            itinerary.append((state[0], teleport))
         state = previous
     return Itinerary("ready", state[0], tuple(reversed(itinerary)))

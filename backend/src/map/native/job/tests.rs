@@ -20,11 +20,19 @@ fn configured(root: &Path) -> Arc<Planner> {
         ],
         "links":[{"source":1,"destination":2,"gold":500},{"source":2,"destination":1,"gold":700}]
     }).to_string()).unwrap();
+    let teleports = root.join("teleports.json");
+    std::fs::write(&teleports, json!({
+        "version":1,"locale":"vSRO","server":"Legion","kind":"outdoor_teleports",
+        "stations":[{"id":1,"code":"GATE_CH","name":"Jangan"},{"id":2,"code":"GATE_WC","name":"Donwhang"}],
+        "links":[{"source":1,"destination":2,"gold":5000,"without_job_transport":true,
+                 "level":{"minimum":20,"maximum":40}},
+                 {"source":2,"destination":1,"gold":7000,"without_job_transport":false}]
+    }).to_string()).unwrap();
     // The HTTP tests exercise claiming and validate a supplied worker result.
     // No external interpreter is needed for this fixture.
     Arc::new(Planner::from_settings(Settings {
         python: ferries.clone(), planner: ferries.clone(),
-        datasets: vec![DatasetSettings { server: "Legion".into(), client_assets: root.into(), ferries }],
+        datasets: vec![DatasetSettings { server: "Legion".into(), client_assets: root.into(), ferries, teleports: Some(teleports) }],
     }).unwrap())
 }
 
@@ -182,4 +190,47 @@ async fn ordered_walking_preview_uses_the_edited_start_and_rejects_ferries_and_s
     assert_eq!(result["script"], script);
     assert_eq!(result["preview"]["estimated_gold"], 0);
     assert_eq!(result["preview"]["training"], json!({"x":6600.,"y":1095.,"radius":66.}));
+}
+
+#[tokio::test]
+async fn any_itinerary_validates_transport_and_level_from_the_current_report() {
+    let (root, mut app, viewer) = fixture().await;
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [
+            json!({"region":25000,"x":6461.0,"y":1095.0,"z":0.0,"level":20,"game_session":"current"}).to_string(),
+        ])?;
+        db.execute("INSERT INTO activity_frames(character,at,observations)
+            SELECT id,reported_at,'{\"pets\":[]}' FROM sroster_character WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let planner = configured(root.path());
+    app.job_routes = Some(planner.clone());
+    let api = router(app.clone());
+    let capability = request(&api, Some(&viewer), "/api/characters/1/routes/capabilities", None, false).await.1;
+    assert_eq!(capability["outdoor_teleports"], true);
+    let id = Uuid::new_v4();
+    let mut payload = calculation(id, 25001, 6600.0);
+    payload["mode"] = json!("allow_teleports");
+    payload["itinerary"] = json!({});
+    assert_eq!(request(&api, Some(&viewer), "/api/characters/1/routes/calculate", Some(payload), true).await.0, 202);
+    let mut claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    let route = || Some(WorkerReply { status: Outcome::Ready,
+        script: Some("walk,6461,1095,0\nteleport,GATE_CH,GATE_WC\nwalk,6600,1095,0".into()) });
+    assert_eq!(claimed.travel.transport, Some(false));
+    assert_eq!(planner.outcome(&claimed, route()).state, "ready");
+    claimed.travel.transport = None;
+    assert_eq!(planner.outcome(&claimed, route()).state, "unavailable");
+    claimed.travel.transport = Some(false);
+    claimed.travel.level = Some(41);
+    assert_eq!(planner.outcome(&claimed, route()).state, "unavailable");
+    claimed.travel.level = Some(20);
+    let accepted = planner.outcome(&claimed, route());
+    app.db(|db| {
+        db.execute("DELETE FROM activity_frames WHERE character=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    complete(&app, claimed, accepted).await.unwrap();
+    let status = request(&api, Some(&viewer), &format!("/api/characters/1/routes/calculations/{id}"), None, false).await.1;
+    assert_eq!(status["status"], "cancelled");
+    assert!(status["script"].is_null());
 }
