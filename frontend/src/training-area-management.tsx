@@ -10,11 +10,12 @@ export type AreaManagementTarget = TrainingAreaTarget & {
   operation: AreaManagementChanges["operation"];
 };
 
-export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, onManage, onScript, onCurrent, enable }: {
+export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, onManage, onScript, onCurrent, onChooseMonster, enable }: {
   area: SavedTrainingArea; editable: boolean; canDelete: boolean; busy: boolean;
   onEdit: () => void; onManage: (operation: AreaManagementTarget["operation"]) => void;
   onScript?: () => void;
   onCurrent?: () => void;
+  onChooseMonster?: () => void;
   enable?: (() => void) | null;
 }) {
   const [copy, setCopy] = useState<"copied" | "manual">();
@@ -41,6 +42,7 @@ export function TrainingAreaActions({ area, editable, canDelete, busy, onEdit, o
       {editable && area.radius_based && <Button type="button" size="sm" variant="outline" disabled={busy}
         onClick={onEdit}>Set coordinates and radii</Button>}
       {onCurrent && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onCurrent}>Use my position</Button>}
+      {onChooseMonster && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onChooseMonster}>Choose monster</Button>}
       {onScript && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onScript}>Change script</Button>}
       {management && <>
         <Button type="button" size="sm" variant="outline" disabled={busy || management.unresolved_reference}

@@ -13,7 +13,7 @@ type Preview = {
   live: Position | null;
   radius: number | null;
   pick_radius: number | null;
-  monsters: { at: number; nearby: number; in_radius: number | null; species: Species[]; sightings: Sighting[] } | null;
+  monsters: { nearby: number; in_radius: number | null; species: Species[]; sightings: Sighting[] } | null;
 };
 
 function identity(monster: Monster) {
@@ -24,7 +24,7 @@ function monsterLabel(monster: Monster) {
   return monster.level == null ? monster.name : `${monster.name} · Level ${monster.level}`;
 }
 
-function PreviewMap({ preview }: { preview: Preview }) {
+function PreviewMap({ preview, observed = false }: { preview: Preview; observed?: boolean }) {
   const [scale, setScale] = useState(1);
   const [hovered, setHovered] = useState<string>();
   const [focused, setFocused] = useState<string>();
@@ -52,7 +52,7 @@ function PreviewMap({ preview }: { preview: Preview }) {
           onClick={() => setScale(1)}>Fit area</Button>
       </div>
       <div className="map-canvas">
-        <svg viewBox="0 0 600 340" role="img" aria-label={`Saved geometry and live sightings around ${area}`}>
+        <svg viewBox="0 0 600 340" role="img" aria-label={observed ? `Observed positions near ${area}` : `Saved geometry and live sightings around ${area}`}>
           <path d="M 0 170 H 600 M 300 0 V 340" className="training-map-grid" aria-hidden="true" />
           {radius !== null && <circle className="map-ring" cx={300} cy={170} r={radius * factor}>
             <title>Attack radius {radius}</title>
@@ -60,7 +60,9 @@ function PreviewMap({ preview }: { preview: Preview }) {
           {pickup !== null && pickup > 0 && <circle className="training-map-pickup" cx={300} cy={170} r={pickup * factor}>
             <title>Pickup radius {pickup}</title>
           </circle>}
-          <path className="training-map-center" d="M 296 170 H 304 M 300 166 V 174"><title>Saved area center</title></path>
+          <path className="training-map-center" d="M 296 170 H 304 M 300 166 V 174">
+            <title>{observed ? "Selected location" : "Saved area center"}</title>
+          </path>
           {sightings.map((marker, index) => {
             const active = !highlight || identity(marker) === highlight;
             return <circle key={index} cx={projectX(marker.x)} cy={projectY(marker.y)}
@@ -78,10 +80,10 @@ function PreviewMap({ preview }: { preview: Preview }) {
         {reported && ` Character position ${reported.x.toFixed(1)}, ${reported.y.toFixed(1)}.`}</p>
     </div>
     <aside className="stack" aria-label="Monster sightings">
-      <h4>Monsters here</h4>
+      <h4>{observed ? "Recent sightings" : "Monsters here"}</h4>
       {monsters === null ? <p>Fresh sightings are unavailable for this region.</p> : <>
         <p>{monsters.in_radius !== null && `${monsters.in_radius} in attack radius · `}
-          {monsters.nearby} reported nearby</p>
+          {monsters.nearby} {observed ? "observed locations in this region on this page" : "reported nearby"}</p>
         {monsters.species.length > 0 && <ul className="training-map-species">
           {monsters.species.map((row) => {
             const key = identity(row);
@@ -96,6 +98,17 @@ function PreviewMap({ preview }: { preview: Preview }) {
       </>}
     </aside>
   </div>;
+}
+
+export function TrainingMonsterMap({ center, name, level, locations, radius, pickup }: {
+  center: Position; name: string; level: number; locations: Position[]; radius: number | null; pickup: number | null;
+}) {
+  const sightings = locations.filter((point) => point.region === center.region).map((point) => ({ ...point, name, level,
+    in_radius: radius === null ? null : Math.hypot(point.x - center.x, point.y - center.y) <= radius,
+  }));
+  const inside = radius === null ? null : sightings.filter((point) => point.in_radius).length;
+  return <PreviewMap observed preview={{ area: name, center, live: null, radius, pick_radius: pickup,
+    monsters: { nearby: sightings.length, in_radius: inside, species: [], sightings } }} />;
 }
 
 export function TrainingAreaMap({ id, character, profile, area, sampledAt }: {

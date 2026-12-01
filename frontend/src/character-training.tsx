@@ -9,6 +9,7 @@ import { ReviewAreaManagement, TrainingAreaActions, type AreaManagementTarget } 
 import { TrainingAreaMap } from "./training-area-map";
 import { TrainingConditions } from "./training-conditions";
 import { TrainingFlowers } from "./training-flowers";
+import { TrainingMonsterPicker, type MonsterAreaTarget } from "./training-monster-picker";
 import { TrainingScript, type TrainingScriptTarget } from "./training-script";
 
 const views = ["Training", "Conditions", "Collision", "Options", "Script", "Flowers"] as const;
@@ -26,6 +27,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   const [scriptTarget, setScriptTarget] = useState<TrainingScriptTarget | null>(null);
   const [mapSelection, setMapSelection] = useState<TrainingScriptTarget | null>(null);
   const [enableArea, setEnableArea] = useState<TrainingAreaSelection | null>(null);
+  const [monsterTarget, setMonsterTarget] = useState<MonsterAreaTarget | null>(null);
   const save = useProfileSave<TrainingAreaRequest | EnableAreaRequest>(id, csrf, canWrite);
   const client = useQueryClient();
   const query = useSavedProfileSettings(id, character, "training");
@@ -37,7 +39,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
     && profile === character.profile && revision != null && revision === character.training_area_edit_revision;
   const scriptWritable = !query.error && canWrite && character.online && profile != null
     && profile === character.profile && revision != null && revision === character.saved_training_script_revision;
-  const busy = !!edit || !!manage || !!scriptTarget || !!enableArea || save.blocked;
+  const busy = !!edit || !!manage || !!scriptTarget || !!enableArea || !!monsterTarget || save.blocked;
   const activation = canWrite && !query.error && character.online && profile != null && profile === character.profile
     ? trainingAreaChoices(character) : undefined;
   const liveChoice = enableArea && activation?.get(enableArea.area);
@@ -101,6 +103,8 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
                 onEdit={() => { if (editable) setEdit({ area, profile, revision }); }}
                 onCurrent={editable && area.radius_based && livePosition
                   ? () => setEdit({ area, profile, revision, position: livePosition }) : undefined}
+                onChooseMonster={editable && area.radius_based
+                  ? () => setMonsterTarget({ area, profile, revision }) : undefined}
                 onManage={(operation) => { if (editable) setManage({ area, profile, revision, operation }); }}
                 onScript={scriptWritable && area.has_script != null
                   ? () => setScriptTarget({ profile, camp: area.name }) : undefined} />
@@ -112,6 +116,9 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
       {profile != null && selectedArea && <TrainingAreaMap id={id} character={character} profile={profile}
         area={selectedArea.name} sampledAt={sample.at} />}
     </>}
+    {monsterTarget && canWrite && <TrainingMonsterPicker id={id} character={character} target={monsterTarget}
+      current={editable && monsterTarget.profile === profile && monsterTarget.revision === revision && !save.blocked}
+      onPick={(target) => { setEdit(target); setMonsterTarget(null); }} onClose={() => setMonsterTarget(null)} />}
     {edit && <TrainingAreaEditor id={id} character={character} csrf={csrf} target={edit}
       current={editable && edit.profile === profile && edit.revision === revision}
       onClose={() => setEdit(null)} />}

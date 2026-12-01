@@ -6,7 +6,8 @@ import { profileLabel } from "./native-selection";
 import type { SavedTrainingArea } from "./profile-settings";
 
 type Position = { region: number; x: number; y: number; z: number };
-export type TrainingAreaTarget = { area: SavedTrainingArea | null; profile: string; revision: string; position?: Position };
+export type TrainingAreaTarget = { area: SavedTrainingArea | null; profile: string; revision: string;
+  position?: Omit<Position, "z"> & { z: number | null } };
 type GeometryChanges = {
   operation: "create" | "update";
   name: string;
