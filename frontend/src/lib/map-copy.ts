@@ -26,6 +26,7 @@ export const mapCopy = {
   events: historyCopy.events,
   pickDestination: ["Pick route destination", "Rota hedefini seç", "Routenziel auswählen", "Elegir destino de la ruta", "Escolher destino da rota"],
   closeWaypoints: ["Close waypoint editor", "Rota noktası düzenleyicisini kapat", "Wegpunkteditor schließen", "Cerrar editor de puntos de ruta", "Fechar editor de pontos da rota"],
+  closePlanner: ["Close planner", "Planlayıcıyı kapat", "Planer schließen", "Cerrar planificador", "Fechar planejador"],
   planWaypoints: ["Plan with waypoints", "Rota noktalarıyla planla", "Mit Wegpunkten planen", "Planificar con puntos de ruta", "Planejar com pontos da rota"],
   planRoute: ["Plan route", "Rota planla", "Route planen", "Planificar ruta", "Planejar rota"],
   showAll: ["Show all", "Tümünü göster", "Alle anzeigen", "Mostrar todo", "Mostrar tudo"],

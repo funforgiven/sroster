@@ -88,6 +88,22 @@ export const routeCopy = {
   scriptSaved: ["Script saved.", "Betik kaydedildi.", "Skript gespeichert.", "Script guardado.", "Script salvo."],
   scriptDeleted: ["Script deleted.", "Betik silindi.", "Skript gelöscht.", "Script eliminado.", "Script excluído."],
   loadingScripts: ["Loading saved scripts…", "Kayıtlı betikler yükleniyor…", "Gespeicherte Skripte werden geladen…", "Cargando scripts guardados…", "Carregando scripts salvos…"],
+  routePlanner: ["Route planner", "Rota planlayıcı", "Routenplaner", "Planificador de rutas", "Planejador de rotas"],
+  clickMap: ["Click the map", "Haritaya tıkla", "Auf die Karte klicken", "Haz clic en el mapa", "Clique no mapa"],
+  clickSets: ["A click on the map sets", "Haritaya tıklayınca ayarlanan", "Ein Klick auf die Karte setzt", "Un clic en el mapa establece", "Um clique no mapa define"],
+  distanceLabel: ["Distance", "Mesafe", "Entfernung", "Distancia", "Distância"],
+  timeLabel: ["Time", "Süre", "Zeit", "Tiempo", "Tempo"],
+  teleportsLabel: ["Teleports", "Işınlanma", "Teleports", "Teletransportes", "Teleportes"],
+  pasteScript: ["Paste a script", "Betik yapıştır", "Skript einfügen", "Pegar un script", "Colar um script"],
+  load: ["Load", "Yükle", "Laden", "Cargar", "Carregar"],
+  copy: ["Copy", "Kopyala", "Kopieren", "Copiar", "Copiar"],
+  download: ["Download", "İndir", "Herunterladen", "Descargar", "Baixar"],
+  dragHint: ["Drag markers to move them. Right-click the map to add or remove points.", "İşaretçileri taşımak için sürükle. Nokta eklemek veya kaldırmak için haritaya sağ tıkla.", "Ziehe Markierungen zum Verschieben. Rechtsklick auf die Karte für weitere Aktionen.", "Arrastra los marcadores para moverlos. Haz clic derecho en el mapa para añadir o quitar puntos.", "Arraste os marcadores para movê-los. Clique com o botão direito no mapa para adicionar ou remover pontos."],
+  editCoordinates: ["Edit coordinates", "Koordinatları düzenle", "Koordinaten bearbeiten", "Editar coordenadas", "Editar coordenadas"],
+  stopLabel: ["Stop", "Durak", "Zwischenstopp", "Parada", "Parada"],
+  close: ["Close", "Kapat", "Schließen", "Cerrar", "Fechar"],
+  clear: ["Clear", "Temizle", "Leeren", "Limpiar", "Limpar"],
+  pasteHelp: ["Paste a phBot walk script (walk,x,y,z or walk,rx,ry,x,y,z with teleport and wait lines).", "Bir phBot yürüme betiği yapıştır (teleport ve wait satırlarıyla walk,x,y,z veya walk,rx,ry,x,y,z).", "Füge ein phBot-Laufskript ein (walk,x,y,z oder walk,rx,ry,x,y,z mit Teleport- und Wartezeilen).", "Pega un script de caminata de phBot (walk,x,y,z o walk,rx,ry,x,y,z con líneas de teleport y wait).", "Cole um script de caminhada do phBot (walk,x,y,z ou walk,rx,ry,x,y,z com linhas de teleport e wait)."],
 } satisfies Record<string, Translation>;
 
 export const routeStatusCopy = {

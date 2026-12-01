@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { Dialog } from "@base-ui/react/dialog";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Trash2, X } from "lucide-react";
 import { api, post } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { useCopy, useLocale } from "./lib/locale";
@@ -19,19 +21,21 @@ export function useRouteLibrary(character: number, enabled = true) {
   });
 }
 
-export function RouteLibrary({
+export function SaveRouteDialog({
+  open,
+  onOpenChange,
   character,
   script,
   fareSource,
   canSave,
-  onLoad,
   busy,
 }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   character: number;
   script: string;
   fareSource?: FareSource;
   canSave: boolean;
-  onLoad: (id: number) => void;
   busy: boolean;
 }) {
   const locale = useLocale();
@@ -39,25 +43,95 @@ export function RouteLibrary({
   const session = useSession();
   const csrf = session.data?.csrf_token ?? "";
   const editable = !!csrf && !session.data?.user?.locked;
-  const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
-  const [selected, setSelected] = useState(0);
-  const [confirm, setConfirm] = useState(false);
+  const cache = useQueryClient();
+  const url = `/api/characters/${character}/routes`;
+  const save = useMutation({
+    mutationFn: () => post<Entry>(url, csrf, { name: name.trim(), script, fare_source: fareSource }),
+    onSuccess: async () => {
+      setName("");
+      await cache.invalidateQueries({ queryKey: ["route-library"] });
+    },
+  });
+  const pending = save.isPending || busy;
+
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) save.reset();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Backdrop className="pin-backdrop" />
+        <Dialog.Popup className="panel pin-dialog route-dialog stack" lang={locale}>
+          <div className="row">
+            <Dialog.Title>{t("saveScript")}</Dialog.Title>
+            <Dialog.Close render={<Button type="button" size="icon-sm" variant="ghost" aria-label={t("close")} />}>
+              <X aria-hidden="true" />
+            </Dialog.Close>
+          </div>
+          <form
+            className="stack"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!editable || pending || !canSave || !name.trim()) return;
+              save.mutate();
+            }}
+          >
+            <label className="stack">
+              <span>{t("scriptName")}</span>
+              <input
+                value={name}
+                maxLength={80}
+                disabled={!editable || pending}
+                autoFocus
+                onChange={(event) => {
+                  setName(event.target.value);
+                  save.reset();
+                }}
+              />
+            </label>
+            {save.isSuccess && <p role="status">{t("scriptSaved")}</p>}
+            {save.error && <p role="alert" lang="en">{save.error.message}</p>}
+            <div className="actions">
+              <Button type="submit" disabled={!editable || pending || !canSave || !name.trim()}>
+                {t("saveScript")}
+              </Button>
+              <Dialog.Close render={<Button type="button" variant="outline" />}>
+                {t("close")}
+              </Dialog.Close>
+            </div>
+          </form>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+export function LoadRouteDialog({
+  open,
+  onOpenChange,
+  character,
+  busy,
+  onLoad,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  character: number;
+  busy: boolean;
+  onLoad: (id: number) => void;
+}) {
+  const locale = useLocale();
+  const t = useCopy(routeCopy);
+  const session = useSession();
+  const csrf = session.data?.csrf_token ?? "";
+  const editable = !!csrf && !session.data?.user?.locked;
+  const [confirmId, setConfirmId] = useState<number | null>(null);
   const cache = useQueryClient();
   const url = `/api/characters/${character}/routes`;
   const library = useRouteLibrary(character, open);
-  const active = library.data?.scripts.find((s) => s.id === selected);
-  const refresh = () =>
-    cache.invalidateQueries({ queryKey: ["route-library"] });
-  const save = useMutation({
-    mutationFn: () => post<Entry>(url, csrf, { name, script, fare_source: fareSource }),
-    onSuccess: async (entry) => {
-      setSelected(entry.id);
-      setConfirm(false);
-      setName("");
-      await refresh();
-    },
-  });
   const remove = useMutation({
     mutationFn: (id: number) =>
       api<void>(`${url}/${id}`, {
@@ -65,119 +139,185 @@ export function RouteLibrary({
         headers: { "X-CSRF-Token": csrf },
       }),
     onSuccess: async () => {
-      setSelected(0);
-      setConfirm(false);
-      save.reset();
-      await refresh();
+      setConfirmId(null);
+      await cache.invalidateQueries({ queryKey: ["route-library"] });
     },
   });
-  const pending = save.isPending || remove.isPending || busy;
-  const error = save.error || remove.error || library.error;
+  const pending = remove.isPending || busy;
+  const error = remove.error || library.error;
+
   return (
-    <details
-      className="route-library"
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-      lang={locale}
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) {
+          setConfirmId(null);
+          remove.reset();
+        }
+      }}
     >
-      <summary>{t("savedScripts")}</summary>
-      {open && (
-        <>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="pin-backdrop" />
+        <Dialog.Popup className="panel pin-dialog route-dialog stack" lang={locale}>
+          <div className="row">
+            <Dialog.Title>{t("savedScripts")}</Dialog.Title>
+            <Dialog.Close render={<Button type="button" size="icon-sm" variant="ghost" aria-label={t("close")} />}>
+              <X aria-hidden="true" />
+            </Dialog.Close>
+          </div>
+          {library.data && <p className="muted">{t("serverScripts", { server: library.data.server })}</p>}
           {library.isPending && <p role="status">{t("loadingScripts")}</p>}
-          {library.data && <p>{t("serverScripts", { server: library.data.server })}</p>}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              remove.reset();
-              save.mutate();
-            }}
-          >
-            <label>
-              {t("scriptName")}{" "}
-              <input
-                value={name}
-                maxLength={80}
-                disabled={!editable || pending}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  save.reset();
-                }}
-              />
-            </label>
-            <Button
-              type="submit"
-              variant="outline"
-              disabled={!editable || pending || !canSave || !name.trim()}
-            >
-              {t("saveScript")}
-            </Button>
-          </form>
-          {library.data?.scripts.length ? (
-            <div className="actions">
-              <label>
-                {t("savedScript")}{" "}
-                <select
-                  value={active?.id ?? 0}
-                  disabled={pending}
-                  onChange={(e) => {
-                    setSelected(Number(e.target.value));
-                    setConfirm(false);
-                    remove.reset();
-                  }}
-                >
-                  <option value={0}>{t("chooseScript")}</option>
-                  {library.data.scripts.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <Button
-                variant="outline"
-                disabled={!active || pending}
-                onClick={() => {
-                  if (active) onLoad(active.id);
-                }}
-              >
-                {t("loadScript")}
-              </Button>
-              {editable &&
-                active &&
-                (confirm ? (
-                  <>
-                    <Button
-                      variant="outline"
-                      disabled={pending}
-                      onClick={() => remove.mutate(active.id)}
-                    >
-                      {t("confirmDelete")}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      disabled={pending}
-                      onClick={() => setConfirm(false)}
-                    >
-                      {t("cancel")}
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    variant="outline"
-                    disabled={pending}
-                    onClick={() => setConfirm(true)}
-                  >
-                    {t("deleteScript")}
-                  </Button>
-                ))}
-            </div>
-          ) : (
-            library.data && <p>{t("noScripts")}</p>
+          {library.data && !library.data.scripts.length && <p className="muted">{t("noScripts")}</p>}
+          {!!library.data?.scripts.length && (
+            <ul className="divided-list route-library-list">
+              {library.data.scripts.map((entry) => (
+                <li key={entry.id} className="row">
+                  <div className="route-library-entry">
+                    <strong>{entry.name}</strong>
+                    <small className="muted">
+                      <time dateTime={new Date(entry.created_at * 1000).toISOString()}>
+                        {new Date(entry.created_at * 1000).toLocaleDateString(locale)}
+                      </time>
+                    </small>
+                  </div>
+                  <div className="actions">
+                    {confirmId === entry.id ? (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          disabled={pending}
+                          onClick={() => remove.mutate(entry.id)}
+                        >
+                          {t("confirmDelete")}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={pending}
+                          onClick={() => setConfirmId(null)}
+                        >
+                          {t("cancel")}
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={pending}
+                          onClick={() => {
+                            onLoad(entry.id);
+                            onOpenChange(false);
+                          }}
+                        >
+                          {t("load")}
+                        </Button>
+                        {editable && (
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            disabled={pending}
+                            aria-label={`${t("deleteScript")}: ${entry.name}`}
+                            onClick={() => {
+                              remove.reset();
+                              setConfirmId(entry.id);
+                            }}
+                          >
+                            <Trash2 aria-hidden="true" />
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
-          {save.isSuccess && <p role="status">{t("scriptSaved")}</p>}
           {remove.isSuccess && <p role="status">{t("scriptDeleted")}</p>}
           {error && <p role="alert" lang="en">{error.message}</p>}
-        </>
-      )}
-    </details>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+export function PasteRouteDialog({
+  open,
+  onOpenChange,
+  script,
+  onChange,
+  onSubmit,
+  onClear,
+  busy,
+  error,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  script: string;
+  onChange: (value: string) => void;
+  onSubmit: () => void;
+  onClear: () => void;
+  busy: boolean;
+  error?: Error | null;
+}) {
+  const locale = useLocale();
+  const t = useCopy(routeCopy);
+  const session = useSession();
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="pin-backdrop" />
+        <Dialog.Popup className="panel pin-dialog route-dialog stack" lang={locale}>
+          <div className="row">
+            <Dialog.Title>{t("pasteScript")}</Dialog.Title>
+            <Dialog.Close render={<Button type="button" size="icon-sm" variant="ghost" aria-label={t("close")} />}>
+              <X aria-hidden="true" />
+            </Dialog.Close>
+          </div>
+          <p className="muted">{t("pasteHelp")}</p>
+          <form
+            className="stack"
+            onSubmit={(event) => {
+              event.preventDefault();
+              onSubmit();
+            }}
+          >
+            <label className="stack">
+              <span className="sr-only">{t("botScript")}</span>
+              <textarea
+                value={script}
+                rows={8}
+                maxLength={65536}
+                disabled={busy}
+                autoFocus
+                onChange={(event) => onChange(event.target.value)}
+                placeholder={"walk,6434,1096,-32\nwait,1000\nwalk,168,97,988,1195,-32"}
+              />
+            </label>
+            {error && <p role="alert" lang="en">{error.message}</p>}
+            <div className="actions">
+              <Button type="submit" disabled={!script.trim() || busy || !session.data?.csrf_token}>
+                {t("showOnMap")}
+              </Button>
+              {script && (
+                <Button type="button" variant="outline" disabled={busy} onClick={onClear}>
+                  {t("clearScript")}
+                </Button>
+              )}
+              <Dialog.Close render={<Button type="button" variant="outline" />}>
+                {t("close")}
+              </Dialog.Close>
+            </div>
+          </form>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

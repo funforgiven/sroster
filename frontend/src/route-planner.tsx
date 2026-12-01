@@ -1,0 +1,821 @@
+import { useEffect, useRef, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import {
+  ArrowDown, ArrowLeftRight, ArrowUp, Check, ClipboardPaste, Copy, Download,
+  FolderOpen, Maximize2, Pencil, RotateCcw, Save, Trash2, Undo2, X,
+} from "lucide-react";
+import { Button } from "./components/ui/button";
+import { api, post } from "./lib/api";
+import { useCopy, useLocale, type Locale } from "./lib/locale";
+import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
+import { itineraryArea } from "./lib/map-coordinates";
+import { routeCopy, routeStatusCopy } from "./lib/route-copy";
+import {
+  draftRequest, maxStops, orderedPoints, routedDraft,
+  type CaveChoice, type Coordinates, type DraftRequest, type Placement,
+  type WaypointDraft, type WaypointEditor, type WaypointPlan, type WaypointStyle,
+} from "./lib/route-draft";
+import { useSession } from "./lib/session";
+import { calculationStatus, useRouteCalculation, useRouteResult } from "./native-route";
+import { LoadRouteDialog, PasteRouteDialog, SaveRouteDialog, type FareSource } from "./route-library";
+import type { RoutePreview } from "./route-preview";
+
+type ScriptPreview = { script: string; preview: RoutePreview };
+
+function formatDuration(seconds: number, locale: Locale) {
+  const total = Math.max(0, Math.round(seconds));
+  if (total < 60) return `${total.toLocaleString(locale)}s`;
+  if (total < 3600) {
+    const mins = Math.floor(total / 60);
+    const secs = total % 60;
+    return `${mins}m ${String(secs).padStart(2, "0")}s`;
+  }
+  const hours = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  return `${hours}h ${String(mins).padStart(2, "0")}m`;
+}
+
+function pointSummary(point: WaypointDraft, locale: Locale) {
+  const x = Number(point.x);
+  const y = Number(point.y);
+  if (point.x.trim() && point.y.trim() && Number.isFinite(x) && Number.isFinite(y)) {
+    const fmt = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+    return `${fmt.format(x)}, ${fmt.format(y)}`;
+  }
+  return "—";
+}
+
+export function RoutePlanner({
+  character,
+  reporter,
+  region,
+  origin,
+  editor,
+  style,
+  setStyle,
+  walking,
+  allowTeleports,
+  caveChoices,
+  jobFerries,
+  clickTarget,
+  setClickTarget,
+  script,
+  setScript,
+  route,
+  fromWaypoints,
+  onPreview,
+  onFit,
+  onFitWaypoints,
+  onClear,
+  onClose,
+}: {
+  character: number;
+  reporter: string;
+  region: number;
+  origin: Coordinates;
+  editor: WaypointEditor;
+  style: WaypointStyle;
+  setStyle: (style: WaypointStyle) => void;
+  walking: boolean;
+  allowTeleports: boolean;
+  caveChoices: CaveChoice[] | null;
+  jobFerries: boolean;
+  clickTarget: Placement;
+  setClickTarget: (target: Placement) => void;
+  script: string;
+  setScript: (value: string) => void;
+  route: RoutePreview | null;
+  fromWaypoints: boolean;
+  onPreview: (route: RoutePreview | null, source?: WaypointPlan) => void;
+  onFit: () => void;
+  onFitWaypoints: () => void;
+  onClear: () => void;
+  onClose: () => void;
+}) {
+  const session = useSession();
+  const locale = useLocale();
+  const t = useCopy(routeCopy);
+  const mapText = useCopy(mapCopy);
+  const statusText = useCopy(routeStatusCopy);
+  const url = `/api/characters/${character}/routes`;
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [loadOpen, setLoadOpen] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"copied" | "copyUnavailable" | null>(null);
+  const [beforeReverse, setBeforeReverse] = useState<ScriptPreview | null>(null);
+  const [queuedReverse, setQueuedReverse] = useState<{ id: string; original: ScriptPreview } | null>(null);
+
+  const calculation = useRouteCalculation(character);
+  const { csrf } = calculation;
+  const { current } = editor;
+  const areas = style === "allow_teleports" ? caveChoices : null;
+  const focusArea = itineraryArea(region);
+  const waypoints = orderedPoints(current);
+  const mixedAreas = waypoints.some((point) => itineraryArea(region, point.area) !== focusArea);
+  const manualBody = draftRequest(region, current);
+  const routedBody = style !== "manual" ? routedDraft(current, region, areas) : null;
+
+  const compile = useMutation({
+    mutationFn: ({ snapshot, body }: { snapshot: WaypointPlan; body: DraftRequest }) =>
+      post<{ script: string; preview: RoutePreview }>(`${url}/draft`, csrf, body)
+        .then((result) => ({ ...result, snapshot })),
+  });
+
+  const previewScript = useMutation({
+    mutationFn: async (source: string | number) => {
+      let text: string;
+      if (typeof source === "number") {
+        const saved = await api<{ script: string; preview?: RoutePreview }>(`${url}/${source}`);
+        if (saved.preview) return { text: saved.script, route: saved.preview };
+        text = saved.script;
+      } else {
+        text = source;
+      }
+      const nextRoute = await post<RoutePreview>(`${url}/preview`, csrf, { script: text });
+      return { text, route: nextRoute };
+    },
+  });
+
+  const reverse = useMutation({
+    mutationFn: (input: { script: string; fare_source?: FareSource; request_id?: string }) =>
+      post<ScriptPreview | { id: string }>(`${url}/reverse`, csrf, input),
+  });
+  const returnRoute = useRouteResult(character, queuedReverse?.id);
+  const returnStatus = returnRoute.data?.status;
+  const waitingForReturn = !!queuedReverse && !returnRoute.isError
+    && (returnRoute.isPending || returnStatus === "queued" || returnStatus === "running");
+
+  const activeAttempt = useRef<{ id: string; snapshot: WaypointPlan; style: WaypointStyle } | null>(null);
+  const appliedCalcId = useRef<string | null>(null);
+  const lastDispatched = useRef<string | null>(null);
+  const latestPlan = useRef(current);
+  latestPlan.current = current;
+
+  const payload = style === "manual" ? manualBody : routedBody;
+  const planKey = current.destination && payload ? JSON.stringify({ style, payload }) : null;
+
+  function runCalculation(force = false) {
+    if (!csrf || !current.destination || !payload || !planKey) return;
+    if (!force && lastDispatched.current === planKey) return;
+    lastDispatched.current = planKey;
+    setCopyStatus(null);
+    setBeforeReverse(null);
+    setQueuedReverse(null);
+    if (style === "manual" && manualBody) {
+      const snapshot = current;
+      compile.mutate({ snapshot, body: manualBody }, {
+        onSuccess: (result) => {
+          if (result.snapshot === latestPlan.current) {
+            setScript(result.script);
+            onPreview(result.preview, result.snapshot);
+          }
+        },
+      });
+    } else if (style !== "manual" && routedBody) {
+      const id = crypto.randomUUID();
+      activeAttempt.current = { id, snapshot: current, style };
+      appliedCalcId.current = null;
+      calculation.create.mutate({ request_id: id, mode: style, ...routedBody });
+    }
+  }
+
+  // Auto-calculate smoothly whenever waypoints, mode, or training options change.
+  useEffect(() => {
+    if (!planKey) {
+      lastDispatched.current = null;
+      return;
+    }
+    if (!csrf || lastDispatched.current === planKey) return;
+    const delay = style === "manual" ? 160 : 320;
+    const timer = window.setTimeout(() => runCalculation(false), delay);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planKey, style, csrf]);
+
+  // Auto-apply native route calculation results as soon as phBot finishes.
+  useEffect(() => {
+    const attempt = activeAttempt.current;
+    const result = calculation.result.data;
+    if (!attempt || !result || result.status !== "ready" || !result.preview) return;
+    if (calculation.create.data?.request.request_id !== attempt.id) return;
+    if (appliedCalcId.current === attempt.id) return;
+    if (attempt.snapshot !== latestPlan.current || attempt.style !== style) return;
+    appliedCalcId.current = attempt.id;
+    if (result.script !== null) setScript(result.script);
+    onPreview(result.preview, attempt.snapshot);
+  }, [calculation.create.data, calculation.result.data, style, setScript, onPreview]);
+
+  // Apply async reverse route result.
+  useEffect(() => {
+    const result = returnRoute.data;
+    if (!queuedReverse || result?.status !== "ready" || !result.preview) return;
+    setQueuedReverse(null);
+    const { original } = queuedReverse;
+    if (original.script !== script || original.preview !== route) return;
+    setBeforeReverse(original);
+    if (result.script !== null) setScript(result.script);
+    onPreview(result.preview);
+  }, [queuedReverse, returnRoute.data, script, route, setScript, onPreview]);
+
+  const sameAttempt = activeAttempt.current?.snapshot === current && activeAttempt.current?.style === style;
+  const calculating = compile.isPending || (sameAttempt && calculation.pending);
+  const busy = calculating || previewScript.isPending || reverse.isPending || waitingForReturn;
+  const exportable = !!route && route.preview_only !== true && !!script.trim();
+
+  function loadOrPreview(source: string | number) {
+    setCopyStatus(null);
+    setBeforeReverse(null);
+    setQueuedReverse(null);
+    reverse.reset();
+    previewScript.mutate(source, {
+      onSuccess: ({ text, route: nextRoute }) => {
+        setScript(text);
+        onPreview(nextRoute);
+        setPasteOpen(false);
+      },
+    });
+  }
+
+  function download() {
+    const blobUrl = URL.createObjectURL(new Blob([script], { type: "text/plain;charset=utf-8" }));
+    const anchor = document.createElement("a");
+    anchor.href = blobUrl;
+    anchor.download = "route.txt";
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  }
+
+  async function copyScript() {
+    if (!exportable) return;
+    try {
+      await navigator.clipboard.writeText(script);
+      setCopyStatus("copied");
+      window.setTimeout(() => setCopyStatus((prev) => (prev === "copied" ? null : prev)), 2500);
+    } catch {
+      setCopyStatus("copyUnavailable");
+    }
+  }
+
+  function reverseExternalRoute() {
+    if (!route || !exportable) return;
+    setQueuedReverse(null);
+    const recorded = route.teleport_steps?.some((step) => step.walk_on_trigger);
+    reverse.mutate({
+      script,
+      fare_source: route.fare_estimate?.source,
+      request_id: recorded ? crypto.randomUUID() : undefined,
+    }, {
+      onSuccess: (next) => {
+        setCopyStatus(null);
+        const original = { script, preview: route };
+        if ("id" in next) {
+          setQueuedReverse({ id: next.id, original });
+          return;
+        }
+        setBeforeReverse(original);
+        setScript(next.script);
+        onPreview(next.preview);
+      },
+    });
+  }
+
+  function areaBadge(point: WaypointDraft) {
+    const area = itineraryArea(region, point.area);
+    if (area === 0) return null;
+    const choice = caveChoices?.find((c) => c.region === area);
+    return choice?.name ?? t("caveRegion", { number: String(area) });
+  }
+
+  function renderPointRow(point: WaypointDraft, index: number, kind: Placement) {
+    const label = kind === "start" ? `${mapText("start")} · ${reporter}` : mapWaypointLabel(point.id, index, locale);
+    const isEditing = editingId === point.id;
+    const areaName = areaBadge(point);
+    const number = index.toLocaleString(locale);
+    return (
+      <li key={point.id} className="planner-stop-item">
+        <div className="planner-stop-row">
+          <span className={`planner-dot planner-dot-${kind}`} aria-hidden="true" />
+          <div className="planner-stop-meta">
+            <span className="planner-stop-title">{label}</span>
+            <span className="planner-stop-coords">
+              {pointSummary(point, locale)}
+              {areaName && ` · ${areaName}`}
+            </span>
+          </div>
+          <div className="planner-stop-actions">
+            {kind === "stop" && (
+              <>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  disabled={index === 1}
+                  aria-label={t("stopUp", { number })}
+                  title={t("stopUp", { number })}
+                  onClick={() => editor.moveStop(point.id, -1)}
+                >
+                  <ArrowUp aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  disabled={index === current.stops.length}
+                  aria-label={t("stopDown", { number })}
+                  title={t("stopDown", { number })}
+                  onClick={() => editor.moveStop(point.id, 1)}
+                >
+                  <ArrowDown aria-hidden="true" />
+                </Button>
+              </>
+            )}
+            <Button
+              type="button"
+              size="icon-xs"
+              variant={isEditing ? "secondary" : "ghost"}
+              aria-expanded={isEditing}
+              aria-label={`${t("editCoordinates")}: ${label}`}
+              title={t("editCoordinates")}
+              onClick={() => setEditingId(isEditing ? null : point.id)}
+            >
+              <Pencil aria-hidden="true" />
+            </Button>
+            {kind !== "start" && (
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label={kind === "destination" ? t("removeDestination") : t("removeStop", { number })}
+                title={kind === "destination" ? t("removeDestination") : t("removeStop", { number })}
+                onClick={() => {
+                  if (editingId === point.id) setEditingId(null);
+                  editor.remove(point.id);
+                }}
+              >
+                <X aria-hidden="true" />
+              </Button>
+            )}
+          </div>
+        </div>
+        {isEditing && (
+          <div className="planner-stop-editor">
+            {areas && (
+              <label className="planner-field-full">
+                <span>{t("waypointArea")}</span>
+                <select
+                  value={itineraryArea(region, point.area)}
+                  onChange={(event) => editor.update({ ...point, area: Number(event.target.value) })}
+                >
+                  <option value="0">{t("outdoors")}</option>
+                  {focusArea !== 0 && !areas.some((choice) => choice.region === focusArea) && (
+                    <option value={focusArea}>{t("caveRegion", { number: String(focusArea) })}</option>
+                  )}
+                  {areas.map((choice) => (
+                    <option key={choice.region} value={choice.region}>
+                      {choice.name ? `${choice.name} (${choice.region})` : t("caveRegion", { number: String(choice.region) })}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="planner-xyz-grid">
+              {(["x", "y", "z"] as const).map((axis) => (
+                <label key={axis}>
+                  <span>{axis.toUpperCase()}</span>
+                  <input
+                    type="number"
+                    min={-1000000}
+                    max={1000000}
+                    step="any"
+                    value={point[axis]}
+                    aria-label={t("waypointAxis", { point: label, axis: axis.toUpperCase() })}
+                    placeholder={axis === "z" && style !== "manual" ? t("automaticHeight") : undefined}
+                    onChange={(event) => editor.update({ ...point, [axis]: event.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+      </li>
+    );
+  }
+
+  const calcFailed = sameAttempt && (
+    calculation.create.isError
+    || calculation.result.isError
+    || (calculation.status != null && !["queued", "running", "ready"].includes(calculation.status))
+  );
+  const canRetry = Boolean(csrf && current.destination && payload && !calculating && (calcFailed || compile.isError));
+  const destHeadline = current.destination ? pointSummary(current.destination, locale) : t("clickMap");
+
+  return (
+    <aside className="panel route-planner" aria-label={t("routePlanner")} lang={locale}>
+      <div className="planner-head">
+        <div className="planner-head-title">
+          <span className="card-label">{t("routePlanner")}</span>
+          <h3>{reporter} → {destHeadline}</h3>
+        </div>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label={t("close")}
+          title={t("close")}
+          onClick={onClose}
+        >
+          <X aria-hidden="true" />
+        </Button>
+      </div>
+
+      <div className="planner-kpis" aria-live="polite">
+        <div className="planner-kpi">
+          <span>{t("distanceLabel")}</span>
+          <strong>{route ? Math.round(route.distance).toLocaleString(locale) : "—"}</strong>
+        </div>
+        <div className="planner-kpi">
+          <span>{t("timeLabel")}</span>
+          <strong>{route ? formatDuration(route.estimated_seconds, locale) : "—"}</strong>
+        </div>
+        <div className="planner-kpi">
+          <span>{t("teleportsLabel")}</span>
+          <strong>{route ? route.teleports.toLocaleString(locale) : "—"}</strong>
+        </div>
+      </div>
+
+      {route && !route.teleport_steps?.length && (route.estimated_gold != null || route.teleports > 0 || route.wait_ms > 0) && (
+        <div className="planner-fare-line">
+          {(route.estimated_gold != null || route.teleports > 0) && (
+            <span>
+              {route.estimated_gold != null
+                ? t("estimate", { amount: route.estimated_gold.toLocaleString(locale) })
+                : t("unknownTotal")}
+            </span>
+          )}
+          {route.wait_ms > 0 && (
+            <span>{t("waiting", { number: (route.wait_ms / 1000).toLocaleString(locale) })}</span>
+          )}
+        </div>
+      )}
+
+      {!!route?.teleport_steps?.length && (
+        <details className="planner-fares">
+          <summary>
+            <span>{t("fares")} ({route.teleport_steps.length})</span>
+            <span className="planner-fares-summary-meta">
+              {route.estimated_gold != null
+                ? t("estimate", { amount: route.estimated_gold.toLocaleString(locale) })
+                : t("unknownTotal")}
+            </span>
+          </summary>
+          {route.fare_estimate && (
+            <small className="muted">
+              {t("observed", { date: new Date(route.fare_estimate.at * 1000).toLocaleString(locale) })}
+            </small>
+          )}
+          <ol>
+            {route.teleport_steps.map(({ line, source, destination, fare, walk_on_trigger }, idx) => {
+              const arrival = walk_on_trigger ? route.legs[idx + 1]?.[0] : undefined;
+              return (
+                <li key={line}>
+                  <span>{fare?.source_name ?? source} → {fare?.destination_name ?? destination}</span>
+                  {" · "}
+                  <strong>{fare ? t("gold", { amount: fare.gold.toLocaleString(locale) }) : t("unknown")}</strong>
+                  {walk_on_trigger && ` · ${t("walkOnPortal")}`}
+                  {arrival && (
+                    <div className="muted">
+                      {t("portalArrival", {
+                        area: arrival.region == null ? t("outdoors") : t("caveRegion", { number: String(arrival.region) }),
+                        point: `${mapPointFormatter(locale)(arrival)} · Z ${arrival.z.toLocaleString(locale, { maximumFractionDigits: 1 })}`,
+                      })}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </details>
+      )}
+
+      {calculating && (
+        <p className="planner-status" role="status">
+          {style === "manual"
+            ? t("building")
+            : calculation.status
+              ? statusText(calculationStatus(calculation.status, style === "job_ferries" ? "job" : "outdoor"))
+              : statusText(calculationStatus("running", style === "job_ferries" ? "job" : "outdoor"))}
+        </p>
+      )}
+      {!calculating && sameAttempt && calculation.status && calculation.status !== "ready" && !calculation.result.error && (
+        <p className="planner-status" role="status">
+          {statusText(calculationStatus(calculation.status, style === "job_ferries" ? "job" : "outdoor"))}
+        </p>
+      )}
+      {(compile.error || (sameAttempt && (calculation.create.error || calculation.result.error)) || reverse.error || previewScript.error) && (
+        <p className="planner-error" role="alert" lang="en">
+          {(compile.error || calculation.create.error || calculation.result.error || reverse.error || previewScript.error)?.message}
+        </p>
+      )}
+      {queuedReverse && (returnRoute.error
+        ? <p className="planner-error" role="alert" lang="en">{returnRoute.error.message}</p>
+        : returnStatus && <p className="planner-status" role="status">{statusText(calculationStatus(returnStatus, "outdoor"))}</p>)}
+      {route?.preview_only && <p className="planner-status" role="status">{t("walkOnPreview")}</p>}
+      {route && route.skipped_lines.length > 0 && (
+        <p className="planner-status">
+          {t("skipped", {
+            lines: new Intl.ListFormat(locale, { style: "short" }).format(
+              route.skipped_lines.map((line) => line.toLocaleString(locale)),
+            ),
+          })}
+        </p>
+      )}
+      {canRetry && (
+        <Button type="button" size="sm" variant="outline" onClick={() => runCalculation(true)}>
+          <RotateCcw aria-hidden="true" />
+          {t("calculate")}
+        </Button>
+      )}
+
+      <ol className="planner-stops" aria-label={t("editWaypoints")}>
+        {renderPointRow(current.start, 0, "start")}
+        {current.stops.map((stop, idx) => renderPointRow(stop, idx + 1, "stop"))}
+        {current.destination ? (
+          renderPointRow(current.destination, current.stops.length + 1, "destination")
+        ) : (
+          <li className="planner-stop-item">
+            <div className="planner-stop-row">
+              <span className="planner-dot planner-dot-destination" aria-hidden="true" />
+              <button
+                type="button"
+                className="planner-stop-placeholder"
+                onClick={() => setClickTarget("destination")}
+              >
+                <span className="planner-stop-title">{mapText("destination")}</span>
+                <span className="planner-stop-coords">{t("clickMap")}</span>
+              </button>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label={t("enterDestination")}
+                title={t("enterDestination")}
+                onClick={() => {
+                  editor.place("destination", origin, undefined, style !== "manual");
+                  setEditingId("destination");
+                }}
+              >
+                <Pencil aria-hidden="true" />
+              </Button>
+            </div>
+          </li>
+        )}
+      </ol>
+
+      {(current.destination || current.stops.length > 0 || editor.canUndo || route) && (
+        <div className="planner-mini-actions">
+          <Button type="button" size="xs" variant="ghost" onClick={route ? onFit : onFitWaypoints}>
+            <Maximize2 aria-hidden="true" />
+            {t("fit")}
+          </Button>
+          {current.destination && (
+            <Button type="button" size="xs" variant="ghost" onClick={editor.reverse}>
+              <ArrowLeftRight aria-hidden="true" />
+              {t("reverseWaypoints")}
+            </Button>
+          )}
+          {editor.canUndo && (
+            <Button type="button" size="xs" variant="ghost" onClick={editor.undo}>
+              <Undo2 aria-hidden="true" />
+              {t("undo")}
+            </Button>
+          )}
+          {(current.destination || current.stops.length > 0 || route) && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              aria-label={t("clearWaypoints")}
+              title={t("clearWaypoints")}
+              onClick={() => {
+                setEditingId(null);
+                setBeforeReverse(null);
+                setQueuedReverse(null);
+                lastDispatched.current = null;
+                onClear();
+              }}
+            >
+              <Trash2 aria-hidden="true" />
+              {t("clear")}
+            </Button>
+          )}
+        </div>
+      )}
+
+      <div className="segmented planner-destination-mode" role="group" aria-label={t("scriptDestination")}>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-pressed={current.training}
+          onClick={() => editor.change((plan) => ({ ...plan, training: true }))}
+        >
+          {t("train")}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-pressed={!current.training}
+          onClick={() => editor.change((plan) => ({ ...plan, training: false }))}
+        >
+          {t("walk")}
+        </Button>
+      </div>
+
+      {current.training && (
+        <div className="planner-training-box">
+          <label className="planner-field-inline">
+            <span>{t("trainingRadius")}</span>
+            <input
+              type="number"
+              min={0}
+              max={1000}
+              step={1}
+              placeholder={t("profileRadius")}
+              value={current.radius}
+              onChange={(event) => {
+                const radius = event.target.value;
+                editor.change((plan) => ({ ...plan, radius }));
+              }}
+            />
+          </label>
+          <small className="muted">{t("trainingHelp")}</small>
+        </div>
+      )}
+
+      <div className="planner-export">
+        <Button
+          type="button"
+          className="planner-copy-btn"
+          disabled={!exportable || busy}
+          onClick={copyScript}
+        >
+          {copyStatus === "copied" ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+          {copyStatus === "copied" ? t("copied") : t("copy")}
+        </Button>
+        <div className="planner-action-row">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!exportable || busy || !session.data?.csrf_token || !!session.data?.user?.locked}
+            onClick={() => setSaveOpen(true)}
+          >
+            <Save aria-hidden="true" />
+            {t("saveScript")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => setLoadOpen(true)}
+          >
+            <FolderOpen aria-hidden="true" />
+            {t("load")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!exportable || busy}
+            onClick={download}
+          >
+            <Download aria-hidden="true" />
+            {t("download")}
+          </Button>
+        </div>
+        {copyStatus === "copyUnavailable" && <p className="planner-status" role="status">{t("copyUnavailable")}</p>}
+        {exportable && !fromWaypoints && route && route.skipped_lines.length === 0 && route.legs.flat().length >= 2 && (
+          <div className="actions">
+            <Button type="button" size="sm" variant="outline" disabled={busy || !csrf} onClick={reverseExternalRoute}>
+              <ArrowLeftRight aria-hidden="true" />
+              {t("reverse")}
+            </Button>
+            {beforeReverse && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setScript(beforeReverse.script);
+                  onPreview(beforeReverse.preview);
+                  setBeforeReverse(null);
+                }}
+              >
+                {t("undoReverse")}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="planner-section">
+        <div className="planner-click-group">
+          <span className="planner-section-label">{t("clickSets")}</span>
+          <div className="planner-click-radios" role="radiogroup" aria-label={t("clickSets")}>
+            {(
+              [
+                ["destination", mapText("destination")],
+                ["stop", t("stopLabel")],
+                ["start", mapText("start")],
+              ] as const
+            ).map(([target, label]) => {
+              const active = clickTarget === target;
+              const disabled = target === "stop" && current.stops.length >= maxStops;
+              return (
+                <Button
+                  key={target}
+                  type="button"
+                  size="sm"
+                  role="radio"
+                  aria-checked={active}
+                  variant="outline"
+                  className="planner-click-radio"
+                  data-kind={target}
+                  disabled={disabled}
+                  onClick={() => setClickTarget(target)}
+                >
+                  <span className={`planner-dot planner-dot-${target}`} aria-hidden="true" />
+                  {label}
+                </Button>
+              );
+            })}
+          </div>
+        </div>
+
+        {(walking || allowTeleports || jobFerries) && (
+          <label className="planner-field-full">
+            <span>{t("mode")}</span>
+            <select value={style} onChange={(event) => setStyle(event.target.value as WaypointStyle)}>
+              {allowTeleports && <option value="allow_teleports">{t("allowTeleports")}</option>}
+              {walking && <option value="walking">{t("walking")}</option>}
+              {jobFerries && <option value="job_ferries">{t("jobFerries")}</option>}
+              <option value="manual">{t("manualWaypoints")}</option>
+            </select>
+          </label>
+        )}
+
+        {mixedAreas && areas === null && (
+          <p className="planner-status" role="status">{t("regionsNeedTeleports")}</p>
+        )}
+
+        <p className="planner-hint">{t("dragHint")}</p>
+
+        <div>
+          <Button type="button" size="sm" variant="outline" onClick={() => setPasteOpen(true)}>
+            <ClipboardPaste aria-hidden="true" />
+            {t("pasteScript")}
+          </Button>
+        </div>
+      </div>
+
+      <SaveRouteDialog
+        open={saveOpen}
+        onOpenChange={setSaveOpen}
+        character={character}
+        script={script}
+        fareSource={route?.fare_estimate?.source}
+        canSave={exportable}
+        busy={busy}
+      />
+      <LoadRouteDialog
+        open={loadOpen}
+        onOpenChange={setLoadOpen}
+        character={character}
+        busy={busy}
+        onLoad={(id) => loadOrPreview(id)}
+      />
+      <PasteRouteDialog
+        open={pasteOpen}
+        onOpenChange={setPasteOpen}
+        script={script}
+        onChange={(value) => {
+          setScript(value);
+          previewScript.reset();
+        }}
+        onSubmit={() => loadOrPreview(script)}
+        onClear={() => {
+          setScript("");
+          previewScript.reset();
+          onPreview(null);
+        }}
+        busy={busy}
+        error={previewScript.error}
+      />
+    </aside>
+  );
+}

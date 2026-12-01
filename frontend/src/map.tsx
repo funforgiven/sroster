@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Menu } from "@base-ui/react/menu";
+import { Popover } from "@base-ui/react/popover";
+import { Layers as LayersIcon, Route as RouteIcon } from "lucide-react";
 import { useSession } from "./lib/session";
 import { Link } from "@tanstack/react-router";
 import { api, type Character } from "./lib/api";
 import { useParty } from "./lib/party";
 import { Button } from "./components/ui/button";
-import { RouteScript, type RoutePreview } from "./route-preview";
+import type { RoutePreview } from "./route-preview";
+import { RoutePlanner } from "./route-planner";
 import { Gameplay } from "./gameplay";
-import type { DestinationDraft } from "./native-route";
 import { coordinates, maxStops, orderedPoints, useWaypointPlan, type CaveChoice, type Coordinates, type Placement,
   type WaypointDraft, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
@@ -18,6 +20,7 @@ import { inMapArea, itineraryArea, outdoorRegion, panOffset, routePointArea, rou
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
+import { routeCopy } from "./lib/route-copy";
 import { useMapPositions } from "./lib/map-positions";
 import type { Organization } from "./roster-organization";
 import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
@@ -58,11 +61,6 @@ type RoutePlannerControl = {
   setOpen: (open: boolean) => void;
 };
 const layerKeys = ["party", "players", "monsters", "npcs", "drops"] as const satisfies readonly Layer[];
-const placementLabels = {
-  start: ["placeStart", "chooseStart"],
-  stop: ["placeStop", "chooseStop"],
-  destination: ["placeDestination", "chooseDestination"],
-} as const;
 const dropCopy = {
   blue: ["Blue attributes", "Mavi özellikler", "Blaue Attribute", "Atributos azules", "Atributos azuis"],
   pickable: ["Can pick up", "Alınabilir", "Kann aufgehoben werden", "Se puede recoger", "Pode ser recolhido"],
@@ -139,6 +137,7 @@ function Scene({
   const visual = (member: Located) => member.online ? positions.visual(member.id) ?? member : member;
   const locale = useLocale();
   const t = useCopy(mapCopy);
+  const routeText = useCopy(routeCopy);
   const coordinatesLabel = mapPointFormatter(locale);
   const relativeTime = new Intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" });
   const dropText = useCopy(dropCopy);
@@ -148,14 +147,10 @@ function Scene({
   const [selectedEvent, setSelectedEvent] = useState<number>();
   const [preview, setPreview] = useState<{ route: RoutePreview; source?: WaypointPlan } | null>(null);
   const [areaSelection, setAreaSelection] = useState<{ route: RoutePreview; area: number } | null>(null);
-  const [destination, setDestination] = useState<DestinationDraft>({
-    region: String(focus.region),
-    x: "",
-    y: "",
-  });
-  const [picking, setPicking] = useState<Placement | "native" | null>(null);
+  const [clickTarget, setClickTarget] = useState<Placement>("destination");
   const [localPlanning, setLocalPlanning] = useState(false);
   const planning = routePlanner?.open ?? localPlanning;
+  const setPlanningOpen = routePlanner?.setOpen ?? setLocalPlanning;
   const origin = { x: focus.x, y: focus.y, z: typeof focus.z === "number" ? focus.z : 0 };
   const editor = useWaypointPlan(origin);
   const route = preview && (!preview.source || preview.source === editor.current) ? preview.route : null;
@@ -205,9 +200,6 @@ function Scene({
     setPreferredWaypointStyle(style);
     setPreview((current) => current?.source ? null : current);
   }
-  const canCalculate =
-    focus.online && !!session.data?.user &&
-    (focus.route_walk === true || focus.route_teleports === true || jobFerries);
   const [hidden, setHidden] = useState<number[]>([]);
   const cache = useQueryClient();
   const updateLayer = useMutation({
@@ -391,14 +383,6 @@ function Scene({
   }, []);
   const projectX = (x: number) => 400 + (x - cx) * factor,
     projectY = (y: number) => 200 - (y - cy) * factor;
-  const hasDestination =
-    showLive && canCalculate &&
-    destination.region !== "" &&
-    destination.x !== "" &&
-    destination.y !== "" &&
-    Number.isFinite(Number(destination.x)) &&
-    Number.isFinite(Number(destination.y)) &&
-    inMapArea(focus, { region: Number(destination.region), x: Number(destination.x), y: Number(destination.y) });
   function mapper(svg: SVGSVGElement) {
     const project = screenToSvg(svg);
     if (!project) return null;
@@ -408,17 +392,13 @@ function Scene({
     };
   }
   function choosePoint(event: MouseEvent<SVGSVGElement>) {
-    if (!showLive || moved.current || !picking) return;
+    if (!showLive || moved.current || !planning) return;
+    if (event.target instanceof Element && event.target.closest(".map-waypoints")) return;
+    if (clickTarget === "stop" && editor.current.stops.length >= maxStops) return;
     const world = mapper(event.currentTarget);
     if (!world) return;
     const point = world(event.clientX, event.clientY);
-    if (picking === "native") {
-      if (!canCalculate) return;
-      const region = outdoorRegion(focus.x, focus.y) === focus.region
-        ? outdoorRegion(point.x, point.y) ?? focus.region : focus.region;
-      setDestination({ region: String(region), x: String(point.x), y: String(point.y) });
-    } else if (planning) placeWaypoint(picking, point);
-    setPicking(null);
+    placeWaypoint(clickTarget, point);
     setContext(null);
   }
   function startDrag(event: PointerEvent<SVGElement>, point?: WaypointDraft, before?: string) {
@@ -480,7 +460,6 @@ function Scene({
         const point = active.world(event.clientX, event.clientY);
         if (active.point) editor.update({ ...active.point, x: String(point.x), y: String(point.y) });
         else placeWaypoint("stop", point, active.before);
-        setPicking(null);
       }
       drag.current = null;
       setDragPoint(null);
@@ -561,6 +540,128 @@ function Scene({
     const name = caveChoices?.find((choice) => choice.region === area)?.name;
     return name ? `${name} (${area})` : t("region", { id: String(area) });
   }
+  const layerControls = (
+    <>
+      <fieldset
+        disabled={
+          !preferences.data ||
+          updateLayer.isPending ||
+          updateEvents.isPending ||
+          !!session.data?.user?.locked
+        }
+      >
+        <legend>{t("layers")}</legend>
+        <label>
+          <input
+            type="checkbox"
+            checked={shown("characters")}
+            onChange={(e) =>
+              updateLayer.mutate({
+                layer: "characters",
+                visible: e.target.checked,
+              })
+            }
+          />{" "}
+          {t("partyPositions")}
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={rings}
+            onChange={(e) =>
+              updateLayer.mutate({
+                layer: "training_radius",
+                visible: e.target.checked,
+              })
+            }
+          />{" "}
+          {t("trainingRadius")}
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={labels}
+            onChange={(e) =>
+              updateLayer.mutate({
+                layer: "names",
+                visible: e.target.checked,
+              })
+            }
+          />{" "}
+          {t("names")}
+        </label>
+        {layerKeys.map((k) => (
+          <label key={k}>
+            <input
+              type="checkbox"
+              checked={visibleLayers.includes(k)}
+              onChange={(e) =>
+                updateLayer.mutate({ layer: k, visible: e.target.checked })
+              }
+            />
+            <span className={`map-key ${k}`}>{t(k)}</span>
+            <small>
+              {layerMarkers(k)?.length.toLocaleString(locale) ?? t("unavailable")}
+            </small>
+          </label>
+        ))}
+      </fieldset>
+      {eventSettings?.visible && <EventFilters settings={eventSettings}
+        update={updateEvents.mutate} disabled={updateEvents.isPending || updateLayer.isPending || !!session.data?.user?.locked} />}
+      {radar && <fieldset>
+        <legend>{radarText("radar")}</legend>
+        {radar.groups.length > 0 && <label>{radarText("source")}
+          <select value={group} onChange={(event) => radar.select(event.target.value)}>
+            <option value="">{radarText("focus")}</option>
+            {radar.groups.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>}
+        <label title={!canSample ? radarText("unavailable") : undefined}>
+          <input type="checkbox" checked={sampling} disabled={!canSample || !csrf}
+            onChange={(event) => radar.setSampling(event.target.checked)} />
+          {radarText("sample")}
+        </label>
+        {radar.sampling && !canSample && <p>{radarText("unavailable")}</p>}
+        {sampling && radarRequestError && <p role="alert">{radarRequestError}</p>}
+        {group && (groupRadar.isError ? <p role="alert">{groupRadar.error.message}</p>
+          : groupRadar.isPending ? <p role="status">{radarText("loading")}</p>
+          : radarReporters.length ? <details>
+            <summary>{radarText("recent")} ({radarReporters.length.toLocaleString(locale)})</summary>
+            <ul>{radarReporters.map(({ id, name, at }) => <li key={id}>
+              {name} · <time dateTime={new Date(at * 1000).toISOString()}>
+                {new Date(at * 1000).toLocaleTimeString(locale)}
+              </time>
+            </li>)}</ul>
+          </details> : <p>{radarText("empty")}</p>)}
+        {radarSnapshot?.truncated && <p>{radarText("limited")}</p>}
+      </fieldset>}
+      <fieldset>
+        <legend>{t("characters")}</legend>
+        {members.map((c) => (
+          <label key={c.id}>
+            <input
+              type="checkbox"
+              checked={!hidden.includes(c.id)}
+              onChange={(e) =>
+                setHidden((v) =>
+                  e.target.checked
+                    ? v.filter((id) => id !== c.id)
+                    : [...v, c.id],
+                )
+              }
+            />
+            {c.name}
+          </label>
+        ))}
+      </fieldset>
+    </>
+  );
+  function togglePlanner(nextOpen: boolean) {
+    setPlanningOpen(nextOpen);
+    setContext(null);
+    if (nextOpen) setClickTarget("destination");
+    else if (fit === "waypoints") center(route ? "route" : "focus");
+  }
   return (
     <>
       <div className="map-heading">
@@ -583,21 +684,31 @@ function Scene({
           {showLive && worldEvents && <Button variant="outline" aria-pressed={eventSettings?.visible ?? false}
             disabled={!eventSettings || updateLayer.isPending || updateEvents.isPending || !!session.data?.user?.locked}
             onClick={() => updateEvents.mutate({ visible: !eventSettings?.visible })}>{t("events")}</Button>}
-          {showLive && canCalculate && (
+          {showLive && planning && (
+            <Popover.Root>
+              <Popover.Trigger render={<Button variant="outline" />}>
+                <LayersIcon aria-hidden="true" />
+                {t("layers")}
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Positioner className="layout-popover-position" sideOffset={6} align="end">
+                  <Popover.Popup className="layout-popover-popup map-layers-popover">
+                    <div className="map-controls">{layerControls}</div>
+                  </Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            </Popover.Root>
+          )}
+          {(planning || !routePlanner?.chooseReporter) && (
             <Button
-              variant="outline"
-              aria-pressed={picking === "native"}
-              onClick={() => setPicking(picking === "native" ? null : "native")}
+              variant={planning ? "default" : "outline"}
+              aria-expanded={planning}
+              onClick={() => togglePlanner(!planning)}
             >
-              {t("pickDestination")}
+              <RouteIcon aria-hidden="true" />
+              {t(planning ? "closePlanner" : "planRoute")}
             </Button>
           )}
-          {(planning || !routePlanner?.chooseReporter) && <Button variant="outline" aria-expanded={planning} onClick={() => {
-            (routePlanner?.setOpen ?? setLocalPlanning)(!planning);
-            setPicking(null);
-            setContext(null);
-            if (planning && fit === "waypoints") center(route ? "route" : "focus");
-          }}>{t(planning ? "closeWaypoints" : "planWaypoints")}</Button>}
           <Button
             variant="outline"
             onClick={() => {
@@ -630,7 +741,6 @@ function Scene({
         <select value={inspectedArea ?? ""} onChange={(event) => {
           const value = event.target.value;
           setAreaSelection(value === "" ? null : { route, area: Number(value) });
-          setPicking(null);
           setContext(null);
           center("route");
         }}>
@@ -639,39 +749,30 @@ function Scene({
             <option key={area} value={area}>{routeAreaLabel(area)}</option>)}
         </select>
       </label>}
-      {showLive && planning && <div className="actions" role="group" aria-label={t("placement")}>
-        {(["start", "stop", "destination"] as const).map((target) => <Button key={target} variant="outline"
-          aria-pressed={picking === target} disabled={target === "stop" && editor.current.stops.length >= maxStops}
-          onClick={() => { setPicking(picking === target ? null : target); setContext(null); }}>{t(placementLabels[target][0])}</Button>)}
-      </div>}
-      {showLive && picking && (
-        <p role="status">
-          {t(placementLabels[picking === "native" ? "destination" : picking][1])}
-        </p>
-      )}
-      {showLive && planning && context && <div className="actions" role="group" aria-label={t("waypointActions")} onKeyDown={(event) => {
+      {showLive && planning && context && <div className="actions map-context-bar" role="group" aria-label={t("waypointActions")} onKeyDown={(event) => {
         if (event.key === "Escape") setContext(null);
       }}>
-        <Button variant="outline" onClick={() => { placeWaypoint("start", context.point); setContext(null); setPicking(null); }}>{t("startHere")}</Button>
-        <Button variant="outline" disabled={editor.current.stops.length >= maxStops} onClick={() => {
-          placeWaypoint("stop", context.point, context.id); setContext(null); setPicking(null);
+        <Button size="sm" variant="outline" onClick={() => { placeWaypoint("start", context.point); setContext(null); }}>{t("startHere")}</Button>
+        <Button size="sm" variant="outline" disabled={editor.current.stops.length >= maxStops} onClick={() => {
+          placeWaypoint("stop", context.point, context.id); setContext(null);
         }}>{t("stopHere")}</Button>
-        <Button variant="outline" onClick={() => {
-          placeWaypoint("destination", context.point); setContext(null); setPicking(null);
+        <Button size="sm" variant="outline" onClick={() => {
+          placeWaypoint("destination", context.point); setContext(null);
         }}>{t("endHere")}</Button>
-        {context.id && context.id !== "start" && <Button variant="outline" onClick={() => {
-          editor.remove(context.id!); setContext(null); setPicking(null);
+        {context.id && context.id !== "start" && <Button size="sm" variant="outline" onClick={() => {
+          editor.remove(context.id!); setContext(null);
         }}>{t("removeWaypoint")}</Button>}
-        <Button variant="outline" onClick={() => setContext(null)}>{t("closeWaypointActions")}</Button>
+        <Button size="sm" variant="ghost" onClick={() => setContext(null)}>{t("closeWaypointActions")}</Button>
       </div>}
-      <div className={showLive ? "map-grid" : "map-grid map-grid-full"}>
-        <div className="map-canvas">
-          <svg
+      <div className={planning ? "map-grid map-grid-planning" : showLive ? "map-grid" : "map-grid map-grid-full"}>
+        <div className="map-main-col">
+          <div className="map-canvas">
+            <svg
             ref={svgRef}
             viewBox="0 0 800 400"
             role="img"
             className={
-              panning ? "map-panning" : picking ? "map-picking-destination" : "map-interactive"
+              panning ? "map-panning" : planning && showLive ? "map-picking-destination" : "map-interactive"
             }
             onClick={choosePoint}
             onContextMenu={pickFromMenu}
@@ -757,16 +858,6 @@ function Scene({
               cx={projectX(circle.x)} cy={projectY(circle.y)} r={circle.radius * factor}>
               <title>{t("trainingDestinationRadius", { radius: circle.radius.toLocaleString(locale) })}</title>
             </circle>}
-            {hasDestination && (
-              <circle
-                className="map-destination"
-                r={6}
-                cx={projectX(Number(destination.x))}
-                cy={projectY(Number(destination.y))}
-              >
-                <title>{t("destinationPoint")} · {coordinatesLabel({ x: Number(destination.x), y: Number(destination.y) })}</title>
-              </circle>
-            )}
             {showLive && visibleLayers.flatMap((kind) =>
               (layerMarkers(kind) ?? [])
                 .map((m, i) => (
@@ -815,226 +906,157 @@ function Scene({
                 </g>
               ))}
             {showLive && <MapEventPins markers={eventMarkers} selected={activeEvent} projectX={projectX} projectY={projectY}
-              focus={picking ? null : centerEvent} />}
-            <g className="map-waypoints">
+              focus={planning ? null : centerEvent} />}
+            <g className="map-waypoints" data-solved={plottedLegs.length > 0 || undefined}>
               {points.slice(1).map((point, i) => point.index === points[i].index + 1 && <line key={point.draft.id}
                 x1={projectX(points[i].x)} y1={projectY(points[i].y)} x2={projectX(point.x)} y2={projectY(point.y)}
                 onPointerDown={editor.current.stops.length < maxStops ? (event) => startDrag(event, undefined, point.draft.id) : undefined} />)}
-              {points.map(({ x, y, draft, index }) => <circle key={draft.id} data-route-point={draft.id}
-                cx={projectX(x)} cy={projectY(y)} r={7} onPointerDown={(event) => startDrag(event, draft)}>
-                <title>{mapWaypointLabel(draft.id, index, locale)} · {coordinatesLabel({ x, y })}</title>
-              </circle>)}
-              {dragPoint && <circle className="map-drag-point" cx={projectX(dragPoint.x)} cy={projectY(dragPoint.y)} r={7} />}
+              {points.map(({ x, y, draft, index }) => {
+                const kind = draft.id === "start" ? "start" : draft.id === "destination" ? "destination" : "stop";
+                const px = projectX(x);
+                const py = projectY(y);
+                return (
+                  <g key={draft.id} className="map-waypoint-pin" data-kind={kind} data-route-point={draft.id}
+                    transform={`translate(${px} ${py})`}
+                    onPointerDown={(event) => startDrag(event, draft)}>
+                    <title>{mapWaypointLabel(draft.id, index, locale)} · {coordinatesLabel({ x, y })}</title>
+                    <circle r={kind === "stop" ? 8 : 7.5} />
+                    {kind === "stop" && (
+                      <text textAnchor="middle" dominantBaseline="central" aria-hidden="true">{index}</text>
+                    )}
+                  </g>
+                );
+              })}
+              {dragPoint && <circle className="map-drag-point" cx={projectX(dragPoint.x)} cy={projectY(dragPoint.y)} r={8} />}
             </g>
-          </svg>
+            </svg>
+          </div>
+          {(preferences.error || updateLayer.error) && (
+            <p role="alert">{(preferences.error || updateLayer.error)?.message}</p>
+          )}
+          {showLive && !group && frame.isError && <p role="alert">{frame.error.message}</p>}
+          {updateEvents.error && <p role="alert">{updateEvents.error.message}</p>}
+          <div className="actions map-pan">
+            {(
+              [
+                ["west", -1, 0],
+                ["north", 0, 1],
+                ["south", 0, -1],
+                ["east", 1, 0],
+              ] as const
+            ).map(([name, x, y]) => (
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label={t("pan", { direction: t(name) })}
+                key={name}
+                onClick={() => pan(x, y)}
+              >
+                {t(name)}
+              </Button>
+            ))}
+            <span>
+              {t("centerGrid", { point: coordinatesLabel({ x: cx, y: cy }), step: tick.toLocaleString(locale) })}
+            </span>
+          </div>
+          {showLive && eventSettings?.visible && (eventFeed.error ? <p role="alert">{eventFeed.error.message}</p>
+            : <MapEventList markers={eventMarkers} selected={activeEvent} focus={centerEvent}
+              loading={eventFeed.isLoading} truncated={!!eventFrame?.truncated} />)}
         </div>
-        {showLive && <aside className="map-controls">
-          <fieldset
-            disabled={
-              !preferences.data ||
-              updateLayer.isPending ||
-              updateEvents.isPending ||
-              !!session.data?.user?.locked
-            }
-          >
-            <legend>{t("layers")}</legend>
-            <label>
-              <input
-                type="checkbox"
-                checked={shown("characters")}
-                onChange={(e) =>
-                  updateLayer.mutate({
-                    layer: "characters",
-                    visible: e.target.checked,
-                  })
-                }
-              />{" "}
-              {t("partyPositions")}
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={rings}
-                onChange={(e) =>
-                  updateLayer.mutate({
-                    layer: "training_radius",
-                    visible: e.target.checked,
-                  })
-                }
-              />{" "}
-              {t("trainingRadius")}
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={labels}
-                onChange={(e) =>
-                  updateLayer.mutate({
-                    layer: "names",
-                    visible: e.target.checked,
-                  })
-                }
-              />{" "}
-              {t("names")}
-            </label>
-            {layerKeys.map((k) => (
-              <label key={k}>
-                <input
-                  type="checkbox"
-                  checked={visibleLayers.includes(k)}
-                  onChange={(e) =>
-                    updateLayer.mutate({ layer: k, visible: e.target.checked })
-                  }
-                />
-                <span className={`map-key ${k}`}>{t(k)}</span>
-                <small>
-                  {layerMarkers(k)?.length.toLocaleString(locale) ?? t("unavailable")}
-                </small>
-              </label>
-            ))}
-          </fieldset>
-          {eventSettings?.visible && <EventFilters settings={eventSettings}
-            update={updateEvents.mutate} disabled={updateEvents.isPending || updateLayer.isPending || !!session.data?.user?.locked} />}
-          {radar && <fieldset>
-            <legend>{radarText("radar")}</legend>
-            {radar.groups.length > 0 && <label>{radarText("source")}
-              <select value={group} onChange={(event) => radar.select(event.target.value)}>
-                <option value="">{radarText("focus")}</option>
-                {radar.groups.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-              </select>
-            </label>}
-            <label title={!canSample ? radarText("unavailable") : undefined}>
-              <input type="checkbox" checked={sampling} disabled={!canSample || !csrf}
-                onChange={(event) => radar.setSampling(event.target.checked)} />
-              {radarText("sample")}
-            </label>
-            {radar.sampling && !canSample && <p>{radarText("unavailable")}</p>}
-            {sampling && radarRequestError && <p role="alert">{radarRequestError}</p>}
-            {group && (groupRadar.isError ? <p role="alert">{groupRadar.error.message}</p>
-              : groupRadar.isPending ? <p role="status">{radarText("loading")}</p>
-              : radarReporters.length ? <details>
-                <summary>{radarText("recent")} ({radarReporters.length.toLocaleString(locale)})</summary>
-                <ul>{radarReporters.map(({ id, name, at }) => <li key={id}>
-                  {name} · <time dateTime={new Date(at * 1000).toISOString()}>
-                    {new Date(at * 1000).toLocaleTimeString(locale)}
-                  </time>
-                </li>)}</ul>
-              </details> : <p>{radarText("empty")}</p>)}
-            {radarSnapshot?.truncated && <p>{radarText("limited")}</p>}
-          </fieldset>}
-          <fieldset>
-            <legend>{t("characters")}</legend>
-            {members.map((c) => (
-              <label key={c.id}>
-                <input
-                  type="checkbox"
-                  checked={!hidden.includes(c.id)}
-                  onChange={(e) =>
-                    setHidden((v) =>
-                      e.target.checked
-                        ? v.filter((id) => id !== c.id)
-                        : [...v, c.id],
-                    )
-                  }
-                />
-                {c.name}
-              </label>
-            ))}
-          </fieldset>
-        </aside>}
-      </div>
-      {(preferences.error || updateLayer.error) && (
-        <p role="alert">{(preferences.error || updateLayer.error)?.message}</p>
-      )}
-      {showLive && !group && frame.isError && <p role="alert">{frame.error.message}</p>}
-      {updateEvents.error && <p role="alert">{updateEvents.error.message}</p>}
-      {showLive && eventSettings?.visible && (eventFeed.error ? <p role="alert">{eventFeed.error.message}</p>
-        : <MapEventList markers={eventMarkers} selected={activeEvent} focus={centerEvent}
-          loading={eventFeed.isLoading} truncated={!!eventFrame?.truncated} />)}
-      <div className="actions map-pan">
-        {(
-          [
-            ["west", -1, 0],
-            ["north", 0, 1],
-            ["south", 0, -1],
-            ["east", 1, 0],
-          ] as const
-        ).map(([name, x, y]) => (
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label={t("pan", { direction: t(name) })}
-            key={name}
-            onClick={() => pan(x, y)}
-          >
-            {t(name)}
-          </Button>
-        ))}
-        <span>
-          {t("centerGrid", { point: coordinatesLabel({ x: cx, y: cy }), step: tick.toLocaleString(locale) })}
-        </span>
-      </div>
-      <RouteScript
-        character={focus.id}
-        fromWaypoints={preview?.source != null}
-        waypoints={planning ? { reporter: focus.name, region: focus.region, origin, editor, style: waypointStyle, setStyle: setWaypointStyle,
-          walking: waypointWalking, allowTeleports, caveChoices, jobFerries, onFit: () => center("waypoints"),
-          onClear: () => { editor.clear(); setPicking(null); setContext(null); } } : undefined}
-        native={
-          canCalculate
-            ? {
-                origin: focus,
-                walking: focus.route_walk === true,
-                worldWalking: focus.route_walk_world === true,
-                teleports: focus.route_teleports === true,
-                jobFerries,
-                destination,
-                setDestination,
-              }
-            : undefined
-        }
-        script={draft}
-        setScript={onDraft}
-        route={route}
-        onPreview={(next, source) => {
-          setPreview(next ? { route: next, source } : null);
-          setAreaSelection(null);
-          if (next || fit === "route") center(next ? "route" : "focus");
-        }}
-        onFit={() => center("route")}
-      />
-      <div className="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>{t("character")}</th>
-              <th>{t("position")}</th>
-              <th>{t("trainingCenter")}</th>
-              <th>{t("radius")}</th>
-              <th>{t("lastReport")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {members.map((c) => {
-              const a = camp(c, focus);
-              return (
-                <tr key={c.id}>
-                  <td>
-                    <Link to="/characters/$id" params={{ id: String(c.id) }}>
-                      {c.name}
-                    </Link>
-                  </td>
-                  <td>
-                    {coordinatesLabel(c)}
-                  </td>
-                  <td>{a ? coordinatesLabel(a) : "—"}</td>
-                  <td>{a?.r.toLocaleString(locale) ?? "—"}</td>
-                  <td>{relativeTime.format(-Math.max(0, at - c.received_at), "second")}</td>
+        {planning ? (
+          <RoutePlanner
+            character={focus.id}
+            reporter={focus.name}
+            region={focus.region}
+            origin={origin}
+            editor={editor}
+            style={waypointStyle}
+            setStyle={setWaypointStyle}
+            walking={waypointWalking}
+            allowTeleports={allowTeleports}
+            caveChoices={caveChoices}
+            jobFerries={jobFerries}
+            clickTarget={clickTarget}
+            setClickTarget={setClickTarget}
+            script={draft}
+            setScript={onDraft}
+            route={route}
+            fromWaypoints={preview?.source != null}
+            onPreview={(next, source) => {
+              setPreview(next ? { route: next, source } : null);
+              setAreaSelection(null);
+              if (!source && next) center("route");
+            }}
+            onFit={() => center("route")}
+            onFitWaypoints={() => center("waypoints")}
+            onClear={() => {
+              editor.clear();
+              setPreview(null);
+              setAreaSelection(null);
+              onDraft("");
+              setContext(null);
+            }}
+            onClose={() => togglePlanner(false)}
+          />
+        ) : showLive ? (
+          <aside className="map-controls">{layerControls}</aside>
+        ) : null}
+        <div className="map-below stack">
+          {!planning && route && (
+            <div className="row planner-closed-bar" role="status">
+              <span>
+                {routeText("distance", { number: Math.round(route.distance).toLocaleString(locale) })}
+                {" · "}
+                {routeText("duration", { number: Math.round(route.estimated_seconds).toLocaleString(locale) })}
+                {" · "}
+                {routeText(route.teleports === 1 ? "teleport" : "teleports", { number: route.teleports.toLocaleString(locale) })}
+              </span>
+              <div className="actions">
+                <Button size="sm" variant="outline" onClick={() => center("route")}>{routeText("fit")}</Button>
+                <Button size="sm" variant="outline" onClick={() => togglePlanner(true)}>
+                  <RouteIcon aria-hidden="true" />
+                  {routeText("routePlanner")}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => { setPreview(null); setAreaSelection(null); }}>
+                  {routeText("clear")}
+                </Button>
+              </div>
+            </div>
+          )}
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("character")}</th>
+                  <th>{t("position")}</th>
+                  <th>{t("trainingCenter")}</th>
+                  <th>{t("radius")}</th>
+                  <th>{t("lastReport")}</th>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              </thead>
+              <tbody>
+                {members.map((c) => {
+                  const a = camp(c, focus);
+                  return (
+                    <tr key={c.id}>
+                      <td>
+                        <Link to="/characters/$id" params={{ id: String(c.id) }}>
+                          {c.name}
+                        </Link>
+                      </td>
+                      <td>
+                        {coordinatesLabel(c)}
+                      </td>
+                      <td>{a ? coordinatesLabel(a) : "—"}</td>
+                      <td>{a?.r.toLocaleString(locale) ?? "—"}</td>
+                      <td>{relativeTime.format(-Math.max(0, at - c.received_at), "second")}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </>
   );
@@ -1181,62 +1203,71 @@ function FleetMap({
         </div>
       </>}
       <div className="panel" {...viewer.activity}>
-        <MapViewerSettings viewer={viewer} />
+        <div className="row map-toolbar-top">
+          {!viewer.paused && (
+            <div className="actions">
+              <label className="map-inline-field">
+                <span>{t(embedded ? "liveCharacter" : "focusCharacter")}</span>
+                <select
+                  value={focus?.id ?? ""}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setPlanningFor(undefined);
+                    setWorkspace((previous) => ({ ...previous, selected: value ? Number(value) : undefined }));
+                  }}
+                >
+                  {!focus && <option value="">{t("chooseCharacter")}</option>}
+                  {positions.map((c) => (
+                    <option value={c.id} key={c.id}>
+                      {c.server} · {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {!planningFor && routeReporters.length > 1 && (
+                <Menu.Root>
+                  <Menu.Trigger render={<Button variant="outline" />}>
+                    <RouteIcon aria-hidden="true" />
+                    {t("planRoute")}
+                  </Menu.Trigger>
+                  <Menu.Portal>
+                    <Menu.Positioner sideOffset={6} className="theme-positioner">
+                      <Menu.Popup className="theme-menu" aria-label={t("planRoute")}>
+                        {routeReporters.map(({ id, name, server }) => <Menu.Item key={id} className="theme-menu-item"
+                          onClick={() => {
+                            setPlanningFor(id);
+                            setWorkspace((previous) => ({ ...previous, selected: id }));
+                          }}>{server} · {name}</Menu.Item>)}
+                      </Menu.Popup>
+                    </Menu.Positioner>
+                  </Menu.Portal>
+                </Menu.Root>
+              )}
+              {embedded && focus && (
+                <>
+                  <Link to="/characters/$id" params={{ id: String(focus.id) }}>
+                    {t("openCharacter", { name: focus.name })}
+                  </Link>
+                  {canPerform(focus, "run_bot") &&
+                    focus.bot_controls === true &&
+                    session.data?.csrf_token &&
+                    !session.data.user?.locked && (
+                      <Gameplay
+                        key={focus.id}
+                        id={String(focus.id)}
+                        character={focus}
+                        csrf={session.data.csrf_token}
+                        canWrite
+                        variant="compact"
+                      />
+                    )}
+                </>
+              )}
+            </div>
+          )}
+          <MapViewerSettings viewer={viewer} />
+        </div>
         <div hidden={viewer.paused} className="stack">
-          <div className="actions">
-            <label>
-              {t(embedded ? "liveCharacter" : "focusCharacter")}{" "}
-              <select
-                value={focus?.id ?? ""}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setPlanningFor(undefined);
-                  setWorkspace((previous) => ({ ...previous, selected: value ? Number(value) : undefined }));
-                }}
-              >
-                {!focus && <option value="">{t("chooseCharacter")}</option>}
-                {positions.map((c) => (
-                  <option value={c.id} key={c.id}>
-                    {c.server} · {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {routeReporters.length > 0 && <Menu.Root>
-              <Menu.Trigger render={<Button variant="outline" />}>{t("planRoute")}</Menu.Trigger>
-              <Menu.Portal>
-                <Menu.Positioner sideOffset={6} className="theme-positioner">
-                  <Menu.Popup className="theme-menu" aria-label={t("planRoute")}>
-                    {routeReporters.map(({ id, name, server }) => <Menu.Item key={id} className="theme-menu-item"
-                      onClick={() => {
-                        setPlanningFor(id);
-                        setWorkspace((previous) => ({ ...previous, selected: id }));
-                      }}>{server} · {name}</Menu.Item>)}
-                  </Menu.Popup>
-                </Menu.Positioner>
-              </Menu.Portal>
-            </Menu.Root>}
-            {embedded && focus && (
-              <>
-                <Link to="/characters/$id" params={{ id: String(focus.id) }}>
-                  {t("openCharacter", { name: focus.name })}
-                </Link>
-                {canPerform(focus, "run_bot") &&
-                  focus.bot_controls === true &&
-                  session.data?.csrf_token &&
-                  !session.data.user?.locked && (
-                    <Gameplay
-                      key={focus.id}
-                      id={String(focus.id)}
-                      character={focus}
-                      csrf={session.data.csrf_token}
-                      canWrite
-                      variant="compact"
-                    />
-                  )}
-              </>
-            )}
-          </div>
           {focus ? (
             <>
               <Scene
@@ -1250,7 +1281,7 @@ function FleetMap({
                 at={roster.data.now}
                 worldEvents={!embedded}
                 viewer={viewer}
-                routePlanner={{ open: planningFor === focus.id, chooseReporter: routeReporters.length > 0,
+                routePlanner={{ open: planningFor === focus.id, chooseReporter: routeReporters.length > 1,
                   setOpen: (open) => setPlanningFor(open ? focus.id : undefined) }}
                 radar={embedded ? undefined : {
                   groups, selected: radarGroup, sampling: workspace.radarSampling === true,
