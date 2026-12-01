@@ -4016,12 +4016,34 @@ def publish_events(config, report=None, target=None):
         deliver_events(config, scope, at, batch)
 
 
+def console_skill_name(report, raw, mastery=False):
+    try:
+        name = social_label(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        return None
+    if mastery:
+        names = report.get("masteries", {})
+    else:
+        activity = report.get("activity") or {}
+        learned = (activity.get("mastery") or {}).get("skills") or []
+        names = (row.get("name") for row in learned)
+    return name if name and name in names else None
+
+
 class GoldLog:
     """Tail the active character's log for typed gold evidence and optional Console entries."""
     timestamp = rb"\[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] "
     deposit = re.compile(timestamp + rb"Storage: Storing \[([1-9]\d{0,15})\] gold")
     pickup = re.compile(timestamp + rb"Picked ([1-9]\d{0,15}) gold")
     walk = re.compile(timestamp + rb"Script: Walking to (-?\d{1,7}), (-?\d{1,7})")
+    decimal = rb"(0|[1-9]\d{0,2}(?:,\d{3}){1,5}|[1-9]\d{0,15})"
+    bracketed_name = rb"\[([^\[\]\r\n]{1,480})\]"
+    experience = re.compile(timestamp + rb"Gained " + decimal + rb" experience and " + decimal + rb" SP experience")
+    level = re.compile(timestamp + rb"You leveled up!")
+    mastery = re.compile(timestamp + bracketed_name + rb" mastery leveled up to \[([1-9]\d{0,2})\]")
+    skill = re.compile(timestamp + bracketed_name + rb" has been leveled up")
+    return_plugin = re.compile(timestamp + rb"Returning to town due to plugin")
+    town_loaded = re.compile(timestamp + rb"Town: Loaded")
     limit = 128 * 1024
     max_console_batch = 64
     max_console_amount = (1 << 53) - 1
@@ -4037,6 +4059,34 @@ class GoldLog:
     def checkpoint(self, stream, offset):
         stream.seek(max(0, offset - 64))
         return hashlib.sha256(stream.read(min(64, offset))).digest()
+
+    def gameplay_line(self, line, report):
+        match = self.walk.fullmatch(line)
+        if match:
+            x, y = map(int, match.groups())
+            if abs(x) <= 1_000_000 and abs(y) <= 1_000_000:
+                return {"kind": "walk", "x": x, "y": y}
+        match = self.experience.fullmatch(line)
+        if match:
+            amount, sp = (int(field.replace(b",", b"")) for field in match.groups())
+            if max(amount, sp) <= self.max_console_amount:
+                return {"kind": "experience_gain", "amount": amount, "sp": sp}
+        if self.level.fullmatch(line):
+            return {"kind": "character_level_up"}
+        match = self.mastery.fullmatch(line)
+        if match:
+            level = int(match.group(2))
+            if level <= 255:
+                return {"kind": "mastery_level_up", "amount": level,
+                        "label": console_skill_name(report, match.group(1), mastery=True)}
+        match = self.skill.fullmatch(line)
+        if match:
+            return {"kind": "skill_level_up", "label": console_skill_name(report, match.group(1))}
+        if self.return_plugin.fullmatch(line):
+            return {"kind": "return_to_town_plugin"}
+        if self.town_loaded.fullmatch(line):
+            return {"kind": "town_loaded"}
+        return None
 
     def read(self, directory, scope, epoch, report, console=False):
         server, name = report["server"], report["name"]
@@ -4101,11 +4151,9 @@ class GoldLog:
                         if entries is not None and amount <= self.max_console_amount:
                             entries.append({"kind": "gold_pickup", "amount": amount})
                     elif entries is not None:
-                        match = self.walk.fullmatch(line)
-                        if match:
-                            x, y = map(int, match.groups())
-                            if abs(x) <= 1_000_000 and abs(y) <= 1_000_000:
-                                entries.append({"kind": "walk", "x": x, "y": y})
+                        entry = self.gameplay_line(line, report)
+                        if entry is not None:
+                            entries.append(entry)
                 result = {}
                 if 0 < deposit <= 10**16:
                     result["storage_deposit"] = {"from_at": previous_at, "amount": deposit}

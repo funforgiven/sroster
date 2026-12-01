@@ -118,20 +118,20 @@ pub async fn list(
         WHERE {VISIBLE} AND (?2 IS NULL OR c.id=?2)
     ), activity AS (
         SELECT e.id*2 AS sequence,e.at,c.id,c.name,c.server,'event' AS source,e.kind,e.label,e.amount,e.previous,NULL AS status,t.elapsed,
-               NULL AS category,NULL AS x,NULL AS y
+               NULL AS category,NULL AS x,NULL AS y,NULL AS sp
         FROM visible c JOIN character_events e ON e.character=c.id
         LEFT JOIN character_level_times t ON t.event=e.id
         WHERE ?3 AND (c.owned OR e.account IS c.account_id) AND e.at>=unixepoch()-86400
           AND e.private_owner IS NULL AND e.kind NOT IN ('bot_start','bot_stop','no_progress')
         UNION ALL
         SELECT g.rowid*2+1,coalesce(g.completed,g.created),c.id,c.name,c.server,'command',g.action,NULL,NULL,NULL,
-        {RECEIPT_STATUS},NULL,NULL,NULL,NULL
+        {RECEIPT_STATUS},NULL,NULL,NULL,NULL,NULL
         FROM visible c JOIN gameplay_commands g ON g.target=c.id LEFT JOIN command_accounts a ON a.command=g.id
         WHERE ?4 AND (c.owned OR (a.command IS NOT NULL AND a.account IS c.account_id))
           AND (NOT {SHARED_PICK_RECEIPT} OR (c.owned AND g.actor=?1))
           AND coalesce(g.completed,g.created)>=unixepoch()-86400
         UNION ALL
-        SELECT n.id-4503599627370496,n.at,c.id,c.name,c.server,'log',n.kind,NULL,n.amount,NULL,NULL,NULL,n.category,n.x,n.y
+        SELECT n.id-4503599627370496,n.at,c.id,c.name,c.server,'log',n.kind,n.label,n.amount,NULL,NULL,NULL,n.category,n.x,n.y,n.sp
         FROM visible c JOIN native_console_log n ON n.character=c.id AND n.owner=c.owner_id
             AND n.installation=c.installation_id AND n.account IS c.account_id
         JOIN sroster_installation i ON i.id=n.installation AND i.revoked_at IS NULL
@@ -151,6 +151,7 @@ pub async fn list(
                 row["category"] = json!(category);
                 row["x"] = json!(r.get::<_,Option<i64>>(13)?);
                 row["y"] = json!(r.get::<_,Option<i64>>(14)?);
+                if let Some(sp) = r.get::<_,Option<i64>>(15)? { row["sp"] = json!(sp); }
             }
             Ok(row)
         })?;
@@ -225,6 +226,34 @@ mod tests {
         assert_eq!(read(&friend, &after).await.1["events"], json!([rows[0]]));
         assert_eq!(read(&friend, "/api/console?source=log&log_categories=walking").await.1["events"], json!([rows[1]]));
         assert_eq!(read(&friend, "/api/console?source=log&log_categories=").await.1["events"], json!([]));
+        let progress = json!([
+            {"kind":"experience_gain","amount":12345678,"sp":0},
+            {"kind":"character_level_up"},
+            {"kind":"mastery_level_up","label":"Cold","amount":112},
+            {"kind":"skill_level_up"},
+            {"kind":"return_to_town_plugin"},
+            {"kind":"town_loaded"}
+        ]);
+        assert_eq!(publish(at + 2, progress.clone()).await, 204);
+        assert_eq!(publish(at + 2, progress).await, 204);
+        assert_eq!(publish(at + 3, json!([{"kind":"character_level_up","text":"unqualified log text"}])).await, 204);
+        assert_eq!(publish(at + 4, json!([{"kind":"experience_gain","amount":5,"sp":9007199254740992i64}])).await, 204);
+        assert_eq!(publish(at + 5, json!([{"kind":"skill_level_up","label":"Invalid\nlabel"}])).await, 204);
+        let activity = read(&friend, "/api/console?source=log&log_categories=experience,skills").await.1;
+        let activity = activity["events"].as_array().unwrap();
+        assert_eq!(activity.len(), 4);
+        assert_eq!(activity[0]["kind"], "skill_level_up");
+        assert!(activity[0]["label"].is_null());
+        assert_eq!(activity[1]["label"], "Cold");
+        assert_eq!(activity[1]["amount"], 112);
+        assert_eq!(activity[2]["kind"], "character_level_up");
+        assert_eq!(activity[3]["amount"], 12345678);
+        assert_eq!(activity[3]["sp"], 0);
+        let town = read(&friend, "/api/console?source=log&log_categories=town,other").await.1;
+        let town = town["events"].as_array().unwrap();
+        assert_eq!(town.len(), 2);
+        assert_eq!(town[0]["kind"], "town_loaded");
+        assert_eq!(town[1]["kind"], "return_to_town_plugin");
         app.db(|db| {
             let latest: String = db.query_row("SELECT latest FROM sroster_character WHERE id=1", [], |r| r.get(0))?;
             assert!(!latest.contains("native_log"));

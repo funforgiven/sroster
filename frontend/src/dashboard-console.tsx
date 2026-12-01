@@ -10,7 +10,8 @@ const ConsoleChat = lazy(() => import("./console-chat"));
 type Entry =
   | (HistoryEvent & { source: "event" })
   | { id: number; at: number; character: string; source: "log"; kind: string;
-      category: string; amount: number | null; x: number | null; y: number | null }
+      category: string; amount: number | null; x: number | null; y: number | null;
+      label: string | null; sp?: number }
   | {
       id: number;
       at: number;
@@ -57,6 +58,12 @@ function message(e: Entry) {
     if (e.kind === "walk") return `Walking to ${e.x}, ${e.y}`;
     if (e.kind === "gold_pickup") return `Picked up ${e.amount?.toLocaleString()} gold`;
     if (e.kind === "gold_deposit") return `Stored ${e.amount?.toLocaleString()} gold`;
+    if (e.kind === "experience_gain") return `Gained ${e.amount?.toLocaleString()} EXP and ${e.sp?.toLocaleString()} SP`;
+    if (e.kind === "character_level_up") return "Character leveled up";
+    if (e.kind === "mastery_level_up") return `${e.label ?? "Mastery"} reached level ${e.amount}`;
+    if (e.kind === "skill_level_up") return `${e.label ?? "Skill"} leveled up`;
+    if (e.kind === "return_to_town_plugin") return "Returning to town at a plugin’s request";
+    if (e.kind === "town_loaded") return "Town automation loaded";
     return logCategories[e.category as LogCategory] ?? "phBot log";
   }
   if (e.source === "command")
@@ -162,7 +169,7 @@ export default function DashboardConsole({
                   {logCategories[key]}
                 </label>)}
               </fieldset>
-              {shown.log && <p className="muted">Opted-in publishers report Gold and Walking lines.</p>}
+              {shown.log && <p className="muted">Opted-in publishers send recognized phBot log entries.</p>}
             </details>
             <Button
               variant="outline"

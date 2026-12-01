@@ -32,19 +32,55 @@ enum Line {
     GoldPickup { amount: i64 },
     GoldDeposit { amount: i64 },
     Walk { x: i32, y: i32 },
+    ExperienceGain { amount: i64, sp: i64 },
+    CharacterLevelUp {},
+    MasteryLevelUp { amount: u8, label: Option<String> },
+    SkillLevelUp { label: Option<String> },
+    ReturnToTownPlugin {},
+    TownLoaded {},
+}
+
+#[derive(Default)]
+struct Fields {
+    category: &'static str,
+    kind: &'static str,
+    amount: Option<i64>,
+    x: Option<i32>,
+    y: Option<i32>,
+    label: Option<String>,
+    sp: Option<i64>,
+}
+
+impl Fields {
+    fn new(category: &'static str, kind: &'static str) -> Self {
+        Self { category, kind, ..Self::default() }
+    }
+}
+
+fn native_name(label: Option<&str>) -> bool {
+    label.is_none_or(|name| crate::telemetry::label(name, 120))
 }
 
 impl Line {
-    fn fields(self) -> Option<(&'static str, &'static str, Option<i64>, Option<i32>, Option<i32>)> {
-        match self {
+    fn fields(self) -> Option<Fields> {
+        Some(match self {
             Self::GoldPickup { amount } if (1..=MAX_AMOUNT).contains(&amount) =>
-                Some(("gold", "gold_pickup", Some(amount), None, None)),
+                Fields { amount: Some(amount), ..Fields::new("gold", "gold_pickup") },
             Self::GoldDeposit { amount } if (1..=MAX_AMOUNT).contains(&amount) =>
-                Some(("gold", "gold_deposit", Some(amount), None, None)),
+                Fields { amount: Some(amount), ..Fields::new("gold", "gold_deposit") },
             Self::Walk { x, y } if x.unsigned_abs() <= 1_000_000 && y.unsigned_abs() <= 1_000_000 =>
-                Some(("walking", "walk", None, Some(x), Some(y))),
-            _ => None,
-        }
+                Fields { x: Some(x), y: Some(y), ..Fields::new("walking", "walk") },
+            Self::ExperienceGain { amount, sp } if (0..=MAX_AMOUNT).contains(&amount) && (0..=MAX_AMOUNT).contains(&sp) =>
+                Fields { amount: Some(amount), sp: Some(sp), ..Fields::new("experience", "experience_gain") },
+            Self::CharacterLevelUp {} => Fields::new("experience", "character_level_up"),
+            Self::MasteryLevelUp { amount, label } if amount > 0 && native_name(label.as_deref()) =>
+                Fields { amount: Some(i64::from(amount)), label, ..Fields::new("skills", "mastery_level_up") },
+            Self::SkillLevelUp { label } if native_name(label.as_deref()) =>
+                Fields { label, ..Fields::new("skills", "skill_level_up") },
+            Self::ReturnToTownPlugin {} => Fields::new("town", "return_to_town_plugin"),
+            Self::TownLoaded {} => Fields::new("other", "town_loaded"),
+            _ => return None,
+        })
     }
 }
 
@@ -58,10 +94,11 @@ pub(crate) fn record(db: &Connection, character: i64, owner: i64, installation: 
         .collect::<Option<Vec<_>>>() else {
         return Ok(());
     };
-    let mut insert = db.prepare_cached("INSERT INTO native_console_log(character,owner,installation,account,at,category,kind,amount,x,y)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)")?;
-    for (category, kind, amount, x, y) in lines {
-        insert.execute(params![character, owner, installation, account, at, category, kind, amount, x, y])?;
+    let mut insert = db.prepare_cached("INSERT INTO native_console_log(character,owner,installation,account,at,category,kind,amount,x,y,label,sp)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?;
+    for line in lines {
+        insert.execute(params![character, owner, installation, account, at, line.category, line.kind,
+            line.amount, line.x, line.y, line.label, line.sp])?;
     }
     db.execute("DELETE FROM native_console_log WHERE character=?1 AND id < (
         SELECT id FROM native_console_log WHERE character=?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",

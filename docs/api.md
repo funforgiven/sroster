@@ -1010,7 +1010,20 @@ Today uses `GET /api/history/summary` for the viewer’s local day. The embedded
 
 ### phBot Console log
 
-The `log_categories` query parameter is a comma-separated list of `experience`, `gold`, `walking`, `skills`, `town`, `notifications`, `plugins`, and `other`. Pass it alongside `source=all`, `events`, or `commands` to combine the chosen native categories with those sources. Without `log_categories`, the original three source choices omit native log entries. `source=log` selects native entries only and defaults to all native categories. An explicit empty `log_categories` yields zero native entries with any source. Duplicate or unknown IDs return 400. Log rows carry `source: "log"`, `category`, and typed `amount` or `x` and `y` fields. Their signed cursor IDs and report times have the same sort and clear rules as the rest of the Console.
+The `log_categories` query parameter is a comma-separated list of `experience`, `gold`, `walking`, `skills`, `town`, `notifications`, `plugins`, and `other`. Pass it alongside `source=all`, `events`, or `commands` to combine the chosen native categories with those sources. Without `log_categories`, the original three source choices omit native log entries. `source=log` selects native entries only and defaults to all native categories. An explicit empty `log_categories` yields zero native entries with any source. Duplicate or unknown IDs return 400. Log rows carry `source: "log"`, `category`, `kind`, and kind-specific data. Their signed cursor IDs and report times have the same sort and clear rules as the rest of the Console.
+
+| Category | Kind | Data and native evidence |
+| --- | --- | --- |
+| `gold` | `gold_pickup`, `gold_deposit` | `amount` is the positive gold value on the native pickup or personal storage line. |
+| `walking` | `walk` | `x` and `y` are the integer coordinates named on the script’s walking line. |
+| `experience` | `experience_gain` | `amount` is EXP and `sp` is SP from `Gained <EXP> experience and <SP> SP experience`. Both are integers, including zero. |
+| `experience` | `character_level_up` | `You leveled up!` carries no level number. |
+| `skills` | `mastery_level_up` | `amount` is the new mastery level. `label` is the current native mastery name when it matches the name in the bracketed log record. |
+| `skills` | `skill_level_up` | `label` is the matching current native learned skill name. The log record carries no rank. |
+| `town` | `return_to_town_plugin` | `Returning to town due to plugin` reports the initiation of a town return. |
+| `other` | `town_loaded` | `Town: Loaded` is a town automation lifecycle entry. |
+
+Skill and mastery records keep a null `label` when the bracketed text cannot be matched to the current phBot API response. Numeric experience and gold values fit JavaScript’s safe integer range. Supported text shapes were counted on the six Gorgonzola reporters. Notifications, general plugin output and additional return reasons still need their own qualified sources. [Dated native evidence](../PLAN.md#native-console-progression-and-town--2026-12-01) · [phBot skill and mastery readers](https://plugins.phbot.org/phbot-api/character)
 
 Opted-in publishers add `native_log` to `/v1/report`. The receiver takes up to 64 entries in file order. Supported shapes are `{kind:"gold_pickup",amount}`, `{kind:"gold_deposit",amount}`, and `{kind:"walk",x,y}`. Amounts are positive safe integers. Both coordinates are integers between −1,000,000 and 1,000,000. An invalid entry discards the log portion while the standard report remains eligible. Rows take the timestamp of the accepted reporting batch. Duplicate reports add no rows. A native line in this feed is an observation, independent of the balance verification for Gold History. The other six category mappings still need native evidence.
 

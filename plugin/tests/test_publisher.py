@@ -788,7 +788,8 @@ class PublisherTests(unittest.TestCase):
         reader = self.plugin.GoldLog()
 
         def read(at, enabled):
-            report = {"at": at, "server": "Legion", "name": "Blade"}
+            report = {"at": at, "server": "Legion", "name": "Blade", "masteries": {"Cold": 112},
+                      "activity": {"mastery": {"skills": [{"name": "Frost blade"}]}}}
             return reader.read(str(logs), "fixture", 1, report, console=enabled)
 
         def append(data):
@@ -805,6 +806,18 @@ class PublisherTests(unittest.TestCase):
                    b"[09:25:12] Storage: Storing [25] gold\r\n"
                    b"[09:25:13] Picked 50 gold\n"
                    b"[09:25:14] Script: Walking to -123, 45\r\n"
+                   b"[09:25:14] Gained 12,345,678 experience and 0 SP experience\n"
+                   b"[09:25:14] Gained 12,34 experience and 10 SP experience\n"
+                   b"[09:25:14] Gained 9,007,199,254,740,992 experience and 10 SP experience\n"
+                   b"[09:25:14] You leveled up!\n"
+                   b"[09:25:14] [Cold] mastery leveled up to [112]\n"
+                   b"[09:25:14] [Cold] mastery leveled up to [256]\n"
+                   b"[09:25:14] [Frost blade] has been leveled up\n"
+                   b"[09:25:14] [Unknown text] has been leveled up\n"
+                   b"[09:25:14] [\xff] has been leveled up\n"
+                   b"[09:25:14] Returning to town due to plugin\n"
+                   b"[09:25:14] Returning to town due to plugin with trailing text\n"
+                   b"[09:25:14] Town: Loaded\n"
                    b"[09:25:15] Script: Walking to -")
             self.assertEqual(read(140, True), {
                 "gold_pickup": {"from_at": 120, "amount": 50},
@@ -813,6 +826,14 @@ class PublisherTests(unittest.TestCase):
                     {"kind": "gold_deposit", "amount": 25},
                     {"kind": "gold_pickup", "amount": 50},
                     {"kind": "walk", "x": -123, "y": 45},
+                    {"kind": "experience_gain", "amount": 12345678, "sp": 0},
+                    {"kind": "character_level_up"},
+                    {"kind": "mastery_level_up", "amount": 112, "label": "Cold"},
+                    {"kind": "skill_level_up", "label": "Frost blade"},
+                    {"kind": "skill_level_up", "label": None},
+                    {"kind": "skill_level_up", "label": None},
+                    {"kind": "return_to_town_plugin"},
+                    {"kind": "town_loaded"},
                 ],
             })
             append(b"2, 8\n")

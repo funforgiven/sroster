@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 78;
+const SCHEMA_VERSION: i64 = 79;
 
 #[derive(Clone)]
 pub struct App {
@@ -185,6 +185,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if !tx.prepare("SELECT 1 FROM pragma_table_info('alchemy_attempts') WHERE name='model'")?.exists([])? {
         tx.execute_batch("ALTER TABLE alchemy_attempts ADD COLUMN model INTEGER CHECK(model BETWEEN 1 AND 4294967295)")?;
     }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('native_console_log') WHERE name='label'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE native_console_log ADD COLUMN label TEXT;
+            ALTER TABLE native_console_log ADD COLUMN sp INTEGER;")?;
+    }
     if new_gold_samples {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
     }
@@ -250,6 +254,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_78_preserves_native_console_rows_when_adding_progress_fields() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE native_console_log DROP COLUMN label;
+            ALTER TABLE native_console_log DROP COLUMN sp;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO native_console_log(id,character,owner,installation,at,category,kind,amount)
+                VALUES(5,1,1,1,12,'gold','gold_pickup',20);
+            PRAGMA user_version=78;").unwrap();
+        initialize(&mut db).unwrap();
+        let row = db.query_row("SELECT kind,amount,label,sp FROM native_console_log WHERE id=5", [], |r|
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<i64>>(3)?))).unwrap();
+        assert_eq!(row, (String::from("gold_pickup"), 20, None, None));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_77_preserves_alchemy_attempts_without_an_observed_model() {
