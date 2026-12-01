@@ -13,6 +13,7 @@ import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories
 import { consoleMessage, type ConsoleEntry } from "../src/lib/console-events.ts";
 import { eventDetailCopy, eventFilterCopy, eventKindCopy, historyCopy, historyItemCopy } from "../src/lib/history-copy.ts";
 import { expiryWarningCopy } from "../src/lib/expiry-warning-copy.ts";
+import { feedbackCategories, feedbackCopy, feedbackNoticeCopy } from "../src/lib/feedback.ts";
 import { grantAccessLabel, grantPermissionSummary, grantPresets, permissionCopy, presetCopy } from "../src/lib/grant-permissions.ts";
 import { goldComponentHelp, goldPreferencesCopy } from "../src/lib/gold-preferences-copy.ts";
 import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from "../src/lib/history-day.ts";
@@ -97,6 +98,23 @@ test("overlay settings and OBS output translate complete labels with matching pl
   assert.equal(t("characterAlias", { count: "2" }), "Personagem 2");
   assert.equal(t("gold", { count: "−1.000" }), "Ouro −1.000");
   assert.equal(copyFor(overlayCopy, "de")("sampleStrength"), "Stärke +3");
+});
+
+test("feedback forms and review keep stable category and relay IDs in every language", () => {
+  for (const dictionary of [feedbackCopy, feedbackCategories, feedbackNoticeCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, Object.keys(localeNames).length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  assert.deepEqual(Object.keys(feedbackCategories), ["incorrect", "missing", "idea", "problem", "translation", "other"]);
+  assert.equal(copyFor(feedbackCategories, "de")("translation"), "Eine Übersetzung");
+  assert.equal(copyFor(feedbackNoticeCopy, "es")("sending"), "Enviando aviso de Discord");
+  assert.equal(copyFor(feedbackCopy, "pt-BR")("length", { count: "13", limit: "2.000", minimum: "10" }),
+    "13 / 2.000 caracteres. Mínimo: 10.");
 });
 
 test("each account translation keeps the same placeholders and confirmation word", () => {

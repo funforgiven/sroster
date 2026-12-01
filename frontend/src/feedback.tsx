@@ -4,18 +4,20 @@ import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
-import { feedbackCategories, type FeedbackCategory } from "./lib/feedback";
-import { useCopy } from "./lib/locale";
-import { shellCopy } from "./lib/shell-copy";
+import { feedbackCategories, feedbackCopy, type FeedbackCategory } from "./lib/feedback";
+import { useCopy, useLocale } from "./lib/locale";
 
 type Info = { can_review: boolean; discord_notices: boolean };
 type Submission = { category: FeedbackCategory; page: string; message: string; contact: string };
 type Receipt = { id: string; created: number };
+const categoryIds = Object.keys(feedbackCategories) as FeedbackCategory[];
 
 export function FeedbackControls({ page, csrf, scope, locked }: {
   page: string; csrf: string; scope: string | null; locked: boolean;
 }) {
-  const copy = useCopy(shellCopy);
+  const t = useCopy(feedbackCopy);
+  const categoryLabel = useCopy(feedbackCategories);
+  const locale = useLocale();
   const info = useQuery({
     queryKey: ["feedback-info", scope],
     queryFn: ({ signal }) => api<Info>("/api/feedback/info", { signal }),
@@ -36,7 +38,7 @@ export function FeedbackControls({ page, csrf, scope, locked }: {
     && Array.from(message.trim()).length >= 10 && messageLength <= 2000;
 
   return <div className="feedback-actions">
-    {info.data?.can_review && <Link to="/feedback/review">{copy("feedbackInbox")}</Link>}
+    {info.data?.can_review && <Link to="/feedback/review">{t("inbox")}</Link>}
     <Dialog.Root open={open} disablePointerDismissal onOpenChange={(next) => {
       if (send.isPending) return;
       if (next) {
@@ -49,20 +51,20 @@ export function FeedbackControls({ page, csrf, scope, locked }: {
       }
       setOpen(next);
     }}>
-      <Dialog.Trigger render={<Button variant="outline" />}>{copy("feedback")}</Dialog.Trigger>
+      <Dialog.Trigger render={<Button variant="outline" />}>{t("feedback")}</Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="pin-backdrop" />
-        <Dialog.Popup className="panel pin-dialog feedback-dialog" lang="en">
-          <Dialog.Title>Send feedback</Dialog.Title>
+        <Dialog.Popup className="panel pin-dialog feedback-dialog">
+          <Dialog.Title>{t("send")}</Dialog.Title>
           {send.data ? <>
-            <Dialog.Description role="status">Feedback received.</Dialog.Description>
-            <Dialog.Close render={<Button variant="outline" autoFocus />}>Close</Dialog.Close>
+            <Dialog.Description role="status">{t("received")}</Dialog.Description>
+            <Dialog.Close render={<Button variant="outline" autoFocus />}>{t("close")}</Dialog.Close>
           </> : <>
             <Dialog.Description>
-              The team can read the fields you submit in its private inbox. Add a contact only if you want a reply.
-              {info.data?.discord_notices && " The team also receives a Discord notice with a link to the inbox."}
+              {t("intro")}
+              {info.data?.discord_notices && <> {t("discord")}</>}
             </Dialog.Description>
-            {locked && <p role="status">Unlock your dashboard to send feedback.</p>}
+            {locked && <p role="status">{t("unlockSend")}</p>}
             <form className="stack" onSubmit={(event) => {
               event.preventDefault();
               if (!ready || !category) return;
@@ -73,35 +75,37 @@ export function FeedbackControls({ page, csrf, scope, locked }: {
             }}>
               <fieldset className="feedback-fields" disabled={locked || send.isPending}>
                 <label>
-                  What is it about?
+                  {t("category")}
                   <select required value={category}
                     onChange={(event) => setCategory(event.target.value as FeedbackCategory | "")}>
-                    <option value="">Pick one</option>
-                    {Object.entries(feedbackCategories).map(([value, label]) => (
-                      <option value={value} key={value}>{label}</option>
+                    <option value="">{t("choose")}</option>
+                    {categoryIds.map((value) => (
+                      <option value={value} key={value}>{categoryLabel(value)}</option>
                     ))}
                   </select>
                 </label>
                 <label>
-                  Which page? <span className="muted">(optional)</span>
+                  {t("whichPage")}
                   <input value={route} maxLength={240} onChange={(event) => setRoute(event.target.value)} />
                 </label>
                 <label>
-                  Message
+                  {t("message")}
                   <textarea required rows={5} aria-describedby="feedback-length" aria-invalid={messageLength > 2000 || undefined}
                     value={message} onChange={(event) => setMessage(event.target.value)} />
                 </label>
-                <p id="feedback-length" className="muted">{messageLength.toLocaleString()} / 2,000 characters. Minimum 10.</p>
+                <p id="feedback-length" className="muted">{t("length", {
+                  count: messageLength.toLocaleString(locale), limit: (2000).toLocaleString(locale), minimum: (10).toLocaleString(locale),
+                })}</p>
                 <label>
-                  Contact <span className="muted">(optional)</span>
-                  <input value={contact} maxLength={160} placeholder="Discord name or email"
+                  {t("contactOptional")}
+                  <input value={contact} maxLength={160} placeholder={t("contactPlaceholder")}
                     onChange={(event) => setContact(event.target.value)} />
                 </label>
               </fieldset>
-              {send.error && <p role="alert">{send.error.message}</p>}
+              {send.error && <p role="alert" lang="en">{send.error.message}</p>}
               <div className="actions">
-                <Dialog.Close render={<Button type="button" variant="outline" disabled={send.isPending} />}>Cancel</Dialog.Close>
-                <Button type="submit" disabled={!ready}>{send.isPending ? "Sending…" : "Send feedback"}</Button>
+                <Dialog.Close render={<Button type="button" variant="outline" disabled={send.isPending} />}>{t("cancel")}</Dialog.Close>
+                <Button type="submit" disabled={!ready}>{t(send.isPending ? "sending" : "send")}</Button>
               </div>
             </form>
           </>}
