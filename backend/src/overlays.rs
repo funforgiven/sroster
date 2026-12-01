@@ -1,11 +1,13 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    item_cards::art,
 };
 use axum::{
     Json,
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
+    response::Response,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -277,18 +279,25 @@ fn panel(settings: &Settings, display: &str, stats: &Value) -> Value {
     panel
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Preview,
+    PanelSource,
+    DropSource,
+}
+
 fn data(
     db: &Connection,
     owner: i64,
     settings: &Settings,
-    drops_only: bool,
-    started: i64,
-    after_event: i64,
-    preview: bool,
+    view: View,
+    (started, after_event): (i64, i64),
+    art: Option<&art::Art>,
 ) -> Result<Value> {
     let mut panels = Vec::new();
     let mut drops = Vec::new();
-    let with_drops = settings.drops && (preview || drops_only || !settings.split);
+    let preview = view == View::Preview;
+    let with_drops = settings.drops && (view != View::PanelSource || !settings.split);
     let cutoff = chrono::Utc::now().timestamp() - i64::from(settings.drop_seconds);
     let since = if settings.keep_drops || preview {
         started
@@ -296,14 +305,14 @@ fn data(
         started.max(cutoff + 1)
     };
     for (ordinal, id) in settings.characters.iter().enumerate() {
-        let row: Option<(String, String, Option<i64>)> = db
+        let row: Option<(String, String, Option<i64>, String)> = db
             .query_row(
-                "SELECT name,latest,account_id FROM sroster_character WHERE owner_id=?1 AND id=?2",
+                "SELECT name,latest,account_id,server FROM sroster_character WHERE owner_id=?1 AND id=?2",
                 params![owner, id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        let Some((name, raw, account)) = row else {
+        let Some((name, raw, account, server)) = row else {
             continue;
         };
         let display = if settings.hide_names {
@@ -311,7 +320,7 @@ fn data(
         } else {
             name
         };
-        if !drops_only && settings.panels {
+        if view != View::DropSource && settings.panels {
             let stats: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
             let mut panel = panel(settings, &display, &stats);
             if settings.session_totals {
@@ -339,8 +348,8 @@ fn data(
             let include_unclassified = settings.drop_filter.includes(false, false);
             let include_blue = settings.drop_filter.includes(false, true);
             let mut q = db.prepare(
-                "SELECT id,at,rare,label,blue_options FROM (
-                    SELECT e.id,e.at,e.label,
+                "SELECT id,at,rare,label,blue_options,amount FROM (
+                    SELECT e.id,e.at,e.label,e.amount,
                         e.kind='rare_drop' OR coalesce(json_type(d.facts,'$.rare')='true',0) AS rare,
                         json_extract(d.facts,'$.blue_options') AS blue_options
                     FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
@@ -350,9 +359,15 @@ fn data(
             )?;
             for row in q.query_map(params![id, account, since, after_event, include_unclassified, include_blue], |r| {
                 let at: i64 = r.get(1)?;
-                let mut card = json!({"name":display,"at":at,"rare":r.get::<_,bool>(2)?,"item":r.get::<_,Option<String>>(3)?});
+                let item: Option<String> = r.get(3)?;
+                let mut card = json!({"name":display,"at":at,"rare":r.get::<_,bool>(2)?,"item":item});
                 if let Some(count) = r.get::<_, Option<u8>>(4)? {
                     card["blue_options"] = json!(count);
+                }
+                if let Some(art) = art
+                    && let Some(model) = r.get::<_, Option<i64>>(5)?.and_then(|n| u32::try_from(n).ok())
+                    && let Some(key) = art.key(&server, model, None, item.as_deref(), !preview) {
+                    card["icon"] = json!(key);
                 }
                 Ok((at, r.get::<_, i64>(0)?, card))
             })? {
@@ -377,56 +392,84 @@ fn data(
     )
 }
 
-pub async fn public(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+enum Viewer {
+    Owner(i64),
+    Source(String),
+}
+
+fn source(headers: &HeaderMap) -> Result<Viewer> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|v| v.len() == 43 && v.is_ascii())
         .ok_or_else(missing)?;
-    let hash = auth::digest(token);
+    Ok(Viewer::Source(auth::digest(token)))
+}
+
+async fn snapshot(app: &App, viewer: Viewer, cards_only: bool) -> Result<Value> {
+    let art = app.item_art.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        let (owner, raw, drops_only, started, after_event): (i64, String, bool, i64, i64) = tx
-            .query_row(
-            "SELECT owner,settings,drops_digest IS ?1,session_at,session_event FROM stream_overlays
-            WHERE panel_digest=?1 OR drops_digest=?1",
-            [hash],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )?;
-        Ok(Json(data(
-            &tx,
-            owner,
-            &decode(&raw)?,
-            drops_only,
-            started,
-            after_event,
-            false,
-        )?))
+        let (owner, mut settings, view, session) = match viewer {
+            Viewer::Source(hash) => {
+                let (owner, raw, drops_only, started, after_event): (i64, String, bool, i64, i64) = tx.query_row(
+                    "SELECT owner,settings,drops_digest IS ?1,session_at,session_event FROM stream_overlays
+                     WHERE panel_digest=?1 OR drops_digest=?1",
+                    [hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )?;
+                let view = if drops_only { View::DropSource } else { View::PanelSource };
+                (owner, decode(&raw)?, view, (started, after_event))
+            }
+            Viewer::Owner(owner) => {
+                let row: Option<(String, i64, i64)> = tx.query_row(
+                    "SELECT settings,session_at,session_event FROM stream_overlays WHERE owner=?1",
+                    [owner], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                ).optional()?;
+                let (settings, session) = match row {
+                    Some((raw, started, after_event)) => (decode(&raw)?, (started, after_event)),
+                    None => (initial_settings(), (0, 0)),
+                };
+                (owner, settings, View::Preview, session)
+            }
+        };
+        if cards_only {
+            settings.panels = false;
+        }
+        let mut frame = data(&tx, owner, &settings, view, session, art.as_deref())?;
+        if !cards_only && view == View::Preview {
+            samples::include(&tx, owner, &settings, &mut frame)?;
+        }
+        Ok(frame)
     })
     .await
 }
 
+pub async fn public(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+    Ok(Json(snapshot(&app, source(&headers)?, false).await?))
+}
+
 pub async fn preview(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let owner = auth::user(&app, &headers).await?.id;
-    app.db(move |db| {
-        let tx = db.transaction()?;
-        let row: Option<(String, i64, i64)> = tx
-            .query_row(
-                "SELECT settings,session_at,session_event FROM stream_overlays WHERE owner=?1",
-                [owner],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        let (settings, started, after_event) = match row {
-            Some((raw, started, after_event)) => (decode(&raw)?, started, after_event),
-            None => (initial_settings(), 0, 0),
-        };
-        let mut frame = data(&tx, owner, &settings, false, started, after_event, true)?;
-        samples::include(&tx, owner, &settings, &mut frame)?;
-        Ok(Json(frame))
-    })
-    .await
+    Ok(Json(snapshot(&app, Viewer::Owner(owner), false).await?))
+}
+
+async fn icon(app: &App, viewer: Viewer, key: &str) -> Result<Response> {
+    let art = app.item_art.as_ref().ok_or_else(missing)?;
+    let frame = snapshot(app, viewer, true).await?;
+    if !frame["drops"].as_array().is_some_and(|drops| drops.iter().any(|card| card["icon"].as_str() == Some(key))) {
+        return Err(missing());
+    }
+    Ok(art::response(art.read(key).await.ok_or_else(missing)?))
+}
+
+pub async fn public_icon(State(app): State<App>, Path(key): Path<String>, headers: HeaderMap) -> Result<Response> {
+    icon(&app, source(&headers)?, &key).await
+}
+
+pub async fn preview_icon(State(app): State<App>, Path(key): Path<String>, headers: HeaderMap) -> Result<Response> {
+    let owner = auth::user(&app, &headers).await?.id;
+    icon(&app, Viewer::Owner(owner), &key).await
 }
 
 #[cfg(test)]

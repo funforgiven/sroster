@@ -13,8 +13,110 @@ async fn response(reply: Response) -> Value {
 }
 
 #[tokio::test]
+async fn native_drop_art_follows_the_current_preview_or_public_card() {
+    use resvg::tiny_skia::{Color, Pixmap};
+    use sha2::{Digest, Sha256};
+
+    let (_tmp, mut app, friend) = fixture().await;
+    let assets = tempfile::tempdir().unwrap();
+    let mut picture = Pixmap::new(2, 2).unwrap();
+    picture.fill(Color::from_rgba8(86, 130, 153, 255));
+    let png = picture.encode_png().unwrap();
+    let key = format!("{:x}", Sha256::digest(&png));
+    std::fs::write(assets.path().join(format!("{key}.png")), &png).unwrap();
+    let install = |app: &mut crate::db::App, public: bool| {
+        let art = json!({"version":1,"sets":[{"server":"Legion","public":public,
+            "items":[{"model":19,"name":"Native blade","code":"ITEM_TEST","file":key}]}]});
+        std::fs::write(assets.path().join("manifest.json"), art.to_string()).unwrap();
+        app.item_art = Some(crate::item_cards::art::Art::load(assets.path()).unwrap().into());
+    };
+    install(&mut app, false);
+    let owner = auth::random();
+    let hash = auth::digest(&owner);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [hash])?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Other blade','Another server',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]')", [])?;
+        Ok(())
+    }).await.unwrap();
+    let manage = async |app: &crate::db::App, method: &str, path: &str, cookie: &str, body: Value| {
+        router(app.clone()).oneshot(Request::builder().method(method).uri(path)
+            .header("cookie", format!("sroster_session={cookie}"))
+            .header("x-csrf-token", "csrf").header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap()
+    };
+    let public = async |app: &crate::db::App, path: &str, token: &str| {
+        router(app.clone()).oneshot(Request::get(path).header("authorization", format!("Bearer {token}"))
+            .body(Body::empty()).unwrap()).await.unwrap()
+    };
+    let mut settings = json!({"characters":[1,2],"corner":"top_left","hide_names":true,"split":true,
+        "panels":true,"level_xp":false,"hp_mp":false,"drops":true,"session_totals":false,"keep_drops":true});
+    let save = |revision, settings: &Value| json!({"revision":revision,"settings":settings});
+    assert_eq!(manage(&app, "PUT", "/api/overlay", &owner, save(0, &settings)).await.status(), 200);
+    let issued = response(manage(&app, "POST", "/api/overlay/links", &owner, json!({"revision":1})).await).await;
+    let panel = issued["panel"].as_str().unwrap().split_once('#').unwrap().1;
+    let drops = issued["drops"].as_str().unwrap().split_once('#').unwrap().1;
+    app.db(|db| {
+        db.execute_batch("INSERT INTO character_events(character,event_key,kind,label,amount,at) VALUES
+            (1,'matching','drop','Native blade',19,unixepoch()),
+            (1,'wrong-model','rare_drop','Native blade',20,unixepoch()),
+            (1,'wrong-name','rare_drop','Another name',19,unixepoch()),
+            (2,'wrong-server','rare_drop','Native blade',19,unixepoch());")?;
+        Ok(())
+    }).await.unwrap();
+    let private_icon = format!("/api/overlay/preview/icons/{key}");
+    let public_icon = format!("/api/public/stream/icons/{key}");
+    let preview = response(manage(&app, "GET", "/api/overlay/preview", &owner, Value::Null).await).await;
+    assert_eq!(preview["drops"].as_array().unwrap().iter().filter(|card| card["icon"] == key).count(), 1);
+    let private = manage(&app, "GET", &private_icon, &owner, Value::Null).await;
+    assert_eq!(private.status(), 200);
+    assert_eq!(private.headers()["cache-control"], "no-store");
+    assert_eq!(to_bytes(private.into_body(), 65536).await.unwrap().as_ref(), png.as_slice());
+    assert_eq!(manage(&app, "GET", &private_icon, &friend, Value::Null).await.status(), 404);
+    let source = response(public(&app, "/api/public/stream", drops).await).await;
+    assert!(source["drops"].as_array().unwrap().iter().all(|card| card.get("icon").is_none()));
+    assert_eq!(public(&app, &public_icon, drops).await.status(), 404);
+
+    install(&mut app, true);
+    let source = response(public(&app, "/api/public/stream", drops).await).await;
+    assert_eq!(source["drops"][3]["icon"], key);
+    assert_eq!(source["drops"][3]["name"], "Character 1");
+    assert!(source["drops"][3].get("model").is_none());
+    let published = public(&app, &public_icon, drops).await;
+    assert_eq!(published.status(), 200);
+    assert_eq!(published.headers()["content-type"], "image/png");
+    assert_eq!(to_bytes(published.into_body(), 65536).await.unwrap().as_ref(), png.as_slice());
+    assert_eq!(public(&app, &public_icon, panel).await.status(), 404);
+    assert_eq!(public(&app, &public_icon, "").await.status(), 404);
+
+    settings["drop_filter"] = json!("rare");
+    assert_eq!(manage(&app, "PUT", "/api/overlay", &owner, save(2, &settings)).await.status(), 200);
+    assert_eq!(public(&app, &public_icon, drops).await.status(), 404);
+    settings["drop_filter"] = json!("all");
+    assert_eq!(manage(&app, "PUT", "/api/overlay", &owner, save(3, &settings)).await.status(), 200);
+    assert_eq!(public(&app, &public_icon, drops).await.status(), 200);
+    app.db(|db| {
+        db.execute("UPDATE stream_overlays SET session_at=unixepoch()-120 WHERE owner=1", [])?;
+        db.execute("UPDATE character_events SET at=unixepoch()-90 WHERE event_key='matching'", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(public(&app, &public_icon, drops).await.status(), 200);
+    settings["keep_drops"] = json!(false);
+    assert_eq!(manage(&app, "PUT", "/api/overlay", &owner, save(4, &settings)).await.status(), 200);
+    assert_eq!(public(&app, &public_icon, drops).await.status(), 404);
+    settings["keep_drops"] = json!(true);
+    assert_eq!(manage(&app, "PUT", "/api/overlay", &owner, save(5, &settings)).await.status(), 200);
+    assert_eq!(public(&app, &public_icon, drops).await.status(), 200);
+    assert_eq!(manage(&app, "POST", "/api/overlay/revoke", &owner, json!({"revision":6})).await.status(), 204);
+    assert_eq!(public(&app, &public_icon, drops).await.status(), 404);
+    assert_eq!(manage(&app, "GET", &private_icon, &owner, Value::Null).await.status(), 200);
+    assert_eq!(manage(&app, "POST", "/api/overlay/session", &owner, json!({"revision":7})).await.status(), 204);
+    assert_eq!(manage(&app, "GET", &private_icon, &owner, Value::Null).await.status(), 404);
+}
+
+#[tokio::test]
 async fn drop_cards_follow_scope_duration_and_session_in_both_displays() {
-    use super::{Settings, data};
+    use super::{Settings, View, data};
     let (_temp, app, _) = fixture().await;
     app.db(|db| {
         let now = chrono::Utc::now().timestamp();
@@ -30,24 +132,24 @@ async fn drop_cards_follow_scope_duration_and_session_in_both_displays() {
         assert_eq!(json!(settings.drop_filter), "all");
         for duration in [5,8,12,15,20] {
             settings.drop_seconds=duration;
-            let frame=data(db,1,&settings,false,0,0,false)?;
+            let frame=data(db,1,&settings,View::PanelSource,(0,0),None)?;
             assert_eq!(frame["drops"].as_array().unwrap().len(),1);
             assert_eq!(frame["drop_expires_at"],now-2+i64::from(duration));
         }
         db.execute("DELETE FROM character_events WHERE event_key='recent'",[])?;
-        assert_eq!(data(db,1,&settings,false,0,0,false)?["drops"],json!([]));
-        let preview=data(db,1,&settings,false,0,0,true)?;
+        assert_eq!(data(db,1,&settings,View::PanelSource,(0,0),None)?["drops"],json!([]));
+        let preview=data(db,1,&settings,View::Preview,(0,0),None)?;
         assert_eq!(preview["drops"].as_array().unwrap().len(),1);
         assert_eq!(preview["drops"][0]["item"],"newer");
         assert!(preview["drop_expires_at"].is_null());
         settings.keep_drops=true;
         settings.theme=super::Theme::Light;
         settings.scale=150;
-        let frame=data(db,1,&settings,false,0,0,false)?;
+        let frame=data(db,1,&settings,View::PanelSource,(0,0),None)?;
         assert_eq!(frame["drops"].as_array().unwrap().len(),2);
         assert_eq!(frame["theme"],"light");
         assert_eq!(frame["scale"],150);
-        assert_eq!(data(db,1,&settings,false,now-25,0,true)?["drops"],json!([]));
+        assert_eq!(data(db,1,&settings,View::Preview,(now-25,0),None)?["drops"],json!([]));
         Ok(())
     }).await.unwrap();
 }

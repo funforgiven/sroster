@@ -713,6 +713,15 @@ body:has(.stream-page) {
 .stream-drop.rare {
   border-left-color: var(--gold);
 }
+.stream-drop-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.stream-drop-item img {
+  flex: none;
+  object-fit: contain;
+}
 .stream-drop-options {
   color: var(--stream-blue, #a9cafa);
 }

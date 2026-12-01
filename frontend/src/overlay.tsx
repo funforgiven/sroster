@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { PageTour } from "./guided-tours";
 import { api, post } from "./lib/api";
 import { copyFor, useCopy, useLocale, type Translation } from "./lib/locale";
-import { publicRead, usePublicToken } from "./lib/public";
+import { publicOptions, publicRead, usePublicToken } from "./lib/public";
 
 interface Settings {
   characters: number[];
@@ -67,6 +67,7 @@ interface Frame {
     item: string | null;
     at: number;
     rare: boolean;
+    icon?: string;
     blue_options?: number;
     sample?: boolean;
     attributes?: string[];
@@ -134,7 +135,36 @@ function Meter({
     </div>
   );
 }
-function Output({ frame }: { frame: Frame }) {
+function DropIcon({ icon, token }: { icon: string; token?: string }) {
+  const { data: png } = useQuery({
+    queryKey: ["stream-drop-icon", token ?? null, icon],
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const path = token ? "/api/public/stream/icons/" : "/api/overlay/preview/icons/";
+      const response = await fetch(path + encodeURIComponent(icon), {
+        credentials: "same-origin",
+        cache: "no-store",
+        ...(token ? publicOptions(token) : {}),
+        signal,
+      });
+      if (!response.ok) throw new Error("Drop icon unavailable.");
+      return response.blob();
+    },
+  });
+  const [image, setImage] = useState<{ png: Blob; url: string }>();
+  useEffect(() => {
+    if (!png) return;
+    const url = URL.createObjectURL(png);
+    setImage({ png, url });
+    return () => URL.revokeObjectURL(url);
+  }, [png]);
+  if (!image || image.png !== png) return null;
+  return <img src={image.url} alt="" width="24" height="24" />;
+}
+
+function Output({ frame, token }: { frame: Frame; token?: string }) {
   const locale = useLocale();
   const t = copyFor(blueDropCopy, locale);
   return (
@@ -189,7 +219,10 @@ function Output({ frame }: { frame: Frame }) {
           className={"stream-card stream-drop" + (d.rare ? " rare" : "")}
           key={i}
         >
-          <strong>{d.item ?? (d.rare ? "Rare drop" : "Item drop")}</strong>
+          <span className="stream-drop-item">
+            {d.icon && <DropIcon icon={d.icon} token={token} />}
+            <strong>{d.item ?? (d.rare ? "Rare drop" : "Item drop")}</strong>
+          </span>
           {d.attributes?.map((attribute) => (
             <span key={attribute}>{attribute}</span>
           ))}
@@ -220,7 +253,7 @@ export function StreamSource() {
           This overlay is unavailable.
         </p>
       ) : result.data ? (
-        <Output frame={result.data} />
+        <Output frame={result.data} token={token} />
       ) : (
         <p className="sr-only" role="status">
           Loading overlay…

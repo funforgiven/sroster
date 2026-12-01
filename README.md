@@ -48,7 +48,7 @@ python backend/tools/import_item_art.py --server Legion --catalog /path/to/Legio
 SROSTER_ITEM_ART="$PWD/.local/item-art" cargo run --manifest-path backend/Cargo.toml
 ```
 
-The API reads the prepared art on restart. Matched icons appear in private item rows, cards and downloaded pictures. Add `--public` when importing an art set authorized for public use to include its icons in newly published item pictures. The importer updates the chosen server and preserves other configured servers. [Item art API](docs/api.md#native-item-art) · [phBot inventory guide](https://guide.phbot.org/phbot/inventory)
+The API reads the prepared art on restart. Matched icons appear in private item rows, cards, downloaded pictures and the stream overlay preview. Add `--public` when importing an art set authorized for public use to include its icons in newly published item pictures and live OBS drop cards. The importer updates the chosen server and preserves other configured servers. [Item art API](docs/api.md#native-item-art) · [phBot inventory guide](https://guide.phbot.org/phbot/inventory)
 
 ## Browse and share layouts
 

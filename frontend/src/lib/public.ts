@@ -11,11 +11,15 @@ export function usePublicToken() {
   return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : "";
 }
 
-export function publicRead<T>(path: string, token: string) {
-  return api<T>(path, {
+export function publicOptions(token: string): RequestInit {
+  return {
     credentials: "omit",
     redirect: "error",
     referrerPolicy: "no-referrer",
     headers: { Authorization: "Bearer " + token },
-  });
+  };
+}
+
+export function publicRead<T>(path: string, token: string) {
+  return api<T>(path, publicOptions(token));
 }

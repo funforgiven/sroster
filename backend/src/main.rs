@@ -284,11 +284,13 @@ fn router(state: db::App) -> Router {
         .route("/api/overlay/revoke", post(overlays::revoke))
         .route("/api/overlay/session", post(overlays::reset))
         .route("/api/overlay/preview", get(overlays::preview))
+        .route("/api/overlay/preview/icons/{key}", get(overlays::preview_icon))
         .route(
             "/api/overlay/preview/samples",
             post(overlays::samples::start),
         )
         .route("/api/public/stream", get(overlays::public))
+        .route("/api/public/stream/icons/{key}", get(overlays::public_icon))
         .route("/api/schedules", get(schedules::list))
         .route("/api/grants/received", get(sharing::received::list))
         .route("/api/account/sessions", get(auth::sessions::list))

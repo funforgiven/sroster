@@ -16,6 +16,10 @@ use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE, telemetry::label
 const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_ICON_BYTES: u64 = 64 * 1024;
 
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
@@ -57,7 +61,7 @@ impl Art {
             .map(|path| Self::load(FilePath::new(&path)).map(Arc::new)).transpose()
     }
 
-    pub(super) fn load(root: &FilePath) -> anyhow::Result<Self> {
+    pub(crate) fn load(root: &FilePath) -> anyhow::Result<Self> {
         let root = root.canonicalize().context("Open Sroster item art directory")?;
         let manifest = root.join("manifest.json");
         ensure!(manifest.metadata()?.is_file(), "Item art manifest must be a regular file");
@@ -73,7 +77,7 @@ impl Art {
             let mut models = HashMap::new();
             for asset in set.items {
                 ensure!(asset.model > 0 && label(&asset.name, 120) && label(&asset.code, 120)
-                    && asset.file.len() == 64 && asset.file.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                    && valid_digest(&asset.file),
                     "Invalid item art entry");
                 ensure!(models.insert(asset.model, asset).is_none(), "Duplicate model in item art manifest");
             }
@@ -83,9 +87,9 @@ impl Art {
         Ok(Self { root, servers })
     }
 
-    pub(super) async fn lookup(
+    pub(crate) fn key(
         &self, server: &str, model: u32, code: Option<&str>, name: Option<&str>, public: bool,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<&str> {
         let catalog = self.servers.get(server)?;
         if public && !catalog.public {
             return None;
@@ -95,10 +99,20 @@ impl Art {
             Some(code) => asset.code == code,
             None => name.is_some_and(|name| asset.name == name.trim()),
         };
-        if !matches {
+        matches.then_some(asset.file.as_str())
+    }
+
+    pub(super) async fn lookup(
+        &self, server: &str, model: u32, code: Option<&str>, name: Option<&str>, public: bool,
+    ) -> Option<Vec<u8>> {
+        self.read(self.key(server, model, code, name, public)?).await
+    }
+
+    pub(crate) async fn read(&self, key: &str) -> Option<Vec<u8>> {
+        if !valid_digest(key) {
             return None;
         }
-        let path = tokio::fs::canonicalize(self.root.join(format!("{}.png", asset.file))).await.ok()?;
+        let path = tokio::fs::canonicalize(self.root.join(format!("{key}.png"))).await.ok()?;
         if !path.starts_with(&self.root) || !tokio::fs::metadata(&path).await.ok()?.is_file() {
             return None;
         }
@@ -107,7 +121,7 @@ impl Art {
         file.take(MAX_ICON_BYTES + 1).read_to_end(&mut bytes).await.ok()?;
         let header = bytes.get(..24)?;
         if bytes.len() as u64 > MAX_ICON_BYTES || !header.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
-            || format!("{:x}", Sha256::digest(&bytes)) != asset.file
+            || format!("{:x}", Sha256::digest(&bytes)) != key
             || !header[16..24].chunks_exact(4).all(|n| {
                 let [a,b,c,d] = n else { return false; };
                 (1..=128).contains(&u32::from_be_bytes([*a,*b,*c,*d]))
@@ -117,6 +131,11 @@ impl Art {
         }
         Some(bytes)
     }
+}
+
+pub(crate) fn response(png: Vec<u8>) -> Response {
+    ([(header::CONTENT_TYPE, "image/png"),
+        (header::HeaderName::from_static("cross-origin-resource-policy"), "same-origin")], png).into_response()
 }
 
 #[derive(Deserialize)]
@@ -139,6 +158,5 @@ pub async fn image(
     let art = app.item_art.as_ref().ok_or_else(missing)?;
     let icon = art.lookup(&server, model, identity.code.as_deref(), identity.name.as_deref(), false)
         .await.ok_or_else(missing)?;
-    Ok(([(header::CONTENT_TYPE, "image/png"),
-        (header::HeaderName::from_static("cross-origin-resource-policy"), "same-origin")], icon).into_response())
+    Ok(response(icon))
 }
