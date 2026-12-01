@@ -57,8 +57,9 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(report["game_account_id"], 17)
         opener = MagicMock()
         opener.open.return_value.__enter__.return_value.status = 204
+        opener.open.return_value.__enter__.return_value.getheader.return_value = "1"
         with patch.object(self.plugin.request, "build_opener", return_value=opener) as build:
-            self.plugin.send(self.config, report)
+            self.assertTrue(self.plugin.send(self.config, report))
         self.assertEqual(self.plugin.outcome, "sent")
         guard, https = build.call_args.args
         self.assertIsNone(guard.redirect_request(None, None, 302, "", {}, "https://other.example"))
@@ -3071,6 +3072,61 @@ class PublisherTests(unittest.TestCase):
                 ],
                 "storage_deposit": {"from_at": 100, "amount": 700},
             })
+
+    def test_fast_console_retries_one_scoped_batch_without_advancing_gold_history(self):
+        plugin = self.plugin
+        logs = self.root / "Log"
+        logs.mkdir()
+        path = logs / "Legion_Blade_Log.txt"
+        path.write_bytes(b"[09:00:00] Picked 889 gold\n")
+        config_dir = self.root / "Config"
+        config_dir.mkdir()
+        (config_dir / "credential").write_text(self.token)
+        source = (str(logs), plugin.game_epoch)
+        report = {"server": "Legion", "name": "Blade", "at": 100,
+                  "game_session": plugin.game_session_id(plugin.game_epoch)}
+        with patch.object(plugin, "CONFIG", config_dir / "Sroster.json"), \
+             patch.object(plugin.time, "time", return_value=101) as clock, \
+             patch.object(plugin, "post") as post:
+            scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
+            plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 100)
+            self.assertIsNone(plugin.gold_log.read(source[0], scope, source[1], report, console=True))
+            publisher = plugin.NativeConsolePublisher()
+            publisher.accept(scope, source, report, {}, True)
+            initial_frame = publisher.frame
+            with path.open("ab") as stream:
+                stream.write(b"[09:00:01] Picked 25 gold\n[09:00:01] Private chat stays local\n")
+            post.side_effect = OSError("reply lost")
+            publisher.publish(self.config, initial_frame)
+            sent = post.call_args.args[1]
+            self.assertEqual(post.call_args.args[2:], ("telemetry/console", scope[-1]))
+            self.assertEqual(sent["entries"], [{"kind": "gold_pickup", "amount": 25}])
+            self.assertEqual(sent["at"], 100)
+            self.assertEqual(sent["game_session"], report["game_session"])
+
+            next_report = dict(report, at=120)
+            plugin.active_game_frame = (scope, 120)
+            publisher.publish(self.config, initial_frame)
+            post.assert_called_once()
+            self.assertEqual(plugin.gold_log.read(str(logs), scope, source[1], next_report, console=False),
+                             {"gold_pickup": {"from_at": 100, "amount": 25}})
+            plugin.last_confirmed_game_frame = (scope, 120)
+            publisher.accept(scope, source, next_report, {}, True)
+            self.assertIs(publisher.frame.capture, initial_frame.capture)
+            with path.open("ab") as stream:
+                stream.write(b"[09:00:22] Gained 15 experience and 0 SP experience\n")
+            clock.return_value = 121
+            post.side_effect = None
+            publisher.publish(self.config, publisher.frame)
+            self.assertEqual(post.call_args.args[1], dict(sent, at=120))
+            publisher.publish(self.config, publisher.frame)
+            self.assertEqual(post.call_args.args[1]["entries"], [{"kind": "experience_gain", "amount": 15, "sp": 0}])
+            self.assertNotEqual(post.call_args.args[1]["batch_id"], sent["batch_id"])
+            plugin.game_epoch += 1
+            publisher.publish(self.config, publisher.frame)
+            self.assertEqual(post.call_count, 3)
+            publisher.accept(scope, source, next_report, {}, False)
+            self.assertFalse(publisher.active(scope, source))
 
     def test_console_plugin_lifecycle_checks_the_reporter_and_resolves_known_names(self):
         logs = self.root / "Log"

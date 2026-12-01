@@ -324,6 +324,13 @@ CREATE TABLE IF NOT EXISTS native_console_log (
 );
 CREATE INDEX IF NOT EXISTS console_log_by_character ON native_console_log(character, id DESC);
 CREATE INDEX IF NOT EXISTS console_log_by_time ON native_console_log(at);
+CREATE TABLE IF NOT EXISTS native_console_batches (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    batch_id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(character,batch_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS console_batches_by_time ON native_console_batches(at);
 
 CREATE TABLE IF NOT EXISTS chat_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,

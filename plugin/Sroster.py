@@ -43,7 +43,7 @@ import threading
 import time
 import uuid
 from collections import Counter, deque, namedtuple
-from copy import deepcopy
+from copy import copy, deepcopy
 from datetime import date
 from functools import lru_cache, partial
 from html.parser import HTMLParser
@@ -3920,8 +3920,10 @@ def post(config, data, route="report", expected_credential=None):
             body = payload_bytes(dict(data, observations=dict(observations, players=None)))
     req = request.Request(endpoint, body,
         headers={"Content-Type":"application/json", "Authorization":"Bearer " + token}, method="POST")
-    with client.open(req, timeout={"telemetry/live": 2, "social": 3}.get(route, 8)) as response:
+    with client.open(req, timeout={"telemetry/live": 2, "telemetry/console": 2, "social": 3}.get(route, 8)) as response:
         if response.status == 204:
+            if route == "report":
+                return response.getheader("X-Sroster-Native-Console") == "1"
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next", "native-assets/next"):
             # A stall filter command can contain up to 40,000 exact unsigned item IDs.
@@ -3935,8 +3937,9 @@ def post(config, data, route="report", expected_credential=None):
 def send(config, data, expected_credential=None):
     global outcome
     try:
-        post(config, data, expected_credential=expected_credential)
+        live_console = post(config, data, expected_credential=expected_credential)
         outcome = "sent"
+        return live_console
     except error.HTTPError as exc:
         outcome = "HTTP " + str(exc.code)
         exc.close()
@@ -7348,6 +7351,86 @@ class GoldLog:
 gold_log = GoldLog()
 
 
+ConsoleFrame = namedtuple("ConsoleFrame", "scope source report containers capture")
+
+
+class ConsoleCapture:
+    def __init__(self):
+        # Continue from the checkpoint already consumed by the full report.
+        self.reader = copy(gold_log)
+        self.pending = None
+
+
+class NativeConsolePublisher:
+    def __init__(self):
+        self.frame = None
+        self.worker = None
+        self.next_read = 0
+
+    def active(self, scope, source):
+        frame = self.frame
+        return frame is not None and frame.scope == scope and frame.source == source
+
+    def accept(self, scope, source, report, containers, enabled):
+        if not enabled or source is None or not source[0] or not report.get("game_session"):
+            self.frame = None
+            return
+        capture = self.frame.capture if self.active(scope, source) else ConsoleCapture()
+        self.frame = ConsoleFrame(scope, source, report, containers, capture)
+
+    def current(self, frame):
+        return (self.frame is frame and frame.source[1] == game_epoch
+                and active_game_frame == last_confirmed_game_frame == (frame.scope, frame.report["at"]))
+
+    def tick(self, config, now):
+        frame = self.frame
+        if (frame is None or not self.current(frame) or now < self.next_read
+                or (self.worker and self.worker.is_alive())
+                or not reports_character(config, frame.report, "native_log_characters")):
+            return
+        self.next_read = now + 1
+        self.worker = threading.Thread(target=self.publish, args=(config, frame), daemon=True)
+        self.worker.start()
+
+    def publish(self, config, frame):
+        if not self.current(frame):
+            return
+        capture = frame.capture
+        now = time.monotonic()
+        if capture.pending and now >= capture.pending[0]:
+            capture.pending = None
+        if capture.pending is None:
+            at = int(time.time())
+            if at == capture.reader.at:
+                return
+            evidence = capture.reader.read(frame.source[0], frame.scope, frame.source[1], dict(frame.report, at=at),
+                                           console=True, plugin_names=config.get("native_log_plugin_names"),
+                                           containers=frame.containers)
+            entries = (evidence or {}).get("native_log")
+            if not entries:
+                return
+            capture.pending = (now + 75, uuid.uuid4().hex, entries)
+        if not self.current(frame):
+            return
+        _, batch_id, entries = capture.pending
+        body = {key: frame.report[key] for key in ("server", "name", "at", "game_session")}
+        body.update(batch_id=batch_id, entries=entries)
+        try:
+            post(config, body, "telemetry/console", frame.scope[-1])
+        except error.HTTPError as exc:
+            code = exc.code
+            exc.close()
+            if code in (400, 413, 422):
+                capture.pending = None
+        except (OSError, ValueError):
+            pass
+        else:
+            capture.pending = None
+
+
+native_console = NativeConsolePublisher()
+
+
 @lru_cache(maxsize=2)
 def asset_worker_module(script, modified):
     spec = util.spec_from_file_location("sroster_native_asset_worker", script)
@@ -7427,9 +7510,10 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     except (OSError, ValueError, KeyError) as exc:
         outcome = type(exc).__name__
         return
+    console_log = log_source is not None and reports_character(config, data, "native_log_characters")
     if log_source is not None:
-        console_log = reports_character(config, data, "native_log_characters")
-        evidence = gold_log.read(log_source[0], scope, log_source[1], data, console=console_log,
+        legacy_console = console_log and not native_console.active(scope, log_source)
+        evidence = gold_log.read(log_source[0], scope, log_source[1], data, console=legacy_console,
                                  plugin_names=config.get("native_log_plugin_names"), containers=containers)
         if evidence is not None:
             data.update(evidence)
@@ -7588,11 +7672,12 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     asset_source = native_assets.source(data["server"], asset_discovery)
     if asset_source is not None:
         data["native_asset_build"] = asset_source[0]["build"]
-    send(config, data, scope[-1])
+    live_console = send(config, data, scope[-1])
     if outcome != "sent":
         last_containers = None
         return
     last_confirmed_game_frame = (scope, data["at"])
+    native_console.accept(scope, log_source, data, containers, console_log and live_console is True)
     envelope = {k: data[k] for k in ("server", "name", "at")}
     native_assets.confirmed = ((scope, log_source[1]), config, envelope, scope[-1], asset_source) if asset_source and log_source is not None else None
     if log_source is not None and config.get("chat_characters"):
@@ -10377,6 +10462,7 @@ def event_loop():
         pass
     # Native reads stay on the phBot thread. Live uploads use their own worker.
     live_measurements.tick(active_config, now)
+    native_console.tick(active_config, now)
     check_commands = (active_config.get("gameplay_writes", True) is True and now >= next_poll
                       and (any_reporters_allowed(active_config, "command_characters") or pick_rules.snapshot is not None)
                       and not (command_worker and command_worker.is_alive()))

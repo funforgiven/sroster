@@ -385,6 +385,12 @@ The scoped telemetry stream now carries the focused reporter’s observed party 
 
 Adapter and API regressions cover spawned and unspawned members, an outdoor section boundary, absent sources, invalid and replayed observations, a party-only WebSocket update, clearing the last marker, and grant loss. In the final pass, watch a party member without a Sroster publisher move and leave range between full reports, measure the visible interval in both dashboards, and verify the Party toggle, roster duplicate suppression, cave transitions, group radar and grant revocation while the map remains open.
 
+#### Live phBot Console lines — 2026-12-02
+
+The publisher tails qualified, complete phBot lines about once a second after the server advertises the dedicated upload. A separate cursor starts at the last full report’s file checkpoint, and Gold History retains its full-report cursor. Schema 114 records each accepted batch ID so a lost acknowledgement or a newer report anchor cannot duplicate the rows. The open Console reads the same filtered, access-checked API every 1.5 seconds when native categories are enabled. [Console contract and native source](docs/api.md#phbot-console-log)
+
+Regressions are written for the handoff checkpoint, raw lines staying local, a lost acknowledgement across a report rollover, Gold History’s original window, exact session scope, stable clear cursors and grant loss. In the final pass, upgrade a disposable schema 113 database with retained Console rows, compare a qualified append in both open dashboards, and verify partial lines, log rotation, label qualification, rollback with a legacy publisher, and account or installation changes. Notifications and additional native line formats still need qualified evidence.
+
 #### Map controls and events in the saved language — 2026-12-01
 
 The World map, character map and roster Live panel now use the saved language for focus, layers, pan and zoom, marker labels, waypoints, event filters, report ages and draft recovery. The World map guide also follows the saved language. Character, zone, player, monster and item names retain their native text. Coordinate readouts label the axes and use local decimal formatting. Map and event requests continue to use exact native region IDs and the existing numerics. [Map API](docs/api.md#private-2d-map)

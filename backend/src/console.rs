@@ -175,6 +175,85 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
+    async fn fast_native_batches_retry_across_report_rollover_and_keep_console_access_and_cursors() {
+        let (_temp, app, reader) = fixture().await;
+        let token = format!("sroster_{}", auth::random());
+        let hash = auth::digest(&token);
+        let at = chrono::Utc::now().timestamp() - 15;
+        let session = "a".repeat(32);
+        app.db(move |db| {
+            db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+            db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+            Ok(())
+        }).await.unwrap();
+        let api = router(app.clone());
+        let post = async |path: &str, body: Value| {
+            api.clone().oneshot(Request::post(path)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string())).unwrap()).await.unwrap()
+        };
+        let read = async |query: &str| {
+            let response = api.clone().oneshot(Request::get(format!("/api/console?{query}"))
+                .header("cookie", format!("sroster_session={reader}"))
+                .body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 16_384).await.unwrap()).unwrap();
+            body["events"].as_array().unwrap().clone()
+        };
+        let report = |anchor| json!({"version":1,"server":"Legion","name":"Blade","level":114,
+            "at":anchor,"game_session":session,"game_account_id":17});
+        let now = post("/v1/report", report(at)).await;
+        assert_eq!(now.status(), StatusCode::NO_CONTENT);
+        assert_eq!(now.headers().get(native_log::CAPABILITY_HEADER).unwrap(), "1");
+
+        let mut batch = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
+            "batch_id":"b".repeat(32),"entries":[{"kind":"walk","x":9,"y":-2},{"kind":"gold_pickup","amount":21}]});
+        let path = "/v1/telemetry/console";
+        let mut wrong = batch.clone();
+        wrong["game_session"] = json!("c".repeat(32));
+        assert_eq!(post(path, wrong).await.status(), StatusCode::CONFLICT);
+        let mut invalid = batch.clone();
+        invalid["entries"][1]["amount"] = json!(0);
+        assert_eq!(post(path, invalid).await.status(), StatusCode::BAD_REQUEST);
+        assert!(read("source=log").await.is_empty());
+        assert_eq!(post(path, batch.clone()).await.status(), StatusCode::NO_CONTENT);
+        let rows = read("source=log&character=1").await;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["kind"], "gold_pickup");
+        assert_eq!(rows[1]["x"], 9);
+        assert!(rows[0]["at"].as_i64().unwrap() > at);
+        assert_eq!(read("source=all&log_categories=walking").await, vec![rows[1].clone()]);
+        assert!(read("source=all").await.iter().all(|entry| entry["source"] != "log"));
+
+        assert_eq!(post("/v1/report", report(at + 1)).await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(post(path, batch.clone()).await.status(), StatusCode::CONFLICT);
+        batch["at"] = json!(at + 1);
+        let mut replay = batch.clone();
+        replay["entries"][1]["amount"] = json!(99);
+        assert_eq!(post(path, replay).await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(read("source=log").await, rows);
+
+        batch["batch_id"] = json!("c".repeat(32));
+        batch["entries"] = json!([{"kind":"experience_gain","amount":107,"sp":0}]);
+        assert_eq!(post(path, batch.clone()).await.status(), StatusCode::NO_CONTENT);
+        let after = format!("source=log&after={}.{}", rows[0]["at"], rows[0]["id"]);
+        let new_rows = read(&after).await;
+        assert_eq!(new_rows.len(), 1);
+        assert_eq!(new_rows[0]["sp"], 0);
+        app.db(|db| {
+            db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert!(read("source=log").await.is_empty());
+        app.db(|db| {
+            db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(post(path, batch).await.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
     async fn native_logs_follow_report_scope_source_categories_and_clear_cursor() {
         let (_tmp, app, friend) = fixture().await;
         let owner = auth::random();

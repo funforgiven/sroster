@@ -14,7 +14,7 @@ use tokio::sync::watch;
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 113;
+const SCHEMA_VERSION: i64 = 114;
 
 #[derive(Clone)]
 pub struct App {

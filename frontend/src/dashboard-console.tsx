@@ -48,7 +48,7 @@ export default function DashboardConsole({
     meta: { characterAccess: true },
     queryFn: ({ signal }) => api<{ events: ConsoleEntry[] }>("/api/console?" + query, { signal }),
     enabled: open && tab === "log",
-    refetchInterval: open && tab === "log" ? 5000 : false,
+    refetchInterval: open && tab === "log" ? (shown.log && categories.size ? 1500 : 5000) : false,
   });
   const rows = events.data?.events ?? [];
 

@@ -1,5 +1,14 @@
-use crate::db::Result;
-use rusqlite::{Connection, params};
+use crate::{
+    db::{ApiError, App, Result},
+    social::valid_session,
+    telemetry::{ReportTarget, installation_hash},
+};
+use axum::{
+    Json,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+};
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -8,6 +17,8 @@ const CATEGORIES: [&str; 8] = ["experience", "gold", "walking", "skills", "town"
 const MAX_BATCH: usize = 64;
 const MAX_ROWS: i64 = 1000;
 const MAX_AMOUNT: i64 = 9_007_199_254_740_991;
+const RETRY_WINDOW: i64 = 600;
+pub(crate) const CAPABILITY_HEADER: &str = "x-sroster-native-console";
 
 pub(super) fn category_filter(input: Option<&str>, log_only: bool) -> Result<String> {
     let Some(input) = input else {
@@ -129,6 +140,11 @@ pub(crate) fn record(db: &Connection, character: i64, owner: i64, installation: 
         .collect::<Option<Vec<_>>>() else {
         return Ok(());
     };
+    store(db, character, owner, installation, account, at, lines)
+}
+
+fn store(db: &Connection, character: i64, owner: i64, installation: i64, account: Option<i64>, at: i64,
+    lines: Vec<Fields>) -> Result<()> {
     let mut insert = db.prepare_cached("INSERT INTO native_console_log(
         character,owner,installation,account,at,category,kind,amount,x,y,label,sp,version,python_version)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)")?;
@@ -142,7 +158,48 @@ pub(crate) fn record(db: &Connection, character: i64, owner: i64, installation: 
     Ok(())
 }
 
+#[derive(Deserialize)]
+pub struct Upload {
+    #[serde(flatten)]
+    target: ReportTarget,
+    game_session: String,
+    batch_id: String,
+    entries: Vec<Line>,
+}
+
+pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(upload): Json<Upload>) -> Result<StatusCode> {
+    let hash = installation_hash(&headers)?;
+    let invalid = || ApiError(StatusCode::BAD_REQUEST, "Invalid native Console batch.");
+    if !valid_session(&upload.game_session) || !valid_session(&upload.batch_id)
+        || !(1..=MAX_BATCH).contains(&upload.entries.len())
+    {
+        return Err(invalid());
+    }
+    let lines = upload.entries.into_iter().map(Line::fields).collect::<Option<Vec<_>>>().ok_or_else(invalid)?;
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (character, installation, account) = upload.target.resolve(&tx, &hash)?;
+        if !tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2
+            AND account IS ?3 AND session=?4")?.exists(params![character, installation, account, upload.game_session])?
+        {
+            return Err(ApiError(StatusCode::CONFLICT, "Console batch does not match the accepted game session."));
+        }
+        let received = chrono::Utc::now().timestamp();
+        let accepted = tx.execute("INSERT INTO native_console_batches(character,batch_id,at) VALUES(?1,?2,?3)
+            ON CONFLICT(character,batch_id) DO NOTHING", params![character, upload.batch_id, received])?;
+        if accepted != 0 {
+            let owner = tx.query_row("SELECT owner_id FROM sroster_character WHERE id=?1", [character], |row| row.get(0))?;
+            let observed = received.max(upload.target.at);
+            store(&tx, character, owner, installation, account, observed, lines)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub(crate) fn prune(db: &Connection, now: i64) -> Result<()> {
     db.execute("DELETE FROM native_console_log WHERE at<?1-86400", [now])?;
+    db.execute("DELETE FROM native_console_batches WHERE at<?1", [now - RETRY_WINDOW])?;
     Ok(())
 }
