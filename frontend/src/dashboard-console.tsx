@@ -50,7 +50,7 @@ const actionNames: Record<string, string> = {
   set_training: "Save training settings",
   set_trace: "Save trace settings",
   edit_training_area: "Save training area",
-  assign_training_script: "Assign training script",
+  assign_training_script: "Assign phBot script",
 };
 function message(e: Entry) {
   if (e.source === "log") {

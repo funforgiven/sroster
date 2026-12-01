@@ -20,6 +20,7 @@ use crate::{
 pub(crate) mod conditions;
 pub(crate) mod area_map;
 pub(crate) mod flowers;
+pub(crate) mod lure;
 pub(crate) mod restore;
 pub(crate) mod training;
 
@@ -257,6 +258,7 @@ pub struct Frame {
     condition_revision: Option<String>,
     flowers: Option<flowers::State>,
     flower_revision: Option<String>,
+    lure_script: Option<lure::ScriptFrame>,
 }
 
 pub(crate) fn valid(panel: Panel, key: &str, value: &Value) -> bool {
@@ -534,6 +536,7 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
         || frame.flower_revision.as_deref().is_some_and(|revision| {
             !matches!(panel, Panel::Training) || !hex_revision(revision) || frame.flowers.is_none()
         })
+        || frame.lure_script.as_ref().is_some_and(|script| !matches!(panel, Panel::Attack) || !script.valid())
     {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -559,6 +562,9 @@ async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Res
             ON CONFLICT(character) DO UPDATE SET installation=excluded.installation,account=excluded.account,
                 profile=excluded.profile,at=excluded.at,settings=excluded.settings,revision=excluded.revision"),
             params![character,installation,account,frame.profile,frame.target.at,frame.values.map(|o|Value::Object(o).to_string()),frame.revision])?;
+        if matches!(panel, Panel::Attack) {
+            lure::write(&tx, character, frame.lure_script)?;
+        }
         if matches!(panel, Panel::Training) {
             if let Some(expected) = frame.area_revision.as_ref() {
                 let advertised: bool = tx.query_row(
@@ -654,6 +660,9 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
             value
         }).collect::<Vec<_>>();
         let mut result=json!({"profile":profile,"at":at,"values":values,"revision":revision,"fields":fields});
+        if matches!(panel, Panel::Attack) {
+            result["lure_script"] = json!(lure::read(db, user.id, id)?);
+        }
         if matches!(panel, Panel::Attack)
             && let Some((profile, saved)) = profile.as_deref().zip(values.as_ref().and_then(|values| values[PARTY_BUFFS].as_object()))
         {

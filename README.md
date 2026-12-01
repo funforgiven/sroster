@@ -134,7 +134,7 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Attack → Party** shows learned and assigned buff rows first and can show every row in the native profile. Select a buff to edit its recipients. Use the latest party or nearby suggestions, or enter a player name. [Party Buffs API](docs/api.md#party-buffs-assignments)
 
-**Attack → Lure** offers learned skills from the selected character, saved movement and buff settings, and editing for the list of party members to wait for. The wait condition has a separate switch. Assign the lure script in desktop phBot. [Lure settings API](docs/api.md#saved-attack-settings)
+**Attack → Lure** offers learned skills, movement and buff settings, and editing for the party wait list. To assign or clear a script file, add `"lure_script"` to that character’s `settings` in `Config/Sroster.json` and add a label-to-file map such as `"lure_script_files": {"Camp patrol": "C:/Walk Scripts/patrol.txt"}` to the same command entry. The picker displays eligible labels and keeps native paths and script text on the phBot PC. The script use and party wait switches are separate. [Lure script API](docs/api.md#assign-a-pc-local-lure-script)
 
 **Bot → Town → Buy** shows saved buy rules by name, code and exact item ID, plus a separate view of nearby NPC goods. List server/name pairs in `town_buy_characters` to publish the saved catalog and add `"town_buy"` under that character’s `command_characters` settings to enable reviewed changes. **Options** covers saved town-loop, guild storage, inventory, repair and gold settings. Its profile editor uses the `"town"` opt-in. [Town API](docs/api.md#town-settings-and-nearby-goods)
 

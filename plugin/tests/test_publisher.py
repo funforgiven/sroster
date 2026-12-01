@@ -1372,6 +1372,60 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(self.plugin.prepare_profile_edit(config, target, command, saved))
         self.assertNotEqual(list(self.plugin.local_training_scripts(config, target, session, "Hunt"))[0][0], choice_id)
 
+    def test_lure_scripts_publish_private_choices_and_patch_only_the_saved_path(self):
+        target = {"server": "Legion", "name": "Blade"}
+        path = self.root / "private patrol route.txt"
+        native = "walk,3,4,0\r\ncast,Howling Shout\r\nwait,300\r\nrecall\r\nuse,returnscroll\r\n"
+        path.write_bytes(native.encode("utf-16"))
+        unsupported = self.root / "unsupported.txt"
+        unsupported.write_bytes(b"walk,3,4,0\n\x00")
+        config = {**self.config, "command_characters": [
+            {**target, "settings": ["lure_script"], "lure_script_files": {
+                "North patrol": path.name, "Other": unsupported.name, "Missing": "missing.txt",
+            }},
+        ]}
+        profile = {"Lure": {"AutoLureScript": "existing private path.txt", "UseLureScript": False,
+                            "LureCastBuffScript": True}, "Loop": {"Script": {"Hill": {"Path": "other route.txt"}}}}
+        base = self.root / "Legion_Blade.Hunt.json"
+        base.write_text(json.dumps(profile))
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        revision = self.plugin.lure_script_revision(session, "Hunt", profile["Lure"]["AutoLureScript"])
+        [(choice_id, label, file)] = self.plugin.local_lure_scripts(config, target, session, "Hunt")
+        self.assertEqual((label, file), ("North patrol", path.resolve()))
+        self.assertFalse(list(self.plugin.local_training_scripts(config, target, session, "Hunt")))
+        self.assertFalse(list(self.plugin.local_lure_scripts(config, {**target, "name": "Other"}, session, "Hunt")))
+        self.assertNotEqual(next(self.plugin.local_lure_scripts(config, target, session, "Other"))[0], choice_id)
+        request = {"action": "assign_training_script", "parameters": {"scope": "lure", "profile": "Hunt",
+                   "script_id": None, "local_script_id": choice_id, "expected_revision": revision}}
+        self.assertEqual(self.plugin.profile_write_spec(request), ("lure_script", "scope", "script_id"))
+        self.plugin.get_profile.return_value = "Hunt"
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report = self.plugin.collect(self.plugin.get_character_data())
+            report["bot_controls"] = True
+            self.plugin.publish(config, report, {}, protection=(str(base), base.name))
+            frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "attack")
+            self.assertEqual(report["lure_script_revision"], revision)
+            self.assertNotIn("local_scripts", report)
+            self.assertEqual(frame["lure_script"], {"assigned": True, "revision": revision,
+                             "local_scripts": [{"id": choice_id, "label": label}]})
+            encoded = json.dumps([frame, report])
+            self.assertNotIn(path.name, encoded)
+            self.assertNotIn(profile["Lure"]["AutoLureScript"], encoded)
+            self.assertNotIn("Howling Shout", encoded)
+        result, updated = self.plugin.prepare_profile_edit(config, target, request, profile)
+        self.assertEqual(result, str(path.resolve()))
+        self.assertEqual(updated, {**profile, "Lure": {**profile["Lure"], "AutoLureScript": result}})
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, target, request, updated))
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, target, {**request, "script": native}, profile))
+
+        clear = {**request, "parameters": {"scope": "lure", "profile": "Hunt", "script_id": None,
+                 "expected_revision": self.plugin.lure_script_revision(session, "Hunt", result)}}
+        cleared_path, cleared = self.plugin.prepare_profile_edit(config, target, clear, updated)
+        self.assertEqual(cleared_path, "")
+        self.assertEqual(cleared, {**updated, "Lure": {**updated["Lure"], "AutoLureScript": ""}})
+        path.write_bytes(native.replace("wait,300", "wait,500").encode("utf-16"))
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, target, request, profile))
+
     def test_training_area_command_rechecks_saved_definitions_current_camp_and_game_session(self):
         from uuid import uuid4
 

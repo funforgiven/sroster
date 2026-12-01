@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
@@ -55,6 +55,11 @@ export type SavedTrainingCondition =
 export type FlowerPosition = { region: number; x: number; y: number };
 export type FlowerSlot = { enabled: boolean; item: string | null; position: FlowerPosition | null };
 export type SavedTrainingFlowers = { enabled: boolean | null; slots: (FlowerSlot | null)[] | null };
+type LureScript = {
+  assigned: boolean;
+  revision: string | null;
+  local_scripts: { id: string; label: string }[] | null;
+};
 type Profile = {
   profile: string | null;
   at: number | null;
@@ -71,6 +76,7 @@ type Profile = {
   flowers?: SavedTrainingFlowers | null;
   flower_revision?: string | null;
   flower_choices?: { value: string; label: string }[];
+  lure_script?: LureScript | null;
 };
 export type ProfileUpdate = {
   action: `set_${Panel}`;
@@ -445,7 +451,8 @@ export function useSavedProfileSettings(id: string, character: Character, panel:
       panel === "training" ? character.training_area_edit_revision : null,
       panel === "training" ? character.saved_training_script_revision : null,
       panel === "training" ? character.training_conditions_edit_revision : null,
-      panel === "training" ? character.training_flowers_edit_revision : null],
+      panel === "training" ? character.training_flowers_edit_revision : null,
+      panel === "attack" ? character.lure_script_revision : null],
     queryFn: () => api<Profile>(`/api/characters/${encodeURIComponent(id)}/${panel}`),
     enabled: observe,
     refetchInterval: observe ? 15000 : false,
@@ -505,6 +512,79 @@ export function ProfileSaveFeedback({ save, label }: { save: SaveFeedback; label
   </>;
 }
 
+type LureAssignment = {
+  profile: string;
+  expected_revision: string;
+  scope: "lure";
+  script_id: null;
+  local_script_id?: string;
+};
+
+function LureScriptAssignment({ id, character, csrf, canWrite, sample, profile }: {
+  id: string; character: Character; csrf: string; canWrite: boolean;
+  sample?: LureScript | null; profile: string | null;
+}) {
+  const [selected, setSelected] = useState("");
+  const [review, setReview] = useState<LureAssignment>();
+  const client = useQueryClient();
+  const save = useProfileSave<{ action: "assign_training_script"; request_id: string; parameters: LureAssignment }>(
+    id, csrf, canWrite,
+  );
+  const revision = sample?.revision;
+  const eligible = canWrite && character.online && profile !== null && profile === character.profile
+    && !!revision && revision === character.lure_script_revision;
+  const scripts = sample?.local_scripts ?? [];
+  const choice = scripts.find((script) => script.id === selected);
+  const assigned = sample?.assigned === true;
+  const clear = assigned && selected === "clear";
+  const proposed: LureAssignment | undefined = eligible && (choice || clear) ? {
+    profile, scope: "lure", expected_revision: revision, script_id: null, local_script_id: choice?.id,
+  } : undefined;
+  const confirmed = review && proposed && review.profile === proposed.profile
+    && review.expected_revision === proposed.expected_revision && review.local_script_id === proposed.local_script_id
+    ? review : undefined;
+  useEffect(() => {
+    if (save.status === "done") {
+      void client.invalidateQueries({ queryKey: ["attack", id] });
+      void client.invalidateQueries({ queryKey: ["character", id] });
+    }
+  }, [client, id, save.status]);
+  return <section className="stack" aria-label="Lure script assignment">
+    <h3>Lure script file</h3>
+    <p>{sample == null ? "Saved script status unavailable."
+      : sample.assigned ? "A script is assigned in phBot." : "No script is assigned."}</p>
+    {eligible && <>
+      {scripts.length === 0 && <p>No eligible lure script files were reported by this phBot installation.</p>}
+      {(assigned || scripts.length > 0) && <label>File on the phBot PC{" "}
+        <select value={choice || clear ? selected : ""} disabled={save.blocked} onChange={(event) => {
+          setSelected(event.target.value);
+          setReview(undefined);
+        }}>
+          <option value="">Choose a file</option>
+          {assigned && <option value="clear">Clear assignment</option>}
+          {scripts.map((script) => <option key={script.id} value={script.id}>{script.label}</option>)}
+        </select>
+      </label>}
+      {confirmed && <p>{clear ? "Clear the lure script for" : `Assign ${choice?.label} to`}
+        {" "}{character.name} in {profileLabel(confirmed.profile)}.</p>}
+      {review && !confirmed && <p role="status">The saved profile or file choices changed. Review the current selection.</p>}
+      {(assigned || scripts.length > 0) && <div className="actions">
+        {confirmed ? <>
+          <Button type="button" disabled={save.blocked} onClick={() => {
+            save.submit({ action: "assign_training_script", request_id: crypto.randomUUID(), parameters: confirmed });
+            setReview(undefined);
+            setSelected("");
+          }}>{clear ? "Confirm removal" : "Confirm assignment"}</Button>
+          <Button type="button" variant="outline" onClick={() => setReview(undefined)}>Cancel review</Button>
+        </> : <Button type="button" disabled={!proposed || save.blocked} onClick={() => setReview(proposed)}>
+          {clear ? "Review removal" : "Review assignment"}
+        </Button>}
+      </div>}
+    </>}
+    {canWrite && <ProfileSaveFeedback save={save} label="Lure script change" />}
+  </section>;
+}
+
 export function SavedProfileSettings({
   id, character, csrf, canWrite, panel, expanded = false, section: externalSection, visible = true,
 }: {
@@ -537,13 +617,16 @@ export function SavedProfileSettings({
       {data.profile === null ? "Active profile unavailable" : profileLabel(data.profile)}
       {data.at !== null && ` · Sampled ${new Date(data.at * 1000).toLocaleString()}`}
     </p>
-    {data.values === null ? <p>Saved settings unavailable for this profile.</p> : <>
-      {externalSection === undefined && <div className="actions" aria-label={`${title} sections`}>
+    {externalSection === undefined && (data.values !== null || data.lure_script != null)
+      && <div className="actions" aria-label={`${title} sections`}>
         {[...new Set(data.fields.map((field) => field.section))].map((name) => (
           <Button key={name} variant={section === name ? "default" : "outline"}
             aria-pressed={section === name} onClick={() => setSection(name)}>{name}</Button>
         ))}
-      </div>}
+    </div>}
+    {panel === "attack" && section === "Lure" && <LureScriptAssignment id={id} character={character}
+      csrf={csrf} canWrite={canWrite} sample={data.lure_script} profile={data.profile} />}
+    {data.values === null ? <p>Saved settings unavailable for this profile.</p> : <>
       {editable ? <SettingsEditor key={revision} data={data} section={section} character={character} panel={panel}
         profile={profile} pending={save.blocked} onSave={(changes) => {
           save.submit({ action: `set_${panel}`, request_id: crypto.randomUUID(),

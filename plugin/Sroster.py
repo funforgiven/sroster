@@ -1449,6 +1449,16 @@ def training_script_revision(session, profile, target):
                             [choices["training_area_revision"], path])
 
 
+def lure_script_path(profile):
+    source = profile_section(profile, "Lure")
+    path = source.get("AutoLureScript") if isinstance(source, dict) else None
+    return path if path == "" or valid_label(path, 1024) else None
+
+
+def lure_script_revision(session, profile, path):
+    return mastery_revision(session, "lure-script:" + profile, path)
+
+
 def equipment(item):
     if item and item.get("name"):
         return item["name"] + (f" +{item['plus']}" if item.get("plus") else "")
@@ -3968,6 +3978,17 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         data.update(training_choices(profile, training) or {})
     active_profile = data.get("profile")
     writable_profile = valid_profile_name(active_profile) and active_profile.casefold() != PROFILE_HOLD.casefold()
+    data.pop("lure_script_revision", None)
+    lure_script = None
+    lure_path = lure_script_path(profile)
+    if lure_path is not None:
+        lure_script = {"assigned": bool(lure_path)}
+        if writable_profile and data.get("bot_controls") is True and setting_enabled(config, data, "lure_script", "set_profile"):
+            session = data["game_session"]
+            revision = lure_script_revision(session, active_profile, lure_path)
+            data["lure_script_revision"] = lure_script["revision"] = revision
+            lure_script["local_scripts"] = [{"id": token, "label": label} for token, label, _ in
+                                           local_lure_scripts(config, data, session, active_profile)]
     data.pop("profile_backups", None)
     if (profile is not None and writable_profile and data.get("bot_controls") is True
             and setting_enabled(config, data, "profile_restore", "set_profile")):
@@ -4105,10 +4126,12 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                      "local_scripts": local_scripts,
                      "conditions": conditions, "condition_revision": condition_revision,
                      "flowers": flowers, "flower_revision": flower_revision} if panel == "training" else {}
+            if panel == "attack" and lure_script is not None:
+                extra["lure_script"] = lure_script
             sample = (identity, data.get("game_session"), active_profile, values, revision, extra, scope[-1])
             prior_frame = last_profile_settings.get(panel)
             if (panel != "protection" and values is None and extra.get("areas") is None
-                    and extra.get("flowers") is None and prior_frame is None):
+                    and extra.get("flowers") is None and extra.get("lure_script") is None and prior_frame is None):
                 continue
             if prior_frame is None or sample != prior_frame[0] or now >= prior_frame[1]:
                 try:
@@ -5058,6 +5081,16 @@ PROFILE_WRITES = {
     "edit_training_flowers": ("training_flowers", "changes"),
     "assign_training_script": ("training_script", "scope", "camp", "script_id"),
 }
+
+
+def profile_write_spec(command):
+    params = command.get("parameters")
+    if (command["action"] == "assign_training_script" and isinstance(params, dict)
+            and params.get("scope") == "lure"):
+        return "lure_script", "scope", "script_id"
+    return PROFILE_WRITES[command["action"]]
+
+
 PROFILE_FIELD_WRITES = {
     "set_protection": (protection_fields, protection_revision, edit_protection),
     "set_attack": (attack_fields, attack_revision, edit_attack),
@@ -5135,6 +5168,8 @@ def prepare_profile_edit(config, me, command, saved):
     session = game_session_id(game_epoch)
     expected = params["expected_revision"]
     if command["action"] == "assign_training_script":
+        if params.get("scope") == "lure":
+            return prepare_lure_script(config, me, command, saved, session)
         return prepare_saved_training_script(config, me, command, saved, session)
     if command["action"] == "restore_profile_backup":
         if saved is None or expected != profile_restore_revision(session, profile, saved):
@@ -5170,7 +5205,7 @@ class ProfileWriter:
         self.recover_until = None
 
     def start(self, config, target, me, command):
-        setting, *arguments = PROFILE_WRITES[command["action"]]
+        setting, *arguments = profile_write_spec(command)
         if self.job or not setting_enabled(config, me, setting, "set_profile") or not same_game_session(config, me, command):
             return False
         parameters = command.get("parameters")
@@ -5233,7 +5268,7 @@ class ProfileWriter:
     def patch(self, job, me):
         config = read_config()
         command = job["command"]
-        setting = PROFILE_WRITES[command["action"]][0]
+        setting = profile_write_spec(command)[0]
         if (config != job["config"] or time.time() >= command["expires"] or not same_game_session(config, me, command)
                 or not setting_enabled(config, me, setting, "set_profile")):
             return None
@@ -5320,7 +5355,8 @@ class ProfileWriter:
         if command["action"] == "restore_profile_backup":
             observed = profile_restore_revision(game_session_id(game_epoch), job["profile"], saved) if saved is not None else None
         elif command["action"] == "assign_training_script":
-            observed = editable_training_areas(saved)
+            observed = (lure_script_path(saved) if command["parameters"].get("scope") == "lure"
+                        else editable_training_areas(saved))
         else:
             field_write = PROFILE_FIELD_WRITES.get(command["action"])
             reader = field_write[0] if field_write is not None else saved_mastery
@@ -5455,7 +5491,7 @@ def materialize_training_script(payload):
     return path
 
 
-def read_local_training_script(filename, quest=False):
+def read_local_training_script(filename, quest=False, lure=False):
     if (not isinstance(filename, str) or not 1 <= len(filename) <= 1024 or "\0" in filename
             or filename.startswith(("//", "\\\\"))):
         return None
@@ -5477,8 +5513,16 @@ def read_local_training_script(filename, quest=False):
         if len(raw) > 65536:
             return None
         encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+        text = raw.decode(encoding)
+        if lure:
+            # The operator approves these PC-local files. phBot interprets the original native commands.
+            rows = text.splitlines()
+            if (len(rows) > 1024 or not any(row.strip() and not row.lstrip().startswith("#") for row in rows)
+                    or any((ord(ch) < 32 and ch not in "\t\r\n") or 127 <= ord(ch) <= 159 for ch in text)):
+                return None
+            return path, hashlib.sha256(raw).hexdigest()
         lines = []
-        for line in raw.decode(encoding).splitlines():
+        for line in text.splitlines():
             line = line.strip()
             if line and not line.startswith("#"):
                 operation, *args = (part.strip() for part in line.split(","))
@@ -5490,7 +5534,7 @@ def read_local_training_script(filename, quest=False):
         return None
 
 
-def local_script_choices(config, me, session, profile, setting, files_key, quest=False):
+def local_script_choices(config, me, session, profile, setting, files_key, quest=False, lure=False):
     choices = {}
     for entry in config.get("command_characters") or []:
         if not matches([entry], me) or not isinstance(entry.get("settings"), list) or setting not in entry["settings"]:
@@ -5504,13 +5548,14 @@ def local_script_choices(config, me, session, profile, setting, files_key, quest
             if valid_label(label) and label.strip() == label:
                 choices.setdefault(label, filename)
     for label in sorted(choices, key=str.casefold):
-        selected = read_local_training_script(choices[label], quest)
+        selected = read_local_training_script(choices[label], quest, lure)
         if selected is not None:
             path, digest = selected
-            if not quest or len(str(path)) <= 1024:
-                purpose = "local-quest-script:" if quest else "local-training-script:"
-                token = mastery_revision(session, purpose + profile, [label, str(path), digest])
-                yield token, label, path
+            if quest and len(str(path)) > 1024 or lure and not valid_label(str(path), 1024):
+                continue
+            purpose = "local-quest-script:" if quest else "local-" + setting.replace("_", "-") + ":"
+            token = mastery_revision(session, purpose + profile, [label, str(path), digest])
+            yield token, label, path
 
 
 def local_training_scripts(config, me, session, profile):
@@ -5519,6 +5564,36 @@ def local_training_scripts(config, me, session, profile):
 
 def local_quest_scripts(config, me, session, profile):
     return local_script_choices(config, me, session, profile, "quest_rules", "quest_script_files", quest=True)
+
+
+def local_lure_scripts(config, me, session, profile):
+    return local_script_choices(config, me, session, profile, "lure_script", "lure_script_files", lure=True)
+
+
+def prepare_lure_script(config, me, command, saved, session):
+    params = command["parameters"]
+    profile = params["profile"]
+    if ("script_id" not in params or params["script_id"] is not None or "camp" in params
+            or command.get("script") is not None):
+        return None
+    current = lure_script_path(saved)
+    if current is None or params["expected_revision"] != lure_script_revision(session, profile, current):
+        return None
+    desired = ""
+    if "local_script_id" in params:
+        local_id = params["local_script_id"]
+        if not isinstance(local_id, str) or re.fullmatch(r"[a-f0-9]{64}", local_id) is None:
+            return None
+        match = next((path for token, _, path in local_lure_scripts(config, me, session, profile)
+                      if token == local_id), None)
+        if match is None:
+            return None
+        desired = str(match)
+    elif not current:
+        return None
+    updated = deepcopy(saved)
+    updated["Lure"]["AutoLureScript"] = desired
+    return desired, updated
 
 
 def prepare_saved_training_script(config, me, command, saved, session):

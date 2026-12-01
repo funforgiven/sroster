@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::{
     db::{ApiError, Result},
     map::routes,
-    profile_settings::training,
+    profile_settings::{lure, training},
     telemetry::{hex_revision, label, profile_name},
 };
 
@@ -16,13 +16,15 @@ pub(super) const ACTION: &str = "assign_training_script";
 #[serde(rename_all = "snake_case")]
 enum Scope {
     Saved,
+    Lure,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Assignment {
     profile: String,
-    camp: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    camp: Option<String>,
     expected_revision: String,
     script_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -33,12 +35,17 @@ pub(super) struct Assignment {
 
 impl Assignment {
     pub(super) fn parse(value: Value) -> Result<Self> {
-        let invalid = || ApiError(StatusCode::BAD_REQUEST, "Invalid training script assignment.");
+        let invalid = || ApiError(StatusCode::BAD_REQUEST, "Invalid script assignment.");
         if value.get("script_id").is_none() {
             return Err(invalid());
         }
+        let has_camp = value.get("camp").is_some();
         let assignment: Self = serde_json::from_value(value).map_err(|_| invalid())?;
-        if !profile_name(&assignment.profile) || !label(&assignment.camp, 120)
+        let valid_scope = match assignment.scope {
+            Some(Scope::Lure) => !has_camp && assignment.script_id.is_none(),
+            _ => assignment.camp.as_deref().is_some_and(|camp| label(camp, 120)),
+        };
+        if !profile_name(&assignment.profile) || !valid_scope
             || !hex_revision(&assignment.expected_revision)
             || assignment.script_id.is_some_and(|id| id <= 0)
             || (assignment.script_id.is_none() && assignment.scope.is_none())
@@ -55,17 +62,24 @@ impl Assignment {
             && match self.scope {
                 Some(Scope::Saved) => report["saved_training_script_revision"].as_str()
                     == Some(self.expected_revision.as_str()),
-                None => report["camp"].as_str() == Some(self.camp.as_str())
+                Some(Scope::Lure) => report["lure_script_revision"].as_str()
+                    == Some(self.expected_revision.as_str()),
+                None => report["camp"].as_str() == self.camp.as_deref()
                     && report["training_script_revision"].as_str() == Some(self.expected_revision.as_str()),
             }
     }
 
-    pub(super) fn matches_saved_area(&self, db: &Connection, character: i64) -> Result<bool> {
-        if self.scope.is_none() {
-            return Ok(true);
+    pub(super) fn matches_saved_target(&self, db: &Connection, character: i64) -> Result<bool> {
+        match self.scope {
+            None => return Ok(true),
+            Some(Scope::Lure) => return lure::matches_script(
+                db, character, &self.profile, &self.expected_revision, self.local_script_id.as_deref(),
+            ),
+            Some(Scope::Saved) => {},
         }
+        let Some(camp) = self.camp.as_deref() else { return Ok(false); };
         let clear = self.script_id.is_none() && self.local_script_id.is_none();
-        if !training::has_script_target(db, character, &self.profile, &self.expected_revision, &self.camp, clear)? {
+        if !training::has_script_target(db, character, &self.profile, &self.expected_revision, camp, clear)? {
             return Ok(false);
         }
         match self.local_script_id.as_deref() {
@@ -99,6 +113,85 @@ mod tests {
     use crate::{auth, router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::Request};
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn lure_assignment_checks_current_private_catalog_and_supports_clear() {
+        let (_tmp, app, player) = fixture().await;
+        let token = format!("sroster_{}", auth::random());
+        let digest = auth::digest(&token);
+        let at = chrono::Utc::now().timestamp() - 4;
+        app.db(move |db| {
+            db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+            db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+            Ok(())
+        }).await.unwrap();
+        let api = router(app.clone());
+        let send = async |path: &str, value: Value| api.clone().oneshot(Request::post(path)
+            .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+            .body(Body::from(value.to_string())).unwrap()).await.unwrap();
+        let report = |at, revision: &str| json!({"version":1,"server":"Legion","name":"Blade","at":at,
+            "level":114,"profile":"Hunt","bot_controls":true,"lure_script_revision":revision});
+        let frame = |at, revision: &str, assigned, choices: Value| json!({"server":"Legion","name":"Blade","at":at,
+            "profile":"Hunt","lure_script":{"assigned":assigned,"revision":revision,"local_scripts":choices}});
+        let revision = "a".repeat(64);
+        let after = "b".repeat(64);
+        let local_id = "c".repeat(64);
+        let choices = json!([{"id":local_id,"label":"Patrol"}]);
+        let request = json!({"scope":"lure","profile":"Hunt","expected_revision":revision,"script_id":null,"local_script_id":local_id});
+        let clear = |revision: &str| json!({"scope":"lure","profile":"Hunt","expected_revision":revision,"script_id":null});
+        assert_eq!(send("/v1/report", report(at, &revision)).await.status(), 204);
+        assert_eq!(send("/v1/attack", frame(at, &after, false, choices.clone())).await.status(), 409);
+        assert_eq!(send("/v1/attack", frame(at, &revision, false, choices.clone())).await.status(), 204);
+        let read = async || {
+            let response = api.clone().oneshot(Request::get("/api/characters/1/attack")
+                .header("cookie", format!("sroster_session={player}")).body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(response.status(), 200);
+            let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+            data["lure_script"].clone()
+        };
+        let queue = async |parameters: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+            .header("cookie", format!("sroster_session={player}")).header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"action":ACTION,"request_id":uuid::Uuid::new_v4(),"parameters":parameters})
+                .to_string())).unwrap()).await.unwrap().status();
+        assert_eq!(read().await, json!({"assigned":false,"revision":null,"local_scripts":null}));
+        assert_eq!(queue(request.clone()).await, 404);
+        app.db(|db| {
+            db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(read().await, json!({"assigned":false,"revision":revision,"local_scripts":choices}));
+        assert_eq!(queue(clear(&revision)).await, 409);
+        for (key, value) in [("camp", json!("Hill")), ("script_id", json!(1)), ("path", json!("C:/private.txt"))] {
+            let mut invalid = request.clone();
+            invalid[key] = value;
+            assert_eq!(queue(invalid).await, 400);
+        }
+        let mut other = request.clone();
+        other["local_script_id"] = json!("d".repeat(64));
+        assert_eq!(queue(other).await, 409);
+        let target = json!({"server":"Legion","name":"Blade"});
+        let claim = async || {
+            let response = send("/v1/commands/next", target.clone()).await;
+            let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+            data["command"].clone()
+        };
+        assert_eq!(queue(request.clone()).await, 202);
+        let delivered = claim().await;
+        assert_eq!(delivered["parameters"], request);
+        assert!(delivered.get("script").is_none());
+        assert_eq!(queue(request.clone()).await, 202);
+        assert_eq!(send("/v1/report", report(at + 1, &revision)).await.status(), 204);
+        assert_eq!(send("/v1/attack", frame(at + 1, &revision, false, json!([]))).await.status(), 204);
+        assert!(claim().await.is_null());
+        assert_eq!(read().await["local_scripts"], json!([]));
+        assert_eq!(send("/v1/report", report(at + 2, &after)).await.status(), 204);
+        assert!(read().await["revision"].is_null());
+        assert_eq!(send("/v1/attack", frame(at + 2, &after, true, json!([]))).await.status(), 204);
+        assert_eq!(queue(request).await, 409);
+        assert_eq!(queue(clear(&after)).await, 202);
+        assert_eq!(claim().await["parameters"], clear(&after));
+    }
 
     #[tokio::test]
     async fn assignment_rechecks_owned_server_script_before_claim_and_keeps_source_out_of_receipts() {

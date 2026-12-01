@@ -719,6 +719,13 @@ CREATE TABLE IF NOT EXISTS attack_frames (
     revision TEXT
 );
 
+CREATE TABLE IF NOT EXISTS lure_script_frames (
+    character INTEGER PRIMARY KEY REFERENCES attack_frames(character) ON DELETE CASCADE,
+    assigned INTEGER NOT NULL CHECK(assigned IN (0,1)),
+    revision TEXT,
+    choices TEXT CHECK(choices IS NULL OR json_valid(choices))
+);
+
 CREATE TABLE IF NOT EXISTS town_frames (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
     installation INTEGER NOT NULL REFERENCES sroster_installation(id),

@@ -329,6 +329,11 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         use crate::profile_settings::Panel;
         Panel::Protection.advertise(input, &mut out);
         Panel::Attack.advertise(input, &mut out);
+        if out.get("profile").and_then(Value::as_str).is_some_and(profile_name)
+            && let Some(revision) = input.get("lure_script_revision").and_then(Value::as_str).filter(|value| hex_revision(value))
+        {
+            out.insert("lure_script_revision".into(), json!(revision));
+        }
         for field in ["attack_player_list_edit", "attack_skill_list_edit", "attack_lure_member_edit",
             "attack_nearby_buff_member_edit"] {
             if out.contains_key("attack_edit_revision") && input.get(field).and_then(Value::as_bool) == Some(true) {
