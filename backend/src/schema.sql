@@ -137,7 +137,7 @@ CREATE TABLE IF NOT EXISTS gameplay_commands (
     actor INTEGER NOT NULL REFERENCES sroster_player(id),
     target INTEGER NOT NULL REFERENCES sroster_character(id),
     installation INTEGER NOT NULL REFERENCES sroster_installation(id),
-    action TEXT NOT NULL CHECK (action IN ('start_bot','stop_bot','set_training_radius','return_to_town','disconnect','sort_inventory','set_profile','set_training_area','start_trace','stop_trace','reverse_return','leave_party','job_suit_on','job_suit_off','start_trade','stop_trade','add_alchemy_plus','start_alchemy','stop_alchemy','clear_alchemy_queue','set_auto_mastery','set_protection','set_attack','set_town','set_party','set_training','edit_training_area','assign_training_script','set_trace','set_auto_configure','set_bot_notifications','set_pick_filter','edit_training_condition','edit_pick_rules','restore_profile_backup','edit_town_buy','edit_training_flowers','set_pet','set_quest_options','edit_quest_rules','set_trade_options','edit_trade_items','set_stall_options','edit_stall_rules')),
+    action TEXT NOT NULL CHECK (action IN ('start_bot','stop_bot','set_training_radius','return_to_town','disconnect','sort_inventory','set_profile','set_training_area','start_trace','stop_trace','reverse_return','leave_party','job_suit_on','job_suit_off','start_trade','stop_trade','add_alchemy_plus','start_alchemy','stop_alchemy','clear_alchemy_queue','set_auto_mastery','set_protection','set_attack','set_town','set_party','set_training','edit_training_area','assign_training_script','set_trace','set_auto_configure','set_bot_notifications','set_pick_filter','edit_training_condition','edit_pick_rules','restore_profile_backup','edit_town_buy','edit_training_flowers','set_pet','set_quest_options','edit_quest_rules','set_trade_options','edit_trade_items','set_stall_options','edit_stall_rules','set_exchange')),
     parameters TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(parameters) AND json_type(parameters)='object'),
     status TEXT NOT NULL CHECK (status IN ('queued','dispatched','done','failed','cancelled')),
     created INTEGER NOT NULL,
@@ -846,6 +846,16 @@ CREATE TABLE IF NOT EXISTS stall_rule_frames (
     at INTEGER NOT NULL,
     revision TEXT NOT NULL,
     rules TEXT NOT NULL CHECK(json_type(rules)='array')
+);
+
+CREATE TABLE IF NOT EXISTS exchange_settings_frames (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id),
+    account INTEGER REFERENCES sroster_gameaccount(id),
+    profile TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    settings TEXT CHECK(settings IS NULL OR json_valid(settings)),
+    revision TEXT
 );
 
 CREATE TABLE IF NOT EXISTS pick_filter_frames (

@@ -1967,6 +1967,38 @@ class PublisherTests(unittest.TestCase):
                         {"trade.Repeat Trade Loop Count": False}, {"trade.Loop": []}):
             self.assertIsNone(self.plugin.edit_trade_options(native, observed, invalid))
 
+    def test_exchange_projects_only_the_saved_rejection_switch(self):
+        fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "exchange-fields.json"
+        field, = json.loads(fields_path.read_text())
+        key = field["key"]
+        self.assertEqual(key, "inventory.Reject Exchange Requests")
+        self.assertEqual(field["unit"], "toggle")
+        native = {"Inventory": {"Reject Exchange Requests": False, "Show requests": True},
+                  "Party": {"Taxi Exchange Message": "local-fixture"}}
+        self.plugin.get_profile.return_value = "Hunt"
+        path = self.root / "Legion_Blade.Hunt.json"
+        path.write_text(json.dumps(native))
+        config = {**self.config, "command_characters": [
+            {"server": "Legion", "name": "Blade", "settings": ["exchange"]},
+        ]}
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report = self.plugin.collect(self.plugin.get_character_data())
+            report["bot_controls"] = True
+            self.plugin.publish(config, report, {}, protection=(str(path), path.name))
+            frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "exchange")
+        self.assertEqual(frame["values"], {key: False})
+        self.assertEqual(report["exchange_edit_keys"], [key])
+        self.assertEqual(frame["revision"], report["exchange_edit_revision"])
+        command = {"action": "set_exchange", "parameters": {
+            "profile": "Hunt", "expected_revision": frame["revision"], "changes": {key: True},
+        }}
+        desired, updated = self.plugin.prepare_profile_edit(config, {}, command, native)
+        self.assertEqual(desired, {key: True})
+        self.assertEqual(updated, {**native, "Inventory": {"Reject Exchange Requests": True, "Show requests": True}})
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, {}, command, updated))
+        self.assertIsNone(self.plugin.edit_exchange(native, {key: False}, {key: 1}))
+        self.assertIsNone(self.plugin.exchange_fields({"Inventory": {"Reject Exchange Requests": 0}}))
+
     def test_stall_options_publish_only_observed_fields_and_preserve_native_rules(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "stall-option-fields.json"
         catalog = json.loads(fields_path.read_text())

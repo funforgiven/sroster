@@ -262,8 +262,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       }} />;
       case "statistics": return <CharacterStatistics key={character.id} character={character} access={access} csrf={csrf} unlocked={unlocked} />;
       case "map": return <CharacterMap member={{ ...character, access }} draft={mapDraft} onDraft={setMapDraft} />;
-      case "inventory": return <CharacterInventory id={id} bag={character.inventory}
-        receivedAt={character.received_at} canSort={canWrite && character.online && character.sort_controls === true} />;
+      case "inventory": return <CharacterInventory {...gameplay} />;
       case "chat": return <GameChat character={id} />;
       case "training": return <CharacterTraining key={`${id}:${canWrite}`} {...gameplay}>
         <Fields title="Active training area" character={character} fields={training} />

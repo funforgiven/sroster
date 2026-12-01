@@ -217,6 +217,8 @@ Set `command_characters` in `Config/Sroster.json` to an explicit array of server
 
 Add optional actions to the `actions` list in a character’s `command_characters` entry. Use `return_to_town` to spend a return scroll, `disconnect` to leave the current game session with phBot’s relog configuration intact, or `sort_inventory` to sort the carried bag. The dashboard offers each action when a fresh report advertises it. phBot acknowledges the sort before its worker finishes. Check the reported slots to see the result. Gorgonzola has all three actions disabled.
 
+**Inventory → Exchange** shows the active phBot profile’s **Reject all requests** switch. Add `"exchange"` under the character’s publisher `settings` to enable reviewed changes. [Exchange settings API](docs/api.md#exchange-settings)
+
 Add `"profile"` to the character’s `settings` list to allow native profile selection. The publisher advertises the names of matching local profiles, including the default when present, after verifying the active character’s config path. A group selector offers profiles shared by all selected publishers.
 
 Add `"training_area"` to the same list to allow selecting a saved camp in the active profile. Each publisher reads the list from its current local phBot profile and advertises names and an opaque revision. The roster offers camps shared by the selected characters. Switching camps leaves the saved settings and the bot’s start/stop state alone. Check the next report for the active camp, training radius and pickup radius.

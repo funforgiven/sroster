@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 73 {
+    if version >= 74 {
         return Ok((false, false));
     }
     let commands = tx
@@ -107,6 +107,7 @@ mod tests {
             .replace(",'edit_trade_items'", "")
             .replace(",'set_stall_options'", "")
             .replace(",'edit_stall_rules'", "")
+            .replace(",'set_exchange'", "")
             .replace(",'edit_quest_rules'", "")
             .replace(",'set_quest_options'", "")
             .replace(",'set_pet'", "")

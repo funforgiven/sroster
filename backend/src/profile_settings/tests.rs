@@ -7,6 +7,65 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn exchange_setting_requires_a_current_saved_boolean_and_gameplay_access() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 1;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let key = "inventory.Reject Exchange Requests";
+    let revision = "e".repeat(64);
+    assert_eq!(send("/v1/report", json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":"Hunt","bot_controls":true,"exchange_edit_revision":revision,"exchange_edit_keys":[key]})).await.status(), 204);
+    let frame = |values: Value| json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt",
+        "revision":revision,"values":values});
+    assert_eq!(send("/v1/exchange", frame(json!({(key):0}))).await.status(), 400);
+    assert_eq!(send("/v1/exchange", frame(json!({(key):false}))).await.status(), 204);
+    let read = api.clone().oneshot(Request::get("/api/characters/1/exchange")
+        .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+    let read: Value = serde_json::from_slice(&to_bytes(read.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(read["values"], json!({(key):false}));
+    assert_eq!(read["fields"][0]["key"], key);
+    let queue = async |changes: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}"))
+        .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+        .body(Body::from(json!({"action":"set_exchange","request_id":uuid::Uuid::new_v4(),
+            "parameters":{"profile":"Hunt","expected_revision":revision,"changes":changes}}).to_string())).unwrap())
+        .await.unwrap().status();
+    let changes = json!({(key):true});
+    assert_eq!(queue(changes.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(json!({"inventory.Show requests":true})).await, 400);
+    assert_eq!(queue(json!({(key):false})).await, 409);
+    assert_eq!(queue(changes.clone()).await, 202);
+    let target = json!({"server":"Legion","name":"Blade"});
+    let claimed = send("/v1/commands/next", target.clone()).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(claim["command"]["action"], "set_exchange");
+    assert_eq!(claim["command"]["parameters"]["changes"], changes);
+    assert_eq!(queue(changes).await, 202);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','Other') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let claimed = send("/v1/commands/next", target).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(claim["command"].is_null());
+}
+
+#[tokio::test]
 async fn training_coordinate_previews_resolve_outdoor_and_cave_forms_without_enqueuing() {
     let (_tmp, app, friend) = fixture().await;
     let revision = "a".repeat(64);

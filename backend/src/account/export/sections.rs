@@ -72,6 +72,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("stall_options", "SELECT p.character,p.profile,p.at,p.settings FROM stall_option_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
+    ("exchange", "SELECT p.character,p.profile,p.at,p.settings FROM exchange_settings_frames p
+        JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("quest_rules", "SELECT f.character,f.at,f.rules FROM quest_rule_frames f
         JOIN owned c ON c.id=f.character AND c.installation_id=f.installation AND c.account_id IS f.account
         JOIN sroster_character live ON live.id=c.id AND f.revision=json_extract(live.latest,'$.quest_rules_revision')

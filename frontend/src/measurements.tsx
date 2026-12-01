@@ -2,9 +2,10 @@ import { lazy, Suspense, useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
-import { api, type Item } from "./lib/api";
+import { api, type Character, type Item } from "./lib/api";
 import type { CardTarget } from "./item-card";
 import { InventorySort } from "./inventory-sort";
+import { SavedProfileSettings } from "./profile-settings";
 const InventoryTable = lazy(() => import("./item-table"));
 
 const GuildStorage = lazy(() => import("./guild-storage"));
@@ -129,19 +130,15 @@ function RefreshContainer({ id, kind }: { id: string; kind: Kind }) {
 }
 
 export function CharacterInventory({
-  id,
-  bag,
-  canSort,
-  receivedAt,
+  id, character, csrf, canWrite,
 }: {
-  id: string;
-  bag?: Item[];
-  canSort: boolean;
-  receivedAt: number;
+  id: string; character: Character; csrf: string; canWrite: boolean;
 }) {
-  const [kind, setKind] = useState<Kind>("carried");
-  const query = useCharacterContainers(id, kind !== "carried");
-  const sample = query.data?.containers[kind];
+  const [kind, setKind] = useState<Kind | "exchange">("carried");
+  const query = useCharacterContainers(id, kind !== "carried" && kind !== "exchange");
+  const sample = kind === "exchange" ? undefined : query.data?.containers[kind];
+  const { inventory: bag, received_at: receivedAt } = character;
+  const canSort = canWrite && character.online && character.sort_controls === true;
   const carried = kind === "carried";
   const job = kind === "job_equipment";
   const items = carried ? bag : sample?.contents?.items;
@@ -187,12 +184,13 @@ export function CharacterInventory({
               {inventoryTabs[value]}
             </Tabs.Tab>
           ))}
+          <Tabs.Tab value="exchange" className={buttonVariants({ variant: "outline" })}>Exchange</Tabs.Tab>
         </Tabs.List>
         {inventoryKinds.map((value) => (
           <Tabs.Panel key={value} value={value} keepMounted={value === "carried"}>
             {value === "carried" && canSort && <InventorySort character={id} />}
             {value === kind && <>
-              <RefreshContainer key={kind} id={id} kind={kind} />
+              <RefreshContainer key={value} id={id} kind={value} />
               {carried && bag && (
                 <p>Last reported {new Date(receivedAt * 1000).toLocaleString()}</p>
               )}
@@ -217,6 +215,11 @@ export function CharacterInventory({
             </>}
           </Tabs.Panel>
         ))}
+        <Tabs.Panel value="exchange" keepMounted>
+          {kind === "exchange" && <p>Use phBot to send, confirm, or approve exchanges.</p>}
+          <SavedProfileSettings key={`${id}:${canWrite}`} id={id} character={character} csrf={csrf} canWrite={canWrite}
+            panel="exchange" section="Exchange" visible={kind === "exchange"} />
+        </Tabs.Panel>
       </Tabs.Root>
     </section>
   );

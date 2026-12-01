@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 73;
+const SCHEMA_VERSION: i64 = 74;
 
 #[derive(Clone)]
 pub struct App {
@@ -241,11 +241,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_73_adds_exchange_settings_and_preserves_stall_rule_receipts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(&include_str!("schema.sql").replace(",'set_exchange'", "")).unwrap();
+        db.execute_batch("DROP TABLE exchange_settings_frames;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO stall_rule_frames VALUES(1,1,1,12,'stall-revision','[]');
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(73,'previous','request',1,1,1,'edit_stall_rules','done',1,60);
+            PRAGMA user_version=73;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands g JOIN command_accounts a ON a.command=g.id
+            JOIN stall_rule_frames f ON f.character=g.target AND f.account=a.account
+            WHERE g.id='previous' AND g.rowid=73 AND g.status='done' AND f.revision='stall-revision'").unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM exchange_settings_frames").unwrap().exists([]).unwrap());
+        db.execute("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('exchange','request-exchange',1,1,1,'set_exchange','queued',2,60)", []).unwrap();
+    }
+
+    #[test]
     fn version_72_adds_stall_rule_commands_without_discarding_the_filter_or_receipts() {
         let mut db = Connection::open_in_memory().unwrap();
-        let schema = include_str!("schema.sql").replace(",'edit_stall_rules'", "");
+        let schema = include_str!("schema.sql").replace(",'edit_stall_rules','set_exchange'", "");
         db.execute_batch(&schema).unwrap();
-        db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+        db.execute_batch("DROP TABLE exchange_settings_frames;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
             INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
             INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
@@ -265,8 +289,8 @@ mod tests {
     #[test]
     fn version_71_adds_the_private_stall_filter_table() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(&include_str!("schema.sql").replace(",'edit_stall_rules'", "")).unwrap();
-        db.execute_batch("DROP TABLE stall_rule_frames; PRAGMA user_version=71;").unwrap();
+        db.execute_batch(&include_str!("schema.sql").replace(",'edit_stall_rules','set_exchange'", "")).unwrap();
+        db.execute_batch("DROP TABLE stall_rule_frames; DROP TABLE exchange_settings_frames; PRAGMA user_version=71;").unwrap();
         initialize(&mut db).unwrap();
         assert!(!db.prepare("SELECT 1 FROM stall_rule_frames").unwrap().exists([]).unwrap());
         assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
@@ -275,9 +299,10 @@ mod tests {
     #[test]
     fn version_70_adds_stall_options_and_preserves_trade_frames_and_commands() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(&include_str!("schema.sql").replace(",'set_stall_options','edit_stall_rules'", "")).unwrap();
+        db.execute_batch(&include_str!("schema.sql").replace(",'set_stall_options','edit_stall_rules','set_exchange'", "")).unwrap();
         db.execute_batch("DROP TABLE stall_option_frames;
             DROP TABLE stall_rule_frames;
+            DROP TABLE exchange_settings_frames;
             INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
             INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
@@ -299,10 +324,11 @@ mod tests {
     #[test]
     fn version_69_adds_trade_items_and_preserves_trade_settings_and_receipts() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(&include_str!("schema.sql").replace(",'edit_trade_items','set_stall_options','edit_stall_rules'", "")).unwrap();
+        db.execute_batch(&include_str!("schema.sql").replace(",'edit_trade_items','set_stall_options','edit_stall_rules','set_exchange'", "")).unwrap();
         db.execute_batch("DROP TABLE trade_item_frames;
             DROP TABLE stall_option_frames;
             DROP TABLE stall_rule_frames;
+            DROP TABLE exchange_settings_frames;
             INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
             INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
@@ -324,11 +350,12 @@ mod tests {
     #[test]
     fn version_68_adds_trade_settings_and_keeps_existing_command_accounts() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(&include_str!("schema.sql").replace(",'set_trade_options','edit_trade_items','set_stall_options','edit_stall_rules'", "")).unwrap();
+        db.execute_batch(&include_str!("schema.sql").replace(",'set_trade_options','edit_trade_items','set_stall_options','edit_stall_rules','set_exchange'", "")).unwrap();
         db.execute_batch("DROP TABLE trade_option_frames;
             DROP TABLE trade_item_frames;
             DROP TABLE stall_option_frames;
             DROP TABLE stall_rule_frames;
+            DROP TABLE exchange_settings_frames;
             INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
             INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);

@@ -1,0 +1,3 @@
+[
+  {"section":"Exchange","group":"Incoming requests","key":"inventory.Reject Exchange Requests","label":"Reject all requests","unit":"toggle"}
+]
