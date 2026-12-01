@@ -16,6 +16,8 @@ use tokio::{io::AsyncReadExt, process::Command, sync::Semaphore};
 use super::{Destination, Itinerary, Outcome, Scope, outdoor_region, routes, scope};
 use crate::{db::{App, Result}, roster::ONLINE_SECONDS, telemetry::label};
 
+mod inspection;
+
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +26,7 @@ const ANY: &str = "allow_teleports";
 const CONFIG_BYTES: u64 = 1024 * 1024;
 const OUTPUT_BYTES: u64 = 512 * 1024;
 const WORKER_TIME: Duration = Duration::from_secs(35);
+const MAX_RIM_SPAN: f64 = 0.401;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,10 +115,29 @@ struct Station {
     crossings: Vec<PortalCrossing>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct PortalCrossing {
     approach: Destination,
     trigger: Destination,
+}
+
+impl PortalCrossing {
+    fn valid(&self) -> bool {
+        let (approach, trigger) = (&self.approach, &self.trigger);
+        gate_point(approach) && gate_point(trigger) && approach.cave_region() == trigger.cave_region()
+            && approach.z.zip(trigger.z).is_some_and(|(z, next_z)| {
+                let span = (approach.x - trigger.x).hypot(approach.y - trigger.y).hypot(z - next_z);
+                0. < span && span <= MAX_RIM_SPAN
+            })
+    }
+
+    fn same_points(&self, other: &Self) -> bool {
+        fn same(a: &Destination, b: &Destination) -> bool {
+            a.region == b.region && (a.x - b.x).abs() <= 0.001 && (a.y - b.y).abs() <= 0.001
+                && a.z.zip(b.z).is_some_and(|(a, b)| (a - b).abs() <= 0.001)
+        }
+        same(&self.approach, &other.approach) && same(&self.trigger, &other.trigger)
+    }
 }
 
 #[derive(Deserialize)]
@@ -149,6 +171,7 @@ struct TeleportQuote {
     restriction: Link,
     boarding: Option<Destination>,
     arrival: Option<Destination>,
+    crossings: Vec<PortalCrossing>,
 }
 
 struct TeleportCatalog {
@@ -220,10 +243,13 @@ impl Dataset {
     }
 
     fn regional_links<'a>(&'a self, catalog: &'a TeleportCatalog) -> impl Iterator<Item = [&'a Destination; 2]> {
-        catalog.quotes.values().flat_map(BTreeMap::values).filter_map(move |quote| {
-            let boarding = quote.boarding.as_ref()?;
-            let arrival = quote.arrival.as_ref()?;
-            (self.supports_region(boarding.region) && self.supports_region(arrival.region)).then_some([boarding, arrival])
+        catalog.quotes.values().flat_map(BTreeMap::values).flat_map(move |quote| {
+            let arrival = quote.arrival.as_ref().filter(|point| self.supports_region(point.region));
+            let events = quote.crossings.iter().filter(move |event| self.supports_region(event.trigger.region))
+                .map(|event| &event.approach);
+            quote.boarding.iter().chain(events).filter_map(move |boarding| {
+                self.supports_region(boarding.region).then_some([boarding, arrival?])
+            })
         })
     }
 
@@ -236,6 +262,17 @@ impl Dataset {
         let mut fare = find(source, target, before, after)?.fare.clone();
         fare.reverse_gold = find(target, source, after, before).map(|quote| quote.restriction.gold);
         Some(fare)
+    }
+
+    fn walk_on_fare(&self, source: &str, target: &str, before: &routes::Point, after: &routes::Point,
+        crossing: &PortalCrossing, player: &TravelState) -> Option<routes::TeleportFare> {
+        let quote = self.cave_teleports.as_ref()?.link(source, target, player)?;
+        let arrival = quote.arrival.as_ref()?;
+        let board = &crossing.approach;
+        (crossing.valid() && self.supports_region(crossing.trigger.region)
+            && quote.crossings.iter().any(|event| event.same_points(crossing))
+            && before.matches_region(board.region, board.position())
+            && after.matches_region(arrival.region, arrival.position())).then(|| quote.fare.clone())
     }
 
     fn load(settings: DatasetSettings) -> anyhow::Result<Self> {
@@ -300,12 +337,13 @@ impl TeleportCatalog {
                 ensure!(station.boarding.as_ref().is_none_or(gate_point)
                     && station.arrival.as_ref().is_none_or(gate_point)
                     && (station.boarding.is_none() || station.crossings.is_empty())
-                    && station.crossings.iter().all(|event| gate_point(&event.approach) && gate_point(&event.trigger)
-                        && event.approach.cave_region() == event.trigger.cave_region()), "Invalid cave teleport geometry");
+                    && station.crossings.len() <= 4096
+                    && station.crossings.iter().all(PortalCrossing::valid), "Invalid cave teleport geometry");
             }
         }
         let mut seen = BTreeSet::new();
         let mut quotes = BTreeMap::new();
+        let mut event_sources = BTreeSet::new();
         for link in manifest.links {
             ensure!(link.source != link.destination && ids.contains_key(&link.source) && ids.contains_key(&link.destination)
                 && seen.insert((link.source, link.destination))
@@ -319,6 +357,8 @@ impl TeleportCatalog {
             if kind == CatalogKind::Regional {
                 let arrival = target.arrival.as_ref().context("Cave teleport has no arrival point")?;
                 ensure!(source.boarding.is_some() || !source.crossings.is_empty(), "Cave teleport has no departure point");
+                ensure!(source.crossings.is_empty() || event_sources.insert(source.id),
+                    "A walk-on teleport needs one directed destination");
                 ensure!(arrival.cave_region().is_some()
                     || source.boarding.as_ref().and_then(Destination::cave_region).is_some()
                     || source.crossings.iter().any(|event| event.approach.cave_region().is_some()),
@@ -330,6 +370,7 @@ impl TeleportCatalog {
                     restriction: link,
                     boarding: source.boarding.clone(),
                     arrival: target.arrival.clone(),
+                    crossings: source.crossings.clone(),
                 },
             );
         }
@@ -438,7 +479,7 @@ impl Planner {
             MODE => { command.arg("--ferries").arg(&dataset.ferries.as_ref()?.path); }
             ANY => {
                 if job.regional {
-                    command.arg("--regional").arg(&dataset.regional_catalog()?.path);
+                    command.arg("--regional").arg(&dataset.regional_catalog()?.path).arg("--preview-walk-on");
                     if let Some(outdoor) = &dataset.teleports {
                         command.arg("--outdoor-network").arg(&outdoor.path);
                     }
@@ -479,15 +520,21 @@ impl Planner {
     }
 
     fn outcome(&self, job: &Pending, reply: Option<WorkerReply>) -> Stored {
-        let unavailable = Stored { state: "unavailable", script: None, fares: None };
+        let unavailable = Stored::with_status("unavailable");
         let Some(reply) = reply else { return unavailable };
-        match (reply.status, reply.script) {
-            (Outcome::Ready, Some(script)) => {
+        match (reply.status, reply.script, reply.inspection) {
+            (Outcome::Ready, Some(script), None) => {
                 let Some(dataset) = self.datasets.get(&job.server) else { return unavailable };
                 let Some(fares) = checked_fares(dataset, job, &script) else { return unavailable };
-                Stored { state: "ready", script: Some(script), fares }
+                Stored { state: "ready", script: Some(script), fares, preview: None }
             }
-            (Outcome::NoPath, None) => Stored { state: "no_path", script: None, fares: None },
+            (Outcome::Ready, None, Some(route)) if job.regional && job.mode == ANY => {
+                let Some(preview) = self.datasets.get(&job.server)
+                    .and_then(|dataset| route.checked_preview(dataset, job))
+                    .and_then(|preview| serde_json::to_string(&preview).ok()) else { return unavailable };
+                Stored { preview: Some(preview), ..Stored::with_status("ready") }
+            }
+            (Outcome::NoPath, None, None) => Stored::with_status("no_path"),
             _ => unavailable,
         }
     }
@@ -577,12 +624,20 @@ struct Pending {
 struct WorkerReply {
     status: Outcome,
     script: Option<String>,
+    inspection: Option<inspection::Route>,
 }
 
 struct Stored {
     state: &'static str,
     script: Option<String>,
     fares: Option<String>,
+    preview: Option<String>,
+}
+
+impl Stored {
+    fn with_status(state: &'static str) -> Self {
+        Self { state, script: None, fares: None, preview: None }
+    }
 }
 
 async fn claim(app: &App, planner: Arc<Planner>) -> Result<Option<Pending>> {
@@ -640,11 +695,11 @@ async fn complete(app: &App, job: Pending, output: Stored) -> Result<()> {
                 && live_start(&current).is_some_and(|start| start.cave_region() == job.live_cave)
                 && (job.mode != ANY || travel_state(&tx, &current, job.character)? == job.travel)
         } else { false };
-        let output = if valid { output } else { Stored { state: "cancelled", script: None, fares: None } };
-        tx.execute("UPDATE native_route_requests SET status=?3,script=?4,teleport_fares=?5
+        let output = if valid { output } else { Stored::with_status("cancelled") };
+        tx.execute("UPDATE native_route_requests SET status=?3,script=?4,teleport_fares=?5,walk_on_preview=?6
             WHERE id=?1 AND (mode='job_ferries' OR itinerary IS NOT NULL) AND status='running'
                 AND dispatched=?2 AND expires>unixepoch()",
-            params![job.id, job.dispatched, output.state, output.script, output.fares])?;
+            params![job.id, job.dispatched, output.state, output.script, output.fares, output.preview])?;
         tx.commit()?;
         Ok(())
     }).await

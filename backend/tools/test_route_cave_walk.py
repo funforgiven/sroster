@@ -3,7 +3,7 @@ from math import pi
 from pathlib import PurePosixPath
 import unittest
 
-from plan_job_route import cave_network, inspect_itinerary, preview, regional_position
+from plan_job_route import cave_network, inspect_itinerary, preview, regional_position, worker_result
 from route_cave_search import CaveRouteSearch
 from route_cave_walk import Obstacle, WalkingDungeon
 from route_dungeon import Block, CollisionObject, Dungeon
@@ -197,6 +197,7 @@ class CaveWalkTests(unittest.TestCase):
         self.assertEqual(portal["arrival"], arrival)
         self.assertEqual(steps[-1]["point"]["x"], -24377)
         self.assertEqual(preview(route), {"status": "unavailable", "script": None})
+        self.assertEqual(worker_result(route, True), {"status": "ready", "script": None, "inspection": report})
         self.assertEqual(search.find(end, start).status, "no_path")
 
         shifted = replace(gate, vertices=tuple((x, y, z + 180) for x, y, z in gate.vertices))

@@ -5,6 +5,10 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
+fn scripted(script: impl Into<String>) -> WorkerReply {
+    WorkerReply { status: Outcome::Ready, script: Some(script.into()), inspection: None }
+}
+
 fn configured(root: &Path) -> Arc<Planner> {
     let nav = root.join("navmesh");
     std::fs::create_dir(&nav).unwrap();
@@ -101,11 +105,11 @@ async fn routes_job_previews_to_the_server_worker_and_preserves_the_scoped_quote
     let forged = publisher(&api, &credential, &format!("/v1/routes/{id}/result"),
         json!({"server":"Legion","name":"Blade","status":"no_path","script":null})).await;
     assert_eq!(forged.0, 404);
-    let not_ferry = planner.outcome(&claimed, Some(WorkerReply { status: Outcome::Ready,
-        script: Some("walk,6461,1095,0\nteleport,GATE_CH,GATE_WC\nwalk,6600,1095,0".into()) }));
+    let not_ferry = planner.outcome(&claimed,
+        Some(scripted("walk,6461,1095,0\nteleport,GATE_CH,GATE_WC\nwalk,6600,1095,0")));
     assert_eq!(not_ferry.state, "unavailable");
     let script = "walk,6461,1095,0\nwait,5000\nteleport,GATE_NPC_A_FERRY,GATE_NPC_B_FERRY2\nwait,5000\nwalk,6600,1095,0";
-    let output = planner.outcome(&claimed, Some(WorkerReply { status: Outcome::Ready, script: Some(script.into()) }));
+    let output = planner.outcome(&claimed, Some(scripted(script)));
     complete(&app, claimed, output).await.unwrap();
     let status = format!("/api/characters/1/routes/calculations/{id}");
     let result = request(&api, Some(&viewer), &status, None, false).await.1;
@@ -129,7 +133,7 @@ async fn routes_job_previews_to_the_server_worker_and_preserves_the_scoped_quote
     assert_eq!(request(&api, Some(&viewer), calculate, Some(calculation(second, 25001, 6600.0)), true).await.0, 202);
     let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
-    let output = planner.outcome(&claimed, Some(WorkerReply { status: Outcome::Ready, script: Some(script.into()) }));
+    let output = planner.outcome(&claimed, Some(scripted(script)));
     complete(&app, claimed, output).await.unwrap();
     let second_status = format!("/api/characters/1/routes/calculations/{second}");
     assert_eq!(request(&api, Some(&viewer), &second_status, None, false).await.0, 404);
@@ -181,10 +185,10 @@ async fn ordered_walking_preview_uses_the_edited_start_and_rejects_ferries_and_s
         format!("{head}\nwalk,6550,1095,10\nwalk,6500,1095,40\n{tail}"),
         format!("{head}\nteleport,GATE_NPC_A_FERRY,GATE_NPC_B_FERRY2\nwalk,6550,1095,10\nwalk,6500,1095,10\n{tail}"),
     ] {
-        let rejected = planner.outcome(&claimed, Some(WorkerReply { status: Outcome::Ready, script: Some(invalid) }));
+        let rejected = planner.outcome(&claimed, Some(scripted(invalid)));
         assert_eq!(rejected.state, "unavailable");
     }
-    let output = planner.outcome(&claimed, Some(WorkerReply { status: Outcome::Ready, script: Some(script.clone()) }));
+    let output = planner.outcome(&claimed, Some(scripted(script.clone())));
     complete(&app, claimed, output).await.unwrap();
     let status = format!("/api/characters/1/routes/calculations/{id}");
     let result = request(&api, Some(&viewer), &status, None, false).await.1;
@@ -215,8 +219,7 @@ async fn any_itinerary_validates_transport_and_level_from_the_current_report() {
     payload["itinerary"] = json!({});
     assert_eq!(request(&api, Some(&viewer), "/api/characters/1/routes/calculate", Some(payload), true).await.0, 202);
     let mut claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
-    let route = || Some(WorkerReply { status: Outcome::Ready,
-        script: Some("walk,6461,1095,0\nteleport,GATE_CH,GATE_WC\nwalk,6600,1095,0".into()) });
+    let route = || Some(scripted("walk,6461,1095,0\nteleport,GATE_CH,GATE_WC\nwalk,6600,1095,0"));
     assert_eq!(claimed.travel.transport, Some(false));
     assert_eq!(planner.outcome(&claimed, route()).state, "ready");
     claimed.travel.transport = None;
@@ -287,7 +290,7 @@ async fn cave_itineraries_are_scoped_to_the_current_cave_and_keep_the_selected_f
     assert_eq!(claimed.start.cave_region(), Some(32769));
     assert_eq!(claimed.start.z, None);
     let script = "walk,32769,-24377,2,0\nwalk,32769,-24372,3,14\nwalk,32769,-24368,2,14";
-    let output = |job: &Pending, script: String| planner.outcome(job, Some(WorkerReply { status: Outcome::Ready, script: Some(script) }));
+    let output = |job: &Pending, script: String| planner.outcome(job, Some(scripted(script)));
     for invalid in [
         script.replacen("walk,32769,-24372", "walk,32770,-24372", 1),
         script.replacen("-24372,3,14", "-24372,3,0", 1),
@@ -377,7 +380,9 @@ async fn regional_routes_verify_gate_positions_and_cancel_a_changed_travel_state
     let api = router(app.clone());
     let caps = request(&api, Some(&viewer), "/api/characters/1/routes/capabilities", None, false).await.1;
     assert_eq!(caps["regional_teleports"], true);
-    assert_eq!(caps["cave_regions"], json!([{"region":32769,"name":"Native cave area"}]));
+    assert_eq!(caps["cave_regions"], json!([
+        {"region":32769,"name":"Native cave area"},{"region":32770,"name":"Current cave area"},
+    ]));
 
     let id = Uuid::new_v4();
     let input = json!({"request_id":id,"mode":"allow_teleports",
@@ -395,7 +400,7 @@ async fn regional_routes_verify_gate_positions_and_cancel_a_changed_travel_state
         "teleport,GATE_OUT,GATE_CAVE_06x01-bldg2\nwait,5000\nwalk,32769,-24378,2,0\n",
         "walk,32769,-24376,2,0\nwalk,32769,-24370,2,0");
     let outcome = |job: &Pending, script: String| planner.outcome(job,
-        Some(WorkerReply { status: Outcome::Ready, script: Some(script) }));
+        Some(scripted(script)));
     for invalid in [
         script.replacen("walk,6470,1095,0", "walk,6471,1095,0", 1),
         script.replacen("walk,32769,-24378,2,0", "walk,32769,-24377,2,0", 1),
@@ -439,4 +444,112 @@ async fn regional_routes_verify_gate_positions_and_cancel_a_changed_travel_state
     assert_eq!(caps["cave_regions"], json!([
         {"region":32769,"name":"Native cave area"},{"region":32770,"name":"Current cave area"},
     ]));
+}
+
+#[tokio::test]
+async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_cave() {
+    let (root, mut app, viewer) = fixture().await;
+    let nav = root.path().join("navmesh");
+    std::fs::create_dir(&nav).unwrap();
+    for name in ["object.ifo", "nv_61a8.nvm"] {
+        std::fs::write(nav.join(name), b"").unwrap();
+    }
+    let caves = root.path().join("caves.json");
+    std::fs::write(&caves, json!({"version":1,"server":"Legion","locale":"vSRO","regions":[32769]}).to_string()).unwrap();
+    let regionals = root.path().join("regional.json");
+    let indoor = |x: f64| json!({"region":32769,"x":x,"y":2,"z":0});
+    let outdoor = |x: f64| json!({"region":25000,"x":x,"y":1095,"z":0});
+    let approach = indoor(-24380.);
+    let trigger = indoor(-24379.8);
+    let arrival = indoor(-24350.);
+    let boarding = indoor(-24348.);
+    std::fs::write(&regionals, json!({
+        "version":1,"server":"Legion","locale":"vSRO","kind":"cave_teleports",
+        "stations":[
+            {"id":1,"code":"GATE_EVENT","name":"Cell entrance","crossings":[{"approach":approach,"trigger":trigger}]},
+            {"id":2,"code":"GATE_INNER","name":"Inner room","arrival":arrival,"boarding":boarding},
+            {"id":3,"code":"GATE_OUT","name":"Outdoor gate","arrival":outdoor(6470.)}
+        ],
+        "links":[
+            {"source":1,"destination":2,"gold":100,"without_job_transport":false,
+             "level":{"minimum":80,"maximum":999}},
+            {"source":2,"destination":3,"gold":300,"without_job_transport":false}
+        ]
+    }).to_string()).unwrap();
+    let planner = Arc::new(Planner::from_settings(Settings {
+        python: caves.clone(), planner: caves.clone(),
+        datasets: vec![DatasetSettings { server: "Legion".into(), client_assets: root.path().into(),
+            ferries: None, teleports: None, caves: Some(caves), cave_teleports: Some(regionals) }],
+    }).unwrap());
+    app.job_routes = Some(planner.clone());
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [json!({
+            "region":32769,"x":-24390,"y":2,"z":0,"game_session":"current","level":100,"radius":75
+        }).to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let id = Uuid::new_v4();
+    let input = json!({"request_id":id,"mode":"allow_teleports",
+        "itinerary":{"stops":[indoor(-24385.)],"training":{"radius":null}},"destination":outdoor(6475.)});
+    let calculate = "/api/characters/1/routes/calculate";
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(input.clone()), true).await.0, 202);
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    let inspection = json!({"start":indoor(-24390.),"steps":[
+        {"kind":"walk","point":indoor(-24385.)},
+        {"kind":"walk","point":approach},
+        {"kind":"walk_on","source":{"code":"GATE_EVENT","name":"Ignored worker name"},
+         "destination":{"code":"GATE_INNER"},"approach":approach,"trigger":trigger,"arrival":arrival,"gold":999},
+        {"kind":"walk","point":boarding},
+        {"kind":"teleport","source":{"code":"GATE_INNER"},"destination":{"code":"GATE_OUT"},"arrival":outdoor(6470.)},
+        {"kind":"walk","point":outdoor(6475.)}
+    ]});
+    let reply = |body: Value| serde_json::from_value(json!({"status":"ready","inspection":body})).ok();
+    for (field, misleading) in [
+        ("trigger", indoor(-24379.7)), ("arrival", indoor(-24360.)),
+        ("approach", indoor(-24380.1)), ("destination", json!({"code":"GATE_OUT"})),
+    ] {
+        let mut invalid = inspection.clone();
+        invalid["steps"][2][field] = misleading;
+        assert_eq!(planner.outcome(&claimed, reply(invalid)).state, "unavailable");
+    }
+    let mut missing_stop = inspection.clone();
+    missing_stop["steps"][0]["point"] = indoor(-24386.);
+    assert_eq!(planner.outcome(&claimed, reply(missing_stop)).state, "unavailable");
+    let stored = planner.outcome(&claimed, reply(inspection.clone()));
+    assert_eq!(stored.state, "ready");
+    complete(&app, claimed, stored).await.unwrap();
+    let path = format!("/api/characters/1/routes/calculations/{id}");
+    let result = request(&api, Some(&viewer), &path, None, false).await.1;
+    assert_eq!(result["status"], "ready");
+    assert!(result["script"].is_null());
+    let preview = &result["preview"];
+    assert_eq!(preview["preview_only"], true);
+    assert_eq!(preview["legs"].as_array().unwrap().len(), 3);
+    assert_eq!(preview["legs"][0][2]["x"], -24380.);
+    assert_eq!(preview["legs"][1][0]["x"], -24350.);
+    assert_eq!(preview["distance"], 17.);
+    assert_eq!(preview["wait_ms"], 10000);
+    assert_eq!(preview["estimated_gold"], 400);
+    assert_eq!(preview["training"]["radius"], 75.);
+    assert_eq!(preview["teleport_steps"][0]["walk_on_trigger"]["region"], 32769);
+    assert_eq!(preview["teleport_steps"][0]["fare"]["source_name"], "Cell entrance");
+    assert_eq!(preview["teleport_steps"][0]["fare"]["gold"], 100);
+    assert!(preview["teleport_steps"][1].get("walk_on_trigger").is_none());
+
+    app.db(|db| {
+        db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.level',70) WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let mut retry = input;
+    retry["request_id"] = json!(Uuid::new_v4());
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(retry), true).await.0, 202);
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert_eq!(planner.outcome(&claimed, reply(inspection)).state, "unavailable");
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(request(&api, Some(&viewer), &path, None, false).await.0, 404);
 }

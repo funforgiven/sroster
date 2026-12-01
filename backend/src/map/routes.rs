@@ -19,7 +19,7 @@ pub struct Script {
     script: String,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Point {
     line: usize,
     x: f64,
@@ -30,6 +30,10 @@ pub struct Point {
 }
 
 impl Point {
+    pub(super) fn inspected(line: usize, region: u16, x: f64, y: f64, z: f64) -> Self {
+        Self { line, x, y, z, region: (region >= 0x8000).then_some(region) }
+    }
+
     pub(super) fn native_region(&self) -> Option<u16> {
         match self.region {
             Some(region) => (region >= 0x8000).then_some(region),
@@ -49,12 +53,20 @@ impl Point {
     }
 }
 
-#[derive(Serialize)]
-struct TeleportStep {
+#[derive(Deserialize, Serialize)]
+pub(super) struct TeleportStep {
     line: usize,
     source: String,
     destination: String,
     fare: Option<TeleportFare>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    walk_on_trigger: Option<Point>,
+}
+
+impl TeleportStep {
+    pub(super) fn new(line: usize, source: String, destination: String, walk_on_trigger: Option<Point>) -> Self {
+        Self { line, source, destination, fare: None, walk_on_trigger }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -109,7 +121,7 @@ impl FareQuote {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct FareEstimate {
     at: i64,
     source: FareSource,
@@ -126,7 +138,7 @@ impl TeleportFare {
     }
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 pub struct Preview {
     legs: Vec<Vec<Point>>,
     distance: f64,
@@ -140,12 +152,36 @@ pub struct Preview {
     skipped_lines: Vec<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     training: Option<TrainingPreview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preview_only: Option<bool>,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct TrainingPreview { x: f64, y: f64, radius: Option<f64> }
 
 impl Preview {
+    pub(super) fn inspected(
+        legs: Vec<Vec<Point>>,
+        teleport_steps: Vec<TeleportStep>,
+        quote: &FareQuote,
+        source: FareSource,
+    ) -> Option<Self> {
+        let walk_on = teleport_steps.iter().filter(|step| step.walk_on_trigger.is_some()).count();
+        if walk_on == 0 {
+            return None;
+        }
+        let teleports = teleport_steps.len();
+        let distance: f64 = legs.iter().flat_map(|leg| leg.windows(2))
+            .map(|points| (points[1].x - points[0].x).hypot(points[1].y - points[0].y)).sum();
+        let wait_ms = (teleports - walk_on) as u64 * 10_000;
+        // The worker estimates all crossings at 25 seconds. Only named
+        // crossings have an established script wait at this stage.
+        let estimated_seconds = distance / 5. + teleports as f64 * 25.;
+        let mut preview = Self { legs, distance, estimated_seconds, wait_ms, teleports, teleport_steps,
+            preview_only: Some(true), ..Self::default() };
+        preview.apply_quote(quote, source).then_some(preview)
+    }
+
     pub(super) fn is_native_route(&self, allows_teleports: bool) -> bool {
         !self.legs.is_empty() && self.skipped_lines.is_empty()
             && (allows_teleports || self.teleports == 0)
@@ -312,12 +348,7 @@ pub(super) fn parse(script: &str) -> Result<Preview> {
                     result.legs.push(std::mem::take(&mut leg));
                 }
                 result.teleports += 1;
-                result.teleport_steps.push(TeleportStep {
-                    line,
-                    source: (*source).to_owned(),
-                    destination: (*destination).to_owned(),
-                    fare: None,
-                });
+                result.teleport_steps.push(TeleportStep::new(line, (*source).to_owned(), (*destination).to_owned(), None));
             }
             _ => result.skipped_lines.push(line),
         }

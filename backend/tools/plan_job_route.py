@@ -231,6 +231,14 @@ def inspect_itinerary(route):
     return {"status": "ready", "start": point_details(route.start.point), "steps": steps}
 
 
+def worker_result(route, with_walk_on):
+    if with_walk_on and any(link is not None and link.trigger is not None for _, link in route.steps):
+        if len(route.steps) >= 1024:
+            return {"status": "unavailable", "script": None}
+        return {"status": "ready", "script": None, "inspection": inspect_itinerary(route)}
+    return preview(route)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client-assets", required=True, type=Path, help="Authorized Data.pk2 export root")
@@ -241,8 +249,11 @@ def main():
     topology.add_argument("--cave", type=lambda value: int(value, 0), help="Exact native cave region")
     topology.add_argument("--regional", type=Path, help="Private output from import_cave_teleports.py")
     parser.add_argument("--outdoor-network", type=Path, help="Include the outdoor teleport manifest in a regional route")
-    parser.add_argument("--inspect-walk-on", action="store_true",
-                        help="Include qualified walk-on crossings and print inspection data instead of a script")
+    walk_on = parser.add_mutually_exclusive_group()
+    walk_on.add_argument("--inspect-walk-on", action="store_true",
+                         help="Include qualified walk-on crossings and print inspection data instead of a script")
+    walk_on.add_argument("--preview-walk-on", action="store_true",
+                         help="Return inspection data when the selected route crosses a walk-on portal")
     parser.add_argument("--walking-only", action="store_true", help="Exclude teleport crossings")
     parser.add_argument("--level", type=int)
     parser.add_argument("--without-job-transport", action="store_true")
@@ -251,9 +262,10 @@ def main():
                         help="An ordered intermediate point with X Y and optional Z")
     parser.add_argument("--end", required=True, type=float, nargs="+", metavar="COORD", help="Destination X Y and optional Z")
     args = parser.parse_args()
+    include_walk_on = args.inspect_walk_on or args.preview_walk_on
     if (not (args.walking_only or args.ferries or args.teleports or args.cave is not None or args.regional)
             or args.walking_only and (args.teleports or args.cave is not None or args.regional)
-            or (args.outdoor_network or args.inspect_walk_on) and not args.regional):
+            or (args.outdoor_network or include_walk_on) and not args.regional):
         parser.error("Choose one route policy. The additional outdoor network and walk-on inspection require regional mode.")
     points = args.start, args.end, *args.stop
     widths = (3, 4) if args.regional else (2, 3)
@@ -264,7 +276,7 @@ def main():
     try:
         if args.regional:
             links, unresolved = cave_network(read_catalog(args.regional), args.server, args.level,
-                                             args.without_job_transport, inspect_walk_on=args.inspect_walk_on)
+                                             args.without_job_transport, inspect_walk_on=include_walk_on)
             if args.outdoor_network:
                 links += teleport_network(read_catalog(args.outdoor_network), args.server, args.level, args.without_job_transport)
             navmesh = args.client_assets / "navmesh"
@@ -292,7 +304,7 @@ def main():
             search = CaveRouteSearch(WalkingDungeon(dungeon, catalog))
             start, end, *stops = (WorldPoint.from_cave(dungeon.region, *point) for point in points)
         route = search.find(start, end, stops=stops)
-        result = inspect_itinerary(route) if args.inspect_walk_on else preview(route)
+        result = inspect_itinerary(route) if args.inspect_walk_on else worker_result(route, args.preview_walk_on)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))

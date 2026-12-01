@@ -209,14 +209,18 @@ pub async fn status(
         let tx = db.transaction()?;
         let scope = scope(&tx,actor,character)?.ok_or_else(unavailable)?;
         let now = Utc::now().timestamp();
-        let (state, script, fares, quoted_at, itinerary): (String, Option<String>, Option<String>, i64, Option<String>) = tx.query_row(
+        let (state, script, fares, quoted_at, itinerary, inspection): (String, Option<String>, Option<String>, i64, Option<String>, Option<String>) = tx.query_row(
             "SELECT CASE WHEN expires<=?6 AND status IN ('running','queued') THEN 'expired' ELSE status END,
-                script,teleport_fares,coalesce(dispatched,created),itinerary
+                script,teleport_fares,coalesce(dispatched,created),itinerary,walk_on_preview
              FROM native_route_requests WHERE id=?1 AND actor=?2 AND character=?3 AND installation=?4 AND account IS ?5 AND expires>?6-?7",
              params![request.to_string(),actor,character,scope.installation,scope.account,now,RESULT_LIFETIME],
-             |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
+            |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)),
         ).optional()?.ok_or_else(unavailable)?;
-        let mut preview = script.as_deref().map(routes::parse).transpose()?;
+        let mut preview = if let Some(raw) = inspection {
+            Some(serde_json::from_str::<routes::Preview>(&raw).map_err(|_| unavailable())?)
+        } else {
+            script.as_deref().map(routes::parse).transpose()?
+        };
         if let (Some(preview), Some(raw)) = (&mut preview, fares) {
             let fares = serde_json::from_str(&raw).map_err(|_| unavailable())?;
             let quote = routes::FareQuote { at: quoted_at, fares };
