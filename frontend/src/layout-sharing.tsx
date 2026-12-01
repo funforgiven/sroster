@@ -5,22 +5,25 @@ import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { LayoutPreview } from "./layout-preview";
 import { api } from "./lib/api";
-import { galleryPath, surfaceNames, useGalleryChange, type OwnPublication, type PublicationPreview,
+import { galleryPath, useGalleryChange, type OwnPublication, type PublicationPreview,
   type Surface, type Visibility } from "./lib/layout-gallery";
-import { deviceNames, type Device } from "./lib/overview-layouts";
+import { layoutCopy } from "./lib/layout-copy";
+import { useCopy } from "./lib/locale";
+import type { Device } from "./lib/overview-layouts";
 import { useSession } from "./lib/session";
 import { RequestErrorText } from "./request-error-text";
 
 export function StopUsingLayout({ id, disabled = false, onStop }: {
   id: string; disabled?: boolean; onStop?: () => void;
 }) {
+  const t = useCopy(layoutCopy);
   const { locked, change } = useGalleryChange();
   return <>
     <Button variant="outline" disabled={disabled || locked || change.isPending}
       onClick={() => change.mutate({ url: `${galleryPath}/${id}/use`, method: "DELETE" }, { onSuccess: onStop })}>
-      Stop using
+      {t("stopUsing")}
     </Button>
-    <Link to="/layouts/$id" params={{ id }}>View shared layout</Link>
+    <Link to="/layouts/$id" params={{ id }}>{t("viewShared")}</Link>
     {change.error && <span role="alert"><RequestErrorText error={change.error} /></span>}
   </>;
 }
@@ -43,9 +46,10 @@ export function ShareLayout({
   const [screen, setScreen] = useState(device);
   const [confirm, setConfirm] = useState(false);
   const [drafts, setDrafts] = useState<Partial<Record<Device, PublicationDraft>>>({});
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<"sharingSaved" | "published" | "unpublished">();
   const visibilityHint = useId();
   const session = useSession();
+  const t = useCopy(layoutCopy);
   const { locked, change } = useGalleryChange();
   const scope = session.data?.cache_scope ?? "guest";
   const active = open && !!source;
@@ -54,7 +58,7 @@ export function ShareLayout({
     if (active && !wasActive.current) {
       setDrafts({});
       setScreen(device);
-      setStatus("");
+      setStatus(undefined);
       setConfirm(false);
       change.reset();
     }
@@ -78,7 +82,7 @@ export function ShareLayout({
   const saving = locked || disabled || change.isPending;
   const draft: PublicationDraft = drafts[screen] ?? {
     title: existing?.title ?? source?.name ?? "",
-    author: existing?.author ?? "Community member",
+    author: existing?.author ?? t("community"),
     visibility: existing?.visibility ?? "public",
     publication: existing,
   };
@@ -88,17 +92,17 @@ export function ShareLayout({
 
   function selectScreen(next: Device) {
     setScreen(next);
-    setStatus("");
+    setStatus(undefined);
     setConfirm(false);
     change.reset();
   }
 
   function updateDraft(patch: Partial<PublicationLabels>) {
     setDrafts((previous) => ({ ...previous, [screen]: { ...(previous[screen] ?? draft), ...patch } }));
-    setStatus("");
+    setStatus(undefined);
   }
 
-  function saved(message: string) {
+  function saved(message: NonNullable<typeof status>) {
     setDrafts((previous) => {
       const next = { ...previous };
       delete next[screen];
@@ -133,22 +137,22 @@ export function ShareLayout({
     setOpen(next);
   }}>
     {showTrigger && <Dialog.Trigger render={<Button variant="outline" disabled={!source || disabled || locked} />}>
-      Share this layout
+      {t("shareTrigger")}
     </Dialog.Trigger>}
     {source && <Dialog.Portal>
       <Dialog.Backdrop className="pin-backdrop" />
       <Dialog.Popup className="panel pin-dialog layout-sharing-dialog stack">
-        <Dialog.Title>Share {source.name}</Dialog.Title>
-        <Dialog.Description>{surfaceNames[surface]}</Dialog.Description>
-        <label>Made for <select value={screen} disabled={saving} onChange={(event) => {
+        <Dialog.Title>{t("shareTitle", { name: source.name })}</Dialog.Title>
+        <Dialog.Description>{t(surface)}</Dialog.Description>
+        <label>{t("madeFor")} <select value={screen} disabled={saving} onChange={(event) => {
           selectScreen(event.target.value === "phone" ? "phone" : "computer");
         }}>
-          <option value="computer">{deviceNames.computer}</option><option value="phone">{deviceNames.phone}</option>
+          <option value="computer">{t("computer")}</option><option value="phone">{t("phone")}</option>
         </select></label>
         {preview.error ? <p role="alert"><RequestErrorText error={preview.error} /></p> : preview.data
-          ? <LayoutPreview layout={preview.data} label={`${deviceNames[screen]} layout preview`} />
-          : <p role="status">Loading layout preview…</p>}
-        {mine.error ? <p role="alert"><RequestErrorText error={mine.error} /></p> : !mine.data ? <p role="status">Loading sharing settings…</p> : (
+          ? <LayoutPreview layout={preview.data} label={t("devicePreview", { device: t(screen) })} />
+          : <p role="status">{t("loadingPreview")}</p>}
+        {mine.error ? <p role="alert"><RequestErrorText error={mine.error} /></p> : !mine.data ? <p role="status">{t("loadingSharing")}</p> : (
           <form className="stack" onSubmit={(event) => {
             event.preventDefault();
             if (saving || confirm || (!publication && !previewReady)) return;
@@ -156,39 +160,38 @@ export function ShareLayout({
               body: publication ? { ...labels, revision: publication.revision } : {
                 ...labels, source: source.id, surface, device: screen, source_version: preview.data?.source_version,
               },
-            }, { onSuccess: () => saved(publication ? "Sharing settings saved." : "Layout published.") });
+            }, { onSuccess: () => saved(publication ? "sharingSaved" : "published") });
           }}>
-            <label>Publication title <input name="title" required maxLength={80} disabled={saving} value={draft.title}
+            <label>{t("title")} <input name="title" required maxLength={80} disabled={saving} value={draft.title}
               onChange={(event) => updateDraft({ title: event.target.value })} /></label>
-            <label>Public author name <input name="author" required maxLength={80} disabled={saving} value={draft.author}
+            <label>{t("author")} <input name="author" required maxLength={80} disabled={saving} value={draft.author}
               onChange={(event) => updateDraft({ author: event.target.value })} /></label>
-            <label>Who sees it <select name="visibility" value={draft.visibility} disabled={saving} aria-describedby={visibilityHint}
+            <label>{t("visibility")} <select name="visibility" value={draft.visibility} disabled={saving} aria-describedby={visibilityHint}
               onChange={(event) => updateDraft({ visibility: event.target.value === "link" ? "link" : "public" })}>
-              <option value="public">Public gallery</option><option value="link">Link only</option>
+              <option value="public">{t("public")}</option><option value="link">{t("linkOnly")}</option>
             </select></label>
-            <p id={visibilityHint}>{draft.visibility === "public" ? "Listed in the gallery for everyone."
-              : "Anyone with the link can open the layout."}</p>
+            <p id={visibilityHint}>{t(draft.visibility === "public" ? "publicHelp" : "linkHelp")}</p>
             <div className="actions">
               <Button type="submit" disabled={saving || confirm || (!publication && !previewReady)}>
-                {publication ? "Save sharing settings" : "Share layout"}
+                {t(publication ? "saveSharing" : "shareLayout")}
               </Button>
               {existing && existing.id === publication?.id && <>
-                <Link to="/layouts/$id" params={{ id: existing.id }} search={{ surface }}>Open shared layout</Link>
+                <Link to="/layouts/$id" params={{ id: existing.id }} search={{ surface }}>{t("openShared")}</Link>
                 <Button type="button" variant="outline" disabled={saving} onClick={() => {
                   if (!confirm) setConfirm(true);
-                  else change.mutate({ url: publicPath, method: "DELETE" }, { onSuccess: () => saved("Layout no longer shared.") });
-                }}>{confirm ? "Confirm stop sharing" : "Stop sharing"}</Button>
-                {confirm && <Button type="button" variant="outline" disabled={saving} onClick={() => setConfirm(false)}>Cancel</Button>}
+                  else change.mutate({ url: publicPath, method: "DELETE" }, { onSuccess: () => saved("unpublished") });
+                }}>{t(confirm ? "confirmStop" : "stopSharing")}</Button>
+                {confirm && <Button type="button" variant="outline" disabled={saving} onClick={() => setConfirm(false)}>{t("cancel")}</Button>}
               </>}
             </div>
-            {confirm && <p>The shared link will close and viewers using this layout will return to the preset.</p>}
+            {confirm && <p>{t("stopHelp")}</p>}
           </form>
         )}
         {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
-        {status && <p role="status">{status}</p>}
+        {status && <p role="status">{t(status)}</p>}
         <div className="actions">
-          {(change.error || preview.error || mine.error) && <Button variant="outline" onClick={reload}>Reload sharing settings</Button>}
-          <Dialog.Close render={<Button variant="outline" disabled={change.isPending} />}>Close</Dialog.Close>
+          {(change.error || preview.error || mine.error) && <Button variant="outline" onClick={reload}>{t("reloadSharing")}</Button>}
+          <Dialog.Close render={<Button variant="outline" disabled={change.isPending} />}>{t("close")}</Dialog.Close>
         </div>
       </Dialog.Popup>
     </Dialog.Portal>}

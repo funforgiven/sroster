@@ -21,8 +21,6 @@ export type Publication = {
 } & LayoutShape;
 export type OwnPublication = Pick<Publication, "id" | "title" | "author" | "revision" | "visibility" | "device" | "surface"> & { source: string };
 export const galleryPath = "/api/layout-gallery";
-export const surfaceNames: Record<Surface, string> = { overview: "Character Overview", roster: "Characters page" };
-export const sortNames: Record<Sort, string> = { liked: "Most liked", newest: "Newest", used: "Most used" };
 
 export function gallerySearch(input: Record<string, unknown>): GallerySearch {
   const { surface, device, sort, offset } = input;
