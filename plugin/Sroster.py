@@ -1790,7 +1790,7 @@ def nearby_player(member, native):
 UNREAD_PLAYERS = object()
 
 
-def players_observation(me, party, native=UNREAD_PLAYERS):
+def players_observation(me, party, native=UNREAD_PLAYERS, source="nearby"):
     ours = (social_label(me.get("name")) or "").casefold()
 
     def other(row):
@@ -1806,14 +1806,14 @@ def players_observation(me, party, native=UNREAD_PLAYERS):
         native_available = bool(observed) or not native
         visible = [row for row in observed if other(row)]
         if visible:
-            return {"source": "nearby", "rows": social_rows(visible, 128, lambda row: nearby_player(row, True))}
+            return {"source": source, "rows": social_rows(visible, 128, lambda row: nearby_player(row, True))}
     fallback = nearby_party_players(me, party)
     if fallback is not None:
         peers = [row for row in fallback if other(row)]
         if peers or not native_available:
             return {"source": "party", "rows": social_rows(peers, 128, lambda row: nearby_player(row, False))}
     if native_available:
-        return {"source": "nearby", "rows": []}
+        return {"source": source, "rows": []}
     return None
 
 
@@ -1832,7 +1832,7 @@ def taxi_passengers(native):
     })
 
 
-def social_snapshot(me, party, native_players=UNREAD_PLAYERS):
+def social_snapshot(me, party, native_players=UNREAD_PLAYERS, *, player_source="nearby"):
     joined_guild = me.get("guild") != ""
     guild = optional_read("get_guild") if joined_guild else {}
     union = optional_read("get_guild_union") if joined_guild else {}
@@ -1849,7 +1849,7 @@ def social_snapshot(me, party, native_players=UNREAD_PLAYERS):
             "level": social_int(row.get("level"), 1, 255), "online": social_flag(row.get("online")),
             "member_type": social_int(row.get("type"), 0, 255),
         }),
-        "players": players_observation(me, party, native_players),
+        "players": players_observation(me, party, native_players, player_source),
         "taxi": taxi_passengers(optional_read("get_taxi")),
     }
     locale = native_pick_locale(me)
@@ -3297,12 +3297,14 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     )
     area = (get_training_area() if native_area is UNREAD_AREA else native_area) or {}
     native_party = get_party()
-    native_players = optional_read("get_players") if nearby is not None or social is not None else None
+    native_players, player_source = None, "nearby"
+    if nearby is not None or social is not None:
+        native_players, player_source = nearby_player_source(publisher_config, me)
     native_masteries = get_mastery()
     party = {p["name"].strip() for p in native_party.values()
              if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"].strip()} if isinstance(native_party, dict) else set()
     if social is not None:
-        social.update(social_snapshot(me, native_party, native_players))
+        social.update(social_snapshot(me, native_party, native_players, player_source=player_source))
     data = {
         key: me.get(key)
         for key in (
@@ -4929,6 +4931,235 @@ def party_loot_receipt(config, me, data):
     return {"label": item.get("name"), "amount": model, "party_loot": loot}
 
 
+ENTITY_SPAWN, ENTITY_DESPAWN = 0x3015, 0x3016
+ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA = 0x3017, 0x3018, 0x3019
+ENTITY_MOVEMENT = (0xB021, 0xB023)
+PLAYER_MODELS = ("CHAR_CH_MAN_", "CHAR_CH_WOMAN_", "CHAR_EU_MAN_", "CHAR_EU_WOMAN_")
+MAX_ENTITY_GROUP_BYTES, MAX_ENTITY_GROUP_ROWS, MAX_SPAWN_PLAYERS = 262144, 1024, 512
+
+
+@lru_cache(maxsize=2048)
+def spawn_catalog(epoch, method, model):
+    return optional_read(method, model)
+
+
+class PlayerSpawnReader:
+    def __init__(self, data, offset):
+        self.data = data
+        self.offset = offset
+
+    def take(self, size):
+        start = self.offset
+        self.offset += size
+        if self.offset > len(self.data):
+            raise ValueError("Incomplete spawn record")
+        return self.data[start:self.offset]
+
+    def unpack(self, fmt):
+        return struct.unpack("<" + fmt, self.take(struct.calcsize("<" + fmt)))
+
+    def text(self, *, decode=False):
+        size, = self.unpack("H")
+        raw = self.take(size)
+        if decode:
+            return raw.decode(optional_read("get_encoding") or "ascii")
+
+    def gear(self, *, avatars=False):
+        size, count = self.unpack("BB")
+        if not size or count > min(size, 5 if avatars else 9):
+            raise ValueError("Unsupported equipment layout")
+        items = []
+        wearing_job_suit = False
+        for _ in range(count):
+            model, = self.unpack("I")
+            native = spawn_catalog(game_epoch, "get_item", model) if model else None
+            if not isinstance(native, dict):
+                raise ValueError("Unknown spawn equipment model")
+            kind, family = native.get("tid1"), native.get("tid2")
+            if avatars and (kind != 1 or family not in AVATAR_ITEM_FAMILIES):
+                raise ValueError("Unsupported avatar layout")
+            if kind not in (1, 3) or (kind == 3 and family != 4):
+                raise ValueError("Unsupported worn item layout")
+            plus = self.unpack("B")[0] if kind == 1 else None
+            wearing_job_suit |= kind == 1 and family == 7
+            if (name := social_label(native.get("name"))) is not None:
+                items.append({"model": model, "name": name, "level": native.get("level"),
+                              "degree": native.get("degree"), "plus": plus})
+        return items, wearing_job_suit
+
+
+def read_player_spawn(data, offset):
+    reader = PlayerSpawnReader(data, offset)
+    try:
+        model, = reader.unpack("I")
+        native = spawn_catalog(game_epoch, "get_monster", model) if model else None
+        code = native.get("servername") if isinstance(native, dict) else None
+        if not isinstance(code, str) or not code.startswith(PLAYER_MODELS):
+            return None
+        reader.take(4)  # Scale, title, cape and automatic EXP investment.
+        gear, in_job = reader.gear()
+        avatars, _ = reader.gear(avatars=True)
+        if reader.unpack("B")[0]:
+            return None  # Mask-dependent bodies have a different layout.
+        uid, region, local_x, _, local_y, _, has_destination, _ = reader.unpack("IHfffHBB")
+        if not uid or not region or has_destination not in (0, 1):
+            return None
+        if has_destination:
+            dest_region, = reader.unpack("H")
+            reader.take(12 if dest_region & 0x8000 else 6)
+            moving = True
+        else:
+            command, _ = reader.unpack("BH")
+            moving = bool(command & 1)
+        reader.take(16)  # Stance and speed fields.
+        if reader.unpack("B")[0]:
+            return None  # Buff widths depend on native skill metadata.
+        name = social_label(reader.text(decode=True))
+        _, _, _, riding, _ = reader.unpack("BBBBB")
+        if riding == 1:
+            reader.take(4)
+        _, interaction, _ = reader.unpack("BBB")
+        guild = social_label(reader.text(decode=True))
+        if not in_job:
+            reader.take(4)  # Guild ID, nickname, crest/union fields and flags.
+            reader.text()
+            reader.take(14)
+        if interaction == 4:
+            reader.text()
+            reader.take(4)
+        reader.take(2)  # Timer and team.
+        if name is None:
+            return None
+        player = {"name": name, "guild": guild, "items": gear + avatars, "region": region}
+        if not moving and region < 0x8000 and 0 <= local_x < 1920 and 0 <= local_y < 1920:
+            x = ((region & 255) - 135) * 192 + local_x / 10
+            y = ((region >> 8) - 92) * 192 + local_y / 10
+            if outdoor_map_region(x, y) == region:
+                player.update(x=x, y=y)
+        return reader.offset, uid, player
+    except (ValueError, struct.error, LookupError, TypeError):
+        return None
+
+
+class NearbySpawns:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.players = {}
+        self.group = None
+        self.characters = None
+        self.reporter = None
+        self.observed = False
+
+    def arm(self, config):
+        allowed = config.get("nearby_spawn_characters") if isinstance(config, dict) else None
+        self.characters = allowed if isinstance(allowed, list) else []
+        if not self.characters:
+            self.players.clear()
+            self.group = None
+            self.reporter = None
+            self.observed = False
+
+    def target(self, me):
+        if me.get("server") and me.get("name") and matches(self.characters, me) and native_pick_locale(me) == VSRO:
+            return (me.get("server"), me.get("name"), me.get("account_id"), game_epoch)
+
+    def snapshot(self, config, me):
+        if not isinstance(config, dict):
+            return None
+        self.arm(config)
+        current = self.target(me)
+        if self.reporter is not None and self.reporter != current:
+            self.players.clear()
+            self.group = None
+            self.reporter = current
+            self.observed = False
+        if self.observed and current is not None:
+            return self.players.copy()
+
+    def remember(self, uid, row):
+        self.players.pop(uid, None)
+        if len(self.players) >= MAX_SPAWN_PLAYERS:
+            self.players.pop(next(iter(self.players)))
+        self.players[uid] = row
+        self.observed = True
+
+    def capture(self, opcode, data):
+        if self.characters is None:
+            try:
+                self.arm(read_config())
+            except (OSError, ValueError):
+                self.arm(None)
+        if not self.characters or not isinstance(data, (bytes, bytearray)):
+            return
+        if self.reporter is None and opcode in (ENTITY_SPAWN, ENTITY_GROUP_BEGIN):
+            self.reporter = self.target(optional_read("get_character_data") or {})
+        if self.reporter is None:
+            return
+        if opcode == ENTITY_SPAWN:
+            result = read_player_spawn(data, 0)
+            if result and result[0] + 1 == len(data) and data[-1] not in (5, 6):
+                self.remember(result[1], result[2])
+        elif opcode in (ENTITY_DESPAWN, *ENTITY_MOVEMENT):
+            if opcode == ENTITY_DESPAWN and len(data) == 4:
+                self.players.pop(int.from_bytes(data, "little"), None)
+            elif opcode in ENTITY_MOVEMENT and len(data) > 4:
+                uid = int.from_bytes(data[:4], "little")
+                row = self.players.get(uid)
+                if row is not None:
+                    self.players[uid] = {key: value for key, value in row.items() if key not in ("x", "y")}
+        elif opcode == ENTITY_GROUP_BEGIN:
+            count = int.from_bytes(data[1:], "little") if len(data) == 3 else 0
+            self.group = ((data[0], count, bytearray())
+                          if self.group is None and 0 < count <= MAX_ENTITY_GROUP_ROWS and data[0] in (1, 2) else None)
+        elif opcode == ENTITY_GROUP_DATA and self.group is not None:
+            buffer = self.group[2]
+            if len(buffer) + len(data) > MAX_ENTITY_GROUP_BYTES:
+                self.group = None
+            else:
+                buffer.extend(data)
+        elif opcode == ENTITY_GROUP_END:
+            group, self.group = self.group, None
+            if group is not None and not data:
+                self.finish_group(*group)
+
+    def finish_group(self, group_type, count, data):
+        if group_type == 2:
+            if len(data) == 4 * count:
+                for uid, in struct.iter_unpack("<I", data):
+                    self.players.pop(uid, None)
+            return
+        offset, players = 0, {}
+        for _ in range(count):
+            if offset == len(data):
+                return
+            result = read_player_spawn(data, offset)
+            if result is None:
+                # Retail vSRO orders its players before the layer's other entities.
+                # Keep verified leading records and never scan for record boundaries.
+                break
+            offset, uid, row = result
+            if uid in players:
+                return
+            players[uid] = row
+        else:
+            if offset != len(data):
+                return
+        for uid, row in players.items():
+            self.remember(uid, row)
+
+
+nearby_spawns = NearbySpawns()
+
+
+def nearby_player_source(config, me):
+    native = optional_read("get_players")
+    if isinstance(native, dict):
+        return native, "nearby"
+    return nearby_spawns.snapshot(config, me), "spawns"
+
+
 STONE_REQUESTS, STONE_RESULT = (0x7150, 0x7151), 0xB151
 STONE_OPERATIONS = {4: ("magic", (1, 7)), 5: ("attribute", (2,))}
 STONE_RESULT_SECONDS = 10
@@ -5047,7 +5278,9 @@ def handle_joymax(opcode, data):
     if game_loading:
         return True
     frame = active_game_frame
-    if opcode in (ACADEMY_CAMP, ACADEMY_UPDATE, ACADEMY_FORMED):
+    if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA, *ENTITY_MOVEMENT):
+        nearby_spawns.capture(opcode, data)
+    elif opcode in (ACADEMY_CAMP, ACADEMY_UPDATE, ACADEMY_FORMED):
         if native_pick_locale(optional_read("get_character_data") or {}) == VSRO:
             academy_notice.capture(opcode, data)
     elif opcode == 0xB034:
@@ -5197,6 +5430,7 @@ def disconnected():
     guild_invite.reset()
     academy_notice.reset()
     stone_attempts.reset()
+    nearby_spawns.reset()
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
         active_game_frame = None
@@ -5218,6 +5452,7 @@ def connected():
     guild_invite.reset()
     academy_notice.reset()
     stone_attempts.reset()
+    nearby_spawns.reset()
     active_game_frame = None
 
 
@@ -5234,6 +5469,7 @@ def joined_game():
     guild_invite.reset()
     academy_notice.reset()
     stone_attempts.reset()
+    nearby_spawns.reset()
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
     game_loading = False
@@ -5244,6 +5480,7 @@ def teleported():
     global gold_location_epoch
     gold_location_epoch += 1
     stall_sales.close()
+    nearby_spawns.reset()
 
 
 def observed_session_events(scope, at):
@@ -6142,7 +6379,8 @@ class RadarPublisher:
             proposed_config, proposed_target, proposed_session, claim = job
             if (config, target, session) != (proposed_config, proposed_target, proposed_session) or read_config() != config:
                 return
-            layers = nearby_snapshot(me, optional_read("get_party"), optional_read("get_players"),
+            players, _ = nearby_player_source(config, me)
+            layers = nearby_snapshot(me, optional_read("get_party"), players,
                                      optional_read("get_monsters"), optional_read("get_npcs"))
             body = dict(target, claim=claim, layers=layers)
             self.worker = threading.Thread(target=self.send, args=(config, body, session[0][-1]), daemon=True)

@@ -136,7 +136,7 @@ struct TaxiPassenger {
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum PlayerSource { Nearby, Party }
+enum PlayerSource { Nearby, Party, Spawns }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -173,7 +173,7 @@ impl Players {
                 && player.guild.as_deref().is_none_or(|guild| label(guild, 120))
                 && player.level != Some(0)
                 && player.position.as_ref().is_none_or(|p| p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0)
-                && player.gear.as_ref().is_none_or(|gear| matches!(self.source, PlayerSource::Nearby)
+                && player.gear.as_ref().is_none_or(|gear| matches!(self.source, PlayerSource::Nearby | PlayerSource::Spawns)
                     && gear.len() <= 32 && gear.iter().all(|item| label(&item.name, 120)
                         && item.model != Some(0) && item.degree.is_none_or(|degree| degree <= 32)))
         })

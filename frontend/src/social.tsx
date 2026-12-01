@@ -57,7 +57,7 @@ type SocialFrame = {
     guild_union: UnionGuild[] | null;
     academy: AcademyMember[] | null;
     academy_notice?: AcademyNotice;
-    players?: { source: "nearby" | "party"; rows: NearbyPlayer[] } | null;
+    players?: { source: "nearby" | "party" | "spawns"; rows: NearbyPlayer[] } | null;
     taxi?: TaxiPassenger[] | null;
   } | null;
 };
@@ -128,10 +128,12 @@ export function PlayersRoster({ id }: { id: string }) {
       </div>
     </div>
     <SocialStatus result={result} />
+    {players?.source === "spawns" && <p className="muted">Partial coverage from native player spawns.</p>}
     {!result.error && frame?.at != null && (
       !players ? <p>Nearby player observations are unavailable.</p>
       : cleared ? <p>Cleared from this view. Refresh to show the latest observation.</p>
-      : !rows?.length ? <p>{players.source === "party" ? "No nearby party members reported." : "No nearby players reported."}</p>
+      : !rows?.length ? <p>{players.source === "spawns" ? "No observed player spawns remain in view."
+        : players.source === "party" ? "No nearby party members reported." : "No nearby players reported."}</p>
       : <>
         <p className="muted">{rows.length} {rows.length === 1 ? "player" : "players"}</p>
         <RosterTable rows={rows} nameLabel="Player"

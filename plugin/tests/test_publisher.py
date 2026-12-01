@@ -287,6 +287,73 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(observed["guild_union"][0]["master"],"Master")
         self.assertEqual(observed["academy"],[{"name":"Apprentice","level":None,"online":True,"member_type":0}])
 
+    def test_nearby_spawn_fallback_keeps_verified_players_and_invalidates_moved_positions(self):
+        plugin = self.plugin
+        region = (93 << 8) | 135
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, region=region, x=0, y=192)
+        plugin.get_character_data.return_value = me
+        plugin.get_party.return_value = {}
+        config = {**self.config, "nearby_spawn_characters": [{"server": "Legion", "name": "Blade"}]}
+        plugin.CONFIG.write_text(json.dumps(config))
+
+        def text(value):
+            encoded = value.encode("ascii")
+            return struct.pack("<H", len(encoded)) + encoded
+
+        def record(uid, name):
+            return (struct.pack("<IBBBBBBIBI", 990001, 0, 0, 0, 0, 90, 2, 100, 7, 101)
+                    + bytes((5, 0, 0))
+                    + struct.pack("<IHfffHBBBH", uid, region, 100, 0, 180, 0, 0, 1, 0, 0)
+                    + bytes(17) + text(name) + bytes(8) + text("Native Guild")
+                    + bytes(4) + text("") + bytes(16))
+
+        def collect():
+            social, nearby = {}, {}
+            plugin.collect(me, nearby=nearby, social=social, publisher_config=config)
+            return social["players"], nearby["players"]
+
+        bodies = {990001: {"servername": "CHAR_EU_WOMAN_FIXTURE"}, 990999: {"servername": "MOB_TEST"}}
+        items = {100: {"name": "Native Bow", "tid1": 1, "tid2": 6, "level": 72},
+                 101: {"name": "Native Arrows", "tid1": 3, "tid2": 4}}
+        with patch.object(plugin.phBot, "get_monster", side_effect=bodies.get, create=True), \
+             patch.object(plugin.phBot, "get_item", side_effect=items.get, create=True), \
+             patch.object(plugin.phBot, "get_players", return_value=None, create=True) as native_players:
+            first = record(41, "Native Visitor")
+            second = record(42, "Stationary Visitor")
+            mixed = first + struct.pack("<I", 990999) + second
+            plugin.handle_joymax(0x3017, struct.pack("<BH", 1, 3))
+            plugin.handle_joymax(0x3019, mixed[:16])
+            plugin.handle_joymax(0x3019, mixed[16:])
+            plugin.handle_joymax(0x3018, b"")
+            players, markers = collect()
+            self.assertEqual(players["source"], "spawns")
+            self.assertEqual([row["name"] for row in players["rows"]], ["Native Visitor"])
+            self.assertEqual(markers, [{"name": "Native Visitor", "region": region, "x": 10.0, "y": 210.0}])
+            self.assertEqual(players["rows"][0]["gear"], [
+                {"name": "Native Bow", "model": 100, "level": 72, "degree": None, "plus": 7},
+                {"name": "Native Arrows", "model": 101, "level": None, "degree": None, "plus": None}])
+            self.assertIsNone(players["rows"][0]["level"])
+
+            plugin.handle_joymax(0x3015, second + b"\x04")
+            plugin.handle_joymax(0xB021, struct.pack("<IB", 41, 1))
+            players, markers = collect()
+            self.assertEqual([pin["name"] for pin in markers], ["Stationary Visitor"])
+            self.assertIsNone(players["rows"][0]["position"])
+            plugin.handle_joymax(0x3015, record(43, "Incomplete")[:-3] + b"\x04")
+            self.assertEqual(len(collect()[0]["rows"]), 2)
+
+            plugin.handle_joymax(0x3016, struct.pack("<I", 41))
+            plugin.handle_joymax(0x3017, struct.pack("<BH", 2, 1))
+            plugin.handle_joymax(0x3019, struct.pack("<I", 42))
+            plugin.handle_joymax(0x3018, b"")
+            self.assertEqual(collect(), ({"source": "spawns", "rows": []}, []))
+            plugin.handle_joymax(0x3015, first + b"\x04")
+            native_players.return_value = {}
+            self.assertEqual(collect(), ({"source": "nearby", "rows": []}, []))
+            native_players.return_value = None
+            plugin.teleported()
+            self.assertIsNone(collect()[1])
+
     def test_academy_notice_follows_the_current_camp_and_exact_native_text(self):
         plugin = self.plugin
         me = dict(plugin.get_character_data(), locale=plugin.VSRO, guild="")

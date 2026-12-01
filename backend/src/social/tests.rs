@@ -48,7 +48,7 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
         "academy":[{"name":"Blade","member_type":0},{"name":"Scout","member_type":1},
             {"name":"Cleric","member_type":2},{"name":"Bard","member_type":7},{"name":"Mage"}],
         "academy_notice":{"title":"Practice this week","body":"Bring supplies.\nMeet at the gate."},
-        "players":{"source":"nearby","rows":[{"name":"Visitor","guild":"Fixture","level":66,
+        "players":{"source":"spawns","rows":[{"name":"Visitor","guild":"Fixture","level":66,
             "position":{"region":65519,"x":14,"y":-52},"gear":[{"name":"Test ring","model":1,"level":66,"degree":8,"plus":0}]}]},
         "taxi":[{"name":"Guest","level":30,"remaining":0,"party":true,"exchanging":false},
             {"name":"Pending","remaining":-1,"party":false}],
@@ -148,7 +148,7 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert!(academy[4].get("role").is_none());
     assert_eq!(accepted["observations"]["academy_notice"],
         json!({"title":"Practice this week","body":"Bring supplies.\nMeet at the gate."}));
-    assert_eq!(accepted["observations"]["players"]["source"],"nearby");
+    assert_eq!(accepted["observations"]["players"]["source"],"spawns");
     assert_eq!(accepted["observations"]["players"]["rows"][0]["gear"][0]["plus"],0);
     assert_eq!(accepted["observations"]["taxi"][0]["remaining"],0);
     assert_eq!(accepted["observations"]["taxi"][1]["remaining"],-1);

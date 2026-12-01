@@ -273,6 +273,12 @@ The private map frame now keeps phBot’s item model, enhancement, blue-attribut
 
 In the final pass, observe two instances with the same model and different attributes, a blocked pickup and an empty ground layer. Compare the Blade’s map with the native views and verify stale data, a hidden Drops layer, account reassignment and revoked friend access.
 
+#### Native nearby player spawns — 2026-12-01
+
+phBot documents the general Players reader as disabled. The vSRO record source identifies the single and grouped spawn formats, variable gear widths, visible name and native region. Sroster can now recover typed nonparty sightings through native body and item data when the general reader is unavailable. The same partial observation reaches Social → Players, the regular Players layer and requested radar. Exact despawns remove the observation and movement invalidates its spawn position. [Nearby player API and sources](docs/api.md#nearby-players)
+
+During final verification, opt in only the Blade. Compare the general reader, single spawn and leading group records with an ordinary nonparty player in the same outdoor area. Compare armor, ammunition and avatar widths, native name, missing character level, stationary coordinates, movement, warp, both despawn formats, teleport and relog. Check unsupported inline buffs and masks, a mixed group with an unknown first record, split group chunks, a stale party member, native player IDs and privacy on existing and revoked grants. Broader mixed-group decoding, live movement positions and cave coordinates remain separate parity cases.
+
 #### Live map inactivity — 2026-12-01
 
 World map, the character map and the roster Live panel share a saved 5, 15, 30 or 60-minute inactivity setting. Schema v84 initializes absent settings to 15 minutes and keeps existing layer and event preferences. A paused map hides its scene and stops polling the map views and issuing radar demand. **Continue** resumes the same view. Authenticated roster access updates still apply while paused. A paused map can retain its authored route draft and account settings. [Map preferences API](docs/api.md#private-2d-map)
