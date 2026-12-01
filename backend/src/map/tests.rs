@@ -332,7 +332,9 @@ async fn map_frame_belongs_to_one_matching_report_and_current_grant() {
     };
     let marker = json!({"name":"Wolf","region":1,"x":3,"y":4,"debug":"private fixture"});
     let actor = json!({"name":"Visitor","region":65519,"x":8,"y":-3,"items":"private fixture"});
-    let layers = json!({"monsters":[marker],"npcs":null,"drops":[],"party":[],"players":[actor]});
+    let drop = json!({"name":"Fixture bow","region":65519,"x":8,"y":-3,"model":4188,
+        "plus":0,"blue":true,"can_pick":false,"pick_id":56720,"unrecognized":"private fixture"});
+    let layers = json!({"monsters":[marker],"npcs":null,"drops":[drop],"party":[],"players":[actor]});
     for request in [
         publish(at - 1, "Blade", layers.clone()),
         publish(at, "Other", layers.clone()),
@@ -347,7 +349,7 @@ async fn map_frame_belongs_to_one_matching_report_and_current_grant() {
             .status(),
         400
     );
-    for key in ["players", "party"] {
+    for key in ["players", "party", "drops"] {
         let mut oversized = json!({});
         oversized[key] = json!(vec![actor.clone();129]);
         assert_eq!(api.clone().oneshot(publish(at, "Blade", oversized)).await.unwrap().status(), 400);
@@ -373,7 +375,10 @@ async fn map_frame_belongs_to_one_matching_report_and_current_grant() {
         serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
     assert_eq!(frame["layers"]["monsters"][0]["name"], "Wolf");
     assert!(!frame.to_string().contains("private fixture"));
-    assert_eq!(frame["layers"]["drops"], json!([]));
+    assert_eq!(frame["layers"]["drops"], json!([{
+        "name":"Fixture bow","region":65519,"x":8.0,"y":-3.0,"model":4188,"plus":0,
+        "blue":true,"can_pick":false
+    }]));
     assert!(frame["layers"]["npcs"].is_null());
     assert_eq!(frame["layers"]["party"], json!([]));
     assert_eq!(frame["layers"]["players"], json!([{"name":"Visitor","region":65519,"x":8.0,"y":-3.0}]));

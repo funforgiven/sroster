@@ -47,10 +47,24 @@ pub(crate) struct MonsterMarker {
 }
 
 #[derive(Deserialize, Serialize)]
+struct GroundDrop {
+    #[serde(flatten)]
+    position: Marker,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<std::num::NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plus: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blue: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    can_pick: Option<bool>,
+}
+
+#[derive(Deserialize, Serialize)]
 pub(crate) struct Layers {
     pub(crate) monsters: Option<Vec<MonsterMarker>>,
     npcs: Option<Vec<Marker>>,
-    drops: Option<Vec<Marker>>,
+    drops: Option<Vec<GroundDrop>>,
     party: Option<Vec<Marker>>,
     players: Option<Vec<Marker>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,9 +87,10 @@ pub async fn ingest(
     if frame.layers.monsters.as_ref().is_some_and(|monsters| {
         monsters.len() > 128 || monsters.iter().any(|marker| !marker.position.valid() || marker.level == Some(0)
             || marker.model == Some(0) || marker.z.is_some_and(|z| z.abs() > 1_000_000.0))
+    }) || frame.layers.drops.as_ref().is_some_and(|drops| {
+        drops.len() > 128 || drops.iter().any(|drop| !drop.position.valid())
     }) || [
         &frame.layers.npcs,
-        &frame.layers.drops,
         &frame.layers.party,
         &frame.layers.players,
     ]

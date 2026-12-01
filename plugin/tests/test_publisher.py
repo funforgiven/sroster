@@ -324,6 +324,31 @@ class PublisherTests(unittest.TestCase):
                 self.plugin.collect(self.plugin.get_character_data(), nearby=nearby)
                 self.assertEqual(nearby.get("monster_models"), known)
 
+    def test_map_ground_drops_use_native_instance_fields_without_publishing_pick_ids(self):
+        me = self.plugin.get_character_data()
+        drop = {"name": "Fixture bow", "region": -17, "x": 7.0, "y": -5.0}
+        rows = {
+            56720: {**drop, "model": 4188, "blue": True, "plus": 0, "can_pick": False,
+                    "servername": "ITEM_MODEL_FIXTURE", "unknown": "private"},
+            56721: {**drop, "model": 4188, "blue": False, "plus": 3, "can_pick": True},
+            56722: {**drop, "model": 0, "blue": 1, "plus": -1, "can_pick": "true"},
+        }
+        with patch.object(self.plugin.phBot, "get_drops", create=True, return_value=rows) as read:
+            nearby = {}
+            self.plugin.collect(me, nearby=nearby)
+            position = {**drop, "region": 65519}
+            self.assertEqual(nearby["drops"], [
+                {**position, "model": 4188, "blue": True, "plus": 0, "can_pick": False},
+                {**position, "model": 4188, "blue": False, "plus": 3, "can_pick": True},
+                position,
+            ])
+            read.return_value = {}
+            self.plugin.collect(me, nearby=nearby)
+            self.assertEqual(nearby["drops"], [])
+            read.return_value = None
+            self.plugin.collect(me, nearby=nearby)
+            self.assertIsNone(nearby["drops"])
+
     def test_map_projects_spawned_party_and_native_players_separately(self):
         me = dict(self.plugin.get_character_data(), region=-17, x=5, y=-5)
         self.plugin.get_party.return_value = {

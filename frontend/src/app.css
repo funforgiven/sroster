@@ -481,6 +481,10 @@
 .map-marker.drops {
   fill: var(--gold);
 }
+.map-marker.drops[data-blue] {
+  fill: var(--sky);
+  stroke: var(--map-background);
+}
 .map-marker.party,
 .map-key.party {
   color: var(--mint);

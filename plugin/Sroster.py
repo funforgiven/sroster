@@ -2942,7 +2942,7 @@ def native_monster_level(_epoch, model):
     return social_int(native.get("level"), 1, 255) if isinstance(native, dict) else None
 
 
-def map_markers(objects, me, *, fallback_region=None, monsters=False):
+def map_markers(objects, me, *, fallback_region=None, monsters=False, drops=False):
     if not isinstance(objects, dict):
         return None
     markers = []
@@ -2971,6 +2971,14 @@ def map_markers(objects, me, *, fallback_region=None, monsters=False):
             z = entry.get("z")
             if type(z) in (float, int) and abs(z) <= 1_000_000:
                 marker["z"] = z
+        elif drops:
+            for field, low, high in (("model", 1, 2**32 - 1), ("plus", 0, 65535)):
+                value = social_int(entry.get(field), low, high)
+                if value is not None:
+                    marker[field] = value
+            for field in ("blue", "can_pick"):
+                if type(entry.get(field)) is bool:
+                    marker[field] = entry[field]
         markers.append(marker)
     # Keep the closest observations when the native list exceeds the wire limit.
     if len(markers) > 128 and all(type(n) in (int, float) and abs(n) <= 1_000_000 for n in (me.get("x"), me.get("y"))):
@@ -3203,7 +3211,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     npc_goods = cached_npc_goods() if isinstance(npcs, dict) else None
     if nearby is not None:
         nearby.update(monsters=map_markers(monsters, me, monsters=True), npcs=map_markers(npcs, me),
-                      drops=map_markers(optional_read("get_drops"), me))
+                      drops=map_markers(optional_read("get_drops"), me, drops=True))
         nearby.update(map_actor_layers(me, native_party, native_players))
         if isinstance(monsters, dict):
             nearby["monster_models"] = True

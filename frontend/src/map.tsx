@@ -12,9 +12,10 @@ import type { DestinationDraft } from "./native-route";
 import { coordinates, maxStops, orderedPoints, useWaypointPlan, type Coordinates, type Placement, type WaypointDraft, type WaypointPlan } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { screenToSvg } from "./lib/map-coordinates";
+import { useCopy } from "./lib/locale";
 
 type Point = { x: number; y: number };
-type Marker = Point & { name: string; region: number };
+type Marker = Point & { name: string; region: number; plus?: number; blue?: boolean; can_pick?: boolean };
 type Located = Character & Point & { region: number };
 type Layer = "party" | "players" | "monsters" | "npcs" | "drops";
 type MapLayer = Layer | "characters" | "names" | "training_radius";
@@ -32,6 +33,11 @@ const kinds: Record<Layer, string> = {
   drops: "Drops",
 };
 const layerKeys = Object.keys(kinds) as Layer[];
+const dropCopy = {
+  blue: ["Blue attributes", "Mavi özellikler", "Blaue Attribute", "Atributos azules", "Atributos azuis"],
+  pickable: ["Can pick up", "Alınabilir", "Kann aufgehoben werden", "Se puede recoger", "Pode ser recolhido"],
+  unavailable: ["Pickup unavailable", "Alınamıyor", "Kann nicht aufgehoben werden", "No se puede recoger", "Coleta indisponível"],
+} as const;
 
 function located(c: Character): c is Located {
   return (
@@ -68,6 +74,7 @@ function Scene({
   onDraft: (value: string) => void;
   worldEvents?: boolean;
 }) {
+  const dropText = useCopy(dropCopy);
   const [scale, setScale] = useState(1);
   const [fit, setFit] = useState<MapFit>("focus");
   const [selectedEvent, setSelectedEvent] = useState<number>();
@@ -276,6 +283,15 @@ function Scene({
     .map((member) => member.name.toLowerCase()));
   const layerMarkers = (kind: Layer) => plotLayers?.[kind]?.filter((marker) => marker.region === focus.region &&
     ((kind !== "players" && kind !== "party") || !rosterNames.has(marker.name.toLowerCase())));
+  function markerTitle(kind: Layer, marker: Marker) {
+    const enhancement = kind === "drops" && marker.plus ? ` +${marker.plus}` : "";
+    const title = `${kinds[kind]} · ${marker.name}${enhancement} (${Math.round(marker.x)}, ${Math.round(marker.y)})`;
+    if (kind !== "drops") return title;
+    const info = [title];
+    if (marker.blue === true) info.push(dropText("blue"));
+    if (marker.can_pick != null) info.push(dropText(marker.can_pick ? "pickable" : "unavailable"));
+    return info.join(" · ");
+  }
   function center(target: MapFit) {
     setFit(target);
     setScale(1);
@@ -469,11 +485,9 @@ function Scene({
                     key={kind + i}
                     transform={`translate(${projectX(m.x)} ${projectY(m.y)})`}
                     className={`map-marker ${kind}`}
+                    data-blue={kind === "drops" && m.blue === true || undefined}
                   >
-                    <title>
-                      {kinds[kind]} · {m.name} ({Math.round(m.x)},{" "}
-                      {Math.round(m.y)})
-                    </title>
+                    <title>{markerTitle(kind, m)}</title>
                     {kind === "drops" ? (
                       <path d="M0 -4L4 0 0 4 -4 0Z" />
                     ) : kind === "npcs" ? (
