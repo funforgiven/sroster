@@ -22,6 +22,10 @@ struct PartyMember {
     leader: Option<bool>,
     nearby: Option<bool>,
     position: Option<Position>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    zone: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    distance: Option<f64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -126,10 +130,13 @@ struct Observations {
 impl Observations {
     fn valid(&self) -> bool {
         valid_roster(&self.party, 32, |m| m.name.as_str(), |m| {
+            let has_region = m.position.as_ref().and_then(|p| p.region).is_some_and(|region| region > 0);
             m.guild.as_deref().is_none_or(|guild| label(guild,120))
                 && m.hp.is_none_or(|hp| hp <= 10) && m.mp.is_none_or(|mp| mp <= 10)
                 && m.position.as_ref().is_none_or(|p| m.nearby == Some(true)
                     && p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0)
+                && m.zone.as_deref().is_none_or(|zone| has_region && label(zone, 120))
+                && m.distance.is_none_or(|distance| has_region && (0.0..=3_000_000.0).contains(&distance))
         }) && valid_roster(&self.guild, 256, |m| m.name.as_str(), |m| {
             (m.region.is_none() || m.online == Some(true))
                 && m.zone.as_deref().is_none_or(|zone| m.region.is_some_and(|region| region > 0) && label(zone, 120))

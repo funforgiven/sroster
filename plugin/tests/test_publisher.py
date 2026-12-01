@@ -252,6 +252,8 @@ class PublisherTests(unittest.TestCase):
         self.assertNotIn("social",report)
         bard, blade = observed["party"]
         self.assertEqual(bard["position"],{"region":65519,"x":60,"y":-20})
+        self.assertEqual(bard["zone"], "Zone")
+        self.assertNotIn("distance", bard)
         self.assertTrue(bard["leader"])
         self.assertNotIn("player_id",bard)
         self.assertIsNone(blade["position"])
@@ -261,6 +263,40 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(observed["guild"][0]["region"])
         self.assertEqual(observed["guild_union"][0]["master"],"Master")
         self.assertEqual(observed["academy"],[{"name":"Apprentice","level":None,"online":True,"member_type":0}])
+
+    def test_party_locations_use_native_zones_and_comparable_coordinates(self):
+        # The reporter is just west of an outdoor section boundary.
+        me = {"name": "Blade", "guild": "", "region": (92 << 8) | 135, "x": 190, "y": 10}
+        outdoor_region = (92 << 8) | 136
+        party = {
+            1: {"name": "Bard", "player_id": 1, "x": 193, "y": 14},
+            2: {"name": "Same spot", "player_id": 2, "x": 190, "y": 10},
+            3: {"name": "Unspawned", "player_id": 0, "x": 0, "y": 0, "region": outdoor_region},
+            4: {"name": "Cave", "player_id": 4, "x": 193, "y": 14, "region": -32767},
+            5: {"name": "Unknown", "player_id": 5, "x": 196, "y": 12, "region": 65535},
+        }
+        names = {outdoor_region: "Native field", 32769: "Native cave"}
+        with patch.object(self.plugin.phBot, "get_zone_name", side_effect=names.get):
+            observed = self.plugin.social_snapshot(me, party, {})["party"]
+            indoors = self.plugin.social_snapshot({**me, "region": -32767}, party, {})["party"]
+        rows = {row["name"]: row for row in observed}
+        self.assertEqual(rows["Bard"]["position"]["region"], outdoor_region)
+        self.assertEqual(rows["Bard"]["zone"], "Native field")
+        self.assertEqual(rows["Bard"]["distance"], 5.0)
+        self.assertEqual(rows["Same spot"]["distance"], 0.0)
+        self.assertIsNone(rows["Unspawned"]["position"])
+        self.assertNotIn("zone", rows["Unspawned"])
+        self.assertNotIn("distance", rows["Unspawned"])
+        self.assertEqual(rows["Cave"]["position"]["region"], 32769)
+        self.assertEqual(rows["Cave"]["zone"], "Native cave")
+        self.assertNotIn("distance", rows["Cave"])
+        self.assertEqual(rows["Unknown"]["position"]["region"], 65535)
+        self.assertNotIn("zone", rows["Unknown"])
+        indoors = {row["name"]: row for row in indoors}
+        self.assertEqual(indoors["Cave"]["distance"], 5.0)
+        self.assertIsNone(indoors["Bard"]["position"]["region"])
+        self.assertNotIn("zone", indoors["Bard"])
+        self.assertNotIn("distance", indoors["Bard"])
 
     def test_guild_locations_use_native_regions_once_and_keep_unknown_states(self):
         me = dict(self.plugin.get_character_data(), guild="Fixture")

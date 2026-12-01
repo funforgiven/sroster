@@ -1684,18 +1684,35 @@ def social_rows(native, maximum, project):
     return [rows[key] for key in sorted(rows)]
 
 
-def party_member(native):
+def party_member(native, me, zones):
     player = social_int(native.get("player_id"), 0, 2**32 - 1)
     nearby = None if player is None else player > 0
     x, y = native.get("x"), native.get("y")
-    position = None
-    if nearby and all(type(v) in (float, int) and abs(v) <= 1_000_000 for v in (x, y)):
-        position = {"region": social_region(native.get("region")), "x": x, "y": y}
-    return {
+    result = {
         "guild": social_label(native.get("guild")), "level": social_int(native.get("level"), 1, 255),
         "hp": social_int(native.get("hp_percent"), 0, 10), "mp": social_int(native.get("mp_percent"), 0, 10),
-        "leader": social_flag(native.get("leader")), "nearby": nearby, "position": position,
+        "leader": social_flag(native.get("leader")), "nearby": nearby, "position": None,
     }
+    if nearby and all(type(v) in (float, int) and abs(v) <= 1_000_000 for v in (x, y)):
+        ours = social_region(me.get("region"))
+        our_x, our_y = me.get("x"), me.get("y")
+        raw_region = native.get("region")
+        region = social_region(raw_region)
+        # A verified outdoor section allows the same grid as the world map.
+        outdoor = bool(ours) and outdoor_map_region(our_x, our_y) == ours
+        member_section = outdoor_map_region(x, y) if outdoor else None
+        if raw_region is None and member_section is not None:
+            raw_region = region = member_section
+        result["position"] = {"region": region, "x": x, "y": y}
+        if region:
+            if region not in zones:
+                zones[region] = native_zone_name(raw_region, region)
+            if zones[region] is not None:
+                result["zone"] = zones[region]
+            if ((region == ours or region == member_section)
+                    and all(type(v) in (float, int) and abs(v) <= 1_000_000 for v in (our_x, our_y))):
+                result["distance"] = round(math.hypot(x - our_x, y - our_y), 1)
+    return result
 
 
 def guild_member(native, zones):
@@ -1814,7 +1831,7 @@ def social_snapshot(me, party, native_players=UNREAD_PLAYERS):
     union = optional_read("get_guild_union") if joined_guild else {}
     zones = {}
     return {
-        "party": social_rows(party, 32, party_member),
+        "party": social_rows(party, 32, lambda row: party_member(row, me, zones)),
         "guild": social_rows(guild, 256, lambda row: guild_member(row, zones)),
         "guild_union": social_rows(union, 64, lambda row: {
             "level": social_int(row.get("level"), 1, 255), "count": social_int(row.get("count"), 0, 65535),

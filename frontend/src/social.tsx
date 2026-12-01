@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
+import { useLocale } from "./lib/locale";
 import { taxiObservationAge, taxiTimeLabel } from "./lib/taxi-time";
 import { display } from "./measurements";
 
@@ -15,6 +16,8 @@ type PartyMember = Member & {
   leader: boolean | null;
   nearby: boolean | null;
   position: Position | null;
+  zone?: string;
+  distance?: number;
 };
 type GuildMember = Member & {
   online: boolean | null;
@@ -151,6 +154,15 @@ function percent(value: number | null) {
   return value == null ? "—" : `${value * 10}%`;
 }
 
+function partyLocation(row: PartyMember, locale: string) {
+  const position = row.position;
+  if (position == null) return row.nearby === false ? "No nearby spawn reported" : "—";
+  const coordinates = `${position.x.toFixed(1)}, ${position.y.toFixed(1)}`;
+  const location = row.zone ?? (position.region == null ? coordinates : `Region ${position.region} · ${coordinates}`);
+  const distance = row.distance?.toLocaleString(locale, { maximumFractionDigits: 1 });
+  return distance === undefined ? location : `${location} · ${distance} units away`;
+}
+
 export function PartyRoster({ id, compact = false, reportedCount, memberActions }: {
   id: string;
   compact?: boolean;
@@ -158,6 +170,7 @@ export function PartyRoster({ id, compact = false, reportedCount, memberActions 
   memberActions?: (name: string) => ReactNode;
 }) {
   const result = useSocial(id);
+  const locale = useLocale();
   const frame = result.data;
   const rows = frame?.observations?.party;
   return <section className="panel">
@@ -169,6 +182,7 @@ export function PartyRoster({ id, compact = false, reportedCount, memberActions 
       : rows.length === 0 ? <p>No party members reported.</p>
       : compact ? <ul>{rows.map((row) => <li key={row.name}>
         {row.name}{row.leader && " · Leader"}{row.hp != null && ` · HP ${percent(row.hp)}`}
+        {(row.zone || row.distance != null) && ` · ${partyLocation(row, locale)}`}
       </li>)}</ul>
       : <RosterTable rows={rows} columns={[
         { label: "Level", value: (row) => display(row.level) },
@@ -176,9 +190,7 @@ export function PartyRoster({ id, compact = false, reportedCount, memberActions 
         { label: "HP", value: (row) => percent(row.hp) },
         { label: "MP", value: (row) => percent(row.mp) },
         { label: "Party role", value: (row) => row.leader ? "Leader" : row.leader === false ? "Member" : "—" },
-        { label: "Location", value: (row) => row.position
-          ? `${row.position.region == null ? "" : `Region ${row.position.region} · `}${row.position.x.toFixed(1)}, ${row.position.y.toFixed(1)}`
-          : row.nearby === false ? "No nearby spawn reported" : "—" },
+        { label: "Location", value: (row) => partyLocation(row, locale) },
         ...(frame.fresh && memberActions ? [{
           label: "Actions", value: (row: PartyMember) => memberActions(row.name),
         }] : []),

@@ -91,6 +91,12 @@ The publisher reads the native zone name during the phBot death or equipment-dro
 
 During final acceptance, compare one outdoor and one cave event with the native region and recognized zone name. Move to another region before delivery, then resend the event and confirm its coordinates and name remain stable. Check a missing native name, a legacy event, an adjacent outdoor marker, the v88 upgrade and a revoked grant with Alerts and Map already open.
 
+#### Party member locations — 2026-12-01
+
+Party and Overview now show native zone names and the relative distance from the reporting character. phBot’s party API gives the spawn indicator and coordinates. The publisher names the member’s own region through phBot, using the existing outdoor grid when the party entry omits the region and the reporter’s outdoor coordinates match that grid. The existing frame scoping applies. Unspawned members have no qualified location source. [Party location API](docs/api.md#party-member-locations) · [Reference roster](FEATURES.md#character-page-layout-and-nested-controls)
+
+During final acceptance, compare the six characters in Party and Overview against live phBot, including a member across an outdoor section boundary and one in the reporter’s cave region. Verify zero distance, a missing name, an unspawned member, a publisher without either new field, a stale frame, and access revocation with both views open. Compare the reference’s distance display against the native coordinate calculation.
+
 #### Training-area friend access — 2026-12-01
 
 The audited Custom shortcut grants Training area only. Sroster offers it alongside the other presets for selected characters, one account or explicitly all current and future accounts. The permission applies to area geometry, selection, radius, reviewed scripts, area-switch rules, flowers and the associated native training settings. The shared script command distinguishes Lure assignments, and the standalone Conditions switch has its own permission. Schema v90 preserves earlier grants and expiry. [Reference permission register](FEATURES.md#account-sharing-and-integrations) · [Friend-grant API](docs/api.md#sharing) · [phBot Training Area guide](https://guide.phbot.org/phbot/training-area)
