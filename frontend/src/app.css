@@ -980,6 +980,16 @@ body:has(.stream-page) {
 .gold-axis { margin-bottom: 1rem; font-size: .85rem; }
 .gold-summary dd { margin: .3rem 0; font-variant-numeric: tabular-nums; }
 
+.console-scope { min-width: 0; }
+.console-reporter-tabs {
+  display: flex;
+  gap: .5rem;
+  overflow-x: auto;
+  padding: .375rem;
+  margin: .25rem -.375rem .5rem;
+  scroll-padding-inline: .375rem;
+}
+.console-reporter-tabs [role="tab"] { min-height: 2.75rem; }
 .console-entries { margin: 1rem 0 0; padding: 0; list-style: none; max-height: 16rem; overflow: auto; }
 .console-entries li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .8rem; border-top: 1px solid var(--line); padding: .45rem 0; }
 .console-entries time { color: var(--soft); font-variant-numeric: tabular-nums; }

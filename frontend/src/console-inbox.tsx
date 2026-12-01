@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { ChatError } from "./chat-error";
 import { ChatTimeline, type TimelineRow } from "./chat-timeline";
@@ -40,7 +41,10 @@ function OwnerInbox({ scope, ...props }: Props & { scope: string }) {
   });
   if (inbox.isError) return <ChatError error={inbox.error} fallback="operationUnavailable" />;
   if (!inbox.isSuccess || !inbox.isFetchedAfterMount) return <p role="status">{t("openingEncrypted")}</p>;
-  if (!inbox.data.sources.length) return <p>{t("pickOwned")}</p>;
+  if (!inbox.data.sources.length) return <div className="stack">
+    <p>{t("pickOwned")}</p>
+    <Link to="/installations" hash="chat-keys">{t("setupInstructions")}</Link>
+  </div>;
   return <InboxHistory latest={inbox.data} refresh={() => inbox.refetch()} {...props} />;
 }
 

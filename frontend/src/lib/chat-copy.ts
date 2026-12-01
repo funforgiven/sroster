@@ -34,6 +34,7 @@ export const chatCopy = {
   openingGameChat: ["Opening game chat…", "Oyun sohbeti açılıyor…", "Spielchat wird geöffnet…", "Abriendo el chat del juego…", "Abrindo o chat do jogo…"],
   openingEncrypted: ["Opening encrypted chat…", "Şifreli sohbet açılıyor…", "Verschlüsselter Chat wird geöffnet…", "Abriendo el chat cifrado…", "Abrindo o chat criptografado…"],
   pickOwned: ["Select an owned character to pair its encrypted chat.", "Şifreli sohbetini eşleştirmek için sahip olduğun bir karakteri seç.", "Wähle einen eigenen Charakter, um seinen verschlüsselten Chat zu koppeln.", "Selecciona uno de tus personajes para vincular su chat cifrado.", "Selecione um dos seus personagens para vincular o chat criptografado."],
+  setupInstructions: ["Chat key setup instructions", "Sohbet anahtarı kurulum adımları", "Anleitung zum Einrichten des Chat-Schlüssels", "Instrucciones para configurar la clave del chat", "Instruções para configurar a chave do chat"],
   search: ["Search the chat", "Sohbette ara", "Chat durchsuchen", "Buscar en el chat", "Buscar no chat"],
   tabs: ["Tabs", "Sekmeler", "Registerkarten", "Pestañas", "Abas"],
   categories: ["Chat categories", "Sohbet kategorileri", "Chatkategorien", "Categorías del chat", "Categorias do chat"],

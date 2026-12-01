@@ -5,6 +5,7 @@ import { matchesChatSearch } from "./lib/chat-categories";
 import { chatCopy } from "./lib/chat-copy";
 import { copyFor, useLocale } from "./lib/locale";
 import { ChatFilterControls, useChatDisplay } from "./chat-filters";
+import { ConsoleReporters } from "./console-reporters";
 
 const GameChat = lazy(() => import("./chat"));
 const ConsoleInbox = lazy(() => import("./console-inbox"));
@@ -23,7 +24,7 @@ function UniqueAnnouncements({ character, search }: { character?: number; search
   const path = character === undefined ? "/api/console/uniques" : `/api/console/uniques?character=${character}`;
   const query = useQuery({
     queryKey: ["console-uniques", character ?? "all"],
-    queryFn: () => api<{ announcements: Announcement[] }>(path),
+    queryFn: ({ signal }) => api<{ announcements: Announcement[] }>(path, { signal }),
     meta: { characterAccess: true },
     refetchInterval: 5000,
   });
@@ -56,16 +57,7 @@ export default function ConsoleChat({ members, character, reporter, onReporter }
   const display = useChatDisplay();
   const selected = members.find((member) => character === undefined
     ? String(member.id) === reporter : member.id === character);
-  return <div className="stack" lang={locale}>
-    {character === undefined && <label className="actions">
-      {t("character")}
-      <select value={selected?.id ?? ""} onChange={(event) => onReporter(event.target.value)}>
-        <option value="">{t("allCharacters")}</option>
-        {members.map((member) => <option key={member.id} value={member.id}>
-          {member.server} · {member.name}
-        </option>)}
-      </select>
-    </label>}
+  const contents = <div className="stack" lang={locale}>
     <ChatFilterControls display={display} />
     {display.filter.categories.includes("unique") &&
       <UniqueAnnouncements character={character ?? selected?.id} search={display.filter.search} />}
@@ -79,4 +71,7 @@ export default function ConsoleChat({ members, character, reporter, onReporter }
       </Suspense>
     ) : <p>{t("ownerOnly")}</p>}
   </div>;
+  return character === undefined
+    ? <ConsoleReporters members={members} reporter={reporter} onReporter={onReporter}>{contents}</ConsoleReporters>
+    : contents;
 }
