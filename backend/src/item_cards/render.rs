@@ -1,4 +1,4 @@
-use super::{Item, Theme, labels::{base_stats, count, equipment_stat, labels, stat_rolls}};
+use super::{Item, Theme, labels::{base_stats, count, equipment_stat, labels, stat_rolls, stat_values}};
 use crate::{db::{ApiError, Result}, locale::Locale};
 use axum::http::StatusCode;
 use resvg::{tiny_skia, usvg};
@@ -39,6 +39,15 @@ fn stat_number(value: f64, locale: Locale) -> String {
     let separator = if locale == Locale::En { '.' } else { ',' };
     let decimals = format!("{fraction:04}");
     format!("{whole}{separator}{}", decimals.trim_end_matches('0'))
+}
+
+fn stat_range(stat: crate::items::EquipmentStat, [low, high]: [f64; 2], locale: Locale) -> String {
+    let mut value = stat_number(low, locale);
+    if low != high {
+        value.push_str(&format!("–{}", stat_number(high, locale)));
+    }
+    value.push_str(stat.unit());
+    value
 }
 
 // Long unbroken names occur in untranslated game data, too.
@@ -122,26 +131,26 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
             y += 43;
         }
     }
-    if let Some(facts) = item.facts.as_ref().filter(|facts| !facts.base_stats.is_empty()) {
+    if let Some(facts) = item.facts.as_ref().filter(|facts| facts.base_stats.keys().any(|stat| !item.stat_values.contains_key(stat))) {
         body.push_str(&format!(r#"<text x="42" y="{y}" fill="{accent}">{}</text>"#, escape(base_stats(locale))));
         y += 34;
-        for (&stat, &[low, high]) in &facts.base_stats {
-            let mut value = stat_number(low, locale);
-            if low != high {
-                value.push_str(&format!("–{}", stat_number(high, locale)));
-            }
-            value.push_str(stat.unit());
+        for (&stat, &bounds) in facts.base_stats.iter().filter(|(stat, _)| !item.stat_values.contains_key(*stat)) {
+            let value = stat_range(stat, bounds, locale);
             body.push_str(&format!(r#"<path d="M42 {} H678" stroke="{rule}"/><text x="42" y="{y}" fill="{muted}">{}</text><text x="678" y="{y}" text-anchor="end" fill="{ink}">{}</text>"#,
                 y - 25, escape(equipment_stat(stat, locale)), escape(&value)));
             y += 34;
         }
     }
     if !item.stat_rolls.is_empty() {
-        body.push_str(&format!(r#"<text x="42" y="{y}" fill="{accent}">{}</text>"#, escape(stat_rolls(locale))));
+        let heading = if item.stat_values.is_empty() { stat_rolls(locale) } else { stat_values(locale) };
+        body.push_str(&format!(r#"<text x="42" y="{y}" fill="{accent}">{}</text>"#, escape(heading)));
         y += 34;
         for (&stat, &roll) in &item.stat_rolls {
-            body.push_str(&format!(r#"<path d="M42 {} H678" stroke="{rule}"/><text x="42" y="{y}" fill="{muted}">{}</text><text x="678" y="{y}" text-anchor="end" fill="{ink}">{roll}%</text>"#,
-                y - 25, escape(equipment_stat(stat, locale))));
+            let value = item.stat_values.get(&stat).map_or_else(|| format!("{roll}%"), |&bounds| {
+                format!("{} (+{roll}%)", stat_range(stat, bounds, locale))
+            });
+            body.push_str(&format!(r#"<path d="M42 {} H678" stroke="{rule}"/><text x="42" y="{y}" fill="{muted}">{}</text><text x="678" y="{y}" text-anchor="end" fill="{ink}">{}</text>"#,
+                y - 25, escape(equipment_stat(stat, locale)), escape(&value)));
             y += 34;
         }
     }
@@ -278,5 +287,17 @@ mod tests {
         for value in ["Base equipment stats", "Rolled stat percentages", ">6–12</text>", ">0%</text>", ">100%</text>"] {
             assert!(picture.contains(value), "Expected {value}");
         }
+    }
+
+    #[test]
+    fn renders_qualified_values_with_their_roll_and_keeps_other_base_ranges() {
+        let item: Item = serde_json::from_str(r#"{"name":"Mirage Bow","stat_rolls":{"physical_attack":51,"critical":100},
+            "stat_values":{"physical_attack":[156,256]},
+            "facts":{"base_stats":{"physical_attack":[100,231],"critical":[3,15]}}}"#).unwrap();
+        let (picture, _) = svg(&item, None, Theme::Light, Locale::En, false);
+        for value in ["Equipment stats", ">156–256 (+51%)</text>", ">100%</text>", ">3–15</text>"] {
+            assert!(picture.contains(value), "Expected {value}");
+        }
+        assert!(!picture.contains(">100–231</text>"));
     }
 }

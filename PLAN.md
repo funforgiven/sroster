@@ -641,6 +641,12 @@ The publisher now retains native option counts and values from the same exact sl
 
 In the final pass, compare a worn item, two carried items of the same model, and a transferred pet or storage item with the game. Check the zero count, a missing catalog row, a partial label set, a blue-only reroll, a failed fuse, an older publisher and the card and picture after revocation. Exercise the report limits with translated labels. Enhanced absolute white values remain a separate check.
 
+#### Native equipment instance values — 2026-12-02
+
+A read-only check joined 12,525 enabled Legion models to matching native codes in the client’s item data. The used phBot combat pairs and increments agreed with the corresponding client columns within float precision. The 3,378 joined weapon rows had zero `HRInc`. The optional native companion now carries the explicit column so another compatible catalog can supply its own increment. The publisher uses exact slot or pickup observations, native enhancement and bindings, family-specific rolls and supported option modifiers. Private cards and pictures and opt-in drop overlays carry the validated result. [Value contract](docs/api.md#native-equipment-instance-values)
+
+In the final pass, compare the Blade’s enhanced Dragon Blade and Dragon Shield, an armor piece and an accessory against the native game tooltip. Include one applied advanced elixir, a known hit-rate or parry modifier, current versus maximum durability, unknown options and same-model gear with different rolls. Confirm the fast and regular inventory reads, storage and private stall detail, drop History and OBS, stale picture fingerprints and anonymous inventory exclusion. Regenerate the companion with the matching phBot catalog before checking the enhanced weapon’s hit rate.
+
 #### Native blue-option quality — 2026-12-02
 
 The local Legion client and matching phBot catalog both report version 787. A read-only comparison found 344 of 345 quality templates had the same range endpoints in phBot’s normalized catalog and the native packed records. Native `ItemClass` also differs from the degree-looking code segment on real equipment. For example, `ITEM_EU_M_CLOTHES_12_CA_C` has degree 10 in the client table. Sroster reads class and range data from `Media.pk2`, binds the result to the matching catalog digest, and renders quality only when the exact item and option range resolve. [Native quality API and source](docs/api.md#native-blue-attribute-quality)

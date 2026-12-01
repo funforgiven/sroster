@@ -2138,8 +2138,8 @@ def native_catalog_path(config, key, server):
     return path if path.parent == root and path.is_file() else None
 
 
-ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options combat quality", defaults=(None,))
-ItemQuality = namedtuple("ItemQuality", "degrees options ranges")
+ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options combat quality magic_modifiers", defaults=(None, None))
+ItemQuality = namedtuple("ItemQuality", "degrees options ranges hit_rate_increments")
 MAX_ITEM_ATTRIBUTES = 32
 MAX_ITEM_QUALITY_BYTES = 4 * 1024 * 1024
 
@@ -2164,36 +2164,78 @@ EQUIPMENT_BASE_STATS = {
 }
 
 
+# Each tuple names the five-bit group, the independent bound pairs, and
+# the increment column. Weapon hit rate uses the client-only HRInc field.
+DURABILITY_VALUE = ("durability_capacity", 0, ((34, 35),), None)
+ARMOR_REINFORCEMENT_VALUES = (
+    ("physical_reinforcement", 1, ((10, 11),), None),
+    ("magical_reinforcement", 2, ((14, 15),), None),
+)
+WEAPON_VALUE_STATS = (
+    ("physical_attack", 4, ((0, 1), (2, 3)), 4), ("magical_attack", 5, ((5, 6), (7, 8)), 9),
+    ("physical_reinforcement", 1, ((10, 11), (12, 13)), None),
+    ("magical_reinforcement", 2, ((14, 15), (16, 17)), None),
+    ("attack_rate", 3, ((18, 19),), None), ("critical", 6, ((20, 21),), None),
+    DURABILITY_VALUE,
+)
+ARMOR_VALUE_STATS = (
+    ("physical_defense", 3, ((22, 23),), 24), ("magical_defense", 4, ((25, 26),), 27),
+    *ARMOR_REINFORCEMENT_VALUES, ("parry_rate", 5, ((28, 29),), 30), DURABILITY_VALUE,
+)
+SHIELD_VALUE_STATS = (
+    ("physical_defense", 4, ((22, 23),), 24), ("magical_defense", 5, ((25, 26),), 27),
+    *ARMOR_REINFORCEMENT_VALUES, ("block_rate", 3, ((31, 32),), None), DURABILITY_VALUE,
+)
+ACCESSORY_VALUE_STATS = (("physical_absorption", 0, ((37, 38),), 39), ("magical_absorption", 1, ((40, 41),), 42))
+EQUIPMENT_VALUE_STATS = {
+    **dict.fromkeys((1, 2, 3, 9, 10, 11), ARMOR_VALUE_STATS),
+    4: SHIELD_VALUE_STATS, 5: ACCESSORY_VALUE_STATS, 6: WEAPON_VALUE_STATS, 12: ACCESSORY_VALUE_STATS,
+}
+FRACTIONAL_ITEM_STATS = frozenset(("physical_defense", "magical_defense", "physical_reinforcement", "magical_reinforcement",
+                                   "physical_absorption", "magical_absorption"))
+
+
+@lru_cache(maxsize=2048)
+def equipment_combat_values(raw):
+    if len(raw) > 1024 or raw.count(",") != 42:
+        return
+    try:
+        values = tuple(float(field) for field in raw.split(","))
+    except ValueError:
+        return
+    if all(0 <= value <= 10**9 for value in values):
+        return values
+
+
 @lru_cache(maxsize=2048)
 def base_equipment_stats(family, raw):
     mapped = EQUIPMENT_BASE_STATS.get(family)
-    if mapped is None or len(raw) > 1024 or raw.count(",") != 42:
-        return {}
-    try:
-        values = [float(field) for field in raw.split(",")]
-    except ValueError:
-        return {}
-    if not all(0 <= value <= 10**9 for value in values):
+    values = equipment_combat_values(raw)
+    if mapped is None or values is None:
         return {}
     return {key: [round(values[low] / divisor, 4), round(values[high] / divisor, 4)]
             for key, low, high, divisor in mapped if 0 <= values[low] <= values[high] and values[high] > 0}
 
 
 def read_magic_options(db):
-    options = {}
+    columns = {row[1] for row in db.execute("PRAGMA table_info(magicoption)")}
+    detail = "name,inc_dec,param3" if {"name", "inc_dec", "param3"} <= columns else "NULL,NULL,NULL"
+    options, modifiers = {}, {}
     seen = set()
-    for index, (option_id, display, template) in enumerate(db.execute(
-        "SELECT id,display,line FROM magicoption LIMIT 4097"
+    for index, (option_id, display, template, name, direction, param3) in enumerate(db.execute(
+        f"SELECT id,display,line,{detail} FROM magicoption LIMIT 4097"
     )):
         if index == 4096 or option_id in seen:
-            return {}
+            return {}, {}
         if social_int(option_id, 1, 2**32 - 1) is None:
             continue
         seen.add(option_id)
         display = social_label(display)
         if display is not None:
             options[option_id] = (display, social_label(template, 128))
-    return options
+        if valid_label(name, 96) and type(direction) is int:
+            modifiers[option_id] = (name, direction, param3)
+    return options, modifiers
 
 
 def item_quality_file(path):
@@ -2238,7 +2280,13 @@ def read_item_quality(source, catalog_path, rarities):
             key = (name, degree)
             if ranges.setdefault(key, bounds) != bounds:
                 ranges[key] = None
-        return ItemQuality(degrees, options, ranges)
+        hit_rate_increments = {}
+        for model, code, increment in manifest.get("hit_rate_increments", []):
+            if ((model, code) in degrees and type(increment) in (int, float) and 0 <= increment <= 10**9):
+                if (model, code) in hit_rate_increments:
+                    return None
+                hit_rate_increments[(model, code)] = increment
+        return ItemQuality(degrees, options, ranges, hit_rate_increments)
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return None
 
@@ -2281,26 +2329,20 @@ def read_item_catalog(config, server):
                 if kind == 1 and family in EQUIPMENT_BASE_STATS and isinstance(raw, str) and 0 < len(raw) <= 1024:
                     combat[(model, code)] = (family, raw)
             try:
-                magic_options = read_magic_options(db)
+                magic_options, modifiers = read_magic_options(db)
             except sqlite3.Error:
-                magic_options = {}
+                magic_options, modifiers = {}, {}
         finally:
             db.close()
         quality = read_item_quality(quality_source, path, rarities)
         after = path.stat()
         if (after.st_ino, after.st_mtime_ns, after.st_size, item_quality_file(path)) != signature[2:]:
             return None
-        catalog = ItemCatalog(rarities, magic_options, combat, quality)
+        catalog = ItemCatalog(rarities, magic_options, combat, quality, modifiers)
         item_catalog_cache = signature, catalog
         return catalog
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         return None
-
-
-def pickup_magic_attributes(config, server, item):
-    records = item.get("blue_records")
-    catalog = read_item_catalog(config, server) if records else None
-    return native_magic_attributes(catalog, item["model"], item.get("code"), records)
 
 
 def native_magic_attributes(catalog, model, code, records):
@@ -2337,10 +2379,73 @@ def blue_quality(quality, model_key, option_id, value):
             return 0 if low == high else (value - low) * 100 // (high - low)
 
 
+def combat_option_modifiers(item, catalog):
+    if item.blue_options != len(item.blue_records):
+        return None
+    result = Counter()
+    known = catalog.magic_modifiers or {}
+    for option, value in item.blue_records:
+        if option not in known:
+            return None
+        name, direction, param3 = known[option]
+        if (name, direction) == ("MATTR_DUR", 1):
+            result["durability_capacity"] += value
+        elif (name, direction) == ("MATTR_DEC_MAXDUR", -1):
+            result["durability_capacity"] -= value
+        elif (name, direction) == ("MATTR_NOT_REPARABLE", -1):
+            if social_int(param3, 0, 65535) is None:
+                return None
+            result["durability_capacity"] += param3
+        elif (name, direction) == ("MATTR_HR", 1):
+            result["attack_rate"] += value
+        elif (name, direction) == ("MATTR_ER", 1):
+            result["parry_rate"] += value
+    return result
+
+
+def equipment_stat_values(item, catalog):
+    if catalog is None or item.effective_plus is None or item.family not in EQUIPMENT_VALUE_STATS:
+        return {}
+    specs = EQUIPMENT_VALUE_STATS[item.family]
+    key = (item.model, item.code)
+    model = catalog.combat.get(key)
+    if (model is None or model[0] != item.family or item.variance >> (5 * len(specs))
+            or (values := equipment_combat_values(model[1])) is None):
+        return {}
+    modifiers = combat_option_modifiers(item, catalog)
+    stats = {}
+    for stat_name, group, pairs, increment_column in specs:
+        if stat_name in ("durability_capacity", "attack_rate", "parry_rate") and modifiers is None:
+            continue
+        increment = values[increment_column] if increment_column is not None else 0
+        if stat_name == "attack_rate" and item.effective_plus:
+            increment = catalog.quality.hit_rate_increments.get(key) if catalog.quality else None
+            if increment is None:
+                continue
+        if not all(values[low] <= values[high] for low, high in pairs):
+            continue
+        ratio = ((item.variance >> (5 * group)) & 31) / 31
+        bonus = increment * item.effective_plus
+        if stat_name in FRACTIONAL_ITEM_STATS:
+            unit = 10 if stat_name.endswith("reinforcement") else 1
+            observed = [math.floor(((values[high] - values[low]) * ratio + values[low] + bonus) * 10 / unit + 0.5) / 10
+                        for low, high in pairs]
+        else:
+            percent = modifiers.get(stat_name, 0) if modifiers is not None else 0
+            base = [math.floor((values[high] - values[low]) * ratio + values[low] + int(bonus) + 0.5)
+                    for low, high in pairs]
+            observed = [max(1, value + math.trunc(value * percent / 100)) if value and percent else value for value in base]
+        if 0 <= observed[0] <= observed[-1] <= 10**9 and observed[-1] > 0:
+            stats[stat_name] = [observed[0], observed[-1]]
+    return stats
+
+
 def equipment_instance_source(item, catalog):
     source = {"family": item.family, "blue_options": item.blue_options}
     if item.family in ROLL_ITEM_FAMILIES:
         source["variance"] = item.variance
+        if (values := equipment_stat_values(item, catalog)):
+            source["stat_values"] = values
     attributes = native_magic_attributes(catalog, item.model, item.code, item.blue_records)
     if attributes:
         source["blue_attributes"] = attributes
@@ -3952,14 +4057,12 @@ def payload_bytes(data):
     return json.dumps(data, allow_nan=False, ensure_ascii=False).encode("utf-8")
 
 
-def without_inventory_blue_labels(rows):
+def without_inventory_source_fields(rows, *fields):
     trimmed = []
     for row in rows:
         source = row.get("roll_source") or {}
-        if "blue_attributes" in source:
-            source = source.copy()
-            source.pop("blue_attributes")
-            row = dict(row, roll_source=source)
+        if any(field in source for field in fields):
+            row = dict(row, roll_source={key: value for key, value in source.items() if key not in fields})
         trimmed.append(row)
     return trimmed
 
@@ -3984,20 +4087,21 @@ def post(config, data, route="report", expected_credential=None):
     client = publisher_client(context)
     body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and "stall_item_details" in data:
-        data = {**data, "stall_item_details": without_inventory_blue_labels(data["stall_item_details"])}
+        data = {**data, "stall_item_details": without_inventory_source_fields(data["stall_item_details"], "blue_attributes", "stat_values")}
         body = payload_bytes(data)
         if len(body) > 65536:
             data.pop("stall_item_details")
             body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and isinstance(data.get("avatar"), dict):
         avatar = data["avatar"]
-        trimmed = without_inventory_blue_labels(avatar["items"])
+        trimmed = without_inventory_source_fields(avatar["items"], "blue_attributes")
         data = {**data, "avatar": dict(avatar, items=trimmed)}
         body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and any(
-        "blue_attributes" in row.get("roll_source", {}) for row in data.get("inventory", [])
+        any(field in row.get("roll_source", {}) for field in ("blue_attributes", "stat_values"))
+        for row in data.get("inventory", [])
     ):
-        data = {**data, "inventory": without_inventory_blue_labels(data["inventory"])}
+        data = {**data, "inventory": without_inventory_source_fields(data["inventory"], "blue_attributes", "stat_values")}
         body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and any("base_stats" in row.get("facts", {}) for row in data.get("inventory", [])):
         inventory = [dict(row, facts={key: value for key, value in row["facts"].items() if key != "base_stats"})
@@ -4041,11 +4145,11 @@ def post(config, data, route="report", expected_credential=None):
             body = payload_bytes(dict(data, observations=dict(observations, players=None)))
     if route == "telemetry/inventory" and len(body) > 262144:
         containers = {kind: data[kind] for kind in ("carried", "equipment")}
-        trimmed = {kind: dict(value, items=without_inventory_blue_labels(value["items"]))
+        trimmed = {kind: dict(value, items=without_inventory_source_fields(value["items"], "blue_attributes", "stat_values"))
                    for kind, value in containers.items()}
         body = payload_bytes({**data, **trimmed})
     if route == "containers" and len(body) > 1_048_576:
-        trimmed = {kind: dict(value, items=without_inventory_blue_labels(value["items"])) if value else value
+        trimmed = {kind: dict(value, items=without_inventory_source_fields(value["items"], "blue_attributes", "stat_values")) if value else value
                    for kind, value in data["containers"].items()}
         body = payload_bytes(dict(data, containers=trimmed))
     req = request.Request(endpoint, body,
@@ -4552,6 +4656,11 @@ def read_vsro_item_record(data, offset, *, character_data=False, equipment_optio
                 item["blue_options"] = count
                 if 0 < count <= MAX_ITEM_ATTRIBUTES and end <= len(data):
                     item["blue_records"] = list(struct.iter_unpack("<II", data[offset + 1:end]))
+            if (character_data or equipment_options) and kind == 1 and tag == 2 and end <= len(data):
+                # The low byte of each type-2 entry's value contributes to effective enhancement.
+                enhanced = item["plus"] + sum(data[index] for index in range(offset + 6, end, width))
+                if enhanced <= 255:
+                    item["effective_plus"] = enhanced
             offset = end
     elif kind == 3:
         if family is None:
@@ -4861,7 +4970,7 @@ SPIRIT_ITEM_FAMILY = 14
 AVATAR_ITEM_FAMILIES = (13, SPIRIT_ITEM_FAMILY)
 AVATAR_WEARABLE_KINDS = {1: "hat", 2: "dress", 3: "attachment", 4: "flag"}
 ROLL_ITEM_FAMILIES = frozenset((1, 2, 3, 4, 5, 6, 9, 10, 11, 12))
-RolledItem = namedtuple("RolledItem", "model plus family variance code blue_options blue_records")
+RolledItem = namedtuple("RolledItem", "model plus family variance code blue_options blue_records effective_plus")
 AvatarItem = namedtuple("AvatarItem", "model name plus kind instance")
 InventoryRolls = namedtuple("InventoryRolls", "player pet chests")
 PetInventoryRolls = namedtuple("PetInventoryRolls", "uid model slots")
@@ -4894,7 +5003,7 @@ def native_avatar_kind(family, variant):
 def equipment_observation(item):
     if item and item["tid1"] == 1 and "variance" in item:
         return RolledItem(item["model"], item["plus"], item["tid2"], item["variance"],
-                          item.get("code"), item["blue_options"], tuple(item.get("blue_records", ())))
+                          item.get("code"), item["blue_options"], tuple(item.get("blue_records", ())), item.get("effective_plus"))
 
 
 def rolled_item(item):
@@ -5151,7 +5260,7 @@ class CharacterInventory:
 
     @staticmethod
     def roll_sources(config, server, matched):
-        catalog = read_item_catalog(config, server) if any(roll.blue_records for _, roll in matched) else None
+        catalog = read_item_catalog(config, server) if matched else None
         return [(row, equipment_instance_source(roll, catalog)) for row, roll in matched]
 
     @staticmethod
@@ -5359,7 +5468,8 @@ class CharacterInventory:
     @staticmethod
     def matches_roll_item(item, roll):
         return (isinstance(item, dict) and item.get("model") == roll.model
-                and item.get("plus") == roll.plus and item.get("quantity") == 1)
+                and item.get("plus") is not None and item["plus"] in (roll.plus, roll.effective_plus)
+                and item.get("quantity") == 1)
 
     @staticmethod
     def move_rolls(rolls, data):
@@ -6188,14 +6298,17 @@ class DropPickupGroup:
 
     def publish(self, session, qualified):
         if qualified and len(self.callbacks) == 1 and len(self.pickups) == 1:
-            blue_options, attributes, variance, family = self.pickups[0]
-            self.callbacks[0]["drop_pickup"] = {
-                "session": game_session_id(session[1]), "blue_options": blue_options,
+            observed = self.pickups[0]
+            event = self.callbacks[0]
+            event["drop_pickup"] = {
+                "session": game_session_id(session[1]), "blue_options": observed["blue_options"],
             }
-            if attributes:
-                self.callbacks[0]["drop_attributes"] = attributes
-            if family is not None and (self.callbacks[0].get("drop_item") or {}).get("tid2") == family:
-                self.callbacks[0]["drop_variance"] = variance
+            if "blue_attributes" in observed:
+                event["drop_attributes"] = observed["blue_attributes"]
+            if "variance" in observed and (event.get("drop_item") or {}).get("tid2") == observed["family"]:
+                event["drop_variance"] = observed["variance"]
+                if "stat_values" in observed:
+                    event["drop_stat_values"] = observed["stat_values"]
         for event in self.callbacks:
             buffer_event(session[0], event)
         self.callbacks.clear()
@@ -7445,10 +7558,9 @@ def handle_joymax(opcode, data):
         if context is not None and pickup is not None:
             session, config = context
             if pickup["tid1"] == 1:
-                attributes = pickup_magic_attributes(config, session[0][0], pickup)
-                drop_pickups.observe(session, pickup["model"], pickup=(
-                    pickup["blue_options"], attributes, pickup["variance"], pickup["tid2"],
-                ))
+                catalog = read_item_catalog(config, session[0][0])
+                source = equipment_instance_source(equipment_observation(pickup), catalog)
+                drop_pickups.observe(session, pickup["model"], pickup=source)
             elif pickup["name"] is not None:
                 record_item_acquisition(session, "item_pickup", pickup["model"], pickup["name"])
     elif opcode == GUILD_DONATE_RESULT:

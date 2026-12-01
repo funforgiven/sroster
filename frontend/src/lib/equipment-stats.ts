@@ -19,7 +19,8 @@ export const equipmentStatCopy = {
 
 type EquipmentStat = keyof typeof equipmentStatCopy;
 type Bounds = [number, number];
-export type BaseEquipmentStats = Partial<Record<EquipmentStat, Bounds>>;
+export type EquipmentRanges = Partial<Record<EquipmentStat, Bounds>>;
+export type BaseEquipmentStats = EquipmentRanges;
 export type EquipmentRolls = Partial<Record<EquipmentStat, number>>;
 export const equipmentStatKeys = Object.keys(equipmentStatCopy) as EquipmentStat[];
 
@@ -35,7 +36,7 @@ export function equipmentRange(stat: EquipmentStat, [low, high]: Bounds, locale:
   return `${first === last ? first : `${first}–${last}`}${units[stat] ?? ""}`;
 }
 
-export function sameEquipmentStats(a?: BaseEquipmentStats, b?: BaseEquipmentStats) {
+export function sameEquipmentStats(a?: EquipmentRanges, b?: EquipmentRanges) {
   return equipmentStatKeys.every((key) => a?.[key]?.[0] === b?.[key]?.[0] && a?.[key]?.[1] === b?.[key]?.[1]);
 }
 
@@ -45,5 +46,12 @@ export function formattedEquipmentRolls(rolls: EquipmentRolls | undefined, local
   return equipmentStatKeys.flatMap((key) => {
     const percent = rolls[key];
     return percent === undefined ? [] : [{ key, percent: format.format(percent / 100) }];
+  });
+}
+
+export function formattedEquipmentInstance(rolls: EquipmentRolls | undefined, stats: EquipmentRanges | undefined, locale: Locale) {
+  return formattedEquipmentRolls(rolls, locale).map(({ key, percent }) => {
+    const bounds = stats?.[key];
+    return { key, value: bounds ? `${equipmentRange(key, bounds, locale)} (+${percent})` : percent };
   });
 }

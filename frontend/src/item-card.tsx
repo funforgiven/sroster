@@ -5,7 +5,7 @@ import { lazy, Suspense, useState, type CSSProperties, type MouseEventHandler, t
 const ItemPicture = lazy(() => import("./item-picture"));
 import type { ItemCategory } from "./lib/item-categories";
 import type { BlueAttribute, ItemFacts } from "./lib/api";
-import { equipmentRange, equipmentStatCopy, equipmentStatKeys, formattedEquipmentRolls, type EquipmentRolls } from "./lib/equipment-stats";
+import { equipmentRange, equipmentStatCopy, equipmentStatKeys, formattedEquipmentInstance, type EquipmentRanges, type EquipmentRolls } from "./lib/equipment-stats";
 import { historyItemCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { pictureItemName } from "./lib/item-picture-copy";
@@ -28,6 +28,7 @@ export type CardItem = {
   blue_options?: number;
   blue_attributes?: BlueAttribute[];
   stat_rolls?: EquipmentRolls;
+  stat_values?: EquipmentRanges;
   facts?: ItemFacts;
 };
 export type CardTarget = { character: number; source: string; index: number };
@@ -144,9 +145,10 @@ export function ItemCard({
 
   const baseStats = equipmentStatKeys.flatMap((key) => {
     const bounds = item.facts?.base_stats?.[key];
-    return bounds ? [{ key, display: equipmentRange(key, bounds, locale) }] : [];
+    return bounds && !item.stat_values?.[key] ? [{ key, display: equipmentRange(key, bounds, locale) }] : [];
   });
-  const rollRows: Line[] = formattedEquipmentRolls(item.stat_rolls, locale).map(({ key, percent }) => [statLabel(key), percent]);
+  const rollRows: Line[] = formattedEquipmentInstance(item.stat_rolls, item.stat_values, locale)
+    .map(({ key, value }) => [statLabel(key), value]);
 
   const quantityLine =
     item.quantity != null && item.facts?.max_stack != null && item.facts.max_stack > 1
@@ -213,7 +215,7 @@ export function ItemCard({
             <TipLines rows={metaRows} className="item-tip-meta" />
             <TipLines rows={statRows} className="item-tip-stats" />
             {!!rollRows.length && <div className="item-tip-stats">
-              <strong>{t("rolledStats")}</strong>
+              <strong>{t(item.stat_values ? "equipmentValues" : "rolledStats")}</strong>
               <TipLines rows={rollRows} />
             </div>}
             <TipLines rows={priceRows} className="item-tip-prices" />

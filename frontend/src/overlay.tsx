@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
-import { equipmentStatCopy, formattedEquipmentRolls, type EquipmentRolls } from "./lib/equipment-stats";
+import { equipmentStatCopy, formattedEquipmentInstance, type EquipmentRanges, type EquipmentRolls } from "./lib/equipment-stats";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { copyFor, useCopy, useLocale, type Translation } from "./lib/locale";
 import { publicOptions, publicRead, usePublicToken } from "./lib/public";
@@ -73,6 +73,7 @@ interface Frame {
     sample?: boolean;
     attributes?: string[];
     stat_rolls?: EquipmentRolls;
+    stat_values?: EquipmentRanges;
   }[];
   sample_expires_at?: number | null;
   drop_expires_at?: number | null;
@@ -228,9 +229,9 @@ function Output({ frame, token }: { frame: Frame; token?: string }) {
               {d.icon && <DropIcon icon={d.icon} token={token} />}
               <strong>{d.item ?? (d.rare ? "Rare drop" : "Item drop")}</strong>
             </div>
-            {d.stat_rolls && <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0" aria-label={itemText("rolledStats")}>
-              {formattedEquipmentRolls(d.stat_rolls, locale).map(({ key, percent }) =>
-                <li key={key}>{stat(key)} · {percent}</li>)}
+            {d.stat_rolls && <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0" aria-label={itemText(d.stat_values ? "equipmentValues" : "rolledStats")}>
+              {formattedEquipmentInstance(d.stat_rolls, d.stat_values, locale).map(({ key, value }) =>
+                <li key={key}>{stat(key)} · {value}</li>)}
             </ul>}
             {d.blue_options != null && d.blue_options > 0 && (
               <div className="stream-drop-options">{t("count", { count: d.blue_options.toLocaleString(locale) })}</div>

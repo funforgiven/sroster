@@ -2499,13 +2499,15 @@ class PublisherTests(unittest.TestCase):
         catalog_path = self.root / "Legion.db3"
         with closing(sqlite3.connect(catalog_path)) as db:
             db.executescript("""
-                CREATE TABLE items(id INTEGER PRIMARY KEY, servername TEXT, rare INTEGER);
-                INSERT INTO items VALUES (731,'ITEM_GEAR_731',0),(732,'OTHER_GEAR_732',1);
+                CREATE TABLE items(id INTEGER PRIMARY KEY, servername TEXT, rare INTEGER, tid1 INTEGER, tid2 INTEGER, combat TEXT);
+                INSERT INTO items VALUES (731,'ITEM_GEAR_731',0,1,6,NULL),(732,'OTHER_GEAR_732',1,1,6,NULL);
                 CREATE TABLE magicoption(id INTEGER, display TEXT, line TEXT);
                 INSERT INTO magicoption VALUES (321,'Str','Str %1 Increase (+%2%)'),
                     (322,'Durability','Durability %1% Increase (+%2%)'),
                     (323,'Luck','Luck %3');
             """)
+            db.execute("UPDATE items SET combat=? WHERE id=731", [",".join(map(str, [100, 131, 200, 231] + [0] * 39))])
+            db.commit()
         config = dict(self.config, item_watch_characters=self.config["characters"],
                       item_catalogs={"Legion": catalog_path.name})
         plugin.CONFIG.write_text(json.dumps(config))
@@ -2547,9 +2549,11 @@ class PublisherTests(unittest.TestCase):
             ])
             self.assertNotIn("drop_attributes", plugin.event_buffer[1][1])
             self.assertEqual(plugin.event_buffer[0][1]["drop_variance"], variance)
+            self.assertEqual(plugin.event_buffer[0][1]["drop_stat_values"], {"physical_attack": [115, 215]})
             self.assertEqual(plugin.event_buffer[1][1]["drop_variance"], 0)
             mismatched = plugin.inventory_pickup(b"\x01\x06\x0d" + gear(732, 1))
-            self.assertEqual(plugin.pickup_magic_attributes(config, "Legion", mismatched), [])
+            observed = plugin.equipment_observation(mismatched)
+            self.assertNotIn("blue_attributes", plugin.equipment_instance_source(observed, plugin.read_item_catalog(config, "Legion")))
             plugin.event_buffer.clear()
 
             plugin.handle_event(6, "733")
@@ -2568,6 +2572,7 @@ class PublisherTests(unittest.TestCase):
                 ("drop", 733), ("rare_drop", 733), ("drop", 734), ("drop", 735), ("drop", 736),
             ])
             self.assertTrue(all("drop_pickup" not in event and "drop_attributes" not in event and "drop_variance" not in event
+                                and "drop_stat_values" not in event
                                 for _, event, _ in plugin.event_buffer))
             self.assertEqual(plugin.session_events["drops"], 7)
             self.assertEqual(plugin.session_events["rare_drops"], 2)
@@ -7619,6 +7624,59 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(stats(4, raw.rsplit(",", 1)[0]), {})
         self.assertEqual(stats(4, raw.replace("2.5", "nan")), {})
         self.assertNotIn("physical_defense", stats(4, raw.replace("2.5", "1.5")))
+
+    def test_native_equipment_values_use_independent_bounds_effective_plus_and_magic_options(self):
+        plugin = self.plugin
+        code = "ITEM_CH_BLADE_11_A"
+        key = (731, code)
+        native = {"name": "Blade", "servername": code, "tid1": 1, "tid2": 6}
+        numbers = [0] * 43
+        for column, value in {
+            0: 100, 1: 131, 2: 200, 3: 231, 4: 8, 10: 100, 11: 110, 12: 200, 13: 220,
+            18: 100, 19: 131, 20: 3, 21: 15, 34: 50, 35: 81,
+        }.items():
+            numbers[column] = value
+        combat = {key: (6, ",".join(map(str, numbers)))}
+        modifiers = {80: ("MATTR_DUR", 1, None), 1: ("MATTR_DEC_MAXDUR", -1, None), 92: ("MATTR_HR", 1, None)}
+        quality = plugin.ItemQuality({}, {}, {}, {key: 1.5})
+        catalog = plugin.ItemCatalog({}, {}, combat, quality, modifiers)
+        variance = (31 << 30) | (16 << 20) | (31 << 5)
+        record = (struct.pack("<IIBQIB", 0, 731, 3, variance, 27, 3)
+                  + struct.pack("<6I", 80, 20, 1, 10, 92, 10)
+                  + b"\x01\x00\x02\x01" + struct.pack("<BII", 0, 0, 2))
+        with patch.object(plugin.phBot, "get_item", return_value=native, create=True):
+            end, decoded = plugin.read_vsro_item_record(record, 0, character_data=True)
+        self.assertEqual(end, len(record))
+        self.assertEqual((decoded["plus"], decoded["effective_plus"], decoded["durability"]), (3, 5, 27))
+        item = plugin.equipment_observation(decoded)
+        for enhancement in (3, 5):
+            self.assertTrue(plugin.CharacterInventory.matches_roll_item({"model": 731, "plus": enhancement, "quantity": 1}, item))
+        self.assertEqual(plugin.equipment_instance_source(item, catalog)["stat_values"], {
+            "physical_attack": [156, 256], "critical": [15, 15], "physical_reinforcement": [11, 22],
+            "attack_rate": [117, 117], "durability_capacity": [55, 55],
+        })
+        without_increment = plugin.equipment_stat_values(item, catalog._replace(quality=None))
+        self.assertNotIn("attack_rate", without_increment)
+        self.assertEqual(without_increment["durability_capacity"], [55, 55])
+        unknown_modifier = plugin.equipment_stat_values(item, catalog._replace(magic_modifiers={}))
+        self.assertEqual(set(unknown_modifier), {"physical_attack", "critical", "physical_reinforcement"})
+        self.assertEqual(plugin.equipment_stat_values(item._replace(variance=1 << 35), catalog), {})
+        self.assertEqual(plugin.equipment_stat_values(item._replace(code="OTHER"), catalog), {})
+
+    def test_native_defense_and_absorption_choose_their_own_rolls(self):
+        plugin = self.plugin
+        key = (731, "NATIVE_GEAR")
+        numbers = [0] * 43
+        for column, value in {22: 20, 23: 51, 24: 0.5, 31: 10, 32: 20, 37: 10, 38: 12, 39: 0.25}.items():
+            numbers[column] = value
+        raw = ",".join(map(str, numbers))
+        item = plugin.RolledItem(731, 5, 1, (15 << 15) | (31 << 20), key[1], 0, (), 5)
+        catalog = plugin.ItemCatalog({}, {}, {key: (1, raw)})
+        self.assertEqual(plugin.equipment_stat_values(item, catalog), {"physical_defense": [37.5, 37.5]})
+        shield = plugin.equipment_stat_values(item._replace(family=4), catalog._replace(combat={key: (4, raw)}))
+        self.assertEqual(shield, {"physical_defense": [53.5, 53.5], "block_rate": [15, 15]})
+        accessory = plugin.equipment_stat_values(item._replace(family=5, variance=31), catalog._replace(combat={key: (5, raw)}))
+        self.assertEqual(accessory, {"physical_absorption": [13.3, 13.3]})
 
     def test_native_events_retry_without_retargeting_or_collecting_chat(self):
         with patch.object(self.plugin.phBot, "get_item", create=True, return_value={

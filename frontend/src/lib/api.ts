@@ -1,5 +1,5 @@
 import type { GrantPermission } from "./grant-permissions";
-import type { BaseEquipmentStats, EquipmentRolls } from "./equipment-stats";
+import type { BaseEquipmentStats, EquipmentRanges, EquipmentRolls } from "./equipment-stats";
 
 export interface Session {
   user: {
@@ -55,6 +55,7 @@ export interface Item {
   avatar_kind?: "hat" | "dress" | "attachment" | "flag" | "spirit";
   facts?: ItemFacts;
   stat_rolls?: EquipmentRolls;
+  stat_values?: EquipmentRanges;
   blue_options?: number;
   blue_attributes?: BlueAttribute[];
 }

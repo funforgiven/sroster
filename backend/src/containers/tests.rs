@@ -47,9 +47,12 @@ async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_fu
     };
     let attributes = json!([{"id":321,"label":"Strength 4 Increase"}]);
     let mut live_input = rolls(live.clone(), 5, 31u64);
+    live_input["stat_values"] = json!({"magical_absorption":[99,99]});
+    live_input["roll_source"]["stat_values"] = json!({"physical_absorption":[13.3,13.3],"critical":[99,99]});
     live_input["roll_source"]["blue_options"] = json!(2);
     live_input["roll_source"]["blue_attributes"] = attributes.clone();
     let mut live_output = with_percentages(live.clone());
+    live_output["stat_values"] = json!({"physical_absorption":[13.3,13.3]});
     live_output["blue_options"] = json!(2);
     live_output["blue_attributes"] = attributes.clone();
     let mut saved_input = rolls(saved.clone(), 12, 31);
@@ -119,6 +122,7 @@ async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_fu
     let (_, live_card) = read(card).await;
     assert_eq!(live_card["item"]["name"], "Live bag item");
     assert_eq!(live_card["item"]["stat_rolls"], with_percentages(live.clone())["stat_rolls"]);
+    assert_eq!(live_card["item"]["stat_values"], live_output["stat_values"]);
     assert_eq!(live_card["item"]["blue_options"], 2);
     assert_eq!(live_card["item"]["blue_attributes"], attributes);
     assert!(live_card["item"].get("roll_source").is_none());

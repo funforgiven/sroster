@@ -112,6 +112,11 @@ pub(super) fn stat_rolls(locale: Locale) -> &'static str {
         "Porcentajes de atributos", "Percentuais de atributos"])
 }
 
+pub(super) fn stat_values(locale: Locale) -> &'static str {
+    equipment_translation(locale, ["Equipment stats", "Ekipman değerleri", "Ausrüstungswerte",
+        "Estadísticas del equipo", "Atributos do equipamento"])
+}
+
 pub(super) fn equipment_stat(stat: EquipmentStat, locale: Locale) -> &'static str {
     use EquipmentStat::*;
     equipment_translation(locale, match stat {

@@ -85,6 +85,22 @@ impl EquipmentStat {
 }
 
 pub(crate) type EquipmentRolls = BTreeMap<EquipmentStat, u8>;
+pub(crate) type EquipmentRanges = BTreeMap<EquipmentStat, [f64; 2]>;
+
+fn equipment_ranges(value: &Value) -> EquipmentRanges {
+    value.as_object().into_iter().flatten().filter_map(|(key, range)| {
+        let key = EquipmentStat::deserialize(Value::String(key.clone())).ok()?;
+        let [low, high] = range.as_array()?.as_slice() else { return None; };
+        let (low, high) = (low.as_f64()?, high.as_f64()?);
+        (0.0 <= low && low <= high && 0.0 < high && high <= 1_000_000_000.0).then_some((key, [low, high]))
+    }).collect()
+}
+
+pub(crate) fn instance_stat_values(value: &Value, rolls: &EquipmentRolls) -> EquipmentRanges {
+    let mut values = equipment_ranges(value);
+    values.retain(|key, _| rolls.contains_key(key));
+    values
+}
 
 pub(crate) fn equipment_rolls(family: Option<u8>, variance: u64) -> EquipmentRolls {
     use EquipmentStat::*;
@@ -111,6 +127,8 @@ pub(crate) fn equipment_rolls(family: Option<u8>, variance: u64) -> EquipmentRol
 pub(crate) struct EquipmentInstance {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub stat_rolls: EquipmentRolls,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub stat_values: EquipmentRanges,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blue_options: Option<u8>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -118,14 +136,15 @@ pub(crate) struct EquipmentInstance {
 }
 
 impl EquipmentInstance {
-    fn with_blue(source: &Value, stat_rolls: EquipmentRolls) -> Self {
+    fn read(source: &Value, stat_rolls: EquipmentRolls) -> Self {
+        let stat_values = instance_stat_values(&source["stat_values"], &stat_rolls);
         let blue_options = source["blue_options"].as_u64().and_then(|count| u8::try_from(count).ok());
         let blue_attributes: Vec<BlueAttribute> = source["blue_attributes"].as_array()
             .filter(|entries| entries.len() <= 32)
             .and_then(|entries| serde_json::from_value(Value::Array(entries.clone())).ok())
             .filter(|entries: &Vec<BlueAttribute>| valid_blue_attributes(blue_options, entries))
             .unwrap_or_default();
-        Self { stat_rolls, blue_options, blue_attributes }
+        Self { stat_rolls, stat_values, blue_options, blue_attributes }
     }
 
     pub(crate) fn reported(source: &Value) -> Self {
@@ -133,7 +152,7 @@ impl EquipmentInstance {
         let stat_rolls = source["variance"].as_u64()
             .map(|variance| equipment_rolls(family, variance))
             .unwrap_or_default();
-        Self::with_blue(source, stat_rolls)
+        Self::read(source, stat_rolls)
     }
 
     pub(crate) fn stored(item: &Value) -> Self {
@@ -142,7 +161,7 @@ impl EquipmentInstance {
             let percent = value.as_u64().filter(|percent| *percent <= 100)?;
             Some((key, percent as u8))
         }).collect();
-        Self::with_blue(item, stat_rolls)
+        Self::read(item, stat_rolls)
     }
 }
 
@@ -163,7 +182,7 @@ pub(crate) struct Facts {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rare: Option<bool>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub base_stats: BTreeMap<EquipmentStat, [f64; 2]>,
+    pub base_stats: EquipmentRanges,
 }
 
 impl Facts {
@@ -173,12 +192,7 @@ impl Facts {
             .and_then(std::num::NonZeroU32::new);
         let cash_item = value["cash_item"].as_bool();
         let rare = value["rare"].as_bool();
-        let base_stats = value["base_stats"].as_object().into_iter().flatten().filter_map(|(key, range)| {
-            let key = EquipmentStat::deserialize(Value::String(key.clone())).ok()?;
-            let [low, high] = range.as_array()?.as_slice() else { return None; };
-            let (low, high) = (low.as_f64()?, high.as_f64()?);
-            (0.0 <= low && low <= high && 0.0 < high && high <= 1_000_000_000.0).then_some((key, [low, high]))
-        }).collect::<BTreeMap<_, _>>();
+        let base_stats = equipment_ranges(&value["base_stats"]);
         (level.is_some() || max_stack.is_some() || cash_item.is_some() || rare.is_some() || !base_stats.is_empty())
             .then_some(Self { level, max_stack, cash_item, rare, base_stats })
     }

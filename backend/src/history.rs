@@ -137,6 +137,7 @@ struct Event {
     drop_pickup: Option<DropPickup>,
     drop_attributes: Option<Vec<crate::items::BlueAttribute>>,
     drop_variance: Option<u64>,
+    drop_stat_values: Option<Value>,
     alchemy_attempt: Option<AlchemyAttempt>,
     position: Option<crate::map::events::Position>,
     // Older receivers use the strict Position object and can ignore this sibling.
@@ -517,6 +518,12 @@ pub async fn ingest(
                         if let Some(variance) = e.drop_variance {
                             let rolls = crate::items::equipment_rolls(item.tid2, variance);
                             if !rolls.is_empty() {
+                                if let Some(raw) = e.drop_stat_values.as_ref() {
+                                    let values = crate::items::instance_stat_values(raw, &rolls);
+                                    if !values.is_empty() {
+                                        facts["stat_values"] = json!(values);
+                                    }
+                                }
                                 facts["stat_rolls"] = json!(rolls);
                             }
                         }

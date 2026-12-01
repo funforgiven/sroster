@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, ApiError, type ItemFacts } from "./lib/api";
-import { sameEquipmentStats } from "./lib/equipment-stats";
+import { equipmentStatKeys, sameEquipmentStats } from "./lib/equipment-stats";
 import { itemPictureCopy, pictureItemName } from "./lib/item-picture-copy";
 import { copyFor, useLocale } from "./lib/locale";
 import type { CardItem, CardTarget } from "./item-card";
@@ -23,6 +23,10 @@ function sameItem(expected: CardItem, current: CardItem) {
           : expected.facts?.[fact] === current.facts?.[fact]);
     }
     if (key === "blue_options") return expected.blue_options === current.blue_options;
+    if (key === "stat_values") return !expected.stat_values || sameEquipmentStats(expected.stat_values, current.stat_values);
+    if (key === "stat_rolls") {
+      return !expected.stat_rolls || equipmentStatKeys.every((stat) => expected.stat_rolls?.[stat] === current.stat_rolls?.[stat]);
+    }
     if (key === "blue_attributes") {
       const previous = expected.blue_attributes ?? [];
       const latest = current.blue_attributes ?? [];

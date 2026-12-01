@@ -324,7 +324,7 @@ To include blue-option quality percentages, use the installed vSRO client’s `M
 python backend/tools/import_item_quality.py --media /path/to/Media.pk2 --catalog /path/to/Legion.db3
 ```
 
-Keep the generated `Legion.item-quality.json` beside `Legion.db3` in phBot’s `Data` directory. Regenerate it after a catalog update. The publisher keeps using the attribute magnitude if this file is missing or built for a different catalog. [Native range and version checks](docs/api.md#native-blue-attribute-quality)
+Keep the generated `Legion.item-quality.json` beside `Legion.db3` in phBot’s `Data` directory. Regenerate it after a catalog update or to add the enhanced weapon’s native hit-rate increment to an existing companion file. The publisher keeps the available magnitudes and other values if the companion file is missing or built for a different catalog. [Native range and version checks](docs/api.md#native-blue-attribute-quality) · [Equipment instance values](docs/api.md#native-equipment-instance-values)
 
 **Economy → Pet → Attack pet and Fellow** also show saved behavior from the active phBot profile, including summoning, revival and fellow skill options. Add `"pet"` to the character's `command_characters` entry under `settings` to enable reviewed saves. [Pet settings API](docs/api.md#saved-pet-settings)
 

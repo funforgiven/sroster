@@ -26,6 +26,7 @@ export const inventoryCopy = {
   blueOptions: ["Blue attributes", "Mavi özellikler", "Blaue Attribute", "Atributos azules", "Atributos azuis"],
   baseEquipmentStats: ["Base equipment stats", "Temel ekipman değerleri", "Ausrüstungsbasiswerte", "Estadísticas base del equipo", "Atributos base do equipamento"],
   rolledStats: ["Rolled stat percentages", "Eşya özellik yüzdeleri", "Attributwürfe in Prozent", "Porcentajes de atributos", "Percentuais de atributos"],
+  equipmentValues: ["Equipment stats", "Ekipman değerleri", "Ausrüstungswerte", "Estadísticas del equipo", "Atributos do equipamento"],
   goldPerItem: ["Gold per item", "Eşya başına altın", "Gold pro Gegenstand", "Oro por objeto", "Ouro por item"],
   totalGold: ["Total gold", "Toplam altın", "Gold gesamt", "Oro total", "Ouro total"],
   yes: ["Yes", "Evet", "Ja", "Sí", "Sim"],

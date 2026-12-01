@@ -183,6 +183,7 @@ async fn drop_pickup_options_follow_the_active_report_without_discarding_legacy_
         "id":uuid::Uuid::new_v4(),"at":at,"kind":"drop","label":label,"amount":731,
         "drop_item":{"source":"equipment","tid1":1,"tid2":6,"facts":{"level":52,"blue_options":99,"stat_rolls":{"critical":99}}},
         "drop_pickup":{"session":source,"blue_options":count},
+        "drop_stat_values":{"physical_attack":[156,256],"block_rate":[18,18],"critical":[10,3]},
         "drop_variance":(31_u64<<30)|(15<<20)|6
     });
     let batch = |time, events| json!({"server":"Legion","name":"Blade","at":time,"events":events});
@@ -223,13 +224,16 @@ async fn drop_pickup_options_follow_the_active_report_without_discarding_legacy_
         assert!(row.get("drop_pickup").is_none());
         assert!(row.get("drop_attributes").is_none());
         assert!(row.get("drop_variance").is_none());
+        assert!(row.get("drop_stat_values").is_none());
     }
     assert_eq!(rows[0]["drop_item"]["facts"]["blue_attributes"], known_attributes);
     assert_eq!(rows[0]["drop_item"]["facts"]["stat_rolls"], json!({"durability_capacity":19,
         "physical_reinforcement":0,"magical_reinforcement":0,"attack_rate":0,"physical_attack":48,
         "magical_attack":0,"critical":100}));
+    assert_eq!(rows[0]["drop_item"]["facts"]["stat_values"], json!({"physical_attack":[156.0,256.0]}));
     assert!(rows[1..].iter().all(|row| row["drop_item"]["facts"].get("blue_attributes").is_none()));
     assert!(rows[1..].iter().all(|row| row["drop_item"]["facts"].get("stat_rolls").is_none()));
+    assert!(rows[1..].iter().all(|row| row["drop_item"]["facts"].get("stat_values").is_none()));
 }
 
 #[test]

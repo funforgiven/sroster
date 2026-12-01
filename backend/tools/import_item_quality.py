@@ -45,7 +45,7 @@ def keep_observation(records, key, value):
 
 
 def item_degrees(archive, items):
-    degrees = {}
+    degrees, hit_rates = {}, {}
     for filename in archive_text(archive, "itemdata.txt"):
         filename = filename.strip().lower()
         if not ITEMDATA_FILE.fullmatch(filename):
@@ -55,13 +55,22 @@ def item_degrees(archive, items):
             if len(fields) < 62 or fields[0] != "1" or not fields[1].isascii() or not fields[1].isdecimal():
                 continue
             model, code = int(fields[1]), fields[2]
-            if items.get(model) != code or not fields[61].isascii() or not fields[61].isdecimal():
+            native = items.get(model)
+            if native is None or native[0] != code or not fields[61].isascii() or not fields[61].isdecimal():
                 continue
             # vSRO itemdata's ItemClass field groups three classes per degree.
             item_class = int(fields[61])
             if 1 <= item_class <= 90:
                 keep_observation(degrees, model, (code, (item_class + 2) // 3))
-    return [[model, *row] for model, row in sorted(degrees.items()) if row is not None]
+                if native[1] == 6 and len(fields) > 115:
+                    try:
+                        increment = float(fields[115])  # Weapon HRInc, absent from phBot items.combat.
+                    except ValueError:
+                        increment = None
+                    keep_observation(hit_rates, model, increment if increment is not None and 0 <= increment <= 10**9 else None)
+    return ([[model, *row] for model, row in sorted(degrees.items()) if row is not None],
+            [[model, degrees[model][0], increment] for model, increment in sorted(hit_rates.items())
+             if increment is not None and degrees.get(model) is not None])
 
 
 def option_bounds(words):
@@ -107,15 +116,18 @@ def prepare(archive, catalog):
         if int(versions[0][0]) != client_version(archive):
             raise ValueError("Media.pk2 and the phBot catalog have different versions")
         placeholders = ",".join("?" for _ in QUALITY_FAMILIES)
-        items = dict(db.execute(f"SELECT id,servername FROM items WHERE tid1=1 AND tid2 IN ({placeholders})",
-                                QUALITY_FAMILIES))
+        items = {model: (code, family) for model, code, family in db.execute(
+            f"SELECT id,servername,tid2 FROM items WHERE tid1=1 AND tid2 IN ({placeholders})", QUALITY_FAMILIES
+        )}
         options = {option: (name, degree) for option, name, degree in db.execute(
             "SELECT id,name,degree FROM magicoption WHERE inc_dec=1"
         )}
-    item_rows, option_rows = item_degrees(archive, items), magic_ranges(archive, options)
+    item_rows, hit_rates = item_degrees(archive, items)
+    option_rows = magic_ranges(archive, options)
     if not item_rows or not option_rows:
         raise ValueError("No matched item classes or magic options in these files")
-    return {"version": 1, "catalog_sha256": signature, "items": item_rows, "options": option_rows}
+    return {"version": 1, "catalog_sha256": signature, "items": item_rows, "options": option_rows,
+            "hit_rate_increments": hit_rates}
 
 
 def main():

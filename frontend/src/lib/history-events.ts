@@ -1,6 +1,6 @@
 import type { ItemCategory } from "./item-categories";
 import type { BlueAttribute, ItemFacts } from "./api";
-import type { EquipmentRolls } from "./equipment-stats";
+import type { EquipmentRanges, EquipmentRolls } from "./equipment-stats";
 import { eventDetailCopy, eventKindCopy } from "./history-copy.ts";
 import { copyFor, type Locale } from "./locale.ts";
 
@@ -51,7 +51,7 @@ export type HistoryEvent = {
   drop_item?: {
     source: string;
     category: Exclude<ItemCategory, "all"> | null;
-    facts?: ItemFacts & { blue_options?: number; blue_attributes?: BlueAttribute[]; stat_rolls?: EquipmentRolls };
+    facts?: ItemFacts & { blue_options?: number; blue_attributes?: BlueAttribute[]; stat_rolls?: EquipmentRolls; stat_values?: EquipmentRanges };
   } | null;
   character_id: number;
   character: string;
