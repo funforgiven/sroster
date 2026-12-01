@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Popover } from "@base-ui/react/popover";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Button } from "./components/ui/button";
+import { ChevronDown, LayoutTemplate } from "lucide-react";
+import { Button, buttonVariants } from "./components/ui/button";
 import { DashboardGrid, GridControls, type Board, type Grids } from "./dashboard-grid";
 import { FlowCardsEditor } from "./flow-cards-editor";
 import { api, type Character } from "./lib/api";
@@ -311,10 +313,35 @@ function TodayGoldValue({ id }: { id: number }) {
   return today.isError ? "Unavailable" : goldAmount(today.data?.change);
 }
 
+const defaultLeftCards = new Set<Card>(["map", "pace", "drops", "deaths"]);
+
+function vitalProgress(kind: TileKind, character: Character): { vital: "hp" | "mp" | "xp"; percent: number } | null {
+  if (kind === "hp_vitals" && typeof character.hp === "number" && typeof character.hp_max === "number" && character.hp_max > 0) {
+    return { vital: "hp", percent: Math.max(0, Math.min(100, (character.hp / character.hp_max) * 100)) };
+  }
+  if (kind === "mp_vitals" && typeof character.mp === "number" && typeof character.mp_max === "number" && character.mp_max > 0) {
+    return { vital: "mp", percent: Math.max(0, Math.min(100, (character.mp / character.mp_max) * 100)) };
+  }
+  if (kind === "xp_percent" && typeof character.xp_percent === "number") {
+    return { vital: "xp", percent: Math.max(0, Math.min(100, character.xp_percent)) };
+  }
+  return null;
+}
+
+function tileTone(kind: TileKind, character: Character): "warn" | "danger" | "ok" | undefined {
+  if (kind === "gold" || kind === "gold_per_hour" || kind === "gold_today") return "warn";
+  if (kind === "session_deaths" && (character.session_events?.deaths ?? 0) > 0) return "danger";
+  if (kind === "xp_percent_per_hour") return "ok";
+  return undefined;
+}
+
 export function OverviewLayout({ character, cards }: { character: Character; cards: Record<FixedCard, ReactNode> }) {
   const { query, save, commit, disabled } = useOverviewLayouts();
   const device = useLayoutDevice();
   const [editor, setEditor] = useState<{ layout: string; screen: Device } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const layoutMenuButton = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const { id } = character;
@@ -326,6 +353,7 @@ export function OverviewLayout({ character, cards }: { character: Character; car
   const adopted = selected ? null : defaultAdoption;
   const inheritedName = defaultAdoption?.title ?? data?.settings.layouts.find((layout) => layout.id === defaultId)?.name ?? "As it comes";
   const personal = data?.settings.layouts.find((layout) => layout.id === active);
+  const activeName = adopted ? `${adopted.title} · Gallery` : personal?.name ?? data?.preset.name ?? "As it comes";
   const editing = data?.settings.layouts.find((layout) => layout.id === editor?.layout);
   const creationScope = selected ? character.name : `every character on ${deviceNames[device]}`;
   const board = adopted?.board.blocks ?? (personal?.devices ?? data?.preset.devices)?.[device] ?? fallbackBoard(device);
@@ -346,53 +374,140 @@ export function OverviewLayout({ character, cards }: { character: Character; car
 
   function closeEditor() {
     setEditor(null);
-    const button = editButton.current?.disabled ? newButton.current : editButton.current;
+    const button = editButton.current && !editButton.current.disabled
+      ? editButton.current
+      : newButton.current ?? layoutMenuButton.current;
     button?.focus();
+  }
+
+  function renderTiles(tiles: Tile[]) {
+    return (
+      <dl className="kpi-grid">
+        {tiles.map((tile) => {
+          const vital = vitalProgress(tile.kind, character);
+          const tone = tileTone(tile.kind, character);
+          return (
+            <div className="kpi" key={tile.kind} data-tone={tone}>
+              <dt className="kpi-label">{tileTitles[tile.kind]}</dt>
+              <dd className="kpi-value">
+                {tile.kind === "gold_today"
+                  ? <TodayGoldValue id={id} />
+                  : tileValue(tile.kind, character, sample, measurements.isPending)}
+              </dd>
+              {vital && (
+                <div className="vital-bar" data-vital={vital.vital} aria-hidden="true">
+                  <span style={{ width: `${vital.percent}%` }} />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </dl>
+    );
   }
 
   function content(block: OverviewBlock) {
     const { kind, tiles } = block;
     const title = titles[kind];
     if (isMetric(kind)) return <section className="panel">
-      <h2>{title}</h2>
-      <p>{tileValue(kind, character, sample, measurements.isPending)}</p>
+      <h2 className="card-label">{title}</h2>
+      <p className="kpi-value">{tileValue(kind, character, sample, measurements.isPending)}</p>
     </section>;
-    if (kind === "now" || kind === "pace") {
+    if (kind === "now") {
+      const shown = tiles?.filter((tile) => tile.visible) ?? [];
+      return shown.length > 0 ? renderTiles(shown) : <section className="panel">
+        <h2 className="card-label">{title}</h2>
+        <p>All tiles are hidden.</p>
+      </section>;
+    }
+    if (kind === "pace") {
       const shown = tiles?.filter((tile) => tile.visible) ?? [];
       return <section className="panel">
-        <h2>{title}</h2>
-        {shown.length > 0 ? <dl>{shown.map((tile) => <div key={tile.kind}>
-          <dt>{tileTitles[tile.kind]}</dt>
-          <dd>{tile.kind === "gold_today" ? <TodayGoldValue id={id} />
-            : tileValue(tile.kind, character, sample, measurements.isPending)}</dd>
-        </div>)}</dl> : <p>All tiles are hidden.</p>}
+        <h2 className="card-label">{title}</h2>
+        {shown.length > 0 ? renderTiles(shown) : <p>All tiles are hidden.</p>}
       </section>;
     }
     return cards[kind];
   }
+
+  const useAsymmetricDefault = !personal && !adopted && grid?.mode !== "advanced";
+  const nowBlock = visible.find((block) => block.kind === "now");
+  const consoleBlock = visible.find((block) => block.kind === "console");
+  const bodyBlocks = visible.filter((block) => block.kind !== "now" && block.kind !== "console");
+  const leftBlocks = bodyBlocks.filter((block) => defaultLeftCards.has(block.kind));
+  const rightBlocks = bodyBlocks.filter((block) => !defaultLeftCards.has(block.kind));
+
   return <>
-    <div className="actions layout-toolbar">
-      {data && <OverviewDefaultPicker data={data} device={device} label={`Every character · ${deviceNames[device]}`}
-        disabled={disabled} commit={commit} />}
-      {data && <label>Only for {character.name}{" "}
-        <select disabled={disabled} value={selected ? selected.layout ?? asItComes : inherited}
-          onChange={(event) => commit(setOverride(data.settings, id, device,
-            event.target.value === inherited ? undefined : event.target.value === asItComes ? null : event.target.value,
-          ))}>
-          <option value={inherited}>Device default · {inheritedName}</option>
-          <Choices data={data} />
-        </select>
-      </label>}
-      <Button ref={editButton} variant="outline" disabled={disabled || !personal} aria-expanded={!!editing}
-        aria-controls={editing ? "character-overview-editor" : undefined}
-        onClick={() => { if (personal) setEditor({ layout: personal.id, screen: device }); }}>Edit layout</Button>
-      <Button ref={newButton} variant="outline" disabled={disabled || !data}
-        title={`Apply to ${creationScope}`} onClick={create}>{selected ? "New layout for this character" : "New layout"}</Button>
-      <Link to="/preferences" search={{ section: "appearance" }} hash="overview-layouts">Manage layouts</Link>
-      <Link to="/layouts" search={{ surface: "overview" }}>Layouts gallery</Link>
-      {adopted && <StopUsingLayout id={adopted.id} disabled={disabled} />}
+    <div className="layout-bar">
+      {measure && sample?.start != null && (
+        <span className="summary" style={{ marginInlineEnd: "auto", fontSize: "0.82rem", color: "var(--soft)" }}>
+          Observed since {new Date(sample.start * 1000).toLocaleString()}
+          {!sample.fresh && ` · Last report ${new Date(sample.at * 1000).toLocaleString()}`}
+        </span>
+      )}
+      <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
+        <Popover.Trigger ref={layoutMenuButton} className={buttonVariants({ variant: "outline", size: "sm" })}>
+          <LayoutTemplate aria-hidden="true" />
+          Layout: {activeName}
+          <ChevronDown aria-hidden="true" />
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Positioner className="layout-popover-position" side="bottom" align="end" sideOffset={6} collisionPadding={8}>
+            <Popover.Popup className="layout-popover-popup">
+              {data && <OverviewDefaultPicker data={data} device={device} label={`Every character · ${deviceNames[device]}`}
+                disabled={disabled} commit={commit} />}
+              {data && <label>Only for {character.name}{" "}
+                <select disabled={disabled} value={selected ? selected.layout ?? asItComes : inherited}
+                  onChange={(event) => commit(setOverride(data.settings, id, device,
+                    event.target.value === inherited ? undefined : event.target.value === asItComes ? null : event.target.value,
+                  ))}>
+                  <option value={inherited}>Device default · {inheritedName}</option>
+                  <Choices data={data} />
+                </select>
+              </label>}
+              {adopted && (
+                <div className="actions">
+                  <StopUsingLayout id={adopted.id} disabled={disabled} onStop={() => setMenuOpen(false)} />
+                </div>
+              )}
+              <div className="actions">
+                <Button ref={editButton} variant="outline" size="sm" disabled={disabled || !personal} aria-expanded={!!editing}
+                  aria-controls={editing ? "character-overview-editor" : undefined}
+                  onClick={() => {
+                    if (personal) {
+                      setMenuOpen(false);
+                      setEditor({ layout: personal.id, screen: device });
+                    }
+                  }}>Edit layout</Button>
+                <Button ref={newButton} variant="outline" size="sm" disabled={disabled || !data}
+                  title={`Apply to ${creationScope}`} onClick={() => {
+                    setMenuOpen(false);
+                    create();
+                  }}>{selected ? "New layout for this character" : "New layout"}</Button>
+                {!editing && (
+                  <Button variant="outline" size="sm" disabled={disabled || !!adopted || !personal}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setShareOpen(true);
+                    }}>
+                    Share this layout
+                  </Button>
+                )}
+              </div>
+              <div className="layout-popover-links">
+                <Link to="/preferences" search={{ section: "appearance" }} hash="overview-layouts" onClick={() => setMenuOpen(false)}>
+                  Manage layouts
+                </Link>
+                <Link to="/layouts" search={{ surface: "overview" }} onClick={() => setMenuOpen(false)}>
+                  Layouts gallery
+                </Link>
+              </div>
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
       {!editing && <ShareLayout key={personal?.id ?? "preset"} source={personal} surface="overview" device={device}
-        disabled={disabled || !!adopted} />}
+        disabled={disabled || !!adopted} open={shareOpen} onOpenChange={setShareOpen} showTrigger={false} />}
     </div>
     {data && editing && editor && <OverviewLayoutEditor key={editing.id} data={data} editing={editing}
       device={editor.screen} disabled={disabled} commit={commit} onDone={closeEditor}
@@ -401,13 +516,22 @@ export function OverviewLayout({ character, cards }: { character: Character; car
     {failure && <ReloadLayouts message={failure.message}
       reload={() => { save.reset(); void query.refetch(); }} />}
     {measure && measurements.error && <p role="alert">{measurements.error.message}</p>}
-    {measure && sample?.start != null && <p>
-      Observed since {new Date(sample.start * 1000).toLocaleString()}
-      {!sample.fresh && ` · Last report ${new Date(sample.at * 1000).toLocaleString()}`}
-    </p>}
     {visible.length === 0 ? <p>This Overview layout has every card hidden.</p> : grid?.mode === "advanced" ? <DashboardGrid
       board={grid} labels={titles} regionLabel="Character Overview" edit={false} saving={disabled} phone={false}
-      panels={Object.fromEntries(visible.map((block) => [block.kind, content(block)]))} /> : <div className="dashboard-grid">
+      panels={Object.fromEntries(visible.map((block) => [block.kind, content(block)]))} /> : useAsymmetricDefault ? (
+      <div className="overview-default">
+        {nowBlock && <section aria-label={titles.now}>{content(nowBlock)}</section>}
+        <div className="workspace-main-side">
+          <div className="stack">
+            {leftBlocks.map((block) => <section aria-label={titles[block.kind]} key={block.kind}>{content(block)}</section>)}
+          </div>
+          <div className="stack">
+            {rightBlocks.map((block) => <section aria-label={titles[block.kind]} key={block.kind}>{content(block)}</section>)}
+          </div>
+        </div>
+        {consoleBlock && <section aria-label={titles.console}>{content(consoleBlock)}</section>}
+      </div>
+    ) : <div className="dashboard-grid">
       {visible.map((block) => <section className={`dashboard-block width-${block.width}`} aria-label={titles[block.kind]}
         key={block.kind}>{content(block)}</section>)}
     </div>}

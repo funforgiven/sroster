@@ -165,7 +165,7 @@ export function Notes({ csrf }: { csrf: string }) {
         </div>
       </div>
       <PageTour tour="notes" />
-      <section className="panel stack">
+      <div className="stack">
         <form className="notes-composer" onSubmit={submitNote}>
           <input
             ref={composer}
@@ -184,25 +184,22 @@ export function Notes({ csrf }: { csrf: string }) {
           </Button>
         </form>
         {create.error && <p role="alert" lang="en">{create.error.message}</p>}
-        <form className="actions notes-filters" onSubmit={find}>
-          <label>
-            {t("searchNotes")}
-            <input type="search" value={q} maxLength={200} onChange={(event) => setQ(event.target.value)} />
-          </label>
+        <form className="filter-bar notes-filters" onSubmit={find}>
+          <div className="filter-search">
+            <input type="search" aria-label={t("searchNotes")} placeholder={t("searchNotes")}
+              value={q} maxLength={200} onChange={(event) => setQ(event.target.value)} />
+          </div>
           <Button type="submit" variant="outline">{t("search")}</Button>
-          <label>
-            {t("characterFilter")}
-            <select value={activeCharacter} onChange={(event) => {
-              setCharacter(event.target.value);
-              setOffset(0);
-            }}>
-              <option value="">{t("everyCharacter")}</option>
-              <option value="none">{t("noCharacter")}</option>
-              {targets.data?.characters.map((c) => (
-                <option key={c.id} value={c.id}>{c.server} · {c.name}</option>
-              ))}
-            </select>
-          </label>
+          <select aria-label={t("characterFilter")} value={activeCharacter} onChange={(event) => {
+            setCharacter(event.target.value);
+            setOffset(0);
+          }}>
+            <option value="">{t("everyCharacter")}</option>
+            <option value="none">{t("noCharacter")}</option>
+            {targets.data?.characters.map((c) => (
+              <option key={c.id} value={c.id}>{c.server} · {c.name}</option>
+            ))}
+          </select>
           <div className="segmented" role="group" aria-label={t("statusFilter")}>
             {statusFilters.map(([value, label]) => (
               <Button
@@ -219,47 +216,67 @@ export function Notes({ csrf }: { csrf: string }) {
           </div>
         </form>
         {targets.error && <p role="alert" lang="en">{targets.error.message}</p>}
-      </section>
+      </div>
       {complete.error && <p role="alert" lang="en">{complete.error.message}</p>}
       {list.isError ? (
         <p role="alert" lang="en">{list.error.message}</p>
       ) : list.isPending ? (
         <p role="status">{t("loading")}</p>
       ) : list.data.notes.length ? (
-        <ul className="notes-list">
-          {list.data.notes.map((note) => (
-            <li className="panel notes-list-row" key={note.id}>
-              <div>
-                <h2>
-                  <button className="item-name" onClick={(event) => openNote(note, event.currentTarget)}>
-                    {note.title}
-                  </button>
-                </h2>
-                <p>
-                  {t(note.done ? "doneStatus" : "openStatus")}
-                  {note.todos.length > 0 && (
-                    <> · {t("tasks")} {note.todos.filter((task) => task.done).length.toLocaleString(locale)}/{note.todos.length.toLocaleString(locale)}</>
-                  )}
-                </p>
-                {note.characters.length > 0 && (
-                  <small>{note.characters.map((c) => c.server + " · " + c.name).join(", ")}</small>
+        <ul className="card-grid">
+          {list.data.notes.map((note) => {
+            const doneTasks = note.todos.filter((task) => task.done).length;
+            return (
+              <li className="panel note-card" key={note.id}>
+                <div className="row">
+                  <h2>
+                    <button className="item-name" onClick={(event) => openNote(note, event.currentTarget)}>
+                      {note.title}
+                    </button>
+                  </h2>
+                  {note.done && <span className="badge" data-tone="ok">{t("doneStatus")}</span>}
+                </div>
+                {note.body && <p className="note-card-body">{note.body}</p>}
+                {note.todos.length > 0 && (
+                  <ul className="note-card-tasks">
+                    {note.todos.slice(0, 4).map((task) => (
+                      <li key={task.id} data-done={task.done || undefined}>
+                        <span aria-hidden="true">{task.done ? "✓" : "○"}</span>
+                        <span>{task.text}</span>
+                      </li>
+                    ))}
+                  </ul>
                 )}
-              </div>
-              <div className="actions">
-                <Button
-                  variant="outline"
-                  disabled={complete.isPending}
-                  aria-label={t(note.done ? "reopenNamed" : "completeNamed").replace("{name}", () => note.title)}
-                  onClick={() => complete.mutate(note)}
-                >{t(note.done ? "reopen" : "markDone")}</Button>
-                <Button
-                  variant="outline"
-                  aria-label={t("editNamed").replace("{name}", () => note.title)}
-                  onClick={(event) => openNote(note, event.currentTarget)}
-                >{t("edit")}</Button>
-              </div>
-            </li>
-          ))}
+                {(note.todos.length > 0 || note.characters.length > 0) && (
+                  <div className="note-card-meta">
+                    {note.todos.length > 0 && (
+                      <span className="badge">
+                        {doneTasks.toLocaleString(locale)} / {note.todos.length.toLocaleString(locale)} {t("tasks")}
+                      </span>
+                    )}
+                    {note.characters.map((c) => (
+                      <span className="badge" key={c.id}>{c.name}</span>
+                    ))}
+                  </div>
+                )}
+                <div className="note-card-footer">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={complete.isPending}
+                    aria-label={t(note.done ? "reopenNamed" : "completeNamed").replace("{name}", () => note.title)}
+                    onClick={() => complete.mutate(note)}
+                  >{t(note.done ? "reopen" : "markDone")}</Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={t("editNamed").replace("{name}", () => note.title)}
+                    onClick={(event) => openNote(note, event.currentTarget)}
+                  >{t("edit")}</Button>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p>{t(filtered || activeOffset ? "noMatching" : "noOpen")}</p>

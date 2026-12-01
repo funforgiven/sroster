@@ -29,9 +29,14 @@ function GalleryCard({ layout, detail, search }: { layout: Publication; detail?:
   return <article className="panel gallery-card">
     {detail ? <LayoutPreview layout={layout} /> : <Link to="/layouts/$id" params={{ id: layout.id }} search={search}
       aria-label={`Preview ${layout.title}`}><LayoutPreview layout={layout} /></Link>}
-    {detail ? <h1>{layout.title}</h1> : <h2>{layout.title}</h2>}
-    <p>{layout.author} · {surfaceNames[layout.surface]} · {deviceNames[layout.device]}</p>
-    <p>{layout.likes.toLocaleString()} likes · Used by {layout.uses.toLocaleString()}
+    <div className="gallery-card-head">
+      {detail ? <h1>{layout.title}</h1> : <h2>{layout.title}</h2>}
+      <span className="gallery-counts">
+        <span>{layout.likes.toLocaleString()} likes</span>
+        <span>{layout.uses.toLocaleString()} using</span>
+      </span>
+    </div>
+    <p>{layout.author} · {surfaceNames[layout.surface]} · {deviceNames[layout.device]}
       {layout.mine && " · Your layout is up to date"}{layout.visibility === "link" && " · Link only"}</p>
     <div className="actions">
       {session.data?.user && <>
@@ -74,19 +79,34 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
       </div>
     </div>
     <PageTour tour="layouts" />
-    <div className="actions" aria-label="Layout filters" role="group">
-      <label>Page <select value={surface} onChange={(event) => select({ ...search, surface: event.target.value as Surface, offset: undefined })}>
-        {Object.entries(surfaceNames).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-      </select></label>
-      <label>Screen <select value={search.device ?? ""} onChange={(event) => {
-        const device = event.target.value;
-        select({ ...search, device: device === "computer" || device === "phone" ? device : undefined, offset: undefined });
-      }}>
-        <option value="">Any screen</option><option value="computer">Computer</option><option value="phone">Phone</option>
-      </select></label>
-      <label>Sort <select value={sort} onChange={(event) => select({ ...search, sort: event.target.value as Sort, offset: undefined })}>
-        {Object.entries(sortNames).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-      </select></label>
+    <div className="filter-bar" aria-label="Layout filters" role="group">
+      <div className="segmented" role="group" aria-label="Page">
+        {(Object.entries(surfaceNames) as [Surface, string][]).map(([value, name]) => (
+          <Button key={value} type="button" variant={surface === value ? "default" : "outline"}
+            aria-pressed={surface === value}
+            onClick={() => select({ ...search, surface: value, offset: undefined })}>{name}</Button>
+        ))}
+      </div>
+      <span className="filter-divider" aria-hidden="true" />
+      <div className="segmented" role="group" aria-label="Screen">
+        {([
+          [undefined, "Any screen"],
+          ["computer", "Computer"],
+          ["phone", "Phone"],
+        ] as const).map(([value, name]) => (
+          <Button key={name} type="button" variant={search.device === value ? "default" : "outline"}
+            aria-pressed={search.device === value}
+            onClick={() => select({ ...search, device: value, offset: undefined })}>{name}</Button>
+        ))}
+      </div>
+      <span className="filter-divider" aria-hidden="true" />
+      <div className="segmented" role="group" aria-label="Sort">
+        {(Object.entries(sortNames) as [Sort, string][]).map(([value, name]) => (
+          <Button key={value} type="button" variant={sort === value ? "default" : "outline"}
+            aria-pressed={sort === value}
+            onClick={() => select({ ...search, sort: value, offset: undefined })}>{name}</Button>
+        ))}
+      </div>
     </div>
     {query.error ? <p role="alert">{query.error.message}</p> : !query.data ? <p role="status">Loading layouts…</p>
       : query.data.entries.length ? <div className="layout-gallery-cards">

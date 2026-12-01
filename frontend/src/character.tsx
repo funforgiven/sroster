@@ -104,10 +104,10 @@ function RecentCharacterEvents({ id, kind }: { id: number; kind: "drops" | "deat
   });
   const events = result.data?.events;
   return <section className="panel">
-    <h2>{drops ? "Last drops" : "Last deaths"}</h2>
+    <h2 className="card-label">{drops ? "Last drops" : "Last deaths"}</h2>
     {result.error ? <p role="alert">{result.error.message}</p>
       : !events ? <p role="status">Loading recent events…</p>
-      : events.length ? <ul>{events.slice(0, 5).map((event) => {
+      : events.length ? <ul className="divided-list">{events.slice(0, 5).map((event) => {
         const at = new Date(event.at * 1000);
         return <li key={event.id}>
           <time dateTime={at.toISOString()}>{at.toLocaleString()}</time>

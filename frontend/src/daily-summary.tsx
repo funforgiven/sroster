@@ -139,8 +139,8 @@ export function DailySummary({ date, onDateChange }: { date?: string; onDateChan
   );
   return (
     <>
-      <div className="panel actions">
-        <Button variant="outline" disabled={day === "0001-01-01"} onClick={() => onDateChange(offsetHistoryDay(day, -1))}>
+      <div className="filter-bar">
+        <Button variant="outline" size="sm" disabled={day === "0001-01-01"} onClick={() => onDateChange(offsetHistoryDay(day, -1))}>
           {t("dayBefore")}
         </Button>
         <label>
@@ -158,12 +158,13 @@ export function DailySummary({ date, onDateChange }: { date?: string; onDateChan
         </label>
         <Button
           variant="outline"
+          size="sm"
           disabled={day >= today}
           onClick={() => onDateChange(offsetHistoryDay(day, 1))}
         >
           {t("dayAfter")}
         </Button>
-        <small>{timezone}</small>
+        <span className="badge">{timezone}</span>
       </div>
       {result.isError ? (
         <p role="alert" lang="en">{result.error.message}</p>
@@ -173,15 +174,16 @@ export function DailySummary({ date, onDateChange }: { date?: string; onDateChan
         <p>{t("noActivity")}</p>
       ) : (
         <>
-          <div className="summary-metrics" role="group" aria-label={t("fleetTotals")}>
-            <div className="panel">
-              <span>{t("goldChange")}</span>
-              <strong>{number(result.data.gold.change, locale)}</strong>
+          <dl className="kpi-grid" aria-label={t("fleetTotals")}>
+            <div className="kpi" data-tone="warn">
+              <dt className="kpi-label">{t("goldChange")}</dt>
+              <dd className="kpi-value">{number(result.data.gold.change, locale)}</dd>
             </div>
             {measures.map(([key, title]) => (
-              <div className="panel" key={key}>
-                <span>{t(title)}</span>
-                <strong>
+              <div className="kpi" key={key}
+                data-tone={key === "deaths" && result.data.totals[key] ? "danger" : key === "rare_drops" && result.data.totals[key] ? "warn" : undefined}>
+                <dt className="kpi-label">{t(title)}</dt>
+                <dd className="kpi-value">
                   {key === "bot_seconds"
                     ? levelDuration(result.data.totals[key], locale) ?? "—"
                     : number(
@@ -189,11 +191,11 @@ export function DailySummary({ date, onDateChange }: { date?: string; onDateChan
                         locale,
                         key === "levels_change" ? 2 : 0,
                       )}
-                </strong>
+                </dd>
               </div>
             ))}
-          </div>
-          <div className="columns">
+          </dl>
+          <div className="card-grid">
             {result.data.characters.map((c) => (
               <section className="panel" key={c.id}>
                 <h2>

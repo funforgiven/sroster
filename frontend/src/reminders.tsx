@@ -207,7 +207,16 @@ export function Notifications({ csrf }: { csrf: string }) {
   });
   return (
     <>
-      <h1>{shell("notifications")}</h1>
+      <div className="page-header">
+        <div>
+          <h1>{shell("notifications")}</h1>
+        </div>
+        {!!query.data?.unread && (
+          <span className="badge" data-tone="primary" data-dot>
+            {query.data.unread.toLocaleString(locale)}
+          </span>
+        )}
+      </div>
       <PageTour tour="notifications" />
       {read.error && <p role="alert" lang="en">{read.error.message}</p>}
       {query.isError ? (
@@ -215,29 +224,39 @@ export function Notifications({ csrf }: { csrf: string }) {
       ) : query.isPending ? (
         <p role="status">{t("loadingNotifications")}</p>
       ) : query.data.notifications.length ? (
-        query.data.notifications.map((n) => (
-          <section key={n.note + n.id} className="panel row">
-            <div>
-              <h2>{n.title}</h2>
-              <p>
-                {description(n.kind, n.threshold, t(n.cause ?? n.kind), locale)}
-                {n.character && ` · ${n.server} · ${n.character}`}
-              </p>
-              <small>{new Date(n.fired * 1000).toLocaleString(locale)}</small>
-            </div>
-            {!n.read && (
-              <Button
-                variant="outline"
-                disabled={read.isPending}
-                onClick={() => read.mutate(n)}
-              >
-                {t("markRead")}
-              </Button>
-            )}
-          </section>
-        ))
+        <section className="panel">
+          <div className="divided-list">
+            {query.data.notifications.map((n) => (
+              <div key={n.note + n.id} className="row">
+                <div>
+                  <div className="actions">
+                    <strong>{n.title}</strong>
+                    {!n.read && <span className="badge" data-tone="primary" data-dot>Unread</span>}
+                  </div>
+                  <p>
+                    {description(n.kind, n.threshold, t(n.cause ?? n.kind), locale)}
+                    {n.character && ` · ${n.server} · ${n.character}`}
+                  </p>
+                  <small>{new Date(n.fired * 1000).toLocaleString(locale)}</small>
+                </div>
+                {!n.read && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={read.isPending}
+                    onClick={() => read.mutate(n)}
+                  >
+                    {t("markRead")}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
       ) : (
-        <p>{t("noNotifications")}</p>
+        <section className="panel empty">
+          <p>{t("noNotifications")}</p>
+        </section>
       )}
     </>
   );

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -27,10 +27,18 @@ export function StopUsingLayout({ id, disabled = false, onStop }: {
 type PublicationLabels = { title: string; author: string; visibility: Visibility };
 type PublicationDraft = PublicationLabels & { publication?: Pick<OwnPublication, "id" | "revision"> };
 
-export function ShareLayout({ source, surface, device, disabled = false }: {
+export function ShareLayout({
+  source, surface, device, disabled = false, open: controlledOpen, onOpenChange, showTrigger = true,
+}: {
   source?: { id: string; name: string }; surface: Surface; device: Device; disabled?: boolean;
+  open?: boolean; onOpenChange?: (open: boolean) => void; showTrigger?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
   const [screen, setScreen] = useState(device);
   const [confirm, setConfirm] = useState(false);
   const [drafts, setDrafts] = useState<Partial<Record<Device, PublicationDraft>>>({});
@@ -40,6 +48,17 @@ export function ShareLayout({ source, surface, device, disabled = false }: {
   const { locked, change } = useGalleryChange();
   const scope = session.data?.cache_scope ?? "guest";
   const active = open && !!source;
+  const wasActive = useRef(false);
+  useEffect(() => {
+    if (active && !wasActive.current) {
+      setDrafts({});
+      setScreen(device);
+      setStatus("");
+      setConfirm(false);
+      change.reset();
+    }
+    wasActive.current = active;
+  }, [active, device]);
   const mine = useQuery({
     queryKey: ["layout-gallery", scope, "mine"],
     queryFn: () => api<{ entries: OwnPublication[] }>(`${galleryPath}/mine`),
@@ -112,9 +131,9 @@ export function ShareLayout({ source, surface, device, disabled = false }: {
     }
     setOpen(next);
   }}>
-    <Dialog.Trigger render={<Button variant="outline" disabled={!source || disabled || locked} />}>
+    {showTrigger && <Dialog.Trigger render={<Button variant="outline" disabled={!source || disabled || locked} />}>
       Share this layout
-    </Dialog.Trigger>
+    </Dialog.Trigger>}
     {source && <Dialog.Portal>
       <Dialog.Backdrop className="pin-backdrop" />
       <Dialog.Popup className="panel pin-dialog layout-sharing-dialog stack">

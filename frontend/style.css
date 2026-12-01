@@ -901,6 +901,206 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
 [data-tone="warn"] > .kpi-value, .kpi-value[data-tone="warn"] { color: var(--gold); }
 [data-tone="danger"] > .kpi-value, .kpi-value[data-tone="danger"] { color: var(--danger); }
 
+/* Tier-1 top-level page tabs (underlined active indicator). */
+.tab-strip {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+  min-width: 0;
+  margin-bottom: 1.15rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.tab-strip > :is(button, a, [role="tab"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 2.6rem;
+  margin-bottom: -1px;
+  padding: 0 .1rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--soft);
+  font-size: .9rem;
+  font-weight: 500;
+  text-decoration: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.tab-strip > :is(button, a, [role="tab"]):hover {
+  background: transparent;
+  color: var(--text);
+  filter: none;
+}
+
+.tab-strip > :is([aria-pressed="true"], [aria-selected="true"], [aria-current], [data-active]) {
+  border-bottom-color: var(--mint);
+  color: var(--text);
+  font-weight: 650;
+}
+
+/* Deliberate page workspace layouts (container-query aware around the left rail). */
+.workspace-main-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(18.5rem, 1fr);
+  gap: 1rem;
+  align-items: start;
+  margin: 1rem 0;
+}
+
+.workspace-form-list {
+  display: grid;
+  grid-template-columns: minmax(18rem, 23rem) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+  margin: 1rem 0;
+}
+
+.delivery-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .85rem;
+  align-items: stretch;
+  margin: 0;
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18.5rem), 1fr));
+  gap: .85rem;
+  align-items: stretch;
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+:is(.workspace-main-side, .workspace-form-list, .delivery-grid, .card-grid) > * {
+  min-width: 0;
+}
+
+:is(.workspace-main-side, .workspace-form-list, .delivery-grid, .card-grid) > .panel {
+  margin: 0;
+}
+
+.section-band {
+  display: grid;
+  gap: .55rem;
+  margin: 1rem 0;
+  min-width: 0;
+}
+
+/* Direct-on-canvas filter toolbar (no extra outer card box). */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem .75rem;
+  margin: .85rem 0 1rem;
+  min-width: 0;
+}
+
+.filter-bar > label {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  margin: 0;
+  font-size: .85rem;
+  font-weight: 500;
+  color: var(--soft);
+  min-width: 0;
+}
+
+.filter-search {
+  flex: 1 1 15rem;
+  min-width: 0;
+}
+
+.filter-search input {
+  width: 100%;
+}
+
+.filter-divider {
+  width: 1px;
+  height: 1.5rem;
+  background: var(--line);
+  flex: 0 0 1px;
+}
+
+/* Unified data card: integrated toolbar header seamlessly above flush table. */
+.data-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  overflow: hidden;
+  margin: 1rem 0;
+  min-width: 0;
+}
+
+.data-card-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem .75rem;
+  padding: .8rem 1rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  min-width: 0;
+}
+
+.data-card-toolbar > label {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  margin: 0;
+  font-size: .85rem;
+  font-weight: 500;
+  color: var(--soft);
+  min-width: 0;
+}
+
+.data-card > .table-scroll {
+  border: 0;
+  border-radius: 0;
+}
+
+.data-card-empty {
+  padding: 1.5rem 1.1rem;
+  color: var(--soft);
+}
+
+@media (max-width: 960px) {
+  .workspace-main-side,
+  .workspace-form-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 780px) {
+  .workspace-main-side,
+  .workspace-form-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 820px) {
+  .delivery-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 680px) {
+  .delivery-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .filter-divider {
+    display: none;
+  }
+}
+
 .secret {
   display: block;
   word-break: break-all;

@@ -140,7 +140,7 @@ export function PushAlerts() {
 
   return (
     <section className="panel alert-settings">
-      <h2>{t("title")}</h2>
+      <h3>{t("title")}</h3>
       {query.isPending && <p role="status">{t("loading")}</p>}
       {query.error && (query.error instanceof ApiError ? <p role="alert" lang="en">{query.error.message}</p>
         : <p role="alert">{t("requestFailed")}</p>)}
@@ -156,13 +156,13 @@ export function PushAlerts() {
             {t("name")}
             <input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} />
           </label>
-          <Button disabled={disabled || !registration || !name.trim()} onClick={() => void add()}>
+          <Button size="sm" disabled={disabled || !registration || !name.trim()} onClick={() => void add()}>
             {t("enable")}
           </Button>
         </div>
       )}
       {registration && (!current || current.needs_enrollment) && (
-        <Button variant="outline" disabled={disabled} onClick={() => void resetBrowserSubscription()}>
+        <Button variant="outline" size="sm" disabled={disabled} onClick={() => void resetBrowserSubscription()}>
           {t("reset")}
         </Button>
       )}
@@ -177,10 +177,11 @@ export function PushAlerts() {
           <div className="actions">
             <Button
               variant="outline"
+              size="sm"
               disabled={disabled || !publicKey || device.needs_enrollment}
               onClick={() => send.mutate(device.id)}
             >{t("sendTest")}</Button>
-            <Button variant="outline" disabled={disabled} onClick={() => void remove(device)}>
+            <Button variant="outline" size="sm" disabled={disabled} onClick={() => void remove(device)}>
               {t("remove")}
             </Button>
           </div>

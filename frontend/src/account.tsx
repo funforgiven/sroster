@@ -47,7 +47,11 @@ export function Account() {
     !session.data?.csrf_token || !!session.data.user?.locked || save.isPending;
   return (
     <>
-      <h1>{shell("account")}</h1>
+      <div className="page-header">
+        <div>
+          <h1>{shell("account")}</h1>
+        </div>
+      </div>
       <PageTour tour="account" />
       <section className="panel">
         <h2>{t("nickname")}</h2>

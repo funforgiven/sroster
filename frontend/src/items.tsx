@@ -60,20 +60,50 @@ export function ItemSearch() {
     if (text.trim() === term && offset === 0) void query.refetch();
   }
   const results = query.data;
+  const quickScopes = [
+    ["all", "Everywhere"],
+    ["on_character", "Carried"],
+    ["storage", "Storage"],
+    ["guild", "Guild"],
+    ["stall", "Stall"],
+  ] as const;
   return (
     <>
-      <h1>Items</h1>
+      <div className="page-header">
+        <div>
+          <h1>Items</h1>
+          <p>Find an item across every character’s bags, storage, or stall.</p>
+        </div>
+      </div>
       <PageTour tour="items" />
-      <form className="panel actions" onSubmit={search}>
-        <label>
-          Item name{" "}
+      <form className="filter-bar" onSubmit={search}>
+        <div className="filter-search">
           <input
             type="search"
+            aria-label="Item name"
+            placeholder="Search by item name…"
             maxLength={120}
             value={text}
             onChange={(e) => setText(e.target.value)}
           />
-        </label>
+        </div>
+        <Button type="submit">Search</Button>
+        <div className="segmented" role="group" aria-label="Quick container scope">
+          {quickScopes.map(([value, label]) => (
+            <Button
+              key={value}
+              type="button"
+              variant={source === value ? "default" : "outline"}
+              aria-pressed={source === value}
+              onClick={() => {
+                setSource(value);
+                setOffset(0);
+              }}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
         <label>
           Container{" "}
           <select
@@ -92,7 +122,6 @@ export function ItemSearch() {
             ))}
           </select>
         </label>
-        <Button type="submit">Search</Button>
       </form>
       {Array.from(text.trim()).length < 2 ? (
         <p role="status">
@@ -105,17 +134,19 @@ export function ItemSearch() {
       ) : query.isPending ? (
         <p role="status">Searching inventory…</p>
       ) : results && results.items.length > 0 ? (
-        <section className="panel">
+        <section className="data-card">
           {results.quantity_total != null && (
-            <p role="status">
-              {BigInt(results.quantity_total).toLocaleString()}{" "}
-              {results.unknown_quantity_places ? "counted " : ""}
-              {results.quantity_total === "1" ? "item" : "items"} in{" "}
-              {results.places.toLocaleString()}{" "}
-              {results.places === 1 ? "place" : "places"}
-              {results.unknown_quantity_places > 0 &&
-                ` · Quantity unavailable in ${results.unknown_quantity_places} ${results.unknown_quantity_places === 1 ? "place" : "places"}`}
-            </p>
+            <div className="data-card-toolbar">
+              <p role="status">
+                {BigInt(results.quantity_total).toLocaleString()}{" "}
+                {results.unknown_quantity_places ? "counted " : ""}
+                {results.quantity_total === "1" ? "item" : "items"} in{" "}
+                {results.places.toLocaleString()}{" "}
+                {results.places === 1 ? "place" : "places"}
+                {results.unknown_quantity_places > 0 &&
+                  ` · Quantity unavailable in ${results.unknown_quantity_places} ${results.unknown_quantity_places === 1 ? "place" : "places"}`}
+              </p>
+            </div>
           )}
           <div className="table-scroll">
             <table>

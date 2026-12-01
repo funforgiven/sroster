@@ -317,71 +317,81 @@ export function OrganizedRoster({
   const canMove = arranging && !editor && !store.isPending;
   return (
     <>
-      <div className="actions roster-actions">
-        <label>
-          <PickRows
-            rows={ordered}
-            label="Pick every character"
-            selection={selection}
-          />{" "}
-          Pick all
-        </label>
-        {selected.length > 0 && (
-          <>
-            <span role="status">{selected.length} picked</span>
-            {allOwned && (
+      <div className="row roster-actions">
+        <div className="actions">
+          <label className="checkbox-option">
+            <PickRows
+              rows={ordered}
+              label="Pick every character"
+              selection={selection}
+            />
+            Pick all
+          </label>
+          {selected.length > 0 && (
+            <>
+              <span className="badge" data-tone="primary" role="status">{selected.length} picked</span>
+              {allOwned && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-expanded={sharing}
+                  onClick={() => setSharing(!sharing)}
+                >
+                  Share selected
+                </Button>
+              )}
               <Button
                 variant="outline"
-                aria-expanded={sharing}
-                onClick={() => setSharing(!sharing)}
+                size="sm"
+                onClick={() => {
+                  setPicked(new Set());
+                  setSharing(false);
+                }}
               >
-                Share selected
+                Clear selection
               </Button>
-            )}
-            <Button
-              variant="outline"
-              onClick={() => {
-                setPicked(new Set());
-                setSharing(false);
-              }}
-            >
-              Clear selection
-            </Button>
-          </>
-        )}
-        <Button
-          variant="outline"
-          aria-pressed={arranging}
-          onClick={() => setArranging(!arranging)}
-        >
-          {arranging ? "Finish arranging" : "Arrange roster"}
-        </Button>
-        <Button
-          variant="outline"
-          disabled={!!editor || store.isPending}
-          onClick={() =>
-            setEditor({
-              revision: org.revision,
-              group: {
-                id: crypto.randomUUID(),
-                name: "",
-                members: selected.map((m) => m.id),
-                collapsed: false,
-              },
-            })
-          }
-        >
-          New group
-        </Button>
-        {arranging && org.order.length > 0 && (
+            </>
+          )}
+        </div>
+        <div className="actions">
+          <ColumnPicker controls={controls} />
           <Button
             variant="outline"
-            disabled={!!editor || store.isPending}
-            onClick={() => store.mutate({ ...org, order: [] })}
+            size="sm"
+            aria-pressed={arranging}
+            onClick={() => setArranging(!arranging)}
           >
-            Use default order
+            {arranging ? "Finish arranging" : "Arrange roster"}
           </Button>
-        )}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!!editor || store.isPending}
+            onClick={() =>
+              setEditor({
+                revision: org.revision,
+                group: {
+                  id: crypto.randomUUID(),
+                  name: "",
+                  members: selected.map((m) => m.id),
+                  collapsed: false,
+                },
+              })
+            }
+          >
+            New group
+          </Button>
+          {arranging && org.order.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!!editor || store.isPending}
+              onClick={() => store.mutate({ ...org, order: [] })}
+            >
+              Use default order
+            </Button>
+          )}
+        </div>
       </div>
       {selected.length > 0 &&
         (["run_bot", "training_area", "social", "use_items"] as const).some((permission) => selected.every((m) => canPerform(m, permission))) && (
@@ -414,7 +424,6 @@ export function OrganizedRoster({
           fromRoster
         />
       )}
-      <ColumnPicker controls={controls} />
       {store.error && (
         <p role="alert">
           {store.error.message}{" "}
@@ -476,46 +485,51 @@ export function OrganizedRoster({
                   {group.name}
                 </button>
               </h2>
-              <span>
+              <span className="badge">
                 {rows.filter((m) => m.online).length} of {rows.length} online
               </span>
-              <Link to="/alerts" hash={`group-${group.id}`} className={buttonVariants({ variant: "outline" })}
-                aria-label={`Alerts for ${group.name}`}>Alerts</Link>
-              <Button
-                variant="outline"
-                disabled={!!editor || store.isPending}
-                onClick={() => setEditor({ revision: org.revision, group })}
-              >
-                Edit group
-              </Button>
-              {remove === group.id ? (
-                <>
-                  <span>Remove this group?</span>
-                  <Button
-                    variant="outline"
-                    disabled={store.isPending}
-                    onClick={() =>
-                      store.mutate({
-                        ...org,
-                        groups: org.groups.filter((g) => g.id !== group.id),
-                      })
-                    }
-                  >
-                    Confirm removal
-                  </Button>
-                  <Button variant="outline" onClick={() => setRemove(null)}>
-                    Cancel
-                  </Button>
-                </>
-              ) : (
+              <div className="actions">
+                <Link to="/alerts" hash={`group-${group.id}`} className={buttonVariants({ variant: "outline", size: "sm" })}
+                  aria-label={`Alerts for ${group.name}`}>Alerts</Link>
                 <Button
                   variant="outline"
+                  size="sm"
                   disabled={!!editor || store.isPending}
-                  onClick={() => setRemove(group.id)}
+                  onClick={() => setEditor({ revision: org.revision, group })}
                 >
-                  Remove group
+                  Edit group
                 </Button>
-              )}
+                {remove === group.id ? (
+                  <>
+                    <span>Remove this group?</span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={store.isPending}
+                      onClick={() =>
+                        store.mutate({
+                          ...org,
+                          groups: org.groups.filter((g) => g.id !== group.id),
+                        })
+                      }
+                    >
+                      Confirm removal
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => setRemove(null)}>
+                      Cancel
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!!editor || store.isPending}
+                    onClick={() => setRemove(group.id)}
+                  >
+                    Remove group
+                  </Button>
+                )}
+              </div>
             </div>
             {!group.collapsed &&
               (rows.length ? (

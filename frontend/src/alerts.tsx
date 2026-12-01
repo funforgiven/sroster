@@ -154,7 +154,12 @@ export function Alerts({ csrf }: { csrf: string }) {
   const disabled = !csrf || session.data?.user?.locked === true || save.isPending;
   return (
     <>
-      <h1>{t("alerts")}</h1>
+      <div className="page-header">
+        <div>
+          <h1>{t("alerts")}</h1>
+          <p>{t("delivery")}</p>
+        </div>
+      </div>
       <PageTour tour="alerts" />
       {settings.error && <p role="alert" lang="en">{settings.error.message}</p>}
       {save.error && (
@@ -171,158 +176,187 @@ export function Alerts({ csrf }: { csrf: string }) {
           </Button>
         </p>
       )}
-      {prefs && (
-        <section className="panel">
-          <h2>{t("delivery")}</h2>
-          <div className="actions">
-            <label>
-              <input
-                type="checkbox"
-                checked={prefs.in_app}
-                disabled={disabled}
-                onChange={(e) =>
-                  save.mutate({ ...prefs, in_app: e.target.checked })
-                }
-              />{" "}
-              {t("inApp")}
-            </label>
-            <Button
-              variant="outline"
-              disabled={disabled || !prefs.in_app || test.isPending}
-              onClick={() => test.mutate()}
-            >
-              {t("sendTest")}
-            </Button>
-          </div>
-          {test.error && <p role="alert" lang="en">{test.error.message}</p>}
-        </section>
-      )}
-      <PushAlerts />
-      <DiscordAlerts />
-      {prefs && (
-        <section className="panel alert-settings">
-          <h2>{t("triggers")}</h2>
-          {triggerGroups.map(([title, group]) => {
-            const available = group.filter((kind) => settings.data?.available.includes(kind));
-            if (available.length === 0) return null;
-            return <fieldset key={title} disabled={disabled}>
-              <legend>{t(title)}</legend>
-              {available.map((kind) => (
-                <label key={kind}>
-                  <input type="checkbox" checked={prefs.kinds.includes(kind)}
-                    onChange={(event) => save.mutate({
-                      ...prefs,
-                      kinds: event.target.checked
-                        ? [...prefs.kinds, kind]
-                        : prefs.kinds.filter((selected) => selected !== kind),
-                    })} />
-                  {label(kind)}
+      <section className="section-band" aria-label={t("delivery")}>
+        <h2 className="card-label">{t("delivery")}</h2>
+        <div className="delivery-grid">
+          {prefs && (
+            <section className="panel stack">
+              <div className="row">
+                <h3>{t("inApp")}</h3>
+                <label className="checkbox-option">
+                  <input
+                    type="checkbox"
+                    aria-label={t("inApp")}
+                    checked={prefs.in_app}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      save.mutate({ ...prefs, in_app: e.target.checked })
+                    }
+                  />
                 </label>
-              ))}
-              {title === "people" && (prefs.kinds.includes("gm_message") || prefs.kinds.includes("private_message")) && (
-                <p>{t("messageHelp")}</p>
-              )}
-              {title === "progress" && prefs.kinds.includes("entitlement_ending") && <p>{t("entitlementHelp")}</p>}
-              {title === "stopped" && prefs.kinds.includes("no_progress") && (
-                <label>
-                  {t("after")}{" "}
-                  <select value={prefs.no_progress_minutes} onChange={(event) =>
-                    save.mutate({ ...prefs, no_progress_minutes: Number(event.target.value) })}>
-                    {settings.data?.no_progress_options.map((minutes) => (
-                      <option key={minutes} value={minutes}>{t("minutes", { count: minutes.toLocaleString(locale) })}</option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </fieldset>;
-          })}
-          <fieldset className="alert-watch-list" disabled={disabled}>
-            <legend>{t("watch")}</legend>
-            <p>{t("watchHelp")}</p>
-            <form className="actions" onSubmit={(event) => {
-              event.preventDefault();
-              const term = watchTerm.trim();
-              if (disabled || !term) return;
-              save.mutate({ ...prefs, watch_terms: [...terms, term] }, { onSuccess: () => setWatchTerm("") });
-            }}>
-              <label>{t("watchInput")} <input required value={watchTerm}
-                onChange={(event) => setWatchTerm(event.target.value)} /></label>
-              <Button type="submit" disabled={!watchTerm.trim()}>{t("add")}</Button>
-            </form>
-            {terms.length > 0 && <ul>{terms.map((term) => <li className="actions" key={term}>
-              <span>{term}</span>
-              <Button type="button" variant="outline" aria-label={t("removeTerm", { term })}
-                onClick={() => save.mutate({ ...prefs, watch_terms: terms.filter((saved) => saved !== term) })}>
-                {t("remove")}
-              </Button>
-            </li>)}</ul>}
-          </fieldset>
-          <label>
-            <input
-              type="checkbox"
-              checked={prefs.shared}
-              disabled={disabled}
-              onChange={(e) =>
-                save.mutate({ ...prefs, shared: e.target.checked })
-              }
-            />{" "}
-            {t("shared")}
-          </label>
-        </section>
-      )}
-      <QuietHours label={label} />
-      <section>
-        <div className="row">
-          <h2>{t("recent")}{inbox.data?.unread
-            ? ` · ${t("unreadCount", { count: inbox.data.unread.toLocaleString(locale) })}` : ""}</h2>
-          <Button variant="outline" disabled={disabled || read.isPending || !inbox.data?.unread}
-            onClick={() => read.mutate("all")}>{t("markAll")}</Button>
-        </div>
-        {read.error && <p role="alert" lang="en">{read.error.message}</p>}
-        {inbox.error ? (
-          <p role="alert" lang="en">{inbox.error.message}</p>
-        ) : !inbox.data ? (
-          <p role="status">{t("loading")}</p>
-        ) : !inbox.data.alerts.length ? (
-          <p>{t("empty")}</p>
-        ) : (
-          inbox.data.alerts.map((a) => (
-            <article className="panel row" key={a.id}>
-              <div>
-                <h3>{alertTitle(a.kind, a.amount, locale)}</h3>
-                {a.character && (
-                  <p>
-                    <Link
-                      to="/characters/$id"
-                      params={{ id: String(a.character) }}
-                    >
-                      {a.name}
-                    </Link>{" "}
-                    · {a.server}
-                  </p>
-                )}
-                {a.label && <p>{a.label}</p>}
-                {a.stall_sale && <p>{describeStallSale(a.stall_sale, locale)}</p>}
-                {a.position && <p>{alertLocation(a.position, locale)}</p>}
-                <time dateTime={new Date(a.at * 1000).toISOString()}>
-                  {new Date(a.at * 1000).toLocaleString(locale)}
-                </time>
               </div>
-              {!a.read && (
+              <div className="actions">
                 <Button
+                  size="sm"
                   variant="outline"
-                  disabled={disabled || read.isPending}
-                  onClick={() => read.mutate(a.id)}
+                  disabled={disabled || !prefs.in_app || test.isPending}
+                  onClick={() => test.mutate()}
                 >
-                  {t("markRead")}
+                  {t("sendTest")}
                 </Button>
-              )}
-            </article>
-          ))
-        )}
+              </div>
+              {test.error && <p role="alert" lang="en">{test.error.message}</p>}
+            </section>
+          )}
+          <PushAlerts />
+          <DiscordAlerts />
+        </div>
       </section>
-      <GroupAlertSettings csrf={csrf} disabled={disabled} label={label}
-        kinds={settings.data?.available ?? []} enabled={prefs?.kinds ?? []} />
+      <div className="workspace-main-side">
+        <div className="stack">
+          {prefs && (
+            <section className="panel stack">
+              <h2>{t("triggers")}</h2>
+              {triggerGroups.map(([title, group]) => {
+                const available = group.filter((kind) => settings.data?.available.includes(kind));
+                if (available.length === 0) return null;
+                return (
+                  <div className="alert-category" key={title}>
+                    <h3 className="card-label">{t(title)}</h3>
+                    <div className="alert-category-grid">
+                      {available.map((kind) => (
+                        <label key={kind}>
+                          <input type="checkbox" disabled={disabled} checked={prefs.kinds.includes(kind)}
+                            onChange={(event) => save.mutate({
+                              ...prefs,
+                              kinds: event.target.checked
+                                ? [...prefs.kinds, kind]
+                                : prefs.kinds.filter((selected) => selected !== kind),
+                            })} />
+                          {label(kind)}
+                        </label>
+                      ))}
+                    </div>
+                    {title === "people" && (prefs.kinds.includes("gm_message") || prefs.kinds.includes("private_message")) && (
+                      <p className="muted">{t("messageHelp")}</p>
+                    )}
+                    {title === "progress" && prefs.kinds.includes("entitlement_ending") && <p className="muted">{t("entitlementHelp")}</p>}
+                    {title === "stopped" && prefs.kinds.includes("no_progress") && (
+                      <div className="actions" style={{ marginTop: "0.5rem" }}>
+                        <label>
+                          {t("after")}{" "}
+                          <select disabled={disabled} value={prefs.no_progress_minutes} onChange={(event) =>
+                            save.mutate({ ...prefs, no_progress_minutes: Number(event.target.value) })}>
+                            {settings.data?.no_progress_options.map((minutes) => (
+                              <option key={minutes} value={minutes}>{t("minutes", { count: minutes.toLocaleString(locale) })}</option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <div className="alert-category alert-watch-list">
+                <h3 className="card-label">{t("watch")}</h3>
+                <p>{t("watchHelp")}</p>
+                <form className="actions" onSubmit={(event) => {
+                  event.preventDefault();
+                  const term = watchTerm.trim();
+                  if (disabled || !term) return;
+                  save.mutate({ ...prefs, watch_terms: [...terms, term] }, { onSuccess: () => setWatchTerm("") });
+                }}>
+                  <input aria-label={t("watchInput")} placeholder={t("watchInput")} disabled={disabled} required value={watchTerm}
+                    onChange={(event) => setWatchTerm(event.target.value)} />
+                  <Button type="submit" variant="outline" disabled={disabled || !watchTerm.trim()}>{t("add")}</Button>
+                </form>
+                {terms.length > 0 && <ul className="divided-list">{terms.map((term) => <li className="row" key={term}>
+                  <span>{term}</span>
+                  <Button type="button" size="sm" variant="outline" disabled={disabled} aria-label={t("removeTerm", { term })}
+                    onClick={() => save.mutate({ ...prefs, watch_terms: terms.filter((saved) => saved !== term) })}>
+                    {t("remove")}
+                  </Button>
+                </li>)}</ul>}
+              </div>
+              <div className="alert-category">
+                <label className="checkbox-option">
+                  <input
+                    type="checkbox"
+                    checked={prefs.shared}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      save.mutate({ ...prefs, shared: e.target.checked })
+                    }
+                  />
+                  {t("shared")}
+                </label>
+              </div>
+            </section>
+          )}
+          <GroupAlertSettings csrf={csrf} disabled={disabled} label={label}
+            kinds={settings.data?.available ?? []} enabled={prefs?.kinds ?? []} />
+        </div>
+        <div className="stack">
+          <QuietHours label={label} />
+          <section className="panel">
+            <div className="row">
+              <h2>
+                {t("recent")}
+                {!!inbox.data?.unread && (
+                  <> <span className="badge" data-tone="warn">{t("unreadCount", { count: inbox.data.unread.toLocaleString(locale) })}</span></>
+                )}
+              </h2>
+              <Button size="sm" variant="outline" disabled={disabled || read.isPending || !inbox.data?.unread}
+                onClick={() => read.mutate("all")}>{t("markAll")}</Button>
+            </div>
+            {read.error && <p role="alert" lang="en">{read.error.message}</p>}
+            {inbox.error ? (
+              <p role="alert" lang="en">{inbox.error.message}</p>
+            ) : !inbox.data ? (
+              <p role="status">{t("loading")}</p>
+            ) : !inbox.data.alerts.length ? (
+              <p>{t("empty")}</p>
+            ) : (
+              <div className="divided-list alert-recent-list">
+                {inbox.data.alerts.map((a) => (
+                  <article className="alert-recent-item" key={a.id}>
+                    <div>
+                      <h3>{alertTitle(a.kind, a.amount, locale)}</h3>
+                      {a.character && (
+                        <p>
+                          <Link
+                            to="/characters/$id"
+                            params={{ id: String(a.character) }}
+                          >
+                            {a.name}
+                          </Link>{" "}
+                          · {a.server}
+                        </p>
+                      )}
+                      {a.label && <p>{a.label}</p>}
+                      {a.stall_sale && <p>{describeStallSale(a.stall_sale, locale)}</p>}
+                      {a.position && <p>{alertLocation(a.position, locale)}</p>}
+                      <time dateTime={new Date(a.at * 1000).toISOString()}>
+                        {new Date(a.at * 1000).toLocaleString(locale)}
+                      </time>
+                    </div>
+                    {!a.read && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={disabled || read.isPending}
+                        onClick={() => read.mutate(a.id)}
+                      >
+                        {t("markRead")}
+                      </Button>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
     </>
   );
 }

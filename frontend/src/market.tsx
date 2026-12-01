@@ -92,9 +92,6 @@ export default function Market() {
           <h1>{t("title")}</h1>
           <p>{t("help")}</p>
         </div>
-      </div>
-      <PageTour tour="market" />
-      <form className="panel stack" onSubmit={search}>
         <div className="actions">
           <label>{t("server")}{" "}
             <select value={listed} onChange={(event) => {
@@ -105,30 +102,32 @@ export default function Market() {
               {options.map((name) => <option key={name} value={name}>{name}</option>)}
             </select>
           </label>
-          <label>{t("item")}{" "}
-            <input type="search" maxLength={120} value={text} onChange={(event) => setText(event.target.value)} />
-          </label>
-          <Button type="submit">{t("search")}</Button>
         </div>
-        <div className="actions">
-          <div className="segmented" role="group" aria-label={t("category")}>
-            {(Object.keys(groups) as Category[]).map((value) => (
-              <Button key={value} type="button" variant={category === value ? "default" : "outline"}
-                aria-pressed={category === value} onClick={() => {
-                  setCategory(value);
-                  setOffset(0);
-                }}>{categoryName(value)}</Button>
-            ))}
-          </div>
-          <label>{t("sort")}{" "}
-            <select value={sort} onChange={(event) => {
-              setSort(event.target.value as Sort);
-              setOffset(0);
-            }}>
-              {sorts.map((value) => <option key={value} value={value}>{t(value)}</option>)}
-            </select>
-          </label>
+      </div>
+      <PageTour tour="market" />
+      <form className="filter-bar" onSubmit={search}>
+        <div className="filter-search">
+          <input type="search" aria-label={t("item")} placeholder={t("item")} maxLength={120}
+            value={text} onChange={(event) => setText(event.target.value)} />
         </div>
+        <Button type="submit">{t("search")}</Button>
+        <div className="segmented" role="group" aria-label={t("category")}>
+          {(Object.keys(groups) as Category[]).map((value) => (
+            <Button key={value} type="button" variant={category === value ? "default" : "outline"}
+              aria-pressed={category === value} onClick={() => {
+                setCategory(value);
+                setOffset(0);
+              }}>{categoryName(value)}</Button>
+          ))}
+        </div>
+        <label>{t("sort")}{" "}
+          <select value={sort} onChange={(event) => {
+            setSort(event.target.value as Sort);
+            setOffset(0);
+          }}>
+            {sorts.map((value) => <option key={value} value={value}>{t(value)}</option>)}
+          </select>
+        </label>
       </form>
       {query.error ? (
         <p role="alert" lang="en">{query.error.message}</p>
@@ -156,8 +155,8 @@ export default function Market() {
                   <td>{categoryName(item.category)}</td>
                   <td>{item.seller}</td>
                   <td>{item.quantity.toLocaleString(locale)}</td>
-                  <td>{unitPrice(item, locale) ?? "—"}</td>
-                  <td>{stackPrice(item, locale) ?? "—"}</td>
+                  <td className="market-price">{unitPrice(item, locale) ?? "—"}</td>
+                  <td className="market-price">{stackPrice(item, locale) ?? "—"}</td>
                 </tr>
               ))}
             </tbody>

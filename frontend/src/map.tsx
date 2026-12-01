@@ -1026,7 +1026,11 @@ function FleetMap({
   return (
     <>
       {embedded ? <h2>{t("livePanel")}</h2> : <>
-        <h1>{t("worldMap")}</h1>
+        <div className="page-header">
+          <div>
+            <h1>{t("worldMap")}</h1>
+          </div>
+        </div>
         <PageTour tour="world_map" />
       </>}
       <div className="panel" {...viewer.activity}>

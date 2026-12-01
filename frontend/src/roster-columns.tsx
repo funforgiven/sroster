@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { Popover } from "@base-ui/react/popover";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Button } from "./components/ui/button";
+import { Columns3 } from "lucide-react";
+import { Button, buttonVariants } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { defaultColumnWidth, withColumnWidth, type ColumnWidthLimits } from "./lib/roster-column-widths";
 import { useSession } from "./lib/session";
@@ -120,59 +122,69 @@ export function ColumnPicker({
   const disabled = !controls.editable || save.isPending || controls.previewing;
   return (
     <>
-    <details className="roster-columns">
-      <summary>Columns</summary>
-      <fieldset disabled={disabled}>
-        <legend>Visible columns</legend>
-        {settings.available.map((key) => {
-          const checked = settings.visible.includes(key);
-          return (
-            <label key={key}>
-              <input
-                type="checkbox"
-                checked={checked}
-                disabled={settings.required.includes(key)}
-                onChange={() =>
-                  save.mutate({
+      <Popover.Root>
+        <Popover.Trigger className={buttonVariants({ variant: "outline", size: "sm" })}>
+          <Columns3 aria-hidden="true" />
+          Columns
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Positioner className="layout-popover-position" side="bottom" align="end" sideOffset={6} collisionPadding={8}>
+            <Popover.Popup className="roster-columns-popup">
+              <fieldset disabled={disabled}>
+                <legend>Visible columns</legend>
+                {settings.available.map((key) => {
+                  const checked = settings.visible.includes(key);
+                  return (
+                    <label key={key}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={settings.required.includes(key)}
+                        onChange={() =>
+                          save.mutate({
+                            revision: settings.revision,
+                            visible: checked
+                              ? settings.visible.filter((c) => c !== key)
+                              : [...settings.visible, key],
+                          })
+                        }
+                      />
+                      {columnTitle(key)}
+                    </label>
+                  );
+                })}
+              </fieldset>
+              <div className="actions">
+                <Button variant="outline" size="sm" disabled={disabled} onClick={() => save.mutate({
+                  revision: settings.revision,
+                  visible: settings.defaults,
+                })}>Restore default columns</Button>
+                {settings.widths && Object.keys(settings.widths).length > 0 &&
+                  <Button variant="outline" size="sm" disabled={disabled} onClick={() => save.mutate({
                     revision: settings.revision,
-                    visible: checked
-                      ? settings.visible.filter((c) => c !== key)
-                      : [...settings.visible, key],
-                  })
-                }
-              />
-              {columnTitle(key)}
-            </label>
-          );
-        })}
-      </fieldset>
-      <div className="actions">
-        <Button variant="outline" disabled={disabled} onClick={() => save.mutate({
-          revision: settings.revision,
-          visible: settings.defaults,
-        })}>Restore default columns</Button>
-        {settings.widths && Object.keys(settings.widths).length > 0 &&
-          <Button variant="outline" disabled={disabled} onClick={() => save.mutate({
-            revision: settings.revision,
-            visible: settings.visible,
-            widths: {},
-          })}>Reset column widths</Button>}
-      </div>
-    </details>
-    {save.error && (
-      <p role="alert">
-        {save.error.message}{" "}
-        <Button
-          variant="outline"
-          onClick={() => {
-            save.reset();
-            void query.refetch();
-          }}
-        >
-          Reload columns
-        </Button>
-      </p>
-    )}
+                    visible: settings.visible,
+                    widths: {},
+                  })}>Reset column widths</Button>}
+              </div>
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+      {save.error && (
+        <p role="alert">
+          {save.error.message}{" "}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              save.reset();
+              void query.refetch();
+            }}
+          >
+            Reload columns
+          </Button>
+        </p>
+      )}
     </>
   );
 }

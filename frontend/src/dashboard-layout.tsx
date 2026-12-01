@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from "react";
+import { Popover } from "@base-ui/react/popover";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { ChevronDown, LayoutTemplate } from "lucide-react";
 import { api } from "./lib/api";
-import { Button } from "./components/ui/button";
+import { Button, buttonVariants } from "./components/ui/button";
 import { FlowCardsEditor, type FlowBlock } from "./flow-cards-editor";
 import { useLayoutDevice } from "./lib/layout-device";
 import { useSession } from "./lib/session";
@@ -65,6 +67,8 @@ export default function DashboardLayout({
   const [editingId, setEditingId] = useState<string>();
   const [device, setDevice] = useState<Device>(viewport);
   const [remove, setRemove] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const managing = !panels;
   const change = useMutation({
     mutationFn: (
@@ -149,78 +153,163 @@ export default function DashboardLayout({
       layouts: [...settings.layouts, layout],
     }, undefined, () => openEditor(layout.id));
   }
+  const activeLabel = shared ? `${shared.title} · Gallery` : active?.name ?? preset.name;
   return (
     <>
-      <div className="actions layout-toolbar">
-        {(managing ? devices : [viewport]).map((target) => {
-          const incoming = query.data?.adoptions?.[target];
-          return <label key={target}>
-          {deviceNames[target]} {managing ? "default" : "layout"}{" "}
-          <select
-            disabled={saving}
-            value={incoming ? "gallery" : defaults[target] ?? ""}
-            onChange={(e) => {
-              if (incoming && !e.target.value) {
-                adoptedChoice.change.mutate({ url: `${galleryPath}/${incoming.id}/use`, method: "DELETE" });
-                return;
-              }
-              save({ defaults: { ...defaults, [target]: e.target.value || null } },
-                undefined, managing ? undefined : () => openEditor());
-            }}
-          >
-            {incoming && <option value="gallery" disabled>{incoming.title} · Gallery</option>}
-            <option value="">{preset.name}</option>
-            {settings.layouts.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </select>
-        </label>;
-        })}
-        {shared && !managing && <StopUsingLayout id={shared.id} disabled={saving} />}
-        {managing && settings.layouts.length > 0 && <label>
-          Edit layout{" "}
-          <select value={current?.id ?? ""} onChange={(event) => openEditor(event.target.value || undefined)}>
-            <option value="">Choose a layout</option>
-            {settings.layouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
-          </select>
-        </label>}
-        {!managing && !edit && (
-          <Button
-            variant="outline"
+      {managing ? (
+        <div className="actions layout-toolbar">
+          {devices.map((target) => {
+            const incoming = query.data?.adoptions?.[target];
+            return <label key={target}>
+              {deviceNames[target]} default{" "}
+              <select
+                disabled={saving}
+                value={incoming ? "gallery" : defaults[target] ?? ""}
+                onChange={(e) => {
+                  if (incoming && !e.target.value) {
+                    adoptedChoice.change.mutate({ url: `${galleryPath}/${incoming.id}/use`, method: "DELETE" });
+                    return;
+                  }
+                  save({ defaults: { ...defaults, [target]: e.target.value || null } });
+                }}
+              >
+                {incoming && <option value="gallery" disabled>{incoming.title} · Gallery</option>}
+                <option value="">{preset.name}</option>
+                {settings.layouts.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </label>;
+          })}
+          {settings.layouts.length > 0 && <label>
+            Edit layout{" "}
+            <select value={current?.id ?? ""} onChange={(event) => openEditor(event.target.value || undefined)}>
+              <option value="">Choose a layout</option>
+              {settings.layouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
+            </select>
+          </label>}
+          <Button variant="outline" disabled={saving} onClick={() => create()}>
+            New layout
+          </Button>
+          <Link to="/layouts" search={{ surface: "roster" }}>Layouts gallery</Link>
+          {edit && <ShareLayout key={displayLayout?.id ?? "preset"}
+            source={displayLayout} surface="roster" device={screen} disabled={saving || !!shared} />}
+        </div>
+      ) : (
+        <div className="layout-bar">
+          {!edit && (layoutShowsLive ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={saving}
+              aria-expanded={!hideLive}
+              aria-controls={hideLive ? undefined : "roster-live-panel"}
+              onClick={() => save({ live_hidden: { ...liveHidden, [viewport]: !hideLive } })}
+            >
+              {hideLive ? "Show live panel" : "Hide live panel"}
+            </Button>
+          ) : <span className="badge">Live panel hidden</span>)}
+          <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
+            <Popover.Trigger className={buttonVariants({ variant: "outline", size: "sm" })}>
+              <LayoutTemplate aria-hidden="true" />
+              Layout: {activeLabel}
+              <ChevronDown aria-hidden="true" />
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Positioner className="layout-popover-position" side="bottom" align="end" sideOffset={6} collisionPadding={8}>
+                <Popover.Popup className="layout-popover-popup">
+                  <label>
+                    {deviceNames[viewport]} layout
+                    <select
+                      disabled={saving}
+                      value={shared ? "gallery" : defaults[viewport] ?? ""}
+                      onChange={(e) => {
+                        if (shared && !e.target.value) {
+                          adoptedChoice.change.mutate({ url: `${galleryPath}/${shared.id}/use`, method: "DELETE" });
+                          return;
+                        }
+                        save({ defaults: { ...defaults, [viewport]: e.target.value || null } },
+                          undefined, () => openEditor());
+                      }}
+                    >
+                      {shared && <option value="gallery" disabled>{shared.title} · Gallery</option>}
+                      <option value="">{preset.name}</option>
+                      {settings.layouts.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {shared && (
+                    <div className="actions">
+                      <StopUsingLayout id={shared.id} disabled={saving} onStop={() => setMenuOpen(false)} />
+                    </div>
+                  )}
+                  <div className="actions">
+                    {!edit && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={saving || !!shared}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          if (!active) create();
+                          else openEditor(active.id);
+                        }}
+                      >
+                        Edit layout
+                      </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={saving}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        create();
+                      }}
+                    >
+                      New layout
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!displayLayout || saving || !!shared}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setShareOpen(true);
+                      }}
+                    >
+                      Share this layout
+                    </Button>
+                  </div>
+                  <div className="layout-popover-links">
+                    <Link to="/preferences" search={{ section: "appearance" }} hash="dashboard-layouts" onClick={() => setMenuOpen(false)}>
+                      Manage dashboard layouts
+                    </Link>
+                    <Link to="/layouts" search={{ surface: "roster" }} onClick={() => setMenuOpen(false)}>
+                      Layouts gallery
+                    </Link>
+                  </div>
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+          <ShareLayout
+            key={displayLayout?.id ?? "preset"}
+            source={displayLayout}
+            surface="roster"
+            device={screen}
             disabled={saving || !!shared}
-            onClick={() => {
-              if (!active) create();
-              else openEditor(active.id);
-            }}
-          >
-            Edit layout
-          </Button>
-        )}
-        <Button
-          variant="outline"
-          disabled={saving}
-          onClick={() => create()}
-        >
-          New layout
-        </Button>
-        {!managing && <Link to="/preferences" search={{ section: "appearance" }} hash="dashboard-layouts">Manage dashboard layouts</Link>}
-        <Link to="/layouts" search={{ surface: "roster" }}>Layouts gallery</Link>
-        {(!managing || edit) && <ShareLayout key={displayLayout?.id ?? "preset"}
-          source={displayLayout} surface="roster" device={screen} disabled={saving || !!shared} />}
-        {!managing && !edit && (layoutShowsLive ? (
-          <Button
-            variant="outline"
-            disabled={saving}
-            aria-expanded={!hideLive}
-            aria-controls={hideLive ? undefined : "roster-live-panel"}
-            onClick={() => save({ live_hidden: { ...liveHidden, [viewport]: !hideLive } })}
-          >
-            {hideLive ? "Show live panel" : "Hide live panel"}
-          </Button>
-        ) : <span>Live panel hidden by this layout</span>)}
-      </div>
+            open={shareOpen}
+            onOpenChange={setShareOpen}
+            showTrigger={false}
+          />
+        </div>
+      )}
       {(change.error || query.error || adoptedChoice.change.error) && (
         <p role="alert">
           {(change.error ?? query.error ?? adoptedChoice.change.error)?.message}{" "}

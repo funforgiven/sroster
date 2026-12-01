@@ -185,87 +185,116 @@ export function Installations({ csrf }: { csrf: string }) {
       { onSuccess: () => form.reset() },
     );
   }
+  const installations = list.data?.installations ?? [];
   return (
     <>
-      <h1>Installations</h1>
+      <div className="page-header">
+        <div>
+          <h1>Installations</h1>
+          <p>Manage connected phBot PCs, rotate credentials and review new characters.</p>
+        </div>
+      </div>
       <PageTour tour="installations" />
-      <Suspense fallback={<p role="status">Loading new characters…</p>}>
-        <Admissions csrf={csrf} />
-      </Suspense>
-      {list.isError ? (
-        <p role="alert">{list.error.message}</p>
-      ) : (
-        list.data?.installations.map((i) => (
-          <section className="panel row" key={i.id}>
-            <div>
-              <strong>{i.name}</strong>
-              <br />
-              <small>{i.revoked_at ? "Revoked" : "Credential active"}</small>
+      <div className="workspace-main-side">
+        <div className="stack">
+          <section className="panel">
+            <div className="row">
+              <h2>Connected PCs</h2>
+              <span className="badge">{installations.length}</span>
             </div>
-            {!i.revoked_at && (
-              <div className="actions">
-                <Rotation installation={i} csrf={csrf} />
-                <Revoke
-                  path={`/api/installations/${i.id}/revoke`}
-                  csrf={csrf}
-                  refresh={key}
-                  label="Revoke credential"
-                />
+            {list.isError ? (
+              <p role="alert">{list.error.message}</p>
+            ) : list.isPending ? (
+              <p role="status">Loading installations…</p>
+            ) : installations.length === 0 ? (
+              <p>No PCs connected yet. Create a plugin credential on the right to connect phBot.</p>
+            ) : (
+              <div className="divided-list">
+                {installations.map((i) => (
+                  <div className="row" key={i.id}>
+                    <div>
+                      <div className="actions">
+                        <strong>{i.name}</strong>
+                        <span className="badge" data-tone={i.revoked_at ? "danger" : "ok"} data-dot>
+                          {i.revoked_at ? "Revoked" : "Active"}
+                        </span>
+                      </div>
+                    </div>
+                    {!i.revoked_at && (
+                      <div className="actions">
+                        <Rotation installation={i} csrf={csrf} />
+                        <Revoke
+                          path={`/api/installations/${i.id}/revoke`}
+                          csrf={csrf}
+                          refresh={key}
+                          label="Revoke credential"
+                        />
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </section>
-        ))
-      )}
-      <section className="panel">
-        <h2>Connect a PC</h2>
-        <form className="stack form-narrow" onSubmit={create}>
-          <label>
-            PC name <input type="text" name="name" required maxLength={100} />
-          </label>
-          <Button type="submit" disabled={issue.isPending}>
-            Create plugin credential
-          </Button>
-        </form>
-        {issue.error && <p role="alert">{issue.error.message}</p>}
-        {issue.data && (
-          <div>
+          <Suspense fallback={<p role="status">Loading new characters…</p>}>
+            <Admissions csrf={csrf} />
+          </Suspense>
+        </div>
+        <div className="stack">
+          <section className="panel">
+            <h2>Connect a PC</h2>
+            <form className="stack" onSubmit={create}>
+              <label>
+                PC name <input type="text" name="name" required maxLength={100} />
+              </label>
+              <Button type="submit" disabled={issue.isPending}>
+                Create plugin credential
+              </Button>
+            </form>
+            {issue.error && <p role="alert">{issue.error.message}</p>}
+            {issue.data && (
+              <div className="stack">
+                <p>
+                  Save this credential in the private file configured for this PC.
+                </p>
+                <code className="secret">{issue.data.token}</code>
+                <div className="actions">
+                  <Button variant="outline" size="sm" onClick={() => issue.reset()}>
+                    Hide credential
+                  </Button>
+                </div>
+              </div>
+            )}
+          </section>
+          <section className="panel" id="chat-keys" aria-labelledby="chat-key-heading">
+            <h2 id="chat-key-heading">Chat keys</h2>
+            {ownedCharacters.length ? (
+              <ul className="divided-list">
+                {ownedCharacters.map((character) => (
+                  <li key={character.id}>
+                    <Link to="/characters/$id" params={{ id: String(character.id) }} hash="game-chat">
+                      {character.server} · {character.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : <p>Chat pairing is available after one of your characters reports.</p>}
+          </section>
+          <section className="panel" aria-labelledby="publisher-network-heading">
+            <h2 id="publisher-network-heading">Publisher network</h2>
             <p>
-              Save this credential in the private file configured for this PC.
+              On the phBot PC, open the Sroster tab and use Send from to choose Automatic
+              or a Windows adapter and address. Save network applies to every Sroster
+              publisher using that phBot configuration folder.
             </p>
-            <code className="secret">{issue.data.token}</code>
-            <Button variant="outline" onClick={() => issue.reset()}>
-              Hide credential
-            </Button>
-          </div>
-        )}
-      </section>
-      <section className="panel" id="chat-keys" aria-labelledby="chat-key-heading">
-        <h2 id="chat-key-heading">Chat keys</h2>
-        {ownedCharacters.length ? (
-          <ul>
-            {ownedCharacters.map((character) => (
-              <li key={character.id}>
-                <Link to="/characters/$id" params={{ id: String(character.id) }} hash="game-chat">
-                  {character.server} · {character.name}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : <p>Chat pairing is available after one of your characters reports.</p>}
-      </section>
-      <section className="panel" aria-labelledby="publisher-network-heading">
-        <h2 id="publisher-network-heading">Publisher network</h2>
-        <p>
-          On the phBot PC, open the Sroster tab and use Send from to choose Automatic
-          or a Windows adapter and address. Save network applies to every Sroster
-          publisher using that phBot configuration folder.
-        </p>
-        <p>
-          If the selected address disappears, sending pauses. Refresh networks to
-          see current addresses. The Silkroad client and phBot game connection
-          keep their own network settings.
-        </p>
-      </section>
+            <p>
+              If the selected address disappears, sending pauses. Refresh networks to
+              see current addresses. The Silkroad client and phBot game connection
+              keep their own network settings.
+            </p>
+          </section>
+        </div>
+      </div>
     </>
   );
 }
@@ -676,49 +705,56 @@ export function Friends({
   const settings = query.data;
   return (
     <>
-      <h1>Friend access</h1>
-      <PageTour tour="sharing" />
-      <Suspense fallback={<p role="status">Loading shared characters…</p>}>
-        <ReceivedGrants />
-      </Suspense>
-      <section className="panel">
-        <h2>Your friend code</h2>
-        <p>
-          Give this code to a player who wants to share characters with you.
-        </p>
-        <code className="secret">{friendCode}</code>
-        <div className="actions">
-          <Button
-            variant="outline"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(friendCode);
-                setCopyStatus("Friend code copied.");
-              } catch {
-                setCopyStatus("Select the code above to copy it.");
-              }
-            }}
-          >
-            Copy code
-          </Button>
-          <Button
-            variant="outline"
-            disabled={
-              !csrf || !!session.data?.user?.locked || replaceCode.isPending
-            }
-            onClick={() => replaceCode.mutate(friendCode)}
-          >
-            Generate new code
-          </Button>
+      <div className="page-header">
+        <div>
+          <h1>Friend access</h1>
+          <p>Share characters or accounts with friends and review access shared with you.</p>
         </div>
-        <p>
-          A new code replaces the one used for invitations. Your existing grants
-          stay active.
-        </p>
-        {copyStatus && <p role="status">{copyStatus}</p>}
-        {replaceCode.isSuccess && <p role="status">New friend code ready.</p>}
-        {replaceCode.error && <p role="alert">{replaceCode.error.message}</p>}
-      </section>
+      </div>
+      <PageTour tour="sharing" />
+      <div className="columns">
+        <section className="panel">
+          <h2>Your friend code</h2>
+          <p>
+            Give this code to a player who wants to share characters with you.
+          </p>
+          <code className="secret">{friendCode}</code>
+          <div className="actions">
+            <Button
+              variant="outline"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(friendCode);
+                  setCopyStatus("Friend code copied.");
+                } catch {
+                  setCopyStatus("Select the code above to copy it.");
+                }
+              }}
+            >
+              Copy code
+            </Button>
+            <Button
+              variant="outline"
+              disabled={
+                !csrf || !!session.data?.user?.locked || replaceCode.isPending
+              }
+              onClick={() => replaceCode.mutate(friendCode)}
+            >
+              Generate new code
+            </Button>
+          </div>
+          <p>
+            A new code replaces the one used for invitations. Your existing grants
+            stay active.
+          </p>
+          {copyStatus && <p role="status">{copyStatus}</p>}
+          {replaceCode.isSuccess && <p role="status">New friend code ready.</p>}
+          {replaceCode.error && <p role="alert">{replaceCode.error.message}</p>}
+        </section>
+        <Suspense fallback={<p role="status">Loading shared characters…</p>}>
+          <ReceivedGrants />
+        </Suspense>
+      </div>
       {query.error && <p role="alert">{query.error.message}</p>}
       {!!settings?.grants.length && (
         <section className="panel">

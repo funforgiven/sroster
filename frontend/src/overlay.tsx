@@ -509,7 +509,12 @@ export function Overlay({ csrf }: { csrf: string }) {
   const s = state.data;
   return (
     <>
-      <h1>Stream overlay</h1>
+      <div className="page-header">
+        <div>
+          <h1>Stream overlay</h1>
+          <p>Configure OBS browser sources for live character vitals and drop cards.</p>
+        </div>
+      </div>
       <PageTour tour="overlay" />
       <div className="overlay-columns">
         <SettingsForm
@@ -518,87 +523,92 @@ export function Overlay({ csrf }: { csrf: string }) {
           pending={change.isPending}
           save={(settings) => change.mutate({ kind: "save", settings })}
         />
-        <section className="panel overlay-preview">
-          <h2>Preview</h2>
-          <div className="actions">
-            <Button
-              variant="outline"
-              disabled={sample.isPending}
-              onClick={() => sample.mutate("characters")}
-            >
-              Sample characters (20 s)
-            </Button>
-            <Button
-              variant="outline"
-              disabled={sample.isPending}
-              onClick={() => sample.mutate("rare_drop")}
-            >
-              Test rare drop
-            </Button>
-            <Button
-              variant="outline"
-              disabled={sample.isPending || s.settings.drop_filter === "rare"}
-              onClick={() => sample.mutate("blue_drop")}
-            >
-              Test drop with blues
-            </Button>
-          </div>
-          {sample.error && <p role="alert">{sample.error.message}</p>}
-          {preview.isError ? (
-            <p role="alert">{preview.error.message}</p>
-          ) : preview.data ? (
-            <div className="preview-surface">
-              {!preview.data.panels.length && !preview.data.drops.length && (
-                <p>Waiting for selected characters or drops.</p>
-              )}
-              <Output frame={preview.data} />
+        <div className="stack">
+          <section className="panel overlay-preview">
+            <h2>Preview</h2>
+            <div className="actions">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={sample.isPending}
+                onClick={() => sample.mutate("characters")}
+              >
+                Sample characters (20 s)
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={sample.isPending}
+                onClick={() => sample.mutate("rare_drop")}
+              >
+                Test rare drop
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={sample.isPending || s.settings.drop_filter === "rare"}
+                onClick={() => sample.mutate("blue_drop")}
+              >
+                Test drop with blues
+              </Button>
             </div>
-          ) : (
-            <p>Loading preview…</p>
-          )}
-        </section>
-      </div>
-      <section className="panel">
-        <h2>OBS sources</h2>
-        <p>
-          Add the address to an OBS Browser Source. Use a width of 460 pixels
-          and a height of 900 pixels, or more for multiple characters.
-        </p>
-        <div className="actions">
-          <Button
-            disabled={!s.settings.characters.length || change.isPending}
-            onClick={() => change.mutate({ kind: "links" })}
-          >
-            {s.active ? "Rotate addresses" : "Issue addresses"}
-          </Button>
-          {s.active && (
-            <Button
-              variant="outline"
-              disabled={change.isPending}
-              onClick={() => change.mutate({ kind: "revoke" })}
-            >
-              Revoke addresses
-            </Button>
-          )}
-          {s.revision > 0 && (
-            <Button
-              variant="outline"
-              disabled={change.isPending}
-              onClick={() => change.mutate({ kind: "session" })}
-            >
-              Reset session totals
-            </Button>
-          )}
+            {sample.error && <p role="alert">{sample.error.message}</p>}
+            {preview.isError ? (
+              <p role="alert">{preview.error.message}</p>
+            ) : preview.data ? (
+              <div className="preview-surface">
+                {!preview.data.panels.length && !preview.data.drops.length && (
+                  <p>Waiting for selected characters or drops.</p>
+                )}
+                <Output frame={preview.data} />
+              </div>
+            ) : (
+              <p>Loading preview…</p>
+            )}
+          </section>
+          <section className="panel">
+            <h2>OBS sources</h2>
+            <p>
+              Add the address to an OBS Browser Source. Use a width of 460 pixels
+              and a height of 900 pixels, or more for multiple characters.
+            </p>
+            <div className="actions">
+              <Button
+                disabled={!s.settings.characters.length || change.isPending}
+                onClick={() => change.mutate({ kind: "links" })}
+              >
+                {s.active ? "Rotate addresses" : "Issue addresses"}
+              </Button>
+              {s.active && (
+                <Button
+                  variant="outline"
+                  disabled={change.isPending}
+                  onClick={() => change.mutate({ kind: "revoke" })}
+                >
+                  Revoke addresses
+                </Button>
+              )}
+              {s.revision > 0 && (
+                <Button
+                  variant="outline"
+                  disabled={change.isPending}
+                  onClick={() => change.mutate({ kind: "session" })}
+                >
+                  Reset session totals
+                </Button>
+              )}
+            </div>
+            {s.active && links && (
+              <div key={links.panel}>
+                <Address name="Panel" address={links.panel} />
+                {links.drops && <Address name="Drops" address={links.drops} />}
+              </div>
+            )}
+            {notice && <p role="status">{notice}</p>}
+            {change.error && <p role="alert">{change.error.message}</p>}
+          </section>
         </div>
-        {s.active && links && (
-          <div key={links.panel}>
-            <Address name="Panel" address={links.panel} />
-            {links.drops && <Address name="Drops" address={links.drops} />}
-          </div>
-        )}
-        {notice && <p role="status">{notice}</p>}
-        {change.error && <p role="alert">{change.error.message}</p>}
-      </section>
+      </div>
     </>
   );
 }

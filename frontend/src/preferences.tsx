@@ -25,7 +25,12 @@ export function Preferences() {
   const { data: session } = useSession();
   return (
     <>
-      <h1>Preferences</h1>
+      <div className="page-header">
+        <div>
+          <h1>Preferences</h1>
+          <p>Personalize navigation, dashboard layouts, gold tracking and warnings.</p>
+        </div>
+      </div>
       <nav aria-label="Preference categories" className="preference-categories">
         <Link to="/preferences" search={{ section: "appearance" }}
           activeOptions={{ exact: true, includeSearch: true }}
@@ -38,17 +43,17 @@ export function Preferences() {
           Features
         </Link>
       </nav>
-      {section === "appearance" ? <>
+      {section === "appearance" ? <div className="stack">
         <AppearanceSettings key={session?.cache_scope} />
         <OverviewLayoutPreferences />
         <Suspense fallback={<p id="dashboard-layouts" role="status">Loading roster dashboard layouts…</p>}>
           <DashboardLayoutPreferences />
         </Suspense>
         <TourPreferences />
-      </> : <>
+      </div> : <div className="workspace-main-side">
         <GoldSettings key={session?.cache_scope} />
         <ExpiryWarningSettings key={session?.cache_scope} />
-      </>}
+      </div>}
     </>
   );
 }
@@ -78,35 +83,37 @@ function AppearanceSettings() {
             }, { onSuccess: () => setDraft(undefined) });
           }
         }}>
-          <fieldset disabled={readOnly}>
-            <legend>Navigation icons</legend>
-            {iconStyles.map(([style, label, description]) => (
-              <label key={style} className="icon-style-option" data-icon-style={style}>
-                <input type="radio" name="icon-style" checked={value.icon_style === style}
-                  onChange={() => setDraft({ ...value, icon_style: style })} />
-                <NavigationIcon icon={Compass} tone="sky" />
-                <span>
-                  <strong>{label}</strong>{" "}
-                  <small>{description}</small>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-          <fieldset disabled={readOnly}>
-            <legend>Character page</legend>
-            <div className="stack">
-              {([
-                ["full", "Full", "Show Monitor, Bot, Social and Economy groups."],
-                ["simple", "Simple", "Keep common panels in view and place the rest under More."],
-              ] as const).map(([style, label, description]) => (
-                <label key={style}>
-                  <input type="radio" name="character-page" checked={value.character_page === style}
-                    onChange={() => setDraft({ ...value, character_page: style })} />{" "}
-                  <strong>{label}</strong> · {description}
+          <div className="columns">
+            <fieldset disabled={readOnly}>
+              <legend>Navigation icons</legend>
+              {iconStyles.map(([style, label, description]) => (
+                <label key={style} className="icon-style-option" data-icon-style={style}>
+                  <input type="radio" name="icon-style" checked={value.icon_style === style}
+                    onChange={() => setDraft({ ...value, icon_style: style })} />
+                  <NavigationIcon icon={Compass} tone="sky" />
+                  <span>
+                    <strong>{label}</strong>{" "}
+                    <small>{description}</small>
+                  </span>
                 </label>
               ))}
-            </div>
-          </fieldset>
+            </fieldset>
+            <fieldset disabled={readOnly}>
+              <legend>Character page</legend>
+              <div className="stack">
+                {([
+                  ["full", "Full", "Show Monitor, Bot, Social and Economy groups."],
+                  ["simple", "Simple", "Keep common panels in view and place the rest under More."],
+                ] as const).map(([style, label, description]) => (
+                  <label key={style}>
+                    <input type="radio" name="character-page" checked={value.character_page === style}
+                      onChange={() => setDraft({ ...value, character_page: style })} />{" "}
+                    <strong>{label}</strong> · {description}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </div>
           <div className="actions">
             <Button type="submit" disabled={!draft || readOnly}>Save appearance</Button>
             {draft && (

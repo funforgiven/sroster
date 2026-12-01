@@ -203,11 +203,16 @@ export function Schedules({ csrf }: { csrf: string }) {
     "Custom";
   return (
     <>
-      <h1>Schedules</h1>
+      <div className="page-header">
+        <div>
+          <h1>Schedules</h1>
+          <p>Start, stop, or send characters to town at set times.</p>
+        </div>
+      </div>
       <PageTour tour="schedules" />
-      <form onSubmit={submit} className="panel schedule-form">
-        <h2>{draft.revision ? "Edit schedule" : "New schedule"}</h2>
-        <div className="schedule-fields">
+      <div className="workspace-form-list">
+        <form onSubmit={submit} className="panel stack">
+          <h2>{draft.revision ? "Edit schedule" : "New schedule"}</h2>
           <label>
             Who
             <select
@@ -237,49 +242,39 @@ export function Schedules({ csrf }: { csrf: string }) {
               ))}
             </select>
           </label>
-          <label>
-            At
-            <input
-              type="text"
-              pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
-              placeholder="HH:MM"
-              title="24-hour time, HH:MM"
-              maxLength={5}
-              required
-              value={draft.time}
-              onChange={(e) => patch({ time: e.target.value })}
-            />
-          </label>
-          <label>
-            Time zone
-            <input
-              required
-              maxLength={100}
-              value={draft.timezone}
-              onChange={(e) => patch({ timezone: e.target.value })}
-            />
-          </label>
-        </div>
-        <fieldset>
-          <legend>Repeat</legend>
-          <label>
-            Days
-            <select
-              value={preset}
-              onChange={(e) => {
-                if (presets[e.target.value])
-                  patch({ days: [...presets[e.target.value]] });
-              }}
-            >
-              {Object.keys(presets).map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-              <option disabled>Custom</option>
-            </select>
-          </label>
-          <div className="actions schedule-days">
+          <div className="schedule-form-pair">
+            <label>
+              At
+              <input
+                type="text"
+                pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
+                placeholder="HH:MM"
+                title="24-hour time, HH:MM"
+                maxLength={5}
+                required
+                value={draft.time}
+                onChange={(e) => patch({ time: e.target.value })}
+              />
+            </label>
+            <label>
+              On
+              <select
+                value={preset}
+                onChange={(e) => {
+                  if (presets[e.target.value])
+                    patch({ days: [...presets[e.target.value]] });
+                }}
+              >
+                {Object.keys(presets).map((name) => (
+                  <option key={name}>{name}</option>
+                ))}
+                <option disabled>Custom</option>
+              </select>
+            </label>
+          </div>
+          <div className="schedule-day-pills" role="group" aria-label="Repeat days">
             {weekdays.map((day, i) => (
-              <label key={day}>
+              <label className="schedule-day-pill" key={day}>
                 <input
                   type="checkbox"
                   checked={draft.days.includes(i + 1)}
@@ -291,65 +286,65 @@ export function Schedules({ csrf }: { csrf: string }) {
                     })
                   }
                 />
-                {day}
+                <span>{day}</span>
               </label>
             ))}
           </div>
-        </fieldset>
-        <LocalClock />
-        <label className="schedule-enabled">
-          <input
-            type="checkbox"
-            checked={draft.enabled}
-            onChange={(e) => patch({ enabled: e.target.checked })}
-          />{" "}
-          Enabled
-        </label>
-        <div className="actions">
-          <Button
-            type="submit"
-            disabled={change.isPending || !draft.target || !draft.days.length}
-          >
-            {draft.revision ? "Save changes" : "Add schedule"}
-          </Button>
-          {draft.revision > 0 && (
+          <label>
+            Time zone
+            <input
+              required
+              maxLength={100}
+              value={draft.timezone}
+              onChange={(e) => patch({ timezone: e.target.value })}
+            />
+          </label>
+          <LocalClock />
+          <label className="checkbox-option">
+            <input
+              type="checkbox"
+              checked={draft.enabled}
+              onChange={(e) => patch({ enabled: e.target.checked })}
+            />
+            Enabled
+          </label>
+          <div className="actions">
             <Button
-              type="button"
-              variant="outline"
-              onClick={() => setDraft(blank())}
+              type="submit"
+              disabled={change.isPending || !draft.target || !draft.days.length}
             >
-              Cancel edit
+              {draft.revision ? "Save changes" : "Add schedule"}
             </Button>
-          )}
-        </div>
-      </form>
-      {notice && <p role="status">{notice}</p>}
-      {change.error && <p role="alert">{change.error.message}</p>}
-      <h2>My schedules</h2>
-      {result.isError ? (
-        <p role="alert">{result.error.message}</p>
-      ) : result.isPending ? (
-        <p role="status">Loading schedules…</p>
-      ) : !result.data.schedules.length ? (
-        <p>No schedules yet.</p>
-      ) : (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                {[
-                  "Character",
-                  "Action",
-                  "When",
-                  "Status",
-                  "Last occurrence",
-                  "Manage",
-                ].map((h) => (
-                  <th key={h}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
+            {draft.revision > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDraft(blank())}
+              >
+                Cancel edit
+              </Button>
+            )}
+          </div>
+          {notice && <p role="status">{notice}</p>}
+          {change.error && <p role="alert">{change.error.message}</p>}
+        </form>
+        <section className="panel" aria-labelledby="schedules-list-heading">
+          <div className="row">
+            <h2 id="schedules-list-heading">
+              My schedules{" "}
+              {result.data && (
+                <span className="badge">{result.data.schedules.length}</span>
+              )}
+            </h2>
+          </div>
+          {result.isError ? (
+            <p role="alert">{result.error.message}</p>
+          ) : result.isPending ? (
+            <p role="status">Loading schedules…</p>
+          ) : !result.data.schedules.length ? (
+            <p>No schedules yet.</p>
+          ) : (
+            <div className="divided-list">
               {result.data.schedules.map((s) => {
                 const c = result.data.characters.find(
                   (c) => c.id === s.character,
@@ -360,49 +355,40 @@ export function Schedules({ csrf }: { csrf: string }) {
                     ? `${c.server} · ${c.name}`
                     : "Character unavailable";
                 return (
-                  <tr key={s.id}>
-                    <td>{name}</td>
-                    <td>{actions[s.action]}</td>
-                    <td>
-                      {recurrence(s.days)} · {s.time}
-                      <br />
-                      <small>{s.timezone}</small>
-                    </td>
-                    <td>
-                      {s.enabled ? "Enabled" : "Paused"}
-                      {s.next_at !== null && (
-                        <>
-                          <br />
-                          <small>Next {when(s.next_at, s.timezone)}</small>
-                        </>
-                      )}
-                    </td>
-                    <td>
-                      {s.last_at === null
-                        ? "—"
-                        : `${when(s.last_at, s.timezone)} · ${s.last_count} queued`}
-                      {s.last_at !== null && s.available && (
-                        <div>
+                  <article className="stack" key={s.id}>
+                    <div className="row">
+                      <div>
+                        <div className="actions">
+                          <strong>{actions[s.action]}</strong>
+                          <span className="badge" data-tone={s.enabled ? "ok" : undefined}>
+                            {s.enabled ? "Enabled" : "Paused"}
+                          </span>
+                        </div>
+                        <p className="schedule-item-meta">
+                          {name} · {s.time} {recurrence(s.days)} · {s.timezone}
+                          {s.next_at !== null && ` · Next ${when(s.next_at, s.timezone)}`}
+                        </p>
+                        <p className={s.last_at !== null ? "schedule-item-run" : "schedule-item-meta"}>
+                          {s.last_at === null
+                            ? "Not run yet"
+                            : `Last run ${when(s.last_at, s.timezone)} · ${s.last_count} queued`}
+                        </p>
+                      </div>
+                      <div className="actions">
+                        {s.last_at !== null && s.available && (
                           <Button
-                            variant="outline"
+                            size="sm"
+                            variant="ghost"
                             aria-expanded={expanded === s.id}
                             onClick={() =>
                               setExpanded(expanded === s.id ? null : s.id)
                             }
                           >
-                            {expanded === s.id
-                              ? "Hide results"
-                              : "Show results"}
+                            {expanded === s.id ? "Hide results" : "Results"}
                           </Button>
-                          {expanded === s.id && (
-                            <ScheduleReceipts id={s.id} at={s.last_at} />
-                          )}
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      <div className="actions">
+                        )}
                         <Button
+                          size="sm"
                           variant="outline"
                           disabled={!s.available || change.isPending}
                           onClick={() => {
@@ -413,6 +399,7 @@ export function Schedules({ csrf }: { csrf: string }) {
                           Edit
                         </Button>
                         <Button
+                          size="sm"
                           variant="outline"
                           disabled={!s.available || change.isPending}
                           onClick={() =>
@@ -425,7 +412,8 @@ export function Schedules({ csrf }: { csrf: string }) {
                           {s.enabled ? "Pause" : "Resume"}
                         </Button>
                         <Button
-                          variant="outline"
+                          size="sm"
+                          variant="ghost"
                           disabled={change.isPending}
                           onClick={() =>
                             change.mutate({ kind: "delete", data: s })
@@ -434,14 +422,17 @@ export function Schedules({ csrf }: { csrf: string }) {
                           Remove
                         </Button>
                       </div>
-                    </td>
-                  </tr>
+                    </div>
+                    {expanded === s.id && s.last_at !== null && s.available && (
+                      <ScheduleReceipts id={s.id} at={s.last_at} />
+                    )}
+                  </article>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
-      )}
+            </div>
+          )}
+        </section>
+      </div>
     </>
   );
 }

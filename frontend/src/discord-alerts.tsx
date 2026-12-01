@@ -94,14 +94,14 @@ export function DiscordAlerts() {
 
   return (
     <section className="panel alert-settings">
-      <h2>Discord</h2>
+      <h3>Discord</h3>
       {query.isPending && <p role="status">{t("loading")}</p>}
       {query.error && (query.error instanceof ApiError ? <p role="alert" lang="en">{query.error.message}</p>
         : <p role="alert">{t("requestFailed")}</p>)}
       {problem && (
         <p role="alert">
           {problem instanceof ApiError ? <span lang="en">{problem.message}</span> : t("requestFailed")}{" "}
-          <Button variant="outline" onClick={() => {
+          <Button variant="outline" size="sm" onClick={() => {
             setWebhookError(null);
             save.reset();
             remove.reset();
@@ -117,13 +117,14 @@ export function DiscordAlerts() {
           <div className="actions">
             <Button
               variant="outline"
+              size="sm"
               disabled={busy || !prefs.available || editing}
               onClick={() => { save.reset(); setWebhookError(null); setEditing(true); }}
             >
               {t(prefs.configured ? "replace" : "add")}
             </Button>
             {prefs.configured && (
-              <Button variant="outline" disabled={busy || editing} onClick={() => remove.mutate(prefs.revision)}>
+              <Button variant="outline" size="sm" disabled={busy || editing} onClick={() => remove.mutate(prefs.revision)}>
                 {t("remove")}
               </Button>
             )}
@@ -136,8 +137,8 @@ export function DiscordAlerts() {
                   spellCheck={false} disabled={busy} required />
               </label>
               <div className="actions">
-                <Button type="submit" disabled={busy}>{t("save")}</Button>
-                <Button type="button" variant="outline" disabled={busy} onClick={() => setEditing(false)}>
+                <Button type="submit" size="sm" disabled={busy}>{t("save")}</Button>
+                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setEditing(false)}>
                   {t("cancel")}
                 </Button>
               </div>
@@ -150,7 +151,7 @@ export function DiscordAlerts() {
                 onChange={(event) => save.mutate({ revision: prefs.revision, enabled: event.target.checked })} />
               {t("enable")}
             </label>
-            <Button variant="outline" disabled={busy || editing || !prefs.available || !prefs.enabled}
+            <Button variant="outline" size="sm" disabled={busy || editing || !prefs.available || !prefs.enabled}
               onClick={() => send.mutate()}>{t("sendTest")}</Button>
           </div>
           {prefs.last_test && <p role="status">{delivery("test")} · {deliveryStateLabel(prefs.last_test.state, "discord", locale)}</p>}

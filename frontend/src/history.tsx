@@ -139,13 +139,17 @@ export function History() {
   const navigate = useNavigate({ from: "/history" });
   return (
     <>
-      <h1>{t("history")}</h1>
+      <div className="page-header">
+        <div>
+          <h1>{t("history")}</h1>
+        </div>
+      </div>
       <PageTour tour="history" />
-      <div className="segmented history-views" role="group" aria-label={t("views")}>
+      <div className="tab-strip history-views" role="group" aria-label={t("views")}>
         {views.map(([value, label]) => (
           <Button
             key={value}
-            variant={view === value ? "default" : "outline"}
+            variant="ghost"
             aria-pressed={view === value}
             onClick={() => void navigate({
               to: "/history",
@@ -297,97 +301,6 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   }
   return (
     <>
-      <form className="panel actions" lang={locale} onSubmit={search}>
-        <label>
-          {t(journal.filter)}{" "}
-          <select
-            value={kind}
-            onChange={(e) => {
-              setKind(e.target.value);
-              setPages([]);
-            }}
-          >
-            {journal.choices === null ? <>
-              {eventFilters.map((id) => <option key={id} value={id}>{eventFilter(id)}</option>)}
-              <optgroup label={t("specificEvents")}>
-                {individualEvents.map((id) => <option key={id} value={id}>{eventKindLabel(id, locale)}</option>)}
-              </optgroup>
-            </> : journal.choices.map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
-          </select>
-        </label>
-        <label>
-          {t("period")}{" "}
-          <select
-            value={mark ?? range}
-            onChange={(e) => {
-              if (availableMarks.some((m) => m.id === e.target.value))
-                chooseMark(e.target.value);
-              else {
-                setRange(e.target.value);
-                chooseMark();
-              }
-            }}
-          >
-            <option value="24h">{t("hours24")}</option>
-            <option value="7d">{t("days7")}</option>
-            <option value="30d">{t("days30")}</option>
-            <option value="all">{t("allTime")}</option>
-            {mark && !selectedMark && (
-              <option value={mark}>{t("selectedMark")}</option>
-            )}
-            {availableMarks.length > 0 && (
-              <optgroup label={t("sinceMark")}>
-                {availableMarks.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} · {new Date(m.at * 1000).toLocaleString(locale)}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-        </label>
-        {drops && (
-          <label>
-            {t("itemType")}{" "}
-            <select
-              value={category}
-              onChange={(e) => {
-                setCategory(e.target.value as ItemCategory);
-                setPages([]);
-              }}
-            >
-              {itemCategoryIds.map((id) => <option key={id} value={id}>{itemType(id)}</option>)}
-            </select>
-          </label>
-        )}
-        {characterId === undefined && <label>
-          {t("character")}{" "}
-          <select
-            value={character}
-            onChange={(e) => {
-              setCharacterFilter(e.target.value);
-              setPages([]);
-            }}
-          >
-            <option value="">{t("allCharacters")}</option>
-            {party.data?.members.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.server} · {c.name}
-              </option>
-            ))}
-          </select>
-        </label>}
-        <label>
-          {t(drops ? "searchItems" : "searchEvents")}{" "}
-          <input
-            type="search"
-            maxLength={120}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-        </label>
-        <Button type="submit">{t("search")}</Button>
-      </form>
       {marks.error && <p role="alert" lang="en">{marks.error.message}</p>}
       {selectedMark && (
         <div className="actions" lang={locale}>
@@ -415,45 +328,139 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
       {selectedMark && characterId === undefined && (
         <MarkedStatistics key={selectedMark.id} mark={selectedMark} />
       )}
-      {history.isError ? (
-        <p role="alert" lang="en">{history.error.message}</p>
-      ) : history.isPending ? (
-        <p role="status" lang={locale}>{t("loadingHistory")}</p>
-      ) : history.data.events.length ? (
-        <div className="table-scroll" lang={locale}>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">{t("when")}</th>
-                <th scope="col">{t("character")}</th>
-                {journal.columns.map((label) => (
-                  <th key={label} scope="col">{t(label)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {history.data.events.map((e) => (
-                <tr key={e.id}>
-                  <td>{new Date(e.at * 1000).toLocaleString(locale)}</td>
-                  <td>
-                    <Link
-                      to="/characters/$id"
-                      params={{ id: String(e.character_id) }}
-                    >
-                      {e.character}
-                    </Link>
-                    <br />
-                    <small>{e.server}</small>
-                  </td>
-                  <JournalCells view={view} event={e} />
-                </tr>
+      <section className="data-card" lang={locale}>
+        <form className="data-card-toolbar" onSubmit={search}>
+          <label>
+            {t(journal.filter)}{" "}
+            <select
+              value={kind}
+              onChange={(e) => {
+                setKind(e.target.value);
+                setPages([]);
+              }}
+            >
+              {journal.choices === null ? <>
+                {eventFilters.map((id) => <option key={id} value={id}>{eventFilter(id)}</option>)}
+                <optgroup label={t("specificEvents")}>
+                  {individualEvents.map((id) => <option key={id} value={id}>{eventKindLabel(id, locale)}</option>)}
+                </optgroup>
+              </> : journal.choices.map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
+            </select>
+          </label>
+          <label>
+            {t("period")}{" "}
+            <select
+              value={mark ?? range}
+              onChange={(e) => {
+                if (availableMarks.some((m) => m.id === e.target.value))
+                  chooseMark(e.target.value);
+                else {
+                  setRange(e.target.value);
+                  chooseMark();
+                }
+              }}
+            >
+              <option value="24h">{t("hours24")}</option>
+              <option value="7d">{t("days7")}</option>
+              <option value="30d">{t("days30")}</option>
+              <option value="all">{t("allTime")}</option>
+              {mark && !selectedMark && (
+                <option value={mark}>{t("selectedMark")}</option>
+              )}
+              {availableMarks.length > 0 && (
+                <optgroup label={t("sinceMark")}>
+                  {availableMarks.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} · {new Date(m.at * 1000).toLocaleString(locale)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </label>
+          {drops && (
+            <label>
+              {t("itemType")}{" "}
+              <select
+                value={category}
+                onChange={(e) => {
+                  setCategory(e.target.value as ItemCategory);
+                  setPages([]);
+                }}
+              >
+                {itemCategoryIds.map((id) => <option key={id} value={id}>{itemType(id)}</option>)}
+              </select>
+            </label>
+          )}
+          {characterId === undefined && <label>
+            {t("character")}{" "}
+            <select
+              value={character}
+              onChange={(e) => {
+                setCharacterFilter(e.target.value);
+                setPages([]);
+              }}
+            >
+              <option value="">{t("allCharacters")}</option>
+              {party.data?.members.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.server} · {c.name}
+                </option>
               ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <p lang={locale}>{t(journal.empty)}</p>
-      )}
+            </select>
+          </label>}
+          <div className="filter-search">
+            <input
+              type="search"
+              aria-label={t(drops ? "searchItems" : "searchEvents")}
+              placeholder={t(drops ? "searchItems" : "searchEvents")}
+              maxLength={120}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+          </div>
+          <Button type="submit" variant="outline">{t("search")}</Button>
+        </form>
+        {history.isError ? (
+          <p className="data-card-empty" role="alert" lang="en">{history.error.message}</p>
+        ) : history.isPending ? (
+          <p className="data-card-empty" role="status" lang={locale}>{t("loadingHistory")}</p>
+        ) : history.data.events.length ? (
+          <div className="table-scroll" lang={locale}>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{t("when")}</th>
+                  <th scope="col">{t("character")}</th>
+                  {journal.columns.map((label) => (
+                    <th key={label} scope="col">{t(label)}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {history.data.events.map((e) => (
+                  <tr key={e.id}>
+                    <td>{new Date(e.at * 1000).toLocaleString(locale)}</td>
+                    <td>
+                      <Link
+                        to="/characters/$id"
+                        params={{ id: String(e.character_id) }}
+                      >
+                        {e.character}
+                      </Link>
+                      <br />
+                      <small>{e.server}</small>
+                    </td>
+                    <JournalCells view={view} event={e} />
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="data-card-empty" lang={locale}>{t(journal.empty)}</p>
+        )}
+      </section>
       {(pages.length > 0 || history.data?.next) && (
         <nav className="actions" lang={locale} aria-label={t("pages")}>
           <Button
