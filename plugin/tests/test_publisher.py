@@ -12,6 +12,7 @@ import json
 import secrets
 import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import MagicMock, patch
@@ -457,6 +458,86 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0xB023, struct.pack("<IHfffH", 702, region, 280, 0, 180, 0))
             self.assertEqual(marker()["x"], 28.0)
             self.assertNotIn("estimated", marker())
+
+    def test_nearby_spawns_use_native_skill_attributes_to_read_inline_buff_widths(self):
+        plugin = self.plugin
+        region = (93 << 8) | 135
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, region=region, x=0, y=192)
+        plugin.get_character_data.return_value = me
+        plugin.get_party.return_value = {}
+        config = {**self.config, "nearby_spawn_characters": [{"server": "Legion", "name": "Blade"}],
+                  "mastery_catalogs": {"Legion": "Legion.db3"}}
+        config_dir, data_dir = self.root / "Config", self.root / "Data"
+        config_dir.mkdir()
+        data_dir.mkdir()
+        catalog = data_dir / "Legion.db3"
+        with closing(sqlite3.connect(catalog)) as db:
+            db.executescript("""
+                CREATE TABLE skills(id INTEGER PRIMARY KEY, servername TEXT, attributes TEXT);
+                INSERT INTO skills VALUES(801, 'SKILL_FIXTURE_A', '17012132810,6386804'),
+                    (802, 'SKILL_FIXTURE_B', '6386804,1701213281,1836542056'),
+                    (803, 'SKILL_FIXTURE_C', '1701213281'),
+                    (804, 'SKILL_FIXTURE_D', NULL);
+            """)
+
+        def buff(skill, creator=b""):
+            return struct.pack("<II", skill, 12345) + creator
+
+        def motion(uid, buffs):
+            return (struct.pack("<IHfffHBBBH", uid, region, 100, 0, 180, 0, 0, 1, 0, 0)
+                    + struct.pack("<IfffB", 0, 40, 60, 100, len(buffs)) + b"".join(buffs))
+
+        def player(uid, name, *buffs):
+            encoded = name.encode("ascii")
+            return (struct.pack("<I", 960001) + bytes((0, 0, 0, 0, 90, 0, 5, 0, 0))
+                    + motion(uid, buffs) + struct.pack("<H", len(encoded)) + encoded
+                    + bytes(8 + 2 + 4 + 2 + 14 + 2))
+
+        def group(*records):
+            plugin.handle_joymax(0x3017, struct.pack("<BH", 1, len(records)))
+            chunk = b"".join(records)
+            plugin.handle_joymax(0x3019, chunk[:36])
+            plugin.handle_joymax(0x3019, chunk[36:])
+            plugin.handle_joymax(0x3018, b"")
+
+        def visible():
+            social, layers = {}, {}
+            plugin.collect(me, nearby=layers, social=social, publisher_config=config)
+            self.assertEqual(social["players"]["source"], "spawns")
+            names = {row["name"] for row in social["players"]["rows"]}
+            self.assertEqual({pin["name"] for pin in layers["players"]}, names)
+            return names
+
+        bodies = {960001: {"servername": "CHAR_CH_MAN_FIXTURE"}, 960002: {"servername": "COS_C_HORSE_FIXTURE"}}
+        skills = {801: {"servername": "SKILL_FIXTURE_A"}, 802: {"servername": "SKILL_FIXTURE_B"},
+                  803: {"servername": "skill_fixture_c"}, 804: {"servername": "SKILL_FIXTURE_D"}}
+        with patch.object(plugin, "CONFIG", config_dir / "Sroster.json"), \
+             patch.object(plugin.phBot, "get_monster", side_effect=bodies.get, create=True), \
+             patch.object(plugin.phBot, "get_skill", side_effect=skills.get, create=True):
+            plugin.CONFIG.write_text(json.dumps(config))
+            horse = struct.pack("<I", 960002) + motion(700, [buff(802, b"\x00")]) + b"\x00"
+            group(horse, player(41, "Mixed buffs", buff(801), buff(802, b"\x01")), player(42, "Following row"))
+            plugin.handle_joymax(0x3015, player(43, "Single actor", buff(802, b"\x00")) + b"\x04")
+            names = {"Mixed buffs", "Following row", "Single actor"}
+            self.assertEqual(visible(), names)
+
+            for unqualified in (buff(802, b"\x02"), buff(803, b"\x00"), buff(804), buff(999)):
+                plugin.handle_joymax(0x3015, player(44, "Unsupported", unqualified) + b"\x04")
+            group(player(45, "Known prefix", buff(801)), player(46, "Unknown skill", buff(999)),
+                  player(47, "Past unknown width"))
+            self.assertEqual(visible(), names | {"Known prefix"})
+
+            without_tag = data_dir / "WithoutTag.db3"
+            with closing(sqlite3.connect(without_tag)) as db:
+                db.executescript("""
+                    CREATE TABLE skills(id INTEGER PRIMARY KEY, servername TEXT, attributes TEXT);
+                    INSERT INTO skills VALUES(801, 'SKILL_FIXTURE_A', '6386804');
+                """)
+            config["mastery_catalogs"]["Legion"] = without_tag.name
+            visible()  # The normal observation picks up a changed catalog selection.
+            plugin.handle_joymax(0x3015, player(48, "Unqualified catalog", buff(801)) + b"\x04")
+            plugin.handle_joymax(0x3015, player(49, "Without buffs") + b"\x04")
+            self.assertEqual(visible(), names | {"Known prefix", "Without buffs"})
 
     def test_academy_notice_follows_the_current_camp_and_exact_native_text(self):
         plugin = self.plugin
