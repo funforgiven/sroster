@@ -86,6 +86,7 @@ pending_route = queue.Queue(maxsize=1)
 next_route_poll = 0
 last_route_attempt = float("-inf")
 next_reverse = 0
+reverse_arrival = None
 active_config = None
 last_containers = None
 last_social = None
@@ -7280,10 +7281,13 @@ def poll_command(config, target, session):
         pass
 
 
-def acknowledge(config, target, command_id, success, expected_credential=None):
+def acknowledge(config, target, command_id, success, expected_credential=None, *, arrival_observed=False):
+    payload = dict(target, success=success)
+    if arrival_observed:
+        payload["arrival_observed"] = True
     for attempt in range(2):
         try:
-            post(config, dict(target, success=success), "commands/" + command_id + "/ack", expected_credential=expected_credential)
+            post(config, payload, "commands/" + command_id + "/ack", expected_credential=expected_credential)
             return
         except (OSError, ValueError):
             if attempt == 0:
@@ -7594,6 +7598,18 @@ REVERSE_MODES = {"last_return": 0, "last_death": 1, "party_member": 2, "place": 
 REVERSE_SCROLL = "ITEM_MALL_REVERSE_RETURN_SCROLL"
 REVERSE_SCROLL_TYPE = (3, 3, 3)
 REVERSE_WAIT = 90
+REVERSE_ARRIVAL_WAIT = 12
+ReverseArrival = namedtuple("ReverseArrival", "config entry command session deadline teleport_epoch point scrolls")
+
+
+def reverse_destination_point(raw_region, raw_x, raw_y, raw_z):
+    try:
+        region = social_region(int(raw_region))
+        x, y, z = float(raw_x), float(raw_y), float(raw_z) / 10
+    except ValueError:
+        return None
+    point = spawn_point(region, x, y)
+    return (*point, z) if point is not None and abs(z) <= 1_000_000 else None
 
 
 def reverse_place_rules(path):
@@ -7610,7 +7626,7 @@ def reverse_place_rules(path):
         if not line.strip() or line.lstrip().startswith("//"):
             continue
         # vSRO Media RefOptionalTeleport. Position is X, height, Y.
-        (service, raw_id, _object, zone, _region, _x, _z, _y, world, _region_group,
+        (service, raw_id, _object, zone, region, x, z, y, world, _region_group,
          _map_point, low, high, param1, _desc1, param2, _desc2, param3, _desc3) = line.split("\t")
         native_id, minimum, maximum = int(raw_id), int(low), int(high)
         if (not 0 < native_id < 2**32 or native_id in rules or not valid_label(zone, 64)
@@ -7618,7 +7634,8 @@ def reverse_place_rules(path):
                 or (maximum > 0 and minimum > maximum)):
             return None
         enabled = service == "1" and world == "1" and (param1, param2, param3) == ("-1", "-1", "-1")
-        rules[native_id] = (zone, enabled, minimum, maximum)
+        point = reverse_destination_point(region, x, y, z) if enabled else None
+        rules[native_id] = (zone, enabled, minimum, maximum, point)
     return rules
 
 
@@ -7659,17 +7676,19 @@ def native_reverse_places(config, me):
     # even when one of the corresponding targets is currently unavailable.
     name_counts = Counter(name.casefold() for _, _, name in rows if isinstance(name, str))
     matched = False
-    places = []
+    places = {}
     for native_id, zone, name in rows:
         rule = rules.get(native_id) if type(native_id) is int else None
         if rule is None or zone != rule[0]:
             continue
         matched = True
-        _, enabled, minimum, maximum = rule
+        _, enabled, minimum, maximum, point = rule
         if (enabled and minimum <= level and (not maximum or level <= maximum)
                 and valid_label(name, 64) and name.strip() == name and name_counts[name.casefold()] == 1):
-            places.append(name)
-    return places[:128] if matched or not rows else None
+            places[name] = point
+    if not matched and rows:
+        return None
+    return dict(list(places.items())[:128])
 
 
 def reverse_scroll_count(entry):
@@ -7712,14 +7731,15 @@ def reverse_scroll_count(entry):
     return social_int(count, 0, 2**32 - 1)
 
 
-def reverse_options(config, me):
+def reverse_frame(config, me):
     entry = action_entry(config, me, "reverse_return")
     if entry is None:
-        return {}
+        return {}, {}
     count = reverse_scroll_count(entry)
     if count is None:
-        return {}
+        return {}, {}
     result = {"reverse_scrolls": count, "reverse_busy": time.monotonic() < next_reverse}
+    points = {}
     if "reverse_places" in entry:
         places = entry["reverse_places"]
         if isinstance(places, list) and len(places) <= 128 and all(
@@ -7727,7 +7747,8 @@ def reverse_options(config, me):
         ):
             result["reverse_places"] = sorted(set(places))
     elif (places := native_reverse_places(config, me)) is not None:
-        result["reverse_places"] = places
+        result["reverse_places"] = list(places)
+        points = places
     if entry.get("reverse_party") is True:
         party = optional_read("get_party")
         if isinstance(party, dict):
@@ -7735,11 +7756,29 @@ def reverse_options(config, me):
                      if isinstance(player, dict) and player.get("hp_percent") != 0]
             result["reverse_party_targets"] = sorted({name for name in names
                 if valid_label(name, 64) and name == name.strip() and name != me["name"]})[:128]
-    return result
+    return result, points
+
+
+def reverse_options(config, me):
+    return reverse_frame(config, me)[0]
+
+
+def reverse_position():
+    native = optional_read("get_position")
+    if not isinstance(native, dict) or not (region := social_region(native.get("region"))):
+        return None
+    coords = tuple(native.get(axis) for axis in ("x", "y", "z"))
+    return (region, *coords) if all(type(v) in (int, float) and abs(v) <= 1_000_000 for v in coords) else None
+
+
+def at_reverse_destination(position, point):
+    return (position is not None and position[0] == point[0]
+            and math.hypot(position[1] - point[1], position[2] - point[2]) <= 6
+            and abs(position[3] - point[3]) <= 3)
 
 
 def use_reverse(config, me, cmd):
-    global next_reverse, next_report
+    global next_reverse, next_report, reverse_arrival
     parameters = cmd.get("parameters")
     if not isinstance(parameters, dict) or me.get("dead") is True:
         return False
@@ -7753,13 +7792,16 @@ def use_reverse(config, me, cmd):
     expected = parameters.get("expected_scrolls")
     if set(parameters) != keys or type(expected) is not int or expected <= 0:
         return False
-    current = reverse_options(config, me)
+    current, points = reverse_frame(config, me)
     if (current.get("reverse_busy") is not False or current.get("reverse_scrolls") != expected
             or not same_game_session(config, me, cmd)):
         return False
     target = parameters.get("target", "")
     if target_key is not None and target not in current.get(target_key, []):
         return False
+    point = points.get(target) if mode == "place" else None
+    origin = reverse_position() if point is not None else None
+    teleport_epoch = gold_location_epoch
     now = time.monotonic()
     # An accepted or uncertain native call can spend a scroll before inventory catches up.
     next_reverse = now + REVERSE_WAIT
@@ -7767,7 +7809,51 @@ def use_reverse(config, me, cmd):
     result = phBot.reverse_return(REVERSE_MODES[mode], target)
     if result is False:
         next_reverse = 0
-    return result is True
+    if result is not True:
+        return False
+    if point is not None and origin is not None and not at_reverse_destination(origin, point):
+        wait = min(REVERSE_ARRIVAL_WAIT, cmd["expires"] - time.time() - 2)
+        if wait > 0:
+            entry = action_entry(config, me, "reverse_return")
+            reverse_arrival = ReverseArrival(config, entry, cmd["id"], cmd["_local_session"],
+                                             time.monotonic() + wait, teleport_epoch, point, expected)
+            return None
+    return True
+
+
+def check_reverse_arrival():
+    global reverse_arrival, next_report
+    waiting = reverse_arrival
+    if waiting is None:
+        return
+    if game_loading or active_game_frame is None or (active_game_frame[0], game_epoch) != waiting.session:
+        reverse_arrival = None
+        return
+    expired = time.monotonic() >= waiting.deadline
+    teleports = gold_location_epoch - waiting.teleport_epoch
+    if not expired and teleports == 0:
+        return
+    me = optional_read("get_character_data")
+    if not isinstance(me, dict) or not me.get("name") or not me.get("server"):
+        if expired:
+            reverse_arrival = None
+        return
+    try:
+        scope = event_scope(waiting.config, me["server"], me["name"], me.get("account_id"))
+    except (OSError, ValueError):
+        reverse_arrival = None
+        return
+    if scope != waiting.session[0]:
+        reverse_arrival = None
+        return
+    arrived = (not expired and teleports == 1 and at_reverse_destination(reverse_position(), waiting.point)
+               and reverse_scroll_count(waiting.entry) == waiting.scrolls - 1)
+    if arrived or expired or teleports > 1:
+        reverse_arrival = None
+        next_report = time.monotonic() + 1
+        target = {"server": scope[0], "name": scope[1]}
+        threading.Thread(target=acknowledge, args=(waiting.config, target, waiting.command, True),
+                         kwargs={"expected_credential": scope[-1], "arrival_observed": arrived}, daemon=True).start()
 
 
 # The vSRO client uses an empty party-leave request and an inventory-slot move
@@ -9326,7 +9412,8 @@ def prepare_lure_script(config, me, command, saved, session):
 def prepare_saved_training_script(config, me, command, saved, session):
     params = command["parameters"]
     camp = params.get("camp")
-    if params.get("scope") != "saved" or "script_id" not in params or not valid_label(camp):
+    if (not matches(config.get("command_characters"), me) or params.get("scope") != "saved"
+            or "script_id" not in params or not valid_label(camp)):
         return None
     current = editable_training_areas(saved)
     if (current is None or params["expected_revision"] != training_area_edit_revision(session, params["profile"], current)
@@ -9493,6 +9580,8 @@ def handle_command():
                     next_report = time.monotonic() + 1
             elif cmd.get("action") == "reverse_return":
                 success = use_reverse(cfg, me, cmd)
+                if success is None:
+                    return
             elif cmd.get("action") in TRANSITION_ACTIONS:
                 success = start_native_transition(cfg, target, me, cmd)
                 if success is None:
@@ -9540,6 +9629,7 @@ def event_loop():
     if disconnect_request is not None and time.time() >= disconnect_request[3]:
         disconnect_request = None
     check_native_transitions()
+    check_reverse_arrival()
     guild_invite.tick()
     frame = active_game_frame
     drop_pickups.flush((frame[0], game_epoch) if frame is not None else None)

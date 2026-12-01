@@ -1462,6 +1462,7 @@ class PublisherTests(unittest.TestCase):
         latest, number = db.execute("SELECT c.latest,a.number FROM sroster_character c JOIN sroster_gameaccount a ON a.id=c.account_id").fetchone()
         layers = json.loads(db.execute("SELECT layers FROM map_frames").fetchone()[0])
         self.assertEqual(layers, {"npcs":None, "drops":None, "party":[], "players":None,
+                                  "monster_models": True,
                                   "monsters":[{"name":"Wolf","region":65519,"x":10,"y":20}]})
         self.assertEqual(json.loads(latest)["profile"],"")
         self.assertEqual(json.loads(latest)["pick_radius"],30)
@@ -2612,21 +2613,25 @@ class PublisherTests(unittest.TestCase):
 
     def test_staged_enrollment_reloads_config_and_obeys_interval(self):
         with patch.object(self.plugin.threading, "Thread") as worker, patch.object(
-            self.plugin.time, "monotonic", side_effect=[100, 119, 120, 141, 162]
-        ):
+            self.plugin.time, "monotonic", return_value=100
+        ) as clock:
             worker.return_value.is_alive.return_value = False
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": [{"name": "Blade", "server": "Other"}]}))
             self.plugin.event_loop()
             self.plugin.CONFIG.write_text(json.dumps(self.config))
+            clock.return_value = 119
             self.plugin.event_loop()
             worker.assert_not_called()
+            clock.return_value = 120
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
             worker.return_value.is_alive.return_value = True
+            clock.return_value = 141
             self.plugin.event_loop()
             worker.return_value.is_alive.return_value = False
             self.plugin.gold_log.source = "previous selection"
             self.plugin.CONFIG.write_text(json.dumps({**self.config, "characters": []}))
+            clock.return_value = 162
             self.plugin.event_loop()
             worker.return_value.start.assert_called_once()
             self.assertIsNone(self.plugin.gold_log.source)
@@ -2800,7 +2805,7 @@ class PublisherTests(unittest.TestCase):
             self.plugin.publish(self.config,data,{},protection=(str(path),filename))
             path.write_text("incomplete")
             self.plugin.publish(self.config,data,{},protection=(str(path),filename))
-            frames=[call.args[1] for call in post.call_args_list if len(call.args)==3 and call.args[2]=="protection"]
+            frames=[call.args[1] for call in post.call_args_list if len(call.args)>=3 and call.args[2]=="protection"]
             self.assertEqual([frame["values"] for frame in frames],[selected,None])
             self.assertNotIn("private",json.dumps(frames))
 
@@ -3041,13 +3046,18 @@ class PublisherTests(unittest.TestCase):
         game = self.plugin.event_scope(config, me["server"], me["name"], me["account_id"])
         self.plugin.active_game_frame = (game, int(time.time()))
         self.plugin.get_inventory.return_value["items"][14] = {"servername": self.plugin.REVERSE_SCROLL, "quantity": 1}
-        cmd = {"_local_session": (game, self.plugin.game_epoch),
+        cmd = {"id": "cb7716cf-2a67-4960-a475-60d613c95a48", "expires": int(time.time()) + 60,
+               "_local_session": (game, self.plugin.game_epoch),
                "parameters": {"mode": "place", "target": "West Gate", "expected_scrolls": 1}}
 
         with patch.object(self.plugin.phBot, "reverse_return", create=True, return_value=False) as native:
             write_source(True)
             self.assertEqual(self.plugin.reverse_options(config, me)["reverse_places"],
                              ["West Gate", "Cave Floor", "East Gate"])
+            cave = self.plugin.reverse_destination_point("-32767", "1115", "-935", "20")
+            self.assertEqual(cave, (32769, -24272.5, -93.5, 2.0))
+            self.assertTrue(self.plugin.at_reverse_destination((32769, -24272.5, -93.5, 2.0), cave))
+            self.assertFalse(self.plugin.at_reverse_destination((32770, -24272.5, -93.5, 2.0), cave))
             for level, expected in [(49, False), (50, True), (80, True), (81, False)]:
                 places = self.plugin.reverse_options(config, {**me, "level": level})["reverse_places"]
                 self.assertEqual("Cave Floor" in places, expected)
@@ -3072,6 +3082,51 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(self.plugin.reverse_options(config, me)["reverse_places"], ["Verified override"])
             entry["reverse_places"] = []
             self.assertEqual(self.plugin.reverse_options(config, me)["reverse_places"], [])
+
+            del entry["reverse_places"]
+            native.return_value = True
+            outside = {"region": 25000, "x": 6380, "y": 970, "z": 0}
+            at_place = {"region": 25000, "x": 6337.6, "y": 961.6, "z": 0}
+            items = self.plugin.get_inventory.return_value["items"]
+            with patch.object(self.plugin.phBot, "get_position", create=True, return_value=outside) as position, \
+                 patch.object(self.plugin.threading, "Thread") as thread:
+                self.assertIsNone(self.plugin.use_reverse(config, me, cmd))
+                self.plugin.check_reverse_arrival()
+                thread.assert_not_called()
+                self.plugin.teleported()
+                position.return_value = {**at_place, "z": 9}
+                items[14] = None
+                self.plugin.check_reverse_arrival()
+                thread.assert_not_called()
+                position.return_value = at_place
+                items[14] = {"servername": self.plugin.REVERSE_SCROLL, "quantity": 1}
+                self.plugin.check_reverse_arrival()
+                thread.assert_not_called()
+                items[14] = None
+                self.plugin.check_reverse_arrival()
+                self.plugin.check_reverse_arrival()
+                thread.assert_called_once()
+                self.assertEqual(thread.call_args.kwargs["args"][2:], (cmd["id"], True))
+                self.assertEqual(thread.call_args.kwargs["kwargs"],
+                                 {"expected_credential": game[-1], "arrival_observed": True})
+
+                thread.reset_mock()
+                self.plugin.next_reverse = 0
+                items[14] = {"servername": self.plugin.REVERSE_SCROLL, "quantity": 1}
+                position.return_value = outside
+                self.assertIsNone(self.plugin.use_reverse(config, me, cmd))
+                self.plugin.reverse_arrival = self.plugin.reverse_arrival._replace(deadline=0)
+                self.plugin.check_reverse_arrival()
+                thread.assert_called_once()
+                self.assertFalse(thread.call_args.kwargs["kwargs"]["arrival_observed"])
+
+                thread.reset_mock()
+                self.plugin.next_reverse = 0
+                self.assertIsNone(self.plugin.use_reverse(config, me, cmd))
+                self.plugin.game_epoch += 1
+                self.plugin.check_reverse_arrival()
+                self.assertIsNone(self.plugin.reverse_arrival)
+                thread.assert_not_called()
 
     def test_leave_party_waits_for_an_empty_native_roster_in_the_same_game(self):
         from uuid import uuid4
@@ -3997,19 +4052,19 @@ class PublisherTests(unittest.TestCase):
             }}
             return self.plugin.prepare_profile_edit(self.config, {}, command, profile)
 
-        patch = {"enabled": True, "slots": [
+        changes = {"enabled": True, "slots": [
             {"slot": 1, "spot": {"kind": "set", "region": 65535, "x": 8, "y": -1}},
             {"slot": 2, "enabled": True, "item": "ITEM_ETC_SUMMON_FLOWER_05"},
             {"slot": 4, "spot": {"kind": "clear"}},
         ]}
-        desired, saved = edit(patch)
+        desired, saved = edit(changes)
         self.assertEqual(saved["Town"], {**native["Town"], "SummonFlower": True, "Flower Slots": [
             {**cave, "X": 8, "Y": -1}, {**empty, "Enabled": True, "Item": "ITEM_ETC_SUMMON_FLOWER_05"},
             unsupported, empty, empty,
         ]})
         self.assertEqual(self.plugin.training_flower_state(saved), desired)
         self.assertEqual(native["Town"]["Flower Slots"][0], cave)
-        self.assertIsNone(edit(patch, saved))
+        self.assertIsNone(edit(changes, saved))
         for changes in (
             {"enabled": False}, {"enabled": 1}, {"slots": [{"slot": 3, "enabled": True}]},
             {"slots": [{"slot": 2, "item": "unknown"}]},
@@ -5352,7 +5407,8 @@ class PublisherTests(unittest.TestCase):
                   "command_characters": [{**target, "settings": ["trade_items"]}]}
         me = self.plugin.get_character_data()
         scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
-        report = {**target, "game_session": self.plugin.game_session_id(self.plugin.game_epoch)}
+        report = {**target, "game_session": self.plugin.game_session_id(self.plugin.game_epoch),
+                  "bot_controls": True, "profile": "Hunt"}
         with patch.object(self.plugin.phBot, "get_config_path", create=True), \
              patch.object(self.plugin, "post") as send:
             self.plugin.trade_items.observe(config, report, scope, None)
@@ -5832,7 +5888,8 @@ class PublisherTests(unittest.TestCase):
             data = self.plugin.collect(me)
             data["bot_controls"] = True
             self.plugin.publish(cfg, data, {}, protection=(str(base), base.name))
-            snapshot = post.call_args.args
+            snapshot = next(call.args for call in reversed(post.call_args_list)
+                            if len(call.args) >= 3 and call.args[2] == "protection")
             self.assertEqual(snapshot[2:], ("protection", scope[-1]))
             return data, snapshot[1]
 

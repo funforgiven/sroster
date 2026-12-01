@@ -10,6 +10,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "./components/ui/button";
 import { api, post, type Character } from "./lib/api";
+import { commandReceiptStatus } from "./lib/console-events";
+import { useLocale } from "./lib/locale";
 import {
   NativeSelectionCommand,
   nativeSelectionLabels,
@@ -27,6 +29,7 @@ interface Command {
   id: string;
   action: string;
   status: string;
+  arrival_observed?: boolean;
   created: number;
   parameters?: { radius?: number; profile?: string; area?: string; player?: string; mode?: string; target?: string; skill_points?: number; guild?: string };
 }
@@ -202,6 +205,7 @@ export function Gameplay({
   character: Character;
   variant: "compact" | "overview" | "training" | "players" | "party" | "trade" | "profile";
 }) {
+  const locale = useLocale();
   const compact = variant === "compact";
   const overview = variant === "overview";
   const training = variant === "training";
@@ -421,7 +425,7 @@ export function Gameplay({
           {receipts.map((cmd) => (
             <li key={cmd.id}>
               {commandLabel(cmd)}{" "}
-              · {cmd.action === "reverse_return" && cmd.status === "done" ? "Requested in phBot" : cmd.status} ·{" "}
+              · {cmd.action === "reverse_return" ? commandReceiptStatus(cmd.action, cmd.status, locale, cmd.arrival_observed) : cmd.status} ·{" "}
               {new Date(cmd.created * 1000).toLocaleTimeString()}
             </li>
           ))}

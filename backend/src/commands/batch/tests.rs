@@ -89,6 +89,63 @@ async fn reverse_batches_validate_each_scroll_count_and_recheck_eligible_targets
     assert_eq!(dispatched["action"], "reverse_return");
     assert_eq!(dispatched["parameters"], data["targets"][0]["parameters"]);
     assert!(claim("Blade").await.is_null());
+
+    let ack = async |id: &str, name: &str, success: bool, arrived: bool| {
+        let mut payload = json!({"server":"Legion","name":name,"success":success});
+        if arrived { payload["arrival_observed"] = true.into(); }
+        service.clone().oneshot(Request::post(format!("/v1/commands/{id}/ack"))
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string())).unwrap()).await.unwrap().status()
+    };
+    let id = dispatched["id"].as_str().unwrap();
+    assert_eq!(ack(id, "Blade", false, true).await, 400);
+    assert_eq!(ack(id, "Bard", true, true).await, 404);
+    app.db(|db| {
+        db.execute_batch("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES (7,'Legion',8,1);
+            UPDATE sroster_character SET account_id=7 WHERE id=1;")?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(ack(id, "Blade", true, true).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET account_id=NULL WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(ack(id, "Blade", true, true).await, 204);
+    assert_eq!(ack(id, "Blade", true, true).await, 204);
+    assert_eq!(ack(id, "Blade", true, false).await, 404);
+
+    let read = async |path: &str| -> Value {
+        let result = service.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(result.status(), 200);
+        serde_json::from_slice(&to_bytes(result.into_body(), 16384).await.unwrap()).unwrap()
+    };
+    for path in [format!("{single}?id={id}"), format!("/api/commands/receipts?ids={id}")] {
+        let view = read(&path).await;
+        assert_eq!(view["commands"][0]["status"], "done");
+        assert_eq!(view["commands"][0]["arrival_observed"], true);
+    }
+    let console = read("/api/console?source=commands").await;
+    assert!(console["events"].as_array().unwrap().iter().any(|row| {
+        row["kind"] == "reverse_return" && row["arrival_observed"] == true
+    }));
+
+    assert_eq!(send(single, command(json!({"mode":"last_return","expected_scrolls":3}))).await.status(), 202);
+    let previous = claim("Blade").await;
+    let previous_id = previous["id"].as_str().unwrap();
+    assert_eq!(ack(previous_id, "Blade", true, true).await, 404);
+    assert_eq!(ack(previous_id, "Blade", true, false).await, 204);
+    assert_eq!(read(&format!("{single}?id={previous_id}")).await["commands"][0]["arrival_observed"], false);
+
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&format!("/api/commands/receipts?ids={id}")).await["commands"], json!([]));
+    let console = read("/api/console?source=commands").await;
+    assert!(console["events"].as_array().unwrap().iter().all(|row| row["arrival_observed"] != true));
 }
 
 #[tokio::test]

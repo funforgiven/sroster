@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 109;
+const SCHEMA_VERSION: i64 = 110;
 
 #[derive(Clone)]
 pub struct App {
@@ -92,6 +92,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
             DROP TABLE monster_area_sightings;")?;
     }
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('gameplay_commands') WHERE name='arrival_observed'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE gameplay_commands ADD COLUMN arrival_observed INTEGER NOT NULL DEFAULT 0
+            CHECK(arrival_observed IN (0,1));")?;
+    }
     if old_monster_areas {
         tx.execute_batch("INSERT INTO monster_area_sightings
             (character,installation,account,model,name,level,region,cell_x,cell_y,x,y,z,zone,seen_at)
@@ -374,6 +378,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_109_retains_reverse_receipts_without_inventing_arrival() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE gameplay_commands DROP COLUMN arrival_observed;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires,completed)
+                VALUES('reverse','req',1,1,1,'reverse_return','done',100,160,103);
+            PRAGMA user_version=109;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands WHERE id='reverse' AND status='done'
+            AND completed=103 AND arrival_observed=0").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_107_preserves_ready_route_variants_with_optional_recording_metadata() {

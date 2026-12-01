@@ -166,6 +166,7 @@ CREATE TABLE IF NOT EXISTS gameplay_commands (
     created INTEGER NOT NULL,
     expires INTEGER NOT NULL,
     completed INTEGER,
+    arrival_observed INTEGER NOT NULL DEFAULT 0 CHECK(arrival_observed IN (0,1)),
     UNIQUE (actor, request_id)
 );
 CREATE INDEX IF NOT EXISTS commands_by_target ON gameplay_commands(target, created);

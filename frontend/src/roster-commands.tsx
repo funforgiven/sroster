@@ -8,6 +8,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post, type Character } from "./lib/api";
+import { commandReceiptStatus } from "./lib/console-events";
+import { useLocale } from "./lib/locale";
 import { canPerform, type GrantPermission } from "./lib/grant-permissions";
 import {
   NativeSelectionCommand,
@@ -29,7 +31,7 @@ type Request = {
     parameters?: NativeChoiceParameters | ReverseParameters | TransitionParameters }[];
 };
 type Accepted = { character: number; id: string };
-type Receipt = Accepted & { action: Action; status: string };
+type Receipt = Accepted & { action: Action; status: string; arrival_observed?: boolean };
 const receiptLabels: Record<Action, string> = {
   ...botActions,
   ...nativeSelectionLabels,
@@ -47,6 +49,7 @@ export function RosterCommands({
   members: Character[];
   csrf: string;
 }) {
+  const locale = useLocale();
   const cache = useQueryClient();
   const [confirm, setConfirm] = useState<BotAction | null>(null);
   const [attempt, setAttempt] = useState<Request | null>(null);
@@ -200,7 +203,8 @@ export function RosterCommands({
             <li key={receipt.id}>
               {members.find((m) => m.id === receipt.character)?.name} ·{" "}
               {receiptLabels[receipt.action]}{" "}
-              · {receipt.action === "reverse_return" && receipt.status === "done" ? "Requested in phBot" : receipt.status}
+              · {receipt.action === "reverse_return"
+                ? commandReceiptStatus(receipt.action, receipt.status, locale, receipt.arrival_observed) : receipt.status}
             </li>
           ))}
         </ul>

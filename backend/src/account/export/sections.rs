@@ -126,8 +126,10 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("progress", "SELECT character,account,at,since,from_level,level,xp_gain,levels_gain,sp_change,gold_change,kills,bot_seconds,job_xp_gain,job_levels_gain
         FROM progress_intervals WHERE character IN (SELECT id FROM owned) AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
     ("commands", "SELECT g.id,c.id AS character,g.actor=?1 AS issued_by_me,g.action,CASE WHEN c.id IS NOT NULL THEN g.parameters END AS parameters,
-        RECEIPT_STATUS AS status,g.created,g.expires,g.completed FROM gameplay_commands g LEFT JOIN owned c ON c.id=g.target
-        WHERE g.actor=?1 OR (c.id IS NOT NULL AND NOT SHARED_PICK_RECEIPT) ORDER BY g.rowid", &["parameters"]),
+        RECEIPT_STATUS AS status,g.created,g.expires,g.completed,CASE WHEN c.id IS NOT NULL THEN
+            IIF(g.arrival_observed,'true','false') END AS arrival_observed
+        FROM gameplay_commands g LEFT JOIN owned c ON c.id=g.target
+        WHERE g.actor=?1 OR (c.id IS NOT NULL AND NOT SHARED_PICK_RECEIPT) ORDER BY g.rowid", &["parameters","arrival_observed"]),
     ("schedules", "SELECT s.id,CASE WHEN s.character IS NULL THEN 'all_owned' ELSE 'character' END AS scope,c.id AS character,
         s.action,s.minute,s.weekdays,s.timezone,s.enabled,s.revision,s.next_at,s.last_at,s.last_count
         FROM schedules s LEFT JOIN owned c ON c.id=s.character WHERE s.actor=?1 ORDER BY s.id", &[]),

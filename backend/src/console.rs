@@ -118,21 +118,21 @@ pub async fn list(
         WHERE {VISIBLE} AND (?2 IS NULL OR c.id=?2)
     ), activity AS (
         SELECT e.id*2 AS sequence,e.at,c.id,c.name,c.server,'event' AS source,e.kind,e.label,e.amount,e.previous,NULL AS status,t.elapsed,
-               NULL AS category,NULL AS x,NULL AS y,NULL AS sp,NULL AS version,NULL AS python_version
+               NULL AS category,NULL AS x,NULL AS y,NULL AS sp,NULL AS version,NULL AS python_version,NULL AS arrival_observed
         FROM visible c JOIN character_events e ON e.character=c.id
         LEFT JOIN character_level_times t ON t.event=e.id
         WHERE ?3 AND (c.owned OR e.account IS c.account_id) AND e.at>=unixepoch()-86400
           AND e.private_owner IS NULL AND e.kind NOT IN ('bot_start','bot_stop','no_progress','stall_sale','entitlement_ending','party_loot')
         UNION ALL
         SELECT g.rowid*2+1,coalesce(g.completed,g.created),c.id,c.name,c.server,'command',g.action,NULL,NULL,NULL,
-        {RECEIPT_STATUS},NULL,NULL,NULL,NULL,NULL,NULL,NULL
+        {RECEIPT_STATUS},NULL,NULL,NULL,NULL,NULL,NULL,NULL,g.arrival_observed
         FROM visible c JOIN gameplay_commands g ON g.target=c.id LEFT JOIN command_accounts a ON a.command=g.id
         WHERE ?4 AND (c.owned OR (a.command IS NOT NULL AND a.account IS c.account_id))
           AND (NOT {SHARED_PICK_RECEIPT} OR (c.owned AND g.actor=?1))
           AND coalesce(g.completed,g.created)>=unixepoch()-86400
         UNION ALL
         SELECT n.id-4503599627370496,n.at,c.id,c.name,c.server,'log',n.kind,n.label,n.amount,NULL,NULL,NULL,
-            n.category,n.x,n.y,n.sp,n.version,n.python_version
+            n.category,n.x,n.y,n.sp,n.version,n.python_version,NULL
         FROM visible c JOIN native_console_log n ON n.character=c.id AND n.owner=c.owner_id
             AND n.installation=c.installation_id AND n.account IS c.account_id
         JOIN sroster_installation i ON i.id=n.installation AND i.revoked_at IS NULL
@@ -156,6 +156,7 @@ pub async fn list(
                 if let Some(version) = r.get::<_,Option<String>>(16)? { row["version"] = json!(version); }
                 if let Some(python) = r.get::<_,Option<String>>(17)? { row["python_version"] = json!(python); }
             }
+            if let Some(observed) = r.get::<_,Option<bool>>(18)? { row["arrival_observed"] = json!(observed); }
             Ok(row)
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

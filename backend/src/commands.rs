@@ -48,6 +48,8 @@ pub struct Ack {
     server: String,
     name: String,
     success: bool,
+    #[serde(default)]
+    arrival_observed: bool,
 }
 
 #[derive(Deserialize)]
@@ -105,13 +107,14 @@ pub async fn list(
         let tx=db.transaction()?;
         let (owner,account):(i64,Option<i64>)=tx.query_row(&format!("SELECT c.owner_id,c.account_id FROM sroster_character c WHERE {VISIBLE} AND c.id=?2"),params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
         let mut q=tx.prepare(&format!("SELECT id,action,{RECEIPT_STATUS},
-            created,completed,parameters FROM gameplay_commands g WHERE target=?1 AND (?2 OR EXISTS
+            created,completed,parameters,arrival_observed FROM gameplay_commands g WHERE target=?1 AND (?2 OR EXISTS
               (SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS ?3))
               AND (NOT {SHARED_PICK_RECEIPT} OR (?2 AND g.actor=?4))
               AND (?5 IS NULL OR g.id=?5) ORDER BY rowid DESC LIMIT 20"))?;
         let receipt=filter.id.map(|id|id.to_string());
         let rows=q.query_map(params![id,user.id==owner,account,user.id,receipt],|r|Ok(json!({"id":r.get::<_,String>(0)?,"action":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,
-            "created":r.get::<_,i64>(3)?,"completed":r.get::<_,Option<i64>>(4)?,"parameters":stored_json(r.get(5)?)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            "created":r.get::<_,i64>(3)?,"completed":r.get::<_,Option<i64>>(4)?,"parameters":stored_json(r.get(5)?)?,
+            "arrival_observed":r.get::<_,bool>(6)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"commands":rows}))
     }).await?))
 }
@@ -292,16 +295,20 @@ pub async fn ack(
     Json(result): Json<Ack>,
 ) -> Result<StatusCode> {
     let hash = crate::telemetry::installation_hash(&headers)?;
+    if result.arrival_observed && !result.success {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Arrival requires successful gameplay readback."));
+    }
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (install, id) = target(&tx, &hash, &result.server, &result.name)?;
         let state = if result.success { "done" } else { "failed" };
         let action:Option<String> = tx.query_row(
-            "UPDATE gameplay_commands SET status=?1,completed=unixepoch()
+            "UPDATE gameplay_commands SET status=?1,completed=unixepoch(),arrival_observed=?7
              WHERE id=?2 AND target=?3 AND installation=?4 AND status='dispatched'
-                AND (action NOT IN (?5,?6) OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
+                AND (NOT ?7 OR (action='reverse_return' AND json_extract(parameters,'$.mode')='place' AND expires>unixepoch()))
+                AND (action NOT IN (?5,?6,'reverse_return') OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
                     ON c.id=?3 AND c.account_id IS a.account WHERE a.command=?2)) RETURNING action",
-            params![state, cmd, id, install, guild_donation::ACTION, guild_invite::ACTION], |r|r.get(0)
+            params![state, cmd, id, install, guild_donation::ACTION, guild_invite::ACTION, result.arrival_observed], |r|r.get(0)
         ).optional()?;
         if result.success {
             if let Some(action)=action.as_deref() {crate::history::command(&tx,id,&cmd,action)?;}
@@ -315,10 +322,10 @@ pub async fn ack(
             Some(_) => {},
             None => {
                 let already:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM gameplay_commands
-                    WHERE id=?1 AND target=?2 AND installation=?3 AND status=?4
-                    AND (action NOT IN (?5,?6) OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
+                    WHERE id=?1 AND target=?2 AND installation=?3 AND status=?4 AND arrival_observed=?7
+                    AND (action NOT IN (?5,?6,'reverse_return') OR EXISTS(SELECT 1 FROM command_accounts a JOIN sroster_character c
                         ON c.id=?2 AND c.account_id IS a.account WHERE a.command=?1)))",
-                    params![cmd,id,install,state,guild_donation::ACTION,guild_invite::ACTION],|r|r.get(0))?;
+                    params![cmd,id,install,state,guild_donation::ACTION,guild_invite::ACTION,result.arrival_observed],|r|r.get(0))?;
                 if !already{return Err(hidden());}
             }
         }

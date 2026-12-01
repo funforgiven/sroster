@@ -107,7 +107,7 @@ pub async fn receipts(
     }
     let receipts=app.db(move |db| {
         let tx=db.transaction()?;
-        let mut query=tx.prepare(&format!("SELECT g.id,c.id,g.action,{RECEIPT_STATUS}
+        let mut query=tx.prepare(&format!("SELECT g.id,c.id,g.action,{RECEIPT_STATUS},g.arrival_observed
             FROM gameplay_commands g JOIN sroster_character c ON c.id=g.target
             WHERE {} AND g.id=?2 AND (c.owner_id=?1 OR EXISTS(
               SELECT 1 FROM command_accounts a WHERE a.command=g.id AND a.account IS c.account_id))
@@ -115,7 +115,8 @@ pub async fn receipts(
         let mut results=Vec::new();
         for id in ids {
             if let Some(receipt)=query.query_row(params![viewer,id],|row|Ok(json!({"id":row.get::<_,String>(0)?,
-                "character":row.get::<_,i64>(1)?,"action":row.get::<_,String>(2)?,"status":row.get::<_,String>(3)?}))).optional()? {
+                "character":row.get::<_,i64>(1)?,"action":row.get::<_,String>(2)?,"status":row.get::<_,String>(3)?,
+                "arrival_observed":row.get::<_,bool>(4)?}))).optional()? {
                 results.push(receipt);
             }
         }

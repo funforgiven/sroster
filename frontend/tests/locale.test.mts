@@ -251,7 +251,7 @@ test("Console copy covers the command and receipt IDs used by the server", () =>
   assert.ok(statusCase);
   const calculatedStatuses = [...statusCase.matchAll(/THEN '([^']+)'/g)].map((match) => match[1]);
   assert.deepEqual(Object.keys(commandStatusCopy).sort(),
-    [...ids(storedStatuses), ...calculatedStatuses, "requestedInPhBot"].sort());
+    [...ids(storedStatuses), ...calculatedStatuses, "requestedInPhBot", "arrivalObserved"].sort());
 });
 
 test("Console formatting preserves native names, numeric zero, and publisher receipt meaning", () => {
@@ -273,6 +273,8 @@ test("Console formatting preserves native names, numeric zero, and publisher rec
     id: 5, at: 123, character: "Scout", source: "command", kind: "reverse_return", status: "done",
   };
   assert.equal(consoleMessage(command, "en"), "Reverse return · Requested in phBot");
+  assert.equal(consoleMessage({ ...command, arrival_observed: true }, "en"), "Reverse return · Arrival observed");
+  assert.equal(consoleMessage({ ...command, arrival_observed: true }, "tr"), "Ters dönüş · Varış gözlemlendi");
   assert.equal(consoleMessage({ ...command, kind: "sort_inventory" }, "en"), "Sort carried inventory · Confirmed by publisher");
   assert.equal(consoleMessage({ ...command, kind: "set_bot_notifications", status: "unconfirmed" }, "de"),
     "Bot-Benachrichtigungen speichern · Unbestätigt");

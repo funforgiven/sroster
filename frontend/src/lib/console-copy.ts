@@ -73,6 +73,8 @@ export const commandActionCopy = {
   start_trace: ["Trace", "Takip et", "Folgen", "Seguir", "Seguir"],
   stop_trace: ["Stop trace", "Takibi durdur", "Folgen beenden", "Dejar de seguir", "Parar de seguir"],
   reverse_return: ["Reverse return", "Ters dönüş", "Rückkehr umkehren", "Regreso inverso", "Retorno reverso"],
+  donate_guild_gp: ["Donate guild points", "Lonca puanı bağışla", "Gildenpunkte spenden", "Donar puntos al gremio", "Doar pontos à guilda"],
+  invite_guild_member: ["Invite guild member", "Loncaya davet et", "In die Gilde einladen", "Invitar al gremio", "Convidar para a guilda"],
   leave_party: ["Leave party", "Partiden ayrıl", "Gruppe verlassen", "Salir del grupo", "Sair do grupo"],
   job_suit_on: ["Put on job suit", "Meslek kıyafetini giy", "Berufskleidung anlegen", "Ponerse el traje de oficio", "Vestir traje de profissão"],
   job_suit_off: ["Take off job suit", "Meslek kıyafetini çıkar", "Berufskleidung ablegen", "Quitarse el traje de oficio", "Tirar traje de profissão"],
@@ -87,6 +89,8 @@ export const commandActionCopy = {
   set_attack: ["Save attack settings", "Saldırı ayarlarını kaydet", "Angriffseinstellungen speichern", "Guardar ajustes de ataque", "Salvar configurações de ataque"],
   set_town: ["Save town settings", "Şehir ayarlarını kaydet", "Stadteinstellungen speichern", "Guardar ajustes de ciudad", "Salvar configurações da cidade"],
   set_party: ["Save party settings", "Parti ayarlarını kaydet", "Gruppeneinstellungen speichern", "Guardar ajustes del grupo", "Salvar configurações do grupo"],
+  set_guild: ["Save guild settings", "Lonca ayarlarını kaydet", "Gildeneinstellungen speichern", "Guardar ajustes del gremio", "Salvar configurações da guilda"],
+  set_academy: ["Save academy settings", "Akademi ayarlarını kaydet", "Akademieeinstellungen speichern", "Guardar ajustes de la academia", "Salvar configurações da academia"],
   set_training: ["Save training settings", "Antrenman ayarlarını kaydet", "Trainingseinstellungen speichern", "Guardar ajustes de entrenamiento", "Salvar configurações de treino"],
   edit_training_area: ["Save training area", "Antrenman alanını kaydet", "Trainingsgebiet speichern", "Guardar zona de entrenamiento", "Salvar área de treino"],
   assign_training_script: ["Assign phBot script", "phBot betiğini ata", "phBot-Skript zuweisen", "Asignar script de phBot", "Atribuir script do phBot"],
@@ -118,4 +122,5 @@ export const commandStatusCopy = {
   expired: ["Expired", "Süresi doldu", "Abgelaufen", "Caducado", "Expirado"],
   unconfirmed: ["Unconfirmed", "Onaylanmadı", "Unbestätigt", "Sin confirmar", "Sem confirmação"],
   requestedInPhBot: ["Requested in phBot", "phBot’ta istendi", "In phBot angefordert", "Solicitado en phBot", "Solicitado no phBot"],
+  arrivalObserved: ["Arrival observed", "Varış gözlemlendi", "Ankunft beobachtet", "Llegada observada", "Chegada observada"],
 } satisfies Record<string, Translation>;

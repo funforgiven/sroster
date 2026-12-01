@@ -15,7 +15,7 @@ type NativeLog = {
   python_version?: string;
 };
 
-type Command = { source: "command"; kind: string; status: string };
+type Command = { source: "command"; kind: string; status: string; arrival_observed?: boolean };
 
 export type ConsoleEntry = { id: number; at: number; character: string } & (
   | (HistoryEvent & { source: "event" })
@@ -50,13 +50,18 @@ function nativeMessage(entry: NativeLog, locale: Locale): string {
   }
 }
 
+export function commandReceiptStatus(action: string, status: string, locale: Locale, arrived?: boolean): string {
+  const state = action === "reverse_return" && status === "done"
+    ? (arrived ? "arrivalObserved" : "requestedInPhBot")
+    : status;
+  return Object.hasOwn(commandStatusCopy, state)
+    ? copyFor(commandStatusCopy, locale)(state as keyof typeof commandStatusCopy) : state;
+}
+
 function commandMessage(entry: Command, locale: Locale): string {
   const action = Object.hasOwn(commandActionCopy, entry.kind)
     ? copyFor(commandActionCopy, locale)(entry.kind as keyof typeof commandActionCopy) : entry.kind;
-  const state = entry.kind === "reverse_return" && entry.status === "done" ? "requestedInPhBot" : entry.status;
-  const status = Object.hasOwn(commandStatusCopy, state)
-    ? copyFor(commandStatusCopy, locale)(state as keyof typeof commandStatusCopy) : state;
-  return `${action} · ${status}`;
+  return `${action} · ${commandReceiptStatus(entry.kind, entry.status, locale, entry.arrival_observed)}`;
 }
 
 export function consoleMessage(entry: ConsoleEntry, locale: Locale): string {
