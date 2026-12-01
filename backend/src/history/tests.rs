@@ -17,6 +17,9 @@ async fn native_stall_sales_follow_game_session_and_character_grants() {
         db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [installation])?;
         db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
         db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [owner_session])?;
+        db.execute_batch("INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(2,1,1,X'01');
+            INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+              VALUES('sale-device',2,'stall-endpoint','stall-browser','session',X'01','vapid','Fixture device',unixepoch());")?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
@@ -31,6 +34,20 @@ async fn native_stall_sales_follow_game_session_and_character_grants() {
         assert_eq!(response.status(), 200);
         serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 12000).await.unwrap()).unwrap()
     };
+    let inbox = async |viewer: &str| {
+        let response = api.clone().oneshot(Request::get("/api/alerts")
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 12000).await.unwrap()).unwrap()
+    };
+    let enable = api.clone().oneshot(Request::put("/api/alerts/settings")
+        .header("cookie", format!("sroster_session={friend}"))
+        .header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"revision":0,"in_app":true,"shared":true,"kinds":["stall_sale"]}).to_string()))
+        .unwrap()).await.unwrap();
+    assert_eq!(enable.status(), 200);
     let current = "a".repeat(32);
     let old = "b".repeat(32);
     let report = |time, enabled| json!({"version":1,"level":114,"server":"Legion","name":"Blade","at":time,
@@ -56,15 +73,25 @@ async fn native_stall_sales_follow_game_session_and_character_grants() {
     assert_eq!(rows[0]["stall_sale"]["listing"], Value::Null);
     assert_eq!(rows[1]["stall_sale"]["listing"]["total_gold"], "9007199254740993");
     assert!(rows.iter().all(|row| row.get("sale_session").is_none()));
+    let alerts = inbox(&friend).await;
+    assert_eq!(alerts["unread"], 2);
+    assert_eq!(alerts["alerts"][0]["stall_sale"], rows[0]["stall_sale"]);
+    assert_eq!(alerts["alerts"][1]["stall_sale"], rows[1]["stall_sale"]);
+    assert_eq!(inbox(&owner).await["unread"], 0);
     assert_eq!(read(&owner, "range=30d&q=Native%20item").await["events"].as_array().unwrap().len(), 1);
     let anonymous = api.clone().oneshot(Request::get("/api/history?kind=stall_sale")
         .body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(anonymous.status(), 401);
     app.db(|db| {
+        assert_eq!(db.query_row("SELECT count(*) FROM discord_alert_deliveries WHERE kind='stall_sale' AND state='queued'",
+            [], |r| r.get::<_,i64>(0))?, 2);
+        assert_eq!(db.query_row("SELECT count(*) FROM push_alert_deliveries WHERE kind='stall_sale' AND state='queued'",
+            [], |r| r.get::<_,i64>(0))?, 2);
         db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
         Ok(())
     }).await.unwrap();
     assert_eq!(read(&friend, "range=7d").await["events"], json!([]));
+    assert_eq!(inbox(&friend).await["unread"], 0);
     app.db(|db| {
         db.execute_batch("INSERT INTO sroster_gameaccount(server,number,owner_id) VALUES('Legion',18,1);
             UPDATE sroster_character SET account_id=(SELECT id FROM sroster_gameaccount WHERE number=18) WHERE id=1;")?;

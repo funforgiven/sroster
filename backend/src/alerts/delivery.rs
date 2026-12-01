@@ -1,5 +1,5 @@
 use super::{ITEM_WATCH, normalized_term, preferences, quiet};
-use crate::{db::Result, history::EVENT_PRIVACY, roster::VISIBLE};
+use crate::{db::Result, history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale}, roster::VISIBLE};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub(super) struct Source {
@@ -20,6 +20,7 @@ pub(super) enum Content {
         server: String,
         kind: String,
         amount: Option<i64>,
+        stall_sale: Option<StallSale>,
     },
 }
 
@@ -42,19 +43,23 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
             if kind != ITEM_WATCH && !rules.kinds.iter().any(|selected| selected == kind) {
                 return Ok(None);
             }
-            let sql = format!("SELECT c.id,c.name,c.server,e.amount,e.label FROM character_events e
+            let sql = format!("SELECT c.id,c.name,c.server,e.amount,e.label,{} FROM character_events e
                 JOIN sroster_character c ON c.id=e.character
-                WHERE e.id=?2 AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR (?3 AND e.account IS c.account_id AND {VISIBLE}))
+                LEFT JOIN stall_sales s ON s.event=e.id AND ?4='stall_sale'
+                WHERE e.id=?2 AND {EVENT_PRIVACY} AND {EVENT_ACCOUNT}
+                AND (c.owner_id=?1 OR (?3 AND e.account IS c.account_id AND {VISIBLE}))
                 AND NOT EXISTS(SELECT 1 FROM muted_group_alerts m WHERE m.player=?1 AND m.kind=?4 AND m.character=c.id)
                 AND (e.kind!='no_progress' OR (e.account IS c.account_id
                     AND unixepoch(c.received_at)>=unixepoch()-90
                     AND EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
-                    AND EXISTS(SELECT 1 FROM alert_no_progress_notices n WHERE n.event=e.id AND n.recipient=?1)))");
+                    AND EXISTS(SELECT 1 FROM alert_no_progress_notices n WHERE n.event=e.id AND n.recipient=?1)))",
+                StallSale::COLUMNS);
             let matched = db.query_row(
                 &sql, params![source.player,source.event,rules.shared,kind],
                 |r| Ok((Content::Event {
                     character:r.get(0)?, name:r.get(1)?, server:r.get(2)?, kind:kind.to_owned(),
                     amount: if matches!(kind, "level_up" | "no_progress") { r.get(3)? } else { None },
+                    stall_sale: StallSale::from_row(r, 5)?,
                 }, r.get::<_, Option<String>>(4)?)),
             ).optional()?;
             Ok(matched.filter(|(_, label)| {
@@ -92,6 +97,7 @@ pub(super) fn label(kind: &str) -> &str {
         "private_message" => "Private message received",
         "unique" => "Unique spawned",
         "alchemy" => "Alchemy finished",
+        "stall_sale" => "Stall sale",
         "rare_drop" => "Rare equipment drop",
         "drop" => "Equipment drop",
         "drop_weapons" => "Weapon drop",

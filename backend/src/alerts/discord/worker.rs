@@ -24,16 +24,23 @@ pub(super) fn payload(content: &Content, origin: &str) -> Value {
     let message = match content {
         Content::Test => "Sroster test alert. Discord delivery is working.".to_owned(),
         Content::Reminder => format!("A Sroster reminder is due. <{origin}/notifications>"),
-        Content::Event { character, name, server, kind, amount } => {
+        Content::Event { character, name, server, kind, amount, stall_sale } => {
             let measured = match (kind.as_str(), amount) {
                 ("no_progress", Some(minutes)) => format!(" for at least {minutes} min"),
                 (_, Some(level)) => format!(" · {level}"),
                 _ => String::new(),
             };
-            format!(
-                "{}{measured} · {} · {}\n<{origin}/characters/{character}>",
-                label(kind),markdown_name(name),markdown_name(server),
-            )
+            let title = format!("{}{measured} · {} · {}",label(kind),markdown_name(name),markdown_name(server));
+            if let Some(sale) = stall_sale {
+                let buyer = markdown_name(&sale.buyer);
+                let detail = sale.listing.as_ref().map_or_else(|| format!("Slot {}", sale.slot), |listing| {
+                    let item = listing.name.as_deref().map(markdown_name).unwrap_or_else(|| format!("Model {}", listing.model));
+                    format!("{item} × {} · {} gold", listing.quantity, listing.total_gold)
+                });
+                format!("{title}\n{detail} · Buyer {buyer}\n<{origin}/alerts>")
+            } else {
+                format!("{title}\n<{origin}/characters/{character}>")
+            }
         }
     };
     json!({"content":message,"allowed_mentions":{"parse":[]},"flags":4})
@@ -118,6 +125,34 @@ pub(crate) async fn run(app: App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stall_sale_uses_exact_details_and_suppresses_mentions() {
+        use crate::history::{StallSale, StallSaleListing};
+
+        let notification = payload(&Content::Event {
+            character: 19,
+            name: "Seller".into(),
+            server: "Fixture server".into(),
+            kind: "stall_sale".into(),
+            amount: None,
+            stall_sale: Some(StallSale {
+                slot: 2,
+                buyer: "@everyone".into(),
+                listing: Some(StallSaleListing {
+                    model: 731,
+                    name: Some("Fixture *item*".into()),
+                    quantity: 3,
+                    total_gold: 9_007_199_254_740_993,
+                }),
+            }),
+        }, "https://local.example");
+        assert!(notification["content"].as_str().unwrap().contains(
+            "Fixture \\*item\\* × 3 · 9007199254740993 gold · Buyer @everyone"
+        ));
+        assert!(notification["content"].as_str().unwrap().ends_with("<https://local.example/alerts>"));
+        assert_eq!(notification["allowed_mentions"]["parse"], json!([]));
+    }
 
     #[test]
     fn tracks_only_confirmed_sends_and_explicit_rate_limit_retries() {

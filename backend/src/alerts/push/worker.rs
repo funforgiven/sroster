@@ -19,7 +19,7 @@ fn payload(content: &Content) -> Value {
         Content::Event { character, kind, .. } => json!({
             "title":"Sroster alert",
             "body":label(kind),
-            "path":format!("/characters/{character}"),
+            "path":if kind == "stall_sale" { "/alerts".to_owned() } else { format!("/characters/{character}") },
         }),
     }
 }
@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn notification_summary_omits_character_identity_and_classifies_provider_responses() {
         let notification = payload(&Content::Event {
-            character:19,name:"Private name".into(),server:"Private server".into(),kind:"death".into(),amount:None,
+            character:19,name:"Private name".into(),server:"Private server".into(),kind:"death".into(),amount:None,stall_sale:None,
         });
         assert_eq!(notification["body"],"Died");
         assert_eq!(notification["path"],"/characters/19");

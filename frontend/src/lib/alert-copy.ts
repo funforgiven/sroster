@@ -22,6 +22,7 @@ export const alertKindCopy = {
   reminder: shellCopy.reminders,
   unique: ["Unique spawned", "Benzersiz canavar ortaya çıktı", "Einzigartiges Monster erschienen", "Apareció un monstruo único", "Um monstro único apareceu"],
   alchemy: ["Alchemy finished", "Simya tamamlandı", "Alchemie abgeschlossen", "Alquimia completada", "Alquimia concluída"],
+  stall_sale: ["Stall sale", "Tezgâh satışı", "Standverkauf", "Venta del puesto", "Venda da banca"],
   rare_drop: ["Rare equipment drop", "Nadir ekipman düştü", "Seltene Ausrüstung erbeutet", "Se obtuvo equipo raro", "Equipamento raro obtido"],
   drop: ["Standard equipment drop", "Normal ekipman düştü", "Normale Ausrüstung erbeutet", "Se obtuvo equipo normal", "Equipamento comum obtido"],
   drop_weapons: ["Weapon drop", "Silah düştü", "Waffe erbeutet", "Se obtuvo un arma", "Arma obtida"],

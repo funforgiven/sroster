@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 pub(crate) const EVENT_PRIVACY: &str = "(e.private_owner IS NULL OR (
     e.private_owner=?1 AND c.owner_id=?1 AND e.account IS c.account_id))";
+pub(crate) const EVENT_ACCOUNT: &str = "(e.kind!='stall_sale' OR e.account IS c.account_id)";
 
 fn message_arrival(kind: &str) -> bool {
     matches!(kind, "private_message" | "gm_message")
@@ -139,22 +140,48 @@ struct Event {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct StallSale {
-    slot: u8,
-    buyer: String,
-    listing: Option<StallSaleListing>,
+pub(crate) struct StallSale {
+    pub(crate) slot: u8,
+    pub(crate) buyer: String,
+    pub(crate) listing: Option<StallSaleListing>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct StallSaleListing {
-    model: u32,
-    name: Option<String>,
-    quantity: u16,
-    total_gold: i64,
+pub(crate) struct StallSaleListing {
+    pub(crate) model: u32,
+    pub(crate) name: Option<String>,
+    pub(crate) quantity: u16,
+    pub(crate) total_gold: i64,
 }
 
 impl StallSale {
+    pub(crate) const COLUMNS: &str = "s.slot,s.buyer,s.model,s.name,s.quantity,s.total_gold";
+
+    pub(crate) fn from_row(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Option<Self>> {
+        let Some(slot) = row.get::<_, Option<u8>>(first)? else {
+            return Ok(None);
+        };
+        let listing = if let Some(model) = row.get::<_, Option<u32>>(first + 2)? {
+            Some(StallSaleListing {
+                model,
+                name: row.get(first + 3)?,
+                quantity: row.get(first + 4)?,
+                total_gold: row.get(first + 5)?,
+            })
+        } else {
+            None
+        };
+        Ok(Some(Self { slot, buyer: row.get(first + 1)?, listing }))
+    }
+
+    pub(crate) fn view(&self) -> Value {
+        let listing = self.listing.as_ref().map(|i| {
+            json!({"model":i.model,"name":i.name,"quantity":i.quantity,"total_gold":i.total_gold.to_string()})
+        });
+        json!({"slot":self.slot,"buyer":self.buyer,"listing":listing})
+    }
+
     fn valid(&self) -> bool {
         self.slot < 10 && label(&self.buyer, 120) && self.listing.as_ref().is_none_or(|listing| {
             listing.model != 0 && listing.quantity != 0 && listing.total_gold >= 0
@@ -464,12 +491,12 @@ pub async fn list(
     };
     let kind = kind.to_string();
     let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model,
-        s.slot,s.buyer,s.model,s.name,s.quantity,CAST(s.total_gold AS TEXT)
+        {}
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         LEFT JOIN alchemy_attempts a ON a.event=e.id
         LEFT JOIN stall_sales s ON s.event=e.id
         WHERE {VISIBLE} AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
-        AND (e.kind!='stall_sale' OR e.account IS c.account_id)
+        AND {EVENT_ACCOUNT}
         AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
         AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop'))
         OR (?6='deaths' AND e.kind IN ('death','transport_death'))
@@ -481,7 +508,7 @@ pub async fn list(
         AND (?7 IS NULL OR (EXISTS(SELECT 1 FROM history_mark_targets mt WHERE mt.mark=?7
             AND mt.character=e.character AND mt.account IS e.account AND mt.account IS c.account_id)
             AND NOT EXISTS(SELECT 1 FROM history_mark_existing mx WHERE mx.mark=?7 AND mx.event=e.id)))
-        ORDER BY e.at DESC,e.id DESC");
+        ORDER BY e.at DESC,e.id DESC", StallSale::COLUMNS);
     let data=app.db(move|db|{
         let tx=db.transaction()?;
         let mark=f.mark.map(|id|id.to_string());
@@ -493,10 +520,10 @@ pub async fn list(
         let mut next=None;
         while let Some(row)=rows.next()?{
             let name:String=row.get(7)?;let category:String=row.get(2)?;let description:Option<String>=row.get(3)?;
-            let buyer:Option<String>=row.get(17)?;
-            let sale_name:Option<String>=row.get(19)?;
+            let stall_sale = StallSale::from_row(row, 16)?;
             let search=format!("{} {} {} {} {}",name,category,description.as_deref().unwrap_or(""),
-                buyer.as_deref().unwrap_or(""),sale_name.as_deref().unwrap_or("")).to_lowercase();
+                stall_sale.as_ref().map_or("", |sale| sale.buyer.as_str()),
+                stall_sale.as_ref().and_then(|sale| sale.listing.as_ref()?.name.as_deref()).unwrap_or("")).to_lowercase();
             if !q.is_empty()&&!search.contains(&q){continue;}
             let amount:Option<i64>=row.get(4)?;
             if !item.is_empty() && !description.as_deref().unwrap_or("").to_lowercase().contains(&item)
@@ -521,20 +548,8 @@ pub async fn list(
                 if let Some(facts) = facts { item["facts"] = facts; }
                 item
             });
-            let stall_sale = if let Some(buyer) = buyer {
-                let model: Option<u32> = row.get(18)?;
-                let listing = if let Some(model) = model {
-                    Some(json!({"model":model,"name":sale_name,"quantity":row.get::<_,u16>(20)?,
-                        "total_gold":row.get::<_,String>(21)?}))
-                } else {
-                    None
-                };
-                Some(json!({"slot":row.get::<_,u8>(16)?,"buyer":buyer,"listing":listing}))
-            } else {
-                None
-            };
             events.push(json!({"id":id,"at":at,"kind":category,"label":description,"amount":amount,"drop_item":drop_item,
-                "alchemy_attempt":alchemy_attempt,"stall_sale":stall_sale,
+                "alchemy_attempt":alchemy_attempt,"stall_sale":stall_sale.as_ref().map(StallSale::view),
                 "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
         }
         Ok(json!({"events":events,"next":next}))

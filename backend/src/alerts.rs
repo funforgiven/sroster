@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    history::EVENT_PRIVACY,
+    history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale},
     roster::VISIBLE,
 };
 
@@ -41,6 +41,7 @@ const KINDS: &[&str] = &[
     "private_message",
     "unique",
     "alchemy",
+    "stall_sale",
     "rare_drop",
     "drop",
     "drop_weapons",
@@ -219,9 +220,10 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
     Ok(())
 }
 
+// The account predicate is also checked when reading or dispatching a receipt.
 const EVENT_RECIPIENTS: &str = "WITH source AS (
         SELECT e.id,e.at,e.account,e.kind,e.private_owner,c.id AS character,c.owner_id,c.account_id FROM character_events e
-        JOIN sroster_character c ON c.id=e.character WHERE e.id=?1
+        JOIN sroster_character c ON c.id=e.character WHERE e.id=?1 AND (e.kind!='stall_sale' OR e.account IS c.account_id)
     ), recipients AS (
         SELECT s.owner_id AS recipient FROM source s WHERE s.kind!='no_progress'
           AND (s.private_owner IS NULL OR (s.private_owner=s.owner_id AND s.account IS s.account_id))
@@ -253,7 +255,8 @@ fn deliver(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -
 
 fn visible() -> String {
     format!(
-        "a.recipient=?1 AND (a.event IS NULL OR ({VISIBLE} AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR e.account IS c.account_id)))"
+        "a.recipient=?1 AND (a.event IS NULL OR ({VISIBLE} AND {EVENT_PRIVACY} AND {EVENT_ACCOUNT}
+            AND (c.owner_id=?1 OR e.account IS c.account_id)))"
     )
 }
 const SOURCES: &str = "FROM gameplay_alerts a LEFT JOIN character_events e ON e.id=a.event LEFT JOIN sroster_character c ON c.id=e.character";
@@ -265,8 +268,9 @@ pub async fn inbox(State(app): State<App>, headers: HeaderMap) -> Result<Json<Va
         let scope=visible();
         let unread:i64=tx.query_row(&format!("SELECT count(*) {SOURCES} WHERE {scope} AND a.read_at IS NULL"),[user.id],|r|r.get(0))?;
         let mut query=tx.prepare(&format!("SELECT a.id,a.kind,a.at,a.read_at IS NOT NULL,c.id,c.name,c.server,e.label,e.amount,
-            p.region,p.x,p.y,p.zone {SOURCES} LEFT JOIN map_event_positions p ON p.event=e.id
-            WHERE {scope} ORDER BY a.at DESC,a.id DESC LIMIT 100"))?;
+            p.region,p.x,p.y,p.zone,{} {SOURCES}
+            LEFT JOIN map_event_positions p ON p.event=e.id LEFT JOIN stall_sales s ON s.event=e.id AND a.kind='stall_sale'
+            WHERE {scope} ORDER BY a.at DESC,a.id DESC LIMIT 100", StallSale::COLUMNS))?;
         let rows=query.query_map([user.id],|r|{
             let position = match (r.get::<_,Option<i64>>(9)?,r.get::<_,Option<f64>>(10)?,r.get::<_,Option<f64>>(11)?) {
                 (Some(region),Some(x),Some(y)) => {
@@ -278,9 +282,11 @@ pub async fn inbox(State(app): State<App>, headers: HeaderMap) -> Result<Json<Va
                 }
                 _ => None,
             };
+            let stall_sale = StallSale::from_row(r, 13)?;
             Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?,
                 "read":r.get::<_,bool>(3)?,"character":r.get::<_,Option<i64>>(4)?,"name":r.get::<_,Option<String>>(5)?,"server":r.get::<_,Option<String>>(6)?,
-                "label":r.get::<_,Option<String>>(7)?,"amount":r.get::<_,Option<i64>>(8)?,"position":position}))
+                "label":r.get::<_,Option<String>>(7)?,"amount":r.get::<_,Option<i64>>(8)?,"position":position,
+                "stall_sale":stall_sale.as_ref().map(StallSale::view)}))
         })?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"unread":unread,"alerts":rows}))
     }).await?))

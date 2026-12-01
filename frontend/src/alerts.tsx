@@ -6,6 +6,7 @@ import { Popover } from "@base-ui/react/popover";
 import { Bell } from "lucide-react";
 import { api, post } from "./lib/api";
 import { alertAge, alertCopy, alertKindLabel, alertLocation, alertTitle, type AlertPosition } from "./lib/alert-copy";
+import { describeStallSale, type StallSale } from "./lib/history-events";
 import { Button, buttonVariants } from "./components/ui/button";
 import { PageTour } from "./guided-tours";
 import { QuietHours } from "./quiet-hours";
@@ -35,11 +36,12 @@ type Alert = {
   label: string | null;
   amount: number | null;
   position?: AlertPosition | null;
+  stall_sale?: StallSale | null;
 };
 const triggerGroups = [
   ["stopped", ["offline", "game_disconnect", "back_in_game", "observed_bot_stop", "no_progress", "death", "repeated_deaths", "transport_death"]],
   ["people", ["gm", "gm_message", "private_message", "attack", "hunter", "thief"]],
-  ["progress", ["level_up", "unique", "alchemy"]],
+  ["progress", ["level_up", "unique", "alchemy", "stall_sale"]],
   ["drops", ["rare_drop", "drop_weapons", "drop_armor", "drop_shields", "drop_accessories", "drop"]],
 ] as const;
 const settingsKey = ["alert-settings"],
@@ -99,6 +101,7 @@ export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
                   {!alert.read && <small>{t("unread")}</small>}
                 </div>
                 {alert.label && <p>{alert.label}</p>}
+                {alert.stall_sale && <p>{describeStallSale(alert.stall_sale, locale)}</p>}
                 <small>
                   {alert.character && `${alert.name} · ${alert.server} · `}
                   <time dateTime={new Date(alert.at * 1000).toISOString()}>{alertAge(alert.at, now, locale)}</time>
@@ -298,6 +301,7 @@ export function Alerts({ csrf }: { csrf: string }) {
                   </p>
                 )}
                 {a.label && <p>{a.label}</p>}
+                {a.stall_sale && <p>{describeStallSale(a.stall_sale, locale)}</p>}
                 {a.position && <p>{alertLocation(a.position, locale)}</p>}
                 <time dateTime={new Date(a.at * 1000).toISOString()}>
                   {new Date(a.at * 1000).toLocaleString(locale)}
