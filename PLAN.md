@@ -332,6 +332,8 @@ The 3D settings dialog translates Video, Names and Viewer controls, option capti
 
 Masteries, the skill tree, learned skills and skill book tables, and the auto-leveling editor use the saved language. Names, native categories and the saved ordering come from the report. Verify an expanded tree, a pending review and a changed order across a language switch. Check missing and unassigned books, stale reports and the save receipt.
 
+Active Quests, the quest catalog, bulk selection, native description dialog, rule review and walk-script picker use the saved language. Quest IDs, descriptions, names and script choices retain the reported values. Character activity timestamps and Pet views also use the locale, including the compact Overview panel and empty and unavailable states. Verify locale changes preserve filters, quest selections, the current review, the pet tab and the profile section keys. Check selection failures and stale reports in all five languages.
+
 Continue the source audit across the roster and Overview layout editors, sharing dialogs, the remaining character controls and public pages. Audit remaining client errors, phBot action receipts and exported outputs. Review both literal strings and labels built from application metadata. The final pass must cover desktop and phone in all five languages, switch locale with a draft, modal and active filters, and check failed requests and release-only output. The locale regressions are written and reserved for that pass.
 
 #### Alerts and gameplay notifications localization — 2026-12-01

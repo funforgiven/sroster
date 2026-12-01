@@ -4,6 +4,8 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
+import { questCopy } from "./lib/quest-copy";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { RequestErrorText } from "./request-error-text";
@@ -20,9 +22,8 @@ type CatalogPage<Row = CatalogQuest> = {
   script_choices: { id: string; label: string }[] | null;
   bulk_selection: boolean;
 };
-const columns = { id: "ID", name: "Name", npc: "NPC", monster: "Monster", level: "Level",
-  enabled: "Enabled", return_scroll: "Return", script: "Script" };
-type Sort = keyof typeof columns;
+const columns = ["id", "name", "npc", "monster", "level", "enabled", "return_scroll", "script"] as const;
+type Sort = (typeof columns)[number];
 const editableFlags = ["enabled", "return_scroll"] as const;
 type Flag = (typeof editableFlags)[number];
 export type Changes = Partial<Record<Flag, boolean>>;
@@ -33,7 +34,7 @@ type SaveRequest = { action: "edit_quest_rules"; request_id: string; parameters:
   changes: Changes; script?: ScriptEdit;
 } & ({ quests: { id: number; code: string }[] } | { quest_ids: number[] }) };
 type SelectionMode = "replace" | "add" | "remove";
-type SelectionLoad = { key: string; error?: string };
+type SelectionLoad = { key: string; error?: Error | "catalogChanged" | "rangeGone" | "selectionFailed" };
 type ScriptPicker = { scope: string; targets: QuestSelection[]; chosen: string };
 const legacySelectionLimit = 100;
 const catalogSelectionLimit = 8192;
@@ -62,7 +63,7 @@ export function useQuestCatalog(id: string, filter: Record<string, string>, char
   });
 }
 
-function flagLabel(value: boolean | null | undefined, trueLabel = "Yes", falseLabel = "No") {
+function flagLabel(value: boolean | null | undefined, trueLabel: string, falseLabel: string) {
   return value == null ? "—" : value ? trueLabel : falseLabel;
 }
 
@@ -98,6 +99,8 @@ export function useQuestRuleSave({ id, character, csrf, canWrite }: QuestEditorP
 }
 
 export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
+  const t = useCopy(questCopy);
+  const locale = useLocale();
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>("id");
@@ -175,16 +178,20 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
       );
       if (controller.signal.aborted) return;
       if (!results.bulk_selection || JSON.stringify([results.edit_profile, results.revision, results.rules_revision]) !== scope) {
-        throw new Error("The quest catalog changed. Refresh it before selecting again.");
+        setSelectionLoad({ key: listing, error: "catalogChanged" });
+        return;
       }
       const rows = range ? questRange(results.rows, range.start, range.end) : results.rows;
-      if (rows === null) throw new Error("The selected range is no longer available.");
+      if (rows === null) {
+        setSelectionLoad({ key: listing, error: "rangeGone" });
+        return;
+      }
       setRows(rows, range?.mode ?? "replace");
       if (!range) setAnchor(null);
       setSelectionLoad(null);
     } catch (error) {
       if (!controller.signal.aborted) {
-        setSelectionLoad({ key: listing, error: error instanceof Error ? error.message : "Quest selection failed." });
+        setSelectionLoad({ key: listing, error: error instanceof Error ? error : "selectionFailed" });
       }
     } finally {
       if (selectionRead.current === controller) {
@@ -252,66 +259,66 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
     setOffset(0);
   }
   return <section className="panel stack">
-    <h2>Quest catalog</h2>
+    <h2>{t("title")}</h2>
     <form className="actions" onSubmit={applySearch}>
-      <label>Search quests
-        <input value={draft} maxLength={160} placeholder="Name, NPC, monster or ID"
+      <label>{t("searchQuests")}
+        <input value={draft} maxLength={160} placeholder={t("query")}
           onChange={(event) => setDraft(event.target.value)} />
       </label>
-      <Button type="submit">Search</Button>
+      <Button type="submit">{t("search")}</Button>
       <Button type="button" variant="outline" disabled={!draft && !search} onClick={() => {
         cancelSelectionRead();
         setDraft("");
         setSearch("");
         setOffset(0);
-      }}>Clear</Button>
+      }}>{t("clear")}</Button>
       <Button type="button" variant="outline" disabled={catalog.isFetching}
-        onClick={() => void catalog.refetch()}>Update</Button>
+        onClick={() => void catalog.refetch()}>{t("update")}</Button>
     </form>
     {catalog.error ? <p role="alert"><RequestErrorText error={catalog.error} /></p>
-      : !page ? <p role="status">Loading quest catalog…</p>
-      : page.status === "waiting" ? <p role="status">Waiting for the catalog from this publisher.</p>
-      : page.status === "unavailable" ? <p>Quest catalog unavailable for this character.</p>
+      : !page ? <p role="status">{t("loading")}</p>
+      : page.status === "waiting" ? <p role="status">{t("waiting")}</p>
+      : page.status === "unavailable" ? <p>{t("unavailableCatalog")}</p>
       : <>
-        <p className="muted">{page.total.toLocaleString()} {page.total === 1 ? "quest" : "quests"}
-          {!page.fresh && " · Last observed, reporter stale"}</p>
-        {scope !== null && <div className="actions" aria-label="Quest selection">
+        <p className="muted">{t(page.total === 1 ? "oneQuest" : "manyQuests", { count: page.total.toLocaleString(locale) })}
+          {!page.fresh && ` · ${t("stale")}`}</p>
+        {scope !== null && <div className="actions" aria-label={t("selection")}>
           <Button variant="outline" disabled={save.blocked || !unselectedRows.length
             || selected.length + unselectedRows.length > selectionLimit}
-            onClick={() => select(unselectedRows, "add")}>Select page</Button>
+            onClick={() => select(unselectedRows, "add")}>{t("selectPage")}</Button>
           {bulkSelection && <Button variant="outline" disabled={save.blocked || selecting || page.total === 0}
-            aria-keyshortcuts="Control+A Meta+A" onClick={() => void selectResults()}>Select all results</Button>}
+            aria-keyshortcuts="Control+A Meta+A" onClick={() => void selectResults()}>{t("selectAll")}</Button>}
           <Button variant="outline" disabled={save.blocked || (!selected.length && !selecting)} onClick={() => {
             cancelSelectionRead();
             setEditing(null);
             setAnchor(null);
-          }}>Clear selection</Button>
-          {selected.length > 0 && <span role="status">{selected.length.toLocaleString()} selected</span>}
-          {selecting && <span role="status">Selecting quests…</span>}
-          {load?.error && <span role="alert">{load.error}</span>}
+          }}>{t("clearSelection")}</Button>
+          {selected.length > 0 && <span role="status">{t("selected", { count: selected.length.toLocaleString(locale) })}</span>}
+          {selecting && <span role="status">{t("selecting")}</span>}
+          {load?.error && <span role="alert">{load.error instanceof Error ? <RequestErrorText error={load.error} /> : t(load.error)}</span>}
         </div>}
         {activeEdit && selected.length > 0 && <div className="stack">
           <div className="actions">
-            {editableFlags.map((flag) => <label key={flag}>{columns[flag]}{" "}<select
+            {editableFlags.map((flag) => <label key={flag}>{t(flag)}{" "}<select
               value={String(activeEdit.changes[flag] ?? "")} onChange={(event) => editFlag(flag, event.target.value)}
               disabled={save.blocked || selected.some((row) => row.automation?.[flag] == null)}>
-              <option value="">Keep current</option><option value="true">Yes</option><option value="false">No</option>
+              <option value="">{t("keepCurrent")}</option><option value="true">{t("yes")}</option><option value="false">{t("no")}</option>
             </select></label>)}
-            {(scriptAvailable || activeEdit.script) && <label>Walk script{" "}<select value={activeEdit.script ?? ""}
+            {(scriptAvailable || activeEdit.script) && <label>{t("script")}{" "}<select value={activeEdit.script ?? ""}
               disabled={save.blocked} onChange={(event) => {
                 setEditing({ ...activeEdit, script: event.target.value || undefined, review: false });
               }}>
-              <option value="">Keep current</option>
+              <option value="">{t("keepCurrent")}</option>
               {activeEdit.script && activeEdit.script !== "clear" && !scriptChoice
-                && <option value={activeEdit.script} disabled>Selected script unavailable</option>}
-              <option value="clear" disabled={!canClearScript}>Clear assignment</option>
+                && <option value={activeEdit.script} disabled>{t("scriptGone")}</option>}
+              <option value="clear" disabled={!canClearScript}>{t("clearAssignment")}</option>
               {scriptChoices?.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
             </select></label>}
             {!activeEdit.review && <Button disabled={!changed || save.blocked || selecting}
-              onClick={() => setEditing({ ...activeEdit, review: true })}>Review changes</Button>}
+              onClick={() => setEditing({ ...activeEdit, review: true })}>{t("reviewChanges")}</Button>}
           </div>
           {activeEdit.review && <QuestChangeReview character={character} profile={editProfile ?? ""}
-            rows={selected} changes={activeEdit.changes} scriptLabel={scriptEdit ? scriptChoice?.label ?? "None" : undefined}
+            rows={selected} changes={activeEdit.changes} scriptLabel={scriptEdit ? scriptChoice?.label ?? t("none") : undefined}
             blocked={!changed || save.blocked || selecting} confirm={confirm}
             close={() => setEditing({ ...activeEdit, review: false })} />}
         </div>}
@@ -321,11 +328,11 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
             void selectResults();
           }
         }}>
-          <thead><tr>{scope !== null && <th scope="col">Select</th>}{(Object.keys(columns) as Sort[]).map((column) => (
+          <thead><tr>{scope !== null && <th scope="col">{t("select")}</th>}{columns.map((column) => (
             <th key={column} scope="col" aria-sort={sort === column ? direction === "asc" ? "ascending" : "descending" : undefined}>
-              <button type="button" className="item-name" onClick={() => changeSort(column)}>{columns[column]}</button>
+              <button type="button" className="item-name" onClick={() => changeSort(column)}>{t(column)}</button>
             </th>
-          ))}<th scope="col">Actions</th></tr></thead>
+          ))}<th scope="col">{t("actions")}</th></tr></thead>
           <tbody>{page.rows.map((quest) => {
             const isSelected = activeEdit?.rows.has(quest.id) ?? false;
             const menu = openMenu?.id === quest.id ? openMenu : null;
@@ -337,7 +344,7 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
                 event.preventDefault();
                 openRowMenu(quest, event.target instanceof Element ? event.target : event.currentTarget);
               }}>
-              {scope !== null && <td><input type="checkbox" aria-label={`Select ${quest.name} (${quest.id})`}
+              {scope !== null && <td><input type="checkbox" aria-label={t("selectQuest", { name: quest.name, id: String(quest.id) })}
                 checked={isSelected}
                 disabled={save.blocked || !canSelect(quest)
                   || (selected.length >= selectionLimit && !isSelected)}
@@ -355,9 +362,9 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
                   selectRow(quest, "shiftKey" in native && native.shiftKey === true, extend, event.target.checked);
                 }} /></td>}
               <td>{quest.id}</td><th scope="row" title={quest.code}>{quest.name}</th>
-              <td>{targetLabel(quest.npcs) || "—"}</td><td>{targetLabel(quest.monsters) || "—"}</td><td>{quest.level ?? "—"}</td>
-              <td>{flagLabel(quest.automation?.enabled)}</td><td>{flagLabel(quest.automation?.return_scroll)}</td>
-              <td>{flagLabel(quest.automation?.has_script, "Assigned", "None")}</td>
+              <td>{targetLabel(quest.npcs) || "—"}</td><td>{targetLabel(quest.monsters) || "—"}</td><td>{quest.level?.toLocaleString(locale) ?? "—"}</td>
+              <td>{flagLabel(quest.automation?.enabled, t("yes"), t("no"))}</td><td>{flagLabel(quest.automation?.return_scroll, t("yes"), t("no"))}</td>
+              <td>{flagLabel(quest.automation?.has_script, t("assigned"), t("none"))}</td>
               <td><QuestRowMenu quest={quest} open={menu !== null} anchor={menu?.anchor} onOpenChange={(open) => {
                 if (open) openRowMenu(quest);
                 else setOpenMenu((current) => current?.id === quest.id ? null : current);
@@ -369,16 +376,15 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
                 onFlag={(flag, value) => reviewRows(targets, { [flag]: value })} /></td>
             </tr>;
           })}</tbody>
-        </table></div> : <p>{search ? "No quests match this search."
-          : offset ? "No quests on this page." : "No quests reported in this catalog."}</p>}
+        </table></div> : <p>{t(search ? "noMatch" : offset ? "noPage" : "noReported")}</p>}
         {(offset > 0 || page.next_offset !== null) && <div className="actions">
-          <Button variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</Button>
-          {page.rows.length > 0 && <span>{offset + 1}–{offset + page.rows.length} of {page.total}</span>}
+          <Button variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>{t("previous")}</Button>
+          {page.rows.length > 0 && <span>{t("range", { from: (offset + 1).toLocaleString(locale), to: (offset + page.rows.length).toLocaleString(locale), total: page.total.toLocaleString(locale) })}</span>}
           <Button variant="outline" disabled={page.next_offset === null}
-            onClick={() => { if (page.next_offset !== null) setOffset(page.next_offset); }}>Next</Button>
+            onClick={() => { if (page.next_offset !== null) setOffset(page.next_offset); }}>{t("next")}</Button>
         </div>}
       </>}
-    {canWrite && <ProfileSaveFeedback save={save} label="Quest rule save" />}
+    {canWrite && <ProfileSaveFeedback save={save} label={t("save")} />}
     <QuestDetails id={id} character={character} quest={details} close={() => setDetailsId(null)} />
     <QuestScriptPicker picker={picker} choices={scriptChoices} blocked={save.blocked}
       choose={(chosen) => { if (picker) setScriptPicker({ ...picker, chosen }); }}
@@ -391,20 +397,23 @@ export function QuestChangeReview({ character, profile, rows, changes, scriptLab
   character: Character; profile: string; rows: QuestSelection[]; changes: Changes; scriptLabel?: string;
   blocked: boolean; confirm: () => void; close: () => void;
 }) {
+  const t = useCopy(questCopy);
+  const locale = useLocale();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
-  return <section aria-label="Review quest changes" className="stack">
-    <h3 ref={heading} tabIndex={-1}>Review quest changes</h3>
-    <p>Save to {character.name} on {character.server} with {profileLabel(profile)} active.</p>
+  return <section aria-label={t("review")} className="stack">
+    <h3 ref={heading} tabIndex={-1}>{t("review")}</h3>
+    <p>{t("saveTo", { name: character.name, server: character.server, profile: profileLabel(profile, locale) })}</p>
     <ul className="quest-review-rows">{rows.map((row) => <li key={row.id}>{row.name} ({row.id})
       {editableFlags.map((flag) => changes[flag] === undefined ? null : <span key={flag}>
-        {` · ${columns[flag]} ${flagLabel(row.automation?.[flag])} → ${flagLabel(changes[flag])}`}
+        {" · "}{t("change", { field: t(flag), before: flagLabel(row.automation?.[flag], t("yes"), t("no")),
+          after: flagLabel(changes[flag], t("yes"), t("no")) })}
       </span>)}
-      {scriptLabel !== undefined && <span>{` · Script ${flagLabel(row.automation?.has_script, "Assigned", "None")} → ${scriptLabel}`}</span>}
+      {scriptLabel !== undefined && <span>{" · "}{t("change", { field: t("script"), before: flagLabel(row.automation?.has_script, t("assigned"), t("none")), after: scriptLabel })}</span>}
     </li>)}</ul>
     <div className="actions">
-      <Button disabled={blocked} onClick={confirm}>Confirm save</Button>
-      <Button variant="outline" onClick={close}>Cancel review</Button>
+      <Button disabled={blocked} onClick={confirm}>{t("confirm")}</Button>
+      <Button variant="outline" onClick={close}>{t("cancelReview")}</Button>
     </div>
   </section>;
 }
@@ -413,21 +422,22 @@ export function QuestScriptPicker({ picker, choices, blocked, choose, review, cl
   picker: Pick<ScriptPicker, "targets" | "chosen"> | null; choices?: CatalogPage["script_choices"]; blocked: boolean;
   choose: (chosen: string) => void; review: () => void; close: () => void;
 }) {
+  const t = useCopy(questCopy);
+  const locale = useLocale();
   return <Dialog.Root open={picker !== null} onOpenChange={(open) => { if (!open) close(); }}>
     <Dialog.Portal>
       <Dialog.Backdrop className="pin-backdrop" />
       <Dialog.Popup className="panel pin-dialog stack">
-        <Dialog.Title>Walk script</Dialog.Title>
+        <Dialog.Title>{t("script")}</Dialog.Title>
         {picker && <>
-          <Dialog.Description>Choose a script configured on the phBot PC for the {picker.targets.length.toLocaleString()}
-            {picker.targets.length === 1 ? " selected quest." : " selected quests."}</Dialog.Description>
-          <label>Walk script{" "}<select value={picker.chosen} onChange={(event) => choose(event.target.value)}>
-            <option value="">Choose a script</option>
+          <Dialog.Description>{t(picker.targets.length === 1 ? "scriptHelpOne" : "scriptHelpMany", { count: picker.targets.length.toLocaleString(locale) })}</Dialog.Description>
+          <label>{t("script")}{" "}<select value={picker.chosen} onChange={(event) => choose(event.target.value)}>
+            <option value="">{t("chooseScript")}</option>
             {choices?.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
           </select></label>
           <div className="actions">
-            <Button disabled={blocked || !choices?.some((choice) => choice.id === picker.chosen)} onClick={review}>Review changes</Button>
-            <Dialog.Close render={<Button variant="outline" />}>Cancel</Dialog.Close>
+            <Button disabled={blocked || !choices?.some((choice) => choice.id === picker.chosen)} onClick={review}>{t("reviewChanges")}</Button>
+            <Dialog.Close render={<Button variant="outline" />}>{t("cancel")}</Dialog.Close>
           </div>
         </>}
       </Dialog.Popup>
@@ -443,6 +453,7 @@ export function QuestRowMenu({ quest, open, anchor, onOpenChange, onView, active
   canPickScript: boolean; canClearScript: boolean; onScript: () => void; onClearScript: () => void;
   onFlag: (flag: Flag, value: boolean) => void;
 }) {
+  const t = useCopy(questCopy);
   const triggerId = useId();
   function cannotSet(flag: Flag, value: boolean) {
     return pending || targets.some((row) => row.automation?.[flag] == null)
@@ -450,34 +461,34 @@ export function QuestRowMenu({ quest, open, anchor, onOpenChange, onView, active
   }
   const automation = <>
     <Menu.Item className="theme-menu-item" disabled={cannotSet("enabled", true)}
-      onClick={() => onFlag("enabled", true)}>Enable</Menu.Item>
+      onClick={() => onFlag("enabled", true)}>{t("enable")}</Menu.Item>
     <Menu.Item className="theme-menu-item" disabled={cannotSet("return_scroll", true)}
-      onClick={() => onFlag("return_scroll", true)}>Use Return Scroll</Menu.Item>
+      onClick={() => onFlag("return_scroll", true)}>{t("useReturn")}</Menu.Item>
     <Menu.Item className="theme-menu-item" disabled={pending || !canPickScript}
-      onClick={onScript}>Set Walk Script…</Menu.Item>
+      onClick={onScript}>{t("setScript")}</Menu.Item>
     <Menu.Item className="theme-menu-item" disabled={cannotSet("enabled", false)}
-      onClick={() => onFlag("enabled", false)}>Disable</Menu.Item>
+      onClick={() => onFlag("enabled", false)}>{t("disable")}</Menu.Item>
     <Menu.Item className="theme-menu-item" disabled={cannotSet("return_scroll", false)}
-      onClick={() => onFlag("return_scroll", false)}>Don't Use a Return Scroll</Menu.Item>
+      onClick={() => onFlag("return_scroll", false)}>{t("noReturn")}</Menu.Item>
     <Menu.Item className="theme-menu-item" disabled={pending || !canClearScript}
-      onClick={onClearScript}>Clear Walk Script</Menu.Item>
+      onClick={onClearScript}>{t("clearScript")}</Menu.Item>
   </>;
   return <Menu.Root open={open} triggerId={triggerId} onOpenChange={onOpenChange} modal={false}>
     <Menu.Trigger id={triggerId} render={<Button variant="outline" size="sm"
-      aria-label={`Actions for ${quest.name} (${quest.id})`} />}>Actions</Menu.Trigger>
+      aria-label={t("actionsFor", { name: quest.name, id: String(quest.id) })} />}>{t("actions")}</Menu.Trigger>
     <Menu.Portal>
       <Menu.Positioner className="theme-positioner" anchor={anchor} align="end" sideOffset={8}>
-        <Menu.Popup className="theme-menu" aria-label={`Quest actions for ${quest.name}`}>
-          <Menu.Item className="theme-menu-item" onClick={onView}>View</Menu.Item>
-          {active && <Menu.Item className="theme-menu-item" disabled>Abandon</Menu.Item>}
+        <Menu.Popup className="theme-menu" aria-label={t("questActions", { name: quest.name })}>
+          <Menu.Item className="theme-menu-item" onClick={onView}>{t("view")}</Menu.Item>
+          {active && <Menu.Item className="theme-menu-item" disabled>{t("abandon")}</Menu.Item>}
           {editable && (active ? <Menu.SubmenuRoot>
-            <Menu.SubmenuTrigger className="theme-menu-item">Auto Quest <span aria-hidden="true">›</span></Menu.SubmenuTrigger>
+            <Menu.SubmenuTrigger className="theme-menu-item">{t("autoQuest")} <span aria-hidden="true">›</span></Menu.SubmenuTrigger>
             <Menu.Portal>
               <Menu.Positioner className="theme-positioner" align="start" sideOffset={6}>
-                <Menu.Popup className="theme-menu" aria-label="Auto Quest">
+                <Menu.Popup className="theme-menu" aria-label={t("autoQuest")}>
                   {automation}
-                  <Menu.Item className="theme-menu-item" disabled>Clear Training Areas</Menu.Item>
-                  <Menu.Item className="theme-menu-item" disabled>Set quest training area</Menu.Item>
+                  <Menu.Item className="theme-menu-item" disabled>{t("clearAreas")}</Menu.Item>
+                  <Menu.Item className="theme-menu-item" disabled>{t("setArea")}</Menu.Item>
                 </Menu.Popup>
               </Menu.Positioner>
             </Menu.Portal>
@@ -492,6 +503,8 @@ export function QuestDetails({ id, character, quest, active, close }: {
   id: string; character: Character;
   quest: { id: number; code: string | null; name: string } | null; active?: boolean; close: () => void;
 }) {
+  const t = useCopy(questCopy);
+  const locale = useLocale();
   const filter: Record<string, string> = quest ? { quest_id: String(quest.id) } : {};
   if (active) filter.active = "true";
   const canRead = quest?.code != null;
@@ -504,22 +517,22 @@ export function QuestDetails({ id, character, quest, active, close }: {
         {quest && <>
           <Dialog.Title>{quest.name}</Dialog.Title>
           {details?.notice ? <p className="quest-notice">{details.notice}</p>
-            : canRead && result.isPending ? <p role="status">Loading game description…</p>
+            : canRead && result.isPending ? <p role="status">{t("loadingDescription")}</p>
             : canRead && result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
-            : <p className="muted">Game description unavailable.</p>}
+            : <p className="muted">{t("noDescription")}</p>}
           <dl className="quest-details-facts">
-            <dt>ID</dt><dd>{quest.id}</dd>
-            {quest.code && <><dt>Code</dt><dd>{quest.code}</dd></>}
+            <dt>{t("id")}</dt><dd>{quest.id}</dd>
+            {quest.code && <><dt>{t("code")}</dt><dd>{quest.code}</dd></>}
             {details && <>
-              <dt>Level</dt><dd>{details.level ?? "—"}</dd>
-              <dt>NPC</dt><dd>{targetLabel(details.npcs) || "—"}</dd>
-              <dt>Monster</dt><dd>{targetLabel(details.monsters) || "—"}</dd>
-              <dt>Enabled</dt><dd>{flagLabel(details.automation?.enabled)}</dd>
-              <dt>Return scroll</dt><dd>{flagLabel(details.automation?.return_scroll)}</dd>
-              <dt>Walk script</dt><dd>{flagLabel(details.automation?.has_script, "Assigned", "None")}</dd>
+              <dt>{t("level")}</dt><dd>{details.level?.toLocaleString(locale) ?? "—"}</dd>
+              <dt>{t("npc")}</dt><dd>{targetLabel(details.npcs) || "—"}</dd>
+              <dt>{t("monster")}</dt><dd>{targetLabel(details.monsters) || "—"}</dd>
+              <dt>{t("enabled")}</dt><dd>{flagLabel(details.automation?.enabled, t("yes"), t("no"))}</dd>
+              <dt>{t("return_scroll")}</dt><dd>{flagLabel(details.automation?.return_scroll, t("yes"), t("no"))}</dd>
+              <dt>{t("script")}</dt><dd>{flagLabel(details.automation?.has_script, t("assigned"), t("none"))}</dd>
             </>}
           </dl>
-          <Dialog.Close render={<Button variant="outline" />}>Close</Dialog.Close>
+          <Dialog.Close render={<Button variant="outline" />}>{t("close")}</Dialog.Close>
         </>}
       </Dialog.Popup>
     </Dialog.Portal>

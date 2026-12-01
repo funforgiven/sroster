@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountCopy, deletionWord } from "../src/lib/account-copy.ts";
+import { activityCopy } from "../src/lib/activity-copy.ts";
 import { characterCopy } from "../src/lib/character-copy.ts";
 import { characterGroups, characterPanels, parseCharacterPanel } from "../src/lib/character-panels.ts";
 import { alertAge, alertCopy, alertGroupCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle, quietHoursCopy } from "../src/lib/alert-copy.ts";
@@ -33,6 +34,7 @@ import { overlayCopy } from "../src/lib/overlay-copy.ts";
 import { preferenceCopy } from "../src/lib/preference-copy.ts";
 import { profileEditorCopy } from "../src/lib/profile-editor-copy.ts";
 import { profileFieldCopy, profileFieldLabel } from "../src/lib/profile-field-copy.ts";
+import { questCopy } from "../src/lib/quest-copy.ts";
 import { requestErrorCopy } from "../src/lib/request-error-copy.ts";
 import { requestErrorText } from "../src/lib/request-errors.ts";
 import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy, publicSectionHelp } from "../src/lib/public-character-copy.ts";
@@ -49,6 +51,21 @@ import { viewerCopy, viewerInventoryCopy } from "../src/world3d/viewer-copy.ts";
 function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
+
+test("quest and pet copy keeps native names, IDs and values available in every locale", () => {
+  for (const dictionary of [questCopy, activityCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, Object.keys(localeNames).length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  assert.equal(copyFor(questCopy, "es")("selectQuest", { name: "Lost Soldier", id: "5750" }), "Seleccionar Lost Soldier (5750)");
+  assert.equal(copyFor(questCopy, "de")("range", { from: "1.001", to: "1.050", total: "1.202" }), "1.001–1.050 von 1.202");
+  assert.equal(copyFor(activityCopy, "pt-BR")("slots", { used: "2", total: "28" }), "2 / 28 espaços");
+});
 
 test("mastery automation labels preserve native spell names and use full review messages", () => {
   for (const [key, entries] of Object.entries(masteryCopy)) {
