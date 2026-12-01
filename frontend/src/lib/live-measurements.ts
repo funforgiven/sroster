@@ -1,3 +1,4 @@
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { createContext, useEffect, useState } from "react";
 import type { Character, Measurement } from "./api";
 
@@ -19,6 +20,18 @@ type Frames = ReadonlyMap<number, LiveFrame>;
 const empty: Frames = new Map();
 
 export const LiveMeasurementsContext = createContext<Frames>(empty);
+
+export function shareLiveFrames(previous: Frames, received: Frames): Frames {
+  const shared = new Map<number, LiveFrame>();
+  let unchanged = previous.size === received.size;
+  for (const [id, frame] of received) {
+    const prior = previous.get(id);
+    const next = replaceEqualDeep(prior, frame);
+    unchanged &&= next === prior;
+    shared.set(id, next);
+  }
+  return unchanged ? previous : shared;
+}
 
 function readFrames(data: string): Frames | undefined {
   try {
@@ -55,7 +68,11 @@ export function useLiveMeasurements(scope: string | null) {
         const frames = readFrames(data);
         if (frames) {
           delay = 500;
-          setReceived({ scope: key, frames });
+          setReceived((current) => {
+            const previous = current?.scope === key ? current.frames : empty;
+            const shared = shareLiveFrames(previous, frames);
+            return current?.scope === key && shared === previous ? current : { scope: key, frames: shared };
+          });
         }
       };
       current.onclose = () => {

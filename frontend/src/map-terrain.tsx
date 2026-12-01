@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "./lib/api";
-import { outdoorRegion } from "./lib/map-coordinates";
+import { outdoorRegion, terrainMatches } from "./lib/map-coordinates";
 
 type TerrainFocus = { id: number; server: string; region: number; x: number; y: number; z?: unknown };
 type TrainingTerrain = { kind: "training"; profile: string; area: string };
@@ -13,6 +13,7 @@ type Terrain = {
   region: number | null;
   outdoor: boolean;
   z: number | null;
+  reusable_heights?: [number, number];
   tiles: Tile[];
   truncated: boolean;
   pending?: boolean;
@@ -61,9 +62,13 @@ export function MapTerrain({ focus, source, centerX, centerY, factor, projectX, 
     return () => window.clearTimeout(timer);
   }, [expires]);
   const usable = expires === undefined || expires !== expired && Date.now() < expires * 1000;
+  const space = { server: focus.server, region: focus.region, outdoor, z };
+  const key = ["map-terrain", focus.id, path, selection] as const;
   const result = useQuery({
-    queryKey: ["map-terrain", focus.id, path, selection, focus.server, focus.region, outdoor, z, bounds],
+    queryKey: [...key, focus.server, focus.region, outdoor, z, bounds],
     queryFn: ({ signal }) => api<Terrain>(`${path}?${query}`, { signal }),
+    placeholderData: (previous, request) => previous && key.every((value, index) => request?.queryKey[index] === value)
+      && terrainMatches(previous, space) ? previous : undefined,
     enabled: usable && bounds.left < bounds.right && bounds.bottom < bounds.top,
     meta: { characterAccess: true },
     staleTime: 5 * 60_000,
@@ -72,8 +77,7 @@ export function MapTerrain({ focus, source, centerX, centerY, factor, projectX, 
     retry: false,
   });
   const terrain = result.data;
-  if (!usable || result.isError || terrain?.server !== focus.server
-    || terrain.region !== focus.region || terrain.outdoor !== outdoor || terrain.z !== z) {
+  if (!usable || result.isError || !terrain || !terrainMatches(terrain, space)) {
     return null;
   }
   return (

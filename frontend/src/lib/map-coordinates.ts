@@ -51,6 +51,20 @@ export function wheelZoom(
 
 export type RegionPosition = { region: number; x: number; y: number };
 
+type TerrainSpace = { server: string; region: number | null; outdoor: boolean; z: number | null };
+
+export function terrainMatches(
+  terrain: (TerrainSpace & { reusable_heights?: readonly [number, number] }) | undefined,
+  focus: TerrainSpace,
+) {
+  if (!terrain || terrain.server !== focus.server || terrain.outdoor !== focus.outdoor) return false;
+  if (focus.outdoor) return true;
+  if (terrain.region !== focus.region) return false;
+  if (terrain.z === focus.z) return true;
+  const range = terrain.reusable_heights;
+  return !!range && focus.z !== null && range[0] <= focus.z && focus.z < range[1];
+}
+
 // World coordinates use the same phBot section grid as the script parser.
 export function outdoorRegion(x: number, y: number): number | null {
   const column = Math.floor(x / 192) + 135;

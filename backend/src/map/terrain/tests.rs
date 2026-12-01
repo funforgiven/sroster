@@ -89,6 +89,11 @@ async fn terrain_uses_the_current_reporters_server_space_and_grant() {
         let value: Value = serde_json::from_slice(&to_bytes(view.into_body(), 16_000).await.unwrap()).unwrap();
         assert_eq!(value["z"], height);
         assert_eq!(value["tiles"].as_array().unwrap().len(), usize::from(expected == 200));
+        if expected == 200 {
+            assert_eq!(value["reusable_heights"], json!([-10.17, 10.]));
+        } else {
+            assert!(value.get("reusable_heights").is_none());
+        }
         assert_eq!(read(&app, &friend, &format!("{PATH}/cave")).await.status(), expected);
         assert_eq!(read(&app, &friend, &format!("{PATH}/upper_floor")).await.status(), 404);
     }
@@ -260,6 +265,11 @@ fn live_height_margin_leaves_inter_floor_gaps_and_ambiguity_unassigned() {
     let ambiguous = [bands[0], Altitude { min: bands[0].min, max: 5. }];
     assert!(CaveFloor { bands: &ambiguous, selected: None }
         .with_live_standing_height(Some(-10.)).selected.is_none());
+    let overlap = [Altitude { min: -5., max: 5. }, Altitude { min: 4., max: 10. }];
+    let below_overlap = CaveFloor { bands: &overlap, selected: CaveFloor::band_at(&overlap, Some(0.)) };
+    let above_overlap = CaveFloor { bands: &overlap, selected: CaveFloor::band_at(&overlap, Some(7.)) };
+    assert_eq!(below_overlap.reusable_heights(Some(0.), true), Some([-8., 4.]));
+    assert_eq!(above_overlap.reusable_heights(Some(7.), true), Some([5., 10.]));
 }
 
 #[tokio::test]

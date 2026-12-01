@@ -99,16 +99,39 @@ impl CaveFloor<'_> {
     fn with_live_standing_height(mut self, height: Option<f64>) -> Self {
         if self.selected.is_none()
             && let Some(height) = height
-            && let Some(lowest) = self.bands.iter().map(|band| band.min).min_by(f64::total_cmp)
-            && (lowest - LOWEST_FLOOR_STANDING_MARGIN..lowest).contains(&height)
+            && let Some(lowest) = self.lowest_unique_band()
+            && (lowest.min - LOWEST_FLOOR_STANDING_MARGIN..lowest.min).contains(&height)
         {
-            self.selected = Self::band_at(self.bands, Some(lowest));
+            self.selected = Some(lowest);
         }
         self
     }
 
+    fn lowest_unique_band(&self) -> Option<Altitude> {
+        let lowest = self.bands.iter().map(|band| band.min).min_by(f64::total_cmp)?;
+        Self::band_at(self.bands, Some(lowest))
+    }
+
     fn discovery_height(&self, height: Option<f64>) -> Option<f64> {
         height.map(|height| self.selected.map_or(height, |band| height.max(band.min)))
+    }
+
+    fn reusable_heights(&self, height: Option<f64>, live: bool) -> Option<[f64; 2]> {
+        let selected = self.selected?;
+        let current = self.discovery_height(height)?;
+        let mut low = selected.min;
+        let mut high = selected.max;
+        if live && self.lowest_unique_band() == Some(selected) {
+            low -= LOWEST_FLOOR_STANDING_MARGIN;
+        }
+        for other in self.bands.iter().filter(|band| **band != selected) {
+            if other.max <= current {
+                low = low.max(other.max);
+            } else if other.min > current {
+                high = high.min(other.min);
+            }
+        }
+        Some([low, high])
     }
 
     pub(crate) fn compare(&self, height: Option<f64>) -> FloorRelation {
@@ -395,9 +418,17 @@ async fn list_tiles(app: &App, scope: &Scope, viewport: Bounds) -> Result<Json<V
     }
     tiles.sort_by(|(a_id,a),(b_id,b)| a.distance_to_center(viewport).total_cmp(&b.distance_to_center(viewport)).then_with(|| a_id.cmp(b_id)));
     truncated |= tiles.len() > MAX_TILES;
+    let reusable_heights = if !scope.outdoor && !tiles.is_empty() && tiles.iter().all(|(id, _)| !id.starts_with("native-")) {
+        floor.reusable_heights(scope.z, scope.live)
+    } else {
+        None
+    };
     let tiles: Vec<_> = tiles.into_iter().take(MAX_TILES).map(|(id,bounds)| json!({"id":id, "bounds":bounds})).collect();
     let mut response = json!({"server":scope.server,"region":scope.region,"outdoor":scope.outdoor,"z":scope.z,
         "tiles":tiles,"truncated":truncated});
+    if let Some(heights) = reusable_heights {
+        response["reusable_heights"] = json!(heights);
+    }
     if app.native_assets.is_some() {
         response["pending"] = json!(pending);
     }

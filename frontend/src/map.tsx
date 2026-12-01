@@ -124,7 +124,7 @@ function Scene({
 }) {
   const session = useSession();
   const { preferences, paused, isActive } = viewer;
-  const positions = useMapPositions(reportedFocus.server, session.data?.cache_scope ?? null, !paused);
+  const positions = useMapPositions(reportedFocus.server, session.data?.cache_scope ?? null, !paused, [reportedFocus, ...reportedMembers]);
   const latestFocus = reportedFocus.online ? positions.targets.get(reportedFocus.id) : undefined;
   const focus: Located = latestFocus ? {
     ...reportedFocus,

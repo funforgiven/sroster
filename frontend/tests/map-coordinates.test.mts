@@ -1,9 +1,31 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor,
+import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, terrainMatches,
   walkingDestinationRegion, wheelDeltaY, wheelZoom } from "../src/lib/map-coordinates.ts";
 import { interpolatePosition, type LivePosition } from "../src/lib/map-positions.ts";
-import { withLiveMeasurements } from "../src/lib/live-measurements.ts";
+import { shareLiveFrames, withLiveMeasurements } from "../src/lib/live-measurements.ts";
+
+test("equal WebSocket frames keep stable references while a missing character is removed", () => {
+  const frame = { id: 1, position: { region: 25000, x: 15, y: 4, z: 0, motion: "current:0" }, values: { hp: 62 } };
+  const previous = new Map([[1, frame]]);
+  assert.equal(shareLiveFrames(previous, new Map([[1, structuredClone(frame)]])), previous);
+  const next = shareLiveFrames(previous, new Map([[1, { ...structuredClone(frame), values: { hp: 61 } }]]));
+  assert.notEqual(next, previous);
+  assert.equal(next.get(1)?.position, frame.position);
+  assert.equal(shareLiveFrames(next, new Map()).size, 0);
+});
+
+test("terrain stays visible for the same qualified floor and changes on a different floor or server", () => {
+  const cave = { server: "Legion", region: 32769, outdoor: false, z: 0, reusable_heights: [-10.17, 10] } as const;
+  assert.equal(terrainMatches(cave, { ...cave, z: -10 }), true);
+  for (const destination of [
+    { ...cave, z: 10 }, { ...cave, z: null }, { ...cave, z: -10.18 }, { ...cave, region: 32770 },
+    { ...cave, server: "Other" }, { ...cave, outdoor: true },
+  ]) assert.ok(!terrainMatches(cave, destination));
+  assert.ok(!terrainMatches({ ...cave, reusable_heights: undefined }, { ...cave, z: -10 }));
+  const outdoors = { server: "Legion", region: 25000, outdoor: true, z: null };
+  assert.equal(terrainMatches(outdoors, { ...outdoors, region: 25001 }), true);
+});
 
 test("live measurements update zero HP and EXP without changing report freshness or reusing the old level's pace", () => {
   const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true, received_at: 10,
@@ -24,6 +46,9 @@ test("live map movement interpolates across adjacent outdoor sections and snaps 
   const start: LivePosition = { region: 25000, x: 6527, y: 1095, z: 10, motion: "current:0" };
   const walking = { ...start, region: 25001, x: 6531, y: 1097 };
   assert.deepEqual(interpolatePosition(start, walking, 0.5), { ...walking, x: 6529, y: 1096 });
+  const report = { ...walking, motion: "" };
+  assert.deepEqual(interpolatePosition(start, report, 0.5), { ...report, x: 6529, y: 1096 });
+  assert.deepEqual(interpolatePosition({ ...start, motion: "" }, walking, 0.5), { ...walking, x: 6529, y: 1096 });
   assert.equal(interpolatePosition(start, walking, 1), walking);
   for (const stop of [
     { ...walking, motion: "current:1" },

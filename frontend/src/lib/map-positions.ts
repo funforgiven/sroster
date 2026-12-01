@@ -4,13 +4,25 @@ import { itineraryArea } from "./map-coordinates.ts";
 
 export type { LivePosition } from "./live-measurements.ts";
 
-type Positions = ReadonlyMap<number, LivePosition>;
+type MapPosition = Omit<LivePosition, "z"> & { z?: number };
+type ReportedPosition = Pick<MapPosition, "region" | "x" | "y"> & {
+  id: number;
+  server: string;
+  online: boolean;
+  z?: unknown;
+};
+type Positions = ReadonlyMap<number, MapPosition>;
 const empty: Positions = new Map();
 const transitionMs = 240;
 
-export function interpolatePosition(from: LivePosition | undefined, to: LivePosition, progress: number): LivePosition {
-  if (from?.motion !== to.motion || itineraryArea(from.region) !== itineraryArea(to.region)
-    || Math.hypot(to.x - from.x, to.y - from.y) > 32 || progress >= 1) return to;
+function canAnimate(from: MapPosition | undefined, to: MapPosition): from is MapPosition {
+  return !!from && (!from.motion || !to.motion || from.motion === to.motion)
+    && itineraryArea(from.region) === itineraryArea(to.region)
+    && Math.hypot(to.x - from.x, to.y - from.y) <= 32;
+}
+
+export function interpolatePosition(from: MapPosition | undefined, to: MapPosition, progress: number): MapPosition {
+  if (!canAnimate(from, to) || progress >= 1) return to;
   return {
     ...to,
     x: from.x + (to.x - from.x) * progress,
@@ -18,21 +30,44 @@ export function interpolatePosition(from: LivePosition | undefined, to: LivePosi
   };
 }
 
-export function useMapPositions(server: string, scope: string | null, enabled: boolean) {
+function samePositions(previous: Positions, next: Positions) {
+  return previous.size === next.size && [...next].every(([id, to]) => {
+    const from = previous.get(id);
+    return from?.motion === to.motion && from.region === to.region
+      && from.x === to.x && from.y === to.y && from.z === to.z;
+  });
+}
+
+export function useMapPositions(server: string, scope: string | null, enabled: boolean, reports: readonly ReportedPosition[]) {
   const frames = useContext(LiveMeasurementsContext);
   const key = enabled && scope ? JSON.stringify([server, scope]) : null;
   const targets = useMemo<Positions>(() => {
     if (!key) return empty;
-    const positions = new Map<number, LivePosition>();
-    for (const [id, frame] of frames) {
-      if (frame.position) positions.set(id, frame.position);
+    const positions = new Map<number, MapPosition>();
+    for (const report of reports) {
+      if (report.online && report.server === server) {
+        positions.set(report.id, frames.get(report.id)?.position ?? {
+          region: report.region, x: report.x, y: report.y,
+          z: typeof report.z === "number" ? report.z : undefined, motion: "",
+        });
+      }
     }
     return positions;
-  }, [key, frames]);
+  }, [key, frames, reports, server]);
   const rendered = useRef<{ key: string | null; positions: Positions }>({ key: null, positions: empty });
+  const requested = useRef(rendered.current);
+  const handle = useRef<number | undefined>(undefined);
   const [display, setDisplay] = useState(rendered.current);
 
+  useEffect(() => () => {
+    if (handle.current !== undefined) cancelAnimationFrame(handle.current);
+    requested.current = { key: null, positions: empty };
+  }, []);
+
   useEffect(() => {
+    if (requested.current.key === key && samePositions(requested.current.positions, targets)) return;
+    if (handle.current !== undefined) cancelAnimationFrame(handle.current);
+    requested.current = { key, positions: targets };
     const prior = rendered.current.key === key ? rendered.current.positions : empty;
     function draw(positions: Positions) {
       rendered.current = { key, positions };
@@ -48,16 +83,16 @@ export function useMapPositions(server: string, scope: string | null, enabled: b
       return;
     }
     const began = performance.now();
-    let handle = requestAnimationFrame(function animate(now) {
+    handle.current = requestAnimationFrame(function animate(now) {
       const progress = Math.min(1, (now - began) / transitionMs);
       if (progress >= 1) {
         draw(targets);
+        handle.current = undefined;
         return;
       }
       draw(new Map([...targets].map(([id, to]) => [id, interpolatePosition(start.get(id), to, progress)])));
-      handle = requestAnimationFrame(animate);
+      handle.current = requestAnimationFrame(animate);
     });
-    return () => cancelAnimationFrame(handle);
   }, [key, targets]);
 
   const animation = display.key === key ? display.positions : empty;
@@ -67,8 +102,7 @@ export function useMapPositions(server: string, scope: string | null, enabled: b
     visual(id: number) {
       const target = targets.get(id);
       const point = animation.get(id);
-      return point && point.motion === target?.motion && itineraryArea(point.region) === itineraryArea(target.region)
-        ? point : target;
+      return target && canAnimate(point, target) ? point : target;
     },
   };
 }
