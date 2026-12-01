@@ -7,6 +7,8 @@ import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent 
 import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history-measurement-copy.ts";
 import { inventoryCopy } from "../src/lib/inventory-copy.ts";
 import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
+import { statisticsCopy } from "../src/lib/statistics-copy.ts";
+import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-format.ts";
 
 function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
@@ -34,9 +36,9 @@ test("interpolating a character label preserves native names and supports transl
   assert.equal(translate("guideStep", { total: "10", current: "3" }), "Adım 3/10");
 });
 
-test("History copy has a translation with the same placeholders in each supported language", () => {
+test("History and Statistics copy keep the same placeholders in each supported language", () => {
   for (const dictionary of [historyCopy, historyItemCopy, eventKindCopy, eventDetailCopy,
-    dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy]) {
+    dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {
@@ -90,4 +92,25 @@ test("History localizes coverage without rewriting the observer or counted amoun
   const day = copyFor(dailyCopy, "pt-BR");
   assert.equal(day("oneReport", { count: "1", first: "14:00", last: "14:00" }), "1 relatório · 14:00 – 14:00");
   assert.equal(day("multipleReports", { count: "2", first: "14:00", last: "14:30" }), "2 relatórios · 14:00 – 14:30");
+});
+
+test("Statistics format preserves the API percentage unit, observed zero, and missing values", () => {
+  const english = formatStatistics("en");
+  assert.equal(english.percent(0), "0%");
+  assert.equal(english.percent(1.25), "1.25%");
+  assert.equal(english.percent(102.5), "102.5%");
+  const german = formatStatistics("de", 1);
+  assert.equal(german.number(1234.56), "1.234,6");
+  assert.equal(german.number(0), "0");
+  assert.match(german.percent(1.25), /^1,25\s+%$/u);
+  assert.equal(german.number(null), "—");
+  assert.equal(german.percent(undefined), "—");
+  assert.equal(german.number("10"), "—");
+});
+
+test("The hourly experience display distinguishes repeated local times on the same day", () => {
+  const first = Date.parse("2026-10-25T00:00:00Z") / 1000;
+  const second = Date.parse("2026-10-25T01:00:00Z") / 1000;
+  assert.match(formatStatisticsHour(first, "en", "Europe/Berlin"), /2:00.*GMT\+2$/);
+  assert.match(formatStatisticsHour(second, "en", "Europe/Berlin"), /2:00.*GMT\+1$/);
 });

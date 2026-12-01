@@ -3,16 +3,19 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./lib/api";
 import { Button } from "./components/ui/button";
 import type { Mark } from "./history-mark";
+import { copyFor, useLocale } from "./lib/locale";
+import { statisticsCopy } from "./lib/statistics-copy";
+import { formatStatistics, formatStatisticsHour } from "./lib/statistics-format";
 
 const metrics = {
-  xp_percent_per_hour: "EXP % per hour",
-  sp_per_hour: "SP per hour",
-  level: "Level",
-  gold: "Carried gold",
-  kills: "Kills",
-  drops: "Drops",
-  rare_drops: "Rare drops",
-  deaths: "Deaths",
+  xp_percent_per_hour: "xpPercentHour",
+  sp_per_hour: "spHour",
+  level: "level",
+  gold: "carriedGold",
+  kills: "kills",
+  drops: "drops",
+  rare_drops: "rareDrops",
+  deaths: "deaths",
 } as const;
 type Metric = keyof typeof metrics;
 const keys = Object.keys(metrics) as Metric[];
@@ -23,31 +26,32 @@ type Result = {
   bucket_seconds: number;
   buckets: Bucket[];
 };
-const ranges: Record<string, string> = {
-  "6h": "6 hours",
-  "24h": "24 hours",
-  "7d": "7 days",
-  "30d": "30 days",
-};
-const label = (n: number) =>
-  n.toLocaleString(undefined, { maximumFractionDigits: 2 });
-const moment = (at: number) => new Date(at * 1000).toLocaleString();
+const ranges = {
+  "6h": "rangeHours6",
+  "24h": "hours24",
+  "7d": "days7",
+  "30d": "days30",
+} as const;
 
 function Chart({ metric, buckets }: { metric: Metric; buckets: Bucket[] }) {
+  const locale = useLocale();
+  const t = copyFor(statisticsCopy, locale);
+  const { number, percent } = formatStatistics(locale);
+  const format = metric === "xp_percent_per_hour" ? percent : number;
   const values = buckets.flatMap((b) =>
     b[metric] === null ? [] : [b[metric]],
   );
-  const name = metrics[metric];
-  const format = (n: number) => metric === "xp_percent_per_hour" ? `${label(n)}%` : label(n);
+  const name = t(metrics[metric]);
   if (!values.length)
     return (
       <figure className="statistics-chart">
         <figcaption>{name}</figcaption>
-        <p>No measurements in this period.</p>
+        <p>{t("noMeasurements")}</p>
       </figure>
     );
   const low = Math.min(...values),
     high = Math.max(...values);
+  const extent = { low: format(low), high: format(high) };
   const x = (index: number) =>
     4 + (index / Math.max(1, buckets.length - 1)) * 232;
   const y = (value: number) =>
@@ -65,7 +69,7 @@ function Chart({ metric, buckets }: { metric: Metric; buckets: Bucket[] }) {
       <figcaption>{name}</figcaption>
       <svg
         role="img"
-        aria-label={name + " from " + format(low) + " to " + format(high)}
+        aria-label={t("chartExtent", { metric: name, ...extent })}
         viewBox="0 0 240 70"
       >
         <path
@@ -85,20 +89,23 @@ function Chart({ metric, buckets }: { metric: Metric; buckets: Bucket[] }) {
                 fill="currentColor"
               >
                 <title>
-                  {moment(bucket.at) + " · " + format(bucket[metric])}
+                  {new Date(bucket.at * 1000).toLocaleString(locale)} · {format(bucket[metric])}
                 </title>
               </circle>
             ),
         )}
       </svg>
       <small>
-        Min {format(low)} · Max {format(high)}
+        {t("extremes", extent)}
       </small>
     </figure>
   );
 }
 
 export function LiveExperienceChart({ id }: { id: number }) {
+  const locale = useLocale();
+  const t = copyFor(statisticsCopy, locale);
+  const { percent } = formatStatistics(locale);
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const params = new URLSearchParams({ range: "today", timezone });
   const query = useQuery({
@@ -107,16 +114,16 @@ export function LiveExperienceChart({ id }: { id: number }) {
     refetchInterval: 20000,
     queryFn: () => api<Result>(`/api/characters/${id}/statistics?${params}`),
   });
-  if (query.error) return <p role="alert">{query.error.message}</p>;
-  if (!query.data) return <p role="status">Loading today’s EXP…</p>;
+  if (query.error) return <p role="alert" lang="en">{query.error.message}</p>;
+  if (!query.data) return <p role="status" lang={locale}>{t("loadingToday")}</p>;
   const buckets = query.data.buckets;
-  return <section className="panel" aria-label="Today’s experience rate">
+  return <section className="panel" lang={locale} aria-label={t("todayRate")}>
     <Chart metric="xp_percent_per_hour" buckets={buckets} />
     <details>
-      <summary>Hourly EXP rates today</summary>
+      <summary>{t("hourlyRates")}</summary>
       <dl>{buckets.map(({ at, xp_percent_per_hour }) => <div key={at}>
-        <dt>{new Date(at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", timeZoneName: "short" })}</dt>
-        <dd>{xp_percent_per_hour == null ? "—" : `${label(xp_percent_per_hour)}%`}</dd>
+        <dt><time dateTime={new Date(at * 1000).toISOString()}>{formatStatisticsHour(at, locale, timezone)}</time></dt>
+        <dd>{percent(xp_percent_per_hour)}</dd>
       </div>)}</dl>
     </details>
   </section>;
@@ -128,6 +135,10 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
   markSelection?: { id?: string; onChange: (mark?: string) => void };
   active?: boolean;
 }) {
+  const locale = useLocale();
+  const t = copyFor(statisticsCopy, locale);
+  const { number, percent } = formatStatistics(locale);
+  const moment = (at: number) => new Date(at * 1000).toLocaleString(locale);
   const [period, setPeriod] = useState("24h");
   const [localMark, setLocalMark] = useState(initialMark);
   const mark = markSelection ? markSelection.id : localMark;
@@ -164,19 +175,19 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
             aria-pressed={!mark && p === period}
             onClick={() => { changeMark(undefined); setPeriod(p); }}
           >
-            {title}
+            {t(title)}
           </Button>
         ))}
         {(available.length > 0 || mark) && (
           <label>
-            Since mark{" "}
+            {t("sinceMark")}{" "}
             <select
               value={mark ?? ""}
               onChange={(e) => changeMark(e.target.value || undefined)}
             >
-              <option value="">Choose mark</option>
+              <option value="">{t("chooseMark")}</option>
               {mark && !available.some((m) => m.id === mark) && (
-                <option value={mark}>Selected mark</option>
+                <option value={mark}>{t("selectedMark")}</option>
               )}
               {available.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -187,16 +198,16 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
           </label>
         )}
       </div>
-      {marks.error && <p role="alert">{marks.error.message}</p>}
+      {marks.error && <p role="alert" lang="en">{marks.error.message}</p>}
       {query.error ? (
-        <p role="alert">{query.error.message}</p>
+        <p role="alert" lang="en">{query.error.message}</p>
       ) : !query.data ? (
-        <p role="status">Loading statistics…</p>
+        <p role="status">{t("loadingStatistics")}</p>
       ) : (
         <>
           <p>
             {moment(query.data.start)} – {moment(query.data.end)} ·{" "}
-            {query.data.bucket_seconds / 60} min per point
+            {t("minPerPoint", { minutes: number(query.data.bucket_seconds / 60) })}
           </p>
           <div className="statistics-charts">
             {keys.map((metric) => (
@@ -208,25 +219,25 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
             ))}
           </div>
           <details>
-            <summary>Measurements and coverage</summary>
+            <summary>{t("coverage")}</summary>
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
-                    <th>From</th>
-                    <th>Reports</th>
+                    <th scope="col">{t("from")}</th>
+                    <th scope="col">{t("reports")}</th>
                     {keys.map((k) => (
-                      <th key={k}>{metrics[k]}</th>
+                      <th key={k} scope="col">{t(metrics[k])}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {query.data.buckets.map((b) => (
                     <tr key={b.at}>
-                      <td>{moment(b.at)}</td>
-                      <td>{b.samples}</td>
+                      <td><time dateTime={new Date(b.at * 1000).toISOString()}>{moment(b.at)}</time></td>
+                      <td>{number(b.samples)}</td>
                       {keys.map((k) => (
-                        <td key={k}>{b[k] === null ? "—" : label(b[k])}</td>
+                        <td key={k}>{k === "xp_percent_per_hour" ? percent(b[k]) : number(b[k])}</td>
                       ))}
                     </tr>
                   ))}
@@ -247,14 +258,17 @@ export default function Statistics({
   id: number;
   mark?: string;
 }) {
+  const locale = useLocale();
+  const t = copyFor(statisticsCopy, locale);
   const [open, setOpen] = useState(false);
   return (
     <details
       className="panel"
+      lang={locale}
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>Statistics history</summary>
+      <summary>{t("statisticsHistory")}</summary>
       {open && (
         <HistoryCharts key={id + "/" + (mark ?? "")} id={id} initialMark={mark} />
       )}

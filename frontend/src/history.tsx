@@ -185,11 +185,9 @@ function MarkedStatistics({ mark }: { mark: Mark }) {
           </select>
         </label>
       )}
-      <div lang="en">
-        <Suspense fallback={null}>
-          <Statistics key={selected} id={selected} mark={mark.id} />
-        </Suspense>
-      </div>
+      <Suspense fallback={null}>
+        <Statistics key={selected} id={selected} mark={mark.id} />
+      </Suspense>
     </div>
   );
 }

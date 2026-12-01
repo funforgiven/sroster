@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type { Metric } from "./overview-layouts";
+import { formatStatistics } from "./statistics-format";
 
 export type ObservedMetric = Exclude<Metric, "sp_per_hour">;
 type ObservedValues = Record<ObservedMetric, number | null> & {
@@ -28,8 +29,4 @@ export function useOverviewMetrics(character: number, enabled = true) {
   });
 }
 
-const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 2 });
-
-export function displayPercent(value: unknown) {
-  return typeof value === "number" ? percent.format(value / 100) : "—";
-}
+export const { percent: displayPercent } = formatStatistics();
