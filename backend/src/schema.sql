@@ -454,9 +454,11 @@ CREATE TABLE IF NOT EXISTS monster_area_sightings (
     y REAL NOT NULL,
     z REAL,
     zone TEXT,
-    seen_at INTEGER NOT NULL,
-    PRIMARY KEY(character,model,region,cell_x,cell_y)
+    seen_at INTEGER NOT NULL
 );
+CREATE UNIQUE INDEX IF NOT EXISTS monster_area_sightings_cell_height
+    ON monster_area_sightings(character,model,region,cell_x,cell_y,
+        CASE WHEN region>=32768 THEN coalesce(z,-1000001) ELSE -1000001 END);
 CREATE INDEX IF NOT EXISTS monster_area_sightings_level ON monster_area_sightings(character,level,model);
 CREATE INDEX IF NOT EXISTS monster_area_sightings_time ON monster_area_sightings(seen_at);
 CREATE INDEX IF NOT EXISTS monster_area_sightings_recent ON monster_area_sightings(character,seen_at DESC);

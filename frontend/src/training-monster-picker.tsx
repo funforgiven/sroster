@@ -6,7 +6,10 @@ import { profileLabel } from "./native-selection";
 import type { TrainingAreaTarget } from "./training-area-edit";
 import { TrainingMonsterMap } from "./training-area-map";
 
-type Location = { region: number; x: number; y: number; z: number | null; zone: string | null; seen_at: number };
+type Location = {
+  region: number; x: number; y: number; z: number | null; zone: string | null; seen_at: number;
+  floor?: [min: number, max: number] | null;
+};
 type Species = { model: number; name: string; area_count: number };
 type Catalog = { status: "ready" | "unavailable"; monsters: Species[]; areas: Location[];
   previous_offset: number | null; next_offset: number | null };
@@ -18,7 +21,15 @@ function locationKey(area: Location) {
 
 function locationLabel(area: Location) {
   const region = area.zone ? `${area.zone} (${area.region})` : `Region ${area.region}`;
-  return `${region} · ${area.x.toFixed(1)}, ${area.y.toFixed(1)}`;
+  const height = area.region < 0x8000 ? "" : area.z == null ? " · Height unavailable" : ` · Z ${area.z}`;
+  return `${region} · ${area.x.toFixed(1)}, ${area.y.toFixed(1)}${height}`;
+}
+
+function previewLocations(selected: Location, areas: Location[]) {
+  if (selected.region < 0x8000) return areas.filter((area) => area.region === selected.region);
+  const floor = selected.floor;
+  if (!floor) return [selected];
+  return areas.filter((area) => area.region === selected.region && area.floor?.[0] === floor[0] && area.floor?.[1] === floor[1]);
 }
 
 export function TrainingMonsterPicker({ id, character, target, current, onPick, onClose }: {
@@ -47,7 +58,8 @@ export function TrainingMonsterPicker({ id, character, target, current, onPick, 
   const areas = query.isPlaceholderData ? [] : data?.areas ?? [];
   const monster = monsters.find((entry) => String(entry.model) === model);
   const selected = areas.find((entry) => locationKey(entry) === area);
-  const useHeight = selected?.z ?? (selected?.region === target.area.region ? target.area.z : null);
+  const useHeight = selected?.z
+    ?? (selected && selected.region < 0x8000 && selected.region === target.area.region ? target.area.z : null);
 
   function changeLevel(value: string) {
     setLevel(value);
@@ -98,7 +110,7 @@ export function TrainingMonsterPicker({ id, character, target, current, onPick, 
     {monster && selected && <>
       <p>{locationLabel(selected)} · Seen {new Date(selected.seen_at * 1000).toLocaleString()}</p>
       <TrainingMonsterMap key={locationKey(selected)} center={selected} name={monster.name} level={numericLevel}
-        locations={areas} radius={target.area.radius} pickup={target.area.pick_radius} />
+        locations={previewLocations(selected, areas)} radius={target.area.radius} pickup={target.area.pick_radius} />
       {useHeight == null && <p>phBot did not report a height here. Enter Z in the area editor before saving.</p>}
     </>}
     <div className="actions">

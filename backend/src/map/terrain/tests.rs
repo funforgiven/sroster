@@ -236,6 +236,54 @@ fn overlapping_cave_altitudes_do_not_supply_a_floor() {
 }
 
 #[tokio::test]
+async fn monster_location_catalog_keeps_stacked_floors_and_merges_recent_sightings_on_each_floor() {
+    let (temp, mut app, friend) = fixture().await;
+    let mut lower = tile("Legion", "lower", Some(32769), 6336);
+    lower["altitude"] = json!({"min":-10,"max":10});
+    let mut upper = tile("Legion", "upper", Some(32769), 6336);
+    upper["altitude"] = json!({"min":10,"max":50});
+    let dir = temp.path();
+    std::fs::write(dir.join("manifest.json"), json!({"version":1,"tiles":[lower,upper]}).to_string()).unwrap();
+    app.terrain = Some(Arc::new(Terrain::load(dir).unwrap()));
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,latest=json_object('region',32769) WHERE id=1", [at])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let observe = async |at, markers: Value| {
+        api.clone().oneshot(Request::post("/v1/map")
+            .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+            .body(Body::from(json!({"server":"Legion","name":"Blade","at":at,
+                "layers":{"monster_models":true,"monsters":markers}}).to_string())).unwrap()).await.unwrap().status()
+    };
+    let marker = |z: Option<f64>| json!({"name":"Native cave wolf","model":30,"level":31,"region":32769,"x":6405.,"y":1086.,"z":z});
+    assert_eq!(observe(at, json!([marker(Some(-4.)), marker(Some(22.)), marker(None)])).await, 204);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at + 1])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(observe(at+1, json!([marker(Some(0.))])).await, 204);
+    let path = "/api/characters/1/training/monster-areas?level=31&model=30";
+    let response = read(&app, &friend, path).await;
+    assert_eq!(response.status(), 200);
+    let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 16_000).await.unwrap()).unwrap();
+    assert_eq!(data["monsters"][0]["area_count"], 3);
+    let areas = data["areas"].as_array().unwrap();
+    assert_eq!(areas.len(), 3);
+    assert_eq!(areas[0]["floor"], json!([-10.,10.]));
+    assert_eq!(areas[0]["z"], 0.);
+    assert_eq!(areas[0]["seen_at"], at + 1);
+    assert!(areas[1]["floor"].is_null());
+    assert!(areas[1]["z"].is_null());
+    assert_eq!(areas[2]["floor"], json!([10.,50.]));
+    assert_eq!(areas[2]["z"], 22.);
+}
+
+#[tokio::test]
 async fn route_terrain_uses_only_the_current_viewers_ready_receipt_and_waypoint_height() {
     let (temp, mut app, friend) = fixture().await;
     let dir = temp.path();

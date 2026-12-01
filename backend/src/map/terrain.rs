@@ -82,6 +82,10 @@ pub(crate) struct CaveFloor<'a> {
 }
 
 impl CaveFloor<'_> {
+    pub(crate) fn bounds(&self) -> Option<[f64; 2]> {
+        self.selected.map(|altitude| [altitude.min, altitude.max])
+    }
+
     fn band_at(bands: &[Altitude], height: Option<f64>) -> Option<Altitude> {
         let height = height?;
         let mut matches = bands.iter().copied().filter(|band| band.contains(height));

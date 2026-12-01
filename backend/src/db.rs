@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 108;
+const SCHEMA_VERSION: i64 = 109;
 
 #[derive(Clone)]
 pub struct App {
@@ -81,7 +81,22 @@ fn initialize(db: &mut Connection) -> Result<()> {
         tx.execute_batch("CREATE TEMP TABLE prior_native_routes AS SELECT * FROM native_route_requests;
             DROP TABLE native_route_requests;")?;
     }
+    let old_monster_areas = tx.prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='monster_area_sightings'
+            AND NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='index' AND name='monster_area_sightings_cell_height')",
+    )?.exists([])?;
+    if old_monster_areas {
+        tx.execute_batch("CREATE TEMP TABLE prior_monster_areas AS SELECT * FROM monster_area_sightings;
+            DROP TRIGGER IF EXISTS reset_monster_area_scope;
+            DROP TABLE monster_area_sightings;")?;
+    }
     tx.execute_batch(include_str!("schema.sql"))?;
+    if old_monster_areas {
+        tx.execute_batch("INSERT INTO monster_area_sightings
+            (character,installation,account,model,name,level,region,cell_x,cell_y,x,y,z,zone,seen_at)
+            SELECT character,installation,account,model,name,level,region,cell_x,cell_y,x,y,z,zone,seen_at FROM prior_monster_areas;
+            DROP TABLE prior_monster_areas;")?;
+    }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('native_route_requests') WHERE name='itinerary'")?.exists([])? {
         tx.execute_batch("ALTER TABLE native_route_requests ADD COLUMN itinerary TEXT
             CHECK(itinerary IS NULL OR json_type(itinerary)='object');")?;
@@ -727,6 +742,37 @@ mod tests {
         assert!(db.prepare("SELECT 1 FROM training_frames f JOIN training_script_catalogs c ON c.character=f.character
             WHERE f.area_revision='native-revision' AND c.saved_area_choices IS NULL
                 AND json_extract(c.choices,'$[0].label')='Configured route'").unwrap().exists([]).unwrap());
+    }
+
+    #[test]
+    fn version_108_preserves_monster_locations_and_keys_new_cave_heights_separately() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let schema = include_str!("schema.sql");
+        let old = schema.replace(
+            "    seen_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS monster_area_sightings_cell_height
+    ON monster_area_sightings(character,model,region,cell_x,cell_y,
+        CASE WHEN region>=32768 THEN coalesce(z,-1000001) ELSE -1000001 END);",
+            "    seen_at INTEGER NOT NULL,\n    PRIMARY KEY(character,model,region,cell_x,cell_y)\n);",
+        );
+        assert_ne!(old, schema);
+        db.execute_batch(&old).unwrap();
+        db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO monster_area_sightings VALUES(1,1,NULL,1,'Native wolf',31,32769,0,0,3,4,-8,'Native cave',12);
+            PRAGMA user_version=108;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.query_row("SELECT name,z,zone,seen_at FROM monster_area_sightings", [], |row| Ok((
+            row.get::<_, String>(0)?, row.get::<_, f64>(1)?, row.get::<_, String>(2)?, row.get::<_, i64>(3)?,
+        ))).unwrap(), ("Native wolf".to_string(), -8., "Native cave".to_string(), 12));
+        db.execute_batch("INSERT INTO monster_area_sightings VALUES(1,1,NULL,1,'Native wolf',31,32769,0,0,3,4,20,'Native cave',13);").unwrap();
+        assert_eq!(db.query_row("SELECT count(*) FROM monster_area_sightings", [], |row| row.get::<_, i64>(0)).unwrap(), 2);
+        db.execute("UPDATE sroster_character SET server='Other' WHERE id=1", []).unwrap();
+        assert!(!db.prepare("SELECT 1 FROM monster_area_sightings").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
 
     #[test]

@@ -106,7 +106,7 @@ function PreviewMap({ preview, observed = false, terrain }: {
       <h4>{observed ? "Recent sightings" : "Monsters here"}</h4>
       {monsters === null ? <p>Fresh sightings are unavailable for this area.</p> : <>
         <p>{monsters.in_radius !== null && `${monsters.in_radius} in attack radius · `}
-          {monsters.nearby} {observed ? "observed locations in this region on this page" : "reported nearby"}</p>
+          {monsters.nearby} {observed ? "observed locations shown on this map" : "reported nearby"}</p>
         {unknownFloor > 0 && <p>{unknownFloor} {unknownFloor === 1 ? "sighting has" : "sightings have"} an unknown floor.</p>}
         {species.length > 0 && <ul className="training-map-species">
           {species.map((row) => {

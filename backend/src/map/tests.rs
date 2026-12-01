@@ -282,14 +282,15 @@ async fn monster_area_catalog_uses_native_models_and_only_visible_same_owner_ser
     assert_eq!(publish(&second_token,"Other owner","Legion",at+2,layers(json!([marker(1933,240.0,None)]))).await, 204);
 
     let visible = read(&friend,"?level=31&model=1933").await.1;
-    assert_eq!(visible["monsters"], json!([{"model":1933,"name":"Wolf","area_count":2},{"model":1934,"name":"Wolf","area_count":1}]));
+    assert_eq!(visible["monsters"], json!([{"model":1933,"name":"Wolf","area_count":3},{"model":1934,"name":"Wolf","area_count":1}]));
     assert_eq!(visible["areas"], json!([
-        {"region":32775,"x":-1.0,"y":9.0,"z":-7.0,"zone":"Fixture cave","seen_at":at+2},
-        {"region":32775,"x":1.0,"y":9.0,"z":null,"zone":"Fixture cave","seen_at":at+2}
+        {"region":32775,"x":-15.0,"y":9.0,"z":-8.0,"floor":null,"zone":"Fixture cave","seen_at":at+2},
+        {"region":32775,"x":-1.0,"y":9.0,"z":-7.0,"floor":null,"zone":"Fixture cave","seen_at":at+2},
+        {"region":32775,"x":1.0,"y":9.0,"z":null,"floor":null,"zone":"Fixture cave","seen_at":at+2}
     ]));
-    assert_eq!(read(&owner,"?level=31&model=1933").await.1["monsters"][0]["area_count"], 3);
+    assert_eq!(read(&owner,"?level=31&model=1933").await.1["monsters"][0]["area_count"], 4);
     let remaining = read(&owner,"?level=31&model=1933&offset=1").await.1;
-    assert_eq!(remaining["areas"].as_array().unwrap().len(), 2);
+    assert_eq!(remaining["areas"].as_array().unwrap().len(), 3);
     assert_eq!(remaining["previous_offset"], 0);
     assert!(remaining["next_offset"].is_null());
     assert_eq!(read(&owner,"?level=30").await.1["monsters"], json!([]));
@@ -300,13 +301,13 @@ async fn monster_area_catalog_uses_native_models_and_only_visible_same_owner_ser
         db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2)", [])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(read(&friend,"?level=31&model=1933").await.1["monsters"][0]["area_count"], 3);
+    assert_eq!(read(&friend,"?level=31&model=1933").await.1["monsters"][0]["area_count"], 4);
     app.db(|db| {
         db.execute("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(7,'Legion',7,1)", [])?;
         db.execute("UPDATE sroster_character SET account_id=7 WHERE id=2", [])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(read(&friend,"?level=31&model=1933").await.1["monsters"][0]["area_count"], 2);
+    assert_eq!(read(&friend,"?level=31&model=1933").await.1["monsters"][0]["area_count"], 3);
     app.db(|db| {
         db.execute("UPDATE monster_area_sightings SET seen_at=unixepoch()-2592001 WHERE character=1", [])?;
         Ok(())

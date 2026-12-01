@@ -1,6 +1,8 @@
+use std::collections::{HashMap, HashSet, hash_map::Entry};
+
 use axum::{Json, extract::{Path, Query, State}, http::{HeaderMap, StatusCode}};
 use rusqlite::{Connection, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE};
@@ -21,7 +23,7 @@ pub(super) fn observe(db: &Connection, character: i64, installation: i64, accoun
     let mut save = db.prepare_cached("INSERT INTO monster_area_sightings
         (character,installation,account,model,name,level,region,cell_x,cell_y,x,y,z,zone,seen_at)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
-        ON CONFLICT(character,model,region,cell_x,cell_y) DO UPDATE SET
+        ON CONFLICT DO UPDATE SET
             installation=excluded.installation,account=excluded.account,name=excluded.name,level=excluded.level,
             x=excluded.x,y=excluded.y,z=excluded.z,zone=excluded.zone,seen_at=excluded.seen_at
         WHERE excluded.seen_at>monster_area_sightings.seen_at")?;
@@ -51,6 +53,34 @@ pub(crate) fn prune(db: &Connection, now: i64) -> Result<()> {
 #[derive(Deserialize)]
 pub struct Filter { level: u8, model: Option<u32>, offset: Option<u32> }
 
+#[derive(Serialize)]
+struct Species {
+    model: u32,
+    name: String,
+    area_count: usize,
+}
+
+#[derive(Hash, PartialEq, Eq)]
+enum HeightKey {
+    Unspecified,
+    Measured(u64),
+    Floor(u64),
+}
+
+impl HeightKey {
+    fn new(region: u16, height: Option<f64>, floor: Option<[f64; 2]>) -> Self {
+        let bits = |height: f64| if height == 0.0 { 0 } else { height.to_bits() };
+        if region < 0x8000 {
+            return Self::Unspecified;
+        }
+        match (floor, height) {
+            (Some([min, _]), _) => Self::Floor(bits(min)),
+            (None, Some(height)) => Self::Measured(bits(height)),
+            (None, None) => Self::Unspecified,
+        }
+    }
+}
+
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap, Query(filter): Query<Filter>) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     let offset = filter.offset.unwrap_or_default();
@@ -59,6 +89,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid monster level or model."));
     }
+    let terrain = app.terrain.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
         let (owner, server): (i64, String) = tx.query_row(
@@ -80,27 +111,35 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
                 WHERE json_extract(f.layers,'$.monster_models')=1 AND json_type(f.layers,'$.monsters')='array')"),
             params![viewer,owner,server,cutoff], |r| r.get(0),
         )?;
-        let ranked = format!("{scoped}, candidates AS (
-            SELECT *,row_number() OVER (PARTITION BY model,region,cell_x,cell_y ORDER BY seen_at DESC,character) AS representative
-            FROM sightings WHERE level=?5
-        )");
-        let mut catalog = tx.prepare(&format!("{ranked}, species AS (
-            SELECT model,name,count(*) OVER(PARTITION BY model) AS area_count,
-                row_number() OVER(PARTITION BY model ORDER BY seen_at DESC,region,cell_x,cell_y) AS latest
-            FROM candidates WHERE representative=1
-        ) SELECT model,name,area_count FROM species WHERE latest=1 ORDER BY name COLLATE NOCASE,model LIMIT 256"))?;
-        let monsters = catalog.query_map(params![viewer,owner,server,cutoff,filter.level], |r| Ok(json!({
-            "model":r.get::<_,u32>(0)?,"name":r.get::<_,String>(1)?,"area_count":r.get::<_,i64>(2)?,
-        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut areas = if let Some(model) = filter.model {
-            let mut query = tx.prepare(&format!("{ranked} SELECT region,x,y,z,zone,seen_at
-                FROM candidates WHERE representative=1 AND model=?6 ORDER BY seen_at DESC,region,cell_x,cell_y LIMIT ?7 OFFSET ?8"))?;
-            let rows = query.query_map(params![viewer,owner,server,cutoff,filter.level,model,PAGE_SIZE+1,offset], |r| Ok(json!({
-                "region":r.get::<_,u16>(0)?,"x":r.get::<_,f64>(1)?,"y":r.get::<_,f64>(2)?,"z":r.get::<_,Option<f64>>(3)?,
-                "zone":r.get::<_,Option<String>>(4)?,"seen_at":r.get::<_,i64>(5)?,
-            })))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        } else { Vec::new() };
+        let mut query = tx.prepare(&format!("{scoped} SELECT model,name,region,cell_x,cell_y,x,y,z,zone,seen_at
+            FROM sightings WHERE level=?5 ORDER BY seen_at DESC,region,cell_x,cell_y,character,z"))?;
+        let mut rows = query.query(params![viewer,owner,server,cutoff,filter.level])?;
+        let mut seen = HashSet::<(u32, u16, i64, i64, HeightKey)>::new();
+        let mut species = HashMap::<u32, Species>::new();
+        let mut areas = Vec::new();
+        while let Some(row) = rows.next()? {
+            let model = row.get::<_,u32>(0)?;
+            let region = row.get::<_,u16>(2)?;
+            let z = row.get::<_,Option<f64>>(7)?;
+            let floor = terrain.as_ref().and_then(|terrain| terrain.cave_floor(&server, region, z).bounds());
+            if !seen.insert((model, region, row.get(3)?, row.get(4)?, HeightKey::new(region, z, floor))) {
+                continue;
+            }
+            let summary = match species.entry(model) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(Species {
+                    model, name: row.get(1)?, area_count: 0,
+                }),
+            };
+            summary.area_count += 1;
+            if filter.model == Some(model) && summary.area_count > offset as usize && areas.len() <= PAGE_SIZE as usize {
+                areas.push(json!({"region":region,"x":row.get::<_,f64>(5)?,"y":row.get::<_,f64>(6)?,"z":z,"floor":floor,
+                    "zone":row.get::<_,Option<String>>(8)?,"seen_at":row.get::<_,i64>(9)?}));
+            }
+        }
+        let mut monsters: Vec<_> = species.into_values().collect();
+        monsters.sort_by_cached_key(|row| (row.name.to_ascii_lowercase(), row.model));
+        monsters.truncate(256);
         let previous_offset = (offset > 0).then_some(offset.saturating_sub(PAGE_SIZE));
         let next_offset = (areas.len() > PAGE_SIZE as usize).then_some(offset + PAGE_SIZE);
         areas.truncate(PAGE_SIZE as usize);
