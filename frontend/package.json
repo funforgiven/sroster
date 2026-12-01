@@ -19,17 +19,20 @@
     "test:map": "node --test tests/map-coordinates.test.mts tests/map-idle.test.mts",
     "test:reverse": "node --test tests/reverse-destinations.test.mts",
     "test:roster-columns": "node --test tests/roster-column-widths.test.mts",
+    "test:world3d": "node --test tests/world3d.test.mts",
     "preview": "vite preview"
   },
   "dependencies": {
     "@base-ui/react": "^1",
     "@tanstack/react-query": "^5",
     "@tanstack/react-router": "^1",
+    "@types/three": "^0.187.0",
     "class-variance-authority": "^0.7",
     "cn": "^0.5.2",
     "lucide-react": "^1.84.0",
     "react": "^19",
-    "react-dom": "^19"
+    "react-dom": "^19",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4",

@@ -41,10 +41,13 @@ const queries = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 3000 } },
 });
 function Layout() {
-  const stream = useRouterState({
-    select: (s) => s.location.pathname.replace(/\/$/, "") === "/stream",
+  const standalone = useRouterState({
+    select: (s) => {
+      const path = s.location.pathname.replace(/\/$/, "");
+      return path === "/stream" || /^\/characters\/[^/]+\/3d$/.test(path);
+    },
   });
-  return stream ? <Outlet /> : <DashboardLayout />;
+  return standalone ? <Outlet /> : <DashboardLayout />;
 }
 function DashboardLayout() {
   const session = useSession();
@@ -149,6 +152,7 @@ const party = createRoute({
   component: () => <PartyView csrf={useSession().data?.csrf_token ?? ""} />,
 });
 const CharacterView = lazyRouteComponent(() => import("./character"), "CharacterView");
+const DetachedWorld3d = lazyRouteComponent(() => import("./world3d/viewer"), "DetachedWorld3d");
 const character = createRoute({
   getParentRoute: () => root,
   path: "/characters/$id",
@@ -159,6 +163,14 @@ const character = createRoute({
     const { id } = character.useParams();
     const { panel } = character.useSearch();
     return <CharacterView key={id} id={id} panel={panel} />;
+  },
+});
+const character3d = createRoute({
+  getParentRoute: () => root,
+  path: "/characters/$id/3d",
+  component: () => {
+    const { id } = character3d.useParams();
+    return <DetachedWorld3d key={id} id={id} />;
   },
 });
 const installs = createRoute({
@@ -296,6 +308,7 @@ const router = createRouter({
   routeTree: root.addChildren([
     party,
     character,
+    character3d,
     mapRoute,
     schedules,
     history,

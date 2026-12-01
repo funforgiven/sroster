@@ -3246,3 +3246,916 @@ body:has(.stream-page) {
 .overview-controls-grid > button {
   width: 100%;
 }
+
+/* 3D Viewer stage, HUD, overlays, and bounded settings panel. */
+.world3d-mode-bar {
+  gap: .65rem 1rem;
+  margin-bottom: .75rem;
+}
+.world3d-mode-bar .map-viewer-settings {
+  margin-bottom: 0;
+}
+.world3d-detached-shell {
+  padding: 0;
+  margin: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  background: var(--bg);
+  display: grid;
+  overflow: hidden;
+}
+.world3d-detached-paused {
+  padding: 1.5rem;
+  display: grid;
+  place-items: center;
+}
+.world3d-state-card {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--muted);
+  color: var(--text);
+  margin: 1rem auto;
+  max-width: 38rem;
+  width: 100%;
+}
+.world3d-state-card h2,
+.world3d-state-card h3 {
+  margin: 0 0 .35rem;
+}
+.world3d-state-card p {
+  margin: 0;
+  color: var(--soft);
+}
+.world3d-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  margin-top: .75rem;
+  font-weight: 500;
+}
+
+.world3d-consent {
+  display: grid;
+  place-items: center;
+  min-height: 26rem;
+  padding: 1.5rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--muted);
+}
+.world3d-consent-card {
+  max-width: 34rem;
+  width: 100%;
+  display: grid;
+  gap: .8rem;
+  padding: 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--panel);
+}
+.world3d-consent-card .badge {
+  justify-self: start;
+}
+.world3d-consent-card h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.world3d-consent-card p {
+  margin: 0;
+  color: var(--soft);
+  font-size: .9rem;
+}
+.world3d-consent-meta {
+  font-size: .82rem;
+  padding: .5rem .7rem;
+  border-radius: .45rem;
+  background: var(--muted);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+
+.world3d-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(26rem, 66vh, 46rem);
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--world3d-stage-bg);
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+.world3d-stage[data-detached="true"] {
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+}
+.world3d-stage[data-expanded="true"] {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  width: 100vw;
+  border: 0;
+  border-radius: 0;
+  z-index: var(--z-dialog);
+}
+.world3d-stage:fullscreen {
+  height: 100dvh;
+  width: 100vw;
+  border: 0;
+  border-radius: 0;
+}
+.world3d-stage[data-cursor="walk"] .world3d-canvas {
+  cursor: crosshair;
+}
+.world3d-stage[data-cursor="teleport"] .world3d-canvas,
+.world3d-stage[data-cursor="entity"] .world3d-canvas {
+  cursor: pointer;
+}
+.world3d-canvas,
+.world3d-overlay-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.world3d-overlay-canvas {
+  pointer-events: none;
+}
+
+.world3d-hud-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.world3d-hud-layer > * {
+  pointer-events: auto;
+}
+
+.world3d-hud-tl {
+  position: absolute;
+  top: .75rem;
+  left: .75rem;
+  display: grid;
+  gap: .45rem;
+  max-width: min(17.5rem, calc(100% - 1.5rem));
+  pointer-events: none;
+}
+.world3d-hud-tl > * {
+  pointer-events: auto;
+}
+
+.world3d-char-hud {
+  display: grid;
+  gap: .45rem;
+  padding: .6rem .75rem;
+  border: 1px solid var(--world3d-hud-line);
+  border-radius: .6rem;
+  background: var(--world3d-hud-bg);
+  color: var(--world3d-hud-text);
+  backdrop-filter: blur(8px);
+}
+.world3d-char-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.world3d-char-identity {
+  display: flex;
+  align-items: baseline;
+  gap: .4rem;
+  min-width: 0;
+}
+.world3d-char-name {
+  font-size: .88rem;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.world3d-char-level {
+  font-size: .76rem;
+  color: var(--world3d-hud-soft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.world3d-vital-bars {
+  display: grid;
+  gap: .3rem;
+}
+.world3d-vital-row {
+  display: grid;
+  grid-template-columns: 1.65rem minmax(0, 1fr);
+  align-items: center;
+  gap: .35rem;
+}
+.world3d-vital-tag {
+  font-size: .7rem;
+  font-weight: 650;
+  letter-spacing: .04em;
+  color: var(--world3d-hud-soft);
+}
+.world3d-bar {
+  position: relative;
+  height: 1.05rem;
+  border-radius: .3rem;
+  background: var(--world3d-hud-track);
+  overflow: hidden;
+}
+.world3d-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: .3rem;
+  transition: width .2s ease;
+}
+.world3d-bar[data-kind="hp"] .world3d-bar-fill {
+  background: var(--hp);
+}
+.world3d-bar[data-kind="mp"] .world3d-bar-fill {
+  background: var(--mp);
+}
+.world3d-bar-text {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: .72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--world3d-hud-text);
+  padding-inline: .35rem;
+}
+
+.world3d-buffs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem;
+}
+.world3d-buff-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .28rem;
+  padding: .2rem .45rem;
+  border-radius: .4rem;
+  border: 1px solid var(--world3d-hud-line);
+  background: var(--world3d-hud-bg);
+  color: var(--world3d-hud-text);
+  font-size: .74rem;
+  line-height: 1.2;
+}
+.world3d-buff-chip small {
+  color: var(--world3d-hud-soft);
+  font-variant-numeric: tabular-nums;
+}
+.world3d-buff-chip[data-element="fire"] svg { color: var(--world3d-buff-fire); }
+.world3d-buff-chip[data-element="cold"] svg { color: var(--world3d-buff-cold); }
+.world3d-buff-chip[data-element="lightning"] svg { color: var(--world3d-buff-light); }
+.world3d-buff-chip[data-element="force"] svg,
+.world3d-buff-chip[data-element="generic"] svg { color: var(--world3d-buff-force); }
+
+.world3d-fps-badge {
+  justify-self: start;
+  padding: .2rem .5rem;
+  border-radius: .4rem;
+  border: 1px solid var(--world3d-hud-line);
+  background: var(--world3d-hud-bg);
+  color: var(--world3d-hud-text);
+  font-family: var(--font-mono);
+  font-size: .74rem;
+  font-weight: 600;
+}
+
+.world3d-target-hud {
+  position: absolute;
+  top: .75rem;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(22.5rem, calc(100% - 1.5rem));
+  display: grid;
+  gap: .45rem;
+  padding: .6rem .75rem;
+  border: 1px solid var(--world3d-hud-line);
+  border-radius: .6rem;
+  background: var(--world3d-hud-bg-strong);
+  color: var(--world3d-hud-text);
+  backdrop-filter: blur(8px);
+}
+.world3d-target-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.world3d-target-head > div:first-child {
+  display: flex;
+  align-items: baseline;
+  gap: .45rem;
+  min-width: 0;
+}
+.world3d-target-head strong {
+  font-size: .86rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.world3d-target-sub {
+  font-size: .75rem;
+  color: var(--world3d-hud-soft);
+  white-space: nowrap;
+}
+.world3d-target-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+}
+.world3d-target-note {
+  margin: 0;
+  font-size: .76rem;
+  color: var(--world3d-hud-soft);
+}
+.world3d-teleport-box {
+  display: grid;
+  gap: .4rem;
+}
+.world3d-teleport-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+
+.world3d-toolbar {
+  position: absolute;
+  top: .75rem;
+  right: .75rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .3rem;
+  max-width: calc(100% - 1.5rem);
+}
+.world3d-tool-btn {
+  background: var(--world3d-hud-bg);
+  color: var(--world3d-hud-text);
+  border: 1px solid var(--world3d-hud-line);
+  border-radius: .45rem;
+  min-height: 2rem;
+  min-width: 2rem;
+  padding: .3rem .45rem;
+  font-size: .78rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  text-decoration: none;
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+}
+.world3d-tool-btn-label {
+  padding-inline: .6rem;
+}
+.world3d-tool-btn:hover {
+  background: var(--world3d-hud-bg-strong);
+  border-color: var(--mint);
+}
+.world3d-tool-btn[data-active="true"] {
+  background: var(--mint);
+  color: var(--on-mint);
+  border-color: var(--mint);
+}
+
+.world3d-icon-btn {
+  background: transparent;
+  color: inherit;
+  border: 1px solid transparent;
+  border-radius: .35rem;
+  min-height: 1.65rem;
+  min-width: 1.65rem;
+  padding: .15rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.world3d-icon-btn:hover {
+  background: var(--muted);
+  color: var(--text);
+}
+
+.world3d-hud-bottom {
+  position: absolute;
+  left: .75rem;
+  right: .75rem;
+  bottom: .75rem;
+  display: grid;
+  gap: .4rem;
+  pointer-events: none;
+}
+.world3d-hud-bottom > * {
+  pointer-events: auto;
+}
+.world3d-status-toast {
+  justify-self: center;
+  padding: .35rem .75rem;
+  border-radius: .5rem;
+  border: 1px solid var(--world3d-hud-line);
+  background: var(--world3d-hud-bg-strong);
+  color: var(--world3d-hud-text);
+  font-size: .82rem;
+  font-weight: 500;
+}
+.world3d-status-toast[data-tone="ok"] { border-color: var(--ok); }
+.world3d-status-toast[data-tone="warn"] { border-color: var(--gold); }
+.world3d-status-toast[data-tone="danger"] { border-color: var(--danger); }
+
+.world3d-tips-stack {
+  display: grid;
+  gap: .35rem;
+  max-width: 44rem;
+  margin-inline: auto;
+  width: 100%;
+}
+.world3d-tip-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem .75rem;
+  padding: .4rem .65rem;
+  border-radius: .5rem;
+  border: 1px solid var(--world3d-hud-line);
+  background: var(--world3d-hud-bg);
+  color: var(--world3d-hud-text);
+  font-size: .78rem;
+  backdrop-filter: blur(8px);
+}
+.world3d-tip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  margin-left: auto;
+}
+.world3d-tip-link {
+  background: transparent;
+  color: var(--world3d-hud-accent);
+  border: 0;
+  padding: .1rem .3rem;
+  min-height: auto;
+  font-size: .76rem;
+  font-weight: 500;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.world3d-exp-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .5rem;
+  padding: .28rem .55rem;
+  border-radius: .45rem;
+  border: 1px solid var(--world3d-hud-line);
+  background: var(--world3d-hud-bg);
+  color: var(--world3d-hud-text);
+  backdrop-filter: blur(6px);
+}
+.world3d-exp-segments {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 2px;
+  height: .5rem;
+}
+.world3d-exp-seg {
+  position: relative;
+  background: var(--world3d-hud-track);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.world3d-exp-seg-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--world3d-xp);
+}
+.world3d-exp-label {
+  font-size: .72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.world3d-coord-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem .75rem;
+  padding: .25rem .6rem;
+  border-radius: .45rem;
+  border: 1px solid var(--world3d-hud-line);
+  background: var(--world3d-hud-bg);
+  color: var(--world3d-hud-soft);
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+.world3d-asset-pill {
+  font-size: .7rem;
+  font-weight: 600;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  color: var(--world3d-hud-text);
+}
+
+/* Floating Inventory & Pet Bag Overlays */
+.world3d-overlays-stack {
+  position: absolute;
+  top: 3.3rem;
+  right: .75rem;
+  bottom: 5.5rem;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: .55rem;
+  z-index: 4;
+  pointer-events: none;
+  max-width: calc(100% - 1.5rem);
+  overflow-x: auto;
+}
+.world3d-overlay-panel {
+  pointer-events: auto;
+  width: min(18.5rem, calc(100vw - 2rem));
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--panel);
+  color: var(--text);
+  overflow: hidden;
+}
+.world3d-overlay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .6rem .75rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.world3d-overlay-head > div {
+  display: grid;
+  min-width: 0;
+}
+.world3d-overlay-head strong {
+  font-size: .84rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.world3d-overlay-head small {
+  font-size: .72rem;
+  color: var(--soft);
+}
+.world3d-overlay-body {
+  padding: .65rem .75rem;
+  overflow-y: auto;
+  display: grid;
+  gap: .75rem;
+}
+.world3d-overlay-section {
+  display: grid;
+  gap: .4rem;
+}
+.world3d-overlay-bag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem;
+}
+.world3d-bag-pages {
+  display: inline-flex;
+  gap: .2rem;
+}
+.world3d-bag-pages button {
+  background: var(--muted);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: .3rem;
+  min-height: 1.55rem;
+  min-width: 1.55rem;
+  padding: 0 .35rem;
+  font-size: .74rem;
+}
+.world3d-bag-pages button[data-selected="true"] {
+  background: var(--mint);
+  color: var(--on-mint);
+  border-color: var(--mint);
+}
+.world3d-equip-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: .25rem;
+  font-size: .78rem;
+}
+.world3d-equip-list li {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  padding: .2rem .35rem;
+  border-radius: .35rem;
+  background: var(--muted);
+}
+.world3d-slot-tag {
+  font-size: .7rem;
+  font-weight: 600;
+  color: var(--soft);
+  min-width: 4.1rem;
+}
+.world3d-item-rare {
+  color: var(--gold);
+  font-weight: 600;
+}
+.world3d-slot-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .3rem;
+}
+.world3d-slot-cell {
+  position: relative;
+  aspect-ratio: 1;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  background: var(--muted);
+  padding: .2rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+}
+.world3d-slot-cell[data-filled="true"] {
+  background: var(--panel);
+  border-color: var(--control-line);
+}
+.world3d-slot-cell[data-rare="true"] {
+  border-color: var(--gold);
+  background: var(--warn-soft);
+}
+.world3d-slot-name {
+  font-size: .66rem;
+  line-height: 1.15;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.world3d-slot-plus {
+  font-size: .66rem;
+  font-weight: 700;
+  color: var(--mint);
+}
+.world3d-slot-qty {
+  align-self: flex-end;
+  font-size: .66rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+}
+
+/* Bounded Floating Settings Dialog (~416px wide over scene) */
+.world3d-settings {
+  position: absolute;
+  top: 3.3rem;
+  right: .75rem;
+  width: min(26rem, calc(100% - 1.5rem));
+  max-height: calc(100% - 4.2rem);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--panel);
+  color: var(--text);
+  z-index: 6;
+  overflow: hidden;
+}
+.world3d-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: .65rem .85rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.world3d-settings-head h2 {
+  margin: 0;
+  font-size: .95rem;
+}
+.world3d-settings-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.world3d-settings-tabs button {
+  background: transparent;
+  color: var(--soft);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  min-height: 2.3rem;
+  font-size: .84rem;
+  font-weight: 500;
+}
+.world3d-settings-tabs button[data-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--mint);
+  font-weight: 600;
+}
+.world3d-settings-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: .75rem .85rem;
+  display: grid;
+  gap: .95rem;
+  align-content: start;
+}
+.world3d-settings-group {
+  display: grid;
+  gap: .45rem;
+}
+.world3d-settings-heading {
+  font-size: .72rem;
+  font-weight: 650;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+.world3d-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  margin: 0;
+  padding: .25rem 0;
+  border-bottom: 1px solid var(--line);
+  font-size: .84rem;
+  color: var(--text);
+}
+.world3d-setting-row:last-child {
+  border-bottom: 0;
+}
+.world3d-setting-row select {
+  min-width: 8.5rem;
+  max-width: 11.5rem;
+  min-height: 1.95rem;
+  height: 1.95rem;
+  padding: .15rem .45rem;
+  font-size: .8rem;
+}
+.world3d-setting-row-desc > div {
+  display: grid;
+  gap: .1rem;
+  min-width: 0;
+}
+.world3d-setting-row-desc small {
+  font-size: .74rem;
+  line-height: 1.35;
+  color: var(--soft);
+}
+.world3d-backend-note {
+  margin: 0;
+  padding-top: .35rem;
+  border-top: 1px solid var(--line);
+  font-size: .75rem;
+  color: var(--soft);
+}
+.world3d-settings-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .6rem .85rem;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+/* Asset Loading Progress & WebGL Recovery */
+.world3d-loading-banner {
+  position: absolute;
+  left: 50%;
+  top: 4.5rem;
+  transform: translateX(-50%);
+  width: min(24rem, calc(100% - 1.5rem));
+  display: grid;
+  gap: .45rem;
+  padding: .7rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--panel);
+  color: var(--text);
+  z-index: 5;
+}
+.world3d-loading-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  font-size: .82rem;
+}
+.world3d-loading-bar {
+  height: .45rem;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+}
+.world3d-loading-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--mint);
+  transition: width .2s ease;
+}
+.world3d-loading-cats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem .75rem;
+  font-size: .74rem;
+  color: var(--soft);
+  text-transform: capitalize;
+}
+.world3d-loading-cats li {
+  display: inline-flex;
+  gap: .3rem;
+}
+.world3d-context-lost {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: .75rem;
+  background: var(--world3d-hud-bg-strong);
+  color: var(--world3d-hud-text);
+  z-index: 8;
+}
+
+@media (max-width: 720px) {
+  .world3d-stage {
+    height: clamp(26rem, 72dvh, 40rem);
+  }
+  .world3d-toolbar {
+    top: .5rem;
+    right: .5rem;
+    left: .5rem;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    justify-content: flex-end;
+    gap: .25rem;
+    max-width: none;
+  }
+  .world3d-hud-tl {
+    top: 3.1rem;
+    left: .5rem;
+    max-width: min(15.5rem, calc(100% - 1rem));
+  }
+  .world3d-target-hud {
+    top: auto;
+    bottom: 6.8rem;
+  }
+  .world3d-settings {
+    top: .5rem;
+    right: .5rem;
+    left: .5rem;
+    width: auto;
+    max-height: calc(100% - 1rem);
+  }
+  .world3d-overlays-stack {
+    top: .5rem;
+    left: .5rem;
+    right: .5rem;
+    bottom: 5.5rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .world3d-tool-btn-label span {
+    display: none;
+  }
+  .world3d-tool-btn-label {
+    padding-inline: .45rem;
+  }
+}

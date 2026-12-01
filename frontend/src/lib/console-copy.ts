@@ -111,6 +111,8 @@ export const commandActionCopy = {
   set_stall_options: ["Save stall options", "Tezgâh seçeneklerini kaydet", "Standoptionen speichern", "Guardar opciones del puesto", "Salvar opções da barraca"],
   edit_stall_rules: ["Save stall rules", "Tezgâh kurallarını kaydet", "Standregeln speichern", "Guardar reglas del puesto", "Salvar regras da barraca"],
   set_exchange: ["Save exchange settings", "Takas ayarlarını kaydet", "Tauscheinstellungen speichern", "Guardar ajustes de intercambio", "Salvar configurações de troca"],
+  walk_to: ["Walk to point", "Noktaya yürü", "Zu Punkt laufen", "Caminar al punto", "Caminhar até o ponto"],
+  use_teleport: ["Use teleport", "Işınlanmayı kullan", "Teleport nutzen", "Usar teletransporte", "Usar teleporte"],
 } satisfies Record<string, Translation>;
 
 export const commandStatusCopy = {

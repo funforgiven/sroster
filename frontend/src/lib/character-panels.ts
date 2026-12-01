@@ -3,7 +3,7 @@ import type { Translation } from "./locale";
 export const characterPanels = {
   overview: ["Overview", "Genel bakış", "Übersicht", "Resumen", "Visão geral"],
   statistics: ["Statistics", "İstatistikler", "Statistik", "Estadísticas", "Estatísticas"],
-  map: ["Map", "Harita", "Karte", "Mapa", "Mapa"],
+  map: ["Map & 3D", "Harita ve 3B", "Karte & 3D", "Mapa y 3D", "Mapa e 3D"],
   inventory: ["Inventory", "Envanter", "Inventar", "Inventario", "Inventário"],
   chat: ["Chat", "Sohbet", "Chat", "Chat", "Chat"],
   training: ["Training area", "Antrenman alanı", "Trainingsgebiet", "Zona de entrenamiento", "Área de treino"],

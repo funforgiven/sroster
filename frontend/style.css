@@ -52,6 +52,19 @@
   --sro-sox-glow: #ffd85a;
   --sro-sox-spark: #fff8d6;
   --sro-slot-plus: #b86c08;
+  --world3d-stage-bg: #0f1419;
+  --world3d-hud-bg: rgb(16 19 23 / 82%);
+  --world3d-hud-bg-strong: rgb(16 19 23 / 92%);
+  --world3d-hud-line: rgb(255 255 255 / 16%);
+  --world3d-hud-text: #f3f5f8;
+  --world3d-hud-soft: #b8c0cc;
+  --world3d-hud-accent: #6fd3ac;
+  --world3d-hud-track: rgb(255 255 255 / 16%);
+  --world3d-xp: #38b87c;
+  --world3d-buff-fire: #e37b3c;
+  --world3d-buff-cold: #49a4e8;
+  --world3d-buff-light: #e5c346;
+  --world3d-buff-force: #6fd3ac;
   --control-height: 2.25rem;
   --control-radius: 0.5rem;
   --panel-radius: 0.7rem;
@@ -101,6 +114,19 @@
   --map-background: #101617;
   --map-grid: #263234;
   --sro-slot-plus: #f6c94a;
+  --world3d-stage-bg: #0b0e12;
+  --world3d-hud-bg: rgb(14 16 19 / 84%);
+  --world3d-hud-bg-strong: rgb(14 16 19 / 94%);
+  --world3d-hud-line: rgb(255 255 255 / 14%);
+  --world3d-hud-text: #f2f4f7;
+  --world3d-hud-soft: #adb4bf;
+  --world3d-hud-accent: #6fd3ac;
+  --world3d-hud-track: rgb(255 255 255 / 15%);
+  --world3d-xp: #55d198;
+  --world3d-buff-fire: #ef8a4c;
+  --world3d-buff-cold: #60b7f5;
+  --world3d-buff-light: #f0d059;
+  --world3d-buff-force: #6fd3ac;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -135,6 +161,19 @@
     --map-background: #101617;
     --map-grid: #263234;
     --sro-slot-plus: #f6c94a;
+    --world3d-stage-bg: #0b0e12;
+    --world3d-hud-bg: rgb(14 16 19 / 84%);
+    --world3d-hud-bg-strong: rgb(14 16 19 / 94%);
+    --world3d-hud-line: rgb(255 255 255 / 14%);
+    --world3d-hud-text: #f2f4f7;
+    --world3d-hud-soft: #adb4bf;
+    --world3d-hud-accent: #6fd3ac;
+    --world3d-hud-track: rgb(255 255 255 / 15%);
+    --world3d-xp: #55d198;
+    --world3d-buff-fire: #ef8a4c;
+    --world3d-buff-cold: #60b7f5;
+    --world3d-buff-light: #f0d059;
+    --world3d-buff-force: #6fd3ac;
   }
 }
 

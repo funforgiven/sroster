@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
@@ -1081,6 +1081,10 @@ function Scene({
   );
 }
 
+const LazyWorld3dViewer = lazy(() =>
+  import("./world3d/viewer").then((mod) => ({ default: mod.World3dViewer })),
+);
+
 export function CharacterMap({ member, draft, onDraft }: {
   member: Character;
   draft: string;
@@ -1088,18 +1092,52 @@ export function CharacterMap({ member, draft, onDraft }: {
 }) {
   const t = useCopy(mapCopy);
   const viewer = useMapViewer();
-  const roster = useParty({ enabled: !viewer.paused, refetchInterval: 10000 });
+  const [mode, setMode] = useState<"2d" | "3d">("2d");
+  const roster = useParty({ enabled: !viewer.paused && mode === "2d", refetchInterval: 10000 });
   if (!located(member)) return <p>{t("noPosition")}</p>;
   const members = (roster.data?.members ?? []).filter(located).filter((candidate) =>
     candidate.id !== member.id && candidate.server === member.server,
   );
   return (
     <div className="panel" {...viewer.activity}>
-      <MapViewerSettings viewer={viewer} />
+      <div className="row world3d-mode-bar">
+        <div className="segmented" role="tablist" aria-label="Map view mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "2d"}
+            data-selected={mode === "2d" || undefined}
+            onClick={() => setMode("2d")}
+          >
+            Map
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "3d"}
+            data-selected={mode === "3d" || undefined}
+            onClick={() => setMode("3d")}
+          >
+            3D
+          </button>
+        </div>
+        <MapViewerSettings viewer={viewer} />
+      </div>
       <div hidden={viewer.paused}>
-        <Scene key={`${member.id}/${member.server}`} focus={member}
-          members={[member, ...members]} at={roster.data?.now ?? Math.floor(Date.now() / 1000)}
-          draft={draft} onDraft={onDraft} viewer={viewer} />
+        {mode === "2d" ? (
+          <Scene key={`${member.id}/${member.server}`} focus={member}
+            members={[member, ...members]} at={roster.data?.now ?? Math.floor(Date.now() / 1000)}
+            draft={draft} onDraft={onDraft} viewer={viewer} />
+        ) : (
+          <Suspense fallback={<p role="status">Loading 3D viewer…</p>}>
+            <LazyWorld3dViewer
+              key={member.id}
+              characterId={member.id}
+              characterName={member.name}
+              viewer={viewer}
+            />
+          </Suspense>
+        )}
       </div>
     </div>
   );

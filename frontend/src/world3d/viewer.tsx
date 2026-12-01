@@ -1,0 +1,878 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { RotateCcw, ShieldAlert } from "lucide-react";
+import { Button } from "../components/ui/button";
+import { api, ApiError } from "../lib/api";
+import { useAppearance } from "../lib/appearance";
+import { useLiveRoster } from "../lib/live";
+import { useSession } from "../lib/session";
+import { mapPreferencesKey, MapViewerSettings, useMapViewer } from "../map-viewer-settings";
+import { useDashboardTheme } from "../theme";
+import { World3dEngine } from "./engine";
+import { World3dHud } from "./hud";
+import { CharacterInventoryOverlay, PetInventoryOverlay } from "./overlays";
+import {
+  broadcastViewer3dSync,
+  DEFAULT_VIEWER3D_SETTINGS,
+  subscribeViewer3dSync,
+} from "./settings";
+import { Viewer3dSettingsDialog } from "./settings-dialog";
+import type {
+  AssetStatus3d,
+  Region3dBundle,
+  Scene3dSnapshot,
+  SelectedEntity3d,
+  Teleport3d,
+  TeleportLink3d,
+  Viewer3dPreferencesResponse,
+  Viewer3dSettings,
+} from "./types";
+
+interface ConsentStatusResponse {
+  server: string;
+  region: number | null;
+  remember: boolean;
+  consented: boolean;
+}
+
+const viewer3dPrefsKey = ["viewer3d-preferences"] as const;
+
+function randomRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function walkBlockedMessage(
+  reason: Scene3dSnapshot["capabilities"]["walk_blocked_reason"],
+  locked: boolean,
+): string {
+  if (locked) return "Unlock your PIN before sending movement commands.";
+  switch (reason) {
+    case "bot_running":
+      return "Stop the bot before clicking the ground to walk.";
+    case "dead":
+      return "Cannot walk while the character is dead.";
+    case "permission":
+      return "Gameplay access is required to walk this character.";
+    case "unavailable":
+      return "Ground walking is not enabled on this phBot publisher.";
+    default:
+      return "Ground walking is currently unavailable.";
+  }
+}
+
+export function World3dViewer({
+  characterId,
+  characterName,
+  viewer,
+  detached = false,
+}: {
+  characterId: number;
+  characterName?: string;
+  viewer: ReturnType<typeof useMapViewer>;
+  detached?: boolean;
+}) {
+  const session = useSession();
+  const queryClient = useQueryClient();
+  const csrf = session.data?.csrf_token ?? "";
+  const locked = Boolean(session.data?.user?.locked);
+  const paused = viewer.paused;
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const engineRef = useRef<World3dEngine | null>(null);
+
+  const [engineEpoch, setEngineEpoch] = useState(0);
+  const [contextLost, setContextLost] = useState(false);
+  const [fps, setFps] = useState(60);
+  const [hoverKind, setHoverKind] = useState<"default" | "walk" | "teleport" | "entity">("default");
+  const [selected, setSelected] = useState<SelectedEntity3d | null>(null);
+  const [inventoryOpen, setInventoryOpen] = useState(false);
+  const [petOpen, setPetOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [rememberChoice, setRememberChoice] = useState(false);
+  const [draftSettings, setDraftSettings] = useState<Viewer3dSettings | null>(null);
+  const [draftPause, setDraftPause] = useState<number | null>(null);
+  const [sessionDismissedTips, setSessionDismissedTips] = useState({ controls: false, appearance: false });
+  const [statusMessage, setStatusMessage] = useState<{
+    tone: "info" | "ok" | "warn" | "danger";
+    text: string;
+  } | null>(null);
+  const requestedRegionsRef = useRef<Set<string>>(new Set());
+
+  const showToast = useCallback((tone: "info" | "ok" | "warn" | "danger", text: string) => {
+    setStatusMessage({ tone, text });
+  }, []);
+
+  useEffect(() => {
+    if (!statusMessage) return;
+    const timer = window.setTimeout(() => setStatusMessage(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [statusMessage]);
+
+  // Cross-window sync (detached <-> embedded)
+  useEffect(() => {
+    return subscribeViewer3dSync((type) => {
+      if (type === "settings_updated") {
+        void queryClient.invalidateQueries({ queryKey: viewer3dPrefsKey });
+        void queryClient.invalidateQueries({ queryKey: mapPreferencesKey });
+      } else if (type === "consent_updated") {
+        void queryClient.invalidateQueries({ queryKey: ["world3d-consent", characterId] });
+        void queryClient.invalidateQueries({ queryKey: ["world3d-scene", characterId] });
+        void queryClient.invalidateQueries({ queryKey: ["world3d-assets-status", characterId] });
+      }
+    });
+  }, [characterId, queryClient]);
+
+  // Viewer3d preferences
+  const prefsQuery = useQuery({
+    queryKey: viewer3dPrefsKey,
+    queryFn: ({ signal }) => api<Viewer3dPreferencesResponse>("/api/preferences/viewer3d", { signal }),
+    enabled: Boolean(session.data?.user),
+  });
+
+  const savedSettings = prefsQuery.data?.settings ?? DEFAULT_VIEWER3D_SETTINGS;
+  const savedPause = prefsQuery.data?.idle?.minutes ?? viewer.preferences.data?.idle?.minutes ?? 15;
+  const pauseChoices = prefsQuery.data?.idle?.choices ?? viewer.preferences.data?.idle?.choices ?? [5, 15, 30, 60];
+  const activeSettings = settingsOpen && draftSettings ? draftSettings : savedSettings;
+
+  // Scene snapshot
+  const sceneQuery = useQuery({
+    meta: { characterAccess: true },
+    queryKey: ["world3d-scene", characterId],
+    queryFn: ({ signal }) => api<Scene3dSnapshot>(`/api/characters/${characterId}/3d/scene`, { signal }),
+    enabled: Boolean(session.data?.user) && !paused,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!data) return false;
+      return data.consent.consented ? 1500 : 10000;
+    },
+    retry: false,
+  });
+
+  const currentRegion = sceneQuery.data?.character.region ?? null;
+  const currentServer = sceneQuery.data?.character.server ?? null;
+
+  // Consent status
+  const consentQuery = useQuery({
+    meta: { characterAccess: true },
+    queryKey: ["world3d-consent", characterId, currentRegion],
+    queryFn: ({ signal }) =>
+      api<ConsentStatusResponse>(
+        currentRegion != null
+          ? `/api/characters/${characterId}/3d/consent?region=${currentRegion}`
+          : `/api/characters/${characterId}/3d/consent`,
+        { signal },
+      ),
+    enabled: Boolean(session.data?.user) && !paused,
+    retry: false,
+  });
+
+  const consented =
+    consentQuery.data?.consented === true ||
+    (sceneQuery.data?.consent.consented === true && consentQuery.data == null);
+
+  // Asset status (only after consent)
+  const assetStatusQuery = useQuery({
+    meta: { characterAccess: true },
+    queryKey: ["world3d-assets-status", characterId, currentRegion],
+    queryFn: ({ signal }) =>
+      api<AssetStatus3d>(
+        currentRegion != null
+          ? `/api/characters/${characterId}/3d/assets/status?region=${currentRegion}`
+          : `/api/characters/${characterId}/3d/assets/status`,
+        { signal },
+      ),
+    enabled: Boolean(session.data?.user) && !paused && consented && currentRegion != null,
+    refetchInterval: (query) => {
+      const state = query.state.data?.state;
+      if (state === "loading") return 2000;
+      if (state === "stalled") return 5000;
+      return 30000;
+    },
+    retry: false,
+  });
+
+  const regionReady = assetStatusQuery.data?.region_ready === true;
+
+  // Region 3D geometry bundle (loaded when configured or publisher asset ready)
+  const regionBundleQuery = useQuery({
+    meta: { characterAccess: true },
+    queryKey: ["world3d-region", characterId, currentServer, currentRegion, assetStatusQuery.data?.build ?? "static"],
+    queryFn: ({ signal }) =>
+      api<Region3dBundle>(`/api/characters/${characterId}/3d/assets/region/${currentRegion}`, { signal }),
+    enabled: Boolean(session.data?.user) && !paused && consented && regionReady && currentRegion != null,
+    staleTime: 600_000,
+    retry: false,
+  });
+
+  // Mutations
+  const grantConsent = useMutation({
+    mutationFn: ({ region, remember }: { region: number | null; remember: boolean }) =>
+      api<ConsentStatusResponse>(`/api/characters/${characterId}/3d/consent`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrf,
+        },
+        body: JSON.stringify({ region, remember }),
+      }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(["world3d-consent", characterId, currentRegion], next);
+      void queryClient.invalidateQueries({ queryKey: ["world3d-scene", characterId] });
+      void queryClient.invalidateQueries({ queryKey: ["world3d-assets-status", characterId] });
+      void queryClient.invalidateQueries({ queryKey: viewer3dPrefsKey });
+      broadcastViewer3dSync({ type: "consent_updated" });
+    },
+  });
+
+  const requestAssets = useMutation({
+    mutationFn: (region: number) =>
+      api<AssetStatus3d>(`/api/characters/${characterId}/3d/assets/want`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrf,
+        },
+        body: JSON.stringify({
+          region,
+          items: [{ kind: "region", key: `region-0x${region.toString(16).padStart(4, "0")}` }],
+        }),
+      }),
+    onSuccess: (status) => {
+      queryClient.setQueryData(["world3d-assets-status", characterId, currentRegion], status);
+    },
+  });
+
+  const savePrefs = useMutation({
+    mutationFn: ({
+      settings,
+      pauseMinutes,
+    }: {
+      settings: Viewer3dSettings;
+      pauseMinutes?: number;
+    }) =>
+      api<Viewer3dPreferencesResponse>("/api/preferences/viewer3d", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrf,
+        },
+        body: JSON.stringify({
+          revision: prefsQuery.data?.revision ?? 0,
+          settings,
+          pause_minutes: pauseMinutes,
+        }),
+      }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(viewer3dPrefsKey, next);
+      void queryClient.invalidateQueries({ queryKey: mapPreferencesKey });
+      broadcastViewer3dSync({ type: "settings_updated" });
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: viewer3dPrefsKey });
+      }
+    },
+  });
+
+  const sendCommand = useMutation({
+    mutationFn: ({ action, parameters }: { action: "walk_to" | "use_teleport"; parameters: Record<string, unknown> }) =>
+      api(`/api/characters/${characterId}/commands`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrf,
+        },
+        body: JSON.stringify({
+          request_id: randomRequestId(),
+          action,
+          parameters,
+        }),
+      }),
+  });
+
+  // Trigger publisher asset demand automatically once consented when region not ready
+  useEffect(() => {
+    if (!consented || paused || !csrf || currentRegion == null) return;
+    const status = assetStatusQuery.data;
+    if (!status || status.source !== "publisher" || status.region_ready) return;
+    const key = `${characterId}:${currentServer ?? ""}:${currentRegion}`;
+    if (requestedRegionsRef.current.has(key)) return;
+    requestedRegionsRef.current.add(key);
+    requestAssets.mutate(currentRegion);
+  }, [assetStatusQuery.data, characterId, consented, csrf, currentRegion, currentServer, paused, requestAssets]);
+
+  // Live 3D frame heartbeat while consented, active, and visible
+  const isOnline = sceneQuery.data?.character.online === true;
+  useEffect(() => {
+    if (!consented || paused || !csrf || !isOnline) return;
+    let activeController: AbortController | undefined;
+    const beat = () => {
+      if (document.hidden || activeController || !viewer.isActive()) return;
+      const controller = new AbortController();
+      activeController = controller;
+      void api(`/api/characters/${characterId}/3d/live`, {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrf },
+        signal: controller.signal,
+      })
+        .catch(() => {
+          // Heartbeat errors are non-fatal; scene query surfaces access loss.
+        })
+        .finally(() => {
+          activeController = undefined;
+        });
+    };
+    beat();
+    document.addEventListener("visibilitychange", beat);
+    const timer = window.setInterval(beat, 6000);
+    return () => {
+      activeController?.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", beat);
+    };
+  }, [characterId, consented, csrf, isOnline, paused, viewer]);
+
+  // Ref-stabilized callbacks for the WebGL engine
+  const latestSceneRef = useRef<Scene3dSnapshot | undefined>(sceneQuery.data);
+  latestSceneRef.current = sceneQuery.data;
+  const latestLockedRef = useRef(locked);
+  latestLockedRef.current = locked;
+  const latestCsrfRef = useRef(csrf);
+  latestCsrfRef.current = csrf;
+
+  const handleGroundClick = useCallback(
+    (point: { x: number; y: number; z: number }) => {
+      const snap = latestSceneRef.current;
+      if (!snap) return;
+      if (!snap.capabilities.can_walk || latestLockedRef.current || !latestCsrfRef.current) {
+        showToast("warn", walkBlockedMessage(snap.capabilities.walk_blocked_reason, latestLockedRef.current));
+        return;
+      }
+      const rx = Number(point.x.toFixed(2));
+      const ry = Number(point.y.toFixed(2));
+      const rz = Number(point.z.toFixed(2));
+      sendCommand.mutate(
+        {
+          action: "walk_to",
+          parameters: {
+            expected_region: snap.character.region,
+            x: rx,
+            y: ry,
+            z: rz,
+          },
+        },
+        {
+          onSuccess: () => showToast("ok", `Walking to (${Math.round(rx)}, ${Math.round(ry)})…`),
+          onError: (err) => showToast("danger", err instanceof Error ? err.message : "Could not send walk command."),
+        },
+      );
+    },
+    [sendCommand, showToast],
+  );
+
+  const handleUseTeleport = useCallback(
+    (teleport: Teleport3d, destination: TeleportLink3d) => {
+      const snap = latestSceneRef.current;
+      if (!snap) return;
+      if (!snap.capabilities.can_teleport || locked || !csrf) {
+        showToast("warn", locked ? "Unlock your PIN to use teleports." : "Teleport control is unavailable.");
+        return;
+      }
+      sendCommand.mutate(
+        {
+          action: "use_teleport",
+          parameters: {
+            expected_region: snap.character.region,
+            source_id: teleport.source_id,
+            destination_id: destination.id,
+            label: destination.name,
+          },
+        },
+        {
+          onSuccess: () => showToast("ok", `Teleporting to ${destination.name}…`),
+          onError: (err) => showToast("danger", err instanceof Error ? err.message : "Could not use teleport."),
+        },
+      );
+    },
+    [csrf, locked, sendCommand, showToast],
+  );
+
+  const canvasReady = consented && !sceneQuery.isPending && !consentQuery.isPending && !sceneQuery.isError;
+
+  // Mount & dispose World3dEngine
+  useEffect(() => {
+    if (!canvasReady) return;
+    const glCanvas = glCanvasRef.current;
+    const overlayCanvas = overlayCanvasRef.current;
+    if (!glCanvas || !overlayCanvas) return;
+
+    setContextLost(false);
+    const engine = new World3dEngine(glCanvas, overlayCanvas, activeSettings, {
+      onSelectEntity: (entity) => setSelected(entity),
+      onGroundClick: handleGroundClick,
+      onTeleportClick: () => {
+        // Selecting the portal already opens its destinations in the Target HUD.
+      },
+      onFps: (nextFps) => setFps(nextFps),
+      onContextLost: () => setContextLost(true),
+      onHoverKind: (kind) => setHoverKind(kind),
+    });
+    engineRef.current = engine;
+    if (latestSceneRef.current) {
+      engine.updateSnapshot(latestSceneRef.current, regionBundleQuery.data ?? null);
+    }
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+    // Intentionally recreate engine only when canvas mounts/unmounts, character changes, or explicit reload epoch
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [characterId, canvasReady, engineEpoch]);
+
+  // Sync engine settings, pause state, selection, and scene snapshots
+  useEffect(() => {
+    engineRef.current?.updateSettings(activeSettings);
+  }, [activeSettings]);
+
+  useEffect(() => {
+    engineRef.current?.setPaused(paused);
+  }, [paused]);
+
+  useEffect(() => {
+    engineRef.current?.setSelectedId(selected?.id ?? null);
+  }, [selected]);
+
+  useEffect(() => {
+    if (sceneQuery.data) {
+      engineRef.current?.updateSnapshot(sceneQuery.data, regionBundleQuery.data ?? null);
+    }
+  }, [sceneQuery.data, regionBundleQuery.data]);
+
+  // Browser fullscreen state sync
+  useEffect(() => {
+    const onFsChange = () => {
+      setFullscreen(document.fullscreenElement === stageRef.current);
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    if (document.fullscreenElement === el) {
+      void document.exitFullscreen?.();
+    } else {
+      void el.requestFullscreen?.().catch(() => {
+        showToast("warn", "Browser fullscreen is unavailable in this window.");
+      });
+    }
+  }, [showToast]);
+
+  const openSettings = useCallback(() => {
+    if (settingsOpen) {
+      setSettingsOpen(false);
+      setDraftSettings(null);
+      setDraftPause(null);
+    } else {
+      setDraftSettings(savedSettings);
+      setDraftPause(savedPause);
+      setSettingsOpen(true);
+    }
+  }, [savedPause, savedSettings, settingsOpen]);
+
+  const cancelSettings = useCallback(() => {
+    setSettingsOpen(false);
+    setDraftSettings(null);
+    setDraftPause(null);
+  }, []);
+
+  const doneSettings = useCallback(() => {
+    if (!draftSettings) {
+      setSettingsOpen(false);
+      return;
+    }
+    if (locked || !csrf) {
+      setSettingsOpen(false);
+      setDraftSettings(null);
+      setDraftPause(null);
+      return;
+    }
+    savePrefs.mutate(
+      {
+        settings: draftSettings,
+        pauseMinutes: draftPause ?? savedPause,
+      },
+      {
+        onSuccess: () => {
+          setSettingsOpen(false);
+          setDraftSettings(null);
+          setDraftPause(null);
+        },
+      },
+    );
+  }, [csrf, draftPause, draftSettings, locked, savePrefs, savedPause]);
+
+  const dismissTip = useCallback(
+    (tip: "controls" | "appearance", permanent: boolean) => {
+      setSessionDismissedTips((prev) => ({ ...prev, [tip]: true }));
+      if (permanent && csrf && !locked) {
+        const next: Viewer3dSettings = {
+          ...savedSettings,
+          dismissed_tips: {
+            ...savedSettings.dismissed_tips,
+            [tip]: true,
+          },
+        };
+        savePrefs.mutate({ settings: next });
+      }
+    },
+    [csrf, locked, savePrefs, savedSettings],
+  );
+
+  // Keyboard shortcuts (I, P, +/-, Arrows, Escape)
+  useEffect(() => {
+    if (!consented || paused) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+      if (event.key === "i" || event.key === "I") {
+        event.preventDefault();
+        setInventoryOpen((open) => !open);
+      } else if (event.key === "p" || event.key === "P") {
+        event.preventDefault();
+        setPetOpen((open) => !open);
+      } else if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        engineRef.current?.zoomBy(0.86);
+      } else if (event.key === "-" || event.key === "_") {
+        event.preventDefault();
+        engineRef.current?.zoomBy(1.16);
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        engineRef.current?.orbitBy(-0.18, 0);
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        engineRef.current?.orbitBy(0.18, 0);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        engineRef.current?.orbitBy(0, 0.12);
+      } else if (event.key === "ArrowDown") {
+        event.preventDefault();
+        engineRef.current?.orbitBy(0, -0.12);
+      } else if (event.key === "Escape") {
+        if (settingsOpen) {
+          cancelSettings();
+        } else if (inventoryOpen) {
+          setInventoryOpen(false);
+        } else if (petOpen) {
+          setPetOpen(false);
+        } else if (expanded) {
+          setExpanded(false);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cancelSettings, consented, expanded, inventoryOpen, paused, petOpen, settingsOpen]);
+
+  // Access revoked or missing character
+  if (sceneQuery.isError) {
+    const isGone = sceneQuery.error instanceof ApiError && (sceneQuery.error.status === 404 || sceneQuery.error.status === 403);
+    return (
+      <div className="world3d-state-card" role="alert">
+        <ShieldAlert size={20} aria-hidden="true" />
+        <div>
+          <h3>{isGone ? "3D view unavailable" : "Could not load 3D scene"}</h3>
+          <p>{sceneQuery.error.message}</p>
+          {detached && (
+            <div className="actions">
+              <Link to="/" className="world3d-back-link">
+                Back to roster
+              </Link>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (sceneQuery.isPending || consentQuery.isPending) {
+    return (
+      <div className="world3d-state-card" role="status">
+        <p>Preparing 3D view…</p>
+      </div>
+    );
+  }
+
+  const snapshot = sceneQuery.data;
+  const resolvedName = snapshot?.character.name ?? characterName ?? `Character #${characterId}`;
+
+  // First-open consent gate (`3D-FIRST-OPEN`)
+  if (!consented) {
+    return (
+      <section className="world3d-consent" aria-label="3D view first-open confirmation">
+        <div className="world3d-consent-card">
+          <span className="badge" data-tone="primary">3D viewer · First open</span>
+          <h2>Open {resolvedName} in 3D?</h2>
+          <p>
+            The first time you open a place in 3D, Sroster may transfer that region&apos;s game client terrain and
+            model files through phBot&apos;s asset worker if they are not already cached on the server. Unrelated files
+            and private configuration are never uploaded.
+          </p>
+          <p className="world3d-consent-meta">
+            {snapshot?.character.server ? `${snapshot.character.server} · ` : ""}
+            {snapshot?.character.zone ?? (currentRegion != null ? `Region ${currentRegion}` : "Current area")}
+            {snapshot?.assets.source === "configured"
+              ? " · Server 3D asset pack available"
+              : snapshot?.assets.publisher_supply
+                ? " · phBot asset supply available"
+                : " · Procedural terrain fallback active"}
+          </p>
+          <label className="checkbox-option">
+            <input
+              type="checkbox"
+              checked={rememberChoice}
+              disabled={locked}
+              onChange={(e) => setRememberChoice(e.target.checked)}
+            />
+            <span>Don&apos;t show this again{locked ? " (unlock PIN to remember across regions)" : ""}</span>
+          </label>
+          {grantConsent.isError && <p role="alert">{grantConsent.error.message}</p>}
+          <div className="actions">
+            <Button
+              type="button"
+              disabled={grantConsent.isPending || !csrf}
+              onClick={() => grantConsent.mutate({ region: currentRegion, remember: rememberChoice })}
+            >
+              {grantConsent.isPending ? "Opening…" : "Open the 3D view"}
+            </Button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const assetStatus = assetStatusQuery.data;
+  const showAssetOverlay =
+    assetStatus != null &&
+    (assetStatus.state === "loading" || assetStatus.state === "stalled") &&
+    !assetStatus.region_ready;
+
+  return (
+    <div
+      ref={stageRef}
+      className="world3d-stage"
+      data-expanded={expanded || undefined}
+      data-detached={detached || undefined}
+      data-cursor={hoverKind}
+    >
+      <canvas ref={glCanvasRef} className="world3d-canvas" aria-label={`${resolvedName} 3D world view`} />
+      <canvas ref={overlayCanvasRef} className="world3d-overlay-canvas" aria-hidden="true" />
+
+      {snapshot && (
+        <World3dHud
+          snapshot={snapshot}
+          settings={activeSettings}
+          fps={fps}
+          selected={selected}
+          inventoryOpen={inventoryOpen}
+          petOpen={petOpen}
+          settingsOpen={settingsOpen}
+          expanded={expanded}
+          fullscreen={fullscreen}
+          detached={detached}
+          locked={locked}
+          actionBusy={sendCommand.isPending}
+          statusMessage={statusMessage}
+          sessionDismissedTips={sessionDismissedTips}
+          onClearSelected={() => setSelected(null)}
+          onZoomIn={() => engineRef.current?.zoomBy(0.86)}
+          onZoomOut={() => engineRef.current?.zoomBy(1.16)}
+          onToggleInventory={() => setInventoryOpen((open) => !open)}
+          onTogglePet={() => setPetOpen((open) => !open)}
+          onToggleExpand={() => setExpanded((value) => !value)}
+          onToggleFullscreen={toggleFullscreen}
+          onToggleSettings={openSettings}
+          onOpenDetached={() => {
+            window.open(`/characters/${characterId}/3d`, "_blank", "noopener,noreferrer,width=1280,height=780");
+          }}
+          onUseTeleport={handleUseTeleport}
+          onDismissTip={dismissTip}
+        />
+      )}
+
+      {/* Floating Inventory & Pet Overlays */}
+      {(inventoryOpen || petOpen) && (
+        <div className="world3d-overlays-stack">
+          {inventoryOpen && (
+            <CharacterInventoryOverlay
+              characterId={characterId}
+              characterName={resolvedName}
+              onClose={() => setInventoryOpen(false)}
+            />
+          )}
+          {petOpen && (
+            <PetInventoryOverlay
+              characterId={characterId}
+              characterName={resolvedName}
+              onClose={() => setPetOpen(false)}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Bounded Settings Dialog */}
+      {settingsOpen && draftSettings && (
+        <Viewer3dSettingsDialog
+          draft={draftSettings}
+          pauseMinutes={draftPause ?? savedPause}
+          pauseChoices={pauseChoices}
+          canSave={!locked && Boolean(csrf)}
+          saving={savePrefs.isPending}
+          error={savePrefs.isError ? savePrefs.error.message : undefined}
+          onChange={setDraftSettings}
+          onChangePause={setDraftPause}
+          onDefault={() => {
+            // Draft preview already reset by Viewer3dSettingsDialog; saved when user clicks Done.
+          }}
+          onCancel={cancelSettings}
+          onDone={doneSettings}
+        />
+      )}
+
+      {/* Asset loading progress / stalled recovery overlay (`3D-ASSET-LOADING`) */}
+      {showAssetOverlay && assetStatus && (
+        <div className="world3d-loading-banner" role="status" aria-live="polite">
+          <div className="world3d-loading-head">
+            <strong>
+              {assetStatus.state === "stalled"
+                ? "Waiting for asset server…"
+                : "Loading 3D region assets…"}
+            </strong>
+            <span>
+              {assetStatus.ready} / {assetStatus.total} ({assetStatus.percent}%)
+            </span>
+          </div>
+          <div className="world3d-loading-bar" aria-hidden="true">
+            <span style={{ width: `${assetStatus.percent}%` }} />
+          </div>
+          {assetStatus.categories.length > 0 && (
+            <ul className="world3d-loading-cats">
+              {assetStatus.categories.map((cat) => (
+                <li key={cat.name}>
+                  <span>{cat.name}</span>
+                  <span>
+                    {cat.ready}/{cat.total}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {assetStatus.state === "stalled" && currentRegion != null && (
+            <div className="actions">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={requestAssets.isPending}
+                onClick={() => requestAssets.mutate(currentRegion)}
+              >
+                <RotateCcw size={13} />
+                Retry asset load
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* WebGL Context Lost Recovery */}
+      {contextLost && (
+        <div className="world3d-context-lost" role="alert">
+          <p>The browser paused the 3D graphics context.</p>
+          <Button type="button" size="sm" onClick={() => setEngineEpoch((e) => e + 1)}>
+            Reload 3D
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function DetachedWorld3d({ id }: { id: string }) {
+  const session = useSession();
+  const user = session.data?.user;
+  const appearance = useAppearance(Boolean(user));
+  useDashboardTheme(session.data, appearance.data);
+  useLiveRoster(user ? session.data?.cache_scope ?? null : null);
+  const viewer = useMapViewer();
+  const characterId = Number(id);
+
+  if (session.isPending) {
+    return (
+      <main className="world3d-detached-shell">
+        <div className="world3d-state-card" role="status">
+          <p>Checking session…</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main className="world3d-detached-shell">
+        <div className="world3d-state-card">
+          <div>
+            <h2>Sign in required</h2>
+            <p>Sign in to open the 3D viewer in its own window.</p>
+            <div className="actions">
+              <a href="/auth/login" className="world3d-back-link">
+                Sign in
+              </a>
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (!Number.isSafeInteger(characterId) || characterId <= 0) {
+    return (
+      <main className="world3d-detached-shell">
+        <div className="world3d-state-card" role="alert">
+          <div>
+            <h2>Invalid character</h2>
+            <Link to="/">Back to roster</Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="world3d-detached-shell" {...viewer.activity}>
+      {viewer.paused ? (
+        <div className="world3d-detached-paused">
+          <MapViewerSettings viewer={viewer} />
+        </div>
+      ) : (
+        <World3dViewer characterId={characterId} viewer={viewer} detached />
+      )}
+    </main>
+  );
+}
