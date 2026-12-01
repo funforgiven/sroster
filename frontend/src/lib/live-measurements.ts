@@ -29,12 +29,17 @@ export type LiveNearby = {
   players?: NearbyMarker[];
   monsters?: (NearbyMarker & { model?: number; level?: number; z?: number })[];
 };
+type LiveNearbyObjects = {
+  npcs?: NearbyMarker[];
+  drops?: (NearbyMarker & { model?: number; plus?: number; blue?: boolean; can_pick?: boolean })[];
+};
 export type LiveFrame = {
   id: number;
   position: LivePosition | null;
   party?: { name: string; region: number; x: number; y: number }[];
   party_members?: PartyMember[];
   nearby?: LiveNearby;
+  nearby_objects?: LiveNearbyObjects;
   values: Partial<Pick<Character, "level" | "hp" | "hp_max" | "native_sp" | "session_events">>
     & Record<string, Measurement | undefined>;
 };

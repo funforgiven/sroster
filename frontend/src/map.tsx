@@ -246,7 +246,7 @@ function Scene({
   const labels = shown("names");
   const visibleLayers = layerKeys.filter(shown);
   const group = radar?.selected ?? "";
-  const observeNearby = !paused && showLive && !group && focus.online && (shown("players") || shown("monsters"));
+  const observeNearby = !paused && showLive && !group && focus.online && visibleLayers.some((kind) => kind !== "party");
   const actorFrame = useLiveMeasurements(observeNearby ? session.data?.cache_scope ?? null : null, focus.id).get(focus.id);
   const groupMembers = radar?.groups.find(({ id }) => id === group)?.members ?? [];
   const canSample = group
@@ -506,8 +506,10 @@ function Scene({
   const liveParty = focus.online ? positions.party(focus.id) : undefined;
   const layerAccessLost = frame.error instanceof ApiError && [401, 403, 404].includes(frame.error.status);
   const actorMotion = actorFrame?.position?.motion;
-  const liveNearby = !layerAccessLost && actorFrame?.nearby && inMapArea(focus, actorFrame.nearby)
-    && (!latestFocus?.motion || !actorMotion || latestFocus.motion === actorMotion) ? actorFrame.nearby : undefined;
+  const liveLayerAccess = !layerAccessLost && (!latestFocus?.motion || !actorMotion || latestFocus.motion === actorMotion);
+  const liveNearby = liveLayerAccess && actorFrame?.nearby && inMapArea(focus, actorFrame.nearby) ? actorFrame.nearby : undefined;
+  const liveObjects = liveLayerAccess && actorFrame?.position && inMapArea(focus, actorFrame.position)
+    ? actorFrame.nearby_objects : undefined;
   const radarSnapshot = group && !groupRadar.isError &&
     groupRadar.data?.server === focus.server && groupRadar.data.region === focus.region
     ? groupRadar.data : null;
@@ -522,7 +524,7 @@ function Scene({
       const markers = layers[kind];
       return markers ? [markers.map((marker) => ({ ...marker, reporter: name }))] : [];
     }) : null;
-    const live = kind === "party" ? liveParty : kind === "players" || kind === "monsters" ? liveNearby?.[kind] : undefined;
+    const live = kind === "party" ? liveParty : kind === "players" || kind === "monsters" ? liveNearby?.[kind] : liveObjects?.[kind];
     const focused = live ?? plotLayers?.[kind];
     const markers = reports ? (reports.length ? reports.flat() : null) : focused;
     return markers?.filter((marker) => inMapArea(focus, marker) &&

@@ -67,10 +67,10 @@ impl MonsterMarker {
     }
 }
 
-#[derive(Deserialize, Serialize)]
-struct GroundDrop {
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+pub(crate) struct GroundDrop {
     #[serde(flatten)]
-    position: Marker,
+    pub(crate) position: Marker,
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<std::num::NonZeroU32>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1,7 +1,7 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    map::{Marker, MonsterMarker},
+    map::{GroundDrop, Marker, MonsterMarker},
     roster::{ONLINE_SECONDS, VISIBLE},
     social::{PartyMember, valid_party_members, valid_session},
     telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
@@ -27,7 +27,7 @@ use tokio::sync::watch;
 
 const MAX_AGE: Duration = Duration::from_secs(6);
 const PARTY_LIMIT: usize = 16;
-const NEARBY_ACTOR_LIMIT: usize = 128;
+const NEARBY_MARKER_LIMIT: usize = 128;
 // An accepted report timestamp can be ahead of the receiver's clock on upload.
 const SEQUENCE_AGE: Duration = Duration::from_secs((2 * REPORT_CLOCK_SKEW + 1) as u64);
 
@@ -49,6 +49,7 @@ pub struct Upload {
     party: Option<Vec<Marker>>,
     party_members: Option<Vec<PartyMember>>,
     nearby: Option<NearbyActors>,
+    nearby_objects: Option<NearbyObjects>,
     #[serde(default)]
     values: Map<String, Value>,
 }
@@ -80,13 +81,32 @@ impl NearbyActors {
         self.region != 0 && self.x.abs() <= 1_000_000.0 && self.y.abs() <= 1_000_000.0
             && point.is_none_or(|point| point.region == self.region)
             && (self.players.is_some() || self.monsters.is_some())
-            && self.players.as_ref().is_none_or(|players| players.len() <= NEARBY_ACTOR_LIMIT
+            && self.players.as_ref().is_none_or(|players| players.len() <= NEARBY_MARKER_LIMIT
                 && players.iter().all(|marker| {
                     let name = marker.name.to_lowercase();
                     marker.region != 0 && name != reporter && marker.valid_player() && names.insert(name)
                 }))
-            && self.monsters.as_ref().is_none_or(|monsters| monsters.len() <= NEARBY_ACTOR_LIMIT
+            && self.monsters.as_ref().is_none_or(|monsters| monsters.len() <= NEARBY_MARKER_LIMIT
                 && monsters.iter().all(|marker| marker.position.region != 0 && marker.valid_observation()))
+    }
+}
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NearbyObjects {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    npcs: Option<Vec<Marker>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drops: Option<Vec<GroundDrop>>,
+}
+
+impl NearbyObjects {
+    fn valid(&self) -> bool {
+        (self.npcs.is_some() || self.drops.is_some())
+            && self.npcs.as_ref().is_none_or(|npcs| npcs.len() <= NEARBY_MARKER_LIMIT
+                && npcs.iter().all(|marker| marker.region != 0 && marker.valid_observation()))
+            && self.drops.as_ref().is_none_or(|drops| drops.len() <= NEARBY_MARKER_LIMIT
+                && drops.iter().all(|drop| drop.position.region != 0 && drop.position.valid_observation()))
     }
 }
 
@@ -109,6 +129,7 @@ struct Sample {
     party: Option<Vec<Marker>>,
     party_members: Option<Vec<PartyMember>>,
     nearby: Option<NearbyActors>,
+    nearby_objects: Option<NearbyObjects>,
     values: Map<String, Value>,
 }
 
@@ -125,6 +146,7 @@ impl Sample {
             self.party = None;
             self.party_members = None;
             self.nearby = None;
+            self.nearby_objects = None;
             self.values.clear();
         }
         age < SEQUENCE_AGE
@@ -148,6 +170,8 @@ struct Frame {
     party_members: Option<Vec<PartyMember>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     nearby: Option<NearbyActors>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nearby_objects: Option<NearbyObjects>,
     values: Map<String, Value>,
 }
 
@@ -198,6 +222,7 @@ impl Measurements {
                 || previous.party != sample.party
                 || previous.party_members != sample.party_members
                 || previous.nearby != sample.nearby
+                || previous.nearby_objects != sample.nearby_objects
                 || previous.values != sample.values
         });
         latest.insert(id, sample);
@@ -236,6 +261,7 @@ impl Measurements {
         self.scoped(db, viewer, scope.server.as_deref(), scope.focus, |id, sample| Some(Frame {
             id, values: sample.values.clone(), party: sample.party.clone(), party_members: sample.party_members.clone(),
             nearby: scope.focus.and_then(|_| sample.nearby.clone()),
+            nearby_objects: scope.focus.and_then(|_| sample.nearby_objects.clone()),
             position: sample.point.map(|point| Position {
                 point, motion: format!("{}:{}", sample.reporter.session, sample.teleport),
             }),
@@ -297,6 +323,7 @@ pub async fn ingest(
         || upload.party.as_deref().is_some_and(|party| !valid_party(party, &upload.target.name))
         || !valid_party_members(&upload.party_members)
         || upload.nearby.as_ref().is_some_and(|nearby| !nearby.valid(&upload.target.name, point))
+        || upload.nearby_objects.as_ref().is_some_and(|objects| point.is_none() || !objects.valid())
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
@@ -316,7 +343,7 @@ pub async fn ingest(
                     && at.abs_diff(chrono::Utc::now().timestamp()) <= REPORT_CLOCK_SKEW as u64
             }), sequence: upload.sequence, teleport: upload.teleport,
             received: Instant::now(), point, party: upload.party, party_members: upload.party_members,
-            nearby: upload.nearby, values,
+            nearby: upload.nearby, nearby_objects: upload.nearby_objects, values,
         });
         Ok((id, changed))
     }).await?;

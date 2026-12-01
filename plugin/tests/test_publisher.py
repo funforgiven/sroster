@@ -319,16 +319,56 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 5)
             self.assertEqual(thread.call_args.kwargs["args"][1]["nearby"], {"region": 25000, "x": 6428.2, "y": 1086.7, "monsters": []})
 
-    def test_oversized_focused_actors_preserve_live_measurements(self):
+    def test_focused_live_objects_preserve_ground_instances_and_disappear_independently(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.LiveMeasurementPublisher()
+        observer = {"region": 25000, "x": 6428.2, "y": 1086.7, "z": 0}
+        npc = {"name": "Jangan", "region": 25000, "x": 6426, "y": 1087}
+        first = {"name": "Blade", "region": 25000, "x": 6429, "y": 1087, "model": 4085,
+                 "plus": 2, "blue": True, "can_pick": False}
+        second = {**first, "x": 6430, "plus": 0, "blue": False, "can_pick": True}
+        with patch.object(plugin.phBot, "get_position", create=True, return_value=observer) as position, \
+             patch.object(plugin.phBot, "get_npcs", create=True, return_value={22: npc}) as npcs, \
+             patch.object(plugin.phBot, "get_drops", create=True, return_value={314: second, 123: first}) as drops, \
+             patch.object(publisher, "publish_inventory"), patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["nearby_objects"], {"npcs": [npc], "drops": [first, second]})
+            drops.return_value = {123: first, 314: second}
+            publisher.tick(self.config, 2)
+            self.assertEqual(thread.call_count, 1)
+            drops.return_value = {314: second}
+            publisher.tick(self.config, 3)
+            changed = thread.call_args.kwargs["args"][1]
+            self.assertEqual(changed["at"], 50)
+            self.assertEqual(changed["nearby_objects"], {"npcs": [npc], "drops": [second]})
+            npcs.return_value, drops.return_value = None, {}
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["nearby_objects"], {"drops": []})
+            npcs.return_value, drops.return_value = {22: npc}, {314: second}
+            publisher.tick(self.config, 5)
+            position.return_value = None
+            publisher.tick(self.config, 5.5)
+            self.assertNotIn("nearby_objects", thread.call_args.kwargs["args"][1])
+
+    def test_oversized_focused_actors_preserve_live_measurements_and_other_layers(self):
         plugin = self.plugin
         marker = {"name": "標" * 120, "region": 25000, "x": 6428, "y": 1086}
-        core = {"server": "Legion", "name": "Blade", "at": 50, "values": {"hp": 0}}
+        position = {"region": 25000, "x": 6428, "y": 1086, "z": 0}
+        core = {"server": "Legion", "name": "Blade", "at": 50, "values": {"hp": 0}, "position": position}
         nearby = {"region": 25000, "x": 6428, "y": 1086, "monsters": [marker] * 128}
+        nearby_objects = {"npcs": []}
         client = MagicMock()
         client.open.return_value.__enter__.return_value.status = 204
         with patch.object(plugin, "publisher_client", return_value=client):
-            plugin.post(self.config, {**core, "nearby": nearby}, "telemetry/live")
-        self.assertEqual(json.loads(client.open.call_args.args[0].data), core)
+            plugin.post(self.config, {**core, "nearby": nearby, "nearby_objects": nearby_objects}, "telemetry/live")
+            self.assertEqual(json.loads(client.open.call_args.args[0].data), {**core, "nearby_objects": nearby_objects})
+            small_actors = {**nearby, "monsters": []}
+            plugin.post(self.config, {**core, "nearby": small_actors, "nearby_objects": {"drops": [marker] * 128}}, "telemetry/live")
+            self.assertEqual(json.loads(client.open.call_args.args[0].data), {**core, "nearby": small_actors})
 
     def test_live_inventory_sends_complete_native_changes_while_vitals_retries(self):
         plugin = self.plugin

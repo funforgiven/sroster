@@ -4190,9 +4190,16 @@ def post(config, data, route="report", expected_credential=None):
     if expected_credential is not None and hashlib.sha256(token.encode()).digest() != expected_credential:
         raise ValueError("Installation changed")
     body = payload_bytes(data)
-    if route == "telemetry/live" and len(body) > 32 * 1024 and "nearby" in data:
-        data = {key: value for key, value in data.items() if key != "nearby"}
-        body = payload_bytes(data)
+    if route == "telemetry/live" and len(body) > 32 * 1024:
+        map_fields = ("nearby", "nearby_objects")
+        core = {key: value for key, value in data.items() if key not in map_fields}
+        body = payload_bytes(core)
+        for field in map_fields:
+            if field in data:
+                candidate = payload_bytes({**core, field: data[field]})
+                if len(candidate) <= 32 * 1024:
+                    core[field] = data[field]
+                    body = candidate
     if route == "report" and len(body) > 65536 and "stall_item_details" in data:
         data = {**data, "stall_item_details": without_inventory_source_fields(data["stall_item_details"], "blue_attributes", "stat_values")}
         body = payload_bytes(data)
@@ -9052,6 +9059,19 @@ def live_nearby_actors(observer, players, monsters):
         return result
 
 
+def live_nearby_objects(observer):
+    result = {}
+    for kind, native in (("npcs", "get_npcs"), ("drops", "get_drops")):
+        markers = map_markers(optional_read(native), observer, drops=kind == "drops")
+        if markers is not None:
+            result[kind] = sorted(
+                (marker for marker in markers if marker["region"] and not marker.get("estimated")),
+                key=lambda marker: (marker["region"], marker["x"], marker["y"], marker["name"], marker.get("model", 0),
+                                    marker.get("plus", -1), marker.get("blue", -1), marker.get("can_pick", -1)),
+            )
+    return result or None
+
+
 class LiveMeasurementPublisher:
     def __init__(self):
         self.worker = None
@@ -9065,6 +9085,7 @@ class LiveMeasurementPublisher:
         self.party = None
         self.party_members = None
         self.nearby = None
+        self.nearby_objects = None
         self.inventory = None
         self.inventory_worker = None
         self.last_inventory = None
@@ -9099,7 +9120,7 @@ class LiveMeasurementPublisher:
         session = game_session_id(game_epoch)
         position = native_position()
         region = position[0] if position is not None else social_region(me.get("region"))
-        detail_scope = confirmed, session, gold_location_epoch, region
+        detail_scope = confirmed, session, gold_location_epoch, region, position is not None
         if self.detail_scope != detail_scope or now >= self.next_detail:
             self.detail_scope = detail_scope
             self.next_detail = now + 1
@@ -9118,6 +9139,7 @@ class LiveMeasurementPublisher:
                 (marker for marker in markers if marker["region"]), key=lambda marker: marker["name"].casefold(),
             )[:LIVE_PARTY_LIMIT]
             self.nearby = live_nearby_actors(observer, actors["players"], optional_read("get_monsters")) if region else None
+            self.nearby_objects = live_nearby_objects(observer) if position is not None else None
             self.inventory = live_inventory_snapshot(config, target[0], bag)
             if self.inventory is not None:
                 locale = me.get("locale")
@@ -9146,7 +9168,8 @@ class LiveMeasurementPublisher:
             values["session_events"] = session_events.copy()
         if position is None and not values and self.party is None and self.party_members is None and self.nearby is None:
             return
-        identity = confirmed, session, gold_location_epoch, position, values, self.party, self.party_members, self.nearby
+        identity = (confirmed, session, gold_location_epoch, position, values,
+                    self.party, self.party_members, self.nearby, self.nearby_objects)
         if identity == self.last and now < self.next_refresh:
             return
         self.last = identity
@@ -9162,6 +9185,8 @@ class LiveMeasurementPublisher:
             body["party_members"] = self.party_members
         if self.nearby is not None:
             body["nearby"] = self.nearby
+        if self.nearby_objects is not None:
+            body["nearby_objects"] = self.nearby_objects
         self.worker = threading.Thread(target=self.send, args=(config, body, scope[-1]), daemon=True)
         self.worker.start()
 
