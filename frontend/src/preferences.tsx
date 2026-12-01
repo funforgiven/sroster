@@ -7,6 +7,9 @@ import { ExpiryWarningSettings } from "./expiry-warning-settings";
 import { GoldSettings } from "./gold-settings";
 import { useSession } from "./lib/session";
 import { useAppearance, useSaveAppearance, type Appearance } from "./lib/appearance";
+import { useCopy } from "./lib/locale";
+import { preferenceCopy } from "./lib/preference-copy";
+import { shellCopy } from "./lib/shell-copy";
 import { OverviewLayoutPreferences } from "./overview-layouts";
 
 const DashboardLayoutPreferences = lazy(() => import("./dashboard-layout").then((mod) => ({
@@ -14,38 +17,40 @@ const DashboardLayoutPreferences = lazy(() => import("./dashboard-layout").then(
 })));
 
 const iconStyles = [
-  ["standard", "Standard", "Gray icons."],
-  ["soft_color", "Soft color", "Full color on the active link, hover, and keyboard focus."],
-  ["color_badge", "Color badge", "A tinted square behind each icon."],
+  ["standard", "standard", "standardHelp"],
+  ["soft_color", "softColor", "softColorHelp"],
+  ["color_badge", "colorBadge", "colorBadgeHelp"],
 ] as const;
 
 export function Preferences() {
+  const t = useCopy(preferenceCopy);
+  const shell = useCopy(shellCopy);
   const { section = "appearance" } = useSearch({ from: "/preferences" });
   const { data: session } = useSession();
   return (
     <>
       <div className="page-header">
         <div>
-          <h1>Preferences</h1>
-          <p>Personalize navigation, dashboard layouts, gold tracking and warnings.</p>
+          <h1>{shell("preferences")}</h1>
+          <p>{t("subtitle")}</p>
         </div>
       </div>
-      <nav aria-label="Preference categories" className="preference-categories">
+      <nav aria-label={t("categories")} className="preference-categories">
         <Link to="/preferences" search={{ section: "appearance" }}
           activeOptions={{ exact: true, includeSearch: true }}
           aria-current={section === "appearance" ? "page" : undefined}>
-          Appearance
+          {t("appearance")}
         </Link>
         <Link to="/preferences" search={{ section: "features" }}
           activeOptions={{ exact: true, includeSearch: true }}
           aria-current={section === "features" ? "page" : undefined}>
-          Features
+          {t("features")}
         </Link>
       </nav>
       {section === "appearance" ? <div className="stack">
         <AppearanceSettings key={session?.cache_scope} />
         <OverviewLayoutPreferences />
-        <Suspense fallback={<p id="dashboard-layouts" role="status">Loading roster dashboard layouts…</p>}>
+        <Suspense fallback={<p id="dashboard-layouts" role="status">{t("loadingLayouts")}</p>}>
           <DashboardLayoutPreferences />
         </Suspense>
       </div> : <div className="workspace-main-side">
@@ -57,6 +62,7 @@ export function Preferences() {
 }
 
 function AppearanceSettings() {
+  const t = useCopy(preferenceCopy);
   const { data: session } = useSession();
   const query = useAppearance();
   const [draft, setDraft] = useState<Appearance>();
@@ -65,10 +71,10 @@ function AppearanceSettings() {
   const readOnly = session?.user?.locked || save.isPending;
   return (
     <section className="panel" aria-labelledby="character-page-preference">
-      <h2 id="character-page-preference">Navigation appearance</h2>
-      <p>Applies to your account across browsers.</p>
+      <h2 id="character-page-preference">{t("navigationAppearance")}</h2>
+      <p>{t("accountScope")}</p>
       {query.error && <p role="alert">{query.error.message}</p>}
-      {query.isPending && <p role="status">Loading appearance…</p>}
+      {query.isPending && <p role="status">{t("loadingAppearance")}</p>}
       {value && (
         <form className="stack" onSubmit={(event) => {
           event.preventDefault();
@@ -83,49 +89,49 @@ function AppearanceSettings() {
         }}>
           <div className="columns">
             <fieldset disabled={readOnly}>
-              <legend>Navigation icons</legend>
+              <legend>{t("icons")}</legend>
               {iconStyles.map(([style, label, description]) => (
                 <label key={style} className="icon-style-option" data-icon-style={style}>
                   <input type="radio" name="icon-style" checked={value.icon_style === style}
                     onChange={() => setDraft({ ...value, icon_style: style })} />
                   <NavigationIcon icon={Compass} tone="sky" />
                   <span>
-                    <strong>{label}</strong>{" "}
-                    <small>{description}</small>
+                    <strong>{t(label)}</strong>{" "}
+                    <small>{t(description)}</small>
                   </span>
                 </label>
               ))}
             </fieldset>
             <fieldset disabled={readOnly}>
-              <legend>Character page</legend>
+              <legend>{t("characterPage")}</legend>
               <div className="stack">
                 {([
-                  ["full", "Full", "Show Monitor, Bot, Social and Economy groups."],
-                  ["simple", "Simple", "Keep common panels in view and place the rest under More."],
-                ] as const).map(([style, label, description]) => (
+                  ["full", "fullHelp"],
+                  ["simple", "simpleHelp"],
+                ] as const).map(([style, description]) => (
                   <label key={style}>
                     <input type="radio" name="character-page" checked={value.character_page === style}
                       onChange={() => setDraft({ ...value, character_page: style })} />{" "}
-                    <strong>{label}</strong> · {description}
+                    <strong>{t(style)}</strong> · {t(description)}
                   </label>
                 ))}
               </div>
             </fieldset>
           </div>
           <div className="actions">
-            <Button type="submit" disabled={!draft || readOnly}>Save appearance</Button>
+            <Button type="submit" disabled={!draft || readOnly}>{t("save")}</Button>
             {draft && (
               <Button type="button" variant="outline" disabled={save.isPending} onClick={() => {
                 setDraft(undefined);
                 save.reset();
                 void query.refetch();
               }}>
-                Discard and reload
+                {t("reload")}
               </Button>
             )}
           </div>
           {save.error && <p role="alert">{save.error.message}</p>}
-          {save.isSuccess && !draft && <p role="status">Appearance saved.</p>}
+          {save.isSuccess && !draft && <p role="status">{t("saved")}</p>}
         </form>
       )}
     </section>

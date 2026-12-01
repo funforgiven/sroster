@@ -1,0 +1,27 @@
+import type { Translation } from "./locale";
+
+export const preferenceCopy = {
+  subtitle: ["Personalize navigation, dashboard layouts, gold tracking and warnings.", "Gezinmeyi, panel düzenlerini, altın takibini ve uyarıları kişiselleştir.", "Passe Navigation, Dashboard-Layouts, Gold-Erfassung und Warnungen an.", "Personaliza la navegación, los diseños del panel, el seguimiento de oro y las alertas.", "Personalize a navegação, os layouts do painel, o acompanhamento de ouro e os avisos."],
+  categories: ["Preference categories", "Tercih kategorileri", "Einstellungskategorien", "Categorías de preferencias", "Categorias de preferências"],
+  appearance: ["Appearance", "Görünüm", "Darstellung", "Apariencia", "Aparência"],
+  features: ["Features", "Özellikler", "Funktionen", "Funciones", "Recursos"],
+  loadingLayouts: ["Loading roster dashboard layouts…", "Karakter paneli düzenleri yükleniyor…", "Layouts der Charakterübersicht werden geladen…", "Cargando diseños del panel de personajes…", "Carregando layouts do painel de personagens…"],
+  navigationAppearance: ["Navigation appearance", "Gezinme görünümü", "Darstellung der Navigation", "Apariencia de la navegación", "Aparência da navegação"],
+  accountScope: ["Applies to your account across browsers.", "Tüm tarayıcılarda hesabın için geçerlidir.", "Gilt in allen Browsern für dein Konto.", "Se aplica a tu cuenta en todos los navegadores.", "Vale para sua conta em todos os navegadores."],
+  loadingAppearance: ["Loading appearance…", "Görünüm yükleniyor…", "Darstellung wird geladen…", "Cargando apariencia…", "Carregando aparência…"],
+  icons: ["Navigation icons", "Gezinme simgeleri", "Navigationssymbole", "Iconos de navegación", "Ícones de navegação"],
+  standard: ["Standard", "Standart", "Standard", "Estándar", "Padrão"],
+  standardHelp: ["Gray icons.", "Gri simgeler.", "Graue Symbole.", "Iconos grises.", "Ícones cinza."],
+  softColor: ["Soft color", "Hafif renk", "Dezente Farben", "Color suave", "Cor suave"],
+  softColorHelp: ["Full color on the active link, hover, and keyboard focus.", "Etkin bağlantı, fareyle üzerine gelme ve klavye odağında tam renk.", "Volle Farbe beim aktiven Link, beim Darüberfahren und bei Tastaturfokus.", "Color completo en el enlace activo, al pasar el puntero y con el foco del teclado.", "Cor intensa no link ativo, ao passar o mouse ou com o foco do teclado."],
+  colorBadge: ["Color badge", "Renkli rozet", "Farbiges Abzeichen", "Insignia de color", "Selo colorido"],
+  colorBadgeHelp: ["A tinted square behind each icon.", "Her simgenin arkasında renkli bir kare.", "Ein getöntes Quadrat hinter jedem Symbol.", "Un cuadrado de color detrás de cada icono.", "Um quadrado colorido atrás de cada ícone."],
+  characterPage: ["Character page", "Karakter sayfası", "Charakterseite", "Página del personaje", "Página do personagem"],
+  full: ["Full", "Tam", "Vollständig", "Completa", "Completa"],
+  fullHelp: ["Show Monitor, Bot, Social and Economy groups.", "İzleme, Bot, Sosyal ve Ekonomi gruplarını göster.", "Die Gruppen Überwachung, Bot, Soziales und Wirtschaft anzeigen.", "Muestra los grupos Seguimiento, Bot, Social y Economía.", "Exibe os grupos Monitoramento, Bot, Social e Economia."],
+  simple: ["Simple", "Basit", "Einfach", "Simple", "Simples"],
+  simpleHelp: ["Show common panels first and place the rest in More.", "Sık kullanılan panelleri başta, diğerlerini Diğer menüsünde göster.", "Häufig genutzte Bereiche zuerst und die übrigen unter „Mehr“ anzeigen.", "Muestra primero los paneles habituales y el resto en Más.", "Exibe os painéis mais usados primeiro e os demais em Mais."],
+  save: ["Save appearance", "Görünümü kaydet", "Darstellung speichern", "Guardar apariencia", "Salvar aparência"],
+  reload: ["Discard and reload", "Vazgeç ve yeniden yükle", "Verwerfen und neu laden", "Descartar y recargar", "Descartar e recarregar"],
+  saved: ["Appearance saved.", "Görünüm kaydedildi.", "Darstellung gespeichert.", "Apariencia guardada.", "Aparência salva."],
+} satisfies Record<string, Translation>;

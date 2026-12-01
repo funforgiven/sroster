@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountCopy, deletionWord } from "../src/lib/account-copy.ts";
+import { characterCopy } from "../src/lib/character-copy.ts";
+import { characterGroups, characterPanels, parseCharacterPanel } from "../src/lib/character-panels.ts";
 import { alertAge, alertCopy, alertGroupCopy, alertKindCopy, alertKindLabel, alertLocation, alertTitle, quietHoursCopy } from "../src/lib/alert-copy.ts";
 import { deliveryCopy, deliveryStateCopy, deliveryStateLabel, discordCopy, pushCopy } from "../src/lib/alert-delivery-copy.ts";
 import { allChatCategories } from "../src/lib/chat-categories.ts";
@@ -22,8 +24,10 @@ import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.t
 import { copyFor, localeNames, relativeAge, type Locale } from "../src/lib/locale.ts";
 import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../src/lib/map-copy.ts";
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
+import { preferenceCopy } from "../src/lib/preference-copy.ts";
 import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy, publicSectionHelp } from "../src/lib/public-character-copy.ts";
 import { routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
+import { rosterCopy } from "../src/lib/roster-copy.ts";
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "../src/lib/sharing-copy.ts";
 import { statisticsCopy } from "../src/lib/statistics-copy.ts";
 import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-format.ts";
@@ -31,6 +35,31 @@ import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-fo
 function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
+
+test("roster, character navigation and appearance keep five translations and stable panel IDs", () => {
+  for (const dictionary of [characterCopy, preferenceCopy, rosterCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, Object.keys(localeNames).length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  for (const { label, panels } of characterGroups) {
+    assert.ok(characterCopy[label].every(Boolean));
+    for (const panel of panels) {
+      assert.equal(parseCharacterPanel(panel), panel);
+      assert.deepEqual(characterCopy[panel], characterPanels[panel]);
+    }
+  }
+  assert.equal(parseCharacterPanel("Envanter"), undefined);
+  assert.equal(copyFor(characterCopy, "tr")("inventory"), "Envanter");
+  assert.equal(copyFor(rosterCopy, "tr")("onlineCount", { online: "3", total: "6" }),
+    "6 karakterden 3 tanesi çevrimiçi");
+  assert.equal(copyFor(characterCopy, "de")("lastReport", { time: "2.12.2026, 14:03:12" }),
+    "Letzter Bericht: 2.12.2026, 14:03:12");
+});
 
 test("each account translation keeps the same placeholders and confirmation word", () => {
   for (const locale of Object.keys(localeNames) as Locale[]) {

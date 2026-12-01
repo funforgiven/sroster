@@ -1,7 +1,9 @@
 import { lazy, Suspense, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useParty } from "./lib/party";
-import { display } from "./measurements";
+import { useCopy, useLocale } from "./lib/locale";
+import { rosterCopy } from "./lib/roster-copy";
+import { shellCopy } from "./lib/shell-copy";
 import { OrganizedRoster } from "./roster-organization";
 import type { MapWorkspace } from "./map";
 
@@ -15,21 +17,24 @@ const TodayPanel = lazy(() =>
 );
 
 export function PartyView({ csrf }: { csrf: string }) {
+  const locale = useLocale();
+  const t = useCopy(rosterCopy);
+  const shell = useCopy(shellCopy);
   const [workspace, setWorkspace] = useState<MapWorkspace>({ drafts: {} });
   const roster = useParty({ refetchInterval: 15000 });
-  if (roster.isPending) return <p role="status">Loading character reports…</p>;
+  if (roster.isPending) return <p role="status">{t("loadingReports")}</p>;
   if (roster.error) return <p role="alert">{roster.error.message}</p>;
   const { online, members, mean_rate, now } = roster.data;
   return (
     <>
       <div className="page-header">
         <div>
-          <h1>Party roster</h1>
+          <h1>{shell("partyRoster")}</h1>
           {members.length > 0 && (
             <p className="summary">
-              {online} of {members.length} online
+              {t("onlineCount", { online: online.toLocaleString(locale), total: members.length.toLocaleString(locale) })}
               {mean_rate != null && (
-                <> · Average {display(Math.round(mean_rate))} XP/min</>
+                <> · {t("averageRate", { rate: Math.round(mean_rate).toLocaleString(locale) })}</>
               )}
             </p>
           )}
@@ -37,37 +42,34 @@ export function PartyView({ csrf }: { csrf: string }) {
       </div>
       {!members.length && (
         <section className="panel empty">
-          <h2>Waiting for character reports</h2>
-          <p>
-            Create an installation credential, save it in the Sroster publisher,
-            then enter the game in phBot. The roster shows reports from the last 24 hours.
-          </p>
-          <Link to="/installations">Open Installations</Link>
+          <h2>{t("waiting")}</h2>
+          <p>{t("welcome")}</p>
+          <Link to="/installations">{t("installations")}</Link>
         </section>
       )}
-      <Suspense fallback={<p role="status">Loading dashboard layout…</p>}>
+      <Suspense fallback={<p role="status">{t("loadingLayout")}</p>}>
         <DashboardLayout
           csrf={csrf}
           panels={{
             today: (
-              <Suspense fallback={<p role="status">Loading today’s totals…</p>}>
+              <Suspense fallback={<p role="status">{t("loadingToday")}</p>}>
                 <TodayPanel />
               </Suspense>
             ),
             characters: (
-              <section aria-label="Characters">
+              <section aria-label={t("characters")}>
                 <OrganizedRoster members={members} now={now} csrf={csrf} />
               </section>
             ),
             live: (
-              <section id="roster-live-panel" className="roster-live-panel" aria-label="Live panel">
-                <Suspense fallback={<p role="status">Loading map…</p>}>
+              <section id="roster-live-panel" className="roster-live-panel" aria-label={t("livePanel")}>
+                <Suspense fallback={<p role="status">{t("loadingMap")}</p>}>
                   <RosterLiveMap workspace={workspace} setWorkspace={setWorkspace} />
                 </Suspense>
               </section>
             ),
             console: (
-              <Suspense fallback={<p role="status">Loading activity…</p>}>
+              <Suspense fallback={<p role="status">{t("loadingActivity")}</p>}>
                 <DashboardConsole members={members} />
               </Suspense>
             ),

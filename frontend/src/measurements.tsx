@@ -9,7 +9,7 @@ import { Button, buttonVariants } from "./components/ui/button";
 import { api, ApiError, type Character, type Item } from "./lib/api";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { useLiveView } from "./lib/live-views";
-import { useCopy, useLocale } from "./lib/locale";
+import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
 import { InventorySort } from "./inventory-sort";
 import { InventoryPickRuleEditor } from "./inventory-pick-rule-editor";
 import { EquipmentPaperdoll, FIRST_CARRIED_SLOT, ItemCountSummary, SlotGrid } from "./inventory-grid";
@@ -19,16 +19,15 @@ const InventoryTable = lazy(() => import("./item-table"));
 const GuildStorage = lazy(() => import("./guild-storage"));
 
 const numeric = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
-export function display(value: unknown): string {
+export function display(value: unknown, locale?: Locale): string {
   if (value == null) return "—";
-  if (typeof value === "number") return numeric.format(value);
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (Array.isArray(value)) return value.join(", ") || "—";
+  if (typeof value === "number") return locale ? value.toLocaleString(locale, { maximumFractionDigits: 1 }) : numeric.format(value);
+  if (typeof value === "boolean") return copyFor(inventoryCopy, locale ?? "en")(value ? "yes" : "no");
+  const list = (values: string[]) => (locale ? new Intl.ListFormat(locale).format(values) : values.join(", ")) || "—";
+  if (Array.isArray(value)) return list(value.map((entry) => display(entry, locale)));
   if (typeof value === "object")
     return (
-      Object.entries(value)
-        .map(([k, v]) => `${k} ${v}`)
-        .join(", ") || "—"
+      list(Object.entries(value).map(([key, entry]) => `${key} ${display(entry, locale)}`))
     );
   return String(value);
 }

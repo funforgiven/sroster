@@ -13,7 +13,7 @@ import { PremiumSummary, VipSummary } from "./premium-timer";
 import { canPerform, grantAccessLabel, grantPermissionSummary, type GrantPermission } from "./lib/grant-permissions";
 import { useAppearance, type CharacterPageStyle, type NavigationIconStyle } from "./lib/appearance";
 import {
-  canOpenPanel, characterGroups, characterPanels, selectedCharacterPanel, simpleCharacterPanels,
+  canOpenPanel, characterGroups, selectedCharacterPanel, simpleCharacterPanels,
   type CharacterPanel, type CharacterSection,
 } from "./lib/character-panels";
 import { useSession } from "./lib/session";
@@ -26,7 +26,9 @@ import { OverviewLayout } from "./overview-layouts";
 import { describe, type HistoryEvent } from "./lib/history-events";
 import { GuildDonation } from "./guild-donation";
 import { GuildInvite } from "./guild-invite";
-import { useLocale } from "./lib/locale";
+import { useCopy, useLocale } from "./lib/locale";
+import { characterCopy } from "./lib/character-copy";
+import { shellCopy } from "./lib/shell-copy";
 
 const CharacterMap = lazy(() => import("./map").then((m) => ({ default: m.CharacterMap })));
 const CharacterStall = lazy(() => import("./character-stall"));
@@ -49,15 +51,15 @@ const PlayersRoster = lazy(() => import("./social").then((m) => ({ default: m.Pl
 const GuildRoster = lazy(() => import("./social").then((m) => ({ default: m.GuildRoster })));
 const CharacterAcademy = lazy(() => import("./character-academy"));
 
-const job = { job_type: "Type", job_name: "Nickname", job_level: "Level", job_xp: "EXP", job_max_xp: "Next level" };
+const job = { job_type: "type", job_name: "nickname", job_level: "level", job_xp: "experience", job_max_xp: "nextLevel" } as const;
 const equipment = {
-  weapon: "Weapon", shield: "Shield", durability: "Lowest durability", masteries: "Masteries", buffs: "Active buffs",
-};
+  weapon: "weapon", shield: "shield", durability: "lowestDurability", masteries: "masteries", buffs: "activeBuffs",
+} as const;
 const training = {
-  profile: "Profile", zone: "Zone", x: "X", y: "Y", camp: "Camp",
-  radius: "Radius", pick_radius: "Pickup radius", party_size: "Party size", mobs: "Nearby monsters",
-};
-const supplies = { gold: "Gold", bank_gold: "Storage gold", free_slots: "Free slots", potions: "Potions", scrolls: "Scrolls" };
+  profile: "profile", zone: "zone", x: "X", y: "Y", camp: "camp",
+  radius: "radius", pick_radius: "pickupRadius", party_size: "partySize", mobs: "nearbyMonsters",
+} as const;
+const supplies = { gold: "gold", bank_gold: "storageGold", free_slots: "freeSlots", potions: "potions", scrolls: "scrolls" } as const;
 
 type IconProps = ComponentProps<typeof NavigationIcon>;
 const sectionIcons = {
@@ -96,6 +98,8 @@ const panelIcons = {
 } satisfies Record<CharacterPanel, IconProps>;
 
 function RecentCharacterEvents({ id, kind }: { id: number; kind: "drops" | "death" }) {
+  const locale = useLocale();
+  const t = useCopy(characterCopy);
   const drops = kind === "drops";
   const params = new URLSearchParams({ character: String(id), kind, range: "24h" });
   const result = useQuery({
@@ -105,28 +109,30 @@ function RecentCharacterEvents({ id, kind }: { id: number; kind: "drops" | "deat
   });
   const events = result.data?.events;
   return <section className="panel">
-    <h2 className="card-label">{drops ? "Last drops" : "Last deaths"}</h2>
+    <h2 className="card-label">{t(drops ? "recentDrops" : "recentDeaths")}</h2>
     {result.error ? <p role="alert">{result.error.message}</p>
-      : !events ? <p role="status">Loading recent events…</p>
+      : !events ? <p role="status">{t("recentLoading")}</p>
       : events.length ? <ul className="divided-list">{events.slice(0, 5).map((event) => {
         const at = new Date(event.at * 1000);
         return <li key={event.id}>
-          <time dateTime={at.toISOString()}>{at.toLocaleString()}</time>
-          {drops && ` · ${event.label ?? describe(event)}`}
+          <time dateTime={at.toISOString()}>{at.toLocaleString(locale)}</time>
+          {drops && ` · ${event.label ?? describe(event, locale)}`}
         </li>;
-      })}</ul> : <p>No {drops ? "drops" : "deaths"} recorded in the last 24 hours.</p>}
+      })}</ul> : <p>{t(drops ? "dropsEmpty" : "deathsEmpty")}</p>}
   </section>;
 }
 
 function Fields({ title, character, fields, showGold = false }: {
-  title: string; character: Character; fields: Record<string, string>; showGold?: boolean;
+  title: string; character: Character; fields: Record<string, keyof typeof characterCopy | "X" | "Y">; showGold?: boolean;
 }) {
+  const t = useCopy(characterCopy);
+  const locale = useLocale();
   return (
     <section className="panel">
       <h2 className="card-label">{title}</h2>
       <dl>
         {Object.entries(fields).map(([field, label]) => (
-          <div key={field}><dt>{label}</dt><dd>{display(character[field])}</dd></div>
+          <div key={field}><dt>{label === "X" || label === "Y" ? label : t(label)}</dt><dd>{display(character[field], locale)}</dd></div>
         ))}
         {showGold && <Suspense fallback={null}><CharacterGold id={character.id} /></Suspense>}
       </dl>
@@ -135,12 +141,13 @@ function Fields({ title, character, fields, showGold = false }: {
 }
 
 function PanelLinks({ id, active, panels }: { id: string; active: CharacterPanel; panels: readonly CharacterPanel[] }) {
+  const t = useCopy(characterCopy);
   return panels.map((panel) => (
     <Link key={panel} to="/characters/$id" params={{ id }} search={{ panel }}
       activeOptions={{ exact: true, includeSearch: true }}
       aria-current={active === panel ? "page" : undefined}>
       <NavigationIcon {...panelIcons[panel]} />
-      {characterPanels[panel]}
+      {t(panel)}
     </Link>
   ));
 }
@@ -149,13 +156,14 @@ function CharacterNavigation({ id, active, style, iconStyle, owner }: {
   id: string; active: CharacterPanel; style: CharacterPageStyle;
   iconStyle: NavigationIconStyle; owner: boolean;
 }) {
+  const t = useCopy(characterCopy);
   const allowed = (panel: CharacterPanel) => canOpenPanel(panel, owner);
   const groups = characterGroups.map((group) => ({ ...group, panels: group.panels.filter(allowed) }));
   if (style === "simple") {
     const direct = simpleCharacterPanels(active, owner);
     return (
       <div className="character-navigation" data-icon-style={iconStyle}>
-        <nav aria-label="Character panels">
+        <nav aria-label={t("panels")}>
           <PanelLinks id={id} active={active} panels={direct} />
         </nav>
         <details key={`${id}:${active}`} className="character-more" onKeyDown={(event) => {
@@ -164,12 +172,12 @@ function CharacterNavigation({ id, active, style, iconStyle, owner }: {
           event.currentTarget.open = false;
           event.currentTarget.querySelector("summary")?.focus();
         }}>
-          <summary>More character panels</summary>
+          <summary>{t("morePanels")}</summary>
           {groups.map((group) => {
             const extras = group.panels.filter((panel) => !direct.includes(panel));
             return extras.length > 0 && (
-              <nav key={group.label} aria-label={group.label}>
-                <span>{group.label}</span>
+              <nav key={group.label} aria-label={t(group.label)}>
+                <span>{t(group.label)}</span>
                 <PanelLinks id={id} active={active} panels={extras} />
               </nav>
             );
@@ -181,18 +189,18 @@ function CharacterNavigation({ id, active, style, iconStyle, owner }: {
   const section = groups.find((group) => group.panels.includes(active)) ?? groups[0];
   return (
     <div className="character-navigation" data-icon-style={iconStyle}>
-      <nav className="character-sections segmented" aria-label="Character sections">
+      <nav className="character-sections segmented" aria-label={t("sections")}>
         {groups.map((group) => (
           <Link key={group.label} to="/characters/$id" params={{ id }} search={{ panel: group.panels[0] }}
             data-selected={section.label === group.label}
             activeOptions={{ exact: true, includeSearch: true }}
             aria-current={section.label === group.label ? "location" : undefined}>
             <NavigationIcon {...sectionIcons[group.label]} />
-            {group.label}
+            {t(group.label)}
           </Link>
         ))}
       </nav>
-      <nav aria-label={`${section.label} panels`}>
+      <nav aria-label={t("sectionPanels", { section: t(section.label) })}>
         <PanelLinks id={id} active={active} panels={section.panels} />
       </nav>
     </div>
@@ -204,6 +212,8 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   const measurements = useContext(LiveMeasurementsContext);
   const appearance = useAppearance();
   const locale = useLocale();
+  const t = useCopy(characterCopy);
+  const shell = useCopy(shellCopy);
   const [mapDraft, setMapDraft] = useState("");
   const result = useQuery({
     meta: { characterAccess: true },
@@ -214,11 +224,11 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   if (result.isError) return (
     <>
       <p role="alert">{result.error.message}</p>
-      {mapDraft && <label>Your route script draft<textarea readOnly value={mapDraft} rows={5} /></label>}
-      <Link to="/">Back to roster</Link>
+      {mapDraft && <label>{t("draft")}<textarea readOnly value={mapDraft} rows={5} /></label>}
+      <Link to="/">{shell("backToRoster")}</Link>
     </>
   );
-  if (!result.data) return <p role="status">Loading character…</p>;
+  if (!result.data) return <p role="status">{t("loading")}</p>;
   const { access } = result.data;
   const character = withLiveMeasurements(result.data.character, measurements.get(Number(id)));
   const owner = access === "owner";
@@ -236,41 +246,41 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   function renderPanel() {
     switch (active) {
       case "overview": return <OverviewLayout character={character} cards={{
-        map: <Suspense fallback={<p role="status">Opening live map…</p>}>
+        map: <Suspense fallback={<p role="status">{t("loadingMap")}</p>}>
           <CharacterMap member={member} draft={mapDraft} onDraft={setMapDraft} />
         </Suspense>,
         drops: <RecentCharacterEvents id={character.id} kind="drops" />,
         deaths: <RecentCharacterEvents id={character.id} kind="death" />,
         controls: <section className="panel">
-          <h2 className="card-label">Controls</h2>
+          <h2 className="card-label">{t("controls")}</h2>
           {typeof character.job_suit_worn === "boolean" && <p>
-            {character.job_suit_worn ? "Job suit equipped" : "Job suit not equipped"}
+            {t(character.job_suit_worn ? "jobSuitOn" : "jobSuitOff")}
             {typeof character.job_suit_name === "string" && ` · ${character.job_suit_name}`}
           </p>}
           {(canOperate || canUseItems) && <Gameplay key={id} {...gameplay("run_bot")} canUseItems={canUseItems} variant="overview" />}
           <div className="actions">
-            <Link to="/characters/$id" params={{ id }} search={{ panel: "training" }}>Open bot controls</Link>
-            <Link to="/characters/$id" params={{ id }} search={{ panel: "players" }}>Nearby players</Link>
+            <Link to="/characters/$id" params={{ id }} search={{ panel: "training" }}>{t("openBot")}</Link>
+            <Link to="/characters/$id" params={{ id }} search={{ panel: "players" }}>{t("nearbyPlayers")}</Link>
           </div>
         </section>,
-        supplies: <Fields title="Supplies" character={character} fields={supplies} showGold />,
-        training: <Fields title="Training area" character={character} fields={training} />,
-        party: <Suspense fallback={<p role="status">Opening party…</p>}>
+        supplies: <Fields title={t("supplies")} character={character} fields={supplies} showGold />,
+        training: <Fields title={t("training")} character={character} fields={training} />,
+        party: <Suspense fallback={<p role="status">{t("loadingPanel", { panel: t("party") })}</p>}>
           <PartyRoster id={id} reportedCount={partyCount} compact />
         </Suspense>,
-        stall: <Suspense fallback={<p role="status">Opening stall…</p>}>
+        stall: <Suspense fallback={<p role="status">{t("loadingPanel", { panel: t("stall") })}</p>}>
           <CharacterStall {...gameplay("economy_settings")} canPublish={owner && unlocked} compact />
         </Suspense>,
-        pets: <Suspense fallback={<p role="status">Opening pets…</p>}>
+        pets: <Suspense fallback={<p role="status">{t("loadingPanel", { panel: t("pet") })}</p>}>
           <CharacterPets key={id} id={id} compact />
         </Suspense>,
         details: <div className="stack">
           {character.premium && <PremiumSummary premium={character.premium} />}
           {character.vip && <VipSummary vip={character.vip} />}
-          <Fields title="Job" character={character} fields={job} />
-          <Fields title="Equipment and skills" character={character} fields={equipment} />
+          <Fields title={t("job")} character={character} fields={job} />
+          <Fields title={t("equipment")} character={character} fields={equipment} />
         </div>,
-        console: <Suspense fallback={<p role="status">Opening console…</p>}>
+        console: <Suspense fallback={<p role="status">{t("loadingPanel", { panel: t("console") })}</p>}>
           <DashboardConsole character={character.id} members={[member]} />
         </Suspense>,
       }} />;
@@ -280,7 +290,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         canEditExchange={canWrite("other_settings")} canEditPickRules={canEditPickRules} />;
       case "chat": return <GameChat character={id} />;
       case "training": return <CharacterTraining key={`${id}:${canWrite("training_area")}`} {...gameplay("training_area")}>
-        <Fields title="Active training area" character={character} fields={training} />
+        <Fields title={t("activeTraining")} character={character} fields={training} />
         <Gameplay {...gameplay("training_area")} canOperate={canOperate} variant="training" />
       </CharacterTraining>;
       case "attack": case "protection": return <SavedProfileSettings key={`${active}:${id}:${canWrite(active)}`}
@@ -299,7 +309,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <SavedProfileSettings key={`options:${id}:${canWrite("other_settings")}`} {...gameplay("other_settings")} panel="auto_configure" section="Options" />
       </div>;
       case "notifications": return <div className="stack">
-        <p className="muted">Manage phBot notifications and local logs for this profile. For Sroster delivery, open <Link to="/alerts">Alerts</Link>.</p>
+        <p className="muted">{t("notificationHelp")} <Link to="/alerts">{t("notificationLink")}</Link></p>
         <SavedProfileSettings key={`${id}:${canWrite("notifications")}`} {...gameplay("notifications")} panel="bot_notifications" expanded />
       </div>;
       case "party": return <CharacterParty key={`${id}:${canWrite("social")}`} {...gameplay("social")} reportedCount={partyCount} />;
@@ -322,7 +332,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
             {canUseItems && <GuildDonation key={`donation:${id}`} id={id} csrf={csrf} character={character} />}
           </div>
         )}
-        <h2 className="card-label">Guild invitations</h2>
+        <h2 className="card-label">{t("guildInvitations")}</h2>
         <SavedProfileSettings key={`${id}:${canWrite("social")}`} {...gameplay("social")} panel="guild" section="Invitations" />
       </div>;
       case "academy": return <CharacterAcademy key={`${id}:${canWrite("social")}`} {...gameplay("social")} />;
@@ -344,7 +354,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
 
   return (
     <>
-      <Link to="/" className="back">← Back to roster</Link>
+      <Link to="/" className="back"><span aria-hidden="true">← </span>{shell("backToRoster")}</Link>
       <div className="panel character-heading">
         <div className="character-identity">
           <span className="character-avatar" data-online={character.online || undefined} aria-hidden="true">
@@ -353,9 +363,9 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           <div>
             <div className="character-title">
               <h1>{character.name}</h1>
-              <span className="badge">Level {character.level}</span>
+              <span className="badge">{t("levelBadge", { level: character.level.toLocaleString(locale) })}</span>
               <span className="badge" data-tone={character.online ? "ok" : "warn"} data-dot>
-                {character.online ? "Online" : "Stale"}
+                {character.online ? shell("online") : t("stale")}
               </span>
               {access === "read" && <span className="badge" title={grantPermissionSummary(locale, character.permissions)}>
                 {grantAccessLabel(locale, access, character.permissions)}
@@ -363,21 +373,21 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
             </div>
             <p className="character-meta">
               {character.server}{character.role && ` · ${character.role}`}
-              {" · "}Last report {new Date(character.received_at * 1000).toLocaleString()}
+              {" · "}{t("lastReport", { time: new Date(character.received_at * 1000).toLocaleString(locale) })}
             </p>
           </div>
         </div>
         <div className="character-actions">
           {canOperate && <Gameplay {...gameplay("run_bot")} variant="compact" />}
-          {owner && <Link to="/characters/$id" params={{ id }} search={{ panel: "sharing" }}>Share</Link>}
+          {owner && <Link to="/characters/$id" params={{ id }} search={{ panel: "sharing" }}>{t("share")}</Link>}
         </div>
       </div>
       <CharacterNavigation id={id} active={active} owner={owner}
         style={appearance.data?.character_page ?? "full"}
         iconStyle={appearance.data?.icon_style ?? "standard"} />
-      {panel && panel !== active && <p role="status">That panel is unavailable for this character.</p>}
-      <section aria-label={characterPanels[active]} className="stack">
-        <Suspense fallback={<p role="status">Opening {characterPanels[active].toLowerCase()}…</p>}>
+      {panel && panel !== active && <p role="status">{t("panelUnavailable")}</p>}
+      <section aria-label={t(active)} className="stack">
+        <Suspense fallback={<p role="status">{t("loadingPanel", { panel: t(active) })}</p>}>
           {renderPanel()}
         </Suspense>
         {active !== "overview" && (
