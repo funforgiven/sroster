@@ -144,6 +144,21 @@ class PublisherTests(unittest.TestCase):
         connection.shutdown.assert_called_once_with()
         https.open.assert_called_once()
 
+    def test_world3d_publisher_reads_live_claims_and_bounded_asset_jobs(self):
+        opener = MagicMock()
+        response = opener.open.return_value.__enter__.return_value
+        response.status = 200
+        jobs = [{"id": str(i), "build": "a" * 64, "kind": "mesh", "key": "a" * 176 + ".bms"}
+                for i in range(16)]
+        live_claim = {"claim": 1234}
+        response.read.side_effect = [json.dumps(live_claim).encode(), json.dumps(jobs).encode(), b"x" * 8193]
+        with patch.object(self.plugin, "publisher_client", return_value=opener):
+            self.assertEqual(self.plugin.post(self.config, {"name": "Blade"}, "3d/live/next"), live_claim)
+            self.assertEqual(self.plugin.post(self.config, {"name": "Blade"}, "3d/assets/next"), jobs)
+            with self.assertRaisesRegex(ValueError, "Unexpected publisher response"):
+                self.plugin.post(self.config, {"name": "Blade"}, "3d/assets/next")
+        self.assertEqual([call.args[0] for call in response.read.call_args_list], [4097, 8193, 8193])
+
     def test_normal_report_interval_has_a_faster_default_and_safe_bounds(self):
         interval = self.plugin.report_interval_seconds
         self.assertEqual(interval(None), 10)

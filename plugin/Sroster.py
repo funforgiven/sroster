@@ -52,11 +52,6 @@ from importlib import util
 from pathlib import Path
 from urllib import error, parse, request
 
-try:
-    import websocket
-except ImportError:
-    websocket = None
-
 import phBot
 try:
     import QtBind
@@ -80,6 +75,15 @@ from phBot import (
 )
 
 CONFIG = Path(get_config_dir()) / "Sroster.json"
+publisher_dependencies = str(CONFIG.with_name("SrosterPublisher"))
+sys.path.insert(0, publisher_dependencies)
+try:
+    import websocket
+except ImportError:
+    websocket = None
+finally:
+    sys.path.remove(publisher_dependencies)
+
 DEFAULT_REPORT_INTERVAL_SECONDS = 10
 next_report = 0
 worker = None
@@ -4097,6 +4101,8 @@ class PublisherSocket:
         self.connection = None
         self.scope = None
         self.retry_at = 0
+        self.reported = False
+        self.accepted = False
 
     def close(self):
         if self.connection is not None:
@@ -4136,6 +4142,8 @@ class PublisherSocket:
                 if status in (401, 403):
                     self.close()
                     self.retry_at = time.monotonic() + 15
+                if status == 204:
+                    self.accepted = True
                 return status
             except (websocket.WebSocketException, OSError, ValueError):
                 # The existing endpoint accepts an identical retry after a lost reply.
@@ -4287,9 +4295,10 @@ def post(config, data, route="report", expected_credential=None):
                 return response.getheader("X-Sroster-Native-Console") == "1"
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
-                                                "native-assets/next", "map/radar/next"):
+                                                "native-assets/next", "map/radar/next", "3d/live/next", "3d/assets/next"):
             # A stall filter command can contain up to 40,000 exact unsigned item IDs.
-            limit = {"commands/next": 512 * 1024, "native-assets/next": 24 * 1024}.get(route, 4096)
+            limit = {"commands/next": 512 * 1024, "native-assets/next": 24 * 1024,
+                     "3d/assets/next": 8 * 1024}.get(route, 4096)
             raw = response.read(limit + 1)
             if len(raw) <= limit:
                 return json.loads(raw)
@@ -11553,6 +11562,9 @@ def handle_command():
 
 def event_loop():
     global next_report, worker, last_message, outcome, active_config, next_poll, command_worker
+    if publisher_socket.accepted and not publisher_socket.reported:
+        log("Sroster: live publisher WebSocket confirmed.")
+        publisher_socket.reported = True
     global active_game_frame, lost_game_scope, disconnect_request
     global next_route_poll, route_worker
     if network_panel is not None:
