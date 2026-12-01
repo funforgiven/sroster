@@ -52,7 +52,7 @@ The API reads the prepared art on restart. Matched icons appear in private item 
 
 ## Browse and share layouts
 
-Open **Layouts** to browse published Characters and Overview layouts by screen and sort order. Signed-in players can like a layout or use it as the read-only default for its screen and page. **Stop using** restores the preset. To publish a personal layout, open **Share this layout** from the roster or Overview layout controls, choose a screen and public author name, then choose gallery or link-only visibility. Later edits to the board reach adopters automatically. [Gallery API](docs/api.md#layout-gallery)
+Open **Layouts** to browse published Characters and Overview layouts by screen and sort order. Signed-in players can like a layout or use it as the read-only default for its screen and page. **Stop using** restores the preset. To publish a personal layout, open **Share this layout** from the roster or Overview layout controls and choose a screen to preview its board. Choose a public author name and **Public gallery** or **Link only** before sharing. Later edits to the board reach adopters automatically. [Gallery API](docs/api.md#layout-gallery)
 
 **News** is public at `/news`. The signed-out home shows recent announcements. Articles use the browser’s preferred supported language, and `?locale=tr` or another supported locale makes a language-specific link. [News API](docs/api.md#public-news) · [Article and artwork source](backend/assets/news/README.md)
 

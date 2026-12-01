@@ -13,10 +13,12 @@ export type RosterBoard = { blocks: FlowBlock<Kind>[]; grid: Board };
 export type OverviewBoard = { blocks: OverviewBlock[]; grid?: Board<Card> };
 export type Adoption<T> = { id: string; title: string; revision: number; board: T };
 export type Adoptions<T> = Record<Device, Adoption<T> | null>;
+export type LayoutShape = { surface: "roster"; board: RosterBoard } | { surface: "overview"; board: OverviewBoard };
+export type PublicationPreview = LayoutShape & { device: Device; source_version: string };
 export type Publication = {
   id: string; title: string; author: string; revision: number; visibility: Visibility;
   device: Device; created: number; likes: number; uses: number; mine: boolean; liked: boolean; in_use: boolean;
-} & ({ surface: "roster"; board: RosterBoard } | { surface: "overview"; board: OverviewBoard });
+} & LayoutShape;
 export type OwnPublication = Pick<Publication, "id" | "title" | "author" | "revision" | "visibility" | "device" | "surface"> & { source: string };
 export const galleryPath = "/api/layout-gallery";
 export const surfaceNames: Record<Surface, string> = { overview: "Character Overview", roster: "Characters page" };

@@ -81,6 +81,10 @@ impl Default for Browse {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Preview { source: Uuid, surface: Surface, device: Device }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Publish {
     source: Uuid,
     surface: Surface,
@@ -88,6 +92,7 @@ pub struct Publish {
     title: String,
     author: String,
     visibility: Visibility,
+    source_version: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -196,16 +201,31 @@ pub async fn mine(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
     }).await
 }
 
+pub async fn preview(State(app): State<App>, headers: HeaderMap, Query(input): Query<Preview>) -> Result<Json<Value>> {
+    let viewer = auth::user(&app, &headers).await?.id;
+    app.db(move |db| {
+        let board = input.surface.board(db, viewer, input.source, input.device)?.ok_or_else(hidden)?;
+        let source_version = auth::digest(&board.to_string());
+        Ok(Json(json!({
+            "surface":input.surface.key(), "device":input.device.key(), "board":board,
+            "source_version":source_version,
+        })))
+    }).await
+}
+
 pub async fn publish(State(app): State<App>, headers: HeaderMap, Json(input): Json<Publish>) -> Result<(StatusCode, Json<Value>)> {
     let viewer = auth::writer(&app, &headers).await?.id;
     app.db(move |db| {
         let (title, author) = public_labels(&input.title, &input.author)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let board = input.surface.board(&tx, viewer, input.source, input.device)?.ok_or_else(hidden)?;
+        let board = input.surface.board(&tx, viewer, input.source, input.device)?.ok_or_else(hidden)?.to_string();
+        if input.source_version.is_some_and(|expected| expected != auth::digest(&board)) {
+            return Err(ApiError(StatusCode::CONFLICT, "The source layout changed. Reload its preview before publishing."));
+        }
         let id = Uuid::new_v4().to_string();
         let inserted = tx.execute("INSERT INTO layout_gallery(id,owner,surface,device,source,title,author,visibility,board,created)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,unixepoch()) ON CONFLICT(owner,surface,device,source) DO NOTHING",
-            params![id,viewer,input.surface.key(),input.device.key(),input.source.to_string(),title,author,input.visibility.key(),board.to_string()])?;
+            params![id,viewer,input.surface.key(),input.device.key(),input.source.to_string(),title,author,input.visibility.key(),board])?;
         if inserted == 0 { return Err(conflict()); }
         let value = read_card(&tx, Some(viewer), &id)?;
         tx.commit()?;

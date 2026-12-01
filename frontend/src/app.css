@@ -236,13 +236,6 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.layout-publication {
-  min-width: 0;
-  max-width: 100%;
-}
-.layout-publication > section {
-  margin-top: 0.6rem;
-}
 .layout-publication input {
   max-width: 100%;
 }
@@ -931,6 +924,7 @@ body:has(.stream-page) {
   overflow: auto;
 }
 .quest-details-dialog { width: min(36rem, calc(100vw - 2rem)); }
+.layout-sharing-dialog { width: min(34rem, calc(100vw - 2rem)); }
 .trade-items-review { width: min(38rem, calc(100vw - 2rem)); }
 .trade-item-review-rows { max-block-size: 18rem; overflow: auto; overflow-wrap: anywhere; }
 :is(.quest-notice, .academy-notice) { white-space: pre-wrap; overflow-wrap: anywhere; }

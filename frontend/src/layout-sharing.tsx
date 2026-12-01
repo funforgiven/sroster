@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useId, useState } from "react";
+import { Dialog } from "@base-ui/react/dialog";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
+import { LayoutPreview } from "./layout-preview";
 import { api } from "./lib/api";
-import { galleryPath, surfaceNames, useGalleryChange, type OwnPublication, type Surface } from "./lib/layout-gallery";
+import { galleryPath, surfaceNames, useGalleryChange, type OwnPublication, type PublicationPreview,
+  type Surface, type Visibility } from "./lib/layout-gallery";
 import { deviceNames, type Device } from "./lib/overview-layouts";
 import { useSession } from "./lib/session";
 
@@ -21,76 +24,153 @@ export function StopUsingLayout({ id, disabled = false, onStop }: {
   </>;
 }
 
+type PublicationLabels = { title: string; author: string; visibility: Visibility };
+type PublicationDraft = PublicationLabels & { publication?: Pick<OwnPublication, "id" | "revision"> };
+
 export function ShareLayout({ source, surface, device, disabled = false }: {
   source?: { id: string; name: string }; surface: Surface; device: Device; disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [screen, setScreen] = useState(device);
   const [confirm, setConfirm] = useState(false);
+  const [drafts, setDrafts] = useState<Partial<Record<Device, PublicationDraft>>>({});
+  const [status, setStatus] = useState("");
+  const visibilityHint = useId();
   const session = useSession();
   const { locked, change } = useGalleryChange();
   const scope = session.data?.cache_scope ?? "guest";
+  const active = open && !!source;
   const mine = useQuery({
     queryKey: ["layout-gallery", scope, "mine"],
     queryFn: () => api<{ entries: OwnPublication[] }>(`${galleryPath}/mine`),
-    enabled: open && !!source && !!session.data?.user,
+    enabled: active && !!session.data?.user,
   });
-  const existing = mine.data?.entries.find((entry) => entry.surface === surface && entry.source === source?.id && entry.device === screen);
-  const active = open && !!source;
+  const preview = useQuery({
+    queryKey: ["layout-gallery", scope, "preview", surface, source?.id, screen],
+    queryFn: () => {
+      const query = new URLSearchParams({ source: source!.id, surface, device: screen });
+      return api<PublicationPreview>(`${galleryPath}/preview?${query}`);
+    },
+    enabled: active && !!session.data?.user,
+  });
+  const matchesPublication = (entry: OwnPublication) => entry.surface === surface && entry.source === source?.id && entry.device === screen;
+  const existing = mine.data?.entries.find(matchesPublication);
   const saving = locked || disabled || change.isPending;
-  const publicPath = existing ? `${galleryPath}/${existing.id}` : galleryPath;
-  return <div className="layout-publication">
-    <Button variant="outline" disabled={!source || disabled || locked} aria-expanded={active} onClick={() => {
-      if (!open) setScreen(device);
-      setOpen(!open);
-      setConfirm(false);
-      change.reset();
-    }}>{active ? "Close sharing" : "Share this layout"}</Button>
-    {active && source && <section className="panel stack" aria-label={`Share ${source.name}`}>
-      <h3>Share {source.name}</h3>
-      <p>{surfaceNames[surface]}. The preview includes the arrangement of cards and blocks.</p>
-      <label>Screen <select value={screen} disabled={saving} onChange={(event) => {
-        setScreen(event.target.value === "phone" ? "phone" : "computer");
-        setConfirm(false);
-        change.reset();
-      }}>
-        <option value="computer">{deviceNames.computer}</option><option value="phone">{deviceNames.phone}</option>
-      </select></label>
-      {mine.error ? <p role="alert">{mine.error.message}</p> : !mine.data ? <p role="status">Loading sharing settings…</p> : (
-        <form className="stack" key={`${source.id}/${screen}/${existing?.revision ?? "new"}`} onSubmit={(event) => {
-          event.preventDefault();
-          if (saving || confirm) return;
-          const fields = new FormData(event.currentTarget);
-          const labels = { title: fields.get("title"), author: fields.get("author"), visibility: fields.get("visibility") };
-          change.mutate({ url: publicPath, method: existing ? "PUT" : "POST",
-            body: existing ? { ...labels, revision: existing.revision } : { ...labels, source: source.id, surface, device: screen } });
+  const draft: PublicationDraft = drafts[screen] ?? {
+    title: existing?.title ?? source?.name ?? "",
+    author: existing?.author ?? "Community member",
+    visibility: existing?.visibility ?? "public",
+    publication: existing,
+  };
+  const { publication, ...labels } = draft;
+  const publicPath = publication ? `${galleryPath}/${publication.id}` : galleryPath;
+  const previewReady = !!preview.data && !preview.isError && !preview.isFetching;
+
+  function selectScreen(next: Device) {
+    setScreen(next);
+    setStatus("");
+    setConfirm(false);
+    change.reset();
+  }
+
+  function updateDraft(patch: Partial<PublicationLabels>) {
+    setDrafts((previous) => ({ ...previous, [screen]: { ...(previous[screen] ?? draft), ...patch } }));
+    setStatus("");
+  }
+
+  function saved(message: string) {
+    setDrafts((previous) => {
+      const next = { ...previous };
+      delete next[screen];
+      return next;
+    });
+    setConfirm(false);
+    setStatus(message);
+  }
+
+  function reload() {
+    change.reset();
+    void mine.refetch().then(({ data, isSuccess }) => {
+      if (!isSuccess) return;
+      const latest = data?.entries.find(matchesPublication);
+      setDrafts((previous) => {
+        const current = previous[screen]?.publication;
+        if (current?.id === latest?.id && current?.revision === latest?.revision) return previous;
+        const next = { ...previous };
+        delete next[screen];
+        return next;
+      });
+    });
+    void preview.refetch();
+  }
+
+  return <Dialog.Root open={active} onOpenChange={(next) => {
+    if (change.isPending) return;
+    if (next) {
+      setDrafts({});
+      selectScreen(device);
+    }
+    setOpen(next);
+  }}>
+    <Dialog.Trigger render={<Button variant="outline" disabled={!source || disabled || locked} />}>
+      Share this layout
+    </Dialog.Trigger>
+    {source && <Dialog.Portal>
+      <Dialog.Backdrop className="pin-backdrop" />
+      <Dialog.Popup className="panel pin-dialog layout-sharing-dialog stack">
+        <Dialog.Title>Share {source.name}</Dialog.Title>
+        <Dialog.Description>{surfaceNames[surface]}</Dialog.Description>
+        <label>Made for <select value={screen} disabled={saving} onChange={(event) => {
+          selectScreen(event.target.value === "phone" ? "phone" : "computer");
         }}>
-          <label>Publication title <input name="title" required maxLength={80} disabled={saving}
-            defaultValue={existing?.title ?? source.name} /></label>
-          <label>Public author name <input name="author" required maxLength={80} disabled={saving}
-            defaultValue={existing?.author ?? "Community member"} /></label>
-          <label>Visibility <select name="visibility" defaultValue={existing?.visibility ?? "link"} disabled={saving}>
-            <option value="link">Anyone with the link</option><option value="public">Public gallery</option>
-          </select></label>
-          <div className="actions">
-            <Button type="submit" disabled={saving || confirm}>{existing ? "Save sharing settings" : "Share layout"}</Button>
-            {existing && <>
-              <Link to="/layouts/$id" params={{ id: existing.id }}>Open shared layout</Link>
-              <Button type="button" variant="outline" disabled={saving} onClick={() => {
-                if (!confirm) setConfirm(true);
-                else change.mutate({ url: publicPath, method: "DELETE" }, { onSuccess: () => setConfirm(false) });
-              }}>{confirm ? "Confirm stop sharing" : "Stop sharing"}</Button>
-              {confirm && <Button type="button" variant="outline" onClick={() => setConfirm(false)}>Cancel</Button>}
-            </>}
-          </div>
-          {confirm && <p>The shared link will close and viewers using this layout will return to the preset.</p>}
-        </form>
-      )}
-      {change.error && <div className="actions">
-        <p role="alert">{change.error.message}</p>
-        <Button variant="outline" onClick={() => { change.reset(); void mine.refetch(); }}>Reload sharing settings</Button>
-      </div>}
-      {change.isSuccess && <p role="status">Sharing settings saved.</p>}
-    </section>}
-  </div>;
+          <option value="computer">{deviceNames.computer}</option><option value="phone">{deviceNames.phone}</option>
+        </select></label>
+        {preview.error ? <p role="alert">{preview.error.message}</p> : preview.data
+          ? <LayoutPreview layout={preview.data} label={`${deviceNames[screen]} layout preview`} />
+          : <p role="status">Loading layout preview…</p>}
+        {mine.error ? <p role="alert">{mine.error.message}</p> : !mine.data ? <p role="status">Loading sharing settings…</p> : (
+          <form className="stack" onSubmit={(event) => {
+            event.preventDefault();
+            if (saving || confirm || (!publication && !previewReady)) return;
+            change.mutate({ url: publicPath, method: publication ? "PUT" : "POST",
+              body: publication ? { ...labels, revision: publication.revision } : {
+                ...labels, source: source.id, surface, device: screen, source_version: preview.data?.source_version,
+              },
+            }, { onSuccess: () => saved(publication ? "Sharing settings saved." : "Layout published.") });
+          }}>
+            <label>Publication title <input name="title" required maxLength={80} disabled={saving} value={draft.title}
+              onChange={(event) => updateDraft({ title: event.target.value })} /></label>
+            <label>Public author name <input name="author" required maxLength={80} disabled={saving} value={draft.author}
+              onChange={(event) => updateDraft({ author: event.target.value })} /></label>
+            <label>Who sees it <select name="visibility" value={draft.visibility} disabled={saving} aria-describedby={visibilityHint}
+              onChange={(event) => updateDraft({ visibility: event.target.value === "link" ? "link" : "public" })}>
+              <option value="public">Public gallery</option><option value="link">Link only</option>
+            </select></label>
+            <p id={visibilityHint}>{draft.visibility === "public" ? "Listed in the gallery for everyone."
+              : "Anyone with the link can open the layout."}</p>
+            <div className="actions">
+              <Button type="submit" disabled={saving || confirm || (!publication && !previewReady)}>
+                {publication ? "Save sharing settings" : "Share layout"}
+              </Button>
+              {existing && existing.id === publication?.id && <>
+                <Link to="/layouts/$id" params={{ id: existing.id }} search={{ surface }}>Open shared layout</Link>
+                <Button type="button" variant="outline" disabled={saving} onClick={() => {
+                  if (!confirm) setConfirm(true);
+                  else change.mutate({ url: publicPath, method: "DELETE" }, { onSuccess: () => saved("Layout no longer shared.") });
+                }}>{confirm ? "Confirm stop sharing" : "Stop sharing"}</Button>
+                {confirm && <Button type="button" variant="outline" disabled={saving} onClick={() => setConfirm(false)}>Cancel</Button>}
+              </>}
+            </div>
+            {confirm && <p>The shared link will close and viewers using this layout will return to the preset.</p>}
+          </form>
+        )}
+        {change.error && <p role="alert">{change.error.message}</p>}
+        {status && <p role="status">{status}</p>}
+        <div className="actions">
+          {(change.error || preview.error || mine.error) && <Button variant="outline" onClick={reload}>Reload sharing settings</Button>}
+          <Dialog.Close render={<Button variant="outline" disabled={change.isPending} />}>Close</Dialog.Close>
+        </div>
+      </Dialog.Popup>
+    </Dialog.Portal>}
+  </Dialog.Root>;
 }

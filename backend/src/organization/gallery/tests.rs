@@ -32,6 +32,62 @@ const OVERVIEW: &str = "/api/preferences/overview-layouts";
 const ROSTER: &str = "/api/roster/layouts";
 
 #[tokio::test]
+async fn publication_preview_is_owned_device_specific_and_rejects_a_changed_board() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = owner_session(&app).await;
+    let preset = call(&app, "GET", OVERVIEW, Some(&owner), Value::Null).await.1["preset"].clone();
+    let source = Uuid::new_v4();
+    let mut layout = json!({
+        "id":source,"name":"Personal layout","devices":preset["devices"],"grid":preset["grid"],
+    });
+    layout["grid"]["phone"]["mode"] = json!("advanced");
+    let (status, saved) = call(&app, "PUT", OVERVIEW, Some(&owner), json!({
+        "revision":0,"defaults":{"computer":source,"phone":null},"overrides":[],"layouts":[layout],
+    })).await;
+    assert_eq!(status, 200);
+    let computer_path = format!("{GALLERY}/preview?source={source}&surface=overview&device=computer");
+    let phone_path = format!("{GALLERY}/preview?source={source}&surface=overview&device=phone");
+    assert_eq!(call(&app, "GET", &phone_path, None, Value::Null).await.0, 401);
+    assert_eq!(call(&app, "GET", &phone_path, Some(&friend), Value::Null).await.0, 404);
+    let wrong_surface = format!("{GALLERY}/preview?source={source}&surface=roster&device=phone");
+    assert_eq!(call(&app, "GET", &wrong_surface, Some(&owner), Value::Null).await.0, 404);
+    let (status, computer) = call(&app, "GET", &computer_path, Some(&owner), Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(computer["board"], json!({"blocks":preset["devices"]["computer"]}));
+    let (status, phone) = call(&app, "GET", &phone_path, Some(&owner), Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(phone["device"], "phone");
+    assert_eq!(phone["surface"], "overview");
+    assert_eq!(phone["board"]["grid"]["mode"], "advanced");
+    assert_ne!(phone["source_version"], computer["source_version"]);
+    assert!(!phone.to_string().contains("Personal layout"));
+    assert!(phone.get("source").is_none());
+
+    let mut edit = saved["settings"].clone();
+    edit["layouts"][0]["devices"]["phone"][0]["visible"] = json!(false);
+    assert_eq!(call(&app, "PUT", OVERVIEW, Some(&owner), edit).await.0, 200);
+    let publish = |device: &str, version: &Value| json!({
+        "source":source,"surface":"overview","device":device,"title":"Shared board","author":"Player",
+        "visibility":"public","source_version":version,
+    });
+    assert_eq!(call(&app, "POST", GALLERY, Some(&owner), publish("phone", &phone["source_version"])).await.0, 409);
+    assert_eq!(call(&app, "GET", &format!("{GALLERY}/mine"), Some(&owner), Value::Null).await.1["entries"], json!([]));
+
+    let (status, completed) = call(&app, "POST", GALLERY, Some(&owner),
+        publish("computer", &computer["source_version"])).await;
+    assert_eq!(status, 201);
+    assert_eq!(completed["board"], computer["board"]);
+    let refreshed = call(&app, "GET", &phone_path, Some(&owner), Value::Null).await.1;
+    assert_ne!(refreshed["source_version"], phone["source_version"]);
+    assert_eq!(refreshed["board"]["blocks"][0]["visible"], false);
+    let (status, completed) = call(&app, "POST", GALLERY, Some(&owner),
+        publish("phone", &refreshed["source_version"])).await;
+    assert_eq!(status, 201);
+    assert_eq!(completed["board"], refreshed["board"]);
+    assert!(completed.get("source_version").is_none());
+}
+
+#[tokio::test]
 async fn overview_publication_follows_the_author_without_exposing_other_settings() {
     let (_tmp, app, friend) = fixture().await;
     let owner = owner_session(&app).await;
@@ -269,8 +325,14 @@ async fn publishing_and_selecting_a_roster_phone_board_has_independent_scope() {
         "devices":preset["devices"],"grid":preset["grid"]}]});
     owned["layouts"][0]["grid"]["phone"]["mode"] = json!("advanced");
     assert_eq!(call(&app,"PUT",ROSTER,Some(&owner),owned.clone()).await.0,200);
+    let (status, preview) = call(&app, "GET", &format!("{GALLERY}/preview?source={id}&surface=roster&device=phone"),
+        Some(&owner), Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(preview["board"], json!({"blocks":owned["layouts"][0]["devices"]["phone"],
+        "grid":owned["layouts"][0]["grid"]["phone"]}));
     let (status, entry) = call(&app,"POST",GALLERY,Some(&owner),json!({
         "source":id,"surface":"roster","device":"phone","title":"Wide roster","author":"Peer","visibility":"public",
+        "source_version":preview["source_version"],
     })).await;
     assert_eq!(status,201);
     assert_eq!(entry["board"],json!({"blocks":owned["layouts"][0]["devices"]["phone"],"grid":owned["layouts"][0]["grid"]["phone"]}));
