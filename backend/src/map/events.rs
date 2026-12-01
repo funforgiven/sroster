@@ -85,7 +85,7 @@ pub async fn list(
                AND ((?7 AND e.kind='death') OR (?8 AND e.kind='rare_drop') OR (?9 AND e.kind='drop'))
              ORDER BY e.at DESC,e.id DESC LIMIT ?10"))?;
         let mut markers = statement.query_map(params![viewer,server,region,json!(regions).to_string(),now-i64::from(filter.hours)*3600,now,
-            filter.deaths,filter.rares,filter.equipment,MAX_MARKERS+1], |row| Ok(json!({
+            filter.deaths,filter.rares,filter.equipment,(MAX_MARKERS+1) as i64], |row| Ok(json!({
                 "id":row.get::<_,i64>(0)?, "character_id":row.get::<_,i64>(1)?, "character":row.get::<_,String>(2)?,
                 "kind":row.get::<_,String>(3)?, "label":row.get::<_,Option<String>>(4)?, "at":row.get::<_,i64>(5)?,
                 "x":row.get::<_,f64>(6)?, "y":row.get::<_,f64>(7)?,

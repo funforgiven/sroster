@@ -277,7 +277,7 @@ pub async fn browse(State(app): State<App>, Query(filter): Query<Browse>) -> Res
         let search = search.trim().to_lowercase();
         // The view checks freshness using unixepoch(). Keep the counts and page in
         // the same statement so a stall cannot age out between the observations.
-        let (servers, server, listed_count, matching_count, page): (String, Option<String>, u64, u64, String) = db.query_row(
+        let (servers, server, listed_count, matching_count, page): (String, Option<String>, i64, i64, String) = db.query_row(
             &format!("WITH servers AS (
                 SELECT DISTINCT server FROM public_stalls ORDER BY server COLLATE NOCASE,server
              ), selection AS (

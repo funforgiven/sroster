@@ -20,7 +20,7 @@ export function ExpiryWarningSettings() {
     }),
     onSuccess: async (options) => {
       await cache.cancelQueries({ queryKey: key });
-      cache.setQueryData<Options>(key, (current) =>
+      cache.setQueryData<ExpiryOptions>(key, (current) =>
         current && current.settings.revision > options.settings.revision ? current : options);
     },
     onError: (error) => {

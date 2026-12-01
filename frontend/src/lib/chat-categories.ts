@@ -17,7 +17,7 @@ export function chatCategory(type: number): ChatCategory {
 
 function fold(text: string) { return text.normalize("NFC").toLowerCase(); }
 
-export function matchesChatSearch(search: string, ...fields: (string | null)[]) {
-  const text = fold(fields.filter((field) => field !== null).join(" "));
+export function matchesChatSearch(search: string, ...fields: (string | null | undefined)[]) {
+  const text = fold(fields.filter((field) => field != null).join(" "));
   return fold(search.trim()).split(/\s+/u).every((term) => text.includes(term));
 }

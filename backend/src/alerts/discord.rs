@@ -138,10 +138,11 @@ pub async fn save(
             return Err(ApiError(StatusCode::BAD_REQUEST, "Add a webhook before enabling delivery."));
         }
         tx.execute(
-            "INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(?1,?2,?3,?4)
+            "INSERT INTO discord_alert_settings(player,revision,enabled,webhook)
+             VALUES(?1,?2,?3,coalesce(?4,(SELECT webhook FROM discord_alert_settings WHERE player=?1)))
              ON CONFLICT(player) DO UPDATE SET revision=excluded.revision,enabled=excluded.enabled,
-                webhook=coalesce(excluded.webhook,discord_alert_settings.webhook),
-                paused_until=CASE WHEN excluded.webhook IS NULL THEN discord_alert_settings.paused_until ELSE 0 END",
+                webhook=excluded.webhook,
+                paused_until=CASE WHEN ?4 IS NULL THEN discord_alert_settings.paused_until ELSE 0 END",
             params![player,edit.revision+1,edit.enabled,sealed],
         )?;
         queue::cancel_queued(&tx,player)?;

@@ -165,7 +165,7 @@ pub(super) fn enqueue_reverse(
     let [destination, start] = preview.endpoints().ok_or(ApiError(
         StatusCode::CONFLICT, "The recorded route needs native coordinates at both ends to calculate a return route.",
     ))?;
-    let as_destination = |(region, [x, y], z)| Destination { region, x, y, z: Some(z) };
+    let as_destination = |(region, [x, y], z): (u16, [f64; 2], f64)| Destination { region, x, y, z: Some(z) };
     let mut itinerary = itinerary.unwrap_or_default();
     itinerary.start = Some(as_destination(start));
     itinerary.stops.reverse();

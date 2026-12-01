@@ -106,7 +106,7 @@ async fn account_download_streams_owned_data_and_omits_authority_and_shared_tele
         {"character":1,"profile":"Default","at":1,"settings":{"store_blue.Int":true,"sell_blue.Int":false}}
     ]));
     assert_eq!(result["pick_rules"], serde_json::json!([
-        {"character":1,"at":1,"rules":[{"id":17,"name":"Owned ore","pick":true}]}
+        {"character":1,"at":1,"source":"personal","rules":[{"id":17,"name":"Owned ore","pick":true}]}
     ]));
     assert_eq!(result["town_buy"], serde_json::json!([
         {"character":1,"at":1,"items":[{"id":99,"quantity":20,"enabled":true}]}

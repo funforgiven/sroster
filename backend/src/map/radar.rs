@@ -88,7 +88,7 @@ pub async fn group(
                    AND (r.character IS NOT NULL OR f.character IS NOT NULL)
                  ORDER BY coalesce(r.at,f.at) DESC,c.id LIMIT ?6",
             ))?;
-            let mut rows = query.query(params![viewer,server,area.region,json!(area.regions()).to_string(),members,MAX_REPORTERS+1])?;
+            let mut rows = query.query(params![viewer,server,area.region,json!(area.regions()).to_string(),members,(MAX_REPORTERS+1) as i64])?;
             while let Some(row) = rows.next()? {
                 if reporters.len() == MAX_REPORTERS {
                     truncated = true;

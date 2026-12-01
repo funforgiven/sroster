@@ -36,7 +36,7 @@ fn targets(db: &Connection, actor: i64, focus: i64, group: Option<&str>) -> Resu
            AND c.id IN (SELECT value FROM json_each(?5) WHERE type='integer')
          ORDER BY c.reported_at DESC,c.id LIMIT ?6",
     ))?;
-    let rows = query.query_map(params![actor,server,area.region,json!(area.regions()).to_string(),members,super::MAX_REPORTERS], |row| row.get(0))?
+    let rows = query.query_map(params![actor,server,area.region,json!(area.regions()).to_string(),members,super::MAX_REPORTERS as i64], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }

@@ -455,7 +455,7 @@ async fn personal_gold_preferences_align_the_dashboard_and_history_and_respect_r
             .header("content-type", "application/json")
             .body(Body::from(body.to_string())).unwrap()
     };
-    let send = |request| {
+    let send = |request: Request<Body>| {
         let api = api.clone();
         async move {
             let reply = api.oneshot(request).await.unwrap();

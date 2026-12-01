@@ -305,7 +305,7 @@ async fn cave_itineraries_are_scoped_to_the_current_cave_and_keep_the_selected_f
     let result = request(&api, Some(&viewer), &path, None, false).await.1;
     assert_eq!(result["script"], script);
     assert_eq!(result["preview"]["legs"][0][1]["region"], 32769);
-    assert_eq!(result["preview"]["training"]["radius"], 60);
+    assert_eq!(result["preview"]["training"]["radius"].as_f64(), Some(60.0));
 
     app.db(|db| {
         db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;

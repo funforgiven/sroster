@@ -49,9 +49,12 @@ async fn vip_and_premium_keep_independent_thresholds_and_current_account_visibil
             .collect::<rusqlite::Result<Vec<_>>>()?;
         assert_eq!(events, [("Native premium", 3), ("VIP", 3), ("Native premium", 1), ("VIP", 1), ("VIP", 3)]
             .map(|(label, days)| (label.to_owned(), days)));
-        for table in ["discord_alert_deliveries", "push_alert_deliveries", "gameplay_alerts"] {
-            assert_eq!(db.query_row(&format!("SELECT count(*) FROM {table} WHERE kind='entitlement_ending'"),
-                [], |r| r.get::<_, u32>(0))?, 5);
+        assert_eq!(db.query_row("SELECT count(*) FROM gameplay_alerts WHERE kind='entitlement_ending'",
+            [], |r| r.get::<_, u32>(0))?, 5);
+        for table in ["discord_alert_deliveries", "push_alert_deliveries"] {
+            let queued = db.prepare(&format!("SELECT occurred_at FROM {table} WHERE kind='entitlement_ending'"))?
+                .query_map([], |row| row.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(queued, [now - 1]);
         }
         Ok(())
     }).await.unwrap();

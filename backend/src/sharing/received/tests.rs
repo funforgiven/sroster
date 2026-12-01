@@ -40,7 +40,7 @@ async fn recipients_see_each_active_scope_with_its_current_characters() {
     assert_eq!(
         first[0],
         json!({"id":1,"owner":"Shared name","access":"read","scope":"character","server":"Legion",
-        "expires_at":null,"characters":[{"id":1,"name":"Blade"}]})
+        "expires_at":null,"permissions":[],"characters":[{"id":1,"name":"Blade"}]})
     );
     assert_eq!(first[1]["scope"], "account");
     assert_eq!(first[1]["access"], "play");

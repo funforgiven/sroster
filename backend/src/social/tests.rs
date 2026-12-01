@@ -15,7 +15,7 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
-    let send = |req| {
+    let send = |req: Request<Body>| {
         let api = api.clone();
         async move {
             let reply = api.oneshot(req).await.unwrap();

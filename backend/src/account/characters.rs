@@ -70,12 +70,12 @@ pub async fn remove(
         if owner != viewer.id {
             return Err(auth::unauthenticated());
         }
-        let count: usize = tx.query_row(
+        let count: i64 = tx.query_row(
             "SELECT count(*) FROM sroster_character WHERE owner_id=?1 AND id IN (SELECT value FROM json_each(?2))",
             params![owner,selection],
             |row| row.get(0),
         )?;
-        if count != ids.len() {
+        if usize::try_from(count).ok() != Some(ids.len()) {
             return Err(ApiError(StatusCode::NOT_FOUND, "One or more selected characters are unavailable."));
         }
         for &id in &ids {

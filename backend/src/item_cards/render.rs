@@ -107,7 +107,7 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
         (text.enhancement, item.plus.map(|value| format!("+{value}"))),
         (text.durability, item.durability.map(number)),
         (text.item_level, item.facts.as_ref().and_then(|facts| facts.level).map(|value| value.to_string())),
-        (text.max_stack, item.facts.as_ref().and_then(|facts| facts.max_stack).map(|value| number(u64::from(value)))),
+        (text.max_stack, item.facts.as_ref().and_then(|facts| facts.max_stack).map(|value| number(u64::from(value.get())))),
         (text.cash_item, item.facts.as_ref().and_then(|facts| facts.cash_item)
             .map(|value| if value { text.yes } else { text.no }.to_owned())),
         (text.rarity, rarity.map(rarity_value)),

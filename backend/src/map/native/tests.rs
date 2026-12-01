@@ -82,12 +82,12 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
     let script = "walk,0,0,0\nteleport,GATE_WC,GATE_CH\nwalk,3,4,0\nteleport,GATE_CH,GATE_X\nwalk,30,40,0";
     let library = "/api/characters/1/routes";
     let mut priced_route = None;
+    app.db(|db| {
+        db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
+        Ok(())
+    }).await.unwrap();
     for prices in [json!([{"gold":5000,"source_name":"West","destination_name":"East"},{"gold":0}]),
                    json!([{"gold":5000},null]), Value::Null] {
-        app.db(|db| {
-            db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
-            Ok(())
-        }).await.unwrap();
         let request = Uuid::new_v4();
         data["request_id"] = json!(request);
         data["mode"] = json!("allow_teleports");
@@ -112,12 +112,23 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
         for _ in 0..2 {
             assert_eq!(publisher(&result, quoted.clone()).await.0,204);
         }
+        // Advance only this fixture's cooldown before capturing its quote time.
+        app.db(move |db| {
+            db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6 WHERE id=?1",
+                [request.to_string()])?;
+            Ok(())
+        }).await.unwrap();
         let result_preview = authenticated(&status,None).await.1["preview"].clone();
         assert_eq!(result_preview["estimated_gold"], if prices[1].is_null() { Value::Null } else { json!(5000) });
         assert_eq!(result_preview["teleport_steps"][0]["line"], 2);
         assert_eq!(result_preview["teleport_steps"][0]["source"], "GATE_WC");
-        assert_eq!(result_preview["teleport_steps"][0]["fare"], prices[0]);
-        assert_eq!(result_preview["teleport_steps"][1]["fare"], prices[1]);
+        let mut expected = prices.clone();
+        if prices[1].is_object() {
+            expected[0]["reverse_gold"] = json!(0);
+            expected[1]["reverse_gold"] = json!(7000);
+        }
+        assert_eq!(result_preview["teleport_steps"][0]["fare"], expected[0]);
+        assert_eq!(result_preview["teleport_steps"][1]["fare"], expected[1]);
 
         let draft = json!({"name":request.to_string(),"script":script,"fare_source":{"calculation":request}});
         let (status, entry) = authenticated(library, Some(draft.clone())).await;
