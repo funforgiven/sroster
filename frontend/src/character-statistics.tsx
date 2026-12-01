@@ -61,6 +61,7 @@ function Live({ character }: { character: Character }) {
     ["carriedGold", number(character.gold)],
     ["position", typeof character.x === "number" && typeof character.y === "number"
       ? `X ${number(character.x)} · Y ${number(character.y)}` : "—"],
+    ["goldPerLoop", goldAmount(character.gold_per_loop, locale)],
     ["gameTime", duration(gains?.in_game_time)],
     ["status", status],
     ["xpMinute", percent(typeof xpRate === "number" ? xpRate / 60 : undefined)],

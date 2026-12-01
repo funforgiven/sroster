@@ -227,6 +227,14 @@ class PublisherTests(unittest.TestCase):
         for ratio in (True, -1, 101, float("nan"), "0.5", None):
             self.assertNotIn("exp_ratio", self.plugin.collect(dict(me, exp_ratio=ratio)))
 
+    def test_gold_per_loop_uses_only_an_exact_native_integer(self):
+        me = {**self.plugin.get_character_data.return_value, "gold": 8950}
+        self.assertNotIn("gold_per_loop", self.plugin.collect(me))
+        for amount in (0, -250, 725, -(2**53 - 1), 2**53 - 1):
+            self.assertEqual(self.plugin.collect(dict(me, gold_per_loop=amount))["gold_per_loop"], amount)
+        for amount in (True, 2**53, -(2**53), 125.0, "125", None):
+            self.assertNotIn("gold_per_loop", self.plugin.collect(dict(me, gold_per_loop=amount)))
+
     def test_no_progress_session_marker_changes_when_the_game_rejoins(self):
         first = self.plugin.collect(self.plugin.get_character_data())["game_session"]
         self.assertRegex(first, r"^[a-f0-9]{32}$")

@@ -45,6 +45,7 @@ export const statisticsCopy = {
   goldGained: ["Gold gained", "Kazanılan altın", "Gewonnenes Gold", "Oro ganado", "Ouro obtido"],
   levelEta: ["Time to level", "Sonraki seviyeye kalan süre", "Zeit bis zum Stufenaufstieg", "Tiempo hasta subir de nivel", "Tempo até o próximo nível"],
   position: ["Position", "Konum", "Position", "Posición", "Posição"],
+  goldPerLoop: ["Gold per loop", "Döngü başına altın", "Gold pro Runde", "Oro por ciclo", "Ouro por ciclo"],
   gameTime: ["In-game time", "Oyun içi süre", "Zeit im Spiel", "Tiempo en el juego", "Tempo no jogo"],
   status: ["Status", "Durum", "Status", "Estado", "Estado"],
   stale: ["Stale", "Güncel değil", "Veraltet", "Desactualizado", "Desatualizado"],

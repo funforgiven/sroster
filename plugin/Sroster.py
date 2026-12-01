@@ -3317,6 +3317,9 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     exp_ratio = me.get("exp_ratio")
     if type(exp_ratio) in (int, float) and 0 <= exp_ratio <= 100:
         data["exp_ratio"] = exp_ratio
+    gold_per_loop = social_int(me.get("gold_per_loop"), -(2**53 - 1), 2**53 - 1)
+    if gold_per_loop is not None:
+        data["gold_per_loop"] = gold_per_loop
     data["game_session"] = game_session_id(game_epoch)
     # Keep the native account ID in the authenticated envelope. It is never
     # part of a character view; the receiver uses it for account-scoped grants.

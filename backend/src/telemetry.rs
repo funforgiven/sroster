@@ -119,6 +119,11 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
     if let Some(ratio) = input.get("exp_ratio").and_then(Value::as_f64).filter(|ratio| (0.0..=100.0).contains(ratio)) {
         out.insert("exp_ratio".into(), json!(ratio));
     }
+    if let Some(gold) = input.get("gold_per_loop").and_then(Value::as_i64)
+        .filter(|gold| (-9_007_199_254_740_991..=9_007_199_254_740_991).contains(gold))
+    {
+        out.insert("gold_per_loop".into(), json!(gold));
+    }
     for key in ["job_xp", "job_max_xp", "kill_count"] {
         if let Some(v) = input
             .get(key)

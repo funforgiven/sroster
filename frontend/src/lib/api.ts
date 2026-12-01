@@ -58,6 +58,7 @@ export interface Character {
   camp?: string;
   role?: string;
   xp_rate?: number;
+  gold_per_loop?: number;
   inventory?: Item[];
   session_events?: SessionEvents;
   job_goods?: { pouch_units?: number; transport_units?: number };

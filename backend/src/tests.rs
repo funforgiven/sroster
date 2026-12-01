@@ -613,7 +613,7 @@ async fn commands_require_current_gameplay_scope_and_exact_publisher_target() {
 }
 
 #[tokio::test]
-async fn job_goods_are_validated_and_follow_private_roster_access() {
+async fn job_goods_and_gold_per_loop_are_validated_and_follow_private_roster_access() {
     use serde_json::json;
 
     let (_tmp, app, friend) = fixture().await;
@@ -628,7 +628,7 @@ async fn job_goods_are_validated_and_follow_private_roster_access() {
         )?;
         db.execute(
             r#"INSERT INTO sroster_publiclink(character_id,digest,label,sections,created_at)
-            VALUES(1,?1,'Guest','["inventory","activity"]',CURRENT_TIMESTAMP)"#,
+            VALUES(1,?1,'Guest','["equipment","location","inventory","activity"]',CURRENT_TIMESTAMP)"#,
             [link_hash],
         )?;
         Ok(())
@@ -638,10 +638,13 @@ async fn job_goods_are_validated_and_follow_private_roster_access() {
 
     let api = router(app.clone());
     let at = chrono::Utc::now().timestamp() + 1;
-    let publish = async |offset: i64, goods: Option<Value>| {
+    let publish = async |offset: i64, goods: Option<Value>, gold_per_loop: Option<Value>| {
         let mut frame = json!({"version":1,"server":"Legion","name":"Blade","level":114,"at":at+offset});
         if let Some(goods) = goods {
             frame["job_goods"] = goods;
+        }
+        if let Some(gold_per_loop) = gold_per_loop {
+            frame["gold_per_loop"] = gold_per_loop;
         }
         api.clone()
             .oneshot(
@@ -665,11 +668,15 @@ async fn job_goods_are_validated_and_follow_private_roster_access() {
         serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap()
     };
 
-    assert_eq!(publish(0, Some(json!({"pouch_units":0,"transport_units":37,"private_item":"silk"}))).await,
-        StatusCode::NO_CONTENT);
+    let reported_goods = json!({"pouch_units":0,"transport_units":37,"private_item":"silk"});
+    assert_eq!(publish(0, Some(reported_goods), Some(json!(731))).await, StatusCode::NO_CONTENT);
     let both = json!({"pouch_units":0,"transport_units":37});
-    assert_eq!(read("/api/party").await["members"][0]["job_goods"], both);
-    assert_eq!(read("/api/characters/1").await["character"]["job_goods"], both);
+    let party = read("/api/party").await;
+    let detail = read("/api/characters/1").await;
+    assert_eq!(party["members"][0]["job_goods"], both);
+    assert_eq!(party["members"][0]["gold_per_loop"], 731);
+    assert_eq!(detail["character"]["job_goods"], both);
+    assert_eq!(detail["character"]["gold_per_loop"], 731);
 
     let shared = api.clone()
         .oneshot(Request::get("/api/public/profile")
@@ -679,15 +686,33 @@ async fn job_goods_are_validated_and_follow_private_roster_access() {
     assert_eq!(shared.status(), StatusCode::OK);
     let projection: Value = serde_json::from_slice(&to_bytes(shared.into_body(), 8192).await.unwrap()).unwrap();
     assert!(!projection.to_string().contains("job_goods"));
+    assert!(!projection.to_string().contains("gold_per_loop"));
 
-    assert_eq!(publish(1, Some(json!({"pouch_units":-1,"transport_units":0}))).await, StatusCode::NO_CONTENT);
-    assert_eq!(read("/api/party").await["members"][0]["job_goods"], json!({"transport_units":0}));
-    assert_eq!(publish(2, None).await, StatusCode::NO_CONTENT);
-    assert!(read("/api/party").await["members"][0].get("job_goods").is_none());
-    assert_eq!(publish(3, Some(json!({"pouch_units":true,"transport_units":9_007_199_254_740_992_u64}))).await,
-        StatusCode::NO_CONTENT);
-    assert!(read("/api/party").await["members"][0].get("job_goods").is_none());
-    assert_eq!(publish(4, Some(both)).await, StatusCode::NO_CONTENT);
+    let partial_goods = json!({"pouch_units":-1,"transport_units":0});
+    assert_eq!(publish(1, Some(partial_goods), Some(json!(0))).await, StatusCode::NO_CONTENT);
+    let measured_zero = read("/api/party").await;
+    assert_eq!(measured_zero["members"][0]["job_goods"], json!({"transport_units":0}));
+    assert_eq!(measured_zero["members"][0]["gold_per_loop"], 0);
+    assert_eq!(publish(2, None, None).await, StatusCode::NO_CONTENT);
+    let unknown = read("/api/party").await;
+    assert!(unknown["members"][0].get("job_goods").is_none());
+    assert!(unknown["members"][0].get("gold_per_loop").is_none());
+    let invalid_goods = json!({"pouch_units":true,"transport_units":9_007_199_254_740_992_u64});
+    assert_eq!(publish(3, Some(invalid_goods), Some(json!(false))).await, StatusCode::NO_CONTENT);
+    let invalid = read("/api/party").await;
+    assert!(invalid["members"][0].get("job_goods").is_none());
+    assert!(invalid["members"][0].get("gold_per_loop").is_none());
+    for (offset, value) in [
+        (4, json!(0.5)),
+        (5, json!("8")),
+        (6, json!(-9_007_199_254_740_992_i64)),
+        (7, json!(9_007_199_254_740_992_i64)),
+    ] {
+        assert_eq!(publish(offset, None, Some(value)).await, StatusCode::NO_CONTENT);
+        assert!(read("/api/characters/1").await["character"].get("gold_per_loop").is_none());
+    }
+    assert_eq!(publish(8, Some(both), Some(json!(-250))).await, StatusCode::NO_CONTENT);
+    assert_eq!(read("/api/characters/1").await["character"]["gold_per_loop"], -250);
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
         Ok(())
