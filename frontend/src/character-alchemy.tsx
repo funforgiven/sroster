@@ -1,34 +1,25 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
+import {
+  alchemyCommandResult, alchemyCopy, alchemyGearName, alchemyGrade, alchemyGuidance, alchemyMaterial, alchemyModes,
+  alchemyThresholdCopy, type AlchemyMode,
+} from "./lib/alchemy-copy";
 import { alchemyChoices, type AlchemyChoice } from "./lib/alchemy-choices";
-import { api, post, type Character } from "./lib/api";
+import { ApiError, api, post, type Character } from "./lib/api";
 import { useLiveView } from "./lib/live-views";
 import { useAppearance, useSaveAppearance } from "./lib/appearance";
-import { alchemyActions, type AlchemyAction } from "./lib/commands";
+import type { AlchemyAction } from "./lib/commands";
+import { commandActionCopy } from "./lib/console-copy";
 import type { HistoryEvent } from "./lib/history-events";
+import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 
-const gearModes = ["Plus", "Attribute", "Alchemic", "Dismantle", "Disjoint", "Upgrade", "Job Blues"] as const;
-type GearMode = (typeof gearModes)[number];
-const modeGuidance: Record<Exclude<GearMode, "Plus">, string> = {
-  Attribute: "Use phBot to apply attribute stones and change an item’s stat percentages.",
-  Alchemic: "Use phBot to apply magic stones and change an item’s magic options.",
-  Dismantle: "Dismantling destroys the selected item in exchange for materials. Review and dismantle items directly in phBot.",
-  Disjoint: "Use phBot for disjoint operations on carried items.",
-  Upgrade: "Use phBot to upgrade eligible items.",
-  "Job Blues": "Use phBot to apply magic options to job equipment.",
-};
-
-const thresholds = {
-  powder_from: "Lucky powder / Proof",
-  astral_from: "Astral",
-  steady_from: "Steady",
-  immortal_from: "Immortal",
-  lucky_from: "Lucky stone",
-};
-type Threshold = keyof typeof thresholds;
+const gearModes = Object.keys(alchemyModes) as AlchemyMode[];
+const guidanceModes = Object.keys(alchemyGuidance) as (keyof typeof alchemyGuidance)[];
+type Threshold = keyof typeof alchemyThresholdCopy;
+const thresholds = Object.keys(alchemyThresholdCopy) as Threshold[];
 type Summary = {
   name: string | null;
   slot: number;
@@ -41,18 +32,12 @@ type Summary = {
 type Request = { action: AlchemyAction; parameters: Record<string, number | boolean | string | null>; request_id: string };
 type Receipt = { id: string; action: AlchemyAction; status: string };
 
-function grade(plus: number | null) { return plus == null ? "—" : `+${plus}`; }
-
-function attemptMaterial(attempt: HistoryEvent["alchemy_attempt"]) {
-  if (!attempt) return "—";
-  const stone = attempt.stone;
-  if (!stone) return "Elixir";
-  return stone.name ?? `${stone.kind === "magic" ? "Magic or bless stone" : "Attribute stone"} · Model ${stone.model}`;
-}
-
-function gearName(name: string | null, model: number | null | undefined) {
-  if (model == null) return name ?? "Unknown item";
-  return name ? `${name} · model ${model}` : `Model ${model}`;
+function submitErrorKey(error: Error): "staleCommand" | "invalidCommand" | "submitError" {
+  if (error instanceof ApiError) {
+    if (error.status === 409) return "staleCommand";
+    if (error.status === 400 || error.status === 422) return "invalidCommand";
+  }
+  return "submitError";
 }
 
 function PlusForm({ choice, disabled, send }: {
@@ -60,56 +45,80 @@ function PlusForm({ choice, disabled, send }: {
   disabled: boolean;
   send: (parameters: Request["parameters"]) => void;
 }) {
+  const text = useCopy(alchemyCopy);
+  const material = useCopy(alchemyThresholdCopy);
+  const locale = useLocale();
   const [enables, setEnables] = useState<Partial<Record<Threshold, boolean>>>({});
+  const validationId = useId();
+  const [validation, setValidation] = useState<{ selected: string; field: string; min: number; max: number } | null>(null);
   const nextPlus = choice?.revision && choice.item.plus !== undefined ? choice.item.plus + 1 : null;
   const blocked = disabled || !choice?.revision;
+  const activeValidation = !blocked && validation?.selected === choice?.key ? validation : null;
+  const invalidField = (name: string) => activeValidation?.field === name
+    ? { "aria-invalid": true, "aria-describedby": validationId } : {};
 
-  return <form className="stack" onSubmit={(event) => {
+  return <form className="stack" noValidate onChange={() => setValidation(null)} onSubmit={(event) => {
     event.preventDefault();
     if (!choice?.revision || disabled) return;
+    const invalid = Array.from(event.currentTarget.elements).find((control): control is HTMLInputElement =>
+      control instanceof HTMLInputElement && control.type === "number" && control.willValidate && !control.validity.valid,
+    );
+    if (invalid) {
+      setValidation({ selected: choice.key, field: invalid.name, min: Number(invalid.min), max: Number(invalid.max) });
+      invalid.focus();
+      return;
+    }
     const values = new FormData(event.currentTarget);
     send({
       slot: choice.item.slot, expected_revision: choice.revision,
       target: Number(values.get("target")), success_ms: Number(values.get("success_ms")),
       failure_ms: Number(values.get("failure_ms")), attempts: Number(values.get("attempts")),
       skip_failure: values.has("skip_failure"), stop_destroyed: values.has("stop_destroyed"),
-      ...Object.fromEntries(Object.keys(thresholds).map((field) => [field,
-        enables[field as Threshold] ? Number(values.get(field)) : null])),
+      ...Object.fromEntries(thresholds.map((field) => [field, enables[field] ? Number(values.get(field)) : null])),
     });
   }}>
     <fieldset className="alchemy-grid-3" disabled={blocked}>
-      <legend>Plus settings</legend>
-      <label key={choice?.key}>Stop at <input name="target" type="number" required min={nextPlus ?? 1} max={255}
-        defaultValue={nextPlus ?? 0} /></label>
-      <label>Success delay (ms) <input name="success_ms" type="number" required min={0} max={600000} defaultValue={2000} /></label>
-      <label>Failure delay (ms) <input name="failure_ms" type="number" required min={0} max={600000} defaultValue={5000} /></label>
+      <legend>{text("plusSettings")}</legend>
+      <label key={choice?.key}>{text("stopAt")} <input name="target" type="number" required min={nextPlus ?? 1} max={255}
+        defaultValue={nextPlus ?? 0} {...invalidField("target")} /></label>
+      <label>{text("successDelay")} <input name="success_ms" type="number" required min={0} max={600000} defaultValue={2000}
+        {...invalidField("success_ms")} /></label>
+      <label>{text("failureDelay")} <input name="failure_ms" type="number" required min={0} max={600000} defaultValue={5000}
+        {...invalidField("failure_ms")} /></label>
     </fieldset>
     <fieldset className="alchemy-grid-3" disabled={blocked}>
-      <legend>Use from a plus level</legend>
-      {Object.entries(thresholds).map(([name, label]) => {
-        const key = name as Threshold;
+      <legend>{text("useFrom")}</legend>
+      {thresholds.map((key) => {
+        const label = material(key);
         return <div className="alchemy-threshold" key={key}>
           <label className="checkbox-option"><input type="checkbox" checked={enables[key] ?? false}
             onChange={(event) => setEnables({ ...enables, [key]: event.target.checked })} /> {label}</label>
-          <input aria-label={`${label} from plus`} type="number" name={key} required disabled={!enables[key]}
-            min={0} max={255} defaultValue={0} />
+          <input aria-label={text("thresholdInput", { material: label })} type="number" name={key} required disabled={!enables[key]}
+            min={0} max={255} defaultValue={0} {...invalidField(key)} />
         </div>;
       })}
       <div className="alchemy-threshold">
-        <label>Attempt limit <input name="attempts" type="number" required min={1} max={10000} defaultValue={100} /></label>
+        <label>{text("attemptLimit")} <input name="attempts" type="number" required min={1} max={10000} defaultValue={100}
+          {...invalidField("attempts")} /></label>
       </div>
     </fieldset>
     <div className="actions">
-      <label className="checkbox-option"><input type="checkbox" name="skip_failure" disabled={blocked} /> Move on after plus failure</label>
-      <label className="checkbox-option"><input type="checkbox" name="stop_destroyed" disabled={blocked} defaultChecked /> Stop if an item is destroyed</label>
+      <label className="checkbox-option"><input type="checkbox" name="skip_failure" disabled={blocked} /> {text("moveOnFailure")}</label>
+      <label className="checkbox-option"><input type="checkbox" name="stop_destroyed" disabled={blocked} defaultChecked /> {text("stopDestroyed")}</label>
     </div>
+    {activeValidation && <p id={validationId} role="alert">{text("wholeNumber", {
+      min: activeValidation.min.toLocaleString(locale), max: activeValidation.max.toLocaleString(locale),
+    })}</p>}
     <div className="actions">
-      <Button type="submit" disabled={blocked}>Add to queue</Button>
+      <Button type="submit" disabled={blocked}>{text("addToQueue")}</Button>
     </div>
   </form>;
 }
 
 function AttemptHistory({ id }: { id: string }) {
+  const text = useCopy(alchemyCopy);
+  const mode = useCopy(alchemyModes);
+  const locale = useLocale();
   const [range, setRange] = useState("7d");
   const history = useInfiniteQuery({
     queryKey: ["alchemy-history", id, range], meta: { characterAccess: true },
@@ -124,44 +133,52 @@ function AttemptHistory({ id }: { id: string }) {
   });
   const attempts = history.data?.pages.flatMap((page) => page.events) ?? [];
   return <section className="panel">
-    <h2>Attempt history</h2>
-    <label>Period <select value={range} onChange={(event) => setRange(event.target.value)}>
-      <option value="24h">24 hours</option><option value="7d">7 days</option><option value="30d">30 days</option>
+    <h2>{text("attemptHistory")}</h2>
+    <label>{text("period")} <select value={range} onChange={(event) => setRange(event.target.value)}>
+      <option value="24h">{text("hours24")}</option><option value="7d">{text("days7")}</option><option value="30d">{text("days30")}</option>
     </select></label>
-    {history.error ? <p role="alert">{history.error.message}</p>
-      : history.isPending ? <p role="status">Loading alchemy attempts…</p>
-      : attempts.length === 0 ? <p>No alchemy attempts reported in this period.</p>
+    {history.error ? <p role="alert">{text("historyError")}</p>
+      : history.isPending ? <p role="status">{text("loadingAttempts")}</p>
+      : attempts.length === 0 ? <p>{text("noAttempts")}</p>
       : <div className="table-scroll"><table>
-        <thead><tr><th scope="col">When</th><th scope="col">Gear</th><th scope="col">Slot</th><th scope="col">Material</th><th scope="col">Result</th><th scope="col">Plus</th></tr></thead>
+        <thead><tr>
+          <th scope="col">{text("when")}</th><th scope="col">{text("gear")}</th><th scope="col">{text("slot")}</th>
+          <th scope="col">{text("material")}</th><th scope="col">{text("result")}</th><th scope="col">{mode("Plus")}</th>
+        </tr></thead>
         <tbody>{attempts.map((event) => <tr key={event.id}>
-          <td>{new Date(event.at * 1000).toLocaleString()}</td>
-          <th scope="row">{gearName(event.label, event.alchemy_attempt?.model)}</th>
-          <td>{event.alchemy_attempt?.slot ?? "—"}</td>
-          <td>{attemptMaterial(event.alchemy_attempt)}</td>
-          <td>{event.alchemy_attempt ? event.alchemy_attempt.success ? "Succeeded" : "Failed" : "—"}</td><td>{grade(event.amount)}</td>
+          <td>{new Date(event.at * 1000).toLocaleString(locale)}</td>
+          <th scope="row">{alchemyGearName(event.label, event.alchemy_attempt?.model, locale)}</th>
+          <td>{event.alchemy_attempt?.slot.toLocaleString(locale) ?? "—"}</td>
+          <td>{alchemyMaterial(event.alchemy_attempt, locale)}</td>
+          <td>{event.alchemy_attempt ? text(event.alchemy_attempt.success ? "succeeded" : "failed") : "—"}</td>
+          <td>{alchemyGrade(event.amount, locale)}</td>
         </tr>)}</tbody>
       </table></div>}
     {history.hasNextPage && <Button variant="outline" disabled={history.isFetchingNextPage}
-      onClick={() => void history.fetchNextPage()}>Older attempts</Button>}
+      onClick={() => void history.fetchNextPage()}>{text("olderAttempts")}</Button>}
   </section>;
 }
 
 function GearSummary({ id }: { id: string }) {
+  const text = useCopy(alchemyCopy);
+  const locale = useLocale();
   const summary = useQuery({
     queryKey: ["alchemy-summary", id], meta: { characterAccess: true },
     queryFn: () => api<{ items: Summary[] }>(`/api/characters/${encodeURIComponent(id)}/alchemy`),
     refetchInterval: 15000,
   });
   return <section className="panel">
-    <h2>Last 24 hours</h2>
-    {summary.error ? <p role="alert">{summary.error.message}</p>
-      : summary.isPending ? <p role="status">Loading alchemy summary…</p>
-      : !summary.data?.items.length ? <p>No elixir attempts reported.</p>
+    <h2>{text("last24")}</h2>
+    {summary.error ? <p role="alert">{text("summaryError")}</p>
+      : summary.isPending ? <p role="status">{text("loadingSummary")}</p>
+      : !summary.data?.items.length ? <p>{text("noElixirs")}</p>
       : <div className="table-scroll"><table>
-        <thead><tr><th scope="col">Gear</th><th scope="col">Elixirs</th><th scope="col">Best</th><th scope="col">Now</th></tr></thead>
+        <thead><tr><th scope="col">{text("gear")}</th><th scope="col">{text("elixirs")}</th>
+          <th scope="col">{text("best")}</th><th scope="col">{text("now")}</th></tr></thead>
         <tbody>{summary.data.items.map((row) => <tr key={row.latest_event_id ?? `${row.slot}:${row.name ?? ""}`}>
-          <th scope="row">{gearName(row.name, row.model)} · slot {row.slot}</th>
-          <td>{row.attempts}</td><td>{grade(row.best)}</td><td>{grade(row.current_plus)}</td>
+          <th scope="row">{alchemyGearName(row.name, row.model, locale)} · {text("slotNumber", { number: row.slot.toLocaleString(locale) })}</th>
+          <td>{row.attempts.toLocaleString(locale)}</td><td>{alchemyGrade(row.best, locale)}</td>
+          <td>{alchemyGrade(row.current_plus, locale)}</td>
         </tr>)}</tbody>
       </table></div>}
   </section>;
@@ -170,8 +187,13 @@ function GearSummary({ id }: { id: string }) {
 export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
 }) {
+  const text = useCopy(alchemyCopy);
+  const modeLabel = useCopy(alchemyModes);
+  const guidance = useCopy(alchemyGuidance);
+  const commandLabel = useCopy(commandActionCopy);
+  const locale = useLocale();
   const [tab, setTab] = useState<"gear" | "history">("gear");
-  const [mode, setMode] = useState<GearMode>("Plus");
+  const [mode, setMode] = useState<AlchemyMode>("Plus");
   const [selected, setSelected] = useState("");
   const [attempt, setAttempt] = useState<Request | null>(null);
   const [last, setLast] = useState<string | null>(null);
@@ -214,15 +236,13 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
   const clear = character.alchemy_clear_revision;
   const confirming = confirmation && (confirmation.action === "start_alchemy" ? start : clear) === confirmation.revision;
   const confirmNative = canWrite && confirmation && confirming && <div className="stack">
-    <p role="status">{confirmation.action === "start_alchemy"
-      ? `Start ${character.name}’s native queue, including jobs added in phBot? This spends materials and can destroy gear.`
-      : `Clear every alchemy job for ${character.name}, including jobs added in phBot?`}</p>
+    <p role="status">{text(confirmation.action === "start_alchemy" ? "startWarning" : "clearWarning", { name: character.name })}</p>
     <div className="actions">
       <Button variant="destructive" disabled={disabled} onClick={() => {
         send(confirmation.action, { expected_revision: confirmation.revision });
         setConfirmation(null);
-      }}>{confirmation.action === "start_alchemy" ? "Confirm start" : "Confirm clear"}</Button>
-      <Button variant="outline" onClick={() => setConfirmation(null)}>Cancel</Button>
+      }}>{text(confirmation.action === "start_alchemy" ? "confirmStart" : "confirmClear")}</Button>
+      <Button variant="outline" onClick={() => setConfirmation(null)}>{text("cancel")}</Button>
     </div>
   </div>;
 
@@ -232,74 +252,79 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
       csrf: session.csrf_token, scope: session.cache_scope ?? null });
   }
 
-  const pickerPlaceholder = character.inventory == null ? "Waiting for carried inventory"
-    : choices.length ? "Choose a carried item"
-    : showAll ? "Carried bag is empty"
-    : character.alchemy_plus_items == null ? "Plus eligibility unavailable" : "No eligible carried gear";
+  const pickerPlaceholder = character.inventory == null ? "waitingBag" : choices.length ? "chooseItem"
+    : showAll ? "emptyBag" : character.alchemy_plus_items == null ? "eligibilityUnknown" : "noEligibleGear";
 
   return <div className="stack">
-    <nav className="segmented" aria-label="Alchemy panels">
-      <Button type="button" variant={tab === "gear" ? "default" : "outline"} aria-pressed={tab === "gear"} onClick={() => setTab("gear")}>Gear</Button>
-      <Button type="button" variant={tab === "history" ? "default" : "outline"} aria-pressed={tab === "history"} onClick={() => setTab("history")}>History</Button>
+    <nav className="segmented" aria-label={text("panels")}>
+      <Button type="button" variant={tab === "gear" ? "default" : "outline"} aria-pressed={tab === "gear"}
+        onClick={() => setTab("gear")}>{text("gear")}</Button>
+      <Button type="button" variant={tab === "history" ? "default" : "outline"} aria-pressed={tab === "history"}
+        onClick={() => setTab("history")}>{text("history")}</Button>
     </nav>
     {tab === "history" ? <AttemptHistory id={id} /> : <div className="alchemy-workspace">
       <div className="alchemy-gear">
-        <section className="panel stack" aria-label="Alchemy gear">
+        <section className="panel stack" aria-label={text("gear")}>
           <Tabs.Root value={mode} onValueChange={setMode} className="stack">
-            <Tabs.List className="segmented inventory-tabs" aria-label="Gear mode">
+            <Tabs.List className="segmented inventory-tabs" aria-label={text("gearMode")}>
               {gearModes.map((value) => <Tabs.Tab key={value} value={value}
-                className={buttonVariants({ variant: "outline" })}>{value}</Tabs.Tab>)}
+                className={buttonVariants({ variant: "outline" })}>{modeLabel(value)}</Tabs.Tab>)}
             </Tabs.List>
             <div className="stack alchemy-item-picker">
-              <label>Item <select value={choice?.key ?? ""} disabled={choices.length === 0} onChange={(event) => setSelected(event.target.value)}>
-                <option value="">{pickerPlaceholder}</option>
+              <label>{text("item")} <select value={choice?.key ?? ""} disabled={choices.length === 0}
+                onChange={(event) => setSelected(event.target.value)}>
+                <option value="">{text(pickerPlaceholder)}</option>
                 {choices.map(({ item, key }) => <option key={item.slot} value={key}>
-                  {item.name}{item.plus ? ` ${grade(item.plus)}` : ""} · slot {item.slot}
+                  {item.name}{item.plus ? ` ${alchemyGrade(item.plus, locale)}` : ""} · {text("slotNumber", { number: item.slot.toLocaleString(locale) })}
                 </option>)}
               </select></label>
               <label><input type="checkbox" checked={showAll}
                 disabled={!appearance.data || !session?.csrf_token || session.user?.locked || saveAppearance.isPending}
-                onChange={(event) => updateItemScope(event.target.checked)} /> Show every item</label>
-              {(saveAppearance.error || appearance.error) && <p role="alert">{(saveAppearance.error ?? appearance.error)?.message}</p>}
+                onChange={(event) => updateItemScope(event.target.checked)} /> {text("showAll")}</label>
+              {(saveAppearance.error || appearance.error) && <p role="alert">{text("appearanceError")}</p>}
             </div>
             <Tabs.Panel value="Plus" keepMounted>
-              {choice && !choice.revision && <p className="muted">Plus is unavailable for this item in the current report.</p>}
+              {choice && !choice.revision && <p className="muted">{text("itemIneligible")}</p>}
               {canWrite && <div className="stack">
                 <PlusForm choice={choice} disabled={disabled} send={(values) => send("add_alchemy_plus", values)} />
                 {(typeof start === "string" || character.stop_alchemy_controls === true) && <div className="actions">
                   {typeof start === "string" && <Button variant="outline" disabled={disabled}
-                    onClick={() => setConfirmation({ action: "start_alchemy", revision: start })}>Start alchemy</Button>}
+                    onClick={() => setConfirmation({ action: "start_alchemy", revision: start })}>{commandLabel("start_alchemy")}</Button>}
                   {character.stop_alchemy_controls === true && <Button variant="outline" disabled={disabled}
-                    onClick={() => { setConfirmation(null); send("stop_alchemy"); }}>Stop alchemy</Button>}
+                    onClick={() => { setConfirmation(null); send("stop_alchemy"); }}>{commandLabel("stop_alchemy")}</Button>}
                 </div>}
                 {confirmation?.action === "start_alchemy" && confirmNative}
               </div>}
             </Tabs.Panel>
-            {Object.entries(modeGuidance).map(([value, guidance]) => <Tabs.Panel key={value} value={value}>
-              <p>{guidance}</p>
+            {guidanceModes.map((value) => <Tabs.Panel key={value} value={value}>
+              <p>{guidance(value)}</p>
             </Tabs.Panel>)}
           </Tabs.Root>
-          {canWrite && submit.error && <><p role="alert">{submit.error.message}</p>
-            {attempt && <Button variant="outline" disabled={disabled} onClick={() => submit.mutate(attempt)}>Retry same request</Button>}</>}
-          {canWrite && receipts.error && <p role="alert">{receipts.error.message}</p>}
-          {canWrite && receipt && <p role="status">{alchemyActions[receipt.action]} · {receipt.status}</p>}
+          {canWrite && submit.error && <><p role="alert">{text(submitErrorKey(submit.error))}</p>
+            {attempt && <Button variant="outline" disabled={disabled} onClick={() => submit.mutate(attempt)}>{text("retry")}</Button>}</>}
+          {canWrite && receipts.error && <p role="alert">{text("receiptError")}</p>}
+          {canWrite && receipt && <p role="status">{alchemyCommandResult(receipt.action, receipt.status, locale)}</p>}
         </section>
-        <aside className="stack" aria-label="Alchemy summary and queue">
+        <aside className="stack" aria-label={text("summaryAndQueue")}>
           <GearSummary id={id} />
           <section className="panel stack">
-            <h2>Sroster queue</h2>
-            {character.alchemy_running === true && <p>phBot accepted Start.</p>}
-            {character.alchemy_queue == null ? <p>Queue observations are unavailable.</p>
-              : !character.alchemy_queue.length ? <p>No jobs tracked from Sroster.</p>
+            <h2>{text("queue")}</h2>
+            {character.alchemy_running === true && <p>{text("started")}</p>}
+            {character.alchemy_queue == null ? <p>{text("queueUnavailable")}</p>
+              : !character.alchemy_queue.length ? <p>{text("emptyQueue")}</p>
               : <div className="table-scroll"><table>
-                <thead><tr><th scope="col">Type</th><th scope="col">Item</th></tr></thead>
-                <tbody>{character.alchemy_queue.map((job) => <tr key={job.slot}>
-                  <td>Plus</td><th scope="row">{job.name} · slot {job.slot} · target {grade(job.target)}{!job.ready && " · item changed"}</th>
-                </tr>)}</tbody>
+                <thead><tr><th scope="col">{text("type")}</th><th scope="col">{text("item")}</th></tr></thead>
+                <tbody>{character.alchemy_queue.map((job) => {
+                  const item = `${job.name} · ${text("slotNumber", { number: job.slot.toLocaleString(locale) })}`;
+                  const target = text("queueTarget", { item, plus: alchemyGrade(job.target, locale) });
+                  return <tr key={job.slot}>
+                    <td>{modeLabel("Plus")}</td><th scope="row">{job.ready ? target : text("changedQueueItem", { item: target })}</th>
+                  </tr>;
+                })}</tbody>
               </table></div>}
             {canWrite && typeof clear === "string" && <div className="actions">
               <Button variant="outline" disabled={disabled}
-                onClick={() => setConfirmation({ action: "clear_alchemy_queue", revision: clear })}>Clear queue</Button>
+                onClick={() => setConfirmation({ action: "clear_alchemy_queue", revision: clear })}>{commandLabel("clear_alchemy_queue")}</Button>
             </div>}
             {confirmation?.action === "clear_alchemy_queue" && confirmNative}
           </section>

@@ -213,6 +213,12 @@ The reference distinguishes its Last 24 h **Elixirs** count from attempt History
 
 During final verification, upgrade v103 with existing elixir attempts and account associations. On a disposable fixture, compare a successful magic and attribute stone, bless material, a failed roll, cancelled or refused actions, moved gear, wrong-model results, a duplicate reply, concurrent requests and successive native logins. Verify mixed History, native material search, owner export, an unrelated or revoked viewer, and unchanged Elixirs totals. Confirm the installed client exposes both request and result callbacks and qualify additional native emitters or older response layouts separately.
 
+#### Alchemy Gear and History localization — 2026-12-02
+
+Alchemy Gear, attempt History, material fallbacks, queue statuses and Start/Clear confirmations now use all five dashboard languages. The Plus form reports numeric bounds in the selected language and focuses the first invalid field. Mode IDs, native item and material names, model IDs, publisher revisions and the queued action parameters retain their existing values. The three History windows and Last 24 hours summary use locale-aware formatting. [Private Alchemy API](docs/api.md#private-alchemy) · [Documented phBot options](https://plugins.phbot.org/phbot-api/alchemy)
+
+In the final pass, change language with a selected eligible item, entered target and delay, enabled threshold, open confirmation and an existing command receipt. Compare invalid focused fields and read-only states, a mixed set of elixir and stone attempts, a missing material name, and localized times and counts. Verify native labels and command payloads across all locales on desktop and phone. Run `test:alchemy` for stable picker identity, five-language coverage and receipt fallback. The reference’s disabled attempt limit still requires a qualified native encoding.
+
 #### Roster next steps — 2026-12-01
 
 The Sroster roster now shows Next steps above its dashboard panels once a character is visible. It links to Alerts, an authorized Overview, and the Chat keys section when an owned character is present. Schema v50 saves dismissal per player. Verify the v49 upgrade, the transition from first report, an offline roster and a roster with shared characters only. On desktop and phone, follow all three links, then dismiss by keyboard, refresh, revisit in another browser session and sign in as another player. Check locked-session dismissal, a lost-response retry, account export and deletion. [Next steps API](docs/api.md#roster-next-steps)
