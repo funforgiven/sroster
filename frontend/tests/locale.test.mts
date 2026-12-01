@@ -9,7 +9,7 @@ import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-cop
 import { chatSendChannels } from "../src/lib/chat-crypto.ts";
 import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories, nativeLogCopy } from "../src/lib/console-copy.ts";
 import { consoleMessage, type ConsoleEntry } from "../src/lib/console-events.ts";
-import { eventDetailCopy, eventKindCopy, historyCopy, historyItemCopy } from "../src/lib/history-copy.ts";
+import { eventDetailCopy, eventFilterCopy, eventKindCopy, historyCopy, historyItemCopy } from "../src/lib/history-copy.ts";
 import { expiryWarningCopy } from "../src/lib/expiry-warning-copy.ts";
 import { goldComponentHelp, goldPreferencesCopy } from "../src/lib/gold-preferences-copy.ts";
 import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from "../src/lib/history-day.ts";
@@ -49,7 +49,7 @@ test("interpolating a character label preserves native names and supports transl
 });
 
 test("History, Statistics, Console, and Alerts copy keep their placeholders in every supported language", () => {
-  for (const dictionary of [historyCopy, historyItemCopy, eventKindCopy, eventDetailCopy,
+  for (const dictionary of [historyCopy, historyItemCopy, eventFilterCopy, eventKindCopy, eventDetailCopy,
     dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy,
     consoleCopy, consoleLogCategories, nativeLogCopy, commandActionCopy, commandStatusCopy,
     chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy,
@@ -69,6 +69,16 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
   assert.deepEqual(eventKinds.slice(0, 5), ["all", "drops", "gold", "storage_deposit", "levels"]);
   assert.equal(eventKindLabel("rare_drop", "de"), "Seltene Beute");
   assert.equal(eventKindLabel("future_native_kind", "pt-BR"), "future_native_kind");
+});
+
+test("the journal exposes the audited categories in order and preserves exact event IDs", () => {
+  assert.deepEqual(Object.entries(eventFilterCopy).map(([id, labels]) => [id, labels[0]]), [
+    ["all", "Everything"], ["deaths", "Deaths"], ["levels", "Level ups"], ["attack", "Attacks"],
+    ["gm", "GMs"], ["unique", "Uniques"], ["drops", "Drops"], ["messages", "Messages"],
+    ["connection", "Bot and connection"], ["alchemy", "Alchemy"],
+  ]);
+  assert.ok(eventKinds.includes("death") && eventKinds.includes("transport_death"));
+  assert.ok(eventKinds.includes("alchemy_attempt") && eventKinds.includes("gold"));
 });
 
 test("Alert labels cover the API rule IDs, quiet-hour exceptions and standalone receipts", () => {

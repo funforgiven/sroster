@@ -20,6 +20,8 @@ export const historyCopy = {
   loadingSummary: ["Loading daily summary…", "Günlük özet yükleniyor…", "Tagesübersicht wird geladen…", "Cargando el resumen diario…", "Carregando o resumo diário…"],
   loadingHistory: ["Loading history…", "Geçmiş yükleniyor…", "Verlauf wird geladen…", "Cargando el historial…", "Carregando o histórico…"],
   event: ["Event", "Olay", "Ereignis", "Evento", "Evento"],
+  whatHappened: ["What happened", "Ne oldu", "Was ist passiert", "Qué pasó", "O que aconteceu"],
+  specificEvents: ["Individual events", "Tekil olaylar", "Einzelne Ereignisse", "Eventos individuales", "Eventos individuais"],
   details: ["Details", "Ayrıntılar", "Details", "Detalles", "Detalhes"],
   noEvents: ["No matching events.", "Eşleşen olay yok.", "Keine passenden Ereignisse.", "No hay eventos que coincidan.", "Nenhum evento correspondente."],
   progression: ["Progression", "İlerleme", "Fortschritt", "Progreso", "Progresso"],
@@ -88,7 +90,7 @@ export const eventKindCopy = {
   job_level_up: ["Job level ups", "Meslek seviyesi atlamaları", "Berufsaufstiege", "Subidas de nivel de oficio", "Aumentos de nível da profissão"],
   job_level_down: ["Job level losses", "Meslek seviyesi kayıpları", "Berufsstufenverluste", "Pérdidas de nivel de oficio", "Perdas de nível da profissão"],
   job_reset: ["Job tracking reset", "Meslek takibi sıfırlandı", "Berufsverfolgung zurückgesetzt", "Seguimiento del oficio reiniciado", "Acompanhamento da profissão redefinido"],
-  death: ["Deaths", "Ölümler", "Tode", "Muertes", "Mortes"],
+  death: ["Character deaths", "Karakter ölümleri", "Charaktertode", "Muertes del personaje", "Mortes do personagem"],
   transport_death: ["Transport deaths", "Binek ölümleri", "Tode von Transporttieren", "Muertes de monturas", "Mortes de montarias"],
   attack: ["Attacks", "Saldırılar", "Angriffe", "Ataques", "Ataques"],
   gm: ["GMs", "GM'ler", "GMs", "GMs", "GMs"],
@@ -111,6 +113,19 @@ export const eventKindCopy = {
   bot_stop: ["Bot stops", "Bot durmaları", "Botstopps", "Paradas del bot", "Paradas do bot"],
   drop: ["Item drops", "Düşen eşyalar", "Fallengelassene Gegenstände", "Objetos caídos", "Itens derrubados"],
   rare_drop: ["Rare drops", "Düşen nadir eşyalar", "Seltene Beute", "Botín raro", "Espólios raros"],
+} satisfies Record<string, Translation>;
+
+export const eventFilterCopy = {
+  all: ["Everything", "Her şey", "Alles", "Todo", "Tudo"],
+  deaths: ["Deaths", "Ölümler", "Tode", "Muertes", "Mortes"],
+  levels: historyCopy.levelUps,
+  attack: eventKindCopy.attack,
+  gm: eventKindCopy.gm,
+  unique: eventKindCopy.unique,
+  drops: historyCopy.drops,
+  messages: eventKindCopy.messages,
+  connection: eventKindCopy.connection,
+  alchemy: eventKindCopy.alchemy,
 } satisfies Record<string, Translation>;
 
 export const eventDetailCopy = {

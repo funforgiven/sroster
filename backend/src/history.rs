@@ -366,6 +366,7 @@ pub async fn list(
     };
     let kind = f.kind.as_deref().unwrap_or("all");
     if kind != "all"
+        && kind != "deaths"
         && kind != "drops"
         && kind != "equipment_drops"
         && kind != "connection"
@@ -407,6 +408,7 @@ pub async fn list(
         WHERE {VISIBLE} AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
         AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
         AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop'))
+        OR (?6='deaths' AND e.kind IN ('death','transport_death'))
         OR (?6='alchemy' AND e.kind='alchemy_attempt')
         OR (?6='messages' AND e.kind IN ('private_message','gm_message'))
         OR (?6='equipment_drops' AND d.source='equipment') OR (?6='levels' AND e.kind IN ('level_up','job_level_up')) OR (?6='connection' AND e.kind IN

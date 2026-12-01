@@ -2,6 +2,57 @@ use crate::{db::App, history::record_report, telemetry::Previous};
 use serde_json::json;
 
 #[tokio::test]
+async fn journal_categories_select_their_native_events_under_the_current_grant() {
+    use crate::{router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::Request};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (_tmp, app, friend) = fixture().await;
+    app.db(|db| {
+        for (offset, kind) in ["death", "transport_death", "drop", "rare_drop", "level_up", "job_level_up",
+            "level_down", "alchemy", "alchemy_attempt", "back_in_game", "bot_stop", "attack", "gm", "unique"]
+            .into_iter().enumerate()
+        {
+            db.execute("INSERT INTO character_events(character,event_key,at,kind) VALUES(1,?1,unixepoch()-100+?2,?1)",
+                rusqlite::params![kind, offset as i64])?;
+        }
+        db.execute("INSERT INTO character_events(character,event_key,at,kind) VALUES(1,'older',unixepoch()-90000,'death')", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let read = async |filter: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/history?{filter}"))
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 12000).await.unwrap()).unwrap();
+        body["events"].as_array().unwrap().iter()
+            .map(|event| event["kind"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    for (kind, expected) in [
+        ("deaths", &["transport_death", "death"][..]),
+        ("death", &["death"]),
+        ("drops", &["rare_drop", "drop"]),
+        ("levels", &["job_level_up", "level_up"]),
+        ("alchemy", &["alchemy_attempt", "alchemy"]),
+        ("connection", &["bot_stop", "back_in_game"]),
+        ("attack", &["attack"]), ("gm", &["gm"]), ("unique", &["unique"]),
+    ] {
+        let actual = read(&format!("range=24h&character=1&kind={kind}")).await;
+        assert_eq!(actual.iter().map(String::as_str).collect::<Vec<_>>().as_slice(), expected, "{kind}");
+    }
+    assert_eq!(read("kind=deaths&range=all&q=Blade").await,
+        vec![String::from("transport_death"), String::from("death"), String::from("death")]);
+    assert!(read("kind=deaths&character=2").await.is_empty());
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert!(read("kind=deaths").await.is_empty());
+}
+
+#[tokio::test]
 async fn message_arrivals_require_the_current_publisher_session_and_stay_owner_only() {
     use crate::{auth, router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::Request};

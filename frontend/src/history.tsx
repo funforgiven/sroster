@@ -14,7 +14,7 @@ import { useParty } from "./lib/party";
 import type { Mark } from "./history-mark";
 import type { ItemCategory } from "./lib/item-categories";
 import { useCopy, useLocale } from "./lib/locale";
-import { eventDetailCopy, historyCopy, historyItemCopy } from "./lib/history-copy";
+import { eventDetailCopy, eventFilterCopy, historyCopy, historyItemCopy } from "./lib/history-copy";
 import { ItemCard } from "./item-card";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
@@ -31,7 +31,7 @@ const journals = {
   Events: {
     kind: "all",
     range: "7d",
-    filter: "event",
+    filter: "whatHappened",
     choices: null,
     columns: ["event", "details"],
     empty: "noEvents",
@@ -63,6 +63,8 @@ const views = [
   ["summary", "summary"],
 ] as const;
 const itemCategoryIds = Object.keys(historyItemCopy) as ItemCategory[];
+const eventFilters = Object.keys(eventFilterCopy) as (keyof typeof eventFilterCopy)[];
+const individualEvents = eventKinds.filter((kind) => !Object.hasOwn(eventFilterCopy, kind));
 
 function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
   const locale = useLocale();
@@ -203,6 +205,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   const locale = useLocale();
   const t = useCopy(historyCopy);
   const itemType = useCopy(historyItemCopy);
+  const eventFilter = useCopy(eventFilterCopy);
   const journal = journals[view];
   const drops = view === "Drops";
   const session = useSession();
@@ -280,6 +283,23 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
     <>
       <form className="panel actions" lang={locale} onSubmit={search}>
         <label>
+          {t(journal.filter)}{" "}
+          <select
+            value={kind}
+            onChange={(e) => {
+              setKind(e.target.value);
+              setPages([]);
+            }}
+          >
+            {journal.choices === null ? <>
+              {eventFilters.map((id) => <option key={id} value={id}>{eventFilter(id)}</option>)}
+              <optgroup label={t("specificEvents")}>
+                {individualEvents.map((id) => <option key={id} value={id}>{eventKindLabel(id, locale)}</option>)}
+              </optgroup>
+            </> : journal.choices.map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
+          </select>
+        </label>
+        <label>
           {t("period")}{" "}
           <select
             value={mark ?? range}
@@ -308,20 +328,6 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
                 ))}
               </optgroup>
             )}
-          </select>
-        </label>
-        <label>
-          {t(journal.filter)}{" "}
-          <select
-            value={kind}
-            onChange={(e) => {
-              setKind(e.target.value);
-              setPages([]);
-            }}
-          >
-            {journal.choices === null
-              ? eventKinds.map((id) => <option key={id} value={id}>{eventKindLabel(id, locale)}</option>)
-              : journal.choices.map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
           </select>
         </label>
         {drops && (

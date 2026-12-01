@@ -303,7 +303,22 @@ The note and notification responses include a nullable `cause`. For `offline`, `
 
 ## Character history
 
-`GET /api/history` returns up to 50 private character events sorted by event time and ID, newest first. Supply `range` (`24h`, `7d`, `30d`, `all`), an optional numeric `character`, and optional case-insensitive `q` for character, kind or label. `kind` may be `all`, `drops`, `connection` or a specific event kind. Pass the returned `next` value as `before` to read the next page. Every request rechecks current grants. For a friend, a historical event must belong to the character’s current account as well. Owners retain their own character history when installations change.
+`GET /api/history` returns up to 50 private character events sorted by event time and ID, newest first. Supply `range` (`24h`, `7d`, `30d`, `all`), an optional numeric `character`, and optional case-insensitive `q` for character, kind or label. Pass the returned `next` value as `before` to read the next page. Every request rechecks current grants. For a friend, a historical event must belong to the character’s current account as well. Owners retain their own character history when installations change.
+
+History → Events and Statistics → Events use the following `kind` values for their primary choices. Individual event kinds remain available in the same menu. Filters apply with periods, marks, character selection, search and pagination.
+
+| Choice | `kind` | Events |
+| --- | --- | --- |
+| Everything | `all` | Every visible event in the journal. |
+| Deaths | `deaths` | Character deaths and transport deaths. |
+| Level ups | `levels` | New character and job levels. |
+| Attacks | `attack` | Observed player attacks. |
+| GMs | `gm` | GM sightings. |
+| Uniques | `unique` | Unique spawns. |
+| Drops | `drops` | Standard and rare drops. |
+| Messages | `messages` | Owner-only private and GM message arrivals. |
+| Bot and connection | `connection` | Publisher and game connection events and bot starts and stops. |
+| Alchemy | `alchemy` | Native alchemy completion and attempt events. |
 
 The API derives first reports, reconnects after a gap, level increases and carried-gold changes from accepted reports. A successful Start or Stop acknowledgement produces one command event. Gold rows record both the new balance and the preceding observed balance when known.
 
