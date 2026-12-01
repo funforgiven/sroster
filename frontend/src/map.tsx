@@ -14,7 +14,7 @@ import { coordinates, maxStops, orderedPoints, useWaypointPlan, type CaveChoice,
   type WaypointDraft, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { canPerform } from "./lib/grant-permissions";
-import { inMapArea, itineraryArea, outdoorRegion, screenToSvg } from "./lib/map-coordinates";
+import { inMapArea, itineraryArea, outdoorRegion, routePointArea, screenToSvg } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
@@ -133,6 +133,7 @@ function Scene({
   const [fit, setFit] = useState<MapFit>("focus");
   const [selectedEvent, setSelectedEvent] = useState<number>();
   const [preview, setPreview] = useState<{ route: RoutePreview; source?: WaypointPlan } | null>(null);
+  const [areaSelection, setAreaSelection] = useState<{ route: RoutePreview; area: number } | null>(null);
   const [destination, setDestination] = useState<DestinationDraft>({
     region: String(focus.region),
     x: "",
@@ -144,6 +145,14 @@ function Scene({
   const origin = { x: focus.x, y: focus.y, z: typeof focus.z === "number" ? focus.z : 0 };
   const editor = useWaypointPlan(origin);
   const route = preview && (!preview.source || preview.source === editor.current) ? preview.route : null;
+  const liveArea = itineraryArea(focus.region);
+  const routeAreas = Array.from(new Set(route?.legs.flatMap(([start]) => {
+    const area = start ? routePointArea(start) : null;
+    return area === null ? [] : [area];
+  })));
+  const inspectedArea = areaSelection && areaSelection.route === route && routeAreas.includes(areaSelection.area)
+    ? areaSelection.area : null;
+  const showLive = inspectedArea === null || inspectedArea === liveArea;
   const [context, setContext] = useState<{ point: Coordinates; id?: string } | null>(null);
   const [dragPoint, setDragPoint] = useState<Coordinates | null>(null);
   const drag = useRef<{ pointer: number; before?: string; point?: WaypointDraft;
@@ -210,7 +219,7 @@ function Scene({
     onSuccess: (next) => cache.setQueryData(mapPreferencesKey, next),
     onSettled: () => { void cache.invalidateQueries({ queryKey: mapPreferencesKey }); },
   });
-  const eventFeed = useMapEvents(focus.id, focus.region, focus.server, eventSettings, !paused);
+  const eventFeed = useMapEvents(focus.id, focus.region, focus.server, eventSettings, !paused && showLive);
   const eventFrame = eventSettings?.visible && !eventFeed.isError ? eventFeed.data : undefined;
   const eventMarkers = eventFrame?.server === focus.server && eventFrame.region === focus.region
     ? eventFrame.markers.filter((marker) => !hidden.includes(marker.character_id)
@@ -231,7 +240,7 @@ function Scene({
   const canSample = group
     ? members.some((member) => member.online && member.radar_sampling === true && groupMembers.includes(member.id))
     : focus.online && focus.radar_sampling === true;
-  const sampling = !paused && radar?.sampling === true && canSample;
+  const sampling = !paused && showLive && radar?.sampling === true && canSample;
   const csrf = session.data?.csrf_token;
   const [radarRequestError, setRadarRequestError] = useState<string>();
   useEffect(() => {
@@ -264,7 +273,7 @@ function Scene({
     meta: { characterAccess: true },
     queryKey: ["nearby", focus.id, focus.received_at],
     queryFn: ({ signal }) => api<Frame>(`/api/characters/${focus.id}/nearby`, { signal }),
-    enabled: !paused && !group && focus.online,
+    enabled: !paused && showLive && !group && focus.online,
     refetchInterval: worldEvents && !sampling ? 10000 : 5000,
     gcTime: 15000,
   });
@@ -272,7 +281,7 @@ function Scene({
     meta: { characterAccess: true },
     queryKey: ["map-radar", focus.id, focus.server, focus.region, group],
     queryFn: ({ signal }) => api<GroupRadar>(`/api/characters/${focus.id}/map/radar/${group}`, { signal }),
-    enabled: !paused && Boolean(group),
+    enabled: !paused && showLive && Boolean(group),
     refetchInterval: sampling ? 5000 : 10000,
     gcTime: 15000,
     retry: false,
@@ -282,13 +291,12 @@ function Scene({
     const a = camp(m, focus);
     return a ? [{ ...a, id: m.id, name: m.name }] : [];
   });
-  const inRouteArea = (point: Point & { region?: number }) =>
-    point.region == null ? focus.region < 0x8000 : inMapArea(focus, { ...point, region: point.region });
+  const inRouteArea = (point: Point & { region?: number }) => routePointArea(point) === (inspectedArea ?? liveArea);
   const plottedLegs = route?.legs.filter(([start]) => start && inRouteArea(start)) ?? [];
   const plottedTriggers = route?.teleport_steps?.flatMap(({ line, source, fare, walk_on_trigger: point }) =>
     point && inRouteArea(point) ? [{ line, point, name: fare?.source_name ?? source }] : []
   ) ?? [];
-  const points = planning ? orderedPoints(editor.current).flatMap((point, index) => {
+  const points = planning && showLive ? orderedPoints(editor.current).flatMap((point, index) => {
     if (itineraryArea(focus.region, point.area) !== itineraryArea(focus.region)) return [];
     const position = coordinates(waypointStyle !== "manual" && !point.z.trim() ? { ...point, z: "0" } : point);
     return position ? [{ ...position, draft: point, index }] : [];
@@ -331,7 +339,7 @@ function Scene({
   const projectX = (x: number) => 400 + (x - cx) * factor,
     projectY = (y: number) => 200 - (y - cy) * factor;
   const hasDestination =
-    canCalculate &&
+    showLive && canCalculate &&
     destination.region !== "" &&
     destination.x !== "" &&
     destination.y !== "" &&
@@ -347,7 +355,7 @@ function Scene({
     };
   }
   function choosePoint(event: MouseEvent<SVGSVGElement>) {
-    if (moved.current || !picking) return;
+    if (!showLive || moved.current || !picking) return;
     const world = mapper(event.currentTarget);
     if (!world) return;
     const point = world(event.clientX, event.clientY);
@@ -390,7 +398,7 @@ function Scene({
     setDragPoint(null);
   }
   function pickFromMenu(event: MouseEvent<SVGSVGElement>) {
-    if (!planning) return;
+    if (!showLive || !planning) return;
     event.preventDefault();
     const world = mapper(event.currentTarget);
     if (!world) return;
@@ -442,6 +450,7 @@ function Scene({
   }
   function center(target: MapFit) {
     setFit(target);
+    if (target !== "route") setAreaSelection(null);
     setScale(1);
     setOffset({ x: 0, y: 0 });
   }
@@ -451,28 +460,34 @@ function Scene({
       y: v.y + (dy * 80) / factor,
     }));
   }
+  function routeAreaLabel(area: number) {
+    if (area === 0) return t("outdoorArea");
+    const name = caveChoices?.find((choice) => choice.region === area)?.name;
+    return name ? `${name} (${area})` : t("region", { id: String(area) });
+  }
   return (
     <>
       <div className="map-heading">
         <div>
           <h2>
-            {typeof focus.zone === "string"
+            {!showLive && inspectedArea !== null ? routeAreaLabel(inspectedArea) : typeof focus.zone === "string"
               ? focus.zone
               : t("region", { id: String(focus.region) })}
           </h2>
           <p>
-            {focus.server} · {t("region", { id: String(focus.region) })} ·{" "}
-            {t(focus.online ? "live" : "lastPosition")}
+            {focus.server} · {showLive
+              ? `${t("region", { id: String(focus.region) })} · ${t(focus.online ? "live" : "lastPosition")}`
+              : t("routeAreaPreview")}
           </p>
         </div>
         <div className="actions">
           <Button variant="outline" onClick={() => center("focus")}>
             {t("recenter")}
           </Button>
-          {worldEvents && <Button variant="outline" aria-pressed={eventSettings?.visible ?? false}
+          {showLive && worldEvents && <Button variant="outline" aria-pressed={eventSettings?.visible ?? false}
             disabled={!eventSettings || updateLayer.isPending || updateEvents.isPending || !!session.data?.user?.locked}
             onClick={() => updateEvents.mutate({ visible: !eventSettings?.visible })}>{t("events")}</Button>}
-          {canCalculate && (
+          {showLive && canCalculate && (
             <Button
               variant="outline"
               aria-pressed={picking === "native"}
@@ -515,17 +530,30 @@ function Scene({
           </Button>
         </div>
       </div>
-      {planning && <div className="actions" role="group" aria-label={t("placement")}>
+      {route && routeAreas.some((area) => area !== liveArea) && <label>{t("routeArea")}{" "}
+        <select value={inspectedArea ?? ""} onChange={(event) => {
+          const value = event.target.value;
+          setAreaSelection(value === "" ? null : { route, area: Number(value) });
+          setPicking(null);
+          setContext(null);
+          center("route");
+        }}>
+          <option value="">{t("reporterArea")}</option>
+          {routeAreas.filter((area) => area !== liveArea).map((area) =>
+            <option key={area} value={area}>{routeAreaLabel(area)}</option>)}
+        </select>
+      </label>}
+      {showLive && planning && <div className="actions" role="group" aria-label={t("placement")}>
         {(["start", "stop", "destination"] as const).map((target) => <Button key={target} variant="outline"
           aria-pressed={picking === target} disabled={target === "stop" && editor.current.stops.length >= maxStops}
           onClick={() => { setPicking(picking === target ? null : target); setContext(null); }}>{t(placementLabels[target][0])}</Button>)}
       </div>}
-      {picking && (
+      {showLive && picking && (
         <p role="status">
           {t(placementLabels[picking === "native" ? "destination" : picking][1])}
         </p>
       )}
-      {planning && context && <div className="actions" role="group" aria-label={t("waypointActions")} onKeyDown={(event) => {
+      {showLive && planning && context && <div className="actions" role="group" aria-label={t("waypointActions")} onKeyDown={(event) => {
         if (event.key === "Escape") setContext(null);
       }}>
         <Button variant="outline" onClick={() => { placeWaypoint("start", context.point); setContext(null); setPicking(null); }}>{t("startHere")}</Button>
@@ -540,7 +568,7 @@ function Scene({
         }}>{t("removeWaypoint")}</Button>}
         <Button variant="outline" onClick={() => setContext(null)}>{t("closeWaypointActions")}</Button>
       </div>}
-      <div className="map-grid">
+      <div className={showLive ? "map-grid" : "map-grid map-grid-full"}>
         <div className="map-canvas">
           <svg
             viewBox="0 0 800 400"
@@ -554,10 +582,11 @@ function Scene({
             onPointerMove={moveDrag}
             onPointerUp={endDrag}
             onLostPointerCapture={() => { drag.current = null; setDragPoint(null); }}
-            aria-label={t("mapLabel", { region: String(focus.region), name: focus.name })}
+            aria-label={!showLive && inspectedArea !== null ? routeAreaLabel(inspectedArea)
+              : t("mapLabel", { region: String(focus.region), name: focus.name })}
           >
             <rect width="800" height="400" fill="var(--map-background)" />
-            {!paused && <MapTerrain focus={focus} centerX={cx} centerY={cy} factor={factor}
+            {!paused && showLive && <MapTerrain focus={focus} centerX={cx} centerY={cy} factor={factor}
               projectX={projectX} projectY={projectY} />}
             {ticks(cx - 400 / factor, cx + 400 / factor).map((x) => (
               <g key={x} className="map-gridline">
@@ -575,7 +604,7 @@ function Scene({
                 </text>
               </g>
             ))}
-            {rings &&
+            {showLive && rings &&
               areas.map((a) => (
                 <circle
                   key={a.id}
@@ -637,7 +666,7 @@ function Scene({
                 <title>{t("destinationPoint")} · {coordinatesLabel({ x: Number(destination.x), y: Number(destination.y) })}</title>
               </circle>
             )}
-            {visibleLayers.flatMap((kind) =>
+            {showLive && visibleLayers.flatMap((kind) =>
               (layerMarkers(kind) ?? [])
                 .map((m, i) => (
                   <g
@@ -663,7 +692,7 @@ function Scene({
                   </g>
                 )),
             )}
-            {showCharacters &&
+            {showLive && showCharacters &&
               visible.map((m) => (
                 <g
                   key={m.id}
@@ -684,8 +713,8 @@ function Scene({
                   )}
                 </g>
               ))}
-            <MapEventPins markers={eventMarkers} selected={activeEvent} projectX={projectX} projectY={projectY}
-              focus={picking ? null : centerEvent} />
+            {showLive && <MapEventPins markers={eventMarkers} selected={activeEvent} projectX={projectX} projectY={projectY}
+              focus={picking ? null : centerEvent} />}
             <g className="map-waypoints">
               {points.slice(1).map((point, i) => point.index === points[i].index + 1 && <line key={point.draft.id}
                 x1={projectX(points[i].x)} y1={projectY(points[i].y)} x2={projectX(point.x)} y2={projectY(point.y)}
@@ -698,7 +727,7 @@ function Scene({
             </g>
           </svg>
         </div>
-        <aside className="map-controls">
+        {showLive && <aside className="map-controls">
           <fieldset
             disabled={
               !preferences.data ||
@@ -811,14 +840,14 @@ function Scene({
               </label>
             ))}
           </fieldset>
-        </aside>
+        </aside>}
       </div>
       {(preferences.error || updateLayer.error) && (
         <p role="alert">{(preferences.error || updateLayer.error)?.message}</p>
       )}
-      {!group && frame.isError && <p role="alert">{frame.error.message}</p>}
+      {showLive && !group && frame.isError && <p role="alert">{frame.error.message}</p>}
       {updateEvents.error && <p role="alert">{updateEvents.error.message}</p>}
-      {eventSettings?.visible && (eventFeed.error ? <p role="alert">{eventFeed.error.message}</p>
+      {showLive && eventSettings?.visible && (eventFeed.error ? <p role="alert">{eventFeed.error.message}</p>
         : <MapEventList markers={eventMarkers} selected={activeEvent} focus={centerEvent}
           loading={eventFeed.isLoading} truncated={!!eventFrame?.truncated} />)}
       <div className="actions map-pan">
@@ -868,6 +897,7 @@ function Scene({
         route={route}
         onPreview={(next, source) => {
           setPreview(next ? { route: next, source } : null);
+          setAreaSelection(null);
           if (next || fit === "route") center(next ? "route" : "focus");
         }}
         onFit={() => center("route")}

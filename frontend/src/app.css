@@ -371,6 +371,9 @@
   grid-template-columns: minmax(0, 1fr) minmax(10rem, 13rem);
   gap: 1rem;
 }
+.map-grid-full {
+  grid-template-columns: minmax(0, 1fr);
+}
 .map-canvas {
   border: 1px solid var(--line);
   border-radius: 0.55rem;

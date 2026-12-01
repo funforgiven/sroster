@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, walkingDestinationRegion } from "../src/lib/map-coordinates.ts";
+import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, routePointArea, walkingDestinationRegion } from "../src/lib/map-coordinates.ts";
 
 test("the native outdoor grid includes a matching adjacent section at its boundary", () => {
   const focus = { region: 25000, x: 6527.9, y: 1095 };
@@ -49,4 +49,14 @@ test("a selected waypoint area has precedence over the current cave or outdoor p
   assert.equal(itineraryArea(32769), 32769);
   assert.equal(itineraryRegion(itineraryArea(32769, 0), 6528, 1095), 25001);
   assert.equal(itineraryRegion(itineraryArea(25000, 32770), -24184, 2), 32770);
+});
+
+test("route review groups outdoor sections and retains the exact native cave area", () => {
+  assert.equal(routePointArea({ x: 6470, y: 1095 }), 0);
+  assert.equal(routePointArea({ x: 6528, y: 1095, region: 25001 }), 0);
+  assert.equal(routePointArea({ x: 6528, y: 1095, region: 25000 }), null);
+  assert.equal(routePointArea({ x: -24378, y: 2, region: 32769 }), 32769);
+  assert.equal(routePointArea({ x: -24378, y: 2, region: 32770 }), 32770);
+  assert.equal(routePointArea({ x: -24378, y: 2, region: 65536 }), null);
+  assert.equal(routePointArea({ x: Infinity, y: 2, region: 32769 }), null);
 });

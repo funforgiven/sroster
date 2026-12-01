@@ -42,3 +42,12 @@ export function itineraryRegion(focusRegion: number, x: number, y: number): numb
 export function itineraryArea(focusRegion: number, chosenArea?: number): number {
   return chosenArea ?? (focusRegion >= 0x8000 ? focusRegion : 0);
 }
+
+export function routePointArea(point: { region?: number; x: number; y: number }): number | null {
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+  if (point.region !== undefined && point.region >= 0x8000) {
+    return Number.isInteger(point.region) && point.region <= 0xffff ? point.region : null;
+  }
+  const region = outdoorRegion(point.x, point.y);
+  return region !== null && (point.region === undefined || point.region === region) ? 0 : null;
+}

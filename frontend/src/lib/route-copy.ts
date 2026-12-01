@@ -40,7 +40,7 @@ export const routeCopy = {
   jobFerries: ["Job (ferries, no town gates)", "Meslek (feribot var, şehir kapısı yok)", "Job (Fähren, keine Stadttore)", "Oficio (ferris, sin puertas de ciudad)", "Profissão (barcas, sem portais de cidade)"],
   automaticHeight: ["Automatic", "Otomatik", "Automatisch", "Automática", "Automática"],
   waypointArea: ["Area", "Alan", "Gebiet", "Zona", "Área"],
-  outdoors: ["Outdoors", "Açık dünya", "Außenwelt", "Exterior", "Exterior"],
+  outdoors: mapCopy.outdoorArea,
   caveRegion: ["Cave {number}", "Mağara {number}", "Höhle {number}", "Cueva {number}", "Caverna {number}"],
   regionsNeedTeleports: ["Choose Allow teleports to route through another area.", "Başka bir alandan rota geçirmek için Işınlanmaya izin ver seçeneğini kullan.", "Wähle Teleports zulassen, um durch ein anderes Gebiet zu routen.", "Elige Permitir teletransportes para trazar una ruta por otra zona.", "Escolha Permitir teleportes para traçar uma rota por outra área."],
   manualWaypoints: ["Follow waypoints directly", "Doğrudan rota noktalarını izle", "Wegpunkte direkt ablaufen", "Seguir puntos directamente", "Seguir pontos diretamente"],

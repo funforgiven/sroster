@@ -534,6 +534,8 @@ Send `mode: "allow_teleports"` with an explicit `itinerary` on the same calculat
 
 A ready route using a walk-on portal has `script: null` and `preview.preview_only: true`. Each walk-on entry in `preview.teleport_steps` includes a `walk_on_trigger` point. Its walking legs break at the approach and resume at the arrival, including jumps within the same cave. The fare and station names come from the validated catalog. The duration estimates 25 seconds per crossing. The explicit wait total counts only the established waits for named gates. A route using only walking and named gates returns the existing executable script. Walk-on script output requires live phBot replay evidence.
 
+The map’s area selector uses the leg and trigger points already returned by the preview. Outdoor sections form one view and each native cave region has its own view. The browser displays off-area legs, triggers and training radius on a coordinate grid. Terrain, live markers and point placement stay scoped to the current reporter’s area.
+
 ### Native outdoor teleport catalog
 
 `backend/tools/import_outdoor_teleports.py` joins enabled world-1 arrivals from the client’s `teleportdata.txt` with phBot’s `teleport` rows by numeric ID, model, case-sensitive gate code, arrival region and arrival XY. The matched phBot row supplies the display name. The outdoor vSRO `GATE_` code format identifies candidates for this import. A departure needs an unambiguous independent placement from `teleportbuilding.txt` or `npcpos` that matches phBot’s boarding XY. Boarding and arrival each retain their own section, XY and height. A destination can qualify for arrivals when its boarding position is unknown.
