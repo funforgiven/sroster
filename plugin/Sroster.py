@@ -4045,9 +4045,158 @@ class GoldStorageMoves:
 gold_storage_moves = GoldStorageMoves()
 
 
+STALL_OPCODES = {0xB0B1, 0xB0B2, 0xB0B3, 0xB0BA, 0x30B7, 0x30B9}
+STALL_SLOTS = 10
+
+
+def stall_listing_rows(data):
+    # vSRO stall lists use full item records, followed by bag slot, count
+    # and whole-stack gold. Resolve record types against the live phBot catalog.
+    rows = {}
+    offset = 0
+    while offset < len(data):
+        slot = data[offset]
+        offset += 1
+        if slot == 0xFF:
+            return rows if offset == len(data) else None
+        if slot >= STALL_SLOTS or slot in rows or offset + 8 > len(data):
+            return None
+        if data[offset:offset + 4] != b"\x00" * 4:
+            return None  # Rental layouts need their own validated fixtures.
+        model = int.from_bytes(data[offset + 4:offset + 8], "little")
+        native = optional_read("get_item", model) if model else None
+        if not isinstance(native, dict):
+            return None
+        offset += 8
+        kind = social_int(native.get("tid1"), 1, 3)
+        if kind == 1:
+            # Plus, variance, durability, then magic, socket and elixir arrays.
+            offset += 13
+            for tag, width in ((None, 8), (1, 9), (2, 9)):
+                if tag is not None:
+                    if offset >= len(data) or data[offset] != tag:
+                        return None
+                    offset += 1
+                if offset >= len(data):
+                    return None
+                offset += 1 + data[offset] * width
+        elif kind == 3:
+            family = social_int(native.get("tid2"), 1, 255)
+            if family is None:
+                return None
+            offset += 2  # Count in the item record.
+            if family in (11, 14):
+                variant = social_int(native.get("tid3"), 0, 255)
+                if variant is None:
+                    return None
+                if family == 11 and variant in (1, 2):
+                    offset += 1
+                elif family == 14 and variant == 2:
+                    if offset >= len(data):
+                        return None
+                    offset += 1 + data[offset] * 8
+        else:
+            return None  # COS records vary with native pet state.
+        if offset + 11 > len(data) or data[offset] < BAG_START:
+            return None
+        quantity = int.from_bytes(data[offset + 1:offset + 3], "little")
+        total = int.from_bytes(data[offset + 3:offset + 11], "little")
+        if not quantity or total >= 2**63:
+            return None
+        rows[slot] = {"model": model, "name": social_label(native.get("name")),
+                      "quantity": quantity, "total_gold": total}
+        offset += 11
+    return None
+
+
+class StallSales:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.frame = None
+        self.close()
+
+    def close(self):
+        self.owned = False
+        self.listings = None
+        self.sold = set()
+
+    def sample(self, session, config, me, locale):
+        player = social_int(me.get("player_id"), 1, 2**32 - 1)
+        frame = ((session, player) if player and session[0][2] is not None and locale == VSRO
+                 and matches(config.get("stall_sale_characters"), me) else None)
+        if frame != self.frame:
+            self.close()
+            self.frame = frame
+        return frame is not None
+
+    def capture(self, session, opcode, data):
+        if not self.frame or self.frame[0] != session or not isinstance(data, (bytes, bytearray)):
+            return
+        if opcode == 0xB0B1 and data == b"\x01":
+            self.close()
+            self.owned = True
+            self.listings = {}
+        elif ((opcode == 0xB0B2 and data == b"\x01") or (opcode == 0xB0B3 and data[:1] == b"\x01")
+              or (opcode == 0x30B9 and len(data) == 6 and int.from_bytes(data[:4], "little") == self.frame[1])):
+            self.close()
+        elif self.owned and opcode == 0xB0BA and len(data) >= 2 and data[0] == 1:
+            kind = data[1]
+            if kind in (2, 3):
+                self.listings = stall_listing_rows(data[4:])
+                if kind == 2 and self.listings is not None:
+                    self.sold.difference_update(self.listings)
+            elif kind == 1 and self.listings is not None:
+                listing = self.listings.get(data[2]) if len(data) == 15 else None
+                if listing is None or not self.update_price(data[3:13], listing):
+                    self.listings = None
+        elif self.owned and opcode == 0x30B7 and len(data) >= 6 and data[0] == 3:
+            return self.receipt(data)
+
+    @staticmethod
+    def update_price(data, listing):
+        quantity = int.from_bytes(data[:2], "little")
+        total = int.from_bytes(data[2:], "little")
+        if quantity != listing["quantity"] or total >= 2**63:
+            return False
+        listing["total_gold"] = total
+        return True
+
+    def receipt(self, data):
+        slot = data[1]
+        end = 4 + int.from_bytes(data[2:4], "little")
+        if slot >= STALL_SLOTS or slot in self.sold or not 4 < end < len(data) or data[-1] != 0xFF:
+            return None
+        try:
+            encoding = optional_read("get_encoding")
+            buyer = social_label(data[4:end].decode(encoding if isinstance(encoding, str) else "ascii"))
+        except (LookupError, UnicodeDecodeError):
+            return None
+        if buyer is None:
+            return None
+        previous = (self.listings or {}).get(slot)
+        self.listings = stall_listing_rows(data[end:])
+        if self.listings is not None and slot in self.listings:
+            self.listings = None
+            return None
+        self.sold.add(slot)
+        return {"slot": slot, "buyer": buyer, "listing": previous if self.listings is not None else None}
+
+
+stall_sales = StallSales()
+
+
 def handle_joymax(opcode, data):
-    if opcode == 0xB034 and not game_loading and (frame := active_game_frame) is not None:
-        gold_storage_moves.capture((frame[0], game_epoch), data)
+    if not game_loading and (frame := active_game_frame) is not None:
+        session = (frame[0], game_epoch)
+        if opcode == 0xB034:
+            gold_storage_moves.capture(session, data)
+        elif opcode in STALL_OPCODES:
+            receipt = stall_sales.capture(session, opcode, data)
+            if receipt is not None:
+                buffer_event(frame[0], {**connection_event("stall_sale"), "stall_sale": receipt,
+                                       "sale_session": game_session_id(session[1])})
     return True
 
 
@@ -4134,6 +4283,7 @@ def joined_game():
 def teleported():
     global gold_location_epoch
     gold_location_epoch += 1
+    stall_sales.close()
 
 
 def observed_session_events(scope, at):
@@ -4158,6 +4308,8 @@ def handle_event(t, data):
     kind = EVENT_TYPES.get(t)
     if not kind or game_loading:
         return
+    if kind == "death":
+        stall_sales.close()
     try:
         me = get_character_data() or {}
         config = read_config()
@@ -6683,6 +6835,7 @@ def event_loop():
                     locale = me.get("locale")
                     if type(locale) is not int:
                         locale = optional_read("get_locale")
+                    payload["stall_sale_observation"] = stall_sales.sample(session, active_config, me, locale)
                     storage_movement = gold_storage_moves.sample(session, payload, locale, containers.get("guild"))
                     if storage_movement is not None:
                         payload["storage_movement"] = storage_movement
@@ -6716,6 +6869,7 @@ def event_loop():
                     worker.start()
                 else:
                     gold_log.source = None
+                    stall_sales.reset()
                     if me.get("name") and me.get("server"):
                         active_game_frame = lost_game_scope = None
                     with event_lock:
@@ -6725,8 +6879,10 @@ def event_loop():
                         worker.start()
             else:
                 gold_log.source = None
+                stall_sales.reset()
         except Exception as exc:
             gold_log.source = None
+            stall_sales.reset()
             active_config = None
             outcome = type(exc).__name__
     chat_capture.tick(active_config, now)

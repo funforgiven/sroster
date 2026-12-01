@@ -250,6 +250,18 @@ CREATE TABLE IF NOT EXISTS character_events (
 CREATE INDEX IF NOT EXISTS events_by_time ON character_events(at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS events_by_character ON character_events(character,at DESC,id DESC);
 
+CREATE TABLE IF NOT EXISTS stall_sales (
+    event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
+    slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 9),
+    buyer TEXT NOT NULL CHECK(length(buyer) BETWEEN 1 AND 120),
+    model INTEGER CHECK(model BETWEEN 1 AND 4294967295),
+    name TEXT CHECK(length(name) BETWEEN 1 AND 120),
+    quantity INTEGER CHECK(quantity BETWEEN 1 AND 65535),
+    total_gold INTEGER CHECK(total_gold >= 0),
+    CHECK((model IS NULL AND name IS NULL AND quantity IS NULL AND total_gold IS NULL)
+       OR (model IS NOT NULL AND quantity IS NOT NULL AND total_gold IS NOT NULL))
+);
+
 CREATE TABLE IF NOT EXISTS map_event_positions (
     event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
     installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,

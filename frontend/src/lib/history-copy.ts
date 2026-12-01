@@ -103,6 +103,7 @@ export const eventKindCopy = {
   unique: ["Uniques", "Benzersiz canavarlar", "Einzigartige Monster", "Monstruos únicos", "Monstros únicos"],
   alchemy: ["Alchemy", "Simya", "Alchemie", "Alquimia", "Alquimia"],
   alchemy_attempt: ["Alchemy attempts", "Simya denemeleri", "Alchemieversuche", "Intentos de alquimia", "Tentativas de alquimia"],
+  stall_sale: ["Stall sales", "Tezgâh satışları", "Standverkäufe", "Ventas del puesto", "Vendas da banca"],
   connection: ["Bot and connection", "Bot ve bağlantı", "Bot und Verbindung", "Bot y conexión", "Bot e conexão"],
   first_report: ["First reports", "İlk raporlar", "Erste Meldungen", "Primeros informes", "Primeiros relatórios"],
   reconnected: ["Publisher reconnects", "Yayıncı yeniden bağlantıları", "Wiederverbindungen des Publishers", "Reconexiones del publicador", "Reconexões do publicador"],

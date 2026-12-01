@@ -104,6 +104,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("map_event_positions", "SELECT event,installation,region,x,y,zone FROM map_event_positions
         WHERE event IN events ORDER BY event", &[]),
     ("alchemy_attempts", "SELECT event,slot,success,model FROM alchemy_attempts WHERE event IN events ORDER BY event", &[]),
+    ("stall_sales", "SELECT event,slot,buyer,model,name,quantity,CAST(total_gold AS TEXT) AS total_gold
+        FROM stall_sales WHERE event IN events ORDER BY event", &[]),
     ("gold", "SELECT character,account,at,balance FROM gold_samples WHERE character IN (SELECT id FROM owned)
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
     ("gold_pickups", "SELECT character,account,at,amount,balance FROM gold_pickups WHERE character IN (SELECT id FROM owned)

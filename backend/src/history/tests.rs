@@ -2,6 +2,78 @@ use crate::{db::App, history::record_report, telemetry::Previous};
 use serde_json::json;
 
 #[tokio::test]
+async fn native_stall_sales_follow_game_session_and_character_grants() {
+    use crate::{auth, router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::Request};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let owner = auth::random();
+    let (installation, owner_session) = (auth::digest(&token), auth::digest(&owner));
+    let at = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [installation])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [owner_session])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let post = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap().status();
+    let read = async |viewer: &str, query: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/history?kind=stall_sale&character=1&{query}"))
+            .header("cookie", format!("sroster_session={viewer}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 12000).await.unwrap()).unwrap()
+    };
+    let current = "a".repeat(32);
+    let old = "b".repeat(32);
+    let report = |time, enabled| json!({"version":1,"level":114,"server":"Legion","name":"Blade","at":time,
+        "game_account_id":17,"game_session":current,"stall_sale_observation":enabled});
+    let sale = |session: &str, listing| json!({"id":uuid::Uuid::new_v4(),"at":at,"kind":"stall_sale","sale_session":session,
+        "stall_sale":{"slot":2,"buyer":"Native buyer","listing":listing}});
+    let batch = |time, events| json!({"server":"Legion","name":"Blade","at":time,"events":events});
+    let listing = json!({"model":731,"name":"Native item","quantity":3,"total_gold":9007199254740993i64});
+    let receipt = sale(&current, listing.clone());
+    assert_eq!(post("/v1/report", report(at, false)).await, 204);
+    assert_eq!(post("/v1/events", batch(at, json!([receipt.clone()]))).await, 204);
+    assert_eq!(read(&owner, "range=24h").await["events"], json!([]));
+    assert_eq!(post("/v1/report", report(at + 1, true)).await, 204);
+    let mut invalid = sale(&current, listing);
+    invalid["stall_sale"]["listing"]["quantity"] = json!(0);
+    assert_eq!(post("/v1/events", batch(at + 1, json!([invalid]))).await, 400);
+    let accepted = batch(at + 1, json!([receipt, sale(&old, Value::Null), sale(&current, Value::Null)]));
+    assert_eq!(post("/v1/events", accepted.clone()).await, 204);
+    assert_eq!(post("/v1/events", accepted).await, 204);
+    let sales = read(&friend, "range=7d").await;
+    let rows = sales["events"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["stall_sale"]["listing"], Value::Null);
+    assert_eq!(rows[1]["stall_sale"]["listing"]["total_gold"], "9007199254740993");
+    assert!(rows.iter().all(|row| row.get("sale_session").is_none()));
+    assert_eq!(read(&owner, "range=30d&q=Native%20item").await["events"].as_array().unwrap().len(), 1);
+    let anonymous = api.clone().oneshot(Request::get("/api/history?kind=stall_sale")
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&friend, "range=7d").await["events"], json!([]));
+    app.db(|db| {
+        db.execute_batch("INSERT INTO sroster_gameaccount(server,number,owner_id) VALUES('Legion',18,1);
+            UPDATE sroster_character SET account_id=(SELECT id FROM sroster_gameaccount WHERE number=18) WHERE id=1;")?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&owner, "range=7d").await["events"], json!([]));
+}
+
+#[tokio::test]
 async fn journal_categories_select_their_native_events_under_the_current_grant() {
     use crate::{router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::Request};

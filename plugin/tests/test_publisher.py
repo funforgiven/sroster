@@ -874,6 +874,81 @@ class PublisherTests(unittest.TestCase):
             capture.capture(next_session, b"\x01\x0b")
             self.assertIsNone(capture.sample(next_session, dict(report, at=205), 18, observed))
 
+    def test_native_stall_sale_uses_only_owned_listings_and_exact_server_gold(self):
+        plugin = self.plugin
+        scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
+        session = (scope, plugin.game_epoch)
+        config = dict(self.config, stall_sale_characters=self.config["characters"])
+        me = dict(plugin.get_character_data(), player_id=123)
+        plugin.active_game_frame = (scope, int(time.time()))
+        stock = b"\x02" + bytes(4) + (731).to_bytes(4, "little") + b"\x03\x00"
+        stock += b"\x0e\x03\x00" + (100).to_bytes(8, "little") + b"\xff"
+        add = b"\x01\x02\x00\x00" + stock
+        price = b"\x01\x01\x02\x03\x00" + (101).to_bytes(8, "little") + bytes(2)
+        buyer = "Alıcı".encode("cp1254")
+        sold = b"\x03\x02" + len(buyer).to_bytes(2, "little") + buyer + b"\xff"
+        with patch.object(plugin.phBot, "get_item", return_value={"tid1": 3, "tid2": 1, "name": "Native item"}, create=True), \
+             patch.object(plugin.phBot, "get_encoding", return_value="cp1254", create=True):
+            self.assertFalse(plugin.stall_sales.sample(session, config, me, 18))
+            self.assertTrue(plugin.handle_joymax(0xB0B1, b"\x01"))
+            self.assertTrue(plugin.stall_sales.sample(session, config, me, plugin.VSRO))
+            plugin.handle_joymax(0x30B7, sold)  # Opened before the active observation.
+            self.assertFalse(plugin.event_buffer)
+            plugin.handle_joymax(0xB0B1, b"\x01")
+            plugin.handle_joymax(0xB0BA, add)
+            plugin.handle_joymax(0xB0BA, price)
+            plugin.handle_joymax(0x30B9, (456).to_bytes(4, "little") + bytes(2))
+            plugin.handle_joymax(0x30B7, sold[:-1])
+            self.assertFalse(plugin.event_buffer)
+            self.assertTrue(plugin.handle_joymax(0x30B7, sold))
+            plugin.handle_joymax(0x30B7, sold)
+            self.assertEqual(len(plugin.event_buffer), 1)
+            target, event, _ = plugin.event_buffer[0]
+            self.assertEqual(target, scope)
+            self.assertEqual(event["sale_session"], plugin.game_session_id(plugin.game_epoch))
+            self.assertEqual(event["stall_sale"], {"slot": 2, "buyer": "Alıcı", "listing": {
+                "model": 731, "name": "Native item", "quantity": 3, "total_gold": 101}})
+            plugin.handle_joymax(0xB0BA, add)  # The server confirmed a refill of the sold slot.
+            plugin.handle_joymax(0xB0BA, add[:-1])  # A truncated list invalidates the remembered price.
+            plugin.handle_joymax(0x30B7, sold)
+            self.assertEqual(plugin.event_buffer[-1][1]["stall_sale"], {"slot": 2, "buyer": "Alıcı", "listing": None})
+            plugin.handle_joymax(0xB0BA, add)
+            plugin.handle_joymax(0x30B9, (123).to_bytes(4, "little") + bytes(2))
+            plugin.handle_joymax(0x30B7, sold)
+            plugin.handle_joymax(0xB0B1, b"\x01")
+            plugin.handle_joymax(0xB0BA, add)
+            plugin.handle_joymax(0xB0B3, b"\x01visitor")
+            plugin.handle_joymax(0x30B7, sold)
+            self.assertEqual(len(plugin.event_buffer), 2)
+            plugin.handle_joymax(0xB0B1, b"\x01")
+            plugin.handle_joymax(0xB0BA, add)
+            plugin.teleported()
+            plugin.handle_joymax(0x30B7, sold)
+            self.assertEqual(len(plugin.event_buffer), 2)
+            plugin.handle_joymax(0xB0B1, b"\x01")
+            plugin.joined_game()
+            next_session = (scope, plugin.game_epoch)
+            self.assertTrue(plugin.stall_sales.sample(next_session, config, me, plugin.VSRO))
+            self.assertIsNone(plugin.stall_sales.capture(next_session, 0x30B7, sold))
+
+    def test_stall_listing_decoder_rejects_unknown_records_and_checks_equipment_boundaries(self):
+        plugin = self.plugin
+        gear = b"\x01" + bytes(4) + (4108).to_bytes(4, "little") + bytes(13)
+        gear += b"\x01" + bytes(8) + b"\x01\x01" + bytes(9) + b"\x02\x01" + bytes(9)
+        gear += b"\x0d\x01\x00" + (10000).to_bytes(8, "little")
+        stone = b"\x02" + bytes(4) + (900).to_bytes(4, "little") + b"\x01\x00\x0a"
+        stone += b"\x0e\x01\x00" + bytes(8)
+        native = {4108: {"tid1": 1, "name": "Native Blade"}, 900: {"tid1": 3, "tid2": 11, "tid3": 2}}
+        with patch.object(plugin.phBot, "get_item", side_effect=native.get, create=True):
+            self.assertEqual(plugin.stall_listing_rows(gear + stone + b"\xff"), {
+                1: {"model": 4108, "name": "Native Blade", "quantity": 1, "total_gold": 10000},
+                2: {"model": 900, "name": None, "quantity": 1, "total_gold": 0},
+            })
+            self.assertIsNone(plugin.stall_listing_rows(gear + b"\xff\x00"))
+            self.assertIsNone(plugin.stall_listing_rows(gear + gear + b"\xff"))
+            self.assertIsNone(plugin.stall_listing_rows(gear[:1] + b"\x01" + gear[2:] + b"\xff"))
+            self.assertIsNone(plugin.stall_listing_rows(gear[:5] + bytes(4) + gear[9:] + b"\xff"))
+
     def test_gold_log_follows_only_new_complete_native_lines_for_one_game_session(self):
         logs=self.root/"Log"
         logs.mkdir()

@@ -133,6 +133,44 @@ struct Event {
     // Older receivers use the strict Position object and can ignore this sibling.
     position_zone: Option<String>,
     message_session: Option<String>,
+    sale_session: Option<String>,
+    stall_sale: Option<StallSale>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StallSale {
+    slot: u8,
+    buyer: String,
+    listing: Option<StallSaleListing>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StallSaleListing {
+    model: u32,
+    name: Option<String>,
+    quantity: u16,
+    total_gold: i64,
+}
+
+impl StallSale {
+    fn valid(&self) -> bool {
+        self.slot < 10 && label(&self.buyer, 120) && self.listing.as_ref().is_none_or(|listing| {
+            listing.model != 0 && listing.quantity != 0 && listing.total_gold >= 0
+                && listing.name.as_deref().is_none_or(|name| label(name, 120))
+        })
+    }
+
+    fn save(self, db: &Connection, event: i64) -> Result<()> {
+        let listing = self.listing.as_ref();
+        db.execute(
+            "INSERT INTO stall_sales(event,slot,buyer,model,name,quantity,total_gold) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![event, self.slot, self.buyer, listing.map(|i| i.model),
+                listing.and_then(|i| i.name.as_deref()), listing.map(|i| i.quantity), listing.map(|i| i.total_gold)],
+        )?;
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -185,6 +223,7 @@ const PLUGIN_EVENTS: &[&str] = &[
     "alchemy_attempt",
     "private_message",
     "gm_message",
+    "stall_sale",
 ];
 const SERVER_EVENTS: &[&str] = &[
     "offline",
@@ -219,6 +258,13 @@ pub async fn ingest(
                 || e.message_session.as_deref().is_some_and(|session| {
                     !crate::social::valid_session(session) || e.label.is_some() || e.amount.is_some()
                 })
+                || (e.kind == "stall_sale") != e.stall_sale.is_some()
+                || (e.kind == "stall_sale") != e.sale_session.is_some()
+                || e.sale_session.as_deref().is_some_and(|session| {
+                    !crate::social::valid_session(session) || e.label.is_some() || e.amount.is_some()
+                        || e.drop_item.is_some() || e.position.is_some()
+                })
+                || e.stall_sale.as_ref().is_some_and(|sale| !sale.valid())
                 || (matches!(e.kind.as_str(), "game_disconnect" | "back_in_game")
                     && (e.label.is_some() || e.amount.is_some()))
                 || e.drop_item.as_ref().is_some_and(|item| {
@@ -268,6 +314,15 @@ pub async fn ingest(
             if admitted_at.is_some_and(|start| e.at < start) {
                 continue;
             }
+            if let Some(session) = e.sale_session.as_deref()
+                && (account.is_none() || !tx.prepare(
+                    "SELECT 1 FROM sroster_character c JOIN social_frames f ON f.character=c.id
+                     WHERE c.id=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
+                       AND json_extract(c.latest,'$.stall_sale_observation')=1"
+                )?.exists(params![target, installation, account, session])?)
+            {
+                continue;
+            }
             let private_owner: Option<i64> = if let Some(session) = e.message_session.as_deref() {
                 if e.at < now - 600 {
                     continue;
@@ -311,6 +366,9 @@ pub async fn ingest(
                 if let Some(attempt) = e.alchemy_attempt {
                     tx.execute("INSERT INTO alchemy_attempts(event,slot,success,model) VALUES(?1,?2,?3,?4)",
                         params![id, attempt.slot, attempt.success, attempt.model])?;
+                }
+                if let Some(sale) = e.stall_sale {
+                    sale.save(&tx, id)?;
                 }
                 crate::alerts::event(&tx, id, &e.kind)?;
                 if e.kind == "game_disconnect" {
@@ -405,10 +463,13 @@ pub async fn list(
         }
     };
     let kind = kind.to_string();
-    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model
+    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model,
+        s.slot,s.buyer,s.model,s.name,s.quantity,CAST(s.total_gold AS TEXT)
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         LEFT JOIN alchemy_attempts a ON a.event=e.id
+        LEFT JOIN stall_sales s ON s.event=e.id
         WHERE {VISIBLE} AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
+        AND (e.kind!='stall_sale' OR e.account IS c.account_id)
         AND e.at>=?2 AND (e.at,e.id)<(?3,?4)
         AND (?5 IS NULL OR c.id=?5) AND (?6='all' OR e.kind=?6 OR (?6='drops' AND e.kind IN ('drop','rare_drop'))
         OR (?6='deaths' AND e.kind IN ('death','transport_death'))
@@ -432,7 +493,10 @@ pub async fn list(
         let mut next=None;
         while let Some(row)=rows.next()?{
             let name:String=row.get(7)?;let category:String=row.get(2)?;let description:Option<String>=row.get(3)?;
-            let search=format!("{} {} {}",name,category,description.as_deref().unwrap_or("")).to_lowercase();
+            let buyer:Option<String>=row.get(17)?;
+            let sale_name:Option<String>=row.get(19)?;
+            let search=format!("{} {} {} {} {}",name,category,description.as_deref().unwrap_or(""),
+                buyer.as_deref().unwrap_or(""),sale_name.as_deref().unwrap_or("")).to_lowercase();
             if !q.is_empty()&&!search.contains(&q){continue;}
             let amount:Option<i64>=row.get(4)?;
             if !item.is_empty() && !description.as_deref().unwrap_or("").to_lowercase().contains(&item)
@@ -457,8 +521,20 @@ pub async fn list(
                 if let Some(facts) = facts { item["facts"] = facts; }
                 item
             });
+            let stall_sale = if let Some(buyer) = buyer {
+                let model: Option<u32> = row.get(18)?;
+                let listing = if let Some(model) = model {
+                    Some(json!({"model":model,"name":sale_name,"quantity":row.get::<_,u16>(20)?,
+                        "total_gold":row.get::<_,String>(21)?}))
+                } else {
+                    None
+                };
+                Some(json!({"slot":row.get::<_,u8>(16)?,"buyer":buyer,"listing":listing}))
+            } else {
+                None
+            };
             events.push(json!({"id":id,"at":at,"kind":category,"label":description,"amount":amount,"drop_item":drop_item,
-                "alchemy_attempt":alchemy_attempt,
+                "alchemy_attempt":alchemy_attempt,"stall_sale":stall_sale,
                 "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
         }
         Ok(json!({"events":events,"next":next}))

@@ -27,6 +27,11 @@ export type HistoryEvent = {
   character: string;
   server: string;
   alchemy_attempt?: { slot: number; success: boolean; model?: number } | null;
+  stall_sale?: {
+    slot: number;
+    buyer: string;
+    listing: { model: number; name: string | null; quantity: number; total_gold: string } | null;
+  } | null;
 };
 export function levelDuration(seconds: number | null, locale: Locale = "en"): string | null {
   if (seconds == null) return null;
@@ -39,6 +44,14 @@ export function levelDuration(seconds: number | null, locale: Locale = "en"): st
 }
 export function describe(e: HistoryEvent, locale: Locale = "en"): string {
   const t = copyFor(eventDetailCopy, locale);
+  if (e.stall_sale) {
+    const { buyer, slot, listing } = e.stall_sale;
+    if (!listing) return `${buyer} · ${t("slot", { number: String(slot) })}`;
+    const item = listing.name ?? t("model", { number: String(listing.model) });
+    return `${buyer} · ${item} × ${listing.quantity.toLocaleString(locale)} · ${t("gold", {
+      number: BigInt(listing.total_gold).toLocaleString(locale),
+    })}`;
+  }
   if (e.alchemy_attempt) {
     const attempt = e.alchemy_attempt;
     const item = e.label ?? (attempt.model == null

@@ -236,6 +236,7 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         "route_teleports",
         "radar_sampling",
         "message_alerts",
+        "stall_sale_observation",
         "botting",
         "tracing",
         "trading",

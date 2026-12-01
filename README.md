@@ -116,6 +116,10 @@ An explicit selection binds the Sroster HTTPS connection to the adapter and addr
 
 Add a `native_log_characters` array to `Config/Sroster.json` with the exact `server` and `name` of each telemetry-selected character. In **Console → Log → Show**, enable **phBot log**. The publisher sends recognized gold, walking, progression, town, and plugin lifecycle entries from new lines. The Console honors the character’s current friend grants. To show an embedded plugin’s name in its lifecycle entries, add its display name to the optional `native_log_plugin_names` array in `Config/Sroster.json`. Names matching a `.py` file in phBot’s `Plugins` folder are discovered locally. Raw log text stays on the machine. [Console log contract](docs/api.md#phbot-console-log)
 
+### Enable private stall sale receipts
+
+For a vSRO server whose packet layout has been verified, add the telemetry-selected character’s exact `server` and `name` to `stall_sale_characters` in `Config/Sroster.json`. Open a fresh in-game stall after the publisher starts observing. **Stall → Sales** shows recorded buyer names and slots. The publisher adds the item, quantity and total gold when it recognized the listing and sale. Character access controls who can read receipts. Market publication has its own consent switch. [Stall sale receipts](docs/api.md#stall-sale-receipts)
+
 ### Enable encrypted incoming chat
 
 Chat requires a build of Python `cryptography` compatible with phBot's embedded Python. Telemetry remains available when the dependency is absent. Open **Installations → Chat keys**, select an owned character and choose **Create chat key**. Copy the generated line to an owner-readable file on the phBot PC before you activate it. The file contains one ASCII line in the `sroster-chat-v1.<key>` format, where `<key>` is the unpadded base64url representation of 32 random bytes. The browser registers the SHA-256 key ID.

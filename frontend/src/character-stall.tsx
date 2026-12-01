@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
 import { ItemCard } from "./item-card";
 import { api, type Character } from "./lib/api";
+import { historyCopy } from "./lib/history-copy";
+import type { HistoryEvent } from "./lib/history-events";
 import type { ItemCategory } from "./lib/item-categories";
+import { useCopy, useLocale } from "./lib/locale";
 import { SavedProfileSettings } from "./profile-settings";
 import { StallFilter } from "./stall-filter";
 import { StallInventory } from "./stall-inventory";
@@ -65,10 +68,53 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
   </div>;
 }
 
+function StallSales({ character }: { character: Character }) {
+  const [range, setRange] = useState("7d");
+  const locale = useLocale();
+  const t = useCopy(historyCopy);
+  const history = useInfiniteQuery({
+    queryKey: ["stall-sales", character.id, range],
+    meta: { characterAccess: true },
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => {
+      const search = new URLSearchParams({ character: String(character.id), range, kind: "stall_sale" });
+      if (pageParam) search.set("before", pageParam);
+      return api<{ events: HistoryEvent[]; next: string | null }>(`/api/history?${search}`, { signal });
+    },
+    getNextPageParam: (page) => page.next ?? undefined,
+    refetchInterval: 15000,
+  });
+  const receipts = history.data?.pages.flatMap((page) => page.events) ?? [];
+  return <section className="panel stack">
+    <h2>Stall sales</h2>
+    <label>{t("period")} <select value={range} onChange={(event) => setRange(event.target.value)}>
+      <option value="24h">{t("hours24")}</option>
+      <option value="7d">{t("days7")}</option>
+      <option value="30d">{t("days30")}</option>
+    </select></label>
+    {character.stall_sale_observation !== true && <p>Stall sale reporting is unavailable for the latest report.</p>}
+    {history.error ? <p role="alert">{history.error.message}</p>
+      : history.isPending ? <p role="status">{t("loadingHistory")}</p>
+      : receipts.length === 0 ? <p>No sale receipts recorded in this period.</p>
+      : <div className="table-scroll"><table>
+        <thead><tr><th scope="col">{t("when")}</th><th scope="col">Slot</th><th scope="col">Buyer</th>
+          <th scope="col">{t("item")}</th><th scope="col">Quantity</th><th scope="col">Total gold</th></tr></thead>
+        <tbody>{receipts.map(({ id, at, stall_sale: sale }) => sale && <tr key={id}>
+          <td>{new Date(at * 1000).toLocaleString(locale)}</td><td>{sale.slot}</td><th scope="row">{sale.buyer}</th>
+          <td>{sale.listing?.name ?? (sale.listing ? `${t("model")} ${sale.listing.model}` : t("unknownItem"))}</td>
+          <td>{sale.listing?.quantity.toLocaleString(locale) ?? "—"}</td>
+          <td>{sale.listing ? BigInt(sale.listing.total_gold).toLocaleString(locale) : "—"}</td>
+        </tr>)}</tbody>
+      </table></div>}
+    {history.hasNextPage && <Button variant="outline" disabled={history.isFetchingNextPage}
+      onClick={() => void history.fetchNextPage()}>{t("older")}</Button>}
+  </section>;
+}
+
 export default function CharacterStall({ id, character, csrf, canWrite, canPublish, compact }: {
   id: string; character: Character; csrf: string; canWrite: boolean; canPublish: boolean; compact?: boolean;
 }) {
-  const [tab, setTab] = useState<"stall" | "inventory" | "filter" | "options">("stall");
+  const [tab, setTab] = useState<"stall" | "inventory" | "filter" | "sales" | "options">("stall");
   const [filterItem, setFilterItem] = useState<number>();
   const [open, setOpen] = useState(true);
   const listing = <StallListing id={character.id} csrf={csrf} canPublish={canPublish} />;
@@ -81,6 +127,7 @@ export default function CharacterStall({ id, character, csrf, canWrite, canPubli
       <Tabs.Tab value="stall" className={buttonVariants({ variant: "outline" })}>Stall</Tabs.Tab>
       <Tabs.Tab value="inventory" className={buttonVariants({ variant: "outline" })}>Inventory</Tabs.Tab>
       <Tabs.Tab value="filter" className={buttonVariants({ variant: "outline" })}>Filter</Tabs.Tab>
+      <Tabs.Tab value="sales" className={buttonVariants({ variant: "outline" })}>Sales</Tabs.Tab>
       <Tabs.Tab value="options" className={buttonVariants({ variant: "outline" })}>Options</Tabs.Tab>
     </Tabs.List>
     <Tabs.Panel value="stall"><section className="panel">{listing}</section></Tabs.Panel>
@@ -90,6 +137,7 @@ export default function CharacterStall({ id, character, csrf, canWrite, canPubli
     }} /></Tabs.Panel>
     <Tabs.Panel value="filter"><StallFilter key={filterItem} id={id} character={character} csrf={csrf} canWrite={canWrite}
       initialSearch={filterItem?.toString()} /></Tabs.Panel>
+    <Tabs.Panel value="sales"><StallSales character={character} /></Tabs.Panel>
     <Tabs.Panel value="options" keepMounted>
       <SavedProfileSettings id={id} character={character} csrf={csrf} canWrite={canWrite}
         panel="stall_options" section="Options" visible={tab === "options"} />
