@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
+import { commerceCopy } from "./lib/commerce-copy";
+import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { RequestErrorText } from "./request-error-text";
 
-const labels = { quantity: "Quantity", from_level: "From level", buy_once: "Buy once", enabled: "Buy" };
 const fields = ["quantity", "from_level", "buy_once", "enabled"] as const;
 const maxCount = 100_000;
 const pageSize = 50;
@@ -37,18 +38,21 @@ type EditRequest = {
   parameters: { expected_revision: string; item_id: number; changes: Changes };
 };
 
-function itemLabel(item: Item) {
-  return item.name ?? item.code ?? `Item ${item.id}`;
+function itemLabel(item: Item, locale: Locale) {
+  return item.name ?? item.code ?? copyFor(commerceCopy, locale)("itemFallback", { id: String(item.id) });
 }
 
-function display(value: number | boolean | null) {
-  if (value === null) return "Unavailable";
-  return typeof value === "boolean" ? value ? "On" : "Off" : value.toLocaleString();
+function display(value: number | boolean | null, locale: Locale) {
+  const t = copyFor(commerceCopy, locale);
+  if (value === null) return t("unavailable");
+  return typeof value === "boolean" ? t(value ? "on" : "off") : value.toLocaleString(locale);
 }
 
 function ItemEditor({ item, blocked, save, close }: {
   item: Item; blocked: boolean; save: (changes: Changes) => void; close: () => void;
 }) {
+  const t = useCopy(commerceCopy);
+  const locale = useLocale();
   const [draft, setDraft] = useState<Partial<Record<Field, string | boolean>>>({});
   const [review, setReview] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -71,13 +75,13 @@ function ItemEditor({ item, blocked, save, close }: {
     setReview(false);
   }
   const ready = !blocked && !invalid && Object.keys(changes).length > 0;
-  return <section className="stack" aria-label="Edit Town Buy item">
-    <h3 ref={heading} tabIndex={-1}>{itemLabel(item)} · {item.id}</h3>
+  return <section className="stack" aria-label={t("buyEdit")}>
+    <h3 ref={heading} tabIndex={-1}>{itemLabel(item, locale)} · {item.id}</h3>
     <div className="actions">
       {fields.map((field) => {
         const previous = item[field];
         const value = draft[field] ?? previous;
-        return <label key={field}>{labels[field]}{" "}{previous === null ? "Unavailable"
+        return <label key={field}>{t(field)}{" "}{previous === null ? t("unavailable")
           : typeof previous === "boolean" ? (
             <input type="checkbox" checked={value === true} disabled={blocked}
               onChange={(event) => change(field, event.target.checked)} />
@@ -87,20 +91,20 @@ function ItemEditor({ item, blocked, save, close }: {
           )}</label>;
       })}
     </div>
-    {invalid && <p role="alert">Enter whole numbers from 0 to 100,000.</p>}
+    {invalid && <p role="alert">{t("buyLimit", { limit: maxCount.toLocaleString(locale) })}</p>}
     {review && <ul>{fields.flatMap((field) => {
       const value = changes[field];
       return value === undefined ? [] : [
-        <li key={field}>{labels[field]} · {display(item[field])} → {display(value)}</li>,
+        <li key={field}>{t("change", { field: t(field), before: display(item[field], locale), after: display(value, locale) })}</li>,
       ];
     })}</ul>}
     <div className="actions">
       {review ? <>
-        <Button type="button" disabled={!ready} onClick={() => { if (ready) save(changes); }}>Confirm save</Button>
-        <Button type="button" variant="outline" onClick={() => setReview(false)}>Cancel review</Button>
+        <Button type="button" disabled={!ready} onClick={() => { if (ready) save(changes); }}>{t("confirm")}</Button>
+        <Button type="button" variant="outline" onClick={() => setReview(false)}>{t("cancelReview")}</Button>
       </> : <>
-        <Button type="button" disabled={!ready} onClick={() => setReview(true)}>Review changes</Button>
-        <Button type="button" variant="outline" onClick={close}>Close editor</Button>
+        <Button type="button" disabled={!ready} onClick={() => setReview(true)}>{t("review")}</Button>
+        <Button type="button" variant="outline" onClick={close}>{t("closeEditor")}</Button>
       </>}
     </div>
   </section>;
@@ -113,6 +117,8 @@ export function TownBuy({ id, character, csrf, canWrite }: {
   const [term, setTerm] = useState("");
   const [enabled, setEnabled] = useState("");
   const [offset, setOffset] = useState(0);
+  const t = useCopy(commerceCopy);
+  const locale = useLocale();
   const [draft, setDraft] = useState<{ itemId: number; revision: string } | null>(null);
   const client = useQueryClient();
   const save = useProfileSave<EditRequest>(id, csrf, canWrite);
@@ -135,30 +141,30 @@ export function TownBuy({ id, character, csrf, canWrite }: {
     if (save.status === "done") void client.invalidateQueries({ queryKey: ["town-buy", id] });
   }, [client, id, save.status]);
 
-  return <div className="stack" aria-label="Saved Town Buy rules">
+  return <div className="stack" aria-label={t("buyRegion")}>
     <form className="filter-bar" onSubmit={(event) => {
       event.preventDefault();
       setTerm(input.trim()); setOffset(0); setDraft(null);
     }}>
       <div className="filter-search">
-        <input type="search" aria-label="Item name, code or ID" placeholder="Search items to buy, e.g. HP Recovery Potion…"
+        <input type="search" aria-label={t("buyFilterQuery")} placeholder={t("buyQuery")}
           maxLength={120} value={input} onChange={(event) => setInput(event.target.value)} />
       </div>
-      <Button type="submit">Search</Button>
+      <Button type="submit">{t("search")}</Button>
       {term && <Button type="button" variant="outline" onClick={() => {
         setTerm(""); setInput(""); setOffset(0); setDraft(null);
-      }}>Clear</Button>}
-      <label>Buy rule{" "}<select value={enabled} onChange={(event) => {
+      }}>{t("clearInput")}</Button>}
+      <label>{t("buyRule")}{" "}<select value={enabled} onChange={(event) => {
         setEnabled(event.target.value); setOffset(0); setDraft(null);
-      }}><option value="">All items</option><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
+      }}><option value="">{t("allItems")}</option><option value="true">{t("filterOn")}</option><option value="false">{t("filterOff")}</option></select></label>
     </form>
     {request.error ? <p role="alert"><RequestErrorText error={request.error} /></p>
-      : !page ? <p role="status">Loading Town Buy rules…</p>
-      : page.status === "waiting" ? <p role="status">Waiting for the latest Town Buy catalog.</p>
-      : page.status === "unavailable" ? <section className="panel empty"><p>Town Buy rules are unavailable from this reporter.</p></section>
+      : !page ? <p role="status">{t("loadingBuy")}</p>
+      : page.status === "waiting" ? <p role="status">{t("waitingBuy")}</p>
+      : page.status === "unavailable" ? <section className="panel empty"><p>{t("noBuyRules")}</p></section>
       : <>
-        {page.at !== null && <small className="muted">{page.fresh ? "Observed" : "Last observed · reporter stale"}{" "}
-          <time dateTime={new Date(page.at * 1000).toISOString()}>{new Date(page.at * 1000).toLocaleString()}</time></small>}
+        {page.at !== null && <small className="muted">{t(page.fresh ? "observed" : "stale")}{" "}
+          <time dateTime={new Date(page.at * 1000).toISOString()}>{new Date(page.at * 1000).toLocaleString(locale)}</time></small>}
         {selected && revision !== null && <section className="panel">
           <ItemEditor key={`${revision}:${selected.id}`}
             item={selected} blocked={save.blocked} close={() => setDraft(null)} save={(changes) => {
@@ -168,40 +174,40 @@ export function TownBuy({ id, character, csrf, canWrite }: {
             }} />
         </section>}
         {page.items.length > 0 ? <div className="table-scroll">
-          <table aria-label="Town Buy items">
-            <thead><tr><th>Item</th><th>Level</th>
-              {fields.map((field) => <th key={field} scope="col">{labels[field]}</th>)}
-              <th>Item ID</th>{revision !== null && <th>Action</th>}
+          <table aria-label={t("buyItems")}>
+            <thead><tr><th>{t("item")}</th><th>{t("level")}</th>
+              {fields.map((field) => <th key={field} scope="col">{t(field)}</th>)}
+              <th>{t("itemId")}</th>{revision !== null && <th>{t("action")}</th>}
             </tr></thead>
             <tbody>{page.items.map((item) => <tr key={item.id}>
-              <th scope="row" title={item.code ?? undefined}>{itemLabel(item)}</th><td>{item.level ?? "—"}</td>
+              <th scope="row" title={item.code ?? undefined}>{itemLabel(item, locale)}</th><td>{item.level?.toLocaleString(locale) ?? "—"}</td>
               {fields.map((field) => {
                 const value = item[field];
                 return <td key={field}>
                   {typeof value === "boolean"
-                    ? <span className="badge" data-tone={value ? "ok" : undefined}>{value ? "On" : "Off"}</span>
-                    : display(value)}
+                    ? <span className="badge" data-tone={value ? "ok" : undefined}>{t(value ? "on" : "off")}</span>
+                    : display(value, locale)}
                 </td>;
               })}
               <td>{item.id}</td>{revision !== null && <td><Button type="button" size="sm" variant="outline"
                 disabled={save.blocked || fields.every((field) => item[field] === null)}
-                aria-label={`Edit ${itemLabel(item)} (${item.id})`}
-                onClick={() => setDraft({ itemId: item.id, revision })}>Edit</Button></td>}
+                aria-label={t("editItem", { name: itemLabel(item, locale), id: String(item.id) })}
+                onClick={() => setDraft({ itemId: item.id, revision })}>{t("edit")}</Button></td>}
             </tr>)}</tbody>
           </table>
-        </div> : <section className="panel empty"><p>No items match this page.</p></section>}
+        </div> : <section className="panel empty"><p>{t("noItems")}</p></section>}
         {(offset > 0 || page.items.length > 0) && <div className="row">
-          {page.items.length > 0 && <small className="muted">{offset + 1}–{offset + page.items.length} of {page.total}</small>}
+          {page.items.length > 0 && <small className="muted">{t("range", { from: (offset + 1).toLocaleString(locale), to: (offset + page.items.length).toLocaleString(locale), total: page.total.toLocaleString(locale) })}</small>}
           <div className="actions">
             <Button type="button" size="sm" variant="outline" disabled={offset === 0} onClick={() => {
               setOffset(Math.max(0, offset - pageSize)); setDraft(null);
-            }}>Previous</Button>
+            }}>{t("previous")}</Button>
             <Button type="button" size="sm" variant="outline" disabled={page.next_offset === null} onClick={() => {
               if (page.next_offset !== null) { setOffset(page.next_offset); setDraft(null); }
-            }}>Next</Button>
+            }}>{t("next")}</Button>
           </div>
         </div>}
       </>}
-    {canWrite && <ProfileSaveFeedback save={save} label="Town Buy save" />}
+    {canWrite && <ProfileSaveFeedback save={save} label={t("buySave")} />}
   </div>;
 }

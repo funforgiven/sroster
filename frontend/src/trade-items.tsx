@@ -4,6 +4,8 @@ import { Menu } from "@base-ui/react/menu";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
+import { commerceCopy } from "./lib/commerce-copy";
+import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { RequestErrorText } from "./request-error-text";
 
@@ -15,16 +17,18 @@ type Command = { action: "edit_trade_items"; request_id: string;
   parameters: { expected_revision: string; item_ids: number[]; changes: Changes } };
 type Edit = { revision: string; rows: Item[]; buy: "" | "yes" | "no"; quantity: string };
 
-const columns = { name: "Name", enabled: "Buy", quantity: "Quantity", id: "ID" };
-type Sort = keyof typeof columns;
+const columns = ["name", "enabled", "quantity", "id"] as const;
+type Sort = (typeof columns)[number];
 const quantityMax = 2147483647;
-const label = (item: Item) => item.name ?? item.code ?? `Item ${item.id}`;
-const buyLabel = (value: boolean | null) => value === null ? "—" : value ? "Yes" : "No";
+const label = (item: Item, locale: Locale) => item.name ?? item.code ?? copyFor(commerceCopy, locale)("itemFallback", { id: String(item.id) });
+const buyLabel = (value: boolean | null, locale: Locale) => value === null ? "—" : copyFor(commerceCopy, locale)(value ? "yes" : "no");
 const canSelect = (item: Item) => item.code !== null && (item.enabled !== null || item.quantity !== null);
 
 export function TradeItems({ id, character, canWrite, csrf }: {
   id: string; character: Character; canWrite: boolean; csrf: string;
 }) {
+  const t = useCopy(commerceCopy);
+  const locale = useLocale();
   const [input, setInput] = useState("");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>("id");
@@ -90,29 +94,29 @@ export function TradeItems({ id, character, canWrite, csrf }: {
   }
 
   return <section className="panel stack">
-    <h2>Trade items</h2>
+    <h2>{t("tradeItems")}</h2>
     <form className="actions" onSubmit={applySearch}>
-      <label>Search items <input value={input} maxLength={255} placeholder="Item name or ID"
+      <label>{t("searchItems")} <input value={input} maxLength={255} placeholder={t("itemQuery")}
         onChange={(event) => setInput(event.target.value)} /></label>
-      <Button type="submit">Search</Button>
+      <Button type="submit">{t("search")}</Button>
       <Button type="button" variant="outline" disabled={!input && !search} onClick={() => {
         setInput(""); setSearch(""); setSelection(null); setActionMenu(null);
-      }}>Clear search</Button>
-      <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>Refresh</Button>
+      }}>{t("clearSearch")}</Button>
+      <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>{t("refresh")}</Button>
     </form>
     {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
-      : !page ? <p role="status">Loading trade items…</p>
-      : page.status === "waiting" ? <p>Waiting for the reported trade item table.</p>
-      : page.status === "unavailable" ? <p>Trade item observations are unavailable for this character.</p>
+      : !page ? <p role="status">{t("loadingTrade")}</p>
+      : page.status === "waiting" ? <p>{t("waitingTrade")}</p>
+      : page.status === "unavailable" ? <p>{t("noTradeSource")}</p>
       : <>
-        <p className="muted">{items.length.toLocaleString()} {items.length === 1 ? "item" : "items"}
-          {!page.fresh && " · Last reported, character stale"}</p>
-        {revision && <div className="actions" aria-label="Trade item selection">
+        <p className="muted">{t(items.length === 1 ? "itemOne" : "itemMany", { count: items.length.toLocaleString(locale) })}
+          {!page.fresh && ` · ${t("stale")}`}</p>
+        {revision && <div className="actions" aria-label={t("tradeSelection")}>
           <Button variant="outline" disabled={save.blocked || !eligible.length} onClick={selectAll}
-            aria-keyshortcuts="Control+A Meta+A">Select all results</Button>
-          <Button variant="outline" disabled={!selected.length || save.blocked} onClick={() => setSelection(null)}>Clear selection</Button>
-          <Button disabled={!selected.length || save.blocked} onClick={() => beginEdit(selected)}>Change…</Button>
-          {selected.length > 0 && <span role="status">{selected.length.toLocaleString()} selected</span>}
+            aria-keyshortcuts="Control+A Meta+A">{t("selectAll")}</Button>
+          <Button variant="outline" disabled={!selected.length || save.blocked} onClick={() => setSelection(null)}>{t("clear")}</Button>
+          <Button disabled={!selected.length || save.blocked} onClick={() => beginEdit(selected)}>{t("changeRules")}</Button>
+          {selected.length > 0 && <span role="status">{t("selected", { count: selected.length.toLocaleString(locale) })}</span>}
         </div>}
         {items.length ? <div className="table-scroll"><table onKeyDown={(event) => {
           if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a" && revision && !save.blocked) {
@@ -120,13 +124,13 @@ export function TradeItems({ id, character, canWrite, csrf }: {
             selectAll();
           }
         }}>
-          <thead><tr>{revision && <th scope="col">Select</th>}
-            {(Object.keys(columns) as Sort[]).map((field) => <th scope="col" key={field}
+          <thead><tr>{revision && <th scope="col">{t("select")}</th>}
+            {columns.map((field) => <th scope="col" key={field}
               aria-sort={sort === field ? descending ? "descending" : "ascending" : undefined}>
               <button type="button" className="item-name" onClick={() => {
                 setDescending(sort === field && !descending); setSort(field); setActionMenu(null);
-              }}>{columns[field]}</button>
-            </th>)}{revision && <th scope="col">Actions</th>}
+              }}>{t(field)}</button>
+            </th>)}{revision && <th scope="col">{t("actions")}</th>}
           </tr></thead>
           <tbody>{items.map((item) => {
             const checked = active?.ids.has(item.id) ?? false;
@@ -142,23 +146,23 @@ export function TradeItems({ id, character, canWrite, csrf }: {
                 event.preventDefault();
                 openMenu(item, event.target instanceof Element ? event.target : event.currentTarget);
               } : undefined}>
-              {revision && <td><input type="checkbox" aria-label={`Select ${label(item)} (${item.id})`}
+              {revision && <td><input type="checkbox" aria-label={t("selectItem", { name: label(item, locale), id: String(item.id) })}
                 checked={checked} disabled={save.blocked || !canSelect(item)} onChange={(event) => {
                   const native = event.nativeEvent;
                   select(item, "shiftKey" in native && native.shiftKey === true, true);
                 }} onKeyDown={(event) => {
                   if (event.key === " " && event.shiftKey) { event.preventDefault(); select(item, true, true); }
                 }} /></td>}
-              <th scope="row" title={item.code ?? undefined}>{label(item)}</th><td>{buyLabel(item.enabled)}</td>
-              <td>{item.quantity?.toLocaleString() ?? "—"}</td><td>{item.id}</td>
+              <th scope="row" title={item.code ?? undefined}>{label(item, locale)}</th><td>{buyLabel(item.enabled, locale)}</td>
+              <td>{item.quantity?.toLocaleString(locale) ?? "—"}</td><td>{item.id}</td>
               {revision && <td>{canSelect(item) && <ItemActions item={item} open={menu !== null} anchor={menu?.anchor}
                 onOpen={(open) => { if (open) openMenu(item); else setActionMenu((current) => current?.id === item.id ? null : current); }}
                 blocked={save.blocked} targets={targets} run={(buy) => beginEdit(targets, buy)} />}</td>}
             </tr>;
           })}</tbody>
-        </table></div> : <p>{search ? "No trade items match this search." : "No saved trade items."}</p>}
+        </table></div> : <p>{t(search ? "noTradeMatch" : "noSavedTrade")}</p>}
       </>}
-    {canWrite && <ProfileSaveFeedback save={save} label="Trade item save" />}
+    {canWrite && <ProfileSaveFeedback save={save} label={t("tradeSave")} />}
     <ReviewTradeItems edit={edit} character={character} blocked={save.blocked} update={setDraft} confirm={(changes) => {
       if (!edit || save.blocked) return;
       save.submit({ action: "edit_trade_items", request_id: crypto.randomUUID(), parameters: {
@@ -173,17 +177,19 @@ function ItemActions({ item, open, anchor, onOpen, blocked, targets, run }: {
   item: Item; open: boolean; anchor?: Element; onOpen: (open: boolean) => void;
   blocked: boolean; targets: Item[]; run: (buy: Edit["buy"]) => void;
 }) {
+  const t = useCopy(commerceCopy);
+  const locale = useLocale();
   const trigger = useId();
   const hasFlags = targets.every((row) => row.enabled !== null);
   return <Menu.Root open={open} triggerId={trigger} onOpenChange={onOpen} modal={false}>
-    <Menu.Trigger id={trigger} render={<Button size="sm" variant="outline" aria-label={`Actions for ${label(item)} (${item.id})`} />}>Actions</Menu.Trigger>
+    <Menu.Trigger id={trigger} render={<Button size="sm" variant="outline" aria-label={t("actionsFor", { name: label(item, locale), id: String(item.id) })} />}>{t("actions")}</Menu.Trigger>
     <Menu.Portal><Menu.Positioner className="theme-positioner" anchor={anchor} align="end" sideOffset={8}>
-      <Menu.Popup className="theme-menu" aria-label={`Trade options for ${label(item)}`}>
-        <Menu.Item className="theme-menu-item" disabled={blocked} onClick={() => run("")}>Change…</Menu.Item>
+      <Menu.Popup className="theme-menu" aria-label={t("tradeOptions", { name: label(item, locale) })}>
+        <Menu.Item className="theme-menu-item" disabled={blocked} onClick={() => run("")}>{t("changeRules")}</Menu.Item>
         <Menu.Item className="theme-menu-item" disabled={blocked || !hasFlags || targets.every((row) => row.enabled === true)}
-          onClick={() => run("yes")}>Enable buying</Menu.Item>
+          onClick={() => run("yes")}>{t("enableBuy")}</Menu.Item>
         <Menu.Item className="theme-menu-item" disabled={blocked || !hasFlags || targets.every((row) => row.enabled === false)}
-          onClick={() => run("no")}>Disable buying</Menu.Item>
+          onClick={() => run("no")}>{t("disableBuy")}</Menu.Item>
       </Menu.Popup>
     </Menu.Positioner></Menu.Portal>
   </Menu.Root>;
@@ -192,6 +198,8 @@ function ItemActions({ item, open, anchor, onOpen, blocked, targets, run }: {
 function ReviewTradeItems({ edit, character, blocked, update, confirm }: {
   edit: Edit | null; character: Character; blocked: boolean; update: (edit: Edit | null) => void; confirm: (changes: Changes) => void;
 }) {
+  const t = useCopy(commerceCopy);
+  const locale = useLocale();
   const hasFlags = edit?.rows.every((row) => row.enabled !== null);
   const hasQuantities = edit?.rows.every((row) => row.quantity !== null);
   const enabled = edit?.buy ? edit.buy === "yes" : undefined;
@@ -203,26 +211,26 @@ function ReviewTradeItems({ edit, character, blocked, update, confirm }: {
     <Dialog.Portal>
       <Dialog.Backdrop className="pin-backdrop" />
       <Dialog.Popup className="panel pin-dialog trade-items-review stack">
-        <Dialog.Title>Review trade purchases</Dialog.Title>
+        <Dialog.Title>{t("tradeReview")}</Dialog.Title>
         {edit && <>
-          <Dialog.Description>Save changes for {character.name} on {character.server}.</Dialog.Description>
+          <Dialog.Description>{t("tradeReviewTarget", { name: character.name, server: character.server })}</Dialog.Description>
           <div className="actions">
-            <label>Buy <select value={edit.buy} disabled={!hasFlags || blocked}
+            <label>{t("enabled")} <select value={edit.buy} disabled={!hasFlags || blocked}
               onChange={(event) => update({ ...edit, buy: event.target.value as Edit["buy"] })}>
-              <option value="">Keep current</option><option value="yes">Yes</option><option value="no">No</option>
+              <option value="">{t("keep")}</option><option value="yes">{t("yes")}</option><option value="no">{t("no")}</option>
             </select></label>
-            <label>Quantity <input type="number" min={0} max={quantityMax} step={1} placeholder="Keep current"
+            <label>{t("quantity")} <input type="number" min={0} max={quantityMax} step={1} placeholder={t("keep")}
               value={edit.quantity} disabled={!hasQuantities || blocked}
               onChange={(event) => update({ ...edit, quantity: event.target.value })} /></label>
           </div>
-          <ul className="trade-item-review-rows">{edit.rows.map((item) => <li key={item.id}>{label(item)} ({item.id})
-            {enabled !== undefined && ` · Buy ${buyLabel(item.enabled)} → ${buyLabel(enabled)}`}
-            {quantity !== undefined && validQuantity && ` · Quantity ${item.quantity ?? "—"} → ${quantity}`}
+          <ul className="trade-item-review-rows">{edit.rows.map((item) => <li key={item.id}>{label(item, locale)} ({item.id})
+            {enabled !== undefined && ` · ${t("change", { field: t("enabled"), before: buyLabel(item.enabled, locale), after: buyLabel(enabled, locale) })}`}
+            {quantity !== undefined && validQuantity && ` · ${t("change", { field: t("quantity"), before: item.quantity?.toLocaleString(locale) ?? "—", after: quantity.toLocaleString(locale) })}`}
           </li>)}</ul>
           <div className="actions">
             <Button disabled={blocked || !differs || !validQuantity || (enabled !== undefined && !hasFlags)}
-              onClick={() => confirm({ enabled, quantity })}>Confirm save</Button>
-            <Dialog.Close render={<Button variant="outline" />}>Cancel</Dialog.Close>
+              onClick={() => confirm({ enabled, quantity })}>{t("confirm")}</Button>
+            <Dialog.Close render={<Button variant="outline" />}>{t("cancel")}</Dialog.Close>
           </div>
         </>}
       </Dialog.Popup>

@@ -354,6 +354,8 @@ Pick Filter and EZ Filter translate all 78 authored facet and group captions in 
 
 Stall stock, public market consent, sale receipts, carried item rules and the stall filter use the selected language. Eligibility and saved category IDs come from the API. Item, buyer and server names remain verbatim, and large gold values retain integer precision. Check closed and open stalls, no fresh stock, selected rules with an open review, and sale receipts with and without matching stock metadata.
 
+Town Buy, nearby NPC stock, the Trade loop, cargo and Trade Items use the saved language for searches, unavailable states, quantities, pagination, rule validation and purchase reviews. Choice eligibility and native IDs, names and draft values remain unchanged in the API. Verify stale reports, partial NPC stock, empty and unavailable cargo, a Town Buy edit, and a selected Trade purchase review across languages.
+
 Layouts Gallery, public publication details, layout sharing and simple and advanced thumbnails use the active locale. Saved titles, bylines and publication identifiers retain their recorded values. Verify signed-out filters and previews, an existing link-only publication, an unsaved title and byline, and a clipboard result after a language switch.
 
 Roster and Overview layout controls translate device defaults, generated names, live panel visibility, grid placement, keyboard reorder names and metric tiles. Custom layouts keep their stored names and rules. Verify both device modes, typed coordinates and name edits, a failed placement preview, inherited and character-specific layouts, and a live metric or time value after switching languages.

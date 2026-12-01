@@ -10,6 +10,7 @@ import { deliveryCopy, deliveryStateCopy, deliveryStateLabel, discordCopy, pushC
 import { allChatCategories } from "../src/lib/chat-categories.ts";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-copy.ts";
 import { chatSendChannels } from "../src/lib/chat-crypto.ts";
+import { commerceCopy } from "../src/lib/commerce-copy.ts";
 import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories, nativeLogCopy } from "../src/lib/console-copy.ts";
 import { travelDescription } from "../src/lib/commands.ts";
 import { consoleMessage, type ConsoleEntry } from "../src/lib/console-events.ts";
@@ -249,6 +250,18 @@ test("stall rules and publication copy cover the current backend category identi
     }
   }
   assert.equal(copyFor(stallCopy, "de")("openItemRule", { item: "Sun Spear", slot: "16" }), "Filterregel für Sun Spear an Platz 16 öffnen");
+});
+
+test("Town and Trade captions preserve purchase targets and localize numeric limits", () => {
+  for (const [key, entries] of Object.entries(commerceCopy)) {
+    assert.equal(entries.length, Object.keys(localeNames).length, key);
+    for (const text of entries) {
+      assert.ok(text.trim(), key);
+      assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+    }
+  }
+  assert.equal(copyFor(commerceCopy, "tr")("editItem", { name: "HP Recovery Potion", id: "365" }), "HP Recovery Potion (365) eşyasını düzenle");
+  assert.equal(copyFor(commerceCopy, "de")("buyLimit", { limit: "100.000" }), "Gib ganze Zahlen von 0 bis 100.000 ein.");
 });
 
 test("3D HUD, consent, overlays and native rank mappings cover every language", () => {
