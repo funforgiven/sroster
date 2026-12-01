@@ -414,6 +414,7 @@ fn router(state: db::App) -> Router {
         .route("/api/map/preferences", get(map::preferences::get))
         .route("/api/map/preferences/events", axum::routing::put(map::events::set_preferences))
         .route("/api/characters/{id}/map/events", get(map::events::list))
+        .route("/api/characters/{id}/map/radar/{group}", get(map::radar::group))
         .route(
             "/api/map/preferences/{layer}",
             axum::routing::put(map::preferences::set),

@@ -3,6 +3,7 @@ pub mod events;
 pub mod monsters;
 pub mod native;
 pub mod preferences;
+pub mod radar;
 pub mod routes;
 pub mod scripts;
 use crate::{
@@ -78,6 +79,12 @@ pub struct Frame {
     layers: Layers,
 }
 
+fn decode_layers(raw: &str) -> Result<Layers> {
+    serde_json::from_str(raw).map_err(|_| {
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Map observations unavailable.")
+    })
+}
+
 pub async fn ingest(
     State(app): State<App>,
     headers: HeaderMap,
@@ -132,20 +139,14 @@ pub async fn nearby(
                     "SELECT f.at,f.layers FROM sroster_character c LEFT JOIN map_frames f
                       ON f.character=c.id AND f.at=c.reported_at
                       AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+                      AND EXISTS(SELECT 1 FROM sroster_installation i
+                          WHERE i.id=c.installation_id AND i.revoked_at IS NULL)
                       WHERE c.id=?2 AND {VISIBLE}"
                 ),
                 params![viewer.id, id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
-            let layers: Option<Layers> = raw
-                .map(|s| serde_json::from_str(&s))
-                .transpose()
-                .map_err(|_| {
-                    ApiError(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Map observations unavailable.",
-                    )
-                })?;
+            let layers = raw.as_deref().map(decode_layers).transpose()?;
             Ok(json!({"at":at,"layers":layers}))
         })
         .await?;

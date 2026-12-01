@@ -13,17 +13,30 @@ import { coordinates, maxStops, orderedPoints, useWaypointPlan, type Coordinates
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { screenToSvg } from "./lib/map-coordinates";
 import { useCopy } from "./lib/locale";
+import type { Organization } from "./roster-organization";
 
 type Point = { x: number; y: number };
-type Marker = Point & { name: string; region: number; plus?: number; blue?: boolean; can_pick?: boolean };
+type Marker = Point & { name: string; region: number; plus?: number; blue?: boolean; can_pick?: boolean; reporter?: string };
 type Located = Character & Point & { region: number };
 type Layer = "party" | "players" | "monsters" | "npcs" | "drops";
+type Layers = Record<Layer, Marker[] | null>;
 type MapLayer = Layer | "characters" | "names" | "training_radius";
 type Preferences = { layers: MapLayer[]; hidden: MapLayer[]; events?: MapEventSettings };
 type MapFit = "focus" | "party" | "route" | "waypoints" | "event";
 type Frame = {
   at: number | null;
-  layers: Record<Layer, Marker[] | null> | null;
+  layers: Layers | null;
+};
+type GroupRadar = {
+  server: string;
+  region: number | null;
+  reporters: { id: number; name: string; at: number; layers: Layers }[];
+  truncated: boolean;
+};
+type RadarSelection = {
+  groups: Organization["groups"];
+  selected: string;
+  select: (id: string) => void;
 };
 const kinds: Record<Layer, string> = {
   party: "Party members",
@@ -37,6 +50,16 @@ const dropCopy = {
   blue: ["Blue attributes", "Mavi özellikler", "Blaue Attribute", "Atributos azules", "Atributos azuis"],
   pickable: ["Can pick up", "Alınabilir", "Kann aufgehoben werden", "Se puede recoger", "Pode ser recolhido"],
   unavailable: ["Pickup unavailable", "Alınamıyor", "Kann nicht aufgehoben werden", "No se puede recoger", "Coleta indisponível"],
+} as const;
+const radarCopy = {
+  radar: ["Radar", "Radar", "Radar", "Radar", "Radar"],
+  source: ["Radar source", "Radar kaynağı", "Radarquelle", "Fuente del radar", "Fonte do radar"],
+  focus: ["Focused character", "Odaktaki karakter", "Ausgewählte Figur", "Personaje enfocado", "Personagem em foco"],
+  loading: ["Loading group observations…", "Grup gözlemleri yükleniyor…", "Gruppenbeobachtungen werden geladen…", "Cargando observaciones del grupo…", "Carregando observações do grupo…"],
+  empty: ["No recent group reports in this region.", "Bu bölgede güncel grup raporu yok.", "Keine aktuellen Gruppenmeldungen in dieser Region.", "No hay informes recientes del grupo en esta región.", "Sem relatórios recentes do grupo nesta região."],
+  recent: ["Reporting characters", "Rapor gönderen karakterler", "Meldende Figuren", "Personajes que informan", "Personagens que enviam dados"],
+  limited: ["Showing the 16 latest reporters.", "En yeni raporu gönderen 16 karakter gösteriliyor.", "Die 16 zuletzt meldenden Figuren werden angezeigt.", "Se muestran los 16 informantes más recientes.", "Exibindo os 16 relatores mais recentes."],
+  reportedBy: ["Reported by {name}", "Raporlayan: {name}", "Gemeldet von {name}", "Informado por {name}", "Informado por {name}"],
 } as const;
 
 function located(c: Character): c is Located {
@@ -66,6 +89,7 @@ function Scene({
   draft,
   onDraft,
   worldEvents = false,
+  radar,
 }: {
   focus: Located;
   members: Located[];
@@ -73,8 +97,10 @@ function Scene({
   draft: string;
   onDraft: (value: string) => void;
   worldEvents?: boolean;
+  radar?: RadarSelection;
 }) {
   const dropText = useCopy(dropCopy);
+  const radarText = useCopy(radarCopy);
   const [scale, setScale] = useState(1);
   const [fit, setFit] = useState<MapFit>("focus");
   const [selectedEvent, setSelectedEvent] = useState<number>();
@@ -146,14 +172,24 @@ function Scene({
   const rings = shown("training_radius");
   const labels = shown("names");
   const visibleLayers = layerKeys.filter(shown);
+  const group = radar?.selected ?? "";
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const frame = useQuery({
     meta: { characterAccess: true },
     queryKey: ["nearby", focus.id, focus.received_at],
-    queryFn: () => api<Frame>(`/api/characters/${focus.id}/nearby`),
-    enabled: focus.online,
-    refetchInterval: 5000,
+    queryFn: ({ signal }) => api<Frame>(`/api/characters/${focus.id}/nearby`, { signal }),
+    enabled: !group && focus.online,
+    refetchInterval: worldEvents ? 10000 : 5000,
     gcTime: 15000,
+  });
+  const groupRadar = useQuery({
+    meta: { characterAccess: true },
+    queryKey: ["map-radar", focus.id, focus.server, focus.region, group],
+    queryFn: ({ signal }) => api<GroupRadar>(`/api/characters/${focus.id}/map/radar/${group}`, { signal }),
+    enabled: Boolean(group),
+    refetchInterval: 10000,
+    gcTime: 15000,
+    retry: false,
   });
   const visible = members.filter((m) => !hidden.includes(m.id));
   const areas = visible.flatMap((m) => {
@@ -279,17 +315,34 @@ function Scene({
       (_, i) => (Math.ceil(start / tick) + i) * tick,
     ).filter((v) => v <= end);
   const plotLayers = focus.online && !frame.isError ? frame.data?.layers : null;
+  const radarSnapshot = group && !groupRadar.isError &&
+    groupRadar.data?.server === focus.server && groupRadar.data.region === focus.region
+    ? groupRadar.data : null;
+  const groupMembers = radar?.groups.find(({ id }) => id === group)?.members ?? [];
+  const radarReporters = radarSnapshot?.reporters.filter((row) =>
+    groupMembers.includes(row.id) && members.some((member) => member.id === row.id && member.online)
+  ) ?? [];
+  const plottedReporters = radarReporters.filter(({ id }) => !hidden.includes(id));
   const rosterNames = new Set(members.filter((member) => showCharacters || hidden.includes(member.id))
     .map((member) => member.name.toLowerCase()));
-  const layerMarkers = (kind: Layer) => plotLayers?.[kind]?.filter((marker) => marker.region === focus.region &&
-    ((kind !== "players" && kind !== "party") || !rosterNames.has(marker.name.toLowerCase())));
+  function layerMarkers(kind: Layer) {
+    const reports = group ? plottedReporters.flatMap(({ layers, name }) => {
+      const markers = layers[kind];
+      return markers ? [markers.map((marker) => ({ ...marker, reporter: name }))] : [];
+    }) : null;
+    const markers = reports ? (reports.length ? reports.flat() : null) : plotLayers?.[kind];
+    return markers?.filter((marker) => marker.region === focus.region &&
+      ((kind !== "players" && kind !== "party") || !rosterNames.has(marker.name.toLowerCase())));
+  }
   function markerTitle(kind: Layer, marker: Marker) {
     const enhancement = kind === "drops" && marker.plus ? ` +${marker.plus}` : "";
     const title = `${kinds[kind]} · ${marker.name}${enhancement} (${Math.round(marker.x)}, ${Math.round(marker.y)})`;
-    if (kind !== "drops") return title;
     const info = [title];
-    if (marker.blue === true) info.push(dropText("blue"));
-    if (marker.can_pick != null) info.push(dropText(marker.can_pick ? "pickable" : "unavailable"));
+    if (kind === "drops") {
+      if (marker.blue === true) info.push(dropText("blue"));
+      if (marker.can_pick != null) info.push(dropText(marker.can_pick ? "pickable" : "unavailable"));
+    }
+    if (marker.reporter) info.push(radarText("reportedBy", { name: marker.reporter }));
     return info.join(" · ");
   }
   function center(target: MapFit) {
@@ -605,6 +658,26 @@ function Scene({
           </fieldset>
           {eventSettings?.visible && <EventFilters settings={eventSettings}
             update={updateEvents.mutate} disabled={updateEvents.isPending || updateLayer.isPending || !!session.data?.user?.locked} />}
+          {radar && radar.groups.length > 0 && <fieldset>
+            <legend>{radarText("radar")}</legend>
+            <label>{radarText("source")}
+              <select value={group} onChange={(event) => radar.select(event.target.value)}>
+                <option value="">{radarText("focus")}</option>
+                {radar.groups.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+            {group && (groupRadar.isError ? <p role="alert">{groupRadar.error.message}</p>
+              : groupRadar.isPending ? <p role="status">{radarText("loading")}</p>
+              : radarReporters.length ? <details>
+                <summary>{radarText("recent")} ({radarReporters.length})</summary>
+                <ul>{radarReporters.map(({ id, name, at }) => <li key={id}>
+                  {name} · <time dateTime={new Date(at * 1000).toISOString()}>
+                    {new Date(at * 1000).toLocaleTimeString()}
+                  </time>
+                </li>)}</ul>
+              </details> : <p>{radarText("empty")}</p>)}
+            {radarSnapshot?.truncated && <p>{radarText("limited")}</p>}
+          </fieldset>}
           <fieldset>
             <legend>Characters</legend>
             {members.map((c) => (
@@ -629,7 +702,7 @@ function Scene({
       {(preferences.error || updateLayer.error) && (
         <p role="alert">{(preferences.error || updateLayer.error)?.message}</p>
       )}
-      {frame.isError && <p role="alert">{frame.error.message}</p>}
+      {!group && frame.isError && <p role="alert">{frame.error.message}</p>}
       {updateEvents.error && <p role="alert">{updateEvents.error.message}</p>}
       {eventSettings?.visible && (eventFeed.error ? <p role="alert">{eventFeed.error.message}</p>
         : <MapEventList markers={eventMarkers} selected={activeEvent} focus={centerEvent}
@@ -739,6 +812,7 @@ export function CharacterMap({ member, draft, onDraft }: {
 
 export type MapWorkspace = {
   selected?: number;
+  radarGroup?: string;
   drafts: Record<number, string>;
 };
 
@@ -766,11 +840,20 @@ function FleetMap({
   const session = useSession();
   const { selected, drafts } = workspace;
   const roster = useParty({ refetchInterval: 10000 });
+  const organization = useQuery({
+    queryKey: ["roster-organization"],
+    queryFn: ({ signal }) => api<Organization>("/api/roster/organization", { signal }),
+    meta: { characterAccess: true },
+    enabled: !embedded,
+    refetchInterval: embedded ? false : 10000,
+  });
   if (roster.isError) return <p role="alert">{roster.error.message}</p>;
   if (!roster.data) return <p role="status">Loading map…</p>;
   const positions = roster.data.members.filter(located);
   const focus =
     selected == null ? positions[0] : positions.find((c) => c.id === selected);
+  const groups = organization.isError ? [] : organization.data?.groups ?? [];
+  const radarGroup = groups.find(({ id }) => id === workspace.radarGroup)?.id ?? "";
   return (
     <>
       {embedded ? <h2>Live panel</h2> : <>
@@ -828,6 +911,8 @@ function FleetMap({
             )}
             at={roster.data.now}
             worldEvents={!embedded}
+            radar={embedded ? undefined : { groups, selected: radarGroup, select: (group) =>
+              setWorkspace((previous) => ({ ...previous, radarGroup: group })) }}
           />
         ) : (
           <p>

@@ -25,7 +25,7 @@ type Group = {
   members: number[];
   collapsed: boolean;
 };
-type Organization = { revision: number; order: number[]; groups: Group[] };
+export type Organization = { revision: number; order: number[]; groups: Group[] };
 const path = "/api/roster/organization";
 const queryKey = ["roster-organization"];
 

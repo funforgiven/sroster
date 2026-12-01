@@ -173,6 +173,12 @@ The private map frame now keeps phBot’s item model, enhancement, blue-attribut
 
 In the final pass, observe two instances with the same model and different attributes, a blocked pickup and an empty ground layer. Compare the Blade’s map with the native views and verify stale data, a hidden Drops layer, account reassignment and revoked friend access.
 
+#### World map group radar — 2026-12-01
+
+The World map can switch between its focus character and a named roster group. The backend reads the group from the viewer’s roster organization and returns fresh phBot frames for characters they can still access in the selected server and region. The map labels observations by reporter and shows each contributor’s report time. The browser refreshes the group view every ten seconds using the existing publisher frames. An independent native radar request cadence remains open. [Private map API](docs/api.md#private-2d-map) · [Reference walkthrough](FEATURES.md#contextual-website-settings)
+
+During the final pass, set two distinct reporters in one group and compare both native frames, then switch back to the focused character. Hide one member, move a member to another region, let a frame go stale, and revoke a friend grant while the group is open. Compare empty and unavailable layers, the 16-reporter limit, report timestamps and marker labels on desktop and phone.
+
 #### Native teleport fares — 2026-12-01
 
 The Legion phBot Data snapshot has 398 rows in `teleport`, including 331 directed rows with positive destination IDs. Of those links, 85 carry a positive gold fare and 246 carry zero. The documented Donwhang-to-Jangan script matches native IDs 2 and 1 with a 5,000-gold fare. The catalog includes an asymmetric Styria-to-Hotan pair, so the publisher prices the exact direction returned by phBot. Schema v82 preserves existing calculations and stores fare estimates with each new result. The map preview breaks out named steps and carries a total only when every teleport is priced. [Route API](docs/api.md#calculate-a-route-from-the-live-position) · [phBot Paths API](https://plugins.phbot.org/phbot-api/paths)
