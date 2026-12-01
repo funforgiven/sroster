@@ -2382,6 +2382,14 @@ The initial public deployment runs alongside PartyStats. The dashboard fixes are
 
 Production friend-role acceptance and the remaining live native workflows, including 3D parity, still gate retirement of PartyStats.
 
+### Legion game assets and item hovers — 2026-12-01
+
+Frontend revision `0b9535b` passed all 74 frontend tests and the TypeScript and production build checks. Infra revision `d95af51` enabled the Legion pack in the production API. The private asset volume contains icons for 16,243 native models, 5,475 outdoor tiles and 2,009 indoor tiles for 10 mapped native regions. Seven cave regions remain unresolved. The game client archives stayed on the workstation and the generated PNGs and manifests went to a private volume. The Legion icon collection has public use disabled. Anonymous requests to both asset routes returned HTTP 401. [Infra application runbook](../infra/deployments/homelab/cluster/apps/sroster/README.md) · [Item art API](docs/api.md#native-item-art) · [Terrain API](docs/api.md#private-2d-terrain)
+
+The six Gorgonzola reporters remained online alongside PartyStats. The SHA-256 of Gorgonzola’s phBot Data file matched the catalog used for the import. In the signed-in Blade equipment panel, all 12 worn-item icons decoded and displayed the native rare-item glow. Opening Phoenix Headgear (+10) with the keyboard showed the icon and enhanced name first, followed by rarity and item facts, then labelled base equipment ranges. Reported blue attributes follow the equipment stats when available. This order follows the player’s supplied Silkroad-style reference. Exact individual seal grades and per-instance white-stat rolls still need a qualified native source. The Blade’s live map selected terrain for native Donwhang cave region 32769. Phone touch, floor transitions and outdoor landmark comparisons remain open.
+
+The API chooses art by reported server, model and native code or name, and terrain by reported server, position, region and height. The one-time pack preparation remains an operational step for each distinct server and client build. For automatic pack onboarding, qualify phBot’s local `get_client().path` with the exact server, locale, client build and catalog. Verify that a first reporter and a subsequent character select the same verified pack, that a mismatched build leaves the assets unavailable, and that private and public asset permissions remain enforced. [phBot client API](https://plugins.phbot.org/phbot-api/client) · [phBot game data API](https://plugins.phbot.org/phbot-api/game-data)
+
 ## Implementation milestones and dependencies
 
 The operator requested a code-first implementation pass on 2026-11-30. Continue writing features and regression tests. The final verification pass will run the suites, exercise browser and native flows, and fix failures before parity and deployment are assessed. Earlier dated test results remain evidence for the revisions they covered.

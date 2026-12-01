@@ -45,7 +45,7 @@ python backend/tools/import_cave_minimap.py --server Legion --source /path/to/Me
   --destination .local/terrain
 ```
 
-Keep the tiles in the private backend directory. The World, character and dashboard Live maps show available terrain behind their markers. Each importer refreshes its matched terrain for that server. Cave regions without a verified native mapping can still be added as calibrated manifest entries. Restart the API after changing the manifest. [Terrain API and manifest](docs/api.md#private-2d-terrain) · [Pillow DDS support](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html#dds)
+Keep the tiles in the private backend directory. The World, character and dashboard Live maps choose terrain from the reporter’s server, position, native region and floor height. A prepared asset set is shared by every character on its matching server. Each importer refreshes that server’s verified terrain. Cave regions without a verified native mapping can still be added as calibrated manifest entries. Restart the API after changing the manifest. [Terrain API and manifest](docs/api.md#private-2d-terrain) · [Pillow DDS support](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html#dds)
 
 ### Configure monster spawn locations
 
@@ -177,7 +177,7 @@ python backend/tools/import_item_art.py --server Legion --catalog /path/to/Legio
 SROSTER_ITEM_ART="$PWD/.local/item-art" cargo run --manifest-path backend/Cargo.toml
 ```
 
-The API reads the prepared art on restart. Matched icons appear in private item rows, cards, downloaded pictures and the stream overlay preview. Add `--public` when importing an art set authorized for public use to include its icons in newly published item pictures and live OBS drop cards. The importer updates the chosen server and preserves other configured servers. [Item art API](docs/api.md#native-item-art) · [phBot inventory guide](https://guide.phbot.org/phbot/inventory)
+The API reads the prepared art on restart. Characters automatically resolve icons against their reported server, native model and item identity. A catalog-backed rare item gets a gold accent on its icon. Matched icons appear in private item rows, cards, downloaded pictures and the stream overlay preview. Add `--public` when importing an art set authorized for public use to include its icons in newly published item pictures and live OBS drop cards. The importer updates the chosen server and preserves other configured servers. [Item art API](docs/api.md#native-item-art) · [phBot inventory guide](https://guide.phbot.org/phbot/inventory)
 
 ## Browse and share layouts
 
