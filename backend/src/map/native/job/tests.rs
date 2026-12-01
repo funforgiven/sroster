@@ -32,7 +32,8 @@ fn configured(root: &Path) -> Arc<Planner> {
     // No external interpreter is needed for this fixture.
     Arc::new(Planner::from_settings(Settings {
         python: ferries.clone(), planner: ferries.clone(),
-        datasets: vec![DatasetSettings { server: "Legion".into(), client_assets: root.into(), ferries, teleports: Some(teleports) }],
+        datasets: vec![DatasetSettings { server: "Legion".into(), client_assets: root.into(),
+            ferries: Some(ferries), teleports: Some(teleports), caves: None }],
     }).unwrap())
 }
 
@@ -233,4 +234,96 @@ async fn any_itinerary_validates_transport_and_level_from_the_current_report() {
     let status = request(&api, Some(&viewer), &format!("/api/characters/1/routes/calculations/{id}"), None, false).await.1;
     assert_eq!(status["status"], "cancelled");
     assert!(status["script"].is_null());
+}
+
+#[tokio::test]
+async fn cave_itineraries_are_scoped_to_the_current_cave_and_keep_the_selected_floor() {
+    let (root, mut app, viewer) = fixture().await;
+    let caves = root.path().join("caves.json");
+    std::fs::write(&caves, json!({"version":1,"server":"Legion","locale":"vSRO","regions":[32769,32770]}).to_string()).unwrap();
+    let settings = || Settings {
+        python: caves.clone(), planner: caves.clone(),
+        datasets: vec![DatasetSettings { server: "Legion".into(), client_assets: root.path().into(),
+            ferries: None, teleports: None, caves: Some(caves.clone()) }],
+    };
+    let mut wrong_server = settings();
+    wrong_server.datasets[0].server = "Another server".into();
+    assert!(Planner::from_settings(wrong_server).is_err());
+    let planner = Arc::new(Planner::from_settings(settings()).unwrap());
+    app.job_routes = Some(planner.clone());
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [json!({
+            "region":32769,"x":-24378.0,"y":2,"z":0,"radius":60,"game_session":"in-cave","route_walk":true
+        }).to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let caps = "/api/characters/1/routes/capabilities";
+    assert_eq!(request(&api, None, caps, None, false).await.0, 401);
+    assert_eq!(request(&api, Some(&viewer), caps, None, false).await.1,
+        json!({"job_ferries":false,"outdoor_walking":false,"outdoor_teleports":false,"cave_walking":true}));
+    let calculate = "/api/characters/1/routes/calculate";
+    let id = Uuid::new_v4();
+    let route = json!({"request_id":id,"mode":"walking",
+        "itinerary":{"start":{"region":32769,"x":-24377,"y":2,"z":null},
+            "stops":[{"region":32769,"x":-24372,"y":3,"z":14}],"training":{"radius":null}},
+        "destination":{"region":32769,"x":-24368,"y":2}
+    });
+    let mut wrong_stop = route.clone();
+    wrong_stop["itinerary"]["stops"][0]["region"] = json!(32770);
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(wrong_stop), true).await.0, 409);
+    let mut wrong_mode = route.clone();
+    wrong_mode["mode"] = json!("allow_teleports");
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(wrong_mode), true).await.0, 409);
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(route.clone()), false).await.0, 403);
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(route.clone()), true).await.0, 202);
+    assert!(publisher(&api, &credential, "/v1/routes/next", json!({"server":"Legion","name":"Blade"})).await.1["route"].is_null());
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert_eq!(claimed.start.xy(), [-24377.0, 2.0]);
+    assert_eq!(claimed.start.cave_region(), Some(32769));
+    assert_eq!(claimed.start.z, None);
+    let script = "walk,32769,-24377,2,0\nwalk,32769,-24372,3,14\nwalk,32769,-24368,2,14";
+    let output = |job: &Pending, script: String| planner.outcome(job, Some(WorkerReply { status: Outcome::Ready, script: Some(script) }));
+    for invalid in [
+        script.replacen("walk,32769,-24372", "walk,32770,-24372", 1),
+        script.replacen("-24372,3,14", "-24372,3,0", 1),
+        script.replacen("walk,32769,-24377", "walk,-24377", 1),
+        format!("{script}\nwait,1000"),
+    ] {
+        assert_eq!(output(&claimed, invalid).state, "unavailable");
+    }
+    let stored = output(&claimed, script.into());
+    complete(&app, claimed, stored).await.unwrap();
+    let path = format!("/api/characters/1/routes/calculations/{id}");
+    let result = request(&api, Some(&viewer), &path, None, false).await.1;
+    assert_eq!(result["script"], script);
+    assert_eq!(result["preview"]["legs"][0][1]["region"], 32769);
+    assert_eq!(result["preview"]["training"]["radius"], 60);
+
+    app.db(|db| {
+        db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
+        Ok(())
+    }).await.unwrap();
+    let id = Uuid::new_v4();
+    let mut next = route;
+    next["request_id"] = json!(id);
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(next), true).await.0, 202);
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.region',32770) WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let stored = output(&claimed, script.into());
+    complete(&app, claimed, stored).await.unwrap();
+    let path = format!("/api/characters/1/routes/calculations/{id}");
+    assert_eq!(request(&api, Some(&viewer), &path, None, false).await.1["status"], "cancelled");
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(request(&api, Some(&viewer), caps, None, false).await.0, 404);
+    assert_eq!(request(&api, Some(&viewer), &path, None, false).await.0, 404);
 }

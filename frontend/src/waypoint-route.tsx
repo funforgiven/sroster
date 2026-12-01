@@ -11,11 +11,11 @@ import { calculationStatus, useRouteCalculation } from "./native-route";
 import type { RoutePreview } from "./route-preview";
 
 export function WaypointRoute({
-  character, region, origin, editor, onClear, onFit, busy, outdoor, outdoorTeleports, jobFerries, style, setStyle, onUse,
+  character, region, origin, editor, onClear, onFit, busy, walking, outdoorTeleports, jobFerries, style, setStyle, onUse,
 }: {
   character: number; region: number; origin: Coordinates; editor: WaypointEditor;
   onClear: () => void; onFit: () => void;
-  busy: boolean; outdoor: boolean; outdoorTeleports: boolean; jobFerries: boolean;
+  busy: boolean; walking: boolean; outdoorTeleports: boolean; jobFerries: boolean;
   style: WaypointStyle; setStyle: (style: WaypointStyle) => void;
   onUse: (script: string, preview: RoutePreview) => void;
 }) {
@@ -32,7 +32,7 @@ export function WaypointRoute({
       post<{ script: string; preview: RoutePreview }>(`/api/characters/${character}/routes/draft`, csrf ?? "", body)
         .then((result) => ({ ...result, snapshot })),
   });
-  const routed = style !== "manual" ? routedDraft(current) : null;
+  const routed = style !== "manual" ? routedDraft(current, region) : null;
   const samePlan = attempt?.snapshot === current && attempt.style === style;
   const solved = samePlan && calculation.create.data?.request.request_id === attempt?.id
     && calculation.result.isSuccess && calculation.status === "ready" ? calculation.result.data : null;
@@ -41,7 +41,7 @@ export function WaypointRoute({
   return <section className="stack" lang={locale} aria-label={t("editWaypoints")}>
     <h3>{t("waypoints")}</h3>
     <p>{t("waypointHelp")}</p>
-    {outdoor && <label>{t("mode")} <select value={style} onChange={(event) => setStyle(event.target.value as WaypointStyle)}>
+    {walking && <label>{t("mode")} <select value={style} onChange={(event) => setStyle(event.target.value as WaypointStyle)}>
       {outdoorTeleports && <option value="allow_teleports">{t("allowTeleports")}</option>}
       <option value="walking">{t("walking")}</option>
       {jobFerries && <option value="job_ferries">{t("jobFerries")}</option>}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inMapArea, outdoorRegion, walkingDestinationRegion } from "../src/lib/map-coordinates.ts";
+import { inMapArea, itineraryRegion, outdoorRegion, walkingDestinationRegion } from "../src/lib/map-coordinates.ts";
 
 test("the native outdoor grid includes a matching adjacent section at its boundary", () => {
   const focus = { region: 25000, x: 6527.9, y: 1095 };
@@ -35,4 +35,12 @@ test("native walking resolves the destination section only from a verified outdo
   const cave = { region: 32769, x: -24247.2, y: -166.8 };
   assert.equal(walkingDestinationRegion(cave, 6528, 1095, true), 32769);
   assert.equal(walkingDestinationRegion({ ...origin, region: 3 }, 6528, 1095, true), 3);
+});
+
+test("edited itineraries keep the current cave region for every entered point", () => {
+  assert.equal(itineraryRegion(32769, -24378, 2), 32769);
+  assert.equal(itineraryRegion(32770, 6528, 1095), 32770);
+  assert.equal(itineraryRegion(32769, Infinity, 0), null);
+  assert.equal(itineraryRegion(32769, 0, -1_000_001), null);
+  assert.equal(itineraryRegion(25000, 6528, 1095), 25001);
 });

@@ -85,7 +85,7 @@ To enable Job mode in the local API and map, save a private configuration file w
 }
 ```
 
-Set `SROSTER_JOB_ROUTE_CONFIG` to the configuration file when starting the API. Restart the API after updating the configuration or a route catalog. The route selector offers **Job (ferries, no town gates)** for a fresh outdoor character backed by a matching dataset. [Job route API](docs/api.md#outdoor-job-route-search)
+Set `SROSTER_JOB_ROUTE_CONFIG` to the configuration file when starting the API. Restart the API after updating the configuration or a route catalog. The optional `ferries` field enables **Job (ferries, no town gates)** for a fresh outdoor character backed by a matching dataset. [Job route API](docs/api.md#outdoor-job-route-search)
 
 The waypoint editor offers calculated Walking and Job routes for configured outdoor characters. Edit the start, add or reorder stops, and leave the height blank to use a reachable surface. **Follow waypoints directly** builds a script from the entered points. The CLI takes ordered `--stop X Y [Z]` arguments and a `--walking-only` switch. [Waypoint calculation API](docs/api.md#outdoor-waypoint-calculations)
 
@@ -104,6 +104,12 @@ python backend/tools/route_dungeon.py /path/to/exported-Data 0x8001
 ```
 
 Preserve the native paths and use the export for the exact server. The inspector requires the selected file’s authored region to agree with the enabled table entry. [Cave definition source](docs/api.md#native-cave-definition-source)
+
+To enable **Walking** in the cave waypoint editor, import the matching cave catalog and add its absolute path as `caves` in the server’s route dataset. Keep its `client_assets` pointed at the same export. A cave-only dataset can omit the outdoor object index and ferry catalog. [Cave waypoint API](docs/api.md#cave-waypoint-calculations)
+
+```sh
+python backend/tools/import_cave_routes.py --server Legion --source /path/to/exported-Data --destination .local/routes/Legion-caves.json
+```
 
 With the room assets exported at their original paths, use the cave walking probe to inspect height-qualified point candidates and direct legs. Supply the dungeon’s local X, Y and height in native tenths, before applying the phBot region offset. The result reports rooms with unresolved geometry or links.
 

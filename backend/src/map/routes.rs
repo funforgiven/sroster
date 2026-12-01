@@ -135,14 +135,17 @@ impl Preview {
         self.teleport_steps.iter().map(|step| (step.source.as_str(), step.destination.as_str()))
     }
 
-    pub(super) fn matches_outdoor_itinerary(
-        &self, start: ([f64; 2], Option<f64>),
+    pub(super) fn matches_itinerary(
+        &self, cave: Option<u16>, start: ([f64; 2], Option<f64>),
         stops: impl Iterator<Item = ([f64; 2], Option<f64>)>,
         end: ([f64; 2], Option<f64>),
     ) -> bool {
         let Some(first) = self.legs.first().and_then(|leg| leg.first()) else { return false };
         let Some(last) = self.legs.last().and_then(|leg| leg.last()) else { return false };
-        // The outdoor solver projects explicit heights to a standing surface
+        if cave.is_some() && (self.legs.len() != 1 || self.wait_ms > 0 || self.teleports > 0) {
+            return false;
+        }
+        // The solver projects explicit heights to a standing surface
         // up to two world units away. The remaining tolerance is script rounding.
         let matches = |p: &Point, ([x, y], z): ([f64; 2], Option<f64>)| {
             (p.x - x).abs() <= 0.001 && (p.y - y).abs() <= 0.001
@@ -153,7 +156,7 @@ impl Preview {
         }
         let mut stops = stops.peekable();
         for point in self.legs.iter().flatten() {
-            if point.region.is_some() || super::coordinates::outdoor_region(point.x, point.y).is_none() {
+            if point.region != cave || (cave.is_none() && super::coordinates::outdoor_region(point.x, point.y).is_none()) {
                 return false;
             }
             while stops.next_if(|&stop| matches(point, stop)).is_some() {}

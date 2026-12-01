@@ -457,7 +457,13 @@ Across the 23 matching Legion cave definitions, 157,710 native floor triangles h
 
 The 27 placed collision props in the matching definitions resolve to three BSR resources with empty navigation mesh paths, paired collision boxes and no matrix. Their placements are in dungeon coordinates. The probe checks those bounds for each walking segment and preserves uncertainty about opened or moved props. In the final pass compare an overlapping lower and upper floor, a rotated cross-room doorway in each direction, a leg beside a stone, the same leg through its bounds, an opened door, and a native connection with unmatched rims.
 
-The private route worker now uses that geometry for edited starts and ordered waypoints within one cave. It preserves a reachable floor through automatic-height stops and retains the cave region in the phBot script. Add the scoped API and browser entry point next. In the final pass compare the exported walk lines with live phBot in an authorized cave region, exercise overlap with explicit and automatic heights, and record routes that need a transition outside the one-region solver.
+The private route worker uses that geometry for edited starts and ordered waypoints within one cave. It preserves a reachable floor through automatic-height stops and retains the cave region in the phBot script. In the final pass compare the exported walk lines with live phBot in an authorized cave region, exercise overlap with explicit and automatic heights, and record routes that need a transition outside the one-region solver.
+
+#### Cave waypoint API and editor — 2026-12-01
+
+The cave catalog importer qualifies enabled native regions with a matching definition and usable room geometry. The signed-in character’s fresh position and exact region determine whether Walking is offered. The World, character and Live editors use the same scoped API and accept automatic or explicit heights. Axum checks the worker’s regional walk leg and rechecks scope before retaining it. Regression fixtures cover cave-only configuration, a different configured region, a wrong floor, a mixed script, a move while pending, CSRF, access loss, and a later read using the result ID. [Cave waypoint API](docs/api.md#cave-waypoint-calculations)
+
+In the final pass import the authorized Legion cave assets, compare the populated editor across the three maps and exercise a placed start, reordered stops, explicit and automatic floor heights, radius, save and download. Leave the cave before claim and before completion, revoke an open reader’s grant, try a stale report and empty geometry, and compare with the direct phBot route from the same starting point. Transitions across cave regions, runtime doors and the two native map aliases remain open.
 
 #### Native item art — 2026-12-01
 

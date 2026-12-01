@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context, ensure};
 use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::{io::AsyncReadExt, process::Command, sync::Semaphore};
 
 use super::{Destination, Itinerary, Outcome, Scope, outdoor_region, routes, scope};
@@ -38,8 +38,26 @@ struct Settings {
 struct DatasetSettings {
     server: String,
     client_assets: PathBuf,
-    ferries: PathBuf,
+    ferries: Option<PathBuf>,
     teleports: Option<PathBuf>,
+    caves: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaveManifest {
+    version: u8,
+    server: String,
+    locale: String,
+    regions: Vec<u16>,
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct Capabilities {
+    job_ferries: bool,
+    outdoor_walking: bool,
+    outdoor_teleports: bool,
+    cave_walking: bool,
 }
 
 #[derive(Deserialize)]
@@ -97,8 +115,10 @@ struct TeleportCatalog {
 
 struct Dataset {
     assets: PathBuf,
-    ferries: TeleportCatalog,
+    outdoor: bool,
+    ferries: Option<TeleportCatalog>,
     teleports: Option<TeleportCatalog>,
+    caves: BTreeSet<u16>,
 }
 
 pub(crate) struct Planner {
@@ -133,17 +153,35 @@ fn gate_code(raw: &str) -> bool {
 
 impl Dataset {
     fn has_section(&self, region: u16) -> bool {
-        self.assets.join(format!("navmesh/nv_{region:04x}.nvm")).is_file()
+        self.outdoor && self.assets.join(format!("navmesh/nv_{region:04x}.nvm")).is_file()
     }
 
     fn load(settings: DatasetSettings) -> anyhow::Result<Self> {
-        ensure!(label(&settings.server, 120), "Invalid Job route server name");
-        ensure!(settings.client_assets.is_absolute(), "Use absolute paths for outdoor route assets");
+        ensure!(label(&settings.server, 120), "Invalid route dataset server name");
+        ensure!(settings.client_assets.is_absolute(), "Use absolute paths for native route assets");
         let assets = settings.client_assets.canonicalize()?;
-        ensure!(assets.join("navmesh/object.ifo").is_file(), "Job route object index is missing");
-        let ferries = TeleportCatalog::load(&settings.ferries, &settings.server, false)?;
+        ensure!(assets.is_dir(), "Native route asset directory is missing");
+        let outdoor = assets.join("navmesh/object.ifo").is_file();
+        ensure!(outdoor || settings.ferries.is_none() && settings.teleports.is_none(), "Outdoor route object index is missing");
+        let ferries = settings.ferries.as_deref().map(|path| TeleportCatalog::load(path, &settings.server, false)).transpose()?;
         let teleports = settings.teleports.as_deref().map(|path| TeleportCatalog::load(path, &settings.server, true)).transpose()?;
-        Ok(Self { assets, ferries, teleports })
+        let caves = settings.caves.as_deref().map(|path| CaveManifest::load(path, &settings.server)).transpose()?.unwrap_or_default();
+        ensure!(outdoor || !caves.is_empty(), "Configure outdoor or cave route geometry");
+        Ok(Self { assets, outdoor, ferries, teleports, caves })
+    }
+}
+
+impl CaveManifest {
+    fn load(path: &Path, server: &str) -> anyhow::Result<BTreeSet<u16>> {
+        ensure!(path.is_absolute(), "Use an absolute path for the cave manifest");
+        let manifest: Self = read_json(path)?;
+        ensure!(manifest.version == 1 && manifest.locale == "vSRO" && manifest.server == server,
+            "The cave manifest must match its configured server");
+        let count = manifest.regions.len();
+        let regions = manifest.regions.into_iter().collect::<BTreeSet<_>>();
+        ensure!(count > 0 && regions.len() == count && regions.iter().all(|&region| region >= 0x8000),
+            "Invalid or duplicate cave region");
+        Ok(regions)
     }
 }
 
@@ -221,20 +259,34 @@ impl Planner {
         Ok(Self { python, script, datasets, slots: Arc::new(Semaphore::new(2)) })
     }
 
-    pub(super) fn available(&self, scope: &Scope) -> bool {
-        outdoor_start(scope).and_then(|[x, y, _]| outdoor_region(x, y))
-            .is_some_and(|region| self.datasets.get(&scope.server).is_some_and(|data| data.has_section(region)))
-    }
-
-    pub(super) fn available_teleports(&self, scope: &Scope) -> bool {
-        self.available(scope) && self.datasets[&scope.server].teleports.is_some()
+    pub(super) fn capabilities(&self, scope: &Scope) -> Capabilities {
+        let Some(start) = live_start(scope) else { return Capabilities::default() };
+        let Some(dataset) = self.datasets.get(&scope.server) else { return Capabilities::default() };
+        let outdoor = start.cave_region().is_none() && dataset.has_section(start.region);
+        Capabilities {
+            job_ferries: outdoor && dataset.ferries.is_some(),
+            outdoor_walking: outdoor,
+            outdoor_teleports: outdoor && dataset.teleports.is_some(),
+            cave_walking: dataset.caves.contains(&start.region),
+        }
     }
 
     pub(super) fn supports(&self, scope: &Scope, mode: &str, destination: &Destination, itinerary: Option<&Itinerary>) -> bool {
-        self.available(scope) && (mode != ANY || self.datasets[&scope.server].teleports.is_some())
-            && std::iter::once(destination).chain(itinerary.into_iter().flat_map(Itinerary::points))
-            .all(|point| outdoor_region(point.x, point.y) == Some(point.region)
-                && self.datasets[&scope.server].has_section(point.region))
+        let Some(start) = live_start(scope) else { return false };
+        let Some(dataset) = self.datasets.get(&scope.server) else { return false };
+        let mut points = std::iter::once(destination).chain(itinerary.into_iter().flat_map(Itinerary::points));
+        if let Some(region) = start.cave_region() {
+            return mode == "walking" && itinerary.is_some() && dataset.caves.contains(&region)
+                && points.all(|point| point.region == region);
+        }
+        let allowed = match mode {
+            MODE => dataset.ferries.is_some(),
+            ANY => dataset.teleports.is_some(),
+            "walking" => true,
+            _ => false,
+        };
+        allowed && dataset.has_section(start.region)
+            && points.all(|point| outdoor_region(point.x, point.y) == Some(point.region) && dataset.has_section(point.region))
     }
 
     async fn solve(&self, job: &Pending) -> Option<WorkerReply> {
@@ -246,7 +298,7 @@ impl Planner {
             .arg("--client-assets").arg(&dataset.assets)
             .arg(format!("--server={}", job.server));
         match job.mode.as_str() {
-            MODE => { command.arg("--ferries").arg(&dataset.ferries.path); }
+            MODE => { command.arg("--ferries").arg(&dataset.ferries.as_ref()?.path); }
             ANY => {
                 command.arg("--teleports").arg(&dataset.teleports.as_ref()?.path);
                 if let Some(level) = job.travel.level {
@@ -256,7 +308,13 @@ impl Planner {
                     command.arg("--without-job-transport");
                 }
             }
-            _ => { command.arg("--walking-only"); }
+            _ => {
+                if let Some(region) = job.start.cave_region() {
+                    command.arg("--cave").arg(region.to_string());
+                } else {
+                    command.arg("--walking-only");
+                }
+            }
         }
         route_point(&mut command, "--start", &job.start);
         for stop in &job.stops {
@@ -282,7 +340,7 @@ impl Planner {
         match (reply.status, reply.script) {
             (Outcome::Ready, Some(script)) => {
                 let Some(dataset) = self.datasets.get(&job.server) else { return unavailable };
-                let Some(fares) = job_fares(dataset, job, &script) else { return unavailable };
+                let Some(fares) = checked_fares(dataset, job, &script) else { return unavailable };
                 Stored { state: "ready", script: Some(script), fares }
             }
             (Outcome::NoPath, None) => Stored { state: "no_path", script: None, fares: None },
@@ -298,15 +356,19 @@ fn route_point(command: &mut Command, flag: &str, point: &Destination) {
     }
 }
 
-fn job_fares(dataset: &Dataset, job: &Pending, script: &str) -> Option<Option<String>> {
+fn checked_fares(dataset: &Dataset, job: &Pending, script: &str) -> Option<Option<String>> {
     let mut preview = routes::parse(script).ok()?;
     if !preview.is_native_route(matches!(job.mode.as_str(), MODE | ANY))
-        || !preview.matches_outdoor_itinerary(job.start.position(), job.stops.iter().map(Destination::position),
+        || !preview.matches_itinerary(job.start.cave_region(), job.start.position(), job.stops.iter().map(Destination::position),
             job.destination.position())
     {
         return None;
     }
-    let catalog = if job.mode == ANY { dataset.teleports.as_ref()? } else { &dataset.ferries };
+    let catalog = match job.mode.as_str() {
+        ANY => dataset.teleports.as_ref(),
+        MODE => dataset.ferries.as_ref(),
+        _ => return Some(None),
+    }?;
     let fares = preview.teleport_pairs().map(|(source, target)| {
         catalog.fare(source, target, &job.travel).map(Some)
     }).collect::<Option<Vec<_>>>()?;
@@ -326,13 +388,13 @@ fn travel_state(db: &Connection, actor: &Scope, character: i64) -> Result<Travel
     Ok(TravelState { level, transport })
 }
 
-fn outdoor_start(scope: &Scope) -> Option<[f64; 3]> {
-    let x = scope.report["x"].as_f64()?;
-    let y = scope.report["y"].as_f64()?;
-    let z = scope.report["z"].as_f64()?;
-    let region = u16::try_from(scope.report["region"].as_u64()?).ok()?;
-    (scope.age <= ONLINE_SECONDS && z.is_finite() && z.abs() <= 1_000_000.
-        && outdoor_region(x, y) == Some(region)).then_some([x, y, z])
+fn live_start(scope: &Scope) -> Option<Destination> {
+    let start = Destination {
+        x: scope.report["x"].as_f64()?, y: scope.report["y"].as_f64()?, z: Some(scope.report["z"].as_f64()?),
+        region: u16::try_from(scope.report["region"].as_u64()?).ok()?,
+    };
+    (scope.age <= ONLINE_SECONDS && start.valid_coordinates()
+        && (start.cave_region().is_some() || outdoor_region(start.x, start.y) == Some(start.region))).then_some(start)
 }
 
 struct Pending {
@@ -389,9 +451,8 @@ async fn claim(app: &App, planner: Arc<Planner>) -> Result<Option<Pending>> {
                 || !planner.supports(&current, &mode, &destination, itinerary.as_ref()) {
                 return None;
             }
-            let [x, y, z] = outdoor_start(&current)?;
             let plan = itinerary.unwrap_or_default();
-            let start = plan.start.unwrap_or(Destination { region: outdoor_region(x, y)?, x, y, z: Some(z) });
+            let start = plan.start.or_else(|| live_start(&current))?;
             Some(Pending {
                 id: id.clone(), actor, character, installation, account, server: current.server, mode, start, travel,
                 stops: plan.stops, destination, session: current.report["game_session"].as_str().map(str::to_owned),
@@ -414,7 +475,7 @@ async fn complete(app: &App, job: Pending, output: Stored) -> Result<()> {
         let valid = if let Some(current) = scope(&tx, job.actor, job.character)? {
             current.installation == job.installation && current.account == job.account && current.server == job.server
                 && current.report["game_session"].as_str() == job.session.as_deref()
-                && outdoor_start(&current).is_some()
+                && live_start(&current).is_some_and(|start| start.cave_region() == job.start.cave_region())
                 && (job.mode != ANY || travel_state(&tx, &current, job.character)? == job.travel)
         } else { false };
         let output = if valid { output } else { Stored { state: "cancelled", script: None, fares: None } };

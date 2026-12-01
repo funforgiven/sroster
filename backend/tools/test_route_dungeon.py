@@ -1,10 +1,13 @@
+import json
 from pathlib import Path, PurePosixPath
 from struct import pack
 from tempfile import TemporaryDirectory
 import unittest
 
+from import_cave_routes import import_cave_routes
 from route_dungeon import decode_dungeon, read_dungeon
 from route_objects import ObjectCatalog
+from test_route_objects import mesh_bytes, reference
 
 
 def text(value):
@@ -69,3 +72,25 @@ class DungeonTests(unittest.TestCase):
             decode_dungeon(raw, 32772)
         with self.assertRaisesRegex(ValueError, "truncated native navigation data"):
             decode_dungeon(raw[:-1], 32769)
+
+    def test_manifest_qualifies_matching_regions_with_known_room_geometry(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            cave_dir, resources = root / "dungeon", root / "res" / "dungeon"
+            cave_dir.mkdir()
+            resources.mkdir(parents=True)
+            (cave_dir / "dungeoninfo.txt").write_text(
+                '1\t1\t"dungeon\\main.dof"\n1\t2\t"dungeon\\alias.dof"\n'
+                '1\t3\t"dungeon\\missing.dof"\n0\t4\t"dungeon\\disabled.dof"\n',
+                encoding="ascii",
+            )
+            (cave_dir / "main.dof").write_bytes(definition(32769))
+            (cave_dir / "alias.dof").write_bytes(definition(32769))
+            (cave_dir / "disabled.dof").write_bytes(definition(32772))
+            (resources / "stairs.bsr").write_bytes(reference(b"JMXVRES 0109", 40, "floor.bms"))
+            (root / "floor.bms").write_bytes(mesh_bytes())
+            manifest = root / "private" / "caves.json"
+            self.assertEqual(import_cave_routes("Legion", root, manifest), (1, 2))
+            self.assertEqual(json.loads(manifest.read_text()), {
+                "version": 1, "server": "Legion", "locale": "vSRO", "regions": [32769],
+            })

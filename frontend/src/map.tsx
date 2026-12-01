@@ -133,25 +133,26 @@ function Scene({
     world: (x: number, y: number) => Coordinates; x: number; y: number } | null>(null);
   const moved = useRef(false);
   const session = useSession();
-  const canInspectJob =
+  const canInspectRoutes =
     focus.online && !!session.data?.user && !session.data.user.locked &&
-    outdoorRegion(focus.x, focus.y) === focus.region && typeof focus.z === "number";
+    (focus.region >= 0x8000 || outdoorRegion(focus.x, focus.y) === focus.region) && typeof focus.z === "number";
   const routeCapabilities = useQuery({
     queryKey: ["route-capabilities", focus.id, focus.server, focus.region],
-    enabled: canInspectJob,
-    queryFn: () => api<{ job_ferries: boolean; outdoor_walking: boolean; outdoor_teleports: boolean }>(`/api/characters/${focus.id}/routes/capabilities`),
+    enabled: canInspectRoutes,
+    queryFn: () => api<{ job_ferries: boolean; outdoor_walking: boolean; outdoor_teleports: boolean; cave_walking: boolean }>(`/api/characters/${focus.id}/routes/capabilities`),
     meta: { characterAccess: true },
     staleTime: 30_000,
     retry: false,
   });
-  const jobFerries = canInspectJob && routeCapabilities.data?.job_ferries === true && !routeCapabilities.isError;
-  const outdoorWalking = canInspectJob && routeCapabilities.data?.outdoor_walking === true && !routeCapabilities.isError;
-  const outdoorTeleports = canInspectJob && routeCapabilities.data?.outdoor_teleports === true && !routeCapabilities.isError;
+  const modes = canInspectRoutes && !routeCapabilities.isError ? routeCapabilities.data : undefined;
+  const jobFerries = modes?.job_ferries === true;
+  const waypointWalking = modes?.outdoor_walking === true || modes?.cave_walking === true;
+  const outdoorTeleports = modes?.outdoor_teleports === true;
   const [preferredWaypointStyle, setPreferredWaypointStyle] = useState<WaypointStyle | null>(null);
-  const waypointStyle = preferredWaypointStyle === "manual" || preferredWaypointStyle === "walking" && outdoorWalking
+  const waypointStyle = preferredWaypointStyle === "manual" || preferredWaypointStyle === "walking" && waypointWalking
     || preferredWaypointStyle === "job_ferries" && jobFerries
     || preferredWaypointStyle === "allow_teleports" && outdoorTeleports
-    ? preferredWaypointStyle : outdoorWalking ? "walking" : "manual";
+    ? preferredWaypointStyle : waypointWalking ? "walking" : "manual";
   function placeWaypoint(target: Placement, point: Coordinates, before?: string) {
     editor.place(target, point, before, waypointStyle !== "manual");
   }
@@ -814,7 +815,7 @@ function Scene({
         character={focus.id}
         fromWaypoints={preview?.source != null}
         waypoints={planning ? { region: focus.region, origin, editor, style: waypointStyle, setStyle: setWaypointStyle,
-          outdoor: outdoorWalking, outdoorTeleports, jobFerries, onFit: () => center("waypoints"),
+          walking: waypointWalking, outdoorTeleports, jobFerries, onFit: () => center("waypoints"),
           onClear: () => { editor.clear(); setPicking(null); setContext(null); } } : undefined}
         native={
           canCalculate

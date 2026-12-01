@@ -53,6 +53,7 @@ impl Destination {
 
     fn xy(&self) -> [f64; 2] { [self.x, self.y] }
     fn position(&self) -> ([f64; 2], Option<f64>) { (self.xy(), self.z) }
+    fn cave_region(&self) -> Option<u16> { (self.region >= 0x8000).then_some(self.region) }
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -135,9 +136,7 @@ pub async fn capabilities(
     let planner = app.job_routes.clone();
     app.db(move |db| {
         let scope = scope(db, actor, character)?.ok_or_else(unavailable)?;
-        let available = planner.as_ref().is_some_and(|planner| planner.available(&scope));
-        let teleports = planner.as_ref().is_some_and(|planner| planner.available_teleports(&scope));
-        Ok(Json(json!({"job_ferries": available, "outdoor_walking": available, "outdoor_teleports": teleports})))
+        Ok(Json(json!(planner.as_ref().map(|p| p.capabilities(&scope)).unwrap_or_default())))
     }).await
 }
 
@@ -155,7 +154,7 @@ pub async fn queue(
     }
     if let Some(itinerary) = &input.itinerary {
         if !itinerary.valid_coordinates() {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "Use a valid outdoor start, up to 30 stops and a training radius from 0 to 1000."));
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Use a valid start, up to 30 stops and a training radius from 0 to 1000."));
         }
     }
     let request = input.request_id.to_string();
@@ -180,7 +179,7 @@ pub async fn queue(
         }
         if local {
             if !planner.is_some_and(|planner| planner.supports(&scope, mode, &input.destination, input.itinerary.as_ref())) {
-                return Err(ApiError(StatusCode::CONFLICT, "Outdoor routing is unavailable for this character or one of the waypoints."));
+                return Err(ApiError(StatusCode::CONFLICT, "Waypoint routing is unavailable for this character, mode or region."));
             }
         } else if !scope.supports(mode, &input.destination) {
             return Err(ApiError(StatusCode::CONFLICT,"This live publisher does not offer that route mode in the requested region."));

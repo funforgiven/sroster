@@ -33,3 +33,8 @@ export function walkingDestinationRegion(origin: RegionPosition, x: number, y: n
   if (worldWalking && outdoorRegion(origin.x, origin.y) === origin.region) return outdoorRegion(x, y);
   return origin.region;
 }
+
+export function itineraryRegion(focusRegion: number, x: number, y: number): number | null {
+  if (![x, y].every((value) => Number.isFinite(value) && Math.abs(value) <= 1_000_000)) return null;
+  return focusRegion >= 0x8000 ? focusRegion : outdoorRegion(x, y);
+}

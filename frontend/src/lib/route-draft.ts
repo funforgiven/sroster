@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { outdoorRegion } from "./map-coordinates";
+import { itineraryRegion } from "./map-coordinates";
 
 export type Coordinates = { x: number; y: number; z: number };
 export type WaypointDraft = { id: string; x: string; y: string; z: string };
@@ -41,12 +41,12 @@ export function draftRequest(region: number, plan: WaypointPlan): DraftRequest |
     ...(plan.training ? { training: { radius } } : {}) };
 }
 
-export function routedDraft(plan: WaypointPlan): { destination: RoutePoint; itinerary: RouteItinerary } | null {
+export function routedDraft(plan: WaypointPlan, focusRegion: number): { destination: RoutePoint; itinerary: RouteItinerary } | null {
   if (!plan.destination) return null;
   const points = orderedPoints(plan).map((point): RoutePoint | null => {
     if (!point.x.trim() || !point.y.trim()) return null;
     const x = Number(point.x), y = Number(point.y), z = point.z.trim() ? Number(point.z) : null;
-    const region = outdoorRegion(x, y);
+    const region = itineraryRegion(focusRegion, x, y);
     if (region === null || z !== null && (!Number.isFinite(z) || Math.abs(z) > 1_000_000)) return null;
     return { x, y, z, region };
   });

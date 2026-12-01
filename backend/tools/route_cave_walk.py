@@ -131,7 +131,7 @@ class WalkingDungeon:
         for index, block in enumerate(dungeon.blocks):
             try:
                 mesh = catalog.mesh_reference(block.asset)
-                if mesh is None or not mesh.triangles:
+                if mesh is None or not any(triangle.flags == 0 for triangle in mesh.triangles):
                     continue
                 obstacle_list = tuple(obstacle_boxes(block, catalog))
             except (OSError, ValueError):
