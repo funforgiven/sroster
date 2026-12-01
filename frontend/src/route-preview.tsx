@@ -3,11 +3,13 @@ import { useMutation } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 import { useSession } from "./lib/session";
-import { copyFor, useLocale } from "./lib/locale";
+import { useCopy, useLocale } from "./lib/locale";
+import { mapPointFormatter } from "./lib/map-copy";
 import { RouteLibrary, type FareSource } from "./route-library";
 import { NativeRoute } from "./native-route";
 import { WaypointRoute } from "./waypoint-route";
 import type { WaypointPlan } from "./lib/route-draft";
+import { routeCopy } from "./lib/route-copy";
 
 type Waypoint = { line: number; x: number; y: number; z: number; region?: number };
 type TeleportStep = {
@@ -16,17 +18,6 @@ type TeleportStep = {
   destination: string;
   fare: { gold: number; source_name?: string; destination_name?: string } | null;
 };
-const routeCopy = {
-  estimate: ["{amount} gold estimated", "Tahmini {amount} altın", "Geschätzt {amount} Gold", "{amount} de oro estimado", "{amount} de ouro estimado"],
-  unknownTotal: ["Teleport fare unknown", "Işınlanma ücreti bilinmiyor", "Teleportkosten unbekannt", "Coste de teletransporte desconocido", "Custo de teleporte desconhecido"],
-  fares: ["Teleport fares", "Işınlanma ücretleri", "Teleportkosten", "Costes de teletransporte", "Custos de teleporte"],
-  gold: ["{amount} gold", "{amount} altın", "{amount} Gold", "{amount} de oro", "{amount} de ouro"],
-  unknown: ["Fare unknown", "Ücret bilinmiyor", "Kosten unbekannt", "Coste desconocido", "Custo desconhecido"],
-  observed: ["Estimated on {date}", "{date} tarihinde tahmin edildi", "Geschätzt am {date}", "Estimación del {date}", "Estimativa de {date}"],
-  reverse: ["Reverse route", "Rotayı ters çevir", "Route umkehren", "Invertir ruta", "Inverter rota"],
-  undoReverse: ["Undo reverse", "Ters çevirmeyi geri al", "Umkehr rückgängig machen", "Deshacer inversión", "Desfazer inversão"],
-} as const;
-
 export type RoutePreview = {
   legs: Waypoint[][];
   distance: number;
@@ -63,8 +54,8 @@ export function RouteScript({
 }) {
   const session = useSession();
   const locale = useLocale();
-  const t = copyFor(routeCopy, locale);
-  const [copyStatus, setCopyStatus] = useState("");
+  const t = useCopy(routeCopy);
+  const [copyStatus, setCopyStatus] = useState<"copied" | "copyUnavailable" | null>(null);
   const [beforeReverse, setBeforeReverse] = useState<{ script: string; preview: RoutePreview } | null>(null);
   const url = `/api/characters/${character}/routes`;
   const preview = useMutation({
@@ -96,7 +87,7 @@ export function RouteScript({
   }
   function show(source: string | number) {
     onPreview(null);
-    setCopyStatus("");
+    setCopyStatus(null);
     setBeforeReverse(null);
     reverse.reset();
     preview.mutate(source, {
@@ -108,7 +99,7 @@ export function RouteScript({
     preview.reset();
     reverse.reset();
     onPreview(null);
-    setCopyStatus("");
+    setCopyStatus(null);
     setBeforeReverse(null);
   }
   function download() {
@@ -124,7 +115,7 @@ export function RouteScript({
   function useGenerated(text: string, next: RoutePreview, source?: WaypointPlan) {
     preview.reset();
     reverse.reset();
-    setCopyStatus("");
+    setCopyStatus(null);
     setBeforeReverse(null);
     publishPreview(text, next, source);
   }
@@ -132,7 +123,7 @@ export function RouteScript({
     if (!route) return;
     reverse.mutate({ script, fare_source: route.fare_estimate?.source }, {
       onSuccess: (next) => {
-        setCopyStatus("");
+        setCopyStatus(null);
         setBeforeReverse({ script, preview: route });
         publishPreview(next.script, next.preview);
       },
@@ -142,8 +133,8 @@ export function RouteScript({
     if (beforeReverse) useGenerated(beforeReverse.script, beforeReverse.preview);
   }
   return (
-    <details className="route-script" open={waypoints ? true : undefined}>
-      <summary>Route script</summary>
+    <details className="route-script" open={waypoints ? true : undefined} lang={locale}>
+      <summary>{t("script")}</summary>
       {waypoints && <WaypointRoute {...waypoints} character={character} busy={busy}
         onUse={(text, next) => useGenerated(text, next, waypoints.editor.current)} />}
       {native && (
@@ -162,7 +153,7 @@ export function RouteScript({
         }}
       >
         <label>
-          phBot script
+          {t("botScript")}
           <textarea
             value={script}
             rows={5}
@@ -181,7 +172,7 @@ export function RouteScript({
               !script.trim() || busy || !session.data?.csrf_token
             }
           >
-            Show on map
+            {t("showOnMap")}
           </Button>
           {script && (
             <Button
@@ -190,20 +181,20 @@ export function RouteScript({
               disabled={busy}
               onClick={() => edit("")}
             >
-              Clear script
+              {t("clearScript")}
             </Button>
           )}
         </div>
       </form>
-      {(reverse.error || preview.error) && <p role="alert">{(reverse.error ?? preview.error)?.message}</p>}
+      {(reverse.error || preview.error) && <p role="alert" lang="en">{(reverse.error ?? preview.error)?.message}</p>}
       {route && (
         <>
           <p role="status">
-            {Math.round(route.distance)} units ·{" "}
-            {Math.round(route.estimated_seconds)} s estimated ·{" "}
-            {route.teleports} {route.teleports === 1 ? "teleport" : "teleports"}{" "}
-            · {route.wait_ms / 1000} s waiting{" "}
-            · {route.estimated_gold != null || route.teleports === 0
+            {t("distance", { number: Math.round(route.distance).toLocaleString(locale) })}
+            {" · "}{t("duration", { number: Math.round(route.estimated_seconds).toLocaleString(locale) })}
+            {" · "}{t(route.teleports === 1 ? "teleport" : "teleports", { number: route.teleports.toLocaleString(locale) })}
+            {" · "}{t("waiting", { number: (route.wait_ms / 1000).toLocaleString(locale) })}
+            {" · "}{route.estimated_gold != null || route.teleports === 0
               ? t("estimate", { amount: (route.estimated_gold ?? 0).toLocaleString(locale) })
               : t("unknownTotal")}
           </p>
@@ -221,17 +212,19 @@ export function RouteScript({
               ))}</ol>
             </details>
           )}
-          {route.training && <p>{route.training.radius == null ? "Active training radius unavailable"
-            : `Training radius ${route.training.radius.toLocaleString()} units`} · Destination {route.training.x}, {route.training.y}</p>}
+          {route.training && <p>{route.training.radius == null ? t("radiusUnknown")
+            : `${t("trainingRadius")} · ${t("distance", { number: route.training.radius.toLocaleString(locale) })}`}
+          {" · "}{t("destination")} · {mapPointFormatter(locale)(route.training)}</p>}
           {route.skipped_lines.length > 0 && (
             <p>
-              Unrecognized script lines skipped in preview:{" "}
-              {route.skipped_lines.join(", ")}
+              {t("skipped", { lines: new Intl.ListFormat(locale, { style: "short" }).format(
+                route.skipped_lines.map((line) => line.toLocaleString(locale)),
+              ) })}
             </p>
           )}
           <div className="actions">
             <Button variant="outline" onClick={onFit}>
-              Fit route
+              {t("fit")}
             </Button>
             {!fromWaypoints && route.skipped_lines.length === 0 && route.legs.flat().length >= 2 && (
               <Button variant="outline" onClick={reverseRoute} disabled={busy || !session.data?.csrf_token}>
@@ -246,21 +239,19 @@ export function RouteScript({
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(script);
-                  setCopyStatus("Script copied.");
+                  setCopyStatus("copied");
                 } catch {
-                  setCopyStatus(
-                    "Copy unavailable. Select the script text to copy it.",
-                  );
+                  setCopyStatus("copyUnavailable");
                 }
               }}
             >
-              Copy script
+              {t("copyScript")}
             </Button>
             <Button variant="outline" onClick={download}>
-              Download script
+              {t("downloadScript")}
             </Button>
           </div>
-          {copyStatus && <p role="status">{copyStatus}</p>}
+          {copyStatus && <p role="status">{t(copyStatus)}</p>}
         </>
       )}
       <RouteLibrary

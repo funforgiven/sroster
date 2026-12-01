@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, post } from "./lib/api";
 import { Button } from "./components/ui/button";
+import { useCopy, useLocale } from "./lib/locale";
+import { routeCopy } from "./lib/route-copy";
 import { useSession } from "./lib/session";
 
 type Entry = { id: number; name: string; created_at: number };
@@ -32,6 +34,8 @@ export function RouteLibrary({
   onLoad: (id: number) => void;
   busy: boolean;
 }) {
+  const locale = useLocale();
+  const t = useCopy(routeCopy);
   const session = useSession();
   const csrf = session.data?.csrf_token ?? "";
   const editable = !!csrf && !session.data?.user?.locked;
@@ -73,11 +77,13 @@ export function RouteLibrary({
     <details
       className="route-library"
       onToggle={(e) => setOpen(e.currentTarget.open)}
+      lang={locale}
     >
-      <summary>Saved scripts</summary>
+      <summary>{t("savedScripts")}</summary>
       {open && (
         <>
-          {library.data && <p>Your scripts for {library.data.server}</p>}
+          {library.isPending && <p role="status">{t("loadingScripts")}</p>}
+          {library.data && <p>{t("serverScripts", { server: library.data.server })}</p>}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -86,7 +92,7 @@ export function RouteLibrary({
             }}
           >
             <label>
-              Script name{" "}
+              {t("scriptName")}{" "}
               <input
                 value={name}
                 maxLength={80}
@@ -102,13 +108,13 @@ export function RouteLibrary({
               variant="outline"
               disabled={!editable || pending || !canSave || !name.trim()}
             >
-              Save script
+              {t("saveScript")}
             </Button>
           </form>
           {library.data?.scripts.length ? (
             <div className="actions">
               <label>
-                Saved script{" "}
+                {t("savedScript")}{" "}
                 <select
                   value={active?.id ?? 0}
                   disabled={pending}
@@ -118,7 +124,7 @@ export function RouteLibrary({
                     remove.reset();
                   }}
                 >
-                  <option value={0}>Choose a script</option>
+                  <option value={0}>{t("chooseScript")}</option>
                   {library.data.scripts.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -133,7 +139,7 @@ export function RouteLibrary({
                   if (active) onLoad(active.id);
                 }}
               >
-                Load script
+                {t("loadScript")}
               </Button>
               {editable &&
                 active &&
@@ -144,14 +150,14 @@ export function RouteLibrary({
                       disabled={pending}
                       onClick={() => remove.mutate(active.id)}
                     >
-                      Confirm delete
+                      {t("confirmDelete")}
                     </Button>
                     <Button
                       variant="outline"
                       disabled={pending}
                       onClick={() => setConfirm(false)}
                     >
-                      Cancel
+                      {t("cancel")}
                     </Button>
                   </>
                 ) : (
@@ -160,16 +166,16 @@ export function RouteLibrary({
                     disabled={pending}
                     onClick={() => setConfirm(true)}
                   >
-                    Delete script
+                    {t("deleteScript")}
                   </Button>
                 ))}
             </div>
           ) : (
-            library.data && <p>No saved scripts for this server.</p>
+            library.data && <p>{t("noScripts")}</p>
           )}
-          {save.isSuccess && <p role="status">Script saved.</p>}
-          {remove.isSuccess && <p role="status">Script deleted.</p>}
-          {error && <p role="alert">{error.message}</p>}
+          {save.isSuccess && <p role="status">{t("scriptSaved")}</p>}
+          {remove.isSuccess && <p role="status">{t("scriptDeleted")}</p>}
+          {error && <p role="alert" lang="en">{error.message}</p>}
         </>
       )}
     </details>

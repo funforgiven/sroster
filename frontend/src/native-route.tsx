@@ -2,7 +2,9 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
 import { walkingDestinationRegion, type RegionPosition } from "./lib/map-coordinates";
+import { routeCopy, routeStatusCopy } from "./lib/route-copy";
 import { useSession } from "./lib/session";
 import type { RoutePreview } from "./route-preview";
 
@@ -18,16 +20,6 @@ type Request = {
   mode: Mode;
   destination: { region: number; x: number; y: number; z: number };
 };
-const messages: Record<string, string> = {
-  queued: "Waiting for phBot to pick up the calculation.",
-  running: "phBot is calculating the route.",
-  ready: "Route ready.",
-  no_path: "phBot could not find a route.",
-  unavailable: "phBot could not calculate this route. Check the position and try again.",
-  cancelled: "The calculation no longer matches the live character.",
-  expired: "The calculation expired. Try again with a fresh report.",
-};
-
 export function NativeRoute({
   character,
   origin,
@@ -49,6 +41,9 @@ export function NativeRoute({
   previewBusy: boolean;
   onUse: (script: string, preview: RoutePreview) => void;
 }) {
+  const locale = useLocale();
+  const t = useCopy(routeCopy);
+  const statusText = useCopy(routeStatusCopy);
   const session = useSession();
   const csrf = session.data?.csrf_token ?? "";
   const [mode, setMode] = useState<Mode>(walking ? "walking" : "allow_teleports");
@@ -104,22 +99,22 @@ export function NativeRoute({
     create.mutate(body);
   }
   return (
-    <form className="stack" onSubmit={submit}>
-      <h3>Calculate from current position</h3>
+    <form className="stack" onSubmit={submit} lang={locale}>
+      <h3>{t("calculateFromHere")}</h3>
       <fieldset disabled={pending}>
         <label>
-          Route mode
+          {t("mode")}
           <select
             value={mode}
             onChange={(event) => setMode(event.target.value as Mode)}
           >
-            {walking && <option value="walking">Walking only</option>}
-            {teleports && <option value="allow_teleports">Allow teleports</option>}
+            {walking && <option value="walking">{t("walking")}</option>}
+            {teleports && <option value="allow_teleports">{t("allowTeleports")}</option>}
           </select>
         </label>
         {mode === "allow_teleports" && (
           <label>
-            Destination region
+            {t("destinationRegion")}
             <input
               type="number"
               min="0"
@@ -132,7 +127,7 @@ export function NativeRoute({
         )}
         {(["x", "y"] as const).map((axis) => (
           <label key={axis}>
-            Destination {axis.toUpperCase()}
+            {t("destinationAxis", { axis: axis.toUpperCase() })}
             <input
               type="number"
               min="-1000000"
@@ -144,18 +139,19 @@ export function NativeRoute({
             />
           </label>
         ))}
-        <label>{mode === "walking" ? "Script waypoint height" : "Destination height"} <input type="number" name="z" min="-1000000" max="1000000" step="any"
+        <label>{t(mode === "walking" ? "waypointHeight" : "destinationHeight")} <input type="number" name="z" min="-1000000" max="1000000" step="any"
           value={height} onChange={(event) => setHeight(event.target.value)} required /></label>
-        <Button type="submit" disabled={!csrf || pending || region === null}>Calculate route</Button>
+        <Button type="submit" disabled={!csrf || pending || region === null}>{t("calculate")}</Button>
       </fieldset>
-      {coordinatesPresent && region === null && <p role="status">Destination is outside the outdoor map grid.</p>}
-      {create.error && <p role="alert">{create.error.message}</p>}
-      {result.error && <p role="alert">{result.error.message}</p>}
+      {coordinatesPresent && region === null && <p role="status">{t("outsideGrid")}</p>}
+      {create.error && <p role="alert" lang="en">{create.error.message}</p>}
+      {result.error && <p role="alert" lang="en">{result.error.message}</p>}
       {status && !result.error && <p role="status">{status === "ready" && !ready
-        ? "Destination changed. Calculate again to use the new position." : messages[status] ?? status}</p>}
+        ? t("changedDestination")
+        : statusText(Object.hasOwn(routeStatusCopy, status) ? status as keyof typeof routeStatusCopy : "unknown")}</p>}
       {ready && !pending && <Button type="button" variant="outline" disabled={previewBusy} onClick={() => {
         if (ready.script && ready.preview) onUse(ready.script,ready.preview);
-      }}>Use calculated script</Button>}
+      }}>{t("useCalculation")}</Button>}
     </form>
   );
 }

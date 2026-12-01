@@ -20,6 +20,7 @@ import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.t
 import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
 import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../src/lib/map-copy.ts";
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
+import { routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
 import { statisticsCopy } from "../src/lib/statistics-copy.ts";
 import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-format.ts";
 
@@ -56,7 +57,7 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
     chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy,
     alertCopy, alertGroupCopy, alertGuideCopy, alertKindCopy, quietHoursCopy,
     deliveryCopy, deliveryStateCopy, discordCopy, pushCopy, expiryWarningCopy,
-    goldComponentHelp, goldPreferencesCopy, marketCopy, mapCopy, mapEventCopy]) {
+    goldComponentHelp, goldPreferencesCopy, marketCopy, mapCopy, mapEventCopy, routeCopy, routeStatusCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {
@@ -71,6 +72,17 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
     "guild_storage_deposit", "guild_storage_withdrawal", "levels"]);
   assert.equal(eventKindLabel("rare_drop", "de"), "Seltene Beute");
   assert.equal(eventKindLabel("future_native_kind", "pt-BR"), "future_native_kind");
+});
+
+test("route text localizes calculation and library feedback while preserving server names and zeroes", () => {
+  const route = copyFor(routeCopy, "tr");
+  assert.equal(route("serverScripts", { server: "Legion $& {server}" }),
+    "Legion $& {server} sunucusundaki betiklerin");
+  assert.equal(route("waiting", { number: "0" }), "0 sn. bekleme");
+  assert.equal(route("waypointAxis", { point: mapWaypointLabel("stop-id", 1, "tr"), axis: "X" }), "Ara durak 1 · X");
+  assert.equal(copyFor(routeCopy, "de")("gold", { amount: "0" }), "0 Gold");
+  assert.notEqual(copyFor(routeCopy, "de")("unknown"), "0 Gold");
+  assert.equal(copyFor(routeStatusCopy, "pt-BR")("running"), "O phBot está calculando a rota.");
 });
 
 test("map labels preserve native names and region IDs while formatting human-readable coordinates", () => {
