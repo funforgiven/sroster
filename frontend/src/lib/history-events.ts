@@ -55,7 +55,12 @@ export type HistoryEvent = {
   character_id: number;
   character: string;
   server: string;
-  alchemy_attempt?: { slot: number; success: boolean; model?: number } | null;
+  alchemy_attempt?: {
+    slot: number;
+    success: boolean;
+    model?: number;
+    stone?: { kind: "magic" | "attribute"; model: number; name: string | null };
+  } | null;
   stall_sale?: StallSale | null;
   party_loot?: PartyLoot | null;
 };
@@ -87,7 +92,10 @@ export function describe(e: HistoryEvent, locale: Locale = "en"): string {
     const item = e.label ?? (attempt.model == null
       ? t("slot", { number: String(attempt.slot) })
       : t("model", { number: String(attempt.model) }));
-    return `${item} · ${t(attempt.success ? "succeeded" : "failed")}${e.amount == null ? "" : ` · +${e.amount}`}`;
+    const material = attempt.stone
+      ? ` · ${attempt.stone.name ?? t("model", { number: String(attempt.stone.model) })}`
+      : "";
+    return `${item}${material} · ${t(attempt.success ? "succeeded" : "failed")}${e.amount == null ? "" : ` · +${e.amount}`}`;
   }
   if ((e.kind === "storage_deposit" || e.kind === "guild_storage_deposit") && e.amount != null)
     return t("goldDeposited", { number: e.amount.toLocaleString(locale) });

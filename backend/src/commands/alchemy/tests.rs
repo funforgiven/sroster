@@ -106,6 +106,22 @@ async fn plus_jobs_follow_current_gear_and_attempts_are_scoped_and_deduplicated(
         {"name":"Blade","slot":13,"attempts":2,"best":5,"latest_plus":0,"model":null,
             "latest_event_id":history[3]["id"],"current_plus":null}
     ]));
+    let stone = json!({"kind":"attribute","model":1411,"name":"Native Stone of Luck"});
+    let mut stone_event = named_model("Blade", 15, json!(8));
+    stone_event["alchemy_attempt"]["stone"] = stone.clone();
+    let batch = |event| json!({"server":"Legion","name":"Blade","at":at,"events":[event]});
+    let mut invalid = stone_event.clone();
+    invalid["alchemy_attempt"]["success"] = json!(false);
+    assert_eq!(publisher("/v1/events", batch(invalid)).await.status(), 400);
+    for _ in 0..2 {
+        assert_eq!(publisher("/v1/events", batch(stone_event.clone())).await.status(), 204);
+    }
+    let response = read("/api/history?kind=alchemy&character=1&q=stone%20of%20luck").await;
+    assert_eq!(response.status(), 200);
+    let matches: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(matches["events"].as_array().unwrap().len(), 1);
+    assert_eq!(matches["events"][0]["alchemy_attempt"]["stone"], stone);
+    assert_eq!(summary().await, result);
     app.db(|db| {
         db.execute("UPDATE sroster_character SET reported_at=reported_at+1 WHERE id=1", [])?;
         Ok(())

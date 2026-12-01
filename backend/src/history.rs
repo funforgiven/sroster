@@ -13,7 +13,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -247,7 +247,20 @@ struct AlchemyAttempt {
     slot: u8,
     success: bool,
     model: Option<u32>,
+    stone: Option<AlchemyStone>,
 }
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct AlchemyStone {
+    kind: StoneKind,
+    model: std::num::NonZeroU32,
+    name: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum StoneKind { Magic, Attribute }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -358,6 +371,10 @@ pub async fn ingest(
                 || e.alchemy_attempt.as_ref().is_some_and(|attempt| {
                     attempt.slot < 13 || attempt.model == Some(0)
                         || e.amount.is_some_and(|plus| !(0..=255).contains(&plus))
+                        || attempt.stone.as_ref().is_some_and(|stone| {
+                            attempt.slot > 111 || attempt.model.is_none() || attempt.success != e.amount.is_some()
+                                || stone.name.as_deref().is_some_and(|name| !label(name, 120))
+                        })
                 })
                 || e.at < now - 86400
                 || e.at > now + 75
@@ -444,8 +461,8 @@ pub async fn ingest(
                     )?;
                 }
                 if let Some(attempt) = e.alchemy_attempt {
-                    tx.execute("INSERT INTO alchemy_attempts(event,slot,success,model) VALUES(?1,?2,?3,?4)",
-                        params![id, attempt.slot, attempt.success, attempt.model])?;
+                    tx.execute("INSERT INTO alchemy_attempts(event,slot,success,model,stone) VALUES(?1,?2,?3,?4,?5)",
+                        params![id, attempt.slot, attempt.success, attempt.model, attempt.stone.map(|s| json!(s).to_string())])?;
                 }
                 if let Some(loot) = e.party_loot {
                     loot.record(&tx, id)?;
@@ -544,7 +561,7 @@ pub async fn list(
     };
     let kind = kind.to_string();
     let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model,
-        p.recipient,p.quantity,p.plus,p.category,{}
+        p.recipient,p.quantity,p.plus,p.category,a.stone,{}
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         LEFT JOIN alchemy_attempts a ON a.event=e.id
         LEFT JOIN stall_sales s ON s.event=e.id
@@ -574,12 +591,15 @@ pub async fn list(
         let mut next=None;
         while let Some(row)=rows.next()?{
             let name:String=row.get(7)?;let category:String=row.get(2)?;let description:Option<String>=row.get(3)?;
-            let stall_sale = StallSale::from_row(row, 20)?;
+            let stall_sale = StallSale::from_row(row, 21)?;
             let recipient: Option<String> = row.get(16)?;
-            let search=format!("{} {} {} {} {} {}",name,category,description.as_deref().unwrap_or(""),
+            let stone = row.get::<_, Option<String>>(20)?.map(|raw| serde_json::from_str::<AlchemyStone>(&raw))
+                .transpose().map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Alchemy material unavailable."))?;
+            let search=format!("{} {} {} {} {} {} {}",name,category,description.as_deref().unwrap_or(""),
                 recipient.as_deref().unwrap_or(""),
                 stall_sale.as_ref().map_or("", |sale| sale.buyer.as_str()),
-                stall_sale.as_ref().and_then(|sale| sale.listing.as_ref()?.name.as_deref()).unwrap_or("")).to_lowercase();
+                stall_sale.as_ref().and_then(|sale| sale.listing.as_ref()?.name.as_deref()).unwrap_or(""),
+                stone.as_ref().and_then(|material| material.name.as_deref()).unwrap_or("")).to_lowercase();
             if !q.is_empty()&&!search.contains(&q){continue;}
             let amount:Option<i64>=row.get(4)?;
             if !item.is_empty() && !description.as_deref().unwrap_or("").to_lowercase().contains(&item)
@@ -597,6 +617,7 @@ pub async fn list(
             let alchemy_attempt = attempt.zip(success).map(|(slot, success)| {
                 let mut attempt = json!({"slot":slot,"success":success});
                 if let Some(model) = model { attempt["model"] = json!(model); }
+                if let Some(stone) = stone { attempt["stone"] = json!(stone); }
                 attempt
             });
             let drop_item = source.map(|source| {

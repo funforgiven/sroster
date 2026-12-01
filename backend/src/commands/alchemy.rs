@@ -98,7 +98,7 @@ pub(crate) async fn summary(State(app): State<App>, Path(id): Path<i64>, headers
                 count(*) OVER item AS attempts,max(e.amount) OVER item AS best,
                 row_number() OVER (item ORDER BY e.at DESC,e.id DESC) AS latest
             FROM character_events e JOIN alchemy_attempts a ON a.event=e.id
-            WHERE e.character=?1 AND e.at>=unixepoch()-86400 AND (?2 OR e.account IS ?3)
+            WHERE e.character=?1 AND e.at>=unixepoch()-86400 AND a.stone IS NULL AND (?2 OR e.account IS ?3)
             WINDOW item AS (PARTITION BY e.account,a.slot,a.model,CASE WHEN a.model IS NULL THEN e.label END)
         ) SELECT a.label,a.slot,a.attempts,a.best,a.amount,a.model,a.id,
             CASE WHEN a.model IS NOT NULL AND a.account IS c.account_id AND c.reported_at>a.at

@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 103;
+const SCHEMA_VERSION: i64 = 104;
 
 #[derive(Clone)]
 pub struct App {
@@ -216,6 +216,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('alchemy_attempts') WHERE name='model'")?.exists([])? {
         tx.execute_batch("ALTER TABLE alchemy_attempts ADD COLUMN model INTEGER CHECK(model BETWEEN 1 AND 4294967295)")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('alchemy_attempts') WHERE name='stone'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE alchemy_attempts ADD COLUMN stone TEXT CHECK(json_type(stone)='object')")?;
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('native_console_log') WHERE name='label'")?.exists([])? {
         tx.execute_batch("ALTER TABLE native_console_log ADD COLUMN label TEXT;
@@ -571,6 +574,7 @@ mod tests {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("schema.sql")).unwrap();
         db.execute_batch("ALTER TABLE alchemy_attempts DROP COLUMN model;
+            ALTER TABLE alchemy_attempts DROP COLUMN stone;
             INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
             INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
@@ -580,10 +584,11 @@ mod tests {
             INSERT INTO alchemy_attempts(event,slot,success) VALUES(1,13,1);
             PRAGMA user_version=77;").unwrap();
         initialize(&mut db).unwrap();
-        let attempt = db.query_row("SELECT a.slot,a.success,a.model,e.amount FROM alchemy_attempts a
+        let attempt = db.query_row("SELECT a.slot,a.success,a.model,e.amount,a.stone FROM alchemy_attempts a
             JOIN character_events e ON e.id=a.event WHERE a.event=1", [], |r|
-            Ok((r.get::<_, u8>(0)?, r.get::<_, bool>(1)?, r.get::<_, Option<u32>>(2)?, r.get::<_, u8>(3)?))).unwrap();
-        assert_eq!(attempt, (13, true, None, 4));
+            Ok((r.get::<_, u8>(0)?, r.get::<_, bool>(1)?, r.get::<_, Option<u32>>(2)?, r.get::<_, u8>(3)?,
+                r.get::<_, Option<String>>(4)?))).unwrap();
+        assert_eq!(attempt, (13, true, None, 4, None));
         assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
 

@@ -4929,6 +4929,101 @@ def party_loot_receipt(config, me, data):
     return {"label": item.get("name"), "amount": model, "party_loot": loot}
 
 
+STONE_REQUESTS, STONE_RESULT = (0x7150, 0x7151), 0xB151
+STONE_OPERATIONS = {4: ("magic", (1, 7)), 5: ("attribute", (2,))}
+STONE_RESULT_SECONDS = 10
+
+
+def stone_scope():
+    try:
+        config = read_config()
+        me = optional_read("get_character_data") or {}
+        if (active_game_frame is None or not config or not selected(config, me) or native_pick_locale(me) != VSRO
+                or not matches(config.get("alchemy_stone_characters"), me)):
+            return None
+        scope = event_scope(config, me["server"], me["name"], me.get("account_id"))
+        if scope[2] is not None and scope == active_game_frame[0]:
+            return scope, game_epoch
+    except (OSError, KeyError, ValueError, TypeError):
+        return None
+
+
+class StoneAttempts:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.pending = None
+        self.until = 0
+
+    def request(self, data):
+        if not isinstance(data, (bytes, bytearray)) or not data:
+            return
+        now = time.monotonic()
+        if now < self.until:
+            # Another request or cancellation leaves an unaddressed result ambiguous.
+            self.pending = None
+            self.until = now + STONE_RESULT_SECONDS
+            return
+        self.reset()
+        if len(data) != 5 or data[0] != 2 or data[2] != 2 or data[1] not in STONE_OPERATIONS:
+            return
+        slot, material_slot = data[3:]
+        if not (BAG_START <= slot <= 111 and BAG_START <= material_slot <= 111 and slot != material_slot):
+            return
+        session = stone_scope()
+        if session is None:
+            return
+        slots = inventory_slots()
+        if max(slot, material_slot) >= len(slots):
+            return
+        gear, material = slots[slot], slots[material_slot]
+        if not isinstance(gear, dict) or not isinstance(material, dict):
+            return
+        model = social_int(gear.get("model"), 1, 2**32 - 1)
+        stone_model = social_int(material.get("model"), 1, 2**32 - 1)
+        gear_data = optional_read("get_item", model) if model is not None else None
+        stone_data = optional_read("get_item", stone_model) if stone_model is not None else None
+        kind, variants = STONE_OPERATIONS[data[1]]
+        if (not isinstance(gear_data, dict) or gear_data.get("tid1") != 1 or not isinstance(stone_data, dict)
+                or (stone_data.get("tid1"), stone_data.get("tid2")) != (3, 11)
+                or stone_data.get("tid3") not in variants):
+            return
+        stone = {"kind": kind, "model": stone_model,
+                 "name": social_label(stone_data.get("name")) or social_label(material.get("name"))}
+        self.until = now + STONE_RESULT_SECONDS
+        name = social_label(gear_data.get("name")) or social_label(gear.get("name"))
+        self.pending = (session, slot, model, name, stone)
+
+    def result(self, data):
+        if self.pending is None:
+            return
+        pending, deadline = self.pending, self.until
+        self.reset()
+        session, slot, model, label, stone = pending
+        if (time.monotonic() >= deadline or stone_scope() != session
+                or not isinstance(data, (bytes, bytearray))):
+            return
+        if data == b"\x02\x23\x54":
+            slots = inventory_slots()
+            gear = slots[slot] if slot < len(slots) else None
+            if not isinstance(gear, dict) or gear.get("model") != model:
+                return
+            success, plus = False, None
+        elif data[:4] == bytes((1, 2, 1, slot)):
+            record = read_vsro_item_record(data, 4)
+            if record is None or record[0] != len(data) or record[1]["model"] != model or record[1]["tid1"] != 1:
+                return
+            success, plus = True, record[1].get("plus")
+        else:
+            return
+        buffer_event(session[0], {**connection_event("alchemy_attempt"), "label": label, "amount": plus,
+                     "alchemy_attempt": {"slot": slot, "success": success, "model": model, "stone": stone}})
+
+
+stone_attempts = StoneAttempts()
+
+
 def handle_silkroad(opcode, data):
     if opcode == 0x7034 and not game_loading:
         avatar_inventory.capture_equip_request(data)
@@ -4936,6 +5031,8 @@ def handle_silkroad(opcode, data):
         guild_donation.client_request(data)
     elif opcode == GUILD_INVITE and not game_loading:
         guild_invite.client_request(data)
+    elif opcode in STONE_REQUESTS and not game_loading:
+        stone_attempts.request(data)
     return True
 
 
@@ -4961,6 +5058,8 @@ def handle_joymax(opcode, data):
         guild_donation.result(data)
     elif opcode == GUILD_INVITE_RESULT:
         guild_invite.result(data)
+    elif opcode == STONE_RESULT:
+        stone_attempts.result(data)
     elif opcode in STALL_OPCODES:
         session = stall_packet_session(opcode, data, frame)
         if session is not None and (receipt := stall_sales.capture(session, opcode, data)) is not None:
@@ -5097,6 +5196,7 @@ def disconnected():
     guild_donation.reset()
     guild_invite.reset()
     academy_notice.reset()
+    stone_attempts.reset()
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
         active_game_frame = None
@@ -5117,6 +5217,7 @@ def connected():
     guild_donation.reset()
     guild_invite.reset()
     academy_notice.reset()
+    stone_attempts.reset()
     active_game_frame = None
 
 
@@ -5132,6 +5233,7 @@ def joined_game():
     guild_donation.reset()
     guild_invite.reset()
     academy_notice.reset()
+    stone_attempts.reset()
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
     game_loading = False

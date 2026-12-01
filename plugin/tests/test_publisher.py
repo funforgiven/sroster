@@ -4764,6 +4764,66 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(frame["revision"])
             self.assertEqual(frame["values"], self.plugin.protection_fields(after))
 
+    def test_stone_history_pairs_only_matching_native_requests_and_results(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "alchemy_stone_characters": [target]}
+        plugin.CONFIG.write_text(json.dumps(config))
+        scope = plugin.event_scope(config, me["server"], me["name"], me["account_id"])
+        plugin.active_game_frame = (scope, int(time.time()))
+        slots = plugin.get_inventory.return_value["items"]
+        slots[14] = {"model": 100}
+        slots[15] = {"model": 200}
+        catalog = {
+            100: {"name": "Native Sword", "tid1": 1, "tid2": 6},
+            200: {"name": "Native Magic Stone", "tid1": 3, "tid2": 11, "tid3": 1},
+            201: {"name": "Native Attribute Stone", "tid1": 3, "tid2": 11, "tid3": 2},
+        }
+        magic = bytes((2, 4, 2, 14, 15))
+        attribute = bytes((2, 5, 2, 14, 15))
+        success = bytes((1, 2, 1, 14)) + struct.pack("<IIBQI", 0, 100, 3, 0, 100) + bytes((0, 1, 0, 2, 0))
+        failed = bytes((2, 0x23, 0x54))
+        with patch.object(plugin.phBot, "get_item", side_effect=catalog.get, create=True), \
+             patch.object(plugin.time, "monotonic", return_value=0) as clock:
+            plugin.handle_joymax(0xB151, success)
+            self.assertFalse(plugin.event_buffer)
+            plugin.handle_silkroad(0x7150, magic)
+            plugin.handle_joymax(0xB151, success)
+            stamped, event, _ = plugin.event_buffer[-1]
+            self.assertEqual(stamped, scope)
+            self.assertEqual(event["label"], "Native Sword")
+            self.assertEqual(event["amount"], 3)
+            self.assertEqual(event["alchemy_attempt"], {"slot": 14, "success": True, "model": 100,
+                "stone": {"kind": "magic", "model": 200, "name": "Native Magic Stone"}})
+            plugin.handle_joymax(0xB151, success)
+            plugin.handle_silkroad(0x7151, attribute)
+            plugin.handle_joymax(0xB151, failed)
+            self.assertEqual(len(plugin.event_buffer), 1)
+
+            slots[15] = {"model": 201}
+            plugin.handle_silkroad(0x7151, attribute)
+            plugin.handle_joymax(0xB151, failed)
+            event = plugin.event_buffer[-1][1]
+            self.assertIsNone(event["amount"])
+            self.assertFalse(event["alchemy_attempt"]["success"])
+            self.assertEqual(event["alchemy_attempt"]["stone"]["name"], "Native Attribute Stone")
+            for reply in (bytes((2, 0x14, 0x54)), success[:-1], bytes((1, 1))):
+                plugin.handle_silkroad(0x7151, attribute)
+                plugin.handle_joymax(0xB151, reply)
+            plugin.handle_silkroad(0x7151, attribute)
+            plugin.handle_silkroad(0x7151, attribute)
+            plugin.handle_joymax(0xB151, failed)
+            clock.return_value = 11
+            plugin.handle_silkroad(0x7151, attribute)
+            clock.return_value = 22
+            plugin.handle_joymax(0xB151, failed)
+            plugin.handle_silkroad(0x7151, attribute)
+            plugin.joined_game()
+            plugin.handle_joymax(0xB151, failed)
+            self.assertEqual(len(plugin.event_buffer), 2)
+
     def test_alchemy_queue_revalidates_item_and_tracks_only_confirmed_native_commands(self):
         from uuid import uuid4
         target = {"server": "Legion", "name": "Blade"}

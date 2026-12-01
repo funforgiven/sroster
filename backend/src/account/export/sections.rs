@@ -107,7 +107,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         WHERE n.owner=?1 AND n.at>=unixepoch()-86400 ORDER BY n.id", &[]),
     ("map_event_positions", "SELECT event,installation,region,x,y,zone FROM map_event_positions
         WHERE event IN events ORDER BY event", &[]),
-    ("alchemy_attempts", "SELECT event,slot,success,model FROM alchemy_attempts WHERE event IN events ORDER BY event", &[]),
+    ("alchemy_attempts", "SELECT event,slot,success,model,stone FROM alchemy_attempts WHERE event IN events ORDER BY event", &["stone"]),
     ("stall_sales", "SELECT event,slot,buyer,model,name,quantity,CAST(total_gold AS TEXT) AS total_gold
         FROM stall_sales WHERE event IN events ORDER BY event", &[]),
     ("party_loot", "SELECT p.event,p.recipient,p.quantity,p.plus,p.category FROM party_loot_receipts p

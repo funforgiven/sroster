@@ -42,6 +42,13 @@ type Receipt = { id: string; action: AlchemyAction; status: string };
 
 function grade(plus: number | null) { return plus == null ? "—" : `+${plus}`; }
 
+function attemptMaterial(attempt: HistoryEvent["alchemy_attempt"]) {
+  if (!attempt) return "—";
+  const stone = attempt.stone;
+  if (!stone) return "Elixir";
+  return stone.name ?? `${stone.kind === "magic" ? "Magic or bless stone" : "Attribute stone"} · Model ${stone.model}`;
+}
+
 function gearName(name: string | null, model: number | null | undefined) {
   if (model == null) return name ?? "Unknown item";
   return name ? `${name} · model ${model}` : `Model ${model}`;
@@ -118,13 +125,14 @@ function AttemptHistory({ id }: { id: string }) {
     </select></label>
     {history.error ? <p role="alert">{history.error.message}</p>
       : history.isPending ? <p role="status">Loading alchemy attempts…</p>
-      : attempts.length === 0 ? <p>No elixir attempts reported in this period.</p>
+      : attempts.length === 0 ? <p>No alchemy attempts reported in this period.</p>
       : <div className="table-scroll"><table>
-        <thead><tr><th scope="col">When</th><th scope="col">Gear</th><th scope="col">Slot</th><th scope="col">Result</th><th scope="col">Plus</th></tr></thead>
+        <thead><tr><th scope="col">When</th><th scope="col">Gear</th><th scope="col">Slot</th><th scope="col">Material</th><th scope="col">Result</th><th scope="col">Plus</th></tr></thead>
         <tbody>{attempts.map((event) => <tr key={event.id}>
           <td>{new Date(event.at * 1000).toLocaleString()}</td>
           <th scope="row">{gearName(event.label, event.alchemy_attempt?.model)}</th>
           <td>{event.alchemy_attempt?.slot ?? "—"}</td>
+          <td>{attemptMaterial(event.alchemy_attempt)}</td>
           <td>{event.alchemy_attempt ? event.alchemy_attempt.success ? "Succeeded" : "Failed" : "—"}</td><td>{grade(event.amount)}</td>
         </tr>)}</tbody>
       </table></div>}
