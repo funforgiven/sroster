@@ -218,11 +218,11 @@ function OverviewLayoutEditor({ data, editing, device, disabled, commit, onDevic
         <label>Layout name <input name="name" defaultValue={editing.name} required maxLength={80} /></label>
         <Button type="submit" variant="outline" disabled={disabled}>Rename</Button>
       </form>
-      <div className="actions" role="group" aria-label="Edit Overview device layout">
+      <div className="segmented" role="group" aria-label="Edit Overview device layout">
         {devices.map((value) => <Button key={value} variant="outline" aria-pressed={device === value}
           onClick={() => onDeviceChange(value)}>{deviceNames[value]}</Button>)}
       </div>
-      <div className="actions" role="group" aria-label="Overview layout mode">
+      <div className="segmented" role="group" aria-label="Overview layout mode">
         {(["simple", "advanced"] as const).map((mode) => <Button key={mode}
           variant={grid.mode === mode ? "default" : "outline"} aria-pressed={grid.mode === mode}
           disabled={disabled} onClick={() => updateGrid({ ...grid, mode })}>

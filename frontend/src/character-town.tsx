@@ -51,7 +51,7 @@ export default function CharacterTown({ id, character, csrf, canWrite }: {
 }) {
   const [view, setView] = useState<"buy" | "options">("buy");
   return <>
-    <div className="actions" role="group" aria-label="Town views">
+    <div className="segmented" role="group" aria-label="Town views">
       <Button type="button" variant={view === "buy" ? "default" : "outline"}
         aria-pressed={view === "buy"} onClick={() => setView("buy")}>Buy</Button>
       <Button type="button" variant={view === "options" ? "default" : "outline"}

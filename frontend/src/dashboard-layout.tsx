@@ -271,7 +271,7 @@ export default function DashboardLayout({
               Rename
             </Button>
           </form>
-          <div className="actions">
+          <div className="segmented" role="group" aria-label="Layout device">
             {devices.map((d) => (
               <Button
                 key={d}
@@ -283,7 +283,7 @@ export default function DashboardLayout({
               </Button>
             ))}
           </div>
-          <div role="group" aria-label="Layout mode" className="actions">
+          <div role="group" aria-label="Layout mode" className="segmented">
             {(["simple", "advanced"] as Mode[]).map((mode) => (
               <Button
                 key={mode}

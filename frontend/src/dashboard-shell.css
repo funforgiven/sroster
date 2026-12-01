@@ -52,7 +52,7 @@
   background: var(--surface);
 }
 .dashboard-rail-header {
-  min-height: 4.2rem;
+  min-height: 3.6rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -91,19 +91,21 @@
   align-items: center;
   gap: .55rem;
   min-width: 0;
-  min-height: 2.75rem;
+  min-height: 2.5rem;
   width: 100%;
-  padding: .35rem .55rem;
+  padding: .35rem .6rem;
   border-radius: .5rem;
   text-decoration: none;
   color: var(--soft);
+  font-size: .9rem;
 }
-.dashboard-nav-link:hover, .dashboard-character-link:hover { background: var(--table-surface); }
+.dashboard-nav-link:hover, .dashboard-character-link:hover { background: var(--muted); color: var(--text); }
 .dashboard-nav-link[data-current], .dashboard-character-link[data-current] {
-  background: var(--table-surface);
-  color: var(--mint);
-  font-weight: 650;
+  background: var(--primary-soft);
+  color: var(--text);
+  font-weight: 600;
 }
+.dashboard-nav-link[data-current] .navigation-icon { color: var(--mint); }
 .dashboard-nav-link[data-current]::before {
   content: "";
   position: absolute;
@@ -111,16 +113,20 @@
   inset-block: .6rem;
   width: .16rem;
   border-radius: .1rem;
-  background: currentColor;
+  background: var(--mint);
 }
 .dashboard-nav-label { min-width: 0; overflow-wrap: anywhere; }
 .dashboard-shell[data-collapsed] .dashboard-rail .dashboard-nav-link { justify-content: center; }
 .dashboard-roster-count {
   margin-inline-start: auto;
+  padding: .05rem .45rem;
+  border-radius: 999px;
+  background: var(--ok-soft);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-  font-size: .73rem;
-  color: var(--mint);
+  font-size: .72rem;
+  font-weight: 600;
+  color: var(--ok);
 }
 .dashboard-characters { padding: .2rem .35rem .5rem; }
 .dashboard-characters summary {
@@ -152,19 +158,21 @@
   color: var(--soft);
 }
 
-.dashboard-topbar {
+.dashboard-shell .dashboard-topbar {
   position: sticky;
   top: 0;
   z-index: var(--z-sticky, 10);
   padding-top: env(safe-area-inset-top);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: saturate(1.4) blur(10px);
 }
 .dashboard-topbar-inner {
   display: flex;
   align-items: center;
   gap: clamp(.3rem, 1vw, .75rem);
-  padding: .5rem var(--dashboard-gutter);
+  padding: .4rem var(--dashboard-gutter);
   max-width: 78rem;
-  min-height: 4.2rem;
+  min-height: 3.6rem;
   margin-inline: auto;
 }
 .dashboard-location {
@@ -173,8 +181,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 1rem;
-  font-weight: 690;
+  font-size: .95rem;
+  font-weight: 650;
+  color: var(--soft);
 }
 .dashboard-utilities {
   display: flex;

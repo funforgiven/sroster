@@ -159,8 +159,10 @@ export function Notes({ csrf }: { csrf: string }) {
   return (
     <div className="notes-page">
       <div className="page-header">
-        <h1>{shell("notes")}</h1>
-        <p>{t("introduction")}</p>
+        <div>
+          <h1>{shell("notes")}</h1>
+          <p>{t("introduction")}</p>
+        </div>
       </div>
       <PageTour tour="notes" />
       <section className="panel stack">
@@ -201,7 +203,7 @@ export function Notes({ csrf }: { csrf: string }) {
               ))}
             </select>
           </label>
-          <div className="actions" role="group" aria-label={t("statusFilter")}>
+          <div className="segmented" role="group" aria-label={t("statusFilter")}>
             {statusFilters.map(([value, label]) => (
               <Button
                 key={value}

@@ -87,9 +87,13 @@ export default function Market() {
   }
   return (
     <>
-      <h1>{t("title")}</h1>
+      <div className="page-header">
+        <div>
+          <h1>{t("title")}</h1>
+          <p>{t("help")}</p>
+        </div>
+      </div>
       <PageTour tour="market" />
-      <p>{t("help")}</p>
       <form className="panel stack" onSubmit={search}>
         <div className="actions">
           <label>{t("server")}{" "}
@@ -107,7 +111,7 @@ export default function Market() {
           <Button type="submit">{t("search")}</Button>
         </div>
         <div className="actions">
-          <div className="actions" role="group" aria-label={t("category")}>
+          <div className="segmented" role="group" aria-label={t("category")}>
             {(Object.keys(groups) as Category[]).map((value) => (
               <Button key={value} type="button" variant={category === value ? "default" : "outline"}
                 aria-pressed={category === value} onClick={() => {

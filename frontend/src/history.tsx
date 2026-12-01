@@ -141,7 +141,7 @@ export function History() {
     <>
       <h1>{t("history")}</h1>
       <PageTour tour="history" />
-      <div className="actions history-views" role="group" aria-label={t("views")}>
+      <div className="segmented history-views" role="group" aria-label={t("views")}>
         {views.map(([value, label]) => (
           <Button
             key={value}

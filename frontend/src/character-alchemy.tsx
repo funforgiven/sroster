@@ -228,7 +228,7 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
     : character.alchemy_plus_items == null ? "Plus eligibility unavailable" : "No eligible carried gear";
 
   return <div className="stack">
-    <nav className="actions" aria-label="Alchemy panels">
+    <nav className="segmented" aria-label="Alchemy panels">
       <Button type="button" variant={tab === "gear" ? "default" : "outline"} aria-pressed={tab === "gear"} onClick={() => setTab("gear")}>Gear</Button>
       <Button type="button" variant={tab === "history" ? "default" : "outline"} aria-pressed={tab === "history"} onClick={() => setTab("history")}>History</Button>
     </nav>
@@ -236,7 +236,7 @@ export default function CharacterAlchemy({ id, character, csrf, canWrite }: {
       <div className="alchemy-gear">
         <section className="panel stack" aria-label="Alchemy gear">
           <Tabs.Root value={mode} onValueChange={setMode} className="stack">
-            <Tabs.List className="actions inventory-tabs" aria-label="Gear mode">
+            <Tabs.List className="segmented inventory-tabs" aria-label="Gear mode">
               {gearModes.map((value) => <Tabs.Tab key={value} value={value}
                 className={buttonVariants({ variant: "outline" })}>{value}</Tabs.Tab>)}
             </Tabs.List>

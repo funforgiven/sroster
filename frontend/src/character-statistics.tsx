@@ -120,7 +120,7 @@ export default function CharacterStatistics({ character, access, csrf, unlocked 
   const id = character.id;
   return <>
     <Tabs.Root value={view} onValueChange={setView}>
-      <Tabs.List className="actions" lang={locale} aria-label={t("characterStatistics")}>
+      <Tabs.List className="segmented" lang={locale} aria-label={t("characterStatistics")}>
         {(Object.keys(tabs) as View[]).map((tab) => <Tabs.Tab key={tab} value={tab}
           className={buttonVariants({ variant: view === tab ? "default" : "outline", size: "lg" })}>
           {t(tabs[tab])}

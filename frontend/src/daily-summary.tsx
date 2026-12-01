@@ -83,9 +83,9 @@ export function TodayPanel() {
   const { result } = useDay(today, today);
   const data = result.data;
   return (
-    <section className="panel" lang={locale} aria-label={t("today")}>
+    <section className="today-summary" lang={locale} aria-label={t("today")}>
       <div className="row">
-        <h2>{t("today")}</h2>
+        <h2 className="card-label">{t("today")}</h2>
         <div className="actions">
           <Link to="/preferences" search={{ section: "features" }}>{t("goldChoices")}</Link>
           <Link to="/history" search={{ view: "summary", date: today }}>{t("daySummary")}</Link>
@@ -97,26 +97,26 @@ export function TodayPanel() {
         <p role="status">{t("loadingToday")}</p>
       ) : (
         <>
-          <dl className="gold-summary">
+          <dl className="kpi-grid">
             {([
-              ["goldChange", number(data.gold.change, locale)],
-              ["xpGained", number(data.totals.xp_change, locale)],
-              ["botTime", levelDuration(data.totals.bot_seconds, locale) ?? "—"],
-              ["deaths", number(data.totals.deaths, locale)],
-              ["rareDrops", number(data.totals.rare_drops, locale)],
-            ] as const).map(([title, value]) => (
-              <div key={title}>
-                <dt>{t(title)}</dt>
-                <dd>{value}</dd>
+              ["goldChange", number(data.gold.change, locale), "warn"],
+              ["xpGained", number(data.totals.xp_change, locale), "ok"],
+              ["botTime", levelDuration(data.totals.bot_seconds, locale) ?? "—", undefined],
+              ["deaths", number(data.totals.deaths, locale), data.totals.deaths ? "danger" : undefined],
+              ["rareDrops", number(data.totals.rare_drops, locale), data.totals.rare_drops ? "warn" : undefined],
+            ] as const).map(([title, value, tone]) => (
+              <div className="kpi" key={title} data-tone={tone}>
+                <dt className="kpi-label">{t(title)}</dt>
+                <dd className="kpi-value">{value}</dd>
               </div>
             ))}
           </dl>
           {data.gold.aggregation === "by_group" && data.gold.groups.length > 0 && (
-            <dl aria-label={t("goldByGroup")} className="gold-summary">
+            <dl aria-label={t("goldByGroup")} className="kpi-grid">
               {data.gold.groups.map((group) => (
-                <div key={group.id}>
-                  <dt>{group.name}{group.server && ` · ${group.server}`}</dt>
-                  <dd>{number(group.change, locale)}</dd>
+                <div className="kpi" key={group.id} data-tone="warn">
+                  <dt className="kpi-label">{group.name}{group.server && ` · ${group.server}`}</dt>
+                  <dd className="kpi-value">{number(group.change, locale)}</dd>
                 </div>
               ))}
             </dl>

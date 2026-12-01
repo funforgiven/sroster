@@ -25,15 +25,17 @@ export function PartyView({ csrf }: { csrf: string }) {
   return (
     <>
       <div className="page-header">
-        <h1>Party roster</h1>
-        {members.length > 0 && (
-          <p className="summary">
-            {online} of {members.length} online
-            {mean_rate != null && (
-              <> · Average {display(Math.round(mean_rate))} XP/min</>
-            )}
-          </p>
-        )}
+        <div>
+          <h1>Party roster</h1>
+          {members.length > 0 && (
+            <p className="summary">
+              {online} of {members.length} online
+              {mean_rate != null && (
+                <> · Average {display(Math.round(mean_rate))} XP/min</>
+              )}
+            </p>
+          )}
+        </div>
       </div>
       <PageTour tour="roster" />
       {!members.length && (

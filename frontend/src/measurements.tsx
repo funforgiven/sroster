@@ -197,7 +197,7 @@ export function CharacterInventory({
         item={rule?.item ?? null} itemPresent={ruleItemPresent} onClose={() => setRule(null)}
         returnFocus={() => ruleTrigger.current?.isConnected ? ruleTrigger.current : null} />
       <Tabs.Root value={kind} onValueChange={setKind}>
-        <Tabs.List className="actions inventory-tabs" aria-label="Inventory containers">
+        <Tabs.List className="segmented inventory-tabs" aria-label="Inventory containers">
           {inventoryKinds.map((value) => (
             <Tabs.Tab key={value} value={value} className={buttonVariants({ variant: "outline" })}>
               {value === "avatar" ? t("avatar") : inventoryTabs[value]}

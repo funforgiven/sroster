@@ -1,26 +1,41 @@
+/*
+ * Sroster design tokens. Neutral surfaces carry the content; the Sroster green
+ * accent marks primary actions and the active route. Status colors always come
+ * with a soft tint for pills and tiles.
+ */
 :root {
-  color-scheme: dark;
-  --bg: #11171c;
-  --panel: #182127;
-  --line: #334048;
-  --text: #eff2ef;
-  --soft: #b5c3ca;
-  --mint: #86d6b7;
-  --gold: #f1c889;
-  --on-mint: #10201b;
-  --surface: #141d22;
-  --table-surface: #1a242b;
-  --control-line: #71828b;
-  --sky: #9ac6ee;
-  --lilac: #d4b6ef;
-  --danger: #ffaaa1;
-  --gain: #578873;
-  --loss: #b56652;
-  --map-background: #121e22;
-  --map-grid: #2d3e42;
+  color-scheme: light;
+  --bg: #f2f4f7;
+  --panel: #fff;
+  --surface: #fff;
+  --muted: #eef1f5;
+  --raised: #fff;
+  --line: #dde2e9;
+  --text: #141a21;
+  --soft: #5a6472;
+  --mint: #176149;
+  --on-mint: #fff;
+  --primary-soft: #e2f1ea;
+  --gold: #a8670f;
+  --warn-soft: #fbf0dc;
+  --ok: #17845c;
+  --ok-soft: #e1f3ea;
+  --danger: #c2372b;
+  --danger-soft: #fbe6e3;
+  --sky: #3563d4;
+  --lilac: #6a4fc4;
+  --table-surface: #f7f9fb;
+  --control-line: #c9d0da;
+  --hp: #d0453b;
+  --mp: #3563d4;
+  --track: #e2e6ec;
+  --gain: #2e7d5f;
+  --loss: #b2483a;
+  --map-background: #e8eef0;
+  --map-grid: #c8d4d8;
   --control-height: 2.25rem;
   --control-radius: 0.5rem;
-  --panel-radius: 0.65rem;
+  --panel-radius: 0.7rem;
   --z-sticky: 10;
   --z-skip: 15;
   --z-popover: 30;
@@ -29,36 +44,77 @@
   --z-nested-dialog-backdrop: 50;
   --z-nested-dialog: 55;
   --z-menu: 60;
-  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Inter Variable", Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-sans);
   background: var(--bg);
   color: var(--text);
 }
 
-@supports (color: light-dark(white, black)) {
-  :root {
-    color-scheme: light dark;
-    --bg: light-dark(#f1f5f4, #11171c);
-    --panel: light-dark(#fff, #182127);
-    --line: light-dark(#b6c9c4, #334048);
-    --text: light-dark(#1e302e, #eff2ef);
-    --soft: light-dark(#455e59, #b5c3ca);
-    --mint: light-dark(#176149, #86d6b7);
-    --gold: light-dark(#795018, #f1c889);
-    --on-mint: light-dark(#fff, #10201b);
-    --surface: light-dark(#f8fbfa, #141d22);
-    --table-surface: light-dark(#eaf2f0, #1a242b);
-    --control-line: light-dark(#6f8881, #71828b);
-    --sky: light-dark(#245f87, #9ac6ee);
-    --lilac: light-dark(#674382, #d4b6ef);
-    --danger: light-dark(#a13329, #ffaaa1);
-    --gain: light-dark(#2e6d57, #578873);
-    --loss: light-dark(#a13f2d, #b56652);
-    --map-background: light-dark(#e8f1ef, #121e22);
-    --map-grid: light-dark(#c3d8d3, #2d3e42);
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b0c0d;
+  --panel: #141516;
+  --surface: #0f1011;
+  --muted: #1c1d1f;
+  --raised: #2a2c2f;
+  --line: #26282a;
+  --text: #ededed;
+  --soft: #a3a6aa;
+  --mint: #6fd3ac;
+  --on-mint: #0b1a14;
+  --primary-soft: #15251e;
+  --gold: #e3a93c;
+  --warn-soft: #2b2212;
+  --ok: #3cbf8c;
+  --ok-soft: #12261d;
+  --danger: #f26b5e;
+  --danger-soft: #2e1714;
+  --sky: #5c8cf2;
+  --lilac: #9d86f0;
+  --table-surface: #1a1b1d;
+  --control-line: #3a3c40;
+  --hp: #e5574d;
+  --mp: #5c8cf2;
+  --track: #26282a;
+  --gain: #3cbf8c;
+  --loss: #e5574d;
+  --map-background: #101617;
+  --map-grid: #263234;
+}
 
-  :root[data-theme="light"] { color-scheme: light; }
-  :root[data-theme="dark"] { color-scheme: dark; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0b0c0d;
+    --panel: #141516;
+    --surface: #0f1011;
+    --muted: #1c1d1f;
+    --raised: #2a2c2f;
+    --line: #26282a;
+    --text: #ededed;
+    --soft: #a3a6aa;
+    --mint: #6fd3ac;
+    --on-mint: #0b1a14;
+    --primary-soft: #15251e;
+    --gold: #e3a93c;
+    --warn-soft: #2b2212;
+    --ok: #3cbf8c;
+    --ok-soft: #12261d;
+    --danger: #f26b5e;
+    --danger-soft: #2e1714;
+    --sky: #5c8cf2;
+    --lilac: #9d86f0;
+    --table-surface: #1a1b1d;
+    --control-line: #3a3c40;
+    --hp: #e5574d;
+    --mp: #5c8cf2;
+    --track: #26282a;
+    --gain: #3cbf8c;
+    --loss: #e5574d;
+    --map-background: #101617;
+    --map-grid: #263234;
+  }
 }
 
 @layer base {
@@ -68,7 +124,9 @@
 
   body {
     margin: 0;
+    font-size: 0.9375rem;
     line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
   }
 
   a {
@@ -92,7 +150,7 @@
     min-height: var(--control-height);
     padding: .4rem .85rem;
     font-size: .875rem;
-    font-weight: 600;
+    font-weight: 500;
     cursor: pointer;
     text-decoration: none;
     display: inline-flex;
@@ -103,7 +161,7 @@
 
   button:not([data-slot="button"]):hover,
   .primary:hover {
-    filter: brightness(1.1);
+    filter: brightness(1.08);
   }
 
   input:not([type]),
@@ -121,11 +179,12 @@
     min-width: 0;
     max-width: 100%;
     color: var(--text);
-    background: var(--bg);
+    background: var(--panel);
     border: 1px solid var(--control-line);
     border-radius: var(--control-radius);
     font-size: .875rem;
     line-height: 1.35;
+    transition: border-color .15s, box-shadow .15s;
   }
 
   input:not([type]),
@@ -140,7 +199,7 @@
   input[type="datetime-local"],
   select {
     min-height: var(--control-height);
-    padding: .38rem .65rem;
+    padding: .38rem .7rem;
   }
 
   select {
@@ -149,15 +208,21 @@
 
   textarea {
     width: 100%;
-    padding: .5rem .65rem;
+    padding: .5rem .7rem;
     line-height: 1.5;
     resize: vertical;
+  }
+
+  :is(input, select, textarea):focus-visible {
+    outline: none;
+    border-color: var(--mint);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 22%, transparent);
   }
 
   input::placeholder,
   textarea::placeholder {
     color: var(--soft);
-    opacity: .78;
+    opacity: .8;
   }
 
   input[type="checkbox"],
@@ -178,28 +243,29 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--mint);
     outline-offset: 2px;
   }
 
   h1 {
-    font-weight: 650;
-    letter-spacing: -.03em;
-    font-size: clamp(1.5rem, 2.5vw, 2rem);
-    line-height: 1.18;
+    font-weight: 800;
+    letter-spacing: -.025em;
+    font-size: 1.6rem;
+    line-height: 1.2;
     margin: 0 0 .75rem;
   }
 
   h2 {
-    font-size: 1.08rem;
-    font-weight: 620;
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: -.01em;
     line-height: 1.3;
     margin: 0 0 .75rem;
   }
 
   h3 {
-    font-size: .96rem;
-    font-weight: 620;
+    font-size: .95rem;
+    font-weight: 650;
     line-height: 1.35;
     margin: 0 0 .45rem;
   }
@@ -211,6 +277,10 @@
     color: var(--soft);
   }
 
+  small {
+    font-size: .8rem;
+  }
+
   p {
     line-height: 1.55;
     margin: 0;
@@ -218,7 +288,7 @@
 
   fieldset {
     border: 1px solid var(--line);
-    border-radius: .55rem;
+    border-radius: .6rem;
     padding: .85rem 1rem;
     margin: 0;
     min-width: 0;
@@ -226,9 +296,11 @@
 
   legend {
     padding-inline: .35rem;
-    font-size: .85rem;
-    font-weight: 600;
-    color: var(--text);
+    font-size: .72rem;
+    font-weight: 650;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--soft);
   }
 
   details > summary {
@@ -245,7 +317,7 @@
     width: 100%;
     border-collapse: collapse;
     color: var(--text);
-    font-size: .88rem;
+    font-size: .875rem;
     white-space: nowrap;
     text-align: left;
     font-variant-numeric: tabular-nums;
@@ -253,20 +325,27 @@
 
   th,
   td {
-    padding: .7rem .85rem;
+    padding: .7rem .9rem;
     border-bottom: 1px solid var(--line);
     vertical-align: middle;
   }
 
-  th {
-    font-size: .76rem;
-    font-weight: 600;
+  thead th {
+    font-size: .7rem;
+    font-weight: 650;
+    letter-spacing: .07em;
+    text-transform: uppercase;
     color: var(--soft);
-    background: var(--table-surface);
+    background: var(--panel);
   }
 
-  tbody tr:hover :is(td, th[scope="row"]) {
-    background: color-mix(in srgb, var(--table-surface) 58%, transparent);
+  tbody th {
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  tbody tr:hover :is(td, th) {
+    background: var(--table-surface);
   }
 
   tbody tr:last-child :is(td, th) {
@@ -277,11 +356,13 @@
   th[scope="row"] a {
     font-weight: 620;
     color: var(--text);
+    text-decoration: none;
   }
 
   td a:hover,
   th[scope="row"] a:hover {
     color: var(--mint);
+    text-decoration: underline;
   }
 
   dl {
@@ -292,6 +373,11 @@
     margin: 0;
     text-align: right;
     overflow-wrap: anywhere;
+  }
+
+  code,
+  pre {
+    font-family: var(--font-mono);
   }
 }
 
@@ -305,11 +391,11 @@
 main {
   max-width: 78rem;
   margin-inline: auto;
-  padding-inline: clamp(1rem, 4vw, 2.5rem);
+  padding-inline: clamp(1rem, 4vw, 2rem);
 }
 
 .bar {
-  min-height: 4rem;
+  min-height: 3.75rem;
   display: flex;
   align-items: center;
   gap: 1.5rem;
@@ -319,7 +405,8 @@ main {
 .brand {
   color: var(--text);
   text-decoration: none;
-  font-weight: 730;
+  font-weight: 800;
+  letter-spacing: -.02em;
   font-size: 1.1rem;
   display: inline-flex;
   gap: .6rem;
@@ -329,13 +416,14 @@ main {
 .mark {
   display: grid;
   place-items: center;
-  width: 1.8rem;
-  height: 1.8rem;
+  width: 1.85rem;
+  height: 1.85rem;
   background: var(--mint);
   color: var(--on-mint);
-  border-radius: 6px;
+  border-radius: .5rem;
   font-family: Georgia, serif;
   font-style: italic;
+  font-weight: 700;
 }
 
 .user {
@@ -368,7 +456,7 @@ main {
 }
 
 main {
-  padding-top: clamp(1.5rem, 4vw, 3rem);
+  padding-top: clamp(1.5rem, 4vw, 2.5rem);
   padding-bottom: 4rem;
 }
 
@@ -376,14 +464,32 @@ main > p {
   margin-bottom: .75rem;
 }
 
+/* Page title with an optional subtitle or count, then local actions. */
 .page-header {
-  display: grid;
-  gap: .3rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: .75rem 1.25rem;
   margin-bottom: 1.1rem;
+}
+
+.page-header > :first-child {
+  display: grid;
+  gap: .15rem;
+  min-width: 0;
 }
 
 .page-header h1 {
   margin: 0;
+}
+
+.stack > .page-header {
+  margin-bottom: 0;
+}
+
+.page-header p {
+  font-size: .9rem;
 }
 
 .intro {
@@ -392,9 +498,9 @@ main > p {
 }
 
 .intro h1 {
-  font-weight: 580;
-  letter-spacing: -.045em;
-  font-size: clamp(2.1rem, 4.8vw, 3.5rem);
+  font-weight: 800;
+  letter-spacing: -.04em;
+  font-size: clamp(2.1rem, 4.8vw, 3.4rem);
   line-height: 1.08;
   margin: 0 0 1.1rem;
 }
@@ -409,14 +515,21 @@ main > p {
   margin-bottom: 1.25rem;
 }
 
+/* Small uppercase label used for card titles, KPI labels and eyebrows. */
 .intro .eyebrow,
-.eyebrow {
-  color: var(--mint);
-  font-size: .76rem;
+.eyebrow,
+.card-label {
+  color: var(--soft);
+  font-size: .7rem;
   font-weight: 650;
-  letter-spacing: .08em;
+  letter-spacing: .07em;
   text-transform: uppercase;
+  line-height: 1.4;
   margin: 0 0 .5rem;
+}
+
+.intro .eyebrow {
+  color: var(--mint);
 }
 
 .summary {
@@ -426,18 +539,19 @@ main > p {
 .panel {
   background: var(--panel);
   border: 1px solid var(--line);
-  padding: 1.15rem 1.25rem;
+  padding: 1rem 1.1rem;
   border-radius: var(--panel-radius);
   margin: 1rem 0;
   min-width: 0;
 }
 
-.panel:not(.row):not(.actions):not(.stack):not(.notes-list-row):not(.table-scroll) > :not([hidden]) ~ :not([hidden]) {
+.panel:not(.row):not(.actions):not(.stack):not(.notes-list-row):not(.table-scroll):not(.character-heading) > :not([hidden]) ~ :not([hidden]) {
   margin-top: .75rem;
 }
 
 .panel > h2,
-.panel > h3 {
+.panel > h3,
+.panel > .card-label {
   margin: 0;
 }
 
@@ -486,23 +600,55 @@ main > p {
 .table-scroll {
   overflow-x: auto;
   border: 1px solid var(--line);
-  border-radius: .55rem;
+  border-radius: var(--panel-radius);
   background: var(--panel);
   max-width: 100%;
+}
+
+.panel .table-scroll {
+  border-radius: .55rem;
 }
 
 .panel.table-scroll {
   padding: 0;
 }
 
+/* Status pills. `.online` and `.stale` stay as inline text colors. */
 .online {
-  color: var(--mint);
-  font-weight: 550;
+  color: var(--ok);
+  font-weight: 600;
 }
 
 .stale {
   color: var(--gold);
-  font-weight: 550;
+  font-weight: 600;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .1rem .6rem;
+  border-radius: 999px;
+  font-size: .75rem;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  background: var(--muted);
+  color: var(--text);
+}
+
+.badge[data-tone="ok"] { background: var(--ok-soft); color: var(--ok); }
+.badge[data-tone="warn"] { background: var(--warn-soft); color: var(--gold); }
+.badge[data-tone="danger"] { background: var(--danger-soft); color: var(--danger); }
+.badge[data-tone="primary"] { background: var(--primary-soft); color: var(--mint); }
+
+.badge[data-dot]::before {
+  content: "";
+  width: .4rem;
+  height: .4rem;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .columns {
@@ -521,22 +667,24 @@ main > p {
   margin: 0;
 }
 
-dl:not(.gold-summary):not(.statistics-metrics):not(.quest-details-facts):not(.guild-authority-facts) > div {
+/* Key/value rows: quiet labels on the left, emphasized values on the right. */
+dl:not([class]) > div {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   gap: 1rem;
-  padding: .48rem 0;
-  border-bottom: 1px solid var(--line);
+  padding: .3rem 0;
 }
 
-dl:not(.gold-summary):not(.statistics-metrics):not(.quest-details-facts):not(.guild-authority-facts) > div:last-child {
-  border-bottom: 0;
-  padding-bottom: 0;
+dl:not([class]) dt {
+  color: var(--text);
+  font-size: .9rem;
 }
 
-dl:not(.gold-summary):not(.statistics-metrics):not(.quest-details-facts):not(.guild-authority-facts) > div:first-child {
-  padding-top: 0;
+dl:not([class]) dd {
+  font-weight: 650;
+  font-size: .9rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .stack {
@@ -560,15 +708,16 @@ dl:not(.gold-summary):not(.statistics-metrics):not(.quest-details-facts):not(.gu
 .stack > label {
   display: grid;
   gap: .3rem;
-  font-size: .875rem;
-  color: var(--soft);
+  font-size: .85rem;
+  font-weight: 500;
+  color: var(--text);
 }
 
 .stack > label:has(> input[type="checkbox"], > input[type="radio"]) {
   display: inline-flex;
   align-items: center;
   gap: .5rem;
-  color: var(--text);
+  font-weight: 400;
   justify-self: start;
   cursor: pointer;
 }
@@ -603,7 +752,7 @@ fieldset > label {
 fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > select, > textarea) {
   display: grid;
   gap: .3rem;
-  color: var(--soft);
+  font-weight: 500;
 }
 
 .row {
@@ -619,7 +768,7 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
   min-width: 0;
 }
 
-.row > :is(h2, h3, p) {
+.row > :is(h2, h3, p, .card-label) {
   margin: 0;
 }
 
@@ -627,7 +776,7 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: .55rem .75rem;
+  gap: .5rem .65rem;
   min-width: 0;
 }
 
@@ -637,13 +786,15 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
   flex-wrap: wrap;
   gap: .45rem;
   margin: 0;
-  font-size: .875rem;
+  font-size: .85rem;
+  font-weight: 500;
   color: var(--soft);
   min-width: 0;
 }
 
 .actions > label:has(> input[type="checkbox"], > input[type="radio"]) {
   color: var(--text);
+  font-weight: 400;
   cursor: pointer;
 }
 
@@ -655,15 +806,110 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
   font-weight: 500;
 }
 
+/*
+ * Segmented control for mutually exclusive views. Works with Button, Tabs.Tab
+ * and plain links; the active item is marked by aria-pressed, aria-selected,
+ * aria-current or data-active.
+ */
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  max-width: 100%;
+  background: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+}
+
+.segmented > :is(button, a, [role="tab"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  height: 2rem;
+  min-height: 2rem;
+  padding-inline: .8rem;
+  border: 1px solid transparent;
+  border-radius: .45rem;
+  background: transparent;
+  color: var(--soft);
+  font-size: .85rem;
+  font-weight: 500;
+  text-decoration: none;
+  box-shadow: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.segmented > :is(button, a, [role="tab"]):hover {
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+  color: var(--text);
+}
+
+.segmented > :is([aria-pressed="true"], [aria-selected="true"], [aria-current], [data-active], [data-selected="true"]) {
+  background: var(--raised);
+  border-color: var(--line);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .06);
+}
+
+/* KPI tiles: label, large value, optional caption. */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+  gap: .75rem;
+  margin: 0;
+}
+
+.kpi {
+  display: grid;
+  align-content: start;
+  gap: .3rem;
+  min-width: 0;
+  padding: .9rem 1.05rem;
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--panel);
+}
+
+.kpi-label {
+  font-size: .7rem;
+  font-weight: 650;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+
+.kpi-value {
+  font-size: 1.45rem;
+  font-weight: 750;
+  letter-spacing: -.02em;
+  line-height: 1.2;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.kpi-caption {
+  font-size: .8rem;
+  color: var(--soft);
+}
+
+[data-tone="ok"] > .kpi-value, .kpi-value[data-tone="ok"] { color: var(--ok); }
+[data-tone="warn"] > .kpi-value, .kpi-value[data-tone="warn"] { color: var(--gold); }
+[data-tone="danger"] > .kpi-value, .kpi-value[data-tone="danger"] { color: var(--danger); }
+
 .secret {
   display: block;
   word-break: break-all;
   user-select: all;
-  background: var(--bg);
+  background: var(--muted);
   border: 1px solid var(--line);
-  border-radius: .45rem;
-  padding: .75rem .85rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  border-radius: .5rem;
+  padding: .7rem .85rem;
+  font-family: var(--font-mono);
   font-size: .85rem;
 }
 
@@ -672,8 +918,14 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
   align-items: center;
   gap: .35rem;
   margin-bottom: .75rem;
-  font-size: .88rem;
+  font-size: .85rem;
   font-weight: 500;
+  color: var(--soft);
+  text-decoration: none;
+}
+
+.back:hover {
+  color: var(--text);
 }
 
 [role="alert"] {
@@ -703,5 +955,8 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
   }
   .bar .brand {
     font-size: 1rem;
+  }
+  h1 {
+    font-size: 1.4rem;
   }
 }

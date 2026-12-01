@@ -66,10 +66,14 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
     enabled: !session.isPending, refetchInterval: 30000,
   });
   return <div className="stack">
-    <h1>Layouts gallery</h1>
+    <div className="page-header">
+      <div>
+        <h1>Layouts gallery</h1>
+        <p>Browse layouts for the Characters page and character Overview.
+          {!session.data?.user && <> <a href="/auth/login">Sign in</a> to use or like a layout.</>}</p>
+      </div>
+    </div>
     <PageTour tour="layouts" />
-    <p>Browse layouts for the Characters page and character Overview.
-      {!session.data?.user && <> <a href="/auth/login">Sign in</a> to use or like a layout.</>}</p>
     <div className="actions" aria-label="Layout filters" role="group">
       <label>Page <select value={surface} onChange={(event) => select({ ...search, surface: event.target.value as Surface, offset: undefined })}>
         {Object.entries(surfaceNames).map(([value, name]) => <option key={value} value={value}>{name}</option>)}

@@ -194,7 +194,7 @@ export function columnCell(key: string, m: Character, now: number) {
       );
     case "status":
       return (
-        <span className={m.online ? "online" : "stale"}>
+        <span className="badge" data-tone={m.online ? "ok" : "warn"} data-dot>
           {m.online ? "Online" : "Stale"}
           {m.online && m.tracing === true && " · Tracing"}
         </span>

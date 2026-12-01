@@ -122,7 +122,7 @@ function Fields({ title, character, fields, showGold = false }: {
 }) {
   return (
     <section className="panel">
-      <h2>{title}</h2>
+      <h2 className="card-label">{title}</h2>
       <dl>
         {Object.entries(fields).map(([field, label]) => (
           <div key={field}><dt>{label}</dt><dd>{display(character[field])}</dd></div>
@@ -180,7 +180,7 @@ function CharacterNavigation({ id, active, style, iconStyle, owner }: {
   const section = groups.find((group) => group.panels.includes(active)) ?? groups[0];
   return (
     <div className="character-navigation" data-icon-style={iconStyle}>
-      <nav className="character-sections" aria-label="Character sections">
+      <nav className="character-sections segmented" aria-label="Character sections">
         {groups.map((group) => (
           <Link key={group.label} to="/characters/$id" params={{ id }} search={{ panel: group.panels[0] }}
             data-selected={section.label === group.label}
@@ -237,7 +237,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         drops: <RecentCharacterEvents id={character.id} kind="drops" />,
         deaths: <RecentCharacterEvents id={character.id} kind="death" />,
         controls: <section className="panel">
-          <h2>Controls</h2>
+          <h2 className="card-label">Controls</h2>
           {typeof character.job_suit_worn === "boolean" && <p>
             {character.job_suit_worn ? "Job suit equipped" : "Job suit not equipped"}
             {typeof character.job_suit_name === "string" && ` · ${character.job_suit_name}`}
@@ -336,20 +336,31 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   return (
     <>
       <Link to="/" className="back">← Back to roster</Link>
-      <div className="character-heading">
-        <div>
-          <p className="eyebrow">{character.server}{character.role && ` · ${character.role}`}</p>
-          <h1>{character.name}</h1>
-          <p>
-            Level {character.level} · <span className={character.online ? "online" : "stale"}>
-              {character.online ? "Online" : "Stale"}
-            </span> · Last report {new Date(character.received_at * 1000).toLocaleString()}
-          </p>
+      <div className="panel character-heading">
+        <div className="character-identity">
+          <span className="character-avatar" data-online={character.online || undefined} aria-hidden="true">
+            {character.name.slice(0, 1).toUpperCase()}
+          </span>
+          <div>
+            <div className="character-title">
+              <h1>{character.name}</h1>
+              <span className="badge">Level {character.level}</span>
+              <span className="badge" data-tone={character.online ? "ok" : "warn"} data-dot>
+                {character.online ? "Online" : "Stale"}
+              </span>
+              {access === "read" && <span className="badge" title={grantPermissionSummary(character.permissions)}>
+                {grantAccessLabel(access, character.permissions)}
+              </span>}
+            </div>
+            <p className="character-meta">
+              {character.server}{character.role && ` · ${character.role}`}
+              {" · "}Last report {new Date(character.received_at * 1000).toLocaleString()}
+            </p>
+          </div>
         </div>
         <div className="character-actions">
           {canOperate && <Gameplay {...gameplay("run_bot")} variant="compact" />}
           {owner && <Link to="/characters/$id" params={{ id }} search={{ panel: "sharing" }}>Share</Link>}
-          {access === "read" && <span title={grantPermissionSummary(character.permissions)}>{grantAccessLabel(access, character.permissions)}</span>}
         </div>
       </div>
       <PageTour tour="character" />

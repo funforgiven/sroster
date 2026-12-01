@@ -157,7 +157,7 @@ export default function CharacterTraining({ children, ...settings }: {
   const [view, setView] = useState<(typeof views)[number]>("Training");
   const showAreas = view === "Training";
   return <>
-    <div className="actions" role="group" aria-label="Training area views">
+    <div className="segmented" role="group" aria-label="Training area views">
       {views.map((name) => (
         <Button key={name} type="button" variant={name === view ? "default" : "outline"}
           aria-pressed={name === view} onClick={() => setView(name)}>{name}</Button>

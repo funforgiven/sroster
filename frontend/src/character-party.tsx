@@ -15,7 +15,7 @@ export default function CharacterParty({ reportedCount, ...gameplay }: {
   const roster = view === "Party";
   const settings = view !== "Party" && view !== "Taxi";
   return <>
-    <div className="actions" role="group" aria-label="Party views">
+    <div className="segmented" role="group" aria-label="Party views">
       {views.map((name) => (
         <Button key={name} type="button" variant={view === name ? "default" : "outline"}
           aria-pressed={view === name} onClick={() => setView(name)}>{name}</Button>

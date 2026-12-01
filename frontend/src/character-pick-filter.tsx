@@ -23,13 +23,13 @@ export default function CharacterPickFilter({ canEditGold, ...settings }: Settin
   const choices = sections[active.view];
 
   return <div className="stack">
-    <div className="actions" role="group" aria-label="Pick filter views">
+    <div className="segmented" role="group" aria-label="Pick filter views">
       {(Object.keys(sections) as View[]).map((view) => (
         <Button key={view} type="button" variant={active.view === view ? "default" : "outline"}
           aria-pressed={active.view === view} onClick={() => setActive({ view, section: sections[view][0] })}>{view}</Button>
       ))}
     </div>
-    {choices.length > 1 && <div className="actions" role="group" aria-label={`${active.view} sections`}>
+    {choices.length > 1 && <div className="segmented" role="group" aria-label={`${active.view} sections`}>
       {choices.map((section) => (
         <Button key={section} type="button" variant={active.section === section ? "default" : "outline"}
           aria-pressed={active.section === section} onClick={() => setActive({ view: active.view, section })}>
