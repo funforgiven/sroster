@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { itineraryRegion } from "./map-coordinates";
+import { itineraryArea, itineraryRegion } from "./map-coordinates";
 
 export type Coordinates = { x: number; y: number; z: number };
-export type WaypointDraft = { id: string; x: string; y: string; z: string };
+export type WaypointDraft = { id: string; x: string; y: string; z: string; area?: number };
+export type CaveChoice = { region: number; name: string | null };
 export type Placement = "start" | "stop" | "destination";
 export type WaypointPlan = {
   start: WaypointDraft;
@@ -33,7 +34,8 @@ export function coordinates(point: WaypointDraft): Coordinates | null {
 
 export function draftRequest(region: number, plan: WaypointPlan): DraftRequest | null {
   if (!plan.destination) return null;
-  const points = orderedPoints(plan).map(coordinates);
+  const points = orderedPoints(plan).map((point) =>
+    itineraryArea(region, point.area) === itineraryArea(region) ? coordinates(point) : null);
   if (points.some((point) => point === null)) return null;
   const radius = plan.radius.trim() ? Number(plan.radius) : null;
   if (plan.training && radius !== null && (!Number.isInteger(radius) || radius < 0 || radius > 1000)) return null;
@@ -41,12 +43,16 @@ export function draftRequest(region: number, plan: WaypointPlan): DraftRequest |
     ...(plan.training ? { training: { radius } } : {}) };
 }
 
-export function routedDraft(plan: WaypointPlan, focusRegion: number): { destination: RoutePoint; itinerary: RouteItinerary } | null {
+export function routedDraft(plan: WaypointPlan, focusRegion: number, caveChoices: readonly CaveChoice[] | null):
+  { destination: RoutePoint; itinerary: RouteItinerary } | null {
   if (!plan.destination) return null;
+  const focusArea = itineraryArea(focusRegion);
   const points = orderedPoints(plan).map((point): RoutePoint | null => {
     if (!point.x.trim() || !point.y.trim()) return null;
+    const area = itineraryArea(focusRegion, point.area);
+    if (area !== focusArea && (caveChoices === null || area !== 0 && !caveChoices.some((choice) => choice.region === area))) return null;
     const x = Number(point.x), y = Number(point.y), z = point.z.trim() ? Number(point.z) : null;
-    const region = itineraryRegion(focusRegion, x, y);
+    const region = itineraryRegion(area, x, y);
     if (region === null || z !== null && (!Number.isFinite(z) || Math.abs(z) > 1_000_000)) return null;
     return { x, y, z, region };
   });

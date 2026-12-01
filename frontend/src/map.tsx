@@ -9,11 +9,11 @@ import { PageTour } from "./guided-tours";
 import { RouteScript, type RoutePreview } from "./route-preview";
 import { Gameplay } from "./gameplay";
 import type { DestinationDraft } from "./native-route";
-import { coordinates, maxStops, orderedPoints, useWaypointPlan, type Coordinates, type Placement,
+import { coordinates, maxStops, orderedPoints, useWaypointPlan, type CaveChoice, type Coordinates, type Placement,
   type WaypointDraft, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { canPerform } from "./lib/grant-permissions";
-import { inMapArea, outdoorRegion, screenToSvg } from "./lib/map-coordinates";
+import { inMapArea, itineraryArea, outdoorRegion, screenToSvg } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
@@ -23,6 +23,14 @@ import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer 
 type Point = { x: number; y: number };
 type Marker = Point & { name: string; region: number; plus?: number; blue?: boolean; can_pick?: boolean; estimated?: boolean; reporter?: string };
 type Located = Character & Point & { region: number };
+type RouteCapabilities = {
+  job_ferries: boolean;
+  outdoor_walking: boolean;
+  outdoor_teleports: boolean;
+  cave_walking: boolean;
+  regional_teleports: boolean;
+  cave_regions: CaveChoice[];
+};
 type Layers = Record<Layer, Marker[] | null>;
 type MapFit = "focus" | "party" | "route" | "waypoints" | "event";
 type Frame = {
@@ -139,7 +147,7 @@ function Scene({
   const routeCapabilities = useQuery({
     queryKey: ["route-capabilities", focus.id, focus.server, focus.region],
     enabled: canInspectRoutes,
-    queryFn: () => api<{ job_ferries: boolean; outdoor_walking: boolean; outdoor_teleports: boolean; cave_walking: boolean }>(`/api/characters/${focus.id}/routes/capabilities`),
+    queryFn: () => api<RouteCapabilities>(`/api/characters/${focus.id}/routes/capabilities`),
     meta: { characterAccess: true },
     staleTime: 30_000,
     retry: false,
@@ -147,12 +155,13 @@ function Scene({
   const modes = canInspectRoutes && !routeCapabilities.isError ? routeCapabilities.data : undefined;
   const jobFerries = modes?.job_ferries === true;
   const waypointWalking = modes?.outdoor_walking === true || modes?.cave_walking === true;
-  const outdoorTeleports = modes?.outdoor_teleports === true;
+  const caveChoices = modes?.regional_teleports === true ? modes.cave_regions : null;
+  const allowTeleports = modes?.outdoor_teleports === true || caveChoices !== null;
   const [preferredWaypointStyle, setPreferredWaypointStyle] = useState<WaypointStyle | null>(null);
   const waypointStyle = preferredWaypointStyle === "manual" || preferredWaypointStyle === "walking" && waypointWalking
     || preferredWaypointStyle === "job_ferries" && jobFerries
-    || preferredWaypointStyle === "allow_teleports" && outdoorTeleports
-    ? preferredWaypointStyle : waypointWalking ? "walking" : "manual";
+    || preferredWaypointStyle === "allow_teleports" && allowTeleports
+    ? preferredWaypointStyle : waypointWalking ? "walking" : allowTeleports ? "allow_teleports" : "manual";
   function placeWaypoint(target: Placement, point: Coordinates, before?: string) {
     editor.place(target, point, before, waypointStyle !== "manual");
   }
@@ -264,11 +273,12 @@ function Scene({
     return a ? [{ ...a, id: m.id, name: m.name }] : [];
   });
   const plottedLegs = route?.legs.filter(([start]) =>
-    start && (start.region == null || inMapArea(focus, { x: start.x, y: start.y, region: start.region }))
+    start && (start.region == null ? focus.region < 0x8000 : inMapArea(focus, { x: start.x, y: start.y, region: start.region }))
   ) ?? [];
-  const points = planning ? orderedPoints(editor.current).flatMap((point) => {
+  const points = planning ? orderedPoints(editor.current).flatMap((point, index) => {
+    if (itineraryArea(focus.region, point.area) !== itineraryArea(focus.region)) return [];
     const position = coordinates(waypointStyle !== "manual" && !point.z.trim() ? { ...point, z: "0" } : point);
-    return position ? [{ ...position, draft: point }] : [];
+    return position ? [{ ...position, draft: point, index }] : [];
   }) : [];
   const anchors: Point[] =
     fit === "route" && plottedLegs.length
@@ -285,7 +295,8 @@ function Scene({
         { x: a.x + a.r, y: a.y + a.r },
       );
   }
-  const circle = route?.training;
+  const finalLeg = route?.legs.at(-1);
+  const circle = finalLeg && plottedLegs.includes(finalLeg) ? route?.training : undefined;
   if (fit === "route" && circle && circle.radius != null) {
     anchors.push({ x: circle.x - circle.radius, y: circle.y - circle.radius },
       { x: circle.x + circle.radius, y: circle.y + circle.radius });
@@ -654,10 +665,10 @@ function Scene({
             <MapEventPins markers={eventMarkers} selected={activeEvent} projectX={projectX} projectY={projectY}
               focus={picking ? null : centerEvent} />
             <g className="map-waypoints">
-              {points.slice(1).map((point, i) => <line key={point.draft.id}
+              {points.slice(1).map((point, i) => point.index === points[i].index + 1 && <line key={point.draft.id}
                 x1={projectX(points[i].x)} y1={projectY(points[i].y)} x2={projectX(point.x)} y2={projectY(point.y)}
                 onPointerDown={editor.current.stops.length < maxStops ? (event) => startDrag(event, undefined, point.draft.id) : undefined} />)}
-              {points.map(({ x, y, draft }, index) => <circle key={draft.id} data-route-point={draft.id}
+              {points.map(({ x, y, draft, index }) => <circle key={draft.id} data-route-point={draft.id}
                 cx={projectX(x)} cy={projectY(y)} r={7} onPointerDown={(event) => startDrag(event, draft)}>
                 <title>{mapWaypointLabel(draft.id, index, locale)} · {coordinatesLabel({ x, y })}</title>
               </circle>)}
@@ -815,7 +826,7 @@ function Scene({
         character={focus.id}
         fromWaypoints={preview?.source != null}
         waypoints={planning ? { region: focus.region, origin, editor, style: waypointStyle, setStyle: setWaypointStyle,
-          walking: waypointWalking, outdoorTeleports, jobFerries, onFit: () => center("waypoints"),
+          walking: waypointWalking, allowTeleports, caveChoices, jobFerries, onFit: () => center("waypoints"),
           onClear: () => { editor.clear(); setPicking(null); setContext(null); } } : undefined}
         native={
           canCalculate

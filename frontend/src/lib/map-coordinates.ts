@@ -38,3 +38,7 @@ export function itineraryRegion(focusRegion: number, x: number, y: number): numb
   if (![x, y].every((value) => Number.isFinite(value) && Math.abs(value) <= 1_000_000)) return null;
   return focusRegion >= 0x8000 ? focusRegion : outdoorRegion(x, y);
 }
+
+export function itineraryArea(focusRegion: number, chosenArea?: number): number {
+  return chosenArea ?? (focusRegion >= 0x8000 ? focusRegion : 0);
+}

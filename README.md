@@ -135,6 +135,8 @@ Join the cave and walk-on event catalogs with the matching phBot database to pre
 python backend/tools/import_cave_teleports.py --server Legion --catalog /path/to/Legion.db3 --source /path/to/exported-textdata --caves .local/routes/Legion-caves.json --events .local/routes/Legion-teleport-events.json --destination .local/routes/Legion-cave-teleports.json
 ```
 
+Add the result’s absolute path as `cave_teleports` beside `caves` and restart the API. Choose **Allow teleports** in the waypoint editor to select the area for each point. Use the phBot coordinates for that area and enter the height when choosing a specific floor. The editor offers cave regions from the available named links. [Regional waypoint API](docs/api.md#regional-waypoint-calculations)
+
 Pass that file as `--regional` to the route worker for an offline itinerary across named gates. Each `--start`, `--stop` and `--end` takes a decimal region followed by `X Y [Z]`, using the phBot coordinates for that region. Add `--outdoor-network` with the outdoor teleport catalog to include its eligible links. The existing level and transport options apply to both catalogs. [Regional route worker](docs/api.md#private-regional-route-worker)
 
 ## Configure native item art

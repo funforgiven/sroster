@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inMapArea, itineraryRegion, outdoorRegion, walkingDestinationRegion } from "../src/lib/map-coordinates.ts";
+import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, walkingDestinationRegion } from "../src/lib/map-coordinates.ts";
 
 test("the native outdoor grid includes a matching adjacent section at its boundary", () => {
   const focus = { region: 25000, x: 6527.9, y: 1095 };
@@ -43,4 +43,10 @@ test("edited itineraries keep the current cave region for every entered point", 
   assert.equal(itineraryRegion(32769, Infinity, 0), null);
   assert.equal(itineraryRegion(32769, 0, -1_000_001), null);
   assert.equal(itineraryRegion(25000, 6528, 1095), 25001);
+});
+
+test("a selected waypoint area has precedence over the current cave or outdoor position", () => {
+  assert.equal(itineraryArea(32769), 32769);
+  assert.equal(itineraryRegion(itineraryArea(32769, 0), 6528, 1095), 25001);
+  assert.equal(itineraryRegion(itineraryArea(25000, 32770), -24184, 2), 32770);
 });

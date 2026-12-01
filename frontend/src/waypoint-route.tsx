@@ -4,18 +4,19 @@ import { Button } from "./components/ui/button";
 import { post } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapWaypointLabel } from "./lib/map-copy";
+import { itineraryArea } from "./lib/map-coordinates";
 import { routeCopy, routeStatusCopy } from "./lib/route-copy";
-import { draftRequest, maxStops, orderedPoints, routedDraft, type Coordinates, type DraftRequest,
+import { draftRequest, maxStops, orderedPoints, routedDraft, type CaveChoice, type Coordinates, type DraftRequest,
   type WaypointEditor, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
 import { calculationStatus, useRouteCalculation } from "./native-route";
 import type { RoutePreview } from "./route-preview";
 
 export function WaypointRoute({
-  character, region, origin, editor, onClear, onFit, busy, walking, outdoorTeleports, jobFerries, style, setStyle, onUse,
+  character, region, origin, editor, onClear, onFit, busy, walking, allowTeleports, caveChoices, jobFerries, style, setStyle, onUse,
 }: {
   character: number; region: number; origin: Coordinates; editor: WaypointEditor;
   onClear: () => void; onFit: () => void;
-  busy: boolean; walking: boolean; outdoorTeleports: boolean; jobFerries: boolean;
+  busy: boolean; walking: boolean; allowTeleports: boolean; caveChoices: CaveChoice[] | null; jobFerries: boolean;
   style: WaypointStyle; setStyle: (style: WaypointStyle) => void;
   onUse: (script: string, preview: RoutePreview) => void;
 }) {
@@ -32,7 +33,11 @@ export function WaypointRoute({
       post<{ script: string; preview: RoutePreview }>(`/api/characters/${character}/routes/draft`, csrf ?? "", body)
         .then((result) => ({ ...result, snapshot })),
   });
-  const routed = style !== "manual" ? routedDraft(current, region) : null;
+  const areas = style === "allow_teleports" ? caveChoices : null;
+  const waypoints = orderedPoints(current);
+  const focusArea = itineraryArea(region);
+  const mixedAreas = waypoints.some((point) => itineraryArea(region, point.area) !== focusArea);
+  const routed = style !== "manual" ? routedDraft(current, region, areas) : null;
   const samePlan = attempt?.snapshot === current && attempt.style === style;
   const solved = samePlan && calculation.create.data?.request.request_id === attempt?.id
     && calculation.result.isSuccess && calculation.status === "ready" ? calculation.result.data : null;
@@ -41,23 +46,33 @@ export function WaypointRoute({
   return <section className="stack" lang={locale} aria-label={t("editWaypoints")}>
     <h3>{t("waypoints")}</h3>
     <p>{t("waypointHelp")}</p>
-    {walking && <label>{t("mode")} <select value={style} onChange={(event) => setStyle(event.target.value as WaypointStyle)}>
-      {outdoorTeleports && <option value="allow_teleports">{t("allowTeleports")}</option>}
-      <option value="walking">{t("walking")}</option>
+    {(walking || allowTeleports || jobFerries) && <label>{t("mode")} <select value={style} onChange={(event) => setStyle(event.target.value as WaypointStyle)}>
+      {allowTeleports && <option value="allow_teleports">{t("allowTeleports")}</option>}
+      {walking && <option value="walking">{t("walking")}</option>}
       {jobFerries && <option value="job_ferries">{t("jobFerries")}</option>}
       <option value="manual">{t("manualWaypoints")}</option>
     </select></label>}
+    {mixedAreas && areas === null && <p role="status">{t("regionsNeedTeleports")}</p>}
     <div className="actions">
       {!current.destination && <Button variant="outline" onClick={() => editor.place("destination", origin, undefined, style !== "manual")}>{t("enterDestination")}</Button>}
       <Button variant="outline" disabled={!adding} onClick={() => editor.place("stop", origin, undefined, style !== "manual")}>{t("enterStop")}</Button>
     </div>
     <ol className="route-waypoints">
-      {orderedPoints(current).map((point, index) => {
+      {waypoints.map((point, index) => {
         const label = mapWaypointLabel(point.id, index, locale);
         const number = index.toLocaleString(locale);
         return <li key={point.id}>
           <fieldset className="actions">
             <legend>{label}</legend>
+            {areas && <label>{t("waypointArea")} <select value={itineraryArea(region, point.area)}
+              onChange={(event) => editor.update({ ...point, area: Number(event.target.value) })}>
+              <option value="0">{t("outdoors")}</option>
+              {focusArea !== 0 && !areas.some((choice) => choice.region === focusArea) &&
+                <option value={focusArea}>{t("caveRegion", { number: String(focusArea) })}</option>}
+              {areas.map((choice) => <option key={choice.region} value={choice.region}>
+                {choice.name ? `${choice.name} (${choice.region})` : t("caveRegion", { number: String(choice.region) })}
+              </option>)}
+            </select></label>}
             {(["x", "y", "z"] as const).map((axis) => <label key={axis}>
               {axis.toUpperCase()}
               <input type="number" min={-1000000} max={1000000} step="any" value={point[axis]}
