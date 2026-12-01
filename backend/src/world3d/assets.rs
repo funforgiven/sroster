@@ -118,6 +118,21 @@ impl AssetSpec {
     fn valid(&self) -> bool {
         valid_key(&self.key)
     }
+
+    fn region(region: u16) -> Self {
+        Self { kind: AssetKind::Region, key: format!("region-0x{region:04x}") }
+    }
+
+    fn belongs_to_region(&self, region: u16) -> bool {
+        self.kind != AssetKind::Region || *self == Self::region(region)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Reporter {
+    character: i64,
+    installation: i64,
+    account: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -139,37 +154,33 @@ impl Scope {
         ))
     }
 
-    fn visible(db: &Connection, viewer: i64, character: i64) -> Result<Option<(Self, String)>> {
-        let row: Option<(i64, String, Option<String>)> = db
+    fn visible(db: &Connection, viewer: i64, character: i64) -> Result<Option<(Self, Reporter)>> {
+        let row: Option<(i64, String, Option<String>, Reporter)> = db
             .query_row(
                 &format!(
-                    "SELECT c.owner_id,c.server,c.latest->>'native_asset_build'
+                    "SELECT c.owner_id,c.server,c.latest->>'native_asset_build',c.installation_id,c.account_id
                      FROM sroster_character c
                      JOIN sroster_installation i ON i.id=c.installation_id
                      WHERE c.id=?2 AND i.revoked_at IS NULL AND {VISIBLE}"
                 ),
                 params![viewer, character],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, Reporter { character, installation: r.get(3)?, account: r.get(4)? })),
             )
             .optional()?;
-        let Some((owner, server, build)) = row else {
+        let Some((owner, server, build, reporter)) = row else {
             return Ok(None);
         };
         let valid_build = build.filter(|b| hex_revision(b));
         Ok(valid_build.map(|b| {
             (
-                Self {
-                    owner,
-                    server: server.clone(),
-                    build: b,
-                },
-                server,
+                Self { owner, server, build: b },
+                reporter,
             )
         }))
     }
 
-    fn publisher(db: &Connection, target: &ReportTarget, hash: &str) -> Result<Option<(Self, i64)>> {
-        let (character, installation, _) = target.resolve(db, hash)?;
+    fn publisher(db: &Connection, target: &ReportTarget, hash: &str) -> Result<Option<(Self, Reporter)>> {
+        let (character, installation, account) = target.resolve(db, hash)?;
         let row: Option<(i64, Option<String>)> = db
             .query_row(
                 &format!(
@@ -187,7 +198,7 @@ impl Scope {
                     server: target.server.clone(),
                     build: build.filter(|v| hex_revision(v))?,
                 },
-                installation,
+                Reporter { character, installation, account },
             ))
         }))
     }
@@ -197,15 +208,23 @@ pub(crate) struct PendingAsset {
     scope: Scope,
     spec: AssetSpec,
     viewer: i64,
-    character: i64,
+    reporter: Reporter,
+    region: u16,
     created: i64,
     expires: i64,
     lease: Option<Lease>,
 }
 
+impl PendingAsset {
+    fn authorized(&self, db: &Connection) -> Result<bool> {
+        Ok(Scope::visible(db, self.viewer, self.reporter.character)?.is_some_and(|(scope, reporter)| {
+            scope == self.scope && reporter == self.reporter
+        }) && consent::has_consent(db, self.viewer, &self.scope.server, self.region)?)
+    }
+}
+
 struct Lease {
     id: Uuid,
-    installation: i64,
     claimed_at: i64,
     until: i64,
 }
@@ -335,7 +354,7 @@ fn read_cached_asset(
     Ok(row)
 }
 
-fn validate_blob(kind: AssetKind, bytes: &[u8]) -> bool {
+fn validate_blob(kind: AssetKind, region: u16, bytes: &[u8]) -> bool {
     if bytes.is_empty() || bytes.len() > kind.max_bytes() {
         return false;
     }
@@ -349,9 +368,13 @@ fn validate_blob(kind: AssetKind, bytes: &[u8]) -> bool {
                     })
             }) && resvg::tiny_skia::Pixmap::decode_png(bytes).is_ok()
         }
-        _ => serde_json::from_slice::<Value>(bytes)
-            .ok()
-            .is_some_and(|v| v.is_object()),
+        _ => serde_json::from_slice::<Value>(bytes).ok().is_some_and(|data| {
+            data.is_object() && (kind != AssetKind::Region || (
+                data["format"] == "sroster-world3d-region" && data["version"] == 1
+                    && data["region"].as_u64() == Some(u64::from(region))
+                    && data["area"] == if region >= 0x8000 { "cave" } else { "outdoor" }
+            ))
+        }),
     }
 }
 
@@ -390,15 +413,19 @@ pub async fn status(
             None => false,
         };
         let scope = Scope::visible(db, viewer, id)?.map(|(s, _)| s);
-        let source_meta = describe_source(&world3d, &server, build.as_deref());
-        let region_spec = region.map(|r| AssetSpec {
-            kind: AssetKind::Region,
-            key: format!("region-0x{r:04x}"),
-        });
-        let region_ready = match (&region_spec, &scope) {
-            (Some(spec), _) if read_static_asset(&world3d, &server, spec).is_some() => true,
-            (Some(spec), Some(sc)) => matches!(read_cached_asset(&world3d, sc, spec)?, Some(Some(_))),
-            _ => false,
+        let region_spec = region.map(AssetSpec::region);
+        let static_ready = region_spec.as_ref().is_some_and(|spec| read_static_asset(&world3d, &server, spec).is_some());
+        let cached = match (&region_spec, &scope) {
+            (Some(spec), Some(sc)) if consented && !static_ready => read_cached_asset(&world3d, sc, spec)?,
+            _ => None,
+        };
+        let region_ready = consented && (static_ready || matches!(&cached, Some(Some(_))));
+        let source = if static_ready {
+            "configured"
+        } else if scope.is_some() && world3d.cache_path.is_some() {
+            "publisher"
+        } else {
+            "procedural"
         };
 
         let now = Utc::now().timestamp();
@@ -411,10 +438,12 @@ pub async fn status(
         ];
         let mut pending_count = 0usize;
         let mut stalled = false;
-        if let Some(ref sc) = scope {
+        if let Some(ref sc) = scope && consented {
             let mut queue = world3d.pending.lock().expect("3D asset queue");
             queue.retain(|j| j.expires > now);
-            for job in queue.iter().filter(|j| j.scope == *sc && j.character == id) {
+            for job in queue.iter().filter(|j| j.scope == *sc && j.reporter.character == id
+                && j.viewer == viewer && region == Some(j.region)) {
+                if !job.authorized(db)? { continue; }
                 pending_count += 1;
                 let cat = job.spec.kind.category();
                 if let Some(entry) = categories.iter_mut().find(|(name, _, _)| *name == cat) {
@@ -433,7 +462,7 @@ pub async fn status(
         if region_ready {
             categories[0].1 += 1;
             categories[0].2 += 1;
-        } else if region_spec.is_some() && source_meta["source"] != "procedural" && pending_count == 0 {
+        } else if consented && region_spec.is_some() && source != "procedural" && pending_count == 0 {
             categories[0].2 += 1;
         }
         let ready: usize = categories.iter().map(|(_, r, _)| *r).sum();
@@ -445,10 +474,12 @@ pub async fn status(
         };
         let state = if !consented {
             "consent_required"
-        } else if source_meta["source"] == "procedural" {
+        } else if source == "procedural" {
             "procedural"
         } else if stalled {
             "stalled"
+        } else if pending_count == 0 && matches!(&cached, Some(None)) {
+            "missing"
         } else if pending_count > 0 || (!region_ready && region_spec.is_some()) {
             "loading"
         } else {
@@ -458,7 +489,7 @@ pub async fn status(
         Ok(Json(json!({
             "server": server,
             "region": region,
-            "source": source_meta["source"],
+            "source": source,
             "build": build,
             "consented": consented,
             "region_ready": region_ready,
@@ -516,8 +547,16 @@ pub async fn want(
         let Some((server, current_region)) = row else {
             return Err(ApiError(StatusCode::NOT_FOUND, "Resource unavailable."));
         };
-        let region = input.region.or(current_region);
-        let scope = Scope::visible(db, viewer, id)?.map(|(s, _)| s);
+        let region = input.region.or(current_region).filter(|r| *r != 0).ok_or(ApiError(
+            StatusCode::CONFLICT, "Character position is unavailable for 3D assets.",
+        ))?;
+        if !input.assets.iter().all(|spec| spec.belongs_to_region(region)) {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "3D asset region does not match the scene."));
+        }
+        if !consent::has_consent(db, viewer, &server, region)? {
+            return Err(ApiError(StatusCode::PRECONDITION_REQUIRED, "Confirm 3D scene asset transfer before requesting client files."));
+        }
+        let source = Scope::visible(db, viewer, id)?;
         let mut results = Vec::with_capacity(input.assets.len());
         let mut to_queue = Vec::new();
         for spec in input.assets {
@@ -525,7 +564,7 @@ pub async fn want(
                 results.push(json!({ "kind": spec.kind, "key": spec.key, "status": "ready" }));
                 continue;
             }
-            if let Some(ref sc) = scope {
+            if let Some((ref sc, _)) = source {
                 match read_cached_asset(&world3d, sc, &spec)? {
                     Some(Some(_)) => {
                         results.push(json!({ "kind": spec.kind, "key": spec.key, "status": "ready" }));
@@ -538,34 +577,24 @@ pub async fn want(
                     _ => {}
                 }
                 if world3d.cache_path.is_some() {
-                    let consented = match region {
-                        Some(r) => consent::has_consent(db, viewer, &server, r)?,
-                        None => false,
-                    };
-                    if !consented {
-                        return Err(ApiError(
-                            StatusCode::PRECONDITION_REQUIRED,
-                            "Confirm 3D scene asset transfer before requesting client files.",
-                        ));
-                    }
-                    to_queue.push(spec.clone());
+                    to_queue.push((results.len(), spec.clone()));
                     results.push(json!({ "kind": spec.kind, "key": spec.key, "status": "pending" }));
                     continue;
                 }
             }
             results.push(json!({ "kind": spec.kind, "key": spec.key, "status": "unavailable" }));
         }
-        if let Some(sc) = scope
+        if let Some((sc, reporter)) = source
             && !to_queue.is_empty()
         {
             let now = Utc::now().timestamp();
             let mut queue = world3d.pending.lock().expect("3D asset queue");
             queue.retain(|job| job.expires > now);
             let mut owner_jobs = queue.iter().filter(|j| j.scope.owner == sc.owner).count();
-            for spec in to_queue {
+            for (result, spec) in to_queue {
                 if let Some(existing) = queue
                     .iter_mut()
-                    .find(|j| j.scope == sc && j.spec == spec)
+                    .find(|j| j.scope == sc && j.spec == spec && j.reporter == reporter && j.viewer == viewer && j.region == region)
                 {
                     if input.retry {
                         existing.created = now;
@@ -577,12 +606,15 @@ pub async fn want(
                         scope: sc.clone(),
                         spec,
                         viewer,
-                        character: id,
+                        reporter,
+                        region,
                         created: now,
                         expires: now + DEMAND_SECONDS,
                         lease: None,
                     });
                     owner_jobs += 1;
+                } else {
+                    results[result]["status"] = json!("busy");
                 }
             }
         }
@@ -591,7 +623,7 @@ pub async fn want(
     .await
 }
 
-async fn serve_asset(app: App, id: i64, spec: AssetSpec, headers: HeaderMap) -> Result<Response> {
+async fn serve_asset(app: App, id: i64, spec: AssetSpec, requested_region: Option<u16>, headers: HeaderMap) -> Result<Response> {
     if !spec.valid() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid 3D asset key."));
     }
@@ -600,20 +632,29 @@ async fn serve_asset(app: App, id: i64, spec: AssetSpec, headers: HeaderMap) -> 
     let kind = spec.kind;
     let bytes = app
         .db(move |db| {
-            let server: Option<String> = db
+            let scene: Option<(String, Option<u16>)> = db
                 .query_row(
                     &format!(
-                        "SELECT c.server FROM sroster_character c
+                        "SELECT c.server,c.latest->>'region' FROM sroster_character c
                          JOIN sroster_installation i ON i.id=c.installation_id
                          WHERE c.id=?2 AND i.revoked_at IS NULL AND {VISIBLE}"
                     ),
                     params![viewer, id],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?;
-            let Some(server) = server else {
+            let Some((server, current_region)) = scene else {
                 return Err(ApiError(StatusCode::NOT_FOUND, "Resource unavailable."));
             };
+            let region = requested_region.or(current_region).filter(|r| *r != 0).ok_or(ApiError(
+                StatusCode::CONFLICT, "Character position is unavailable for 3D assets.",
+            ))?;
+            if !spec.belongs_to_region(region) {
+                return Err(ApiError(StatusCode::BAD_REQUEST, "3D asset region does not match the scene."));
+            }
+            if !consent::has_consent(db, viewer, &server, region)? {
+                return Err(ApiError(StatusCode::PRECONDITION_REQUIRED, "Confirm 3D scene asset transfer before opening client files."));
+            }
             if let Some(data) = read_static_asset(&world3d, &server, &spec) {
                 return Ok(Some(data));
             }
@@ -639,10 +680,8 @@ pub async fn region(
     serve_asset(
         app,
         id,
-        AssetSpec {
-            kind: AssetKind::Region,
-            key: format!("region-0x{region:04x}"),
-        },
+        AssetSpec::region(region),
+        Some(region),
         headers,
     )
     .await
@@ -651,11 +690,12 @@ pub async fn region(
 pub async fn blob(
     State(app): State<App>,
     Path((id, kind, key)): Path<(i64, String, String)>,
+    Query(query): Query<StatusQuery>,
     headers: HeaderMap,
 ) -> Result<Response> {
     let kind = AssetKind::from_path(&kind)
         .ok_or(ApiError(StatusCode::BAD_REQUEST, "Unknown 3D asset kind."))?;
-    serve_asset(app, id, AssetSpec { kind, key }, headers).await
+    serve_asset(app, id, AssetSpec { kind, key }, query.region, headers).await
 }
 
 pub async fn publisher_next(
@@ -667,7 +707,7 @@ pub async fn publisher_next(
     let world3d = app.world3d.clone();
     let work = app
         .db(move |db| {
-            let Some((scope, installation)) = Scope::publisher(db, &target, &hash)? else {
+            let Some((scope, reporter)) = Scope::publisher(db, &target, &hash)? else {
                 return Ok(Vec::new());
             };
             let now = Utc::now().timestamp();
@@ -675,20 +715,15 @@ pub async fn publisher_next(
             queue.retain(|job| job.expires > now);
             let mut batch = Vec::new();
             for job in queue.iter_mut().filter(|j| {
-                j.scope == scope && j.lease.as_ref().is_none_or(|l| l.until <= now)
+                j.scope == scope && j.reporter == reporter && j.lease.as_ref().is_none_or(|l| l.until <= now)
             }) {
-                if Scope::visible(db, job.viewer, job.character)?
-                    .map(|(s, _)| s)
-                    .as_ref()
-                    != Some(&scope)
-                {
+                if !job.authorized(db)? {
                     job.expires = now;
                     continue;
                 }
                 let id = Uuid::new_v4();
                 job.lease = Some(Lease {
                     id,
-                    installation,
                     claimed_at: now,
                     until: now + LEASE_SECONDS,
                 });
@@ -726,44 +761,35 @@ pub async fn publisher_result(
     let hash = installation_hash(&headers)?;
     let world3d = app.world3d.clone();
     app.db(move |db| {
-        let (scope, installation) = Scope::publisher(db, &upload.target, &hash)?.ok_or(ApiError(
+        let authority = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (scope, reporter) = Scope::publisher(&authority, &upload.target, &hash)?.ok_or(ApiError(
             StatusCode::CONFLICT,
             "3D asset source changed.",
         ))?;
         let now = Utc::now().timestamp();
-        let (spec, viewer, character) = {
-            let queue = world3d.pending.lock().expect("3D asset queue");
-            queue
+        let (spec, region) = {
+            let mut queue = world3d.pending.lock().expect("3D asset queue");
+            let index = queue
                 .iter()
-                .find(|job| {
+                .position(|job| {
                     job.scope == scope
+                        && job.reporter == reporter
                         && job.expires > now
                         && job.lease.as_ref().is_some_and(|l| {
-                            l.id == upload.id && l.installation == installation && l.until > now
+                            l.id == upload.id && l.until > now
                         })
                 })
-                .map(|j| (j.spec.clone(), j.viewer, j.character))
                 .ok_or(ApiError(
                     StatusCode::CONFLICT,
                     "3D asset request expired.",
-                ))?
+                ))?;
+            let job = &queue[index];
+            if !job.authorized(&authority)? {
+                queue.remove(index);
+                return Err(ApiError(StatusCode::CONFLICT, "3D asset request expired."));
+            }
+            (job.spec.clone(), job.region)
         };
-        if Scope::visible(db, viewer, character)?
-            .map(|(s, _)| s)
-            .as_ref()
-            != Some(&scope)
-        {
-            let mut queue = world3d.pending.lock().expect("3D asset queue");
-            queue.retain(|j| {
-                !j.lease
-                    .as_ref()
-                    .is_some_and(|l| l.id == upload.id)
-            });
-            return Err(ApiError(
-                StatusCode::CONFLICT,
-                "3D asset request expired.",
-            ));
-        }
         let decoded = match upload.data_base64 {
             Some(b64) => {
                 if b64.len() > spec.kind.max_bytes().div_ceil(3) * 4 {
@@ -772,7 +798,7 @@ pub async fn publisher_result(
                 let bytes = STANDARD
                     .decode(&b64)
                     .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid 3D asset encoding."))?;
-                if !validate_blob(spec.kind, &bytes) {
+                if !validate_blob(spec.kind, region, &bytes) {
                     return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid 3D asset payload."));
                 }
                 Some(bytes)
@@ -816,6 +842,7 @@ pub async fn publisher_result(
         .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "3D asset cache unavailable."))?;
         tx.commit()
             .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "3D asset cache unavailable."))?;
+        authority.commit()?;
         let mut queue = world3d.pending.lock().expect("3D asset queue");
         queue.retain(|j| {
             !j.lease

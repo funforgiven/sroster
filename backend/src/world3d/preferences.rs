@@ -326,7 +326,9 @@ pub async fn reset(
             ));
         }
         let mut defaults = Viewer3dSettings::default();
-        if !input.reset_consent {
+        if input.reset_consent {
+            tx.execute("DELETE FROM viewer3d_scene_consents WHERE player=?1", [user.id])?;
+        } else {
             defaults.remember_open_consent = current_settings.remember_open_consent;
             defaults.dismissed_tips = current_settings.dismissed_tips;
         }

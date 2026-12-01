@@ -6,9 +6,12 @@ import { Button } from "../components/ui/button";
 import { api, ApiError } from "../lib/api";
 import { useAppearance } from "../lib/appearance";
 import { useLiveRoster } from "../lib/live";
+import { useCopy, useLocale } from "../lib/locale";
 import { useSession } from "../lib/session";
 import { mapPreferencesKey, MapViewerSettings, useMapViewer } from "../map-viewer-settings";
 import { useDashboardTheme } from "../theme";
+import { assetCategory, assetCopy } from "./asset-copy";
+import { regionAssetRequest, type AssetRequestResponse } from "./asset-request";
 import { World3dEngine } from "./engine";
 import { World3dHud } from "./hud";
 import { CharacterInventoryOverlay, PetInventoryOverlay } from "./overlays";
@@ -80,6 +83,8 @@ export function World3dViewer({
   detached?: boolean;
 }) {
   const session = useSession();
+  const assetText = useCopy(assetCopy);
+  const locale = useLocale();
   const queryClient = useQueryClient();
   const csrf = session.data?.csrf_token ?? "";
   const locked = Boolean(session.data?.user?.locked);
@@ -108,7 +113,7 @@ export function World3dViewer({
     tone: "info" | "ok" | "warn" | "danger";
     text: string;
   } | null>(null);
-  const requestedRegionsRef = useRef<Set<string>>(new Set());
+  const requestedScope = useRef<string | null>(null);
 
   const showToast = useCallback((tone: "info" | "ok" | "warn" | "danger", text: string) => {
     setStatusMessage({ tone, text });
@@ -204,6 +209,8 @@ export function World3dViewer({
   });
 
   const regionReady = assetStatusQuery.data?.region_ready === true;
+  const assetScope = currentRegion == null ? null
+    : JSON.stringify([characterId, currentServer, currentRegion, assetStatusQuery.data?.build ?? null]);
 
   // Region 3D geometry bundle (loaded when configured or publisher asset ready)
   const regionBundleQuery = useQuery({
@@ -237,22 +244,19 @@ export function World3dViewer({
   });
 
   const requestAssets = useMutation({
-    mutationFn: (region: number) =>
-      api<AssetStatus3d>(`/api/characters/${characterId}/3d/assets/want`, {
+    mutationFn: ({ character, region, retry }: { character: number; region: number; scope: string; retry: boolean }) =>
+      api<AssetRequestResponse>(`/api/characters/${character}/3d/assets/want`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "X-CSRF-Token": csrf,
         },
-        body: JSON.stringify({
-          region,
-          items: [{ kind: "region", key: `region-0x${region.toString(16).padStart(4, "0")}` }],
-        }),
+        body: JSON.stringify(regionAssetRequest(region, retry)),
       }),
-    onSuccess: (status) => {
-      queryClient.setQueryData(["world3d-assets-status", characterId, currentRegion], status);
-    },
+    onSettled: (_, __, { character, region }) =>
+      queryClient.invalidateQueries({ queryKey: ["world3d-assets-status", character, region], exact: true }),
   });
+  const loadAssets = requestAssets.mutate;
 
   const savePrefs = useMutation({
     mutationFn: ({
@@ -304,14 +308,17 @@ export function World3dViewer({
 
   // Trigger publisher asset demand automatically once consented when region not ready
   useEffect(() => {
-    if (!consented || paused || !csrf || currentRegion == null) return;
+    if (!consented || assetScope == null) {
+      requestedScope.current = null;
+      return;
+    }
+    if (requestedScope.current !== assetScope) requestedScope.current = null;
+    if (paused || !csrf || currentRegion == null) return;
     const status = assetStatusQuery.data;
-    if (!status || status.source !== "publisher" || status.region_ready) return;
-    const key = `${characterId}:${currentServer ?? ""}:${currentRegion}`;
-    if (requestedRegionsRef.current.has(key)) return;
-    requestedRegionsRef.current.add(key);
-    requestAssets.mutate(currentRegion);
-  }, [assetStatusQuery.data, characterId, consented, csrf, currentRegion, currentServer, paused, requestAssets]);
+    if (status?.source !== "publisher" || status.state !== "loading" || status.pending !== 0 || requestedScope.current === assetScope) return;
+    requestedScope.current = assetScope;
+    loadAssets({ character: characterId, region: currentRegion, scope: assetScope, retry: false });
+  }, [assetScope, assetStatusQuery.data, characterId, consented, csrf, currentRegion, paused, loadAssets]);
 
   // Live 3D frame heartbeat while consented, active, and visible
   const isOnline = sceneQuery.data?.character.online === true;
@@ -669,10 +676,29 @@ export function World3dViewer({
   }
 
   const assetStatus = assetStatusQuery.data;
-  const showAssetOverlay =
-    assetStatus != null &&
-    (assetStatus.state === "loading" || assetStatus.state === "stalled") &&
-    !assetStatus.region_ready;
+  const currentRequest = assetScope != null && requestAssets.variables?.scope === assetScope;
+  const receipt = currentRequest ? requestAssets.data?.assets[0]?.status : undefined;
+  const assetRequestPending = currentRequest && requestAssets.isPending;
+  const assetTrouble = assetStatusQuery.isError || regionBundleQuery.isError
+    || (!regionReady && ((currentRequest && requestAssets.isError) || receipt === "unavailable"));
+  const assetMissing = !regionReady && (assetStatus?.state === "missing" || receipt === "missing");
+  const assetBusy = !regionReady && receipt === "busy";
+  const assetStalled = assetStatus?.state === "stalled" || (!assetRequestPending && receipt === "pending"
+    && assetStatus?.state === "loading" && assetStatus.pending === 0);
+  const canRetryAssets = assetTrouble || assetMissing || assetBusy || assetStalled;
+  const showAssetOverlay = canRetryAssets || assetStatus?.state === "loading" || regionBundleQuery.fetchStatus === "fetching";
+
+  function retryAssets() {
+    if (assetStatusQuery.isError) {
+      requestedScope.current = null;
+      void assetStatusQuery.refetch();
+    } else if (regionReady) {
+      void regionBundleQuery.refetch();
+    } else if (currentRegion != null && assetScope != null) {
+      requestedScope.current = assetScope;
+      loadAssets({ character: characterId, region: currentRegion, scope: assetScope, retry: true });
+    }
+  }
 
   return (
     <div
@@ -757,44 +783,42 @@ export function World3dViewer({
       )}
 
       {/* Asset loading progress / stalled recovery overlay (`3D-ASSET-LOADING`) */}
-      {showAssetOverlay && assetStatus && (
+      {showAssetOverlay && (
         <div className="world3d-loading-banner" role="status" aria-live="polite">
           <div className="world3d-loading-head">
-            <strong>
-              {assetStatus.state === "stalled"
-                ? "Waiting for asset server…"
-                : "Loading 3D region assets…"}
-            </strong>
-            <span>
-              {assetStatus.ready} / {assetStatus.total} ({assetStatus.percent}%)
-            </span>
+            <strong>{assetText(assetTrouble ? "error" : assetBusy ? "busy" : assetMissing ? "missing"
+              : assetStalled ? "stalled" : "loading")}</strong>
+            {assetStatus && assetStatus.total > 0 && <span>{assetText("progress", {
+              ready: assetStatus.ready.toLocaleString(locale), total: assetStatus.total.toLocaleString(locale),
+              percent: (assetStatus.percent / 100).toLocaleString(locale, { style: "percent" }),
+            })}</span>}
           </div>
-          <div className="world3d-loading-bar" aria-hidden="true">
+          {assetStatus && assetStatus.total > 0 && <div className="world3d-loading-bar" aria-hidden="true">
             <span style={{ width: `${assetStatus.percent}%` }} />
-          </div>
-          {assetStatus.categories.length > 0 && (
+          </div>}
+          {assetStatus && assetStatus.total > 0 && (
             <ul className="world3d-loading-cats">
-              {assetStatus.categories.map((cat) => (
+              {assetStatus.categories.filter((cat) => cat.total > 0).map((cat) => (
                 <li key={cat.name}>
-                  <span>{cat.name}</span>
+                  <span>{assetText(assetCategory(cat.name))}</span>
                   <span>
-                    {cat.ready}/{cat.total}
+                    {cat.ready.toLocaleString(locale)}/{cat.total.toLocaleString(locale)}
                   </span>
                 </li>
               ))}
             </ul>
           )}
-          {assetStatus.state === "stalled" && currentRegion != null && (
+          {canRetryAssets && currentRegion != null && (
             <div className="actions">
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={requestAssets.isPending}
-                onClick={() => requestAssets.mutate(currentRegion)}
+                disabled={!csrf || assetRequestPending || assetStatusQuery.isFetching || regionBundleQuery.isFetching}
+                onClick={retryAssets}
               >
                 <RotateCcw size={13} />
-                Retry asset load
+                {assetText("retry")}
               </Button>
             </div>
           )}

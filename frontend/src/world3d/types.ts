@@ -276,7 +276,7 @@ export interface AssetStatus3d {
   build: string | null;
   consented: boolean;
   region_ready: boolean;
-  state: "consent_required" | "loading" | "ready" | "stalled" | "procedural";
+  state: "consent_required" | "loading" | "ready" | "stalled" | "missing" | "procedural";
   stalled: boolean;
   ready: number;
   total: number;

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
+import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
+import { assetCategory, assetCopy } from "../src/world3d/asset-copy.ts";
+import { regionAssetRequest } from "../src/world3d/asset-request.ts";
 import {
   backgroundSightDistance,
   characterSightDistance,
@@ -20,6 +23,24 @@ import {
   updateVideoDetail,
 } from "../src/world3d/settings.ts";
 import type { Region3dBundle } from "../src/world3d/types.ts";
+
+test("cold region demand and explicit retry use the asset queue protocol", () => {
+  const initial = { region: 25038, assets: [{ kind: "region", key: "region-0x61ce" }], retry: false };
+  assert.deepEqual(regionAssetRequest(25038, false), initial);
+  assert.deepEqual(regionAssetRequest(25038, true), { ...initial, retry: true });
+  assert.equal(regionAssetRequest(1, false).assets[0].key, "region-0x0001");
+});
+
+test("3D asset recovery and progress use the selected dashboard language", () => {
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const text = copyFor(assetCopy, locale);
+    assert.ok(text("missing").trim());
+    assert.ok(text("retry").trim());
+    assert.equal(text("progress", { ready: "1", total: "2", percent: "50%" }), "1 / 2 (50%)");
+  }
+  assert.equal(copyFor(assetCopy, "tr")(assetCategory("textures")), "Dokular");
+  assert.equal(assetCategory("future_asset_type"), "resources");
+});
 
 test("gameToScene and sceneToGame round-trip coordinates accurately around an anchor", () => {
   const anchor = { x: 6428.5, y: 1086.25, z: 12.0 };

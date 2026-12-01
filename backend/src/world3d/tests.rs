@@ -525,7 +525,9 @@ async fn walk_to_and_use_teleport_enforce_permissions_stopped_bot_and_observed_p
 async fn asset_consent_demand_publisher_upload_and_serving() {
     let (tmp, mut app, viewer) = fixture().await;
     let cache_path = tmp.path().join("world3d_cache.sqlite3");
-    app.world3d = World3d::for_test(None, Some(cache_path));
+    let static_root = tmp.path().join("prepared-assets");
+    std::fs::create_dir_all(static_root.join("Legion")).unwrap();
+    app.world3d = World3d::for_test(Some(static_root), Some(cache_path));
     let credential = format!("sroster_{}", auth::random());
     let digest = auth::digest(&credential);
     let build = "a".repeat(64);
@@ -547,6 +549,9 @@ async fn asset_consent_demand_publisher_upload_and_serving() {
                 .to_string()
             ],
         )?;
+        db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            SELECT 2,'Twin',server,owner_id,installation_id,received_at,reported_at,latest,xp_samples
+            FROM sroster_character WHERE id=1", [])?;
         Ok(())
     })
     .await
@@ -554,162 +559,89 @@ async fn asset_consent_demand_publisher_upload_and_serving() {
 
     let api = router(app.clone());
 
-    // Without consent, status reports consent_required and want rejects with 428 Precondition Required
-    let (status, st) = json_body(
-        api.clone()
-            .oneshot(
-                Request::get("/api/characters/1/3d/assets/status?region=25038")
-                    .header("cookie", format!("sroster_session={viewer}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap(),
-    )
-    .await;
+    let get = async |path: &str| json_body(api.clone().oneshot(Request::get(path)
+        .header("cookie", format!("sroster_session={viewer}"))
+        .body(Body::empty()).unwrap()).await.unwrap()).await;
+    let post = async |path: &str, body: Value| json_body(api.clone().oneshot(Request::post(path)
+        .header("cookie", format!("sroster_session={viewer}"))
+        .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap()).await;
+    let publish = async |path: &str, body: Value| json_body(api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap()).await;
+    let status_path = "/api/characters/1/3d/assets/status?region=25038";
+    let region_path = "/api/characters/1/3d/assets/region/25038";
+    let want_path = "/api/characters/1/3d/assets/want";
+    let claim = "/v1/3d/assets/next";
+    let result = "/v1/3d/assets/result";
+    let target = json!({"at":now,"server":"Legion","name":"Blade"});
+    let want = |retry| json!({"region":25038,"assets":[{"kind":"region","key":"region-0x61ce"}],"retry":retry});
+
+    let (status, st) = get(status_path).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(st["state"], "consent_required");
     assert_eq!(st["consented"], false);
+    assert_eq!(get(region_path).await.0, StatusCode::PRECONDITION_REQUIRED);
+    assert_eq!(post(want_path, want(false)).await.0, StatusCode::PRECONDITION_REQUIRED);
 
-    let (status, _) = json_body(
-        api.clone()
-            .oneshot(
-                Request::post("/api/characters/1/3d/assets/want")
-                    .header("cookie", format!("sroster_session={viewer}"))
-                    .header("x-csrf-token", "fixture-csrf")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        json!({"region": 25038, "assets": [{"kind": "region", "key": "region-0x61ce"}]})
-                            .to_string(),
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(status, StatusCode::PRECONDITION_REQUIRED);
-
-    // Grant per-scene consent
-    let (status, consent_res) = json_body(
-        api.clone()
-            .oneshot(
-                Request::post("/api/characters/1/3d/consent")
-                    .header("cookie", format!("sroster_session={viewer}"))
-                    .header("x-csrf-token", "fixture-csrf")
-                    .header("content-type", "application/json")
-                    .body(Body::from(json!({"region": 25038, "remember": false}).to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap(),
-    )
-    .await;
+    let (status, consent_res) = post("/api/characters/1/3d/consent", json!({"region":25038})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(consent_res["consented"], true);
+    assert_eq!(get(status_path).await.1["source"], "publisher");
+    let mut different_region = want(false);
+    different_region["assets"][0]["key"] = json!("region-0x61cf");
+    assert_eq!(post(want_path, different_region).await.0, StatusCode::BAD_REQUEST);
 
-    // Request region asset -> queued as pending
-    let (status, want_res) = json_body(
-        api.clone()
-            .oneshot(
-                Request::post("/api/characters/1/3d/assets/want")
-                    .header("cookie", format!("sroster_session={viewer}"))
-                    .header("x-csrf-token", "fixture-csrf")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        json!({"region": 25038, "assets": [{"kind": "region", "key": "region-0x61ce"}]})
-                            .to_string(),
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap(),
-    )
-    .await;
+    let (status, want_res) = post(want_path, want(false)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(want_res["assets"][0]["status"], "pending");
-
-    // Publisher claims & uploads region bundle JSON
-    let (status, jobs) = json_body(
-        api.clone()
-            .oneshot(
-                Request::post("/v1/3d/assets/next")
-                    .header("authorization", format!("Bearer {credential}"))
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        json!({"at": now, "server": "Legion", "name": "Blade"}).to_string(),
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap(),
-    )
-    .await;
+    let mut twin = target.clone();
+    twin["name"] = json!("Twin");
+    assert_eq!(publish(claim, twin.clone()).await, (StatusCode::OK, json!([])));
+    let (status, jobs) = publish(claim, target.clone()).await;
     assert_eq!(status, StatusCode::OK);
-    let job_id = jobs[0]["id"].as_str().unwrap().to_string();
-    let region_json = json!({
+    assert_eq!(jobs.as_array().unwrap().len(), 1);
+    let mut upload = target.clone();
+    upload["id"] = jobs[0]["id"].clone();
+    assert_eq!(publish(result, upload.clone()).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(get(status_path).await.1["state"], "missing");
+    assert_eq!(post(want_path, want(false)).await.1["assets"][0]["status"], "missing");
+
+    assert_eq!(post(want_path, want(true)).await.1["assets"][0]["status"], "pending");
+    let retry = publish(claim, target.clone()).await.1;
+    assert_ne!(retry[0]["id"], upload["id"]);
+    upload["id"] = retry[0]["id"].clone();
+    let mut region_bundle = json!({
         "format": "sroster-world3d-region",
         "version": 1,
-        "region": 25038,
+        "region": 25039,
         "area": "outdoor",
         "grid_size": 3,
         "heights": [0.0, 1.0, 0.5, 0.5, 2.0, 1.0, 0.0, 0.5, 0.0],
         "objects": [],
         "water": []
     });
-    let (status, _) = json_body(
-        api.clone()
-            .oneshot(
-                Request::post("/v1/3d/assets/result")
-                    .header("authorization", format!("Bearer {credential}"))
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        json!({
-                            "at": now,
-                            "server": "Legion",
-                            "name": "Blade",
-                            "id": job_id,
-                            "data_base64": STANDARD.encode(region_json.to_string())
-                        })
-                        .to_string(),
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    upload["data_base64"] = json!(STANDARD.encode(region_bundle.to_string()));
+    assert_eq!(publish(result, upload.clone()).await.0, StatusCode::BAD_REQUEST);
+    region_bundle["region"] = json!(25038);
+    upload["data_base64"] = json!(STANDARD.encode(region_bundle.to_string()));
+    twin["id"] = upload["id"].clone();
+    twin["data_base64"] = upload["data_base64"].clone();
+    assert_eq!(publish(result, twin).await.0, StatusCode::CONFLICT);
+    assert_eq!(publish(result, upload).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(get(status_path).await.1["state"], "ready");
+    assert_eq!(get(region_path).await, (StatusCode::OK, region_bundle));
+    assert_eq!(get("/api/characters/1/3d/assets/blob/mesh/..%2Fsecret").await.0, StatusCode::BAD_REQUEST);
 
-    // Viewer fetches the cached region asset directly
-    let (status, served) = json_body(
-        api.clone()
-            .oneshot(
-                Request::get("/api/characters/1/3d/assets/region/25038")
-                    .header("cookie", format!("sroster_session={viewer}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(served["region"], 25038);
-    assert_eq!(served["grid_size"], 3);
-
-    // Path traversal key rejected with 400
-    let (status, _) = json_body(
-        api.clone()
-            .oneshot(
-                Request::get("/api/characters/1/3d/assets/blob/mesh/..%2Fsecret")
-                    .header("cookie", format!("sroster_session={viewer}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let mesh = json!({"region":25038,"assets":[{"kind":"mesh","key":"fixture.bms"}]});
+    assert_eq!(post(want_path, mesh.clone()).await.1["assets"][0]["status"], "pending");
+    let outstanding = publish(claim, target.clone()).await.1;
+    assert_eq!(post(want_path, json!({"region":25038,"assets":[{"kind":"texture","key":"fixture.ddj"}]})).await.0, StatusCode::OK);
+    assert_eq!(post("/api/preferences/viewer3d/reset", json!({"revision":0,"reset_consent":true})).await.0, StatusCode::OK);
+    let mut expired = target.clone();
+    expired["id"] = outstanding[0]["id"].clone();
+    assert_eq!(publish(result, expired).await.0, StatusCode::CONFLICT);
+    assert_eq!(publish(claim, target).await, (StatusCode::OK, json!([])));
+    assert_eq!(get(region_path).await.0, StatusCode::PRECONDITION_REQUIRED);
+    assert_eq!(post(want_path, mesh).await.0, StatusCode::PRECONDITION_REQUIRED);
 }
