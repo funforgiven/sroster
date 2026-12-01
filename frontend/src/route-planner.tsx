@@ -515,7 +515,7 @@ export function RoutePlanner({
         </p>
       )}
       {(compile.error || (sameAttempt && (calculation.create.error || calculation.result.error)) || reverse.error || previewScript.error) && (
-        <p className="planner-error" role="alert" lang="en">
+        <p className="planner-error" role="alert">
           <RequestErrorText error={compile.error || calculation.create.error || calculation.result.error || reverse.error || previewScript.error} />
         </p>
       )}

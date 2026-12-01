@@ -17,9 +17,9 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { InstallApp } from "./app-install";
-import { buttonVariants } from "./components/ui/button";
+import { Button, buttonVariants } from "./components/ui/button";
 import { Brand, DashboardShell } from "./dashboard-shell";
-import { post } from "./lib/api";
+import { ApiError, post } from "./lib/api";
 import { useAppearance } from "./lib/appearance";
 import { useSession } from "./lib/session";
 import { useLiveRoster } from "./lib/live";
@@ -30,7 +30,7 @@ import { PartyView } from "./roster";
 import { parseCharacterPanel, type CharacterPanel } from "./lib/character-panels";
 import { gallerySearch } from "./lib/layout-gallery";
 import { historyDayParam } from "./lib/history-day";
-import { copyFor, LocaleContext } from "./lib/locale";
+import { copyFor, LocaleContext, useBrowserLocale } from "./lib/locale";
 import { shellCopy } from "./lib/shell-copy";
 import { ThemeMenu, ThemeToggle, useDashboardTheme } from "./theme";
 import { LanguageMenu, useDashboardLanguage } from "./language";
@@ -134,6 +134,24 @@ function DashboardLayout() {
     </LiveMeasurementsContext.Provider>
   );
 }
+function PageProblem({ error, reset }: { error?: unknown; reset?: () => void }) {
+  const session = useSession();
+  const appearance = useAppearance(!!session.data?.user);
+  const browser = useBrowserLocale();
+  const locale = session.data?.user ? appearance.data?.locale ?? "en" : browser;
+  const t = copyFor(shellCopy, locale);
+  return <section className="panel stack" lang={locale}>
+    <h1>{t(reset ? "pageFailed" : "pageMissing")}</h1>
+    {error instanceof ApiError && <p role="alert"><LocaleContext.Provider value={locale}>
+      <RequestErrorText error={error} />
+    </LocaleContext.Provider></p>}
+    <div className="actions">
+      {reset && <Button variant="outline" onClick={reset}>{t("retryPage")}</Button>}
+      <Link to="/">{t("backToRoster")}</Link>
+    </div>
+  </section>;
+}
+
 const root = createRootRoute({ component: Layout });
 const account = createRoute({
   getParentRoute: () => root,
@@ -306,6 +324,8 @@ const shared = createRoute({
   component: SharedCharacter,
 });
 const router = createRouter({
+  defaultNotFoundComponent: () => <PageProblem />,
+  defaultErrorComponent: ({ error, reset }) => <PageProblem error={error} reset={reset} />,
   routeTree: root.addChildren([
     party,
     character,

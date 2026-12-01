@@ -1,6 +1,9 @@
 import type { Translation } from "./locale";
 
 export const shellCopy = {
+  pageMissing: ["Page unavailable", "Sayfa kullanılamıyor", "Seite nicht verfügbar", "Página no disponible", "Página indisponível"],
+  pageFailed: ["This page could not load", "Bu sayfa yüklenemedi", "Diese Seite konnte nicht geladen werden", "No se pudo cargar esta página", "Não foi possível carregar esta página"],
+  retryPage: ["Try again", "Yeniden dene", "Erneut versuchen", "Reintentar", "Tentar novamente"],
   language: ["Language", "Dil", "Sprache", "Idioma", "Idioma"],
   navigation: ["Main", "Ana gezinme", "Hauptnavigation", "Navegación principal", "Navegação principal"],
   roster: ["Roster", "Karakterler", "Charaktere", "Personajes", "Personagens"],
