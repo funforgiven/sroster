@@ -5029,6 +5029,13 @@ PICKUP_TO_BAG = 0x06
 PICKUP_TO_PET = 0x11
 PARTY_PICKUP_TO_BAG = 0x1C
 PICKUP_OPERATIONS = {PICKUP_TO_BAG, PICKUP_TO_PET, PARTY_PICKUP_TO_BAG}
+NPC_BUY = 0x08
+NPC_BUYBACK = 0x22
+NPC_PURCHASE_BUFFER = 64
+NPC_PURCHASE_READBACK_SECONDS = 2
+# These replies can change a confirmed destination before phBot is sampled.
+NPC_PURCHASE_INTERRUPTS = {0x3040, 0xB04C, 0x3087, 0xB0B4, 0xB508, 0xB509, 0xB50A}
+NpcPurchase = namedtuple("NpcPurchase", "session slots quantity at deadline")
 
 
 def item_watch_enabled(config, me, locale):
@@ -5060,6 +5067,100 @@ def inventory_pickup(data):
         if not isinstance(pet, dict) or pet.get("type") != "pick":
             return None
     return item["model"], item["name"]
+
+
+def npc_purchase_slots(data):
+    # A normal buy lists every destination before its amount and four zero bytes.
+    if len(data) >= 12 and data[1] == NPC_BUY:
+        count = data[4]
+        if not count or len(data) != 11 + count or data[-4:] != bytes(4):
+            return None
+        slots = tuple(data[5:5 + count])
+        quantity = int.from_bytes(data[-6:-4], "little")
+    elif len(data) == 6 and data[1] == NPC_BUYBACK and data[3] != 0xFF:
+        slots, quantity = (data[2],), int.from_bytes(data[4:], "little")
+    else:
+        return None
+    if quantity and len(set(slots)) == len(slots) and all(BAG_START <= slot < 0xFE for slot in slots):
+        return slots, quantity
+
+
+class NpcPurchases:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.pending = ()
+
+    def reset(self):
+        with self.lock:
+            self.pending = ()
+
+    def capture(self, frame, data):
+        if not isinstance(data, (bytes, bytearray)) or data[:1] != b"\x01":
+            return
+        destinations = npc_purchase_slots(data)
+        session = item_watch_session(frame) if destinations is not None else None
+        if session is None:
+            if self.pending:
+                self.reset()
+            return
+        slots, quantity = destinations
+        now = time.monotonic()
+        with self.lock:
+            pending = tuple(entry for entry in self.pending if entry.session == session and entry.deadline > now)
+            entry = NpcPurchase(session, slots, quantity, int(time.time()), now + NPC_PURCHASE_READBACK_SECONDS)
+            self.pending = (*pending[-(NPC_PURCHASE_BUFFER - 1):], entry)
+
+    def flush(self):
+        pending = self.pending
+        if not pending:
+            return
+        session = None if game_loading else item_watch_session(active_game_frame)
+        now = time.monotonic()
+        waiting, confirmed = [], []
+        if session == pending[0].session and any(entry.deadline > now for entry in pending):
+            bag = inventory_slots()
+            for entry in pending:
+                if entry.deadline > now:
+                    item = self.readback(bag, entry)
+                    if item is None:
+                        waiting.append(entry)
+                    else:
+                        confirmed.append((entry.at, item))
+        with self.lock:
+            # A newer inventory reply may have invalidated this readback.
+            if self.pending is not pending:
+                return
+            self.pending = tuple(waiting)
+            for at, item in confirmed:
+                record_item_acquisition(session, "item_purchase", *item, at=at)
+
+    @staticmethod
+    def readback(bag, entry):
+        model = None
+        total = 0
+        names = set()
+        for slot in entry.slots:
+            item = bag[slot] if slot < len(bag) else None
+            if not isinstance(item, dict):
+                return None
+            item_model_id = social_int(item.get("model"), 1, 2**32 - 1)
+            quantity = social_int(item.get("quantity"), 1, 2**32 - 1)
+            if item_model_id is None or quantity is None or (model is not None and item_model_id != model):
+                return None
+            model = item_model_id
+            total += quantity
+            if (name := social_label(item.get("name"))) is not None:
+                names.add(name)
+        if total < entry.quantity:
+            return None
+        name = item_model(model).get("name")
+        if name is None and len(names) == 1:
+            name = names.pop()
+        if name is not None:
+            return model, name
+
+
+npc_purchases = NpcPurchases()
 
 
 class ExchangeAcquisitions:
@@ -6044,6 +6145,8 @@ def handle_joymax(opcode, data):
         return True
     if game_loading:
         return True
+    if npc_purchases.pending and opcode in NPC_PURCHASE_INTERRUPTS:
+        npc_purchases.reset()
     frame = active_game_frame
     if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
                   ENTITY_MOVE, ENTITY_STOP, ENTITY_GAIT, ENTITY_SPEED, ENTITY_RIDE, ENTITY_EQUIP, ENTITY_UNEQUIP):
@@ -6053,6 +6156,8 @@ def handle_joymax(opcode, data):
             academy_notice.capture(opcode, data)
     elif opcode == 0xB034:
         avatar_inventory.capture_move(data)
+        if npc_purchases.pending or (active_config and active_config.get("item_watch_characters")):
+            npc_purchases.capture(frame, data)
         if frame is not None:
             gold_storage_moves.capture((frame[0], game_epoch), data)
             if (isinstance(data, (bytes, bytearray)) and len(data) >= 2
@@ -6140,9 +6245,12 @@ def item_watch_session(frame):
             return session
 
 
-def record_item_acquisition(session, kind, model, name):
-    buffer_event(session[0], {**connection_event(kind), "amount": model, "label": name,
-                              "acquisition_session": game_session_id(session[1])})
+def record_item_acquisition(session, kind, model, name, *, at=None):
+    event = connection_event(kind)
+    if at is not None:
+        event["at"] = at
+    event.update(amount=model, label=name, acquisition_session=game_session_id(session[1]))
+    buffer_event(session[0], event)
 
 
 def observe_exchange_acquisitions(opcode, data, frame):
@@ -6227,6 +6335,7 @@ def disconnected():
                              kwargs={"expected_credential": scope[-1]}, daemon=True).start()
     game_epoch += 1
     game_loading = True
+    npc_purchases.reset()
     chat_capture.reset()
     avatar_inventory.reset()
     native_vip.reset()
@@ -6249,6 +6358,7 @@ def connected():
     disconnect_request = None
     game_epoch += 1
     game_loading = True
+    npc_purchases.reset()
     chat_capture.reset()
     avatar_inventory.reset()
     native_vip.reset()
@@ -6266,6 +6376,7 @@ def joined_game():
     global disconnect_request
     disconnect_request = None
     game_epoch += 1
+    npc_purchases.reset()
     chat_capture.reset()
     avatar_inventory.reset()
     native_vip.reset()
@@ -6286,6 +6397,7 @@ def teleported():
     gold_location_epoch += 1
     stall_sales.close()
     stall_purchases.reset()
+    npc_purchases.reset()
     exchange_acquisitions.reset()
     nearby_spawns.reset()
 
@@ -9086,6 +9198,7 @@ def event_loop():
         disconnect_request = None
     check_native_transitions()
     guild_invite.tick()
+    npc_purchases.flush()
     try:
         if profile_writer.tick():
             return

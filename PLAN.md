@@ -2124,9 +2124,15 @@ In the final pass, compare an ordinary stack, a merge into an existing stack, ge
 
 #### Watched items from stall purchases — 2026-12-01
 
-The visitor’s listing supplies the bought slot’s native model and name. Only the buyer’s success acknowledgment can produce the receipt. The observer updates stock after another visitor’s sale, consumes a purchased slot and can use a refreshed listing when the slot is refilled. The new History filter and watch alerts use the existing acquisition scope and retry contract. NPC shops, buybacks and consignment purchases are separate sources. [Stall purchase API and sources](docs/api.md#items-purchased-from-player-stalls)
+The visitor’s listing supplies the bought slot’s native model and name. Only the buyer’s success acknowledgment can produce the receipt. The observer updates stock after another visitor’s sale, consumes a purchased slot and can use a refreshed listing when the slot is refilled. The new History filter and watch alerts use the existing acquisition scope and retry contract. [Stall purchase API and sources](docs/api.md#items-purchased-from-player-stalls)
 
 With a disposable seller stall and the Blade opted in, verify opening with a populated stall, a gear and stack purchase, a refusal, another visitor’s purchase, owner close, an explicit leave and a relog. Match fresh and refilled slots and confirm the native acknowledgment order on Legion. Exercise one buyer watch alert per receipt through the enabled delivery channels and verify the seller’s Sales list and Gold attribution independently.
+
+#### Watched items from NPC purchases and buybacks — 2026-12-01
+
+Native vSRO purchase and buyback results supply the bag destinations and the confirmed quantity. Sroster checks those slots through phBot after the acknowledgment to determine the item model and name. The readback expires after two seconds and is cancelled by intervening bag changes that could replace the item. Both sources share the existing purchase journal, account scope and watch alert delivery. [NPC purchase API and sources](docs/api.md#items-purchased-from-npc-shops)
+
+In the final pass, compare manual and automatic restocking on the Blade with one ordinary stack, a merge, a purchase using several destination slots, and a buyback. Confirm the callback and bag readback order on the installed phBot version. Exercise a refused buy, a purchase followed immediately by a move, two quick purchases, a relog, and an unavailable native name. Compare the exact items in History and watch alerts. Token shops, the item mall and consignment purchases remain separate acquisition sources.
 
 ## Implementation milestones and dependencies
 
