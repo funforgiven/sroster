@@ -219,16 +219,20 @@ function Output({ frame, token }: { frame: Frame; token?: string }) {
           className={"stream-card stream-drop" + (d.rare ? " rare" : "")}
           key={i}
         >
-          <span className="stream-drop-item">
-            {d.icon && <DropIcon icon={d.icon} token={token} />}
-            <strong>{d.item ?? (d.rare ? "Rare drop" : "Item drop")}</strong>
-          </span>
-          {d.attributes?.map((attribute) => (
-            <span key={attribute}>{attribute}</span>
-          ))}
-          {d.blue_options != null && d.blue_options > 0 && (
-            <span className="stream-drop-options">{t("count", { count: d.blue_options.toLocaleString(locale) })}</span>
-          )}
+          <div className="stream-drop-detail">
+            <div className="stream-drop-item">
+              {d.icon && <DropIcon icon={d.icon} token={token} />}
+              <strong>{d.item ?? (d.rare ? "Rare drop" : "Item drop")}</strong>
+            </div>
+            {d.blue_options != null && d.blue_options > 0 && (
+              <div className="stream-drop-options">{t("count", { count: d.blue_options.toLocaleString(locale) })}</div>
+            )}
+            {!!d.attributes?.length && (
+              <ul className="item-blue-attributes">
+                {d.attributes.map((attribute, index) => <li key={index}>{attribute}</li>)}
+              </ul>
+            )}
+          </div>
           <span>{d.name}</span>
         </article>
       ))}

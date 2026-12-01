@@ -186,14 +186,20 @@ async fn drop_pickup_options_follow_the_active_report_without_discarding_legacy_
     });
     let batch = |time, events| json!({"server":"Legion","name":"Blade","at":time,"events":events});
 
+    let known_attributes = json!([{"id":11,"label":"Str 5 Increase"}]);
+    let with_attributes = |mut drop: Value| {
+        drop["drop_attributes"] = known_attributes.clone();
+        drop
+    };
     assert_eq!(post("/v1/report", report(at, false)).await, 204);
-    assert_eq!(post("/v1/events", batch(at, json!([drop("Disabled", &session, 3)]))).await, 204);
+    assert_eq!(post("/v1/events", batch(at, json!([with_attributes(drop("Disabled", &session, 3))]))).await, 204);
     assert_eq!(post("/v1/report", report(at + 1, true)).await, 204);
     assert_eq!(post("/v1/events", batch(at + 1, json!([drop("Malformed", &session, 256)]))).await, 422);
+    assert_eq!(post("/v1/events", batch(at + 1, json!([with_attributes(drop("No options", &session, 0))]))).await, 400);
     let accepted = batch(at + 1, json!([
-        drop("Stale session", &"b".repeat(32), 8),
+        with_attributes(drop("Stale session", &"b".repeat(32), 8)),
         drop("Ordinary", &session, 0),
-        drop("Blue", &session, 3),
+        with_attributes(drop("Blue", &session, 3)),
     ]));
     assert_eq!(post("/v1/events", accepted.clone()).await, 204);
     assert_eq!(post("/v1/events", accepted).await, 204);
@@ -212,7 +218,10 @@ async fn drop_pickup_options_follow_the_active_report_without_discarding_legacy_
         assert_eq!(row["drop_item"]["facts"]["level"], 52);
         assert_eq!(row["drop_item"]["facts"]["blue_options"].as_u64(), blue);
         assert!(row.get("drop_pickup").is_none());
+        assert!(row.get("drop_attributes").is_none());
     }
+    assert_eq!(rows[0]["drop_item"]["facts"]["blue_attributes"], known_attributes);
+    assert!(rows[1..].iter().all(|row| row["drop_item"]["facts"].get("blue_attributes").is_none()));
 }
 
 #[tokio::test]

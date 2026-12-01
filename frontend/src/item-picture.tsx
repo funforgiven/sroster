@@ -21,6 +21,12 @@ function sameItem(expected: CardItem, current: CardItem) {
         expected.facts?.[fact] === current.facts?.[fact]);
     }
     if (key === "blue_options") return expected.blue_options === current.blue_options;
+    if (key === "blue_attributes") {
+      const previous = expected.blue_attributes ?? [];
+      const latest = current.blue_attributes ?? [];
+      return previous.length === latest.length && previous.every((attribute, index) =>
+        attribute.id === latest[index]?.id && attribute.label === latest[index]?.label);
+    }
     return !(key in current) || expected[key] == null || expected[key] === current[key];
   });
 }

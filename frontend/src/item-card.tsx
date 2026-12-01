@@ -2,7 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { lazy, Suspense, useState } from "react";
 const ItemPicture = lazy(() => import("./item-picture"));
 import type { ItemCategory } from "./lib/item-categories";
-import type { ItemFacts } from "./lib/api";
+import type { BlueAttribute, ItemFacts } from "./lib/api";
 import { historyItemCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { pictureItemName } from "./lib/item-picture-copy";
@@ -23,6 +23,7 @@ export type CardItem = {
   total_gold?: string | null;
   rare?: boolean | null;
   blue_options?: number;
+  blue_attributes?: BlueAttribute[];
   facts?: ItemFacts;
 };
 export type CardTarget = { character: number; source: string; index: number };
@@ -104,6 +105,13 @@ export function ItemCard({
                   </div>
                 ))}
             </dl>
+            {!!item.blue_attributes?.length && (
+              <ul className="item-blue-attributes" aria-label={t("blueOptions")}>
+                {item.blue_attributes.map((attribute, index) => (
+                  <li key={`${attribute.id}-${index}`}>{attribute.label}</li>
+                ))}
+              </ul>
+            )}
             {target && (
               <button
                 type="button"

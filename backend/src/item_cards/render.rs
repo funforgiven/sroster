@@ -110,6 +110,12 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
             y += 43;
         }
     }
+    for attribute in &item.blue_attributes {
+        for line in lines(&attribute.label, 46) {
+            body.push_str(&format!(r#"<text x="42" y="{y}" fill="{ink}">{}</text>"#, escape(&line)));
+            y += 28;
+        }
+    }
     if let Some(name) = character {
         body.push_str(&format!(
             r#"<text x="42" y="{y}" fill="{muted}" font-size="17">{}</text>"#, escape(text.character)
@@ -208,5 +214,13 @@ mod tests {
         item.blue_options = None;
         let (picture, _) = svg(&item, None, Theme::Dark, Locale::Tr, false);
         assert!(!picture.contains(">Mavi özellikler</text>"));
+    }
+
+    #[test]
+    fn displays_native_option_labels_as_text() {
+        let item: Item = serde_json::from_str(r#"{"name":"Mirage Bow","blue_options":1,
+            "blue_attributes":[{"id":11,"label":"Str 5 & Stamina"}]}"#).unwrap();
+        let (picture, _) = svg(&item, None, Theme::Light, Locale::Tr, false);
+        assert!(picture.contains("Str 5 &amp; Stamina"));
     }
 }

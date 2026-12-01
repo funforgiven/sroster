@@ -2015,25 +2015,40 @@ class PublisherTests(unittest.TestCase):
     def test_equipment_pickup_options_require_one_matching_drop_callback(self):
         plugin = self.plugin
         plugin.get_character_data.return_value = dict(plugin.get_character_data(), locale=plugin.VSRO)
-        config = dict(self.config, item_watch_characters=self.config["characters"])
+        catalog_path = self.root / "Legion.db3"
+        with closing(sqlite3.connect(catalog_path)) as db:
+            db.executescript("""
+                CREATE TABLE items(id INTEGER PRIMARY KEY, servername TEXT, rare INTEGER);
+                INSERT INTO items VALUES (731,'ITEM_GEAR_731',0),(732,'OTHER_GEAR_732',1);
+                CREATE TABLE magicoption(id INTEGER, display TEXT, line TEXT);
+                INSERT INTO magicoption VALUES (321,'Str','Str %1 Increase (+%2%)'),
+                    (322,'Durability','Durability %1% Increase (+%2%)'),
+                    (323,'Luck','Luck %3');
+            """)
+        config = dict(self.config, item_watch_characters=self.config["characters"],
+                      item_catalogs={"Legion": catalog_path.name})
         plugin.CONFIG.write_text(json.dumps(config))
         plugin.active_config = config
         scope = plugin.event_scope(config, "Legion", "Blade", 17)
         plugin.active_game_frame = (scope, int(time.time()))
         session = (scope, plugin.game_epoch)
 
-        def gear(model, options):
+        def gear(model, options, *, records=None):
             # A socket is present even when there are zero magic options.
             return (struct.pack("<II", 0, model) + bytes(13) + bytes((options,))
-                    + struct.pack("<II", 321, 5) * options + b"\x01\x01" + bytes(9) + b"\x02\x00")
+                    + (records if records is not None else struct.pack("<II", 321, 5) * options)
+                    + b"\x01\x01" + bytes(9) + b"\x02\x00")
 
-        catalog = {model: {"name": f"Native gear {model}", "tid1": 1, "tid2": 6}
+        catalog = {model: {"name": f"Native gear {model}", "servername": f"ITEM_GEAR_{model}", "tid1": 1, "tid2": 6}
                    for model in range(731, 737)}
         with patch.object(plugin.phBot, "get_item", side_effect=catalog.get, create=True), \
              patch.object(plugin.phBot, "get_pets", return_value={57: {"type": "pick"}}, create=True), \
+             patch.object(plugin.phBot, "get_locale", create=True, return_value=plugin.VSRO), \
+             patch.object(plugin, "native_catalog_path", return_value=catalog_path), \
              patch.object(plugin.time, "monotonic", return_value=10) as clock:
             plugin.handle_event(6, "731")
-            plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + gear(731, 2))
+            records = struct.pack("<8I", 321, 5, 322, 18, 323, 2, 999, 1)
+            plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + gear(731, 4, records=records))
             plugin.handle_joymax(0xB034, b"\x01\x11" + struct.pack("<IB", 57, 0) + gear(732, 0))
             plugin.handle_event(5, "732")
             self.assertFalse(plugin.event_buffer)
@@ -2041,9 +2056,16 @@ class PublisherTests(unittest.TestCase):
             plugin.drop_pickups.flush(session)
             self.assertEqual([(event["kind"], event["amount"], event["drop_pickup"])
                               for _, event, _ in plugin.event_buffer], [
-                ("drop", 731, {"session": plugin.game_session_id(session[1]), "blue_options": 2}),
+                ("drop", 731, {"session": plugin.game_session_id(session[1]), "blue_options": 4}),
                 ("rare_drop", 732, {"session": plugin.game_session_id(session[1]), "blue_options": 0}),
             ])
+            self.assertEqual(plugin.event_buffer[0][1]["drop_attributes"], [
+                {"id": 321, "label": "Str 5 Increase"}, {"id": 322, "label": "Durability 18% Increase"},
+                {"id": 323, "label": "Luck"},
+            ])
+            self.assertNotIn("drop_attributes", plugin.event_buffer[1][1])
+            mismatched = plugin.inventory_pickup(b"\x01\x06\x0d" + gear(732, 1))
+            self.assertEqual(plugin.pickup_magic_attributes(config, "Legion", mismatched), [])
             plugin.event_buffer.clear()
 
             plugin.handle_event(6, "733")
@@ -2061,9 +2083,37 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual([(event["kind"], event["amount"]) for _, event, _ in plugin.event_buffer], [
                 ("drop", 733), ("rare_drop", 733), ("drop", 734), ("drop", 735), ("drop", 736),
             ])
-            self.assertTrue(all("drop_pickup" not in event for _, event, _ in plugin.event_buffer))
+            self.assertTrue(all("drop_pickup" not in event and "drop_attributes" not in event
+                                for _, event, _ in plugin.event_buffer))
             self.assertEqual(plugin.session_events["drops"], 7)
             self.assertEqual(plugin.session_events["rare_drops"], 2)
+
+    def test_event_uploads_retry_enriched_drops_in_size_bounded_order(self):
+        plugin = self.plugin
+        at = int(time.time())
+        scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
+        report = {"server": "Legion", "name": "Blade", "game_account_id": 17, "at": at}
+        events = [dict(plugin.connection_event("drop"), at=at, amount=731,
+                       drop_item={"source": "equipment", "tid1": 1},
+                       drop_pickup={"session": plugin.game_session_id(plugin.game_epoch), "blue_options": 32},
+                       drop_attributes=[{"id": option, "label": "増" * 120} for option in range(1, 33)])
+                  for _ in range(30)]
+        for event in events:
+            plugin.buffer_event(scope, event)
+        with patch.object(plugin, "post") as send:
+            for _ in events:
+                if not plugin.event_buffer:
+                    break
+                plugin.publish_events(self.config, report)
+        self.assertFalse(plugin.event_buffer)
+        self.assertGreater(send.call_count, 1)
+        delivered = []
+        for call in send.call_args_list:
+            _, payload, route = call.args
+            self.assertEqual(route, "events")
+            self.assertLessEqual(len(plugin.payload_bytes(payload)), 128 * 1024)
+            delivered.extend(payload["events"])
+        self.assertEqual(delivered, events)
 
     def test_watched_trade_receipts_follow_only_a_completed_native_partner_offer(self):
         plugin = self.plugin

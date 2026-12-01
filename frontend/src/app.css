@@ -718,12 +718,25 @@ body:has(.stream-page) {
   align-items: center;
   gap: 0.4rem;
 }
+.stream-drop-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .stream-drop-item img {
   flex: none;
   object-fit: contain;
 }
-.stream-drop-options {
+.stream-drop-options,
+.stream-drop .item-blue-attributes {
   color: var(--stream-blue, #a9cafa);
+}
+.item-blue-attributes {
+  display: grid;
+  gap: 0.15rem;
+  margin-block: 0.35rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
 }
 @media (max-width: 720px) {
   .overlay-columns {

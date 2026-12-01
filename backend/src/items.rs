@@ -39,6 +39,13 @@ pub(crate) fn equipment_category(tid1: Option<u8>, tid2: Option<u8>) -> Option<&
 
 const PAGE_SIZE: usize = 50;
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BlueAttribute {
+    pub id: std::num::NonZeroU32,
+    pub label: String,
+}
+
 #[derive(Clone, Serialize)]
 pub(crate) struct Facts {
     #[serde(skip_serializing_if = "Option::is_none")]

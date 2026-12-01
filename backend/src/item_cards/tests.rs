@@ -331,10 +331,13 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
         drop["fingerprint"].as_str().unwrap());
     assert_eq!(get(&drop_picture, &friend).await.0, 200);
     app.db(|db| {
-        db.execute("UPDATE drop_items SET facts=json_set(facts,'$.blue_options',3) WHERE event=10", [])?;
+        db.execute("UPDATE drop_items SET facts=json_set(facts,'$.blue_options',3,'$.blue_attributes',json(?1))
+            WHERE event=10", [r#"[{"id":11,"label":"Str 5 Increase"}]"#])?;
         Ok(())
     }).await.unwrap();
     assert_eq!(get(&drop_picture, &friend).await.0, 409);
+    let updated_drop = as_json(&get("drop/10", &friend).await.2);
+    assert_eq!(updated_drop["item"]["blue_attributes"], serde_json::json!([{"id":11,"label":"Str 5 Increase"}]));
     assert_eq!(get("drop/11", &friend).await.0, 404);
     let unnamed = as_json(&get("drop/12", &friend).await.2);
     assert_eq!(unnamed["item"]["name"], "Unknown item");

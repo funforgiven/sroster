@@ -194,8 +194,9 @@ async fn overlay_drop_filters_preserve_the_source_and_apply_before_the_card_limi
         }
         db.execute("INSERT INTO character_events(character,event_key,kind,label,at)
             VALUES(1,'blue','drop','Native blue',unixepoch())", [])?;
-        db.execute("INSERT INTO drop_items(event,source,facts) VALUES(?1,'equipment','{\"blue_options\":3}')",
-            [db.last_insert_rowid()])?;
+        db.execute("INSERT INTO drop_items(event,source,facts) VALUES(?1,'equipment',?2)",
+            rusqlite::params![db.last_insert_rowid(), json!({"blue_options":3,
+                "blue_attributes":[{"id":11,"label":"Str 5 Increase"}]}).to_string()])?;
         for number in 1..=10 {
             db.execute("INSERT INTO character_events(character,event_key,kind,label,at) VALUES(1,?1,'drop',?1,unixepoch())",
                 [format!("Ordinary {number}")])?;
@@ -227,13 +228,17 @@ async fn overlay_drop_filters_preserve_the_source_and_apply_before_the_card_limi
             assert_eq!(card["item"], "Native blue");
             assert_eq!(card["rare"], false);
             assert_eq!(card["blue_options"], 3);
+            assert_eq!(card["attributes"], json!(["Str 5 Increase"]));
+            assert!(card.get("blue_attributes").is_none());
         }
         assert_eq!(rares[0]["item"], "Callback rare");
         assert_eq!(rares[1]["item"], "Catalog rare");
         assert!(rares.iter().all(|card| card["rare"] == true));
-        assert!(cards.iter().all(|card| card.get("sample").is_none() && card.get("attributes").is_none()));
+        assert!(cards.iter().all(|card| card.get("sample").is_none()));
+        assert!(rares.iter().all(|card| card.get("attributes").is_none()));
         let preview = response(call("GET", "/api/overlay/preview", Value::Null).await).await;
-        assert_eq!(preview["drops"].as_array().unwrap().iter().filter(|card| card["attributes"].is_array()).count(), blue_samples);
+        assert_eq!(preview["drops"].as_array().unwrap().iter()
+            .filter(|card| card["sample"] == true && card["attributes"].is_array()).count(), blue_samples);
     }
     settings["drop_filter"] = json!("blue");
     assert_eq!(call("PUT", "/api/overlay", json!({"revision":4,"settings":settings})).await.status(), 422);

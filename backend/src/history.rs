@@ -135,6 +135,7 @@ struct Event {
     amount: Option<i64>,
     drop_item: Option<DropItem>,
     drop_pickup: Option<DropPickup>,
+    drop_attributes: Option<Vec<crate::items::BlueAttribute>>,
     alchemy_attempt: Option<AlchemyAttempt>,
     position: Option<crate::map::events::Position>,
     // Older receivers use the strict Position object and can ignore this sibling.
@@ -403,6 +404,11 @@ pub async fn ingest(
                     !e.drop_item.as_ref().is_some_and(|item| item.tid1 == Some(1))
                         || !crate::social::valid_session(&pickup.session)
                 })
+                || e.drop_attributes.as_ref().is_some_and(|attributes| {
+                    attributes.len() > 32
+                        || !e.drop_pickup.as_ref().is_some_and(|pickup| attributes.len() <= usize::from(pickup.blue_options))
+                        || attributes.iter().any(|attribute| !label(&attribute.label, 120))
+                })
                 || (e.kind == "alchemy_attempt") != e.alchemy_attempt.is_some()
                 || e.position.as_ref().is_some_and(|position| !position.valid(&e.kind))
                 || e.position_zone.as_deref().is_some_and(|zone| {
@@ -503,7 +509,11 @@ pub async fn ingest(
                     let mut facts = item.facts.map(|facts| json!(facts));
                     if let Some(pickup) = e.drop_pickup
                         && watches_items(&tx, target, installation, account, &pickup.session)? {
-                        facts.get_or_insert_with(|| json!({}))["blue_options"] = json!(pickup.blue_options);
+                        let facts = facts.get_or_insert_with(|| json!({}));
+                        facts["blue_options"] = json!(pickup.blue_options);
+                        if let Some(attributes) = e.drop_attributes.filter(|attributes| !attributes.is_empty()) {
+                            facts["blue_attributes"] = json!(attributes);
+                        }
                     }
                     tx.execute(
                         "INSERT INTO drop_items(event,source,category,facts) VALUES(?1,?2,?3,?4)",

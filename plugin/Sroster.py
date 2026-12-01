@@ -114,7 +114,7 @@ MESSAGE_ARRIVAL_TYPES = {2: "private_message", 3: "gm_message"}
 session_event_scope = None
 session_events = {}
 item_models = {}
-item_rarity_cache = None
+item_catalog_cache = None
 spawn_layout_cache = None
 WEAPONS = {
     "EU_SWORD": "Warrior",
@@ -2045,8 +2045,29 @@ def native_catalog_path(config, key, server):
     return path if path.parent == root and path.is_file() else None
 
 
-def read_item_rarities(config, server):
-    global item_rarity_cache
+ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options")
+MAX_DROP_ATTRIBUTES = 32
+
+
+def read_magic_options(db):
+    options = {}
+    seen = set()
+    for index, (option_id, display, template) in enumerate(db.execute(
+        "SELECT id,display,line FROM magicoption LIMIT 4097"
+    )):
+        if index == 4096 or option_id in seen:
+            return {}
+        if social_int(option_id, 1, 2**32 - 1) is None:
+            continue
+        seen.add(option_id)
+        display = social_label(display)
+        if display is not None:
+            options[option_id] = (display, social_label(template, 128))
+    return options
+
+
+def read_item_catalog(config, server):
+    global item_catalog_cache
     if not config or not config.get("item_catalogs") or optional_read("get_locale") != VSRO:
         return None
     try:
@@ -2059,8 +2080,8 @@ def read_item_rarities(config, server):
             return None
         before = path.stat()
         signature = (server, path, before.st_ino, before.st_mtime_ns, before.st_size)
-        if item_rarity_cache is not None and item_rarity_cache[0] == signature:
-            return item_rarity_cache[1]
+        if item_catalog_cache is not None and item_catalog_cache[0] == signature:
+            return item_catalog_cache[1]
         db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
         try:
             if [row[1] for row in db.execute("PRAGMA table_info(items)") if row[5]] != ["id"]:
@@ -2074,15 +2095,48 @@ def read_item_rarities(config, server):
                 if (social_int(model, 1, 2**32 - 1) is not None
                         and valid_label(code, 128) and social_int(rare, 0, 1) is not None):
                     rarities[(model, code)] = bool(rare)
+            try:
+                magic_options = read_magic_options(db)
+            except sqlite3.Error:
+                magic_options = {}
         finally:
             db.close()
         after = path.stat()
         if (after.st_ino, after.st_mtime_ns, after.st_size) != signature[2:]:
             return None
-        item_rarity_cache = signature, rarities
-        return rarities
+        catalog = ItemCatalog(rarities, magic_options)
+        item_catalog_cache = signature, catalog
+        return catalog
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         return None
+
+
+def read_item_rarities(config, server):
+    catalog = read_item_catalog(config, server)
+    return catalog.rarities if catalog is not None else None
+
+
+def pickup_magic_attributes(config, server, item):
+    records = item.get("blue_records")
+    if not records:
+        return []
+    catalog = read_item_catalog(config, server)
+    if catalog is None or (item["model"], item["code"]) not in catalog.rarities:
+        return []
+    attributes = []
+    for option_id, value in records:
+        option = catalog.magic_options.get(option_id)
+        if option is not None:
+            display, template = option
+            if template is not None:
+                # The packet carries the rolled magnitude. The native %2
+                # quality annotation needs a separate, verified calculation.
+                template = template.replace(" (+%2%)", "")
+                rendered = re.sub(r"%1(?!\d)", str(value), template)
+                if valid_label(rendered) and not re.search(r"%\d", rendered):
+                    display = rendered
+            attributes.append({"id": option_id, "label": display})
+    return attributes
 
 
 def native_normal_attack(skill_id, row):
@@ -4194,9 +4248,14 @@ def read_vsro_item_record(data, offset, *, character_data=False, pickup_options=
                 offset += 1
             if offset >= len(data):
                 return None
+            count = data[offset]
+            end = offset + 1 + count * width
             if pickup_options and tag is None:
-                item["blue_options"] = data[offset]
-            offset += 1 + data[offset] * width
+                item["blue_options"] = count
+                if 0 < count <= MAX_DROP_ATTRIBUTES and end <= len(data):
+                    item["code"] = social_label(native.get("servername"), 128)
+                    item["blue_records"] = list(struct.iter_unpack("<II", data[offset + 1:end]))
+            offset = end
     elif kind == 3:
         if family is None:
             return None
@@ -5086,9 +5145,12 @@ class DropPickupGroup:
 
     def publish(self, session, qualified):
         if qualified and len(self.callbacks) == 1 and len(self.pickups) == 1:
+            blue_options, attributes = self.pickups[0]
             self.callbacks[0]["drop_pickup"] = {
-                "session": game_session_id(session[1]), "blue_options": self.pickups[0],
+                "session": game_session_id(session[1]), "blue_options": blue_options,
             }
+            if attributes:
+                self.callbacks[0]["drop_attributes"] = attributes
         for event in self.callbacks:
             buffer_event(session[0], event)
         self.callbacks.clear()
@@ -5099,7 +5161,7 @@ class DropPickups:
         self.lock = threading.Lock()
         self.groups = {}
 
-    def observe(self, session, model, *, event=None, blue_options=None):
+    def observe(self, session, model, *, event=None, pickup=None):
         # The callback carries a model only. Repeated observations of that
         # model in a burst cannot bind the item instance to a callback.
         key = (session, model)
@@ -5122,7 +5184,7 @@ class DropPickups:
             if event is not None:
                 group.callbacks.append(event)
             else:
-                group.pickups.append(blue_options)
+                group.pickups.append(pickup)
             if len(group.callbacks) > 1 or len(group.pickups) > 1:
                 group.ambiguous = True
                 group.publish(session, qualified=False)
@@ -6253,10 +6315,12 @@ def handle_joymax(opcode, data):
             gold_storage_moves.capture((frame[0], game_epoch), data)
             if (isinstance(data, (bytes, bytearray)) and len(data) >= 2
                     and data[0] == 1 and data[1] in PICKUP_OPERATIONS):
-                session = item_watch_session(frame)
-                if session is not None and (item := inventory_pickup(data)) is not None:
+                context = item_watch_context(frame)
+                if context is not None and (item := inventory_pickup(data)) is not None:
+                    session, config = context
                     if item["tid1"] == 1:
-                        drop_pickups.observe(session, item["model"], blue_options=item["blue_options"])
+                        attributes = pickup_magic_attributes(config, session[0][0], item)
+                        drop_pickups.observe(session, item["model"], pickup=(item["blue_options"], attributes))
                     elif item["name"] is not None:
                         record_item_acquisition(session, "item_pickup", item["model"], item["name"])
     elif opcode == GUILD_DONATE_RESULT:
@@ -6330,13 +6394,18 @@ def consignment_packet_session(opcode, data, frame):
                 return session
 
 
-def item_watch_session(frame):
+def item_watch_context(frame):
     native = (native_economy_session()
               if frame is not None and active_config and active_config.get("item_watch_characters") else None)
     if native is not None:
         session, config, me = native
         if session[0] == frame[0] and item_watch_enabled(config, me, native_pick_locale(me)):
-            return session
+            return session, config
+
+
+def item_watch_session(frame):
+    context = item_watch_context(frame)
+    return context[0] if context is not None else None
 
 
 def record_item_acquisition(session, kind, model, name, *, at=None):
@@ -6669,8 +6738,18 @@ def publish_events(config, report=None, target=None):
         batch = batches.setdefault((scope, at), [])
         if len(batch) < 128:
             batch.append(event)
-    for (scope, at), batch in batches.items():
-        deliver_events(config, scope, at, batch)
+    for (scope, at), events in batches.items():
+        # Match the event endpoint's size limit as well as its event count.
+        budget = 128 * 1024 - len(payload_bytes({"server": scope[0], "name": scope[1], "at": at, "events": []}))
+        batch = []
+        for event in events:
+            size = len(payload_bytes(event)) + (2 if batch else 0)
+            if size > budget:
+                break
+            batch.append(event)
+            budget -= size
+        if batch:
+            deliver_events(config, scope, at, batch)
 
 
 def console_observed_name(raw, names):
