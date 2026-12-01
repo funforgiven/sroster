@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { NATIVE_TO_WORLD, isCaveRegion, sectorOrigin } from "./coordinates";
+import { isCaveRegion, placedObjectPosition, sectorOrigin, type Vec3 } from "./coordinates";
+import { addNativeScenery } from "./scenery";
 import type { TerrainSystem } from "./terrain";
 import type { Region3dBundle, Scene3dSnapshot, Teleport3d, Viewer3dSettings } from "./types";
 
@@ -18,7 +19,10 @@ export class WorldObjectsSystem {
   private portalsGroup = new THREE.Group();
   private foliageNodes: { mesh: THREE.Object3D; baseRotZ: number; phase: number }[] = [];
   private portalVisuals: PortalVisual[] = [];
-  private builtKey = "";
+  private builtRegion: number | null = null;
+  private builtBundle: Region3dBundle | null = null;
+  private builtAnchor: Vec3 | null = null;
+  private sceneryTextures: THREE.Texture[] = [];
 
   constructor(private readonly scene: THREE.Scene) {
     this.group.name = "world-objects";
@@ -34,10 +38,25 @@ export class WorldObjectsSystem {
     settings: Viewer3dSettings,
   ) {
     const region = snapshot.character.region ?? 0;
-    const sceneryKey = `${region}:${bundle ? bundle.objects?.length ?? 0 : "proc"}:${Math.round(anchor.x / 48)},${Math.round(anchor.y / 48)}`;
-    if (this.builtKey !== sceneryKey) {
-      this.builtKey = sceneryKey;
+    if (this.builtRegion !== region || this.builtBundle !== bundle || (!bundle?.scenery && this.builtAnchor !== anchor)) {
+      this.builtRegion = region;
+      this.builtBundle = bundle;
+      this.builtAnchor = anchor;
       this.rebuildScenery(region, bundle, anchor, terrain);
+    }
+    if (bundle?.scenery) {
+      const origin = sectorOrigin(bundle.region);
+      this.sceneryGroup.position.set(origin.x - anchor.x, -anchor.z, anchor.y - origin.y);
+      const filter = settings.texture_filtering;
+      for (const texture of this.sceneryTextures) {
+        const min = filter ? THREE.LinearMipmapLinearFilter : THREE.NearestFilter;
+        const mag = filter ? THREE.LinearFilter : THREE.NearestFilter;
+        if (texture.minFilter !== min || texture.magFilter !== mag) {
+          texture.minFilter = min;
+          texture.magFilter = mag;
+          texture.needsUpdate = true;
+        }
+      }
     }
 
     this.syncPortals(snapshot.teleports, anchor, terrain);
@@ -50,9 +69,14 @@ export class WorldObjectsSystem {
     anchor: { x: number; y: number; z: number },
     terrain: TerrainSystem,
   ) {
-    this.clearGroup(this.sceneryGroup);
+    this.clearScenery();
     this.foliageNodes = [];
     if (isCaveRegion(region)) return;
+    if (bundle?.scenery) {
+      this.sceneryTextures = addNativeScenery(this.sceneryGroup, bundle);
+      return;
+    }
+    if (bundle && !bundle.objects?.length) return;
 
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4028, roughness: 0.92 });
     const leafMat = new THREE.MeshStandardMaterial({ color: 0x3b6e3c, roughness: 0.85 });
@@ -117,12 +141,8 @@ export class WorldObjectsSystem {
     };
 
     if (bundle?.objects && bundle.objects.length > 0) {
-      const origin = sectorOrigin(bundle.region);
       for (const obj of bundle.objects.slice(0, 140)) {
-        const wx = origin.x + obj.x * NATIVE_TO_WORLD;
-        const wy = origin.y + obj.y * NATIVE_TO_WORLD;
-        const sx = wx - anchor.x;
-        const sz = -(wy - anchor.y);
+        const { x: sx, z: sz } = placedObjectPosition(obj, bundle.region, anchor);
         if (Math.hypot(sx, sz) > 130) continue;
         const res = (obj.resource ?? "").toLowerCase();
         if (res.includes("tree") || res.includes("wood") || res.includes("plant") || res.includes("nature")) {
@@ -239,20 +259,29 @@ export class WorldObjectsSystem {
   }
 
   private clearGroup(grp: THREE.Group) {
-    while (grp.children.length > 0) {
-      const child = grp.children.pop()!;
-      child.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-          else obj.material.dispose();
-        }
-      });
-    }
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    grp.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      geometries.add(obj.geometry);
+      if (Array.isArray(obj.material)) obj.material.forEach((material) => materials.add(material));
+      else materials.add(obj.material);
+      if (obj instanceof THREE.InstancedMesh) obj.dispose();
+    });
+    grp.clear();
+    geometries.forEach((geometry) => geometry.dispose());
+    materials.forEach((material) => material.dispose());
+  }
+
+  private clearScenery() {
+    this.clearGroup(this.sceneryGroup);
+    this.sceneryTextures.forEach((texture) => texture.dispose());
+    this.sceneryTextures = [];
+    this.sceneryGroup.position.set(0, 0, 0);
   }
 
   dispose() {
-    this.clearGroup(this.sceneryGroup);
+    this.clearScenery();
     this.clearGroup(this.portalsGroup);
     this.scene.remove(this.group);
   }

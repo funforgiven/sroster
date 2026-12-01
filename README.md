@@ -49,16 +49,16 @@ Keep the tiles in the private backend directory. The World, character and dashbo
 
 ## Configure private 3D world assets
 
-To serve pre-imported Silkroad Online outdoor/cave 3D terrain, placed objects, meshes, materials, skeletons, animations and particle definitions directly from the backend, export from an authorized client's extracted `Map`, `Data` and `Particles` directories using the exact server name:
+To serve prepared outdoor terrain and scenery and cave room data, use the extracted `Map` and `Data` directories from an authorized client. Use the server name shown on the roster.
 
 ```sh
 python backend/tools/import_3d_assets.py --server Legion \
-  --map /path/to/exported-Map --data /path/to/exported-Data --particles /path/to/exported-Particles \
+  --map /path/to/exported-Map --data /path/to/exported-Data \
   --destination .local/world3d
 SROSTER_3D_ASSETS="$PWD/.local/world3d" cargo run --manifest-path backend/Cargo.toml
 ```
 
-When `SROSTER_3D_ASSETS` does not contain a server pack, Axum can also cache on-demand regions extracted by phBot's local `native_asset_worker.py` in the SQLite cache pointed to by `SROSTER_3D_DISCOVERED_ASSETS` (or fallback `SROSTER_DISCOVERED_ASSETS`), gated by the viewer's per-region first-open consent. Without either source, the 3D viewer falls back to procedural terrain while still rendering live actors, teleports, effects and HUD controls. [Private 3D viewer API](docs/api.md#private-3d-viewer)
+For regions absent from the prepared pack, Axum can cache on-demand bundles from phBot's local `native_asset_worker.py` in `SROSTER_3D_DISCOVERED_ASSETS` (or `SROSTER_DISCOVERED_ASSETS`). Both sources require the viewer's per-region consent. Reimport existing outdoor regions and update the packaged `SrosterAssets` worker to receive native static scenery in WebGL. Without a region bundle, the viewer uses procedural terrain and continues to show live actors, teleports, effects and HUD controls. [Private 3D viewer API](docs/api.md#private-3d-viewer)
 
 ### Configure monster spawn locations
 

@@ -17,12 +17,63 @@ import {
   sectorOrigin,
 } from "../src/world3d/coordinates.ts";
 import { shouldShowNameplate } from "../src/world3d/nameplates.ts";
+import { addNativeScenery, sceneryGeometry } from "../src/world3d/scenery.ts";
 import {
   applyGraphicQualityPreset,
   DEFAULT_VIEWER3D_SETTINGS,
   updateVideoDetail,
 } from "../src/world3d/settings.ts";
 import type { Region3dBundle } from "../src/world3d/types.ts";
+
+function sceneryTriangle() {
+  const vertexFields = [
+    0, 0, 0, 0, 0, 1, 0, 1,
+    20, 0, 0, 0, 0, 1, 1, 1,
+    0, 10, 5, 0, 0, 1, 0, 0,
+  ];
+  const vertices = Buffer.alloc(vertexFields.length * 4);
+  vertexFields.forEach((value, index) => vertices.writeFloatLE(value, index * 4));
+  const indices = Buffer.from([0, 0, 1, 0, 2, 0]);
+  return { vertices: vertices.toString("base64"), indices: indices.toString("base64") };
+}
+
+test("native scenery geometry preserves heights and UVs across scene axis reflection", () => {
+  const part = sceneryTriangle();
+  const geometry = sceneryGeometry(part);
+  assert.ok(geometry);
+  assert.deepEqual(Array.from(geometry.getAttribute("position").array, (n) => n || 0), [0, 0, 0, 2, 0, 0, 0, 1, -0.5]);
+  assert.equal(geometry.getAttribute("normal").getZ(0), -1);
+  assert.deepEqual(Array.from(geometry.getAttribute("uv").array), [0, 0, 1, 0, 0, 1]);
+  assert.deepEqual(Array.from(geometry.getIndex()!.array), [0, 2, 1]);
+  assert.equal(sceneryGeometry({ ...part, indices: Buffer.from([0, 0, 3, 0, 2, 0]).toString("base64") }), null);
+  geometry.dispose();
+});
+
+test("scenery instances use the owned sector, native height and yaw for each placement", () => {
+  const region = 0x4a3a;
+  const resource = "res/sample.bsr";
+  const object = { asset_id: 9, uid: 8, x: 50, y: 70, z: 25, yaw: Math.PI / 2, large: true, structure: true, resource };
+  const bundle: Region3dBundle = {
+    format: "sroster-world3d-region", version: 1, area: "outdoor", region,
+    objects: [object, { ...object, region: region + 1 }, { ...object, resource: "res/unavailable.bsr" }],
+    scenery: { models: { [resource]: [sceneryTriangle()] }, textures: {} },
+  };
+  const group = new THREE.Group();
+  assert.deepEqual(addNativeScenery(group, bundle), []);
+  assert.equal(group.children.length, 1);
+  const instances = group.children[0];
+  assert.ok(instances instanceof THREE.InstancedMesh);
+  assert.equal(instances.count, 2);
+  const transform = new THREE.Matrix4();
+  instances.getMatrixAt(1, transform);
+  assert.deepEqual(new THREE.Vector3().setFromMatrixPosition(transform).toArray(), [197, 2.5, -7]);
+  const rotated = new THREE.Vector3(2, 0, 0).applyMatrix4(transform);
+  assert.ok(rotated.distanceTo(new THREE.Vector3(197, 2.5, -9)) < 1e-6);
+  instances.dispose();
+  instances.geometry.dispose();
+  assert.ok(instances.material instanceof THREE.Material);
+  instances.material.dispose();
+});
 
 test("cold region demand and explicit retry use the asset queue protocol", () => {
   const initial = { region: 25038, assets: [{ kind: "region", key: "region-0x61ce" }], retry: false };

@@ -28,6 +28,7 @@ const DEMAND_SECONDS: i64 = 180;
 const LEASE_SECONDS: i64 = 60;
 const STALL_SECONDS: i64 = 25;
 const EMPTY_CACHE_SECONDS: i64 = 300;
+const LEGACY_OUTDOOR_CACHE_SECONDS: i64 = 600;
 const CACHE_LIMIT: i64 = 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -126,6 +127,12 @@ impl AssetSpec {
     fn belongs_to_region(&self, region: u16) -> bool {
         self.kind != AssetKind::Region || *self == Self::region(region)
     }
+
+    fn outdoor_region(&self) -> bool {
+        self.kind == AssetKind::Region && self.key.strip_prefix("region-0x")
+            .and_then(|hex| u16::from_str_radix(hex, 16).ok())
+            .is_some_and(|region| region < 0x8000)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,8 +151,9 @@ pub(crate) struct Scope {
 
 impl Scope {
     fn cache_key(&self, spec: &AssetSpec) -> String {
+        let namespace = if spec.outdoor_region() { "world3d-outdoor-v2" } else { "world3d" };
         auth::digest(&format!(
-            "world3d:{}:{}:{}:{}:{}",
+            "{namespace}:{}:{}:{}:{}:{}",
             self.owner,
             self.server,
             self.build,
@@ -354,27 +362,52 @@ fn read_cached_asset(
     Ok(row)
 }
 
-fn validate_blob(kind: AssetKind, region: u16, bytes: &[u8]) -> bool {
+fn blob_ttl(kind: AssetKind, region: u16, bytes: &[u8]) -> Option<i64> {
     if bytes.is_empty() || bytes.len() > kind.max_bytes() {
-        return false;
+        return None;
     }
     match kind {
         AssetKind::Texture => {
-            bytes.get(..24).is_some_and(|h| {
+            (bytes.get(..24).is_some_and(|h| {
                 h.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
                     && h[16..24].chunks_exact(4).all(|n| {
                         let edge = u32::from_be_bytes(n.try_into().expect("four dimension bytes"));
                         (1..=2048).contains(&edge)
                     })
-            }) && resvg::tiny_skia::Pixmap::decode_png(bytes).is_ok()
+            }) && resvg::tiny_skia::Pixmap::decode_png(bytes).is_ok()).then_some(i64::MAX)
         }
-        _ => serde_json::from_slice::<Value>(bytes).ok().is_some_and(|data| {
-            data.is_object() && (kind != AssetKind::Region || (
+        _ => {
+            let data = serde_json::from_slice::<Value>(bytes).ok()?;
+            let valid = data.is_object() && (kind != AssetKind::Region || (
                 data["format"] == "sroster-world3d-region" && data["version"] == 1
                     && data["region"].as_u64() == Some(u64::from(region))
                     && data["area"] == if region >= 0x8000 { "cave" } else { "outdoor" }
-            ))
-        }),
+            ));
+            let legacy = kind == AssetKind::Region && region < 0x8000 && !data["scenery"].is_object();
+            valid.then_some(if legacy { LEGACY_OUTDOOR_CACHE_SECONDS } else { i64::MAX })
+        }
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn outdoor_scenery_supersedes_the_legacy_cache_without_moving_caves() {
+        let scope = Scope { owner: 1, server: "Legion".into(), build: "client-build".into() };
+        let outdoor = AssetSpec::region(0x61a8);
+        let cave = AssetSpec::region(0x8001);
+        assert_ne!(scope.cache_key(&outdoor), auth::digest("world3d:1:Legion:client-build:region:region-0x61a8"));
+        assert_eq!(scope.cache_key(&cave), auth::digest("world3d:1:Legion:client-build:region:region-0x8001"));
+
+        let mut bundle = json!({"format": "sroster-world3d-region", "version": 1, "region": 25000, "area": "outdoor"});
+        let ttl = |bundle: &Value| blob_ttl(AssetKind::Region, 25000, &serde_json::to_vec(bundle).unwrap());
+        assert_eq!(ttl(&bundle), Some(LEGACY_OUTDOOR_CACHE_SECONDS));
+        bundle["scenery"] = json!({"models": {}, "textures": {}});
+        assert_eq!(ttl(&bundle), Some(i64::MAX));
+        bundle["region"] = json!(25001);
+        assert_eq!(ttl(&bundle), None);
     }
 }
 
@@ -790,7 +823,7 @@ pub async fn publisher_result(
             }
             (job.spec.clone(), job.region)
         };
-        let decoded = match upload.data_base64 {
+        let (decoded, ttl) = match upload.data_base64 {
             Some(b64) => {
                 if b64.len() > spec.kind.max_bytes().div_ceil(3) * 4 {
                     return Err(ApiError(StatusCode::BAD_REQUEST, "3D asset exceeds limit."));
@@ -798,12 +831,11 @@ pub async fn publisher_result(
                 let bytes = STANDARD
                     .decode(&b64)
                     .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid 3D asset encoding."))?;
-                if !validate_blob(spec.kind, region, &bytes) {
-                    return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid 3D asset payload."));
-                }
-                Some(bytes)
+                let ttl = blob_ttl(spec.kind, region, &bytes)
+                    .ok_or(ApiError(StatusCode::BAD_REQUEST, "Invalid 3D asset payload."))?;
+                (Some(bytes), ttl)
             }
-            None => None,
+            None => (None, EMPTY_CACHE_SECONDS),
         };
         let path = world3d.cache_path.as_ref().ok_or(ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -813,11 +845,7 @@ pub async fn publisher_result(
         let tx = cache
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "3D asset cache unavailable."))?;
-        let expires = if decoded.is_some() {
-            i64::MAX
-        } else {
-            now + EMPTY_CACHE_SECONDS
-        };
+        let expires = now.saturating_add(ttl);
         tx.execute(
             "INSERT INTO world3d_asset(key,kind,body,expires,at) VALUES(?1,?2,?3,?4,?5)
              ON CONFLICT(key) DO UPDATE SET kind=excluded.kind,body=excluded.body,

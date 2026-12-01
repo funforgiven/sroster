@@ -9,7 +9,7 @@ import sys
 
 from client_textures import png_from_ddj_bytes
 from route_dungeon import decode_dungeon, dungeon_paths
-from route_objects import read_index
+from route_objects import ObjectCatalog, bounded_read, read_index
 from route_terrain import decode_section
 from silkroad_3d import (
     build_cave_region_bundle,
@@ -49,6 +49,10 @@ def import_outdoor_regions(
         obj_ifo = data_root / "navmesh" / "object.ifo"
     if obj_ifo.is_file():
         object_index = read_index(obj_ifo)
+    assets = ObjectCatalog(data_root) if data_root is not None else None
+
+    def read_asset(path, limit):
+        return bounded_read(assets.asset_path(path), limit)
 
     exported_regions = 0
     exported_lightmaps = 0
@@ -78,7 +82,10 @@ def import_outdoor_regions(
         sx, sy = reg & 0xFF, (reg >> 8) & 0xFF
         map_m = decode_map_m(m_file.read_bytes())
         o2_file = m_file.with_suffix(".o2")
-        map_o2 = decode_map_o2(o2_file.read_bytes()) if o2_file.is_file() else []
+        try:
+            map_o2 = decode_map_o2(bounded_read(o2_file, 2 * 1024 * 1024)) if o2_file.is_file() else []
+        except ValueError:
+            map_o2 = []
         t_file = m_file.with_suffix(".t")
         lightmap_key = None
         if t_file.is_file():
@@ -101,6 +108,7 @@ def import_outdoor_regions(
             tile_catalog=tile_catalog,
             object_index=object_index,
             lightmap_key=lightmap_key,
+            read_scenery_asset=read_asset if assets is not None else None,
         )
         _write_json(dest_root / "region" / f"region-0x{reg:04x}.json", bundle)
         exported_regions += 1

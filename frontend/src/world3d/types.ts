@@ -296,6 +296,7 @@ export interface WaterBlock3d {
 export interface PlacedObject3d {
   asset_id: number;
   uid: number;
+  region?: number;
   x: number;
   y: number;
   z: number;
@@ -303,6 +304,18 @@ export interface PlacedObject3d {
   large: boolean;
   structure: boolean;
   resource?: string;
+}
+
+export interface StaticSceneryMesh3d {
+  vertices: string;
+  indices: string;
+  diffuse?: [number, number, number];
+  texture?: string;
+}
+
+export interface StaticScenery3d {
+  models: Record<string, StaticSceneryMesh3d[]>;
+  textures: Record<string, string>;
 }
 
 export interface CaveRoom3d {
@@ -341,6 +354,7 @@ export interface Region3dBundle {
   lightmap?: string | null;
   water?: WaterBlock3d[];
   objects?: PlacedObject3d[];
+  scenery?: StaticScenery3d;
   bounds?: { min: [number, number, number]; max: [number, number, number] };
   rooms?: CaveRoom3d[];
 }

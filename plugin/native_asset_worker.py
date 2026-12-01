@@ -385,6 +385,9 @@ def extract_world3d(source, jobs):
         def encode_json(data):
             return base64.b64encode(json.dumps(data, separators=(",", ":")).encode("utf-8")).decode("ascii")
 
+        def read_scenery_asset(path, limit):
+            return archive_bytes(native, path, limit)
+
         for job in jobs:
             if source["build"] != job.get("build"):
                 continue
@@ -438,6 +441,7 @@ def extract_world3d(source, jobs):
                                 object_index=get_object_index(),
                                 lightmap_key=lightmap_key,
                                 navmesh_heights=nav_heights,
+                                read_scenery_asset=read_scenery_asset if native is not None else None,
                             )
                             encoded = encode_json(bundle)
                 elif kind == "mesh" and isinstance(key, str) and native is not None:

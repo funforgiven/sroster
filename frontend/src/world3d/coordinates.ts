@@ -1,4 +1,4 @@
-import type { Region3dBundle } from "./types";
+import type { PlacedObject3d, Region3dBundle } from "./types";
 
 export const SECTOR_WORLD_UNITS = 192.0;
 export const X_ORIGIN = 135.0;
@@ -47,6 +47,15 @@ export function sectorOrigin(region: number): { x: number; y: number } {
     x: (sx - X_ORIGIN) * SECTOR_WORLD_UNITS,
     y: (sy - Y_ORIGIN) * SECTOR_WORLD_UNITS,
   };
+}
+
+export function placedObjectPosition(object: PlacedObject3d, region: number, anchor: Vec3): Vec3 {
+  const origin = sectorOrigin(object.region ?? region);
+  return gameToScene({
+    x: origin.x + object.x * NATIVE_TO_WORLD,
+    y: origin.y + object.y * NATIVE_TO_WORLD,
+    z: object.z * NATIVE_TO_WORLD,
+  }, anchor);
 }
 
 export function neighborRegions(region: number, range: 1 | 2 | 3 | 4 | 5): number[] {

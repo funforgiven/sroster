@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
+from functools import lru_cache
+import json
 import math
 from pathlib import Path, PurePosixPath
 import re
 from struct import Struct
+from typing import Callable
 
 from nav_binary import Cursor
-from route_objects import client_path, read_index, read_text
+from route_objects import client_path, read_index, read_text, reference_cursor
 
 
 MAP_M_SIGNATURE = b"JMXVMAPM1000"
@@ -26,12 +29,16 @@ DDJ_SIGNATURE = b"JMXVDDJ 1000"
 
 MAP_BLOCKS_PER_AXIS = 6
 MAP_BLOCK_COUNT = MAP_BLOCKS_PER_AXIS * MAP_BLOCKS_PER_AXIS
+MAP_O2_GROUPS_PER_BLOCK = 4
 MAP_BLOCK_VERTS_AXIS = 17
 MAP_BLOCK_TILES_AXIS = 16
 MAP_SECTOR_VERTS_AXIS = MAP_BLOCKS_PER_AXIS * MAP_BLOCK_TILES_AXIS + 1  # 97
 MAP_SECTOR_TILES_AXIS = MAP_BLOCKS_PER_AXIS * MAP_BLOCK_TILES_AXIS  # 96
 MAP_BLOCK_BYTES = 2575
 MAP_SECTOR_SIZE = 1920.0
+REGION_BUNDLE_BYTES = 4 * 1024 * 1024  # Axum's Region asset limit
+SCENERY_MAX_RESOURCES = 256
+SCENERY_SOURCE_BYTES = 3 * 1024 * 1024
 
 U8 = Struct("<B")
 U16 = Struct("<H")
@@ -44,6 +51,10 @@ BMS_HEADER = Struct("<12I")
 BMS_VERTEX = Struct("<8f")
 BMS_FACE = Struct("<HHH")
 BMS_SKIN = Struct("<BBHH")
+BSR_SECTION_OFFSETS = Struct("<8I")
+BSR_MESH_FLAGS = 44
+BSR_MESH_METADATA = 1
+CPD_SIGNATURE = b"JMXVCPD 0101"
 BMT_COLOR = Struct("<4f")
 BSK_TRANSFORM = Struct("<4f3f")
 BAN_QUAT = Struct("<4f")
@@ -150,29 +161,28 @@ def decode_map_t(raw: bytes) -> dict:
 
 
 def decode_map_o2(raw: bytes) -> list[dict]:
-    """Decode JMXVMAPO1001 placed outdoor objects across the 6x6 sector blocks."""
+    """Read the four placement groups of each JMXVMAPO1001 sector block."""
     if len(raw) < 12 or raw[:12] != MAP_O2_SIGNATURE:
         raise ValueError("unsupported JMXVMAPO1001 object placement file")
     cursor = Cursor(raw, 12)
     placements: list[dict] = []
-    seen_uids: set[int] = set()
-    for _block in range(MAP_BLOCK_COUNT):
-        if cursor.offset + 2 > len(raw):
-            break
+    seen: set[tuple[int, int, int]] = set()
+    for _group in range(MAP_BLOCK_COUNT * MAP_O2_GROUPS_PER_BLOCK):
         (count,) = cursor.read(U16)
         if count > 4096 or cursor.offset + count * MAP_O2_RECORD.size > len(raw):
             raise ValueError("invalid JMXVMAPO1001 placement count")
         for _ in range(count):
-            obj_id, x, height, y, _kind, yaw, uid, _unk, is_big, is_struct, _region = cursor.read(MAP_O2_RECORD)
+            obj_id, x, height, y, _kind, yaw, uid, _unk, is_big, is_struct, region = cursor.read(MAP_O2_RECORD)
             if not _finite((x, height, y, yaw)):
                 continue
-            if uid != 0 and uid in seen_uids:
+            key = (region, uid, obj_id)
+            if key in seen:
                 continue
-            if uid != 0:
-                seen_uids.add(uid)
+            seen.add(key)
             placements.append({
                 "asset_id": obj_id,
                 "uid": uid,
+                "region": region,
                 "x": round(x, 3),
                 "y": round(y, 3),
                 "z": round(height, 3),
@@ -180,6 +190,8 @@ def decode_map_o2(raw: bytes) -> list[dict]:
                 "large": bool(is_big),
                 "structure": bool(is_struct),
             })
+    if cursor.offset != len(raw):
+        raise ValueError("unsupported JMXVMAPO1001 placement tail")
     return placements
 
 
@@ -272,34 +284,47 @@ def decode_bms_render(raw: bytes) -> dict:
     return out
 
 
+def _bsr_paths(raw: bytes, section: int, *, prefix: int = 0, suffix: int = 0) -> list[PurePosixPath]:
+    if len(raw) < 72 or raw[:12] != BSR_SIGNATURE:
+        raise ValueError("unsupported JMXVRES 0109 resource signature")
+    offsets = BSR_SECTION_OFFSETS.unpack_from(raw, 12)
+    offset = offsets[section]
+    if not offset:
+        return []
+    end = min((other for other in offsets if other > offset), default=len(raw))
+    if not 72 <= offset < end <= len(raw):
+        raise ValueError("invalid BSR section bounds")
+    cur = Cursor(memoryview(raw)[offset:end])
+    (count,) = cur.read(U32)
+    if count > 256:
+        raise ValueError("BSR reference count exceeds bound")
+    paths = []
+    for _ in range(count):
+        cur.take(prefix)
+        text = read_text(cur)
+        cur.take(suffix)
+        if text:
+            paths.append(client_path(text))
+    return paths
+
+
+def _bsr_meshes(raw: bytes) -> list[PurePosixPath]:
+    if len(raw) < 72:
+        raise ValueError("truncated BSR header")
+    mesh_flags, = U32.unpack_from(raw, BSR_MESH_FLAGS)
+    return _bsr_paths(raw, 1, suffix=4 if mesh_flags & BSR_MESH_METADATA else 0)
+
+
 def decode_bsr_render(raw: bytes) -> dict:
     """Decode JMXVRES 0109 resource manifest pointing to .bms, .bmt, .bsk and .ban assets."""
-    if len(raw) < 52 or raw[:12] != BSR_SIGNATURE:
-        raise ValueError("unsupported JMXVRES 0109 resource signature")
-    offsets = Struct("<7I").unpack_from(raw, 12)
-    mtrl_off, mesh_off, skel_off, anim_off = offsets[0], offsets[1], offsets[2], offsets[3]
-
-    def read_path_list(offset: int) -> list[str]:
-        if not offset or offset >= len(raw):
-            return []
-        cur = Cursor(raw, offset)
-        (count,) = cur.read(U32)
-        if count > 256:
-            return []
-        items = []
-        for _ in range(count):
-            text = read_text(cur)
-            if text:
-                items.append(client_path(text).as_posix())
-        return items
 
     return {
         "format": "sroster-world3d-resource",
         "version": 1,
-        "materials": read_path_list(mtrl_off),
-        "meshes": read_path_list(mesh_off),
-        "skeletons": read_path_list(skel_off),
-        "animations": read_path_list(anim_off),
+        "materials": [p.as_posix() for p in _bsr_paths(raw, 0, prefix=4)],
+        "meshes": [p.as_posix() for p in _bsr_meshes(raw)],
+        "skeletons": [p.as_posix() for p in _bsr_paths(raw, 2)],
+        "animations": [p.as_posix() for p in _bsr_paths(raw, 3)],
     }
 
 
@@ -315,12 +340,17 @@ def decode_bmt(raw: bytes) -> dict:
     for _ in range(count):
         name = read_text(cur)
         diffuse = cur.read(BMT_COLOR)
-        ambient = cur.read(BMT_COLOR)
         specular = cur.read(BMT_COLOR)
+        ambient = cur.read(BMT_COLOR)
         emissive = cur.read(BMT_COLOR)
         (shininess,) = cur.read(F32)
         (flags,) = cur.read(U32)
         tex_raw = read_text(cur)
+        cur.take(6)  # Texture parameter and two one-byte fields.
+        is_absolute = bool(cur.take(1)[0])
+        if flags & 0x2000:
+            read_text(cur)  # Normal-map reference and texture flags.
+            cur.take(4)
         tex_path = client_path(tex_raw).as_posix() if tex_raw else None
         materials.append({
             "name": name,
@@ -331,8 +361,156 @@ def decode_bmt(raw: bytes) -> dict:
             "shininess": round(shininess, 3) if math.isfinite(shininess) else 0.0,
             "flags": flags,
             "texture": tex_path,
+            "texture_absolute": is_absolute,
         })
     return {"format": "sroster-world3d-materials", "version": 1, "materials": materials}
+
+
+def _static_scenery_mesh(raw: bytes) -> tuple[str, dict]:
+    if len(raw) < 72 or raw[:12] not in (BMS_SIGNATURE, b"JMXVBMS 0109"):
+        raise ValueError("unsupported scenery BMS signature")
+    offsets = BMS_HEADER.unpack_from(raw, 12)
+    vertices_at, groups_at, faces_at = offsets[:3]
+    if not 72 <= vertices_at < groups_at < faces_at < len(raw):
+        raise ValueError("invalid scenery BMS section bounds")
+    names = Cursor(memoryview(raw)[:vertices_at], 72)
+    read_text(names)
+    material = read_text(names)
+
+    groups = Cursor(memoryview(raw)[groups_at:faces_at])
+    if groups.read(U32)[0] != 0:
+        raise ValueError("skinned scenery mesh")
+    flags, = U32.unpack_from(raw, 64)
+    # Two vertex flags add data after the primary UV. Keep the primary UV for diffuse art.
+    stride = (80 if flags & 0x800 else 44) + (8 if flags & 0x400 else 0)
+    vertices = Cursor(memoryview(raw)[vertices_at:groups_at])
+    count, = vertices.read(U32)
+    if not 0 < count <= 65536:
+        raise ValueError("invalid scenery BMS vertex count")
+    vertex_data = vertices.take(count * stride)
+    packed = bytearray()
+    for at in range(0, len(vertex_data), stride):
+        fields = vertex_data[at:at + BMS_VERTEX.size]
+        if not _finite(BMS_VERTEX.unpack(fields)):
+            raise ValueError("non-finite scenery vertex")
+        packed.extend(fields)
+
+    faces_end = min((offset for offset in offsets[:10] if offset > faces_at), default=len(raw))
+    if faces_end > len(raw):
+        raise ValueError("invalid scenery BMS face bounds")
+    faces = Cursor(memoryview(raw)[faces_at:faces_end])
+    face_count, = faces.read(U32)
+    if not 0 < face_count <= 131072:
+        raise ValueError("invalid scenery BMS face count")
+    indices = faces.take(face_count * BMS_FACE.size)
+    if any(max(face) >= count for face in BMS_FACE.iter_unpack(indices)):
+        raise ValueError("invalid scenery BMS vertex index")
+    return material.casefold(), {
+        "vertices": base64.b64encode(packed).decode("ascii"),
+        "indices": base64.b64encode(indices).decode("ascii"),
+    }
+
+
+def _scenery_resources(path: PurePosixPath, read_asset: Callable[[PurePosixPath, int], bytes]) -> list[PurePosixPath]:
+    if path.suffix == ".bsr":
+        return [path]
+    if path.suffix != ".cpd":
+        return []
+    cur = reference_cursor(read_asset(path, SCENERY_SOURCE_BYTES), CPD_SIGNATURE, 16)
+    if cur is None:
+        return []
+    count, = cur.read(U32)
+    if count > 32:
+        raise ValueError("CPD scenery reference count exceeds bound")
+    return [p for p in (client_path(read_text(cur)) for _ in range(count)) if p.suffix == ".bsr"]
+
+
+def _outdoor_scenery(bundle: dict, read_asset: Callable[[PurePosixPath, int], bytes]) -> dict:
+    from client_textures import MAX_DDJ_BYTES
+
+    def encoded_size(value):
+        return len(json.dumps(value, separators=(",", ":")))
+
+    models: dict[str, list[dict]] = {}
+    textures: dict[str, str] = {}
+    scenery = {"models": models, "textures": textures}
+    remaining = REGION_BUNDLE_BYTES - encoded_size(bundle) - 128
+    refs = dict.fromkeys(
+        item["resource"] for item in sorted(bundle["objects"], key=lambda p: (not p["structure"], not p["large"]))
+        if "resource" in item
+    )
+    @lru_cache(maxsize=16)
+    def decoded_mesh(path):
+        return _static_scenery_mesh(read_asset(path, SCENERY_SOURCE_BYTES))
+
+    @lru_cache(maxsize=16)
+    def decoded_materials(path):
+        return decode_bmt(read_asset(path, SCENERY_SOURCE_BYTES))["materials"]
+
+    tried_textures: set[str] = set()
+    for resource in list(refs)[:SCENERY_MAX_RESOURCES]:
+        if remaining <= 0:
+            break
+        parts = []
+        size = encoded_size(resource) + 8
+        try:
+            for path in _scenery_resources(PurePosixPath(resource), read_asset):
+                raw = read_asset(path, SCENERY_SOURCE_BYTES)
+                meshes = _bsr_meshes(raw)
+                materials = {}
+                for mat_path in _bsr_paths(raw, 0, prefix=4):
+                    if mat_path.suffix != ".bmt":
+                        continue
+                    try:
+                        entries = decoded_materials(mat_path)
+                    except (OSError, ValueError):
+                        continue
+                    for material in entries:
+                        materials.setdefault(material["name"].casefold(), (mat_path, material))
+                for mesh_path in dict.fromkeys(meshes):
+                    if mesh_path.suffix != ".bms":
+                        continue
+                    try:
+                        material_name, fields = decoded_mesh(mesh_path)
+                    except (OSError, ValueError):
+                        continue
+                    part = dict(fields)
+                    if material_name in materials:
+                        mat_path, material = materials[material_name]
+                        color = material["diffuse"][:3]
+                        if _finite(color):
+                            part["diffuse"] = [max(0.0, min(1.0, value)) for value in color]
+                        if material["texture"]:
+                            texture = PurePosixPath(material["texture"])
+                            if texture.suffix == ".ddj":
+                                part["texture"] = (texture if material["texture_absolute"] else mat_path.parent / texture).as_posix()
+                    size += encoded_size(part) + 1
+                    if size > remaining:
+                        raise ValueError("scenery model exceeds remaining region budget")
+                    parts.append(part)
+        except (OSError, ValueError):
+            continue
+        if parts:
+            models[resource] = parts
+            remaining -= size
+
+    # The same DDJ is shared by all referencing placed models. Geometry takes priority in the byte budget.
+    for parts in models.values():
+        for part in parts:
+            key = part.get("texture")
+            if key is None or key in tried_textures or remaining <= 0:
+                continue
+            tried_textures.add(key)
+            try:
+                raw_texture = read_asset(PurePosixPath(key), MAX_DDJ_BYTES)
+                png = encode_ddj_to_png_base64(raw_texture, max_edge=1024, max_bytes=128 * 1024)
+            except (OSError, ValueError):
+                continue
+            size = encoded_size({key: png})
+            if size <= remaining:
+                textures[key] = png
+                remaining -= size
+    return scenery
 
 
 def decode_bsk(raw: bytes) -> dict:
@@ -426,6 +604,7 @@ def build_outdoor_region_bundle(
     object_index: dict[int, PurePosixPath] | None = None,
     lightmap_key: str | None = None,
     navmesh_heights: list[float] | None = None,
+    read_scenery_asset: Callable[[PurePosixPath, int], bytes] | None = None,
 ) -> dict:
     """Assemble a compact outdoor 3D region bundle ready for Three.js consumption."""
     sx = region & 0xFF
@@ -458,7 +637,7 @@ def build_outdoor_region_bundle(
             entry["resource"] = object_index[item["asset_id"]].as_posix()
         objects.append(entry)
 
-    return {
+    bundle = {
         "format": "sroster-world3d-region",
         "version": 1,
         "area": "outdoor",
@@ -475,6 +654,9 @@ def build_outdoor_region_bundle(
         "water": water,
         "objects": objects,
     }
+    if read_scenery_asset is not None and map_o2 is not None:
+        bundle["scenery"] = _outdoor_scenery(bundle, read_scenery_asset)
+    return bundle
 
 
 def build_cave_region_bundle(dungeon) -> dict:

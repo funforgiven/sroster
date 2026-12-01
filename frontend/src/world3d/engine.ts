@@ -233,7 +233,7 @@ export class World3dEngine {
       this.anchorInitialized = true;
     }
     this.snapshot = snapshot;
-    this.regionBundle = regionBundle;
+    this.regionBundle = regionBundle?.region === snapshot.character.region ? regionBundle : null;
     this.syncSceneObjects();
   }
 

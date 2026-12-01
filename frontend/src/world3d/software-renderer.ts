@@ -4,8 +4,7 @@ import {
   characterSightDistance,
   gameToScene,
   isCaveRegion,
-  NATIVE_TO_WORLD,
-  sectorOrigin,
+  placedObjectPosition,
 } from "./coordinates";
 import type { TerrainSystem } from "./terrain";
 import type {
@@ -314,16 +313,12 @@ export class Software3dFallback {
 
     // Placed scenery from regionBundle
     if (regionBundle?.objects && regionBundle.area === "outdoor") {
-      const origin = sectorOrigin(regionBundle.region);
       for (const obj of regionBundle.objects.slice(0, 60)) {
-        const wx = origin.x + obj.x * NATIVE_TO_WORLD;
-        const wy = origin.y + obj.z * NATIVE_TO_WORLD;
-        const dist = Math.hypot(wx - snapshot.character.x, wy - snapshot.character.y);
+        const sp = placedObjectPosition(obj, regionBundle.region, anchor);
+        const dist = Math.hypot(sp.x + anchor.x - snapshot.character.x, anchor.y - sp.z - snapshot.character.y);
         if (dist > sightDist) continue;
-        const h = terrain.sampleSceneHeight(wx, wy);
-        const sp = gameToScene({ x: wx, y: wy, z: anchor.z + h }, anchor);
-        const base = projectToScreen(new THREE.Vector3(sp.x, h, sp.z), camera, width, height);
-        const top = projectToScreen(new THREE.Vector3(sp.x, h + (obj.structure ? 7 : 5.5), sp.z), camera, width, height);
+        const base = projectToScreen(new THREE.Vector3(sp.x, sp.y, sp.z), camera, width, height);
+        const top = projectToScreen(new THREE.Vector3(sp.x, sp.y + (obj.structure ? 7 : 5.5), sp.z), camera, width, height);
         if (!base.visible) continue;
         const scale = Math.max(8, Math.abs(base.y - top.y));
         const sway = settings.dynamic_animation && !obj.structure ? Math.sin(elapsed * 2 + obj.uid) * 3 : 0;
