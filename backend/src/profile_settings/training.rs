@@ -78,7 +78,7 @@ pub(super) struct SavedArea {
     pub(super) region: Option<u16>,
     pub(super) x: Option<f64>,
     pub(super) y: Option<f64>,
-    z: Option<f64>,
+    pub(super) z: Option<f64>,
     pub(super) radius: Option<f64>,
     pub(super) pick_radius: Option<f64>,
     has_script: Option<bool>,

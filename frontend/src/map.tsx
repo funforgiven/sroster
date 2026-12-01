@@ -298,7 +298,7 @@ function Scene({
     ? routeTerrainAnchor(route.legs, inspectedArea) : null;
   const routeTerrain = terrainSource && terrainAnchor
     ? { focus: { id: focus.id, server: focus.server, ...terrainAnchor.position },
-      route: { ...terrainSource, leg: terrainAnchor.leg, waypoint: 0 } }
+      source: { ...terrainSource, kind: "route" as const, leg: terrainAnchor.leg, waypoint: 0 } }
     : null;
   const plottedTriggers = route?.teleport_steps?.flatMap(({ line, source, fare, walk_on_trigger: point }) =>
     point && inRouteArea(point) ? [{ line, point, name: fare?.source_name ?? source }] : []

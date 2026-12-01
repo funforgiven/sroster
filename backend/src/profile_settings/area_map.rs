@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use axum::{Json, extract::{Path, Query, State}, http::{HeaderMap, StatusCode}};
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -20,11 +20,53 @@ pub(crate) struct Selection {
     area: String,
 }
 
+impl Selection {
+    fn validate(&self) -> Result<()> {
+        if !profile_name(&self.profile) || !label(&self.area, 120) {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid training area selection."));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
-struct Position {
-    region: u16,
-    x: f64,
-    y: f64,
+pub(crate) struct Position {
+    pub region: u16,
+    pub x: f64,
+    pub y: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub z: Option<f64>,
+}
+
+impl Position {
+    fn center(saved: &SavedArea) -> Option<Self> {
+        Some(Self { region: saved.region.filter(|region| *region != 0)?, x: saved.x?, y: saved.y?, z: saved.z })
+    }
+}
+
+const TRAINING_FRAME: &str = "FROM sroster_character c
+    JOIN training_frames f ON f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id
+        AND f.profile=json_extract(c.latest,'$.profile') AND f.profile=?3 AND f.areas IS NOT NULL";
+
+fn selected_area(raw: &str, name: &str) -> Result<SavedArea> {
+    let areas: Vec<SavedArea> = serde_json::from_str(raw).map_err(|_| {
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved training areas unavailable.")
+    })?;
+    areas.into_iter().find(|saved| saved.name == name)
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "Training area unavailable."))
+}
+
+pub(crate) fn terrain_position(db: &Connection, viewer: i64, id: i64, selection: &Selection) -> Result<(String, Position)> {
+    selection.validate()?;
+    let (server, areas): (String, String) = db.query_row(
+        &format!("SELECT c.server,f.areas {TRAINING_FRAME}
+            JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
+            WHERE {VISIBLE} AND c.id=?2"),
+        params![viewer, id, selection.profile], |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let saved = selected_area(&areas, &selection.area)?;
+    let center = Position::center(&saved).ok_or(ApiError(StatusCode::NOT_FOUND, "Training area position unavailable."))?;
+    Ok((server, center))
 }
 
 #[derive(Serialize)]
@@ -89,29 +131,20 @@ pub(crate) async fn get(
     headers: HeaderMap,
 ) -> Result<Json<AreaMap>> {
     let viewer = auth::user(&app, &headers).await?;
+    selection.validate()?;
     let Selection { profile, area } = selection;
-    if !profile_name(&profile) || !label(&area, 120) {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid training area selection."));
-    }
     app.db(move |db| {
         let (areas, latest, map_at, map): (String, Option<String>, Option<i64>, Option<String>) = db.query_row(
             &format!("SELECT f.areas,
                 CASE WHEN unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS} THEN c.latest END,
-                m.at,m.layers FROM sroster_character c
-                JOIN training_frames f ON f.character=c.id AND f.installation=c.installation_id AND f.account IS c.account_id
-                    AND f.profile=json_extract(c.latest,'$.profile') AND f.profile=?3 AND f.areas IS NOT NULL
+                m.at,m.layers {TRAINING_FRAME}
                 LEFT JOIN map_frames m ON m.character=c.id AND m.at=c.reported_at
                     AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
                 WHERE {VISIBLE} AND c.id=?2"),
             params![viewer.id, id, profile], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
-        let areas: Vec<SavedArea> = serde_json::from_str(&areas).map_err(|_| {
-            ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved training areas unavailable.")
-        })?;
-        let saved = areas.into_iter().find(|saved| saved.name == area)
-            .ok_or(ApiError(StatusCode::NOT_FOUND, "Training area unavailable."))?;
-        let center = saved.region.filter(|region| *region != 0).zip(saved.x).zip(saved.y)
-            .map(|((region, x), y)| Position { region, x, y });
+        let saved = selected_area(&areas, &area)?;
+        let center = Position::center(&saved);
         let live: Option<Position> = latest.and_then(|raw| serde_json::from_str::<Position>(&raw).ok())
             .filter(|point| point.region != 0);
         let radius = saved.radius.filter(|radius| *radius > 0.0 && saved.radius_based == Some(true));

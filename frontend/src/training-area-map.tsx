@@ -2,8 +2,9 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
+import { MapTerrain } from "./map-terrain";
 
-type Position = { region: number; x: number; y: number };
+type Position = { region: number; x: number; y: number; z?: number | null };
 type Monster = { name: string; level?: number | null };
 type Sighting = Monster & Position & { in_radius: boolean | null };
 type Species = Monster & { nearby: number; in_radius: number | null };
@@ -24,7 +25,11 @@ function monsterLabel(monster: Monster) {
   return monster.level == null ? monster.name : `${monster.name} · Level ${monster.level}`;
 }
 
-function PreviewMap({ preview, observed = false }: { preview: Preview; observed?: boolean }) {
+function PreviewMap({ preview, observed = false, terrain }: {
+  preview: Preview;
+  observed?: boolean;
+  terrain?: { id: number; server: string; profile: string };
+}) {
   const [scale, setScale] = useState(1);
   const [hovered, setHovered] = useState<string>();
   const [focused, setFocused] = useState<string>();
@@ -53,6 +58,9 @@ function PreviewMap({ preview, observed = false }: { preview: Preview; observed?
       </div>
       <div className="map-canvas">
         <svg viewBox="0 0 600 340" role="img" aria-label={observed ? `Observed positions near ${area}` : `Saved geometry and live sightings around ${area}`}>
+          {terrain && <MapTerrain focus={{ id: terrain.id, server: terrain.server, ...center }}
+            source={{ kind: "training", profile: terrain.profile, area }} size={[600, 340]}
+            centerX={center.x} centerY={center.y} factor={factor} projectX={projectX} projectY={projectY} />}
           <path d="M 0 170 H 600 M 300 0 V 340" className="training-map-grid" aria-hidden="true" />
           {radius !== null && <circle className="map-ring" cx={300} cy={170} r={radius * factor}>
             <title>Attack radius {radius}</title>
@@ -117,14 +125,16 @@ export function TrainingAreaMap({ id, character, profile, area, sampledAt }: {
   const query = useQuery({
     meta: { characterAccess: true },
     queryKey: ["training", id, "area-map", profile, area, sampledAt, character.online],
-    queryFn: () => api<Preview>(`/api/characters/${encodeURIComponent(id)}/training/area-map?${new URLSearchParams({ profile, area })}`),
+    queryFn: ({ signal }) => api<Preview>(
+      `/api/characters/${encodeURIComponent(id)}/training/area-map?${new URLSearchParams({ profile, area })}`, { signal }),
     refetchInterval: character.online ? 5000 : false,
   });
   const display = query.data && (character.online ? query.data : { ...query.data, live: null, monsters: null });
   return <section className="stack" aria-label="Saved training area map">
     <h3>{area} on the map</h3>
     {query.error ? <p role="alert">{query.error.message}</p>
-      : display ? <PreviewMap key={JSON.stringify([profile, area])} preview={display} />
+      : display ? <PreviewMap key={JSON.stringify([profile, area])} preview={display}
+        terrain={{ id: character.id, server: character.server, profile }} />
         : <p role="status">Loading area map…</p>}
   </section>;
 }

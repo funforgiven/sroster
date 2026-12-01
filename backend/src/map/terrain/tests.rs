@@ -100,6 +100,75 @@ async fn terrain_uses_the_current_reporters_server_space_and_grant() {
 }
 
 #[tokio::test]
+async fn training_terrain_uses_the_selected_saved_area_and_rechecks_image_access() {
+    let (temp, mut app, friend) = fixture().await;
+    let mut cave = tile("Legion", "cave", Some(32769), 6336);
+    cave["altitude"] = json!({"min":-10,"max":10});
+    let mut upper = tile("Legion", "upper", Some(32769), 6336);
+    upper["altitude"] = json!({"min":10,"max":50});
+    let manifest = json!({"version":1,"tiles":[
+        cave, upper, tile("Legion","outdoor",None,6336),
+        tile("Other","other_server",Some(32769),6336),
+    ]});
+    let dir = temp.path();
+    std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+    let png = resvg::tiny_skia::Pixmap::new(1, 1).unwrap().encode_png().unwrap();
+    for id in ["cave", "upper", "outdoor", "other_server"] {
+        std::fs::write(dir.join(format!("{id}.png")), &png).unwrap();
+    }
+    app.terrain = Some(Arc::new(Terrain::load(dir).unwrap()));
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_object('profile','','region',25000,'x',6428.2,'y',1086.7) WHERE id=1", [])?;
+        let areas = json!([
+            {"name":"Cave & side","enabled":false,"region":32769,"x":6428.2,"y":1086.7,"z":0},
+            {"name":"Unknown floor","enabled":false,"region":32769,"x":6428.2,"y":1086.7},
+            {"name":"Town","enabled":true,"region":25000,"x":6428.2,"y":1086.7,"z":0},
+            {"name":"Wrong section","enabled":false,"region":25001,"x":6428.2,"y":1086.7}
+        ]);
+        db.execute("INSERT INTO training_frames(character,installation,account,profile,at,areas)
+            SELECT id,installation_id,account_id,'',reported_at,?1 FROM sroster_character WHERE id=1",
+            [areas.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let path = "/api/characters/1/training/area-map/terrain";
+    let choice = "profile=&area=Cave+%26+side";
+    let view = format!("{path}{VIEW}&{choice}");
+    let image = format!("{path}/cave?{choice}");
+    assert_eq!(read(&app, "", &view).await.status(), 401);
+    let response = read(&app, &friend, &view).await;
+    assert_eq!(response.status(), 200);
+    let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 16_000).await.unwrap()).unwrap();
+    assert_eq!(data["region"], 32769);
+    assert_eq!(data["z"], 0.);
+    assert_eq!(data["tiles"].as_array().unwrap().len(), 1);
+    assert_eq!(data["tiles"][0]["id"], "cave");
+    let response = read(&app, &friend, &image).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(&to_bytes(response.into_body(), 1024).await.unwrap()[..], png.as_slice());
+    for id in ["outdoor", "upper", "other_server"] {
+        assert_eq!(read(&app, &friend, &format!("{path}/{id}?{choice}")).await.status(), 404);
+    }
+    for area in ["Unknown+floor", "Wrong+section", "Missing"] {
+        assert_eq!(read(&app, &friend, &format!("{path}/cave?profile=&area={area}")).await.status(), 404);
+    }
+    assert_eq!(read(&app, &friend, &format!("{path}/outdoor?profile=&area=Town")).await.status(), 200);
+    assert_eq!(read(&app, &friend, &format!("{path}{VIEW}&profile=Other&area=Town")).await.status(), 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','Changed') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&app, &friend, &image).await.status(), 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','') WHERE id=1", [])?;
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&app, &friend, &view).await.status(), 404);
+    assert_eq!(read(&app, &friend, &image).await.status(), 404);
+}
+
+#[tokio::test]
 async fn route_terrain_uses_only_the_current_viewers_ready_receipt_and_waypoint_height() {
     let (temp, mut app, friend) = fixture().await;
     let dir = temp.path();

@@ -4,7 +4,8 @@ import { api } from "./lib/api";
 import { outdoorRegion } from "./lib/map-coordinates";
 
 type TerrainFocus = { id: number; server: string; region: number; x: number; y: number; z?: unknown };
-type RouteTerrain = { request: string; expires_at: number; leg: number; waypoint: number };
+type TrainingTerrain = { kind: "training"; profile: string; area: string };
+type RouteTerrain = { kind: "route"; request: string; expires_at: number; leg: number; waypoint: number };
 type Bounds = { left: number; bottom: number; right: number; top: number };
 type Tile = { id: string; bounds: Bounds };
 type Terrain = {
@@ -19,34 +20,38 @@ type Terrain = {
 const worldLimit = 1_000_000;
 const grid = 192;
 
-function viewportBounds(x: number, y: number, factor: number): Bounds {
+function viewportBounds(x: number, y: number, factor: number, width: number, height: number): Bounds {
+  const dx = width / (2 * factor);
+  const dy = height / (2 * factor);
   return {
-    left: Math.max(-worldLimit, Math.floor((x - 400 / factor) / grid) * grid),
-    bottom: Math.max(-worldLimit, Math.floor((y - 200 / factor) / grid) * grid),
-    right: Math.min(worldLimit, Math.ceil((x + 400 / factor) / grid) * grid),
-    top: Math.min(worldLimit, Math.ceil((y + 200 / factor) / grid) * grid),
+    left: Math.max(-worldLimit, Math.floor((x - dx) / grid) * grid),
+    bottom: Math.max(-worldLimit, Math.floor((y - dy) / grid) * grid),
+    right: Math.min(worldLimit, Math.ceil((x + dx) / grid) * grid),
+    top: Math.min(worldLimit, Math.ceil((y + dy) / grid) * grid),
   };
 }
 
-export function MapTerrain({ focus, route, centerX, centerY, factor, projectX, projectY }: {
+export function MapTerrain({ focus, source, centerX, centerY, factor, projectX, projectY, size = [800, 400] }: {
   focus: TerrainFocus;
-  route?: RouteTerrain;
+  source?: RouteTerrain | TrainingTerrain;
   centerX: number;
   centerY: number;
   factor: number;
   projectX: (worldX: number) => number;
   projectY: (worldY: number) => number;
+  size?: readonly [width: number, height: number];
 }) {
   const outdoor = outdoorRegion(focus.x, focus.y) === focus.region;
   const z = !outdoor && typeof focus.z === "number" ? focus.z : null;
-  const bounds = viewportBounds(centerX, centerY, factor);
-  const query = new URLSearchParams({
-    left: String(bounds.left), bottom: String(bounds.bottom),
-    right: String(bounds.right), top: String(bounds.top),
-  });
-  const path = route
-    ? `/api/characters/${focus.id}/routes/calculations/${encodeURIComponent(route.request)}/terrain/${route.leg}/${route.waypoint}`
-    : `/api/characters/${focus.id}/map/terrain`;
+  const bounds = viewportBounds(centerX, centerY, factor, ...size);
+  const training = source?.kind === "training" ? source : undefined;
+  const route = source?.kind === "route" ? source : undefined;
+  const characterPath = `/api/characters/${focus.id}`;
+  const path = route ? `${characterPath}/routes/calculations/${encodeURIComponent(route.request)}/terrain/${route.leg}/${route.waypoint}`
+    : training ? `${characterPath}/training/area-map/terrain` : `${characterPath}/map/terrain`;
+  const selection = training ? new URLSearchParams({ profile: training.profile, area: training.area }).toString() : "";
+  const query = new URLSearchParams(selection);
+  for (const [key, value] of Object.entries(bounds)) query.set(key, String(value));
   const expires = route?.expires_at;
   const [expired, setExpired] = useState<number>();
   useEffect(() => {
@@ -56,7 +61,7 @@ export function MapTerrain({ focus, route, centerX, centerY, factor, projectX, p
   }, [expires]);
   const usable = expires === undefined || expires !== expired && Date.now() < expires * 1000;
   const result = useQuery({
-    queryKey: ["map-terrain", focus.id, path, focus.server, focus.region, outdoor, z, bounds],
+    queryKey: ["map-terrain", focus.id, path, selection, focus.server, focus.region, outdoor, z, bounds],
     queryFn: ({ signal }) => api<Terrain>(`${path}?${query}`, { signal }),
     enabled: usable && bounds.left < bounds.right && bounds.bottom < bounds.top,
     meta: { characterAccess: true },
@@ -73,7 +78,7 @@ export function MapTerrain({ focus, route, centerX, centerY, factor, projectX, p
     <g aria-hidden="true" pointerEvents="none" opacity={0.85}>
       {terrain.tiles.map(({ id, bounds }) => (
         <image key={id}
-          href={`${path}/${encodeURIComponent(id)}`}
+          href={`${path}/${encodeURIComponent(id)}${selection ? `?${selection}` : ""}`}
           x={projectX(bounds.left)}
           y={projectY(bounds.top)}
           width={(bounds.right - bounds.left) * factor}

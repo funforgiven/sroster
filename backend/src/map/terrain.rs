@@ -19,7 +19,7 @@ use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
 use super::{coordinates::outdoor_region, native};
-use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE, telemetry::label};
+use crate::{auth, db::{ApiError, App, Result}, profile_settings::area_map, roster::VISIBLE, telemetry::label};
 
 const MAX_TILES: usize = 64;
 const MAX_IMAGE_BYTES: u64 = 512 * 1024;
@@ -64,6 +64,16 @@ struct Altitude {
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bounds {
+    left: f64,
+    bottom: f64,
+    right: f64,
+    top: f64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TrainingBounds {
+    #[serde(flatten)]
+    selection: area_map::Selection,
     left: f64,
     bottom: f64,
     right: f64,
@@ -224,6 +234,33 @@ async fn tile_image(terrain: Option<&Terrain>, scope: &Scope, tile_id: &str) -> 
     let png = terrain.png(tile_id).await?;
     Ok(([(header::CONTENT_TYPE, "image/png"), (header::HeaderName::from_static("cross-origin-resource-policy"), "same-origin")], png)
         .into_response())
+}
+
+async fn training_scope(app: &App, headers: &HeaderMap, id: i64, selection: area_map::Selection) -> Result<Scope> {
+    let viewer = auth::user(app, headers).await?.id;
+    app.db(move |db| {
+        let (server, center) = area_map::terrain_position(db, viewer, id, &selection)?;
+        let outdoor = outdoor_region(center.x, center.y) == Some(center.region);
+        if !outdoor && center.region < 0x8000 {
+            return Err(unavailable());
+        }
+        Ok(Scope { server, region: Some(center.region), outdoor, z: if outdoor { None } else { center.z } })
+    }).await
+}
+
+pub(crate) async fn training_list(
+    State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap, Query(query): Query<TrainingBounds>,
+) -> Result<Json<Value>> {
+    let TrainingBounds { selection, left, bottom, right, top } = query;
+    let scope = training_scope(&app, &headers, id, selection).await?;
+    list_tiles(app.terrain.as_deref(), &scope, Bounds { left, bottom, right, top })
+}
+
+pub(crate) async fn training_image(
+    State(app): State<App>, Path((id, tile)): Path<(i64, String)>, headers: HeaderMap, Query(selection): Query<area_map::Selection>,
+) -> Result<Response> {
+    let scope = training_scope(&app, &headers, id, selection).await?;
+    tile_image(app.terrain.as_deref(), &scope, &tile).await
 }
 
 async fn route_scope(app: &App, headers: &HeaderMap, character: i64, request: Uuid,

@@ -412,6 +412,8 @@ fn router(state: db::App) -> Router {
         .route("/api/characters/{id}/party", get(profile_settings::party))
         .route("/api/characters/{id}/training", get(profile_settings::training_settings))
         .route("/api/characters/{id}/training/area-map", get(profile_settings::area_map::get))
+        .route("/api/characters/{id}/training/area-map/terrain", get(map::terrain::training_list))
+        .route("/api/characters/{id}/training/area-map/terrain/{tile}", get(map::terrain::training_image))
         .route("/api/characters/{id}/training/monster-areas", get(map::monsters::get))
         .route("/api/characters/{id}/training/coordinates", post(profile_settings::training::coordinate_preview))
         .route("/api/characters/{id}/trace", get(profile_settings::trace))
