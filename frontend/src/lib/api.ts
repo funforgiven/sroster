@@ -26,6 +26,7 @@ export interface Item {
   slot: number;
   name: string;
   model?: number;
+  code?: string;
   quantity?: number;
   plus?: number;
   durability?: number;

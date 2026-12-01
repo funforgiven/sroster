@@ -2790,12 +2790,15 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     if slots:
         capacity = bag.get("size") or len(slots)
         data["inventory"] = []
-        for slot, item in enumerate(slots[13:capacity], start=13):
+        for slot, item in enumerate(slots[BAG_START:capacity], start=BAG_START):
             row = slot_item(slot, item)
             if row is not None:
+                identity = item_identity(item)
+                if identity is not None and valid_label(identity[1]):
+                    row["code"] = identity[1]
                 data["inventory"].append(row)
-        occupied = sum(1 for item in slots[13:capacity] if item and item.get("servername"))
-        data["free_slots"] = max(0, capacity - 13 - occupied)
+        occupied = sum(1 for item in slots[BAG_START:capacity] if item and item.get("servername"))
+        data["free_slots"] = max(0, capacity - BAG_START - occupied)
         data["durability"] = min(
             (
                 i["durability"]
@@ -2982,16 +2985,25 @@ def post(config, data, route="report", expected_credential=None):
         activity = {**data["activity"]}
         if isinstance(activity.get("mastery"), dict):
             activity["mastery"] = {**activity["mastery"], "catalog": None}
-            body = payload_bytes({**data, "activity": activity})
+            data = {**data, "activity": activity}
+            body = payload_bytes(data)
         if len(body) > 65536 and "town_shops" in activity:
             activity.pop("town_shops")
-            body = payload_bytes({**data, "activity": activity})
+            data = {**data, "activity": activity}
+            body = payload_bytes(data)
         if len(body) > 65536:
-            body = payload_bytes({**data, "activity": {**activity, "quests": None}})
+            data = {**data, "activity": {**activity, "quests": None}}
+            body = payload_bytes(data)
         if len(body) > 65536:
-            body = payload_bytes({key: value for key, value in data.items() if key != "activity"})
+            data = {key: value for key, value in data.items() if key != "activity"}
+            body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and "native_log" in data:
-        body = payload_bytes({key: value for key, value in data.items() if key not in ("activity", "native_log")})
+        data = {key: value for key, value in data.items() if key not in ("activity", "native_log")}
+        body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and any("code" in row for row in data.get("inventory", [])):
+        # Keep the carried slots when the optional catalog codes exceed the report budget.
+        inventory = [{key: value for key, value in row.items() if key != "code"} for row in data["inventory"]]
+        body = payload_bytes({**data, "inventory": inventory})
     if route == "social" and len(body) > 262144 and data["observations"].get("players") is not None:
         observations = data["observations"]
         players = observations["players"]
@@ -3753,6 +3765,12 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         last_quest_catalog = None
     training_read = training is not None and protection is not None
     profile = read_native_profile(*protection) if protection is not None else None
+    data.pop("stall_empty_item_maps", None)
+    stall = profile_section(profile, "Stall")
+    if isinstance(stall, dict):
+        empty = [key.casefold() for key in ("Items", "Consignment") if stall.get(key) == {}]
+        if empty:
+            data["stall_empty_item_maps"] = empty
     pick_rules.observe(config, data, scope, profile)
     town_buy.observe(config, data, scope, profile)
     trade_items.observe(config, data, scope, profile)

@@ -4,6 +4,102 @@ use axum::{body::{Body, to_bytes}, http::Request};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn stall_inventory_joins_exact_native_bag_identity_and_preserves_access_boundaries() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let public = auth::random();
+    let public_hash = auth::digest(&public);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute(r#"INSERT INTO sroster_publiclink(character_id,digest,label,sections,created_at)
+            VALUES(1,?1,'Guest','["inventory"]',CURRENT_TIMESTAMP)"#, [public_hash])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publish = async |path: &str, payload: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(payload.to_string())).unwrap()).await.unwrap().status();
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/stall-inventory")
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let body = serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16384).await.unwrap()).unwrap();
+        (status, body)
+    };
+    assert!(read().await.1["rows"].is_null());
+    let revision = "a".repeat(64);
+    let bag = json!([
+        {"slot":12,"name":"Fixture equipped","model":16,"code":"ITEM_A_16"},
+        {"slot":13,"name":"Fixture tonic","model":16,"code":"ITEM_A_16","quantity":0},
+        {"slot":14,"name":"Fixture tonic","model":16,"code":"ITEM_A_16","quantity":21},
+        {"slot":15,"name":"Fixture tonic","model":16,"code":"ITEM_a_16","quantity":1},
+        {"slot":16,"name":"Legacy item","model":16,"quantity":1},
+        {"slot":17,"name":"Unqualified item","model":16,"code":"ITEM_A_16\n"},
+        {"slot":18,"name":"Missing model","code":"ITEM_A_16"}
+    ]);
+    let report = |at, revision: &str, inventory: Value| json!({"version":1,"server":"Legion","name":"Blade",
+        "level":114,"at":at,"profile":"Hunt","inventory":inventory,"stall_rules_revision":revision,
+        "stall_empty_item_maps":["items","unknown-private-value","items"]});
+    assert_eq!(publish("/v1/report", report(at, &revision, bag.clone())).await, 204);
+    let waiting = read().await.1;
+    assert_eq!(waiting["rules_status"], "waiting");
+    assert_eq!(waiting["rows"].as_array().unwrap().len(), 6);
+    assert!(waiting["rows"][0]["filter_rule"].is_null());
+    let rules = json!([
+        {"id":16,"code":"ITEM_A_16","name":"Fixture tonic","stall":true,"stall_price":"9007199254740993",
+         "consignment":false,"consignment_price":"0","quantity":1},
+        {"id":17,"code":"ITEM_OTHER_16","name":"Different model","stall":false}
+    ]);
+    assert_eq!(publish("/v1/stall-rules", json!({"server":"Legion","name":"Blade","at":at,"revision":revision,
+        "rows":rules})).await, 204);
+    let snapshot = read().await.1;
+    assert_eq!(snapshot["status"], "ready");
+    assert_eq!(snapshot["rules_status"], "ready");
+    assert_eq!(snapshot["rules_at"], at);
+    assert_eq!(snapshot["profile"], "Hunt");
+    assert_eq!(snapshot["item_settings"], json!({"stall":"empty","consignment":"unavailable"}));
+    assert_eq!(snapshot["rows"][0]["item"]["quantity"], 0);
+    assert_eq!(snapshot["rows"][1]["item"]["quantity"], 21);
+    assert_eq!(snapshot["rows"][0]["filter_rule"]["stall_price"], "9007199254740993");
+    assert_eq!(snapshot["rows"][1]["filter_rule"]["consignment_price"], "0");
+    for index in 2..6 {
+        assert!(snapshot["rows"][index]["filter_rule"].is_null());
+    }
+    assert!(snapshot["rows"][5]["item"]["code"].is_null());
+    let selected = api.clone().oneshot(Request::get("/api/characters/1/stall-rules?q=16")
+        .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+    let selected: Value = serde_json::from_slice(&to_bytes(selected.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(selected["total"], 1);
+    assert_eq!(selected["rows"][0]["id"], 16);
+
+    let anonymous = api.clone().oneshot(Request::get("/api/public/profile")
+        .header("authorization", format!("Bearer {public}")).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(anonymous.status(), 200);
+    let profile: Value = serde_json::from_slice(&to_bytes(anonymous.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(profile["sections"]["inventory"][0], json!({"slot":13,"name":"Fixture tonic","quantity":0}));
+    assert!(profile["sections"].get("item_settings").is_none());
+
+    assert_eq!(publish("/v1/report", report(at + 1, &"b".repeat(64), json!([]))).await, 204);
+    let empty = read().await.1;
+    assert_eq!(empty["status"], "ready");
+    assert_eq!(empty["rules_status"], "waiting");
+    assert_eq!(empty["rows"], json!([]));
+    app.db(|db| {
+        db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read().await.1["status"], "unavailable");
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read().await.0, 404);
+}
+
+#[tokio::test]
 async fn stall_filter_pages_exact_prices_and_is_scoped_to_current_access_and_report() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

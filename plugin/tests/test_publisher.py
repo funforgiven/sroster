@@ -73,7 +73,40 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(data[field], value, field)
         self.assertEqual(data["inventory"][0]["slot"], 13)
         self.assertEqual(data["inventory"][0]["quantity"], 19)
+        self.assertEqual(data["inventory"][0]["code"], "ITEM_ETC_HP_POTION_01")
         self.assertNotIn("private-fixture", req.data.decode())
+
+    def test_stall_inventory_reports_only_confirmed_empty_profile_maps(self):
+        self.plugin.get_profile.return_value = "Hunt"
+        path = self.root / "Legion_Blade.Hunt.json"
+        report = self.plugin.collect(self.plugin.get_character_data())
+        for native, expected in [
+            ({"Items": {}, "Consignment": {}}, ["items", "consignment"]),
+            ({"Items": {"local-item-fixture": 101}, "Consignment": {}}, ["consignment"]),
+            ({"Items": [], "Consignment": None}, None),
+        ]:
+            path.write_text(json.dumps({"Stall": native}))
+            with patch.object(self.plugin, "post") as send:
+                self.plugin.publish(self.config, report, {}, protection=(str(path), path.name))
+                main = next(call.args[1] for call in send.call_args_list if len(call.args) < 3 or call.args[2] == "report")
+            self.assertEqual(main.get("stall_empty_item_maps"), expected)
+            self.assertNotIn("local-item-fixture", json.dumps(main))
+
+    def test_bag_codes_are_optional_under_the_main_report_size_limit(self):
+        report = self.plugin.collect(self.plugin.get_character_data())
+        report["inventory"] = [dict(slot=slot, name="N" * 110, quantity=9, plus=2, durability=101, model=8,
+                                    code="ITEM_" + "N" * 115) for slot in range(13, 256)]
+        self.assertGreater(len(self.plugin.payload_bytes(report)), 65536)
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.status = 204
+        with patch.object(self.plugin.request, "build_opener", return_value=opener):
+            self.plugin.post(self.config, report)
+        body = opener.open.call_args.args[0].data
+        self.assertLessEqual(len(body), 65536)
+        projected = json.loads(body)["inventory"]
+        self.assertEqual(len(projected), 243)
+        self.assertEqual(projected[0], {key: value for key, value in report["inventory"][0].items() if key != "code"})
+        self.assertNotIn("code", projected[-1])
 
     def test_explicit_publisher_network_is_used_for_reports_and_auxiliary_requests(self):
         source = self.plugin.network_source(19, "192.0.2.10")
@@ -626,7 +659,9 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(number,17)
         self.assertEqual(json.loads(latest)["camp_region"],65519)
         self.assertNotIn("game_account_id",json.loads(latest))
-        self.assertEqual(json.loads(latest)["inventory"], [{"slot":13,"name":"HP potion","quantity":19,"model":8}])
+        self.assertEqual(json.loads(latest)["inventory"], [
+            {"slot":13,"name":"HP potion","quantity":19,"model":8,"code":"ITEM_ETC_HP_POTION_01"},
+        ])
         self.assertEqual(db.execute("SELECT count(*) FROM inventory_containers").fetchone()[0], 7)
         self.assertEqual(db.execute("SELECT contents FROM inventory_containers WHERE kind='job_equipment'").fetchone(), (None,))
 

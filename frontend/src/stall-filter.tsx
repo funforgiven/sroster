@@ -42,11 +42,11 @@ const gold = (value: string | null) => value === null ? "—" : BigInt(value).to
 const itemLabel = (row: Rule) => row.name ?? row.code ?? `Item ${row.id}`;
 const selectable = (row: Rule) => row.code !== null && fields.some((field) => row[field] !== null);
 
-export function StallFilter({ id, character, csrf, canWrite }: {
-  id: string; character: Character; csrf: string; canWrite: boolean;
+export function StallFilter({ id, character, csrf, canWrite, initialSearch = "" }: {
+  id: string; character: Character; csrf: string; canWrite: boolean; initialSearch?: string;
 }) {
-  const [input, setInput] = useState("");
-  const [search, setSearch] = useState("");
+  const [input, setInput] = useState(initialSearch);
+  const [search, setSearch] = useState(initialSearch);
   const [category, setCategory] = useState<Category | "">("");
   const [sort, setSort] = useState<Sort>("id");
   const [descending, setDescending] = useState(false);

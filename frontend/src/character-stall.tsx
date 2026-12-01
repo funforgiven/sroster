@@ -7,6 +7,7 @@ import { api, type Character } from "./lib/api";
 import type { ItemCategory } from "./lib/item-categories";
 import { SavedProfileSettings } from "./profile-settings";
 import { StallFilter } from "./stall-filter";
+import { StallInventory } from "./stall-inventory";
 
 type Stall = {
   latest: { at: number; open: boolean; fresh: boolean } | null;
@@ -67,21 +68,28 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
 export default function CharacterStall({ id, character, csrf, canWrite, canPublish, compact }: {
   id: string; character: Character; csrf: string; canWrite: boolean; canPublish: boolean; compact?: boolean;
 }) {
-  const [tab, setTab] = useState<"stall" | "filter" | "options">("stall");
+  const [tab, setTab] = useState<"stall" | "inventory" | "filter" | "options">("stall");
+  const [filterItem, setFilterItem] = useState<number>();
   const [open, setOpen] = useState(true);
   const listing = <StallListing id={character.id} csrf={csrf} canPublish={canPublish} />;
   if (compact) return <details className="panel" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>Stall</summary>
     {open && listing}
   </details>;
-  return <Tabs.Root value={tab} onValueChange={setTab} className="stack">
+  return <Tabs.Root value={tab} onValueChange={(next) => { setFilterItem(undefined); setTab(next); }} className="stack">
     <Tabs.List className="actions inventory-tabs" aria-label="Stall views">
       <Tabs.Tab value="stall" className={buttonVariants({ variant: "outline" })}>Stall</Tabs.Tab>
+      <Tabs.Tab value="inventory" className={buttonVariants({ variant: "outline" })}>Inventory</Tabs.Tab>
       <Tabs.Tab value="filter" className={buttonVariants({ variant: "outline" })}>Filter</Tabs.Tab>
       <Tabs.Tab value="options" className={buttonVariants({ variant: "outline" })}>Options</Tabs.Tab>
     </Tabs.List>
     <Tabs.Panel value="stall"><section className="panel">{listing}</section></Tabs.Panel>
-    <Tabs.Panel value="filter"><StallFilter id={id} character={character} csrf={csrf} canWrite={canWrite} /></Tabs.Panel>
+    <Tabs.Panel value="inventory"><StallInventory id={id} character={character} onRule={(model) => {
+      setFilterItem(model);
+      setTab("filter");
+    }} /></Tabs.Panel>
+    <Tabs.Panel value="filter"><StallFilter key={filterItem} id={id} character={character} csrf={csrf} canWrite={canWrite}
+      initialSearch={filterItem?.toString()} /></Tabs.Panel>
     <Tabs.Panel value="options" keepMounted>
       <SavedProfileSettings id={id} character={character} csrf={csrf} canWrite={canWrite}
         panel="stall_options" section="Options" visible={tab === "options"} />

@@ -10,6 +10,8 @@ use crate::{
     telemetry::{ReportTarget, hex_revision, installation_hash, label},
 };
 
+pub(crate) mod inventory;
+
 const MAX_ROWS: usize = 40_000;
 const PAGE_SIZE: usize = 50;
 pub(crate) const EDIT_ACTION: &str = "edit_stall_rules";
@@ -115,9 +117,11 @@ impl Rule {
 
     fn matches(&self, term: &str, category: Option<Category>) -> bool {
         category.is_none_or(|category| self.category() == category)
-            && (term.is_empty() || term.parse::<u32>() == Ok(self.id)
-                || [self.name.as_deref(), self.code.as_deref()].into_iter().flatten()
-                    .any(|value| value.to_lowercase().contains(term)))
+            && (term.is_empty() || match term.parse::<u32>() {
+                Ok(id) => id == self.id,
+                Err(_) => [self.name.as_deref(), self.code.as_deref()].into_iter().flatten()
+                    .any(|value| value.to_lowercase().contains(term)),
+            })
     }
 }
 

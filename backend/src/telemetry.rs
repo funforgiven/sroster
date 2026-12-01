@@ -182,6 +182,12 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
     {
         out.insert("profile".into(), json!(profile));
     }
+    if out.contains_key("profile") && let Some(maps) = input.get("stall_empty_item_maps").and_then(Value::as_array) {
+        let known: Vec<_> = ["items", "consignment"].into_iter().filter(|key| maps.iter().any(|value| value == *key)).collect();
+        if !known.is_empty() {
+            out.insert("stall_empty_item_maps".into(), json!(known));
+        }
+    }
     if let Some(profiles) = input.get("available_profiles").and_then(Value::as_array) {
         let safe = profiles.iter().take(128).filter_map(Value::as_str)
             .filter(|name| profile_name(name)).collect::<BTreeSet<_>>();
@@ -420,6 +426,9 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
                 .filter(|id| (1..=u32::MAX as u64).contains(id))
             {
                 row["model"] = json!(model);
+                if let Some(code) = item["code"].as_str().filter(|code| code.is_ascii() && label(code, 120)) {
+                    row["code"] = json!(code);
+                }
                 if let Some(facts) = crate::items::Facts::read(&item["facts"]) {
                     row["facts"] = json!(facts);
                 }
