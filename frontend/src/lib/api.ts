@@ -86,6 +86,7 @@ export interface Character {
   gold_per_loop?: number;
   native_sp?: { per_minute?: number; per_hour?: number; gained?: number };
   inventory?: Item[];
+  trace_targets?: string[];
   session_events?: SessionEvents;
   job_goods?: { pouch_units?: number; transport_units?: number };
   premium?: Premium;
