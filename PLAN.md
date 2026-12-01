@@ -403,6 +403,10 @@ The 15 added fields cover the Spirit switch, group healing MP, both resurrection
 
 In final verification, exercise each bound, exact names with spaces, duplicate learned names, multiple masteries and a different locale, and current versus stale learned choices. Check clearing and the independent Cast switch, retaining a legacy unobserved skill during a different edit, friend access and unavailable fields on an older publisher. Save and restore on a disposable profile. Compare lure movement and stop behavior, Spirit, group healing, resurrection retry, and the existing native script path. Verify the reference’s 0–1,000 Lure walk distance against the previous Sroster adapter’s retained distance range.
 
+#### Attack and Buff membership evidence — 2026-12-01
+
+The reference’s default General Attack and Buff lists separate available skills from skills already in order. Comparing both lists with the Blade’s 48 learned mastery rows found 23 Attack and 17 Buff skills. Attack also showed the built-in Normal Attack. Joining the character’s learned rows to the Legion Data `skills` table by exact `servername` and mastery found that the 23 learned Attack rows use `attack_type` 5 or 6, positive `attack_hits`, and `target_required=1`. All 17 Buff rows use type 0 with positive duration and `target_required=0`. The eight learned rows outside those default lists use type 8 with positive duration and no target, or type 0 without duration. Verify a European character, healing and resurrection skills, and the effect of Show all skills before using this split for membership edits. Preserve exact native names and existing list occurrences. No skill order or membership changed in the reference. [phBot Attack guide](https://guide.phbot.org/phbot/attack) · [phBot learned skills](https://plugins.phbot.org/phbot-api/character#get_skills)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |
