@@ -362,6 +362,8 @@ Training flower settings and their map use the saved language for slot labels, m
 
 Installation admission policy, pending and revoked sources, chat pairing prerequisites and publisher network help use the saved language. The Map and 3D toggle, loading state and roster live vitals also use the selected language. Verify an admission choice while characters are reporting, five localized live percentages, and an unread reminder in each language.
 
+The phBot network tab and publisher log messages use the installation-local interface language selected in `Sroster.json`. The plugin creates its widgets in that language when loaded. Existing installations default to English, and adapter names, IP addresses and diagnostic tokens are preserved. Verify a plugin reload, missing and invalid configuration, scan and save failures, and paused and recovered reporting on the Blade with each locale. [Publisher setup](README.md#choose-the-publisher-network)
+
 Layouts Gallery, public publication details, layout sharing and simple and advanced thumbnails use the active locale. Saved titles, bylines and publication identifiers retain their recorded values. Verify signed-out filters and previews, an existing link-only publication, an unsaved title and byline, and a clipboard result after a language switch.
 
 Roster and Overview layout controls translate device defaults, generated names, live panel visibility, grid placement, keyboard reorder names and metric tiles. Custom layouts keep their stored names and rules. Verify both device modes, typed coordinates and name edits, a failed placement preview, inherited and character-specific layouts, and a live metric or time value after switching languages.

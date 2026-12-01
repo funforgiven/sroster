@@ -275,6 +275,8 @@ Enrolling a character enables supported private gameplay reporting and reviewed 
 
 On the phBot PC, open the Sroster plugin tab. Pick **Automatic** or a Windows adapter and address under **Send from**, then choose **Save network**. **Refresh networks** rereads Windows adapters. phBots using the same `Config` directory share the selection through `SrosterNetwork.json`. New HTTPS connections read it immediately. The tab shows the saved choice and the latest report status.
 
+Set `"interface_language": "tr"` in `Config/Sroster.json` to change the language of the Sroster tab and its phBot log messages, then reload the plugin. The available values are `en`, `tr`, `de`, `es`, and `pt-BR`. English is the default. This PC-local setting applies to each phBot instance using that configuration folder. The web dashboard uses the signed-in player’s Appearance language. Adapter names, addresses and diagnostic codes come from the original source. [phBot GUI API](https://plugins.phbot.org/gui-api)
+
 An explicit selection binds the Sroster HTTPS connection to the adapter and address. If the address or adapter becomes unavailable, reporting pauses and resumes on the next attempt that can use the same selection. After a network address change, refresh and select the new address or choose **Automatic**. The game keeps its own connection. [Publisher transport](docs/api.md#publisher-network)
 
 ### View phBot Console logs

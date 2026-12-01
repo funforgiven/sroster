@@ -681,6 +681,39 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(self.plugin.read_network_source())
         self.assertEqual(self.plugin.CONFIG.read_bytes(), prior)
 
+    def test_network_panel_and_logs_support_the_five_publisher_languages(self):
+        from string import Formatter
+
+        plugin = self.plugin
+        self.assertEqual(plugin.PUBLISHER_LANGUAGES, ("en", "tr", "de", "es", "pt-BR"))
+        for key, messages in plugin.PUBLISHER_COPY.items():
+            self.assertEqual(len(messages), len(plugin.PUBLISHER_LANGUAGES), key)
+            source_fields = {name for _, name, _, _ in Formatter().parse(messages[0]) if name}
+            for message in messages:
+                self.assertTrue(message.strip(), key)
+                self.assertEqual({name for _, name, _, _ in Formatter().parse(message) if name}, source_fields, key)
+        for requested, expected in (("TR", "tr"), ("pt_br", "pt-BR"), ("fr", "en"), (None, "en")):
+            with patch.object(plugin, "read_config", return_value={"interface_language": requested}):
+                self.assertEqual(plugin.read_publisher_locale(), expected)
+        with patch.object(plugin, "read_config", side_effect=ValueError):
+            self.assertEqual(plugin.read_publisher_locale(), "en")
+
+        report = json.dumps([
+            {"InterfaceIndex": 7, "IPAddress": "192.0.2.7"},
+            {"InterfaceIndex": 8, "InterfaceAlias": "Native {adapter}", "IPAddress": "192.0.2.8"},
+        ])
+        discovered = plugin.parse_network_choices(report, "de")
+        self.assertEqual(discovered[plugin.network_source(7, "192.0.2.7")], "Schnittstelle 7 · 192.0.2.7")
+        self.assertEqual(discovered[plugin.network_source(8, "192.0.2.8")], "Native {adapter} · 192.0.2.8")
+        qt = MagicMock()
+        with patch.object(plugin, "QtBind", qt), patch.object(plugin, "outcome", plugin.NETWORK_PAUSED):
+            panel = plugin.NetworkPanel("fixture", "de")
+            qt.createButton.assert_any_call("fixture", "sroster_save_network", "Netzwerk speichern", 196, 48)
+            panel.update()
+            qt.setText.assert_called_with("fixture", panel.report, plugin.publisher_text("paused", "de"))
+        self.assertEqual(plugin.publisher_text("report_diagnostic", "es", code="HTTP 503"),
+                         "Informe no disponible (HTTP 503)")
+
     def test_native_experience_ratio_preserves_zero_and_omits_invalid_values(self):
         me = self.plugin.get_character_data.return_value
         for ratio in (0, 0.5, 1):

@@ -11563,7 +11563,7 @@ def handle_command():
 def event_loop():
     global next_report, worker, last_message, outcome, active_config, next_poll, command_worker
     if publisher_socket.accepted and not publisher_socket.reported:
-        log("Sroster: live publisher WebSocket confirmed.")
+        log("Sroster: " + publisher_text("socket_confirmed", PUBLISHER_LOCALE))
         publisher_socket.reported = True
     global active_game_frame, lost_game_scope, disconnect_request
     global next_route_poll, route_worker
@@ -11594,7 +11594,7 @@ def event_loop():
     if now >= next_report and not (worker and worker.is_alive()):
         next_report = now + DEFAULT_REPORT_INTERVAL_SECONDS
         if outcome and outcome != "sent" and now - last_message >= 120:
-            log("Sroster: report unavailable (" + outcome + ")")
+            log("Sroster: " + publisher_text("report_diagnostic", PUBLISHER_LOCALE, code=outcome))
             last_message = now
         try:
             active_config = read_config()
@@ -11791,7 +11791,69 @@ def event_loop():
         outcome = type(exc).__name__
 
 
-def parse_network_choices(raw):
+PUBLISHER_LANGUAGES = ("en", "tr", "de", "es", "pt-BR")
+PUBLISHER_COPY = {
+    "source": ("Send from", "Gönderim kaynağı", "Senden über", "Enviar desde", "Enviar por"),
+    "refresh": ("Refresh networks", "Ağları yenile", "Netzwerke aktualisieren", "Actualizar redes", "Atualizar redes"),
+    "save": ("Save network", "Ağı kaydet", "Netzwerk speichern", "Guardar red", "Salvar rede"),
+    "automatic": ("Automatic", "Otomatik", "Automatisch", "Automática", "Automática"),
+    "interface": ("Interface {id}", "Ağ arabirimi {id}", "Schnittstelle {id}", "Interfaz {id}", "Interface {id}"),
+    "adapter": ("Adapter {id} · {address}", "Bağdaştırıcı {id} · {address}", "Adapter {id} · {address}",
+                "Adaptador {id} · {address}", "Adaptador {id} · {address}"),
+    "saved": ("Saved: {network}", "Kayıtlı: {network}", "Gespeichert: {network}",
+              "Red guardada: {network}", "Rede salva: {network}"),
+    "preference_unreadable": (
+        "Saved network preference is unreadable. Choose a network and save it.",
+        "Kayıtlı ağ ayarı okunamadı. Bir ağ seçip kaydet.",
+        "Die gespeicherte Netzwerkeinstellung ist nicht lesbar. Wähle und speichere ein Netzwerk.",
+        "No se puede leer la red guardada. Elige una red y guárdala.",
+        "Não foi possível ler a rede salva. Escolha uma rede e salve.",
+    ),
+    "checking": ("Checking available networks…", "Kullanılabilir ağlar denetleniyor…",
+                 "Verfügbare Netzwerke werden geprüft…", "Comprobando redes disponibles…", "Verificando redes disponíveis…"),
+    "save_failed": ("Could not save the network preference. Try again.", "Ağ ayarı kaydedilemedi. Yeniden dene.",
+                    "Die Netzwerkeinstellung konnte nicht gespeichert werden. Versuche es erneut.",
+                    "No se pudo guardar la red. Inténtalo de nuevo.", "Não foi possível salvar a rede. Tente novamente."),
+    "list_unavailable": ("Network list unavailable.", "Ağ listesi kullanılamıyor.", "Netzwerkliste nicht verfügbar.",
+                         "Lista de redes no disponible.", "Lista de redes indisponível."),
+    "paused": ("Sending paused. Refresh networks or choose Automatic.",
+               "Gönderim duraklatıldı. Ağları yenile veya Otomatik seç.",
+               "Übertragung pausiert. Aktualisiere die Netzwerke oder wähle Automatisch.",
+               "Envío en pausa. Actualiza las redes o elige Automática.",
+               "Envio pausado. Atualize as redes ou escolha Automática."),
+    "sent": ("Last report sent.", "Son rapor gönderildi.", "Letzter Bericht gesendet.",
+             "Último informe enviado.", "Último relatório enviado."),
+    "report_unavailable": ("Last report unavailable.", "Son rapor kullanılamıyor.", "Letzter Bericht nicht verfügbar.",
+                           "Último informe no disponible.", "Último relatório indisponível."),
+    "waiting": ("Waiting for a report.", "Rapor bekleniyor.", "Warte auf einen Bericht.",
+                "Esperando un informe.", "Aguardando um relatório."),
+    "socket_confirmed": ("Live publisher WebSocket confirmed.", "Canlı eklentinin WebSocket bağlantısı doğrulandı.",
+                         "WebSocket-Verbindung des Plugins bestätigt.", "WebSocket del complemento en directo confirmado.",
+                         "WebSocket do plugin ao vivo confirmado."),
+    "report_diagnostic": ("Report unavailable ({code})", "Rapor kullanılamıyor ({code})",
+                          "Bericht nicht verfügbar ({code})", "Informe no disponible ({code})",
+                          "Relatório indisponível ({code})"),
+}
+
+
+def read_publisher_locale():
+    try:
+        value = (read_config() or {}).get("interface_language")
+    except (OSError, ValueError):
+        return "en"
+    if isinstance(value, str):
+        requested = value.strip().replace("_", "-").casefold()
+        for code in PUBLISHER_LANGUAGES:
+            if code.casefold() == requested:
+                return code
+    return "en"
+
+
+def publisher_text(key, locale, **values):
+    return PUBLISHER_COPY[key][PUBLISHER_LANGUAGES.index(locale)].format(**values)
+
+
+def parse_network_choices(raw, locale="en"):
     rows = json.loads(raw)
     if not isinstance(rows, list):
         raise ValueError("Invalid adapter listing")
@@ -11803,12 +11865,12 @@ def parse_network_choices(raw):
             source = network_source(row.get("InterfaceIndex"), row["IPAddress"].split("%", 1)[0])
         except ValueError:
             continue
-        name = social_label(row.get("InterfaceAlias"), 80) or f"Interface {source.interface}"
+        name = social_label(row.get("InterfaceAlias"), 80) or publisher_text("interface", locale, id=source.interface)
         choices[source] = f"{name} · {source.address}"
     return dict(sorted(choices.items(), key=lambda item: (item[1].casefold(), item[0])))
 
 
-def windows_network_choices():
+def windows_network_choices(locale="en"):
     if sys.platform != "win32":
         return {}
     powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -11822,42 +11884,46 @@ def windows_network_choices():
     result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", script],
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=6,
                             creationflags=subprocess.CREATE_NO_WINDOW)
-    return parse_network_choices(result.stdout.decode("utf-8-sig"))
+    return parse_network_choices(result.stdout.decode("utf-8-sig"), locale)
 
 
 class NetworkPanel:
-    def __init__(self, gui):
+    def __init__(self, gui, locale="en"):
         self.gui = gui
+        self.locale = locale
         self.discovered = {}
         self.choices = []
         self.result = queue.SimpleQueue()
         self.scanning = False
         self.last_outcome = None
-        QtBind.createLabel(gui, "Send from", 12, 16)
-        self.selector = QtBind.createCombobox(gui, 95, 12, 340, 25)
-        QtBind.createButton(gui, "sroster_refresh_networks", "Refresh networks", 12, 48)
-        QtBind.createButton(gui, "sroster_save_network", "Save network", 145, 48)
+        QtBind.createLabel(gui, self.text("source"), 12, 16)
+        self.selector = QtBind.createCombobox(gui, 120, 12, 315, 25)
+        QtBind.createButton(gui, "sroster_refresh_networks", self.text("refresh"), 12, 48)
+        QtBind.createButton(gui, "sroster_save_network", self.text("save"), 196, 48)
         self.saved = QtBind.createLabel(gui, "", 12, 83)
-        self.report = QtBind.createLabel(gui, "Waiting for a report.", 12, 110)
+        self.report = QtBind.createLabel(gui, self.text("waiting"), 12, 110)
         self.render()
 
-    def render(self, discovery_message=""):
-        options = {None: "Automatic", **self.discovered}
+    def text(self, key, **values):
+        return publisher_text(key, self.locale, **values)
+
+    def render(self, discovery_unavailable=False):
+        options = {None: self.text("automatic"), **self.discovered}
         try:
             source = read_network_source()
         except (OSError, ValueError):
             self.choices = list(options)
-            message = "Saved network preference is unreadable. Choose a network and save it."
+            message = self.text("preference_unreadable")
         else:
             if source not in options:
-                options[source] = f"Adapter {source.interface} · {source.address}"
+                options[source] = self.text("adapter", id=source.interface, address=source.address)
             # The first combo entry is selected by Qt when the list is rebuilt.
             self.choices = [source, *(key for key in options if key != source)]
-            message = f"Saved: {options[source]}"
+            message = self.text("saved", network=options[source])
         QtBind.clear(self.gui, self.selector)
         for option in self.choices:
             QtBind.append(self.gui, self.selector, options[option])
-        self.show_saved(message + discovery_message)
+        self.show_saved(message + (" · " + self.text("list_unavailable") if discovery_unavailable else ""))
 
     def show_saved(self, message):
         QtBind.setText(self.gui, self.saved, message)
@@ -11866,12 +11932,12 @@ class NetworkPanel:
         if self.scanning:
             return
         self.scanning = True
-        self.show_saved("Checking available networks…")
+        self.show_saved(self.text("checking"))
         threading.Thread(target=self.scan, daemon=True).start()
 
     def scan(self):
         try:
-            self.result.put(windows_network_choices())
+            self.result.put(windows_network_choices(self.locale))
         except (OSError, ValueError, subprocess.SubprocessError):
             self.result.put(None)
 
@@ -11883,7 +11949,7 @@ class NetworkPanel:
         try:
             replace_json(network_preferences_path(), source._asdict() if source else None)
         except OSError:
-            self.show_saved("Could not save the network preference. Try again.")
+            self.show_saved(self.text("save_failed"))
             return
         self.render()
 
@@ -11895,16 +11961,16 @@ class NetworkPanel:
         else:
             self.scanning = False
             self.discovered = discovered or {}
-            self.render(" · Network list unavailable." if discovered is None else "")
+            self.render(discovered is None)
         if outcome == self.last_outcome:
             return
         self.last_outcome = outcome
         if outcome == NETWORK_PAUSED:
-            message = "Sending paused. Refresh networks or choose Automatic."
+            message = self.text("paused")
         elif outcome == "sent":
-            message = "Last report sent."
+            message = self.text("sent")
         else:
-            message = "Last report unavailable." if outcome else "Waiting for a report."
+            message = self.text("report_unavailable" if outcome else "waiting")
         QtBind.setText(self.gui, self.report, message)
 
 
@@ -11918,7 +11984,8 @@ def sroster_save_network():
         network_panel.save()
 
 
+PUBLISHER_LOCALE = read_publisher_locale()
 network_panel = None
 if QtBind is not None:
-    network_panel = NetworkPanel(QtBind.init(__name__, "Sroster"))
+    network_panel = NetworkPanel(QtBind.init(__name__, "Sroster"), PUBLISHER_LOCALE)
     network_panel.refresh()
