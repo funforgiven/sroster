@@ -50,6 +50,8 @@ struct Choice {
     label: String,
     #[serde(default, skip_serializing_if = "is_false")]
     read_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill_level: Option<u8>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -535,12 +537,13 @@ fn editing_unit<'a>(panel: Panel, field: &'a Field, membership: &AttackMembershi
 }
 
 fn cast_skill_choices(skills: BTreeMap<String, Option<u8>>, saved: &str) -> Vec<Choice> {
-    let mut choices = vec![Choice { value: String::new(), label: "None".into(), read_only: false }];
+    let mut choices = vec![Choice { value: String::new(), label: "None".into(), read_only: false, skill_level: None }];
     if !saved.is_empty() && !skills.contains_key(saved) {
-        choices.push(Choice { value: saved.into(), label: format!("{} (saved)", saved.trim()), read_only: true });
+        choices.push(Choice { value: saved.into(), label: format!("{} (saved)", saved.trim()), read_only: true, skill_level: None });
     }
     choices.extend(skills.into_iter().map(|(name, level)| Choice {
         label: level.map_or_else(|| name.trim().to_owned(), |level| format!("{} Lv {level}", name.trim())),
+        skill_level: level,
         value: name, read_only: false,
     }));
     choices

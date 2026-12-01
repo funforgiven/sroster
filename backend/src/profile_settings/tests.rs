@@ -196,17 +196,17 @@ async fn attack_cast_choices_and_lure_member_edits_follow_current_publisher_capa
     assert_eq!(get(LURE_SKILL).await["choices"], json!([
         {"value":"","label":"None"},
         {"value":"Old skill","label":"Old skill (saved)","read_only":true},
-        {"value":"Native skill ","label":"Native skill Lv 112"}
+        {"value":"Native skill ","label":"Native skill Lv 112","skill_level":112}
     ]));
     assert_eq!(get(IMBUE_SKILL).await["choices"], json!([
         {"value":"","label":"None"},
         {"value":"Old imbue","label":"Old imbue (saved)","read_only":true},
-        {"value":"Native skill ","label":"Native skill Lv 110"}
+        {"value":"Native skill ","label":"Native skill Lv 110","skill_level":110}
     ]));
     assert_eq!(get(IMBUE_SKILL).await["choices_available"], true);
     assert_eq!(get(BAD_STATUS_SKILL).await["choices"], json!([
         {"value":"","label":"None"},
-        {"value":"Native skill ","label":"Native skill Lv 112"}
+        {"value":"Native skill ","label":"Native skill Lv 112","skill_level":112}
     ]));
     assert_eq!(get(LURE_MEMBERS).await["unit"], "ordered_names");
     assert_eq!(get(NEARBY_BUFF_MEMBERS).await["unit"], "ordered_names");

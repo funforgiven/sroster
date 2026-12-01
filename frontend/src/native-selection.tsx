@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
+import { copyFor, type Locale } from "./lib/locale";
+import { profileEditorCopy } from "./lib/profile-editor-copy";
 
 export const nativeSelectionLabels = {
   set_profile: "Change profile",
@@ -15,8 +17,8 @@ export type NativeChoiceParameters =
   | { player: string };
 export type NativeChoiceTarget = { character: number; parameters: NativeChoiceParameters };
 
-export function profileLabel(profile: string) {
-  return profile || "Default profile";
+export function profileLabel(profile: string, locale: Locale = "en") {
+  return profile || copyFor(profileEditorCopy, locale)("defaultProfile");
 }
 
 const fieldLabels: Record<NativeSelection, [field: string, label: string]> = {

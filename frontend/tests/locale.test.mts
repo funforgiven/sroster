@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountCopy, deletionWord } from "../src/lib/account-copy.ts";
 import { characterCopy } from "../src/lib/character-copy.ts";
@@ -30,6 +30,8 @@ import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../s
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
 import { overlayCopy } from "../src/lib/overlay-copy.ts";
 import { preferenceCopy } from "../src/lib/preference-copy.ts";
+import { profileEditorCopy } from "../src/lib/profile-editor-copy.ts";
+import { profileFieldCopy, profileFieldLabel } from "../src/lib/profile-field-copy.ts";
 import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy, publicSectionHelp } from "../src/lib/public-character-copy.ts";
 import { routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
 import { rosterCopy } from "../src/lib/roster-copy.ts";
@@ -40,6 +42,39 @@ import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-fo
 function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
+
+test("every checked-in phBot profile field, section, group, and fixed choice has five captions", () => {
+  const catalog = new URL("../../backend/src/", import.meta.url);
+  const filenames = readdirSync(catalog).filter((file) => file.endsWith("-fields.json"));
+  const expected = new Set<string>();
+  type Field = { section: string; group?: string; label: string; choices?: { label: string }[] };
+  for (const filename of filenames) {
+    const fields: Field[] = JSON.parse(readFileSync(new URL(filename, catalog), "utf8"));
+    for (const field of fields) {
+      for (const label of [field.section, field.group, field.label, ...(field.choices?.map((choice) => choice.label) ?? [])]) {
+        if (label) expected.add(label);
+      }
+    }
+  }
+  assert.ok(expected.size > 0);
+  assert.deepEqual(new Set(Object.keys(profileFieldCopy)), expected);
+  for (const [source, captions] of Object.entries(profileFieldCopy)) {
+    assert.equal(captions[0], source);
+    assert.equal(captions.length, Object.keys(localeNames).length, source);
+    assert.ok(captions.every((caption) => caption.trim()), source);
+  }
+  for (const [key, entries] of Object.entries(profileEditorCopy)) {
+    assert.equal(entries.length, Object.keys(localeNames).length, key);
+    for (const text of entries) {
+      assert.ok(text.trim(), key);
+      assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+    }
+  }
+  assert.equal(profileFieldLabel("Store only items at or above an enhancement threshold", "tr"),
+    "Yalnızca güçlendirmesi eşik ve üzerinde olan eşyaları depola");
+  assert.equal(profileFieldLabel("Degree 12", "pt-BR"), "Grau 12");
+  assert.equal(profileFieldLabel("Future schema caption", "de"), "Future schema caption");
+});
 
 test("roster, character navigation and appearance keep five translations and stable panel IDs", () => {
   for (const dictionary of [characterCopy, preferenceCopy, rosterCopy]) {

@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
+import { commandReceiptStatus } from "./lib/console-events";
+import { useCopy, useLocale } from "./lib/locale";
+import { profileEditorCopy } from "./lib/profile-editor-copy";
 import { profileLabel } from "./native-selection";
 
 export type MatchingPanel = "party" | "academy";
@@ -11,11 +14,13 @@ export function MatchingPasswordEditor({ id, name, panel, profile, revision, con
   id: string; name: string; panel: MatchingPanel; profile: string | null; revision: string | null;
   configured: boolean; required: boolean; csrf: string; busy: boolean;
 }) {
+  const locale = useLocale();
+  const t = useCopy(profileEditorCopy);
   const input = useRef<HTMLInputElement>(null);
   const [review, setReview] = useState<{ operation: Operation; revision: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [receiptId, setReceiptId] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ error?: Error } | null>(null);
   const cache = useQueryClient();
   const target = `/api/characters/${encodeURIComponent(id)}`;
   const receipt = useQuery({
@@ -50,7 +55,7 @@ export function MatchingPasswordEditor({ id, name, panel, profile, revision, con
     const value = review.operation === "replace" ? input.current?.value ?? "" : "";
     if (review.operation === "replace" && !value.trim()) return;
     cancel();
-    setMessage(null);
+    setFailure(null);
     setReceiptId(null);
     setSending(true);
     try {
@@ -59,39 +64,41 @@ export function MatchingPasswordEditor({ id, name, panel, profile, revision, con
       });
       setReceiptId(accepted.id);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Unable to submit the matching password change.");
+      setFailure({ error: error instanceof Error ? error : undefined });
     } finally {
       setSending(false);
     }
   }
 
-  if (!revision && !review && !receiptId && !sending && !message) return null;
+  if (!revision && !review && !receiptId && !sending && !failure) return null;
 
-  return <section className="panel stack" aria-label="Matching password">
-    <h3>Matching password</h3>
+  return <section className="panel stack" aria-label={t("matchingPassword")}>
+    <h3>{t("matchingPassword")}</h3>
     <div hidden={review !== null}><form className="actions" onSubmit={(event) => {
       event.preventDefault();
       if (!disabled && revision && input.current?.value.trim()) setReview({ operation: "replace", revision });
     }}>
-      <label>New matching password <input ref={input} type="password" autoComplete="new-password"
+      <label>{t("newMatchingPassword")} <input ref={input} type="password" autoComplete="new-password"
         maxLength={64} required disabled={disabled} /></label>
-      <Button type="submit" variant="outline" disabled={disabled}>Review password change</Button>
+      <Button type="submit" variant="outline" disabled={disabled}>{t("reviewPassword")}</Button>
       {configured && <Button type="button" variant="outline" disabled={disabled || required}
-        onClick={() => { if (revision) setReview({ operation: "clear", revision }); }}>Review clearing password</Button>}
+        onClick={() => { if (revision) setReview({ operation: "clear", revision }); }}>{t("reviewPasswordClear")}</Button>}
     </form></div>
-    {required && !review && <p className="muted">Turn off the password requirement before clearing the saved password.</p>}
+    {required && !review && <p className="muted">{t("disablePasswordFirst")}</p>}
     {review && <div className="stack">
-      {profile !== null && <p>{review.operation === "clear" ? "Clear" : "Replace"} the matching password for {name} in {profileLabel(profile)}?</p>}
-      {review.revision !== revision && <p role="status">The native password or requirement changed. Cancel and review the current profile.</p>}
+      {profile !== null && <p>{t(review.operation === "clear" ? "clearPasswordFor" : "replacePasswordFor", {
+        name, profile: profileLabel(profile, locale),
+      })}</p>}
+      {review.revision !== revision && <p role="status">{t("passwordChanged")}</p>}
       <div className="actions">
         <Button disabled={disabled || review.revision !== revision || (review.operation === "clear" && required)}
-          onClick={() => void save()}>Confirm {review.operation === "clear" ? "clear" : "change"}</Button>
-        <Button variant="outline" onClick={cancel}>Cancel review</Button>
+          onClick={() => void save()}>{t(review.operation === "clear" ? "confirmClearPassword" : "confirmReplacePassword")}</Button>
+        <Button variant="outline" onClick={cancel}>{t("cancelReview")}</Button>
       </div>
     </div>}
-    {sending && <p role="status">Sending matching password change…</p>}
-    {status && <p role="status">Matching password change · {status}</p>}
-    {receipt.error && <p role="alert">Unable to load the matching password receipt.</p>}
-    {message && <p role="alert">{message}</p>}
+    {sending && <p role="status">{t("sendingPassword")}</p>}
+    {status && <p role="status">{t("passwordChange")} · {commandReceiptStatus("set_matching_password", status, locale)}</p>}
+    {receipt.error && <p role="alert">{t("passwordReceiptUnavailable")}</p>}
+    {failure && <p role="alert" lang={failure.error ? "en" : undefined}>{failure.error?.message ?? t("passwordSubmitError")}</p>}
   </section>;
 }

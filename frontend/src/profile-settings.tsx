@@ -2,7 +2,12 @@ import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
+import { characterPanels } from "./lib/character-panels";
+import { commandStatusCopy } from "./lib/console-copy";
 import { useLiveView } from "./lib/live-views";
+import { copyFor, useCopy, useLocale, type Locale, type Translation } from "./lib/locale";
+import { profileEditorCopy } from "./lib/profile-editor-copy";
+import { profileFieldLabel } from "./lib/profile-field-copy";
 import { MatchingPasswordEditor } from "./matching-password";
 import { profileLabel } from "./native-selection";
 import { useSocial } from "./social";
@@ -17,13 +22,16 @@ type Panel = "protection" | "attack" | "town" | "pick_filter" | "party" | "train
 type SkillGroup = "attack" | "buff" | "healing" | "resurrect" | "imbue";
 type SkillOption = { name: string; level: number | null; groups: SkillGroup[]; normal_only: boolean };
 
-const panelTitles: Record<Panel, string> = {
-  attack: "Attack", protection: "Protection", town: "Town", party: "Party",
-  pick_filter: "Pick filter",
-  training: "Training", trace: "Trace", auto_configure: "Auto configure",
-  bot_notifications: "Bot notifications", pet: "Pet", quest_options: "Quest", trade_options: "Trade", stall_options: "Stall",
-  exchange: "Exchange", academy: "Academy", guild: "Guild",
-};
+const panelTitles = {
+  attack: characterPanels.attack, protection: characterPanels.protection, town: characterPanels.town, party: characterPanels.party,
+  pick_filter: characterPanels["pick-filter"], training: profileEditorCopy.training, trace: profileEditorCopy.trace,
+  auto_configure: characterPanels["auto-configure"], bot_notifications: profileEditorCopy.botNotifications,
+  pet: characterPanels.pet, quest_options: characterPanels.quest, trade_options: characterPanels.trade,
+  stall_options: characterPanels.stall, exchange: ["Exchange", "Takas", "Tausch", "Intercambio", "Troca"],
+  academy: characterPanels.academy, guild: characterPanels.guild,
+} satisfies Record<Panel, Translation>;
+
+type Choice = { value: string; label: string; read_only?: boolean; skill_level?: number };
 
 type Field = {
   section: string;
@@ -37,7 +45,7 @@ type Field = {
   max?: number;
   whole_number?: boolean;
   bulk_toggle?: boolean;
-  choices?: { value: string; label: string; read_only?: boolean }[];
+  choices?: Choice[];
   choices_available?: boolean;
 };
 export type SavedTrainingArea = {
@@ -89,11 +97,12 @@ export type ProfileUpdate = {
   parameters: { profile: string; expected_revision: string; changes: Record<string, Setting> };
 };
 
-const unitLabel: Record<Field["unit"], string> = {
-  toggle: "", percent: "%", integer_percent: "%", count: "", minutes: "min", seconds: "s", clock: "", ms: "ms",
-  distance: "units", ordered_names: "", invite_rules: "", player_names: "", skill_names: "", player_name: "", choice: "", skill_name: "", text: "", level: "",
-  party_buffs: "",
-};
+function unitLabel(unit: Field["unit"], locale: Locale) {
+  if (unit === "percent" || unit === "integer_percent") return "%";
+  if (unit === "ms") return "ms";
+  if (unit === "minutes" || unit === "seconds" || unit === "distance") return copyFor(profileEditorCopy, locale)(unit);
+  return "";
+}
 const exactPlayerName = /^[A-Za-z0-9_]{1,64}$/;
 const clockTime = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
 const matchingLevelKeys = ["party.matchingStartLvl", "party.matchingEndLvl"];
@@ -106,17 +115,29 @@ const passwordStatusKeys: Record<string, string> = {
   "academy.Matching Require Password": "academy.password_status",
 };
 
-function displayValue(field: Field, setting: Setting | undefined) {
-  if (setting === undefined) return "Unavailable";
-  if (Array.isArray(setting)) return setting.length ? setting.join(" → ") : "Empty";
-  if (typeof setting === "boolean") return setting ? "On" : "Off";
+function choiceLabel(field: Field, choice: Choice, locale: Locale) {
+  if (field.choices_available === undefined) return profileFieldLabel(choice.label, locale);
+  const t = copyFor(profileEditorCopy, locale);
+  if (choice.value === "") return t("none");
+  const name = choice.value.trim();
+  if (choice.read_only) return t("savedSkill", { name });
+  return choice.skill_level == null ? choice.label
+    : t("skillLevel", { name, level: choice.skill_level.toLocaleString(locale) });
+}
+
+function displayValue(field: Field, setting: Setting | undefined, locale: Locale) {
+  const t = copyFor(profileEditorCopy, locale);
+  if (setting === undefined) return t("unavailable");
+  if (Array.isArray(setting)) return setting.length ? setting.join(" → ") : t("empty");
+  if (typeof setting === "boolean") return t(setting ? "on" : "off");
   if (typeof setting === "string") {
-    return (field.choices?.find((choice) => choice.value === setting)?.label ?? setting) || "Empty";
+    const choice = field.choices?.find((choice) => choice.value === setting);
+    return choice ? choiceLabel(field, choice, locale) : setting || t("empty");
   }
   if (isPartyBuffs(setting)) {
-    return Object.entries(setting).map(([skill, names]) => `${skill}: ${names.join(", ") || "No recipients"}`).join(" · ");
+    return Object.entries(setting).map(([skill, names]) => `${skill}: ${names.join(", ") || t("noRecipients")}`).join(" · ");
   }
-  return [setting.toLocaleString(), unitLabel[field.unit]].filter(Boolean).join(" ");
+  return [setting.toLocaleString(locale), unitLabel(field.unit, locale)].filter(Boolean).join(" ");
 }
 
 function maximum(field: Field) {
@@ -184,6 +205,7 @@ function ProfileFieldList({
   interactive?: boolean;
   renderValue: (field: Field, controlId: string) => ReactNode;
 }) {
+  const locale = useLocale();
   const uid = useId();
   const groups = new Map<string, Field[]>();
   for (const field of fields) {
@@ -207,7 +229,7 @@ function ProfileFieldList({
     const compactCard = !multiGroup && !hasStacked && compactCount < 6;
     return (
       <div className="settings-group" key={`card:${group}`}>
-        {group && <h3 className="card-label settings-group-label">{group}</h3>}
+        {group && <h3 className="card-label settings-group-label">{profileFieldLabel(group, locale)}</h3>}
         <section className={compactCard ? "panel settings-card settings-card-compact" : "panel settings-card"}>
           <div className={twoColRows ? "settings-rows-grid" : "divided-list"}>
             {regularFields.map((field) => {
@@ -221,9 +243,9 @@ function ProfileFieldList({
               return (
                 <div key={field.key} className={rowClass}>
                   {interactive && !stacked ? (
-                    <label className="settings-row-label" htmlFor={controlId}>{field.label}</label>
+                    <label className="settings-row-label" htmlFor={controlId}>{profileFieldLabel(field.label, locale)}</label>
                   ) : (
-                    <span className="settings-row-label">{field.label}</span>
+                    <span className="settings-row-label">{profileFieldLabel(field.label, locale)}</span>
                   )}
                   <div className="settings-row-control">{renderValue(field, controlId)}</div>
                 </div>
@@ -241,7 +263,7 @@ function ProfileFieldList({
         skillFields.length > 0 ? (
           <Fragment key={`skills:${group}`}>
             {group && !cardGroups.some((entry) => entry.group === group) && (
-              <h3 className="card-label settings-group-label">{group}</h3>
+              <h3 className="card-label settings-group-label">{profileFieldLabel(group, locale)}</h3>
             )}
             {skillFields.map((field) => (
               <div key={field.key}>{renderValue(field, `${uid}-${field.key}`)}</div>
@@ -266,6 +288,10 @@ function OrderedSettings({ field, names, pending, skillOptions, playerSuggestion
   field: Field; names: string[]; pending: boolean; skillOptions?: SkillOption[];
   playerSuggestions?: Map<string, string>; groupSwitcher?: ReactNode; onChange: (names: string[]) => void;
 }) {
+  const locale = useLocale();
+  const t = useCopy(profileEditorCopy);
+  const label = profileFieldLabel(field.label, locale);
+  const position = (name: string, index: number) => ({ name, position: (index + 1).toLocaleString(locale), field: label });
   const [name, setName] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [search, setSearch] = useState("");
@@ -290,33 +316,33 @@ function OrderedSettings({ field, names, pending, skillOptions, playerSuggestion
       <div className="skill-picker-split">
         <section className="panel skill-picker-card">
           <div className="row skill-picker-head">
-            <h3>Skills</h3>
+            <h3>{t("skills")}</h3>
             <div className="actions">
               {group !== "resurrect" && (
                 <Button type="button" size="xs" variant={showAll ? "secondary" : "ghost"} aria-pressed={showAll}
                   onClick={() => setShowAll(!showAll)}>
-                  Show all skills
+                  {t("allSkills")}
                 </Button>
               )}
               <input
                 type="search"
                 className="skill-picker-search"
-                aria-label={`Filter skills for ${field.label}`}
-                placeholder="Filter"
+                aria-label={t("filterSkills", { field: label })}
+                placeholder={t("filter")}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
             </div>
           </div>
           {available.length === 0 ? (
-            <p className="muted">No matching learned skills.</p>
+            <p className="muted">{t("noSkills")}</p>
           ) : (
-            <ul className="divided-list skill-picker-list" aria-label={`Available skills for ${field.label}`}>
+            <ul className="divided-list skill-picker-list" aria-label={t("availableSkills", { field: label })}>
               {available.map((skill) => (
                 <li key={skill.name} className="row skill-picker-row">
                   <span className="skill-picker-name">{skill.name.trim()}</span>
                   <div className="actions">
-                    {skill.level != null && <small className="muted">Lv {skill.level}</small>}
+                    {skill.level != null && <small className="muted">{t("level", { level: skill.level.toLocaleString(locale) })}</small>}
                     <Button
                       type="button"
                       size="xs"
@@ -324,7 +350,7 @@ function OrderedSettings({ field, names, pending, skillOptions, playerSuggestion
                       disabled={pending || names.length >= 48}
                       onClick={() => onChange([...names, skill.name])}
                     >
-                      Add
+                      {t("add")}
                     </Button>
                   </div>
                 </li>
@@ -334,31 +360,31 @@ function OrderedSettings({ field, names, pending, skillOptions, playerSuggestion
         </section>
         <section className="panel skill-picker-card">
           <div className="row skill-picker-head">
-            <h3>In order</h3>
-            {groupSwitcher ?? <span className="badge">{field.label} ({names.length})</span>}
+            <h3>{t("inOrder")}</h3>
+            {groupSwitcher ?? <span className="badge">{label} ({names.length.toLocaleString(locale)})</span>}
           </div>
           {names.length === 0 ? (
-            <p className="muted">No skills in order yet.</p>
+            <p className="muted">{t("noOrderedSkills")}</p>
           ) : (
-            <ol className="divided-list skill-picker-list" aria-label={field.label}>
+            <ol className="divided-list skill-picker-list" aria-label={label}>
               {names.map((entry, index) => {
                 const level = levelByName?.get(entry);
                 return (
                   <li key={`${entry}:${index}`} className="row skill-picker-row">
                     <div className="actions">
-                      <span className="skill-order-index">{index + 1}</span>
+                      <span className="skill-order-index">{(index + 1).toLocaleString(locale)}</span>
                       <span className="skill-picker-name">{entry.trim()}</span>
                     </div>
                     <div className="actions">
-                      {level != null && <small className="muted">Lv {level}</small>}
+                      {level != null && <small className="muted">{t("level", { level: level.toLocaleString(locale) })}</small>}
                       <Button type="button" size="icon-xs" variant="ghost" disabled={pending || index === 0}
-                        aria-label={`Move ${entry} at position ${index + 1} up in ${field.label}`}
+                        aria-label={t("moveUp", position(entry, index))}
                         onClick={() => move(index, index - 1)}>↑</Button>
                       <Button type="button" size="icon-xs" variant="ghost" disabled={pending || index === names.length - 1}
-                        aria-label={`Move ${entry} at position ${index + 1} down in ${field.label}`}
+                        aria-label={t("moveDown", position(entry, index))}
                         onClick={() => move(index, index + 1)}>↓</Button>
                       <Button type="button" size="icon-xs" variant="ghost" disabled={pending}
-                        aria-label={`Remove ${entry} at position ${index + 1} from ${field.label}`}
+                        aria-label={t("remove", position(entry, index))}
                         onClick={() => onChange(names.filter((_, position) => position !== index))}>×</Button>
                     </div>
                   </li>
@@ -372,40 +398,40 @@ function OrderedSettings({ field, names, pending, skillOptions, playerSuggestion
   }
 
   return <div className="stack">
-    {names.length === 0 ? <span className="muted">Empty</span> : <ol className="divided-list settings-order-list" aria-label={field.label}>
+    {names.length === 0 ? <span className="muted">{t("empty")}</span> : <ol className="divided-list settings-order-list" aria-label={label}>
       {names.map((entry, index) => <li key={index} className="row">
-        <span>{index + 1}. {entry}</span>
+        <span>{(index + 1).toLocaleString(locale)}. {entry}</span>
         <span className="actions">
           <Button type="button" size="icon-xs" variant="outline" disabled={pending || index === 0}
-            aria-label={`Move ${entry} at position ${index + 1} up in ${field.label}`}
+            aria-label={t("moveUp", position(entry, index))}
             onClick={() => move(index, index - 1)}>↑</Button>
           <Button type="button" size="icon-xs" variant="outline" disabled={pending || index === names.length - 1}
-            aria-label={`Move ${entry} at position ${index + 1} down in ${field.label}`}
+            aria-label={t("moveDown", position(entry, index))}
             onClick={() => move(index, index + 1)}>↓</Button>
           {membership && <Button type="button" size="icon-xs" variant="outline" disabled={pending}
-            aria-label={`Remove ${entry} at position ${index + 1} from ${field.label}`}
+            aria-label={t("remove", position(entry, index))}
             onClick={() => onChange(names.filter((_, position) => position !== index))}>×</Button>}
         </span>
       </li>)}
     </ol>}
     {membership && <div className="actions">
-      {playerSuggestions && playerSuggestions.size > 0 && <select aria-label="Observed player"
+      {playerSuggestions && playerSuggestions.size > 0 && <select aria-label={t("observed")}
         value={playerSuggestions.has(name) ? name : ""} disabled={pending || names.length >= 48}
         onChange={(event) => setName(event.target.value)}>
-        <option value="">Pick an observed player</option>
+        <option value="">{t("chooseObserved")}</option>
         {[...playerSuggestions].map(([player, source]) => (
           <option value={player} key={player} disabled={names.includes(player)}>{player} · {source}</option>
         ))}
       </select>}
-      <input type="text" aria-label={`Player name for ${field.label}`} placeholder="Player name"
+      <input type="text" aria-label={t("playerField", { field: label })} placeholder={t("player")}
         maxLength={64} value={name} disabled={pending || names.length >= 48}
         aria-invalid={name !== "" && !exactPlayerName.test(name)}
         onChange={(event) => setName(event.target.value)} />
       <Button type="button" size="sm" variant="outline" disabled={!canAdd} onClick={() => {
         onChange([...names, newEntry]);
         setName("");
-      }}>Add</Button>
-      {field.unit === "invite_rules" && <small className="muted">New entries match one exact player name.</small>}
+      }}>{t("add")}</Button>
+      {field.unit === "invite_rules" && <small className="muted">{t("exact")}</small>}
     </div>}
   </div>;
 }
@@ -414,6 +440,8 @@ function PartyBuffSettings({ character, buffs, ranks, pending = false, onChange 
   character: Character; buffs: PartyBuffAssignments; ranks?: Profile["party_buff_ranks"];
   pending?: boolean; onChange?: (buffs: PartyBuffAssignments) => void;
 }) {
+  const locale = useLocale();
+  const t = useCopy(profileEditorCopy);
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState<string>();
   const social = useSocial(String(character.id), onChange !== undefined);
@@ -421,40 +449,40 @@ function PartyBuffSettings({ character, buffs, ranks, pending = false, onChange 
   const suggestions = new Map<string, string>();
   for (const player of observations?.players?.rows ?? []) {
     if (exactPlayerName.test(player.name)) {
-      suggestions.set(player.name, observations?.players?.source === "nearby" ? "Nearby" : "Party");
+      suggestions.set(player.name, observations?.players?.source === "nearby" ? t("nearby") : t("party"));
     }
   }
   for (const player of observations?.party ?? []) {
-    if (exactPlayerName.test(player.name)) suggestions.set(player.name, "Party");
+    if (exactPlayerName.test(player.name)) suggestions.set(player.name, t("party"));
   }
   if (!suggestions.has(character.name) && exactPlayerName.test(character.name)) {
-    suggestions.set(character.name, "This character");
+    suggestions.set(character.name, t("thisCharacter"));
   }
   const all = Object.keys(buffs).sort((left, right) => left.localeCompare(right));
   const learned = (key: string) => ranks && Object.hasOwn(ranks, key) ? ranks[key] : [];
   const visible = showAll ? all : all.filter((key) => learned(key).length || buffs[key].length);
   const skill = selected && visible.includes(selected) ? selected : visible[0];
-  if (all.length === 0) return <p>No saved party buff rows.</p>;
+  if (all.length === 0) return <p>{t("noBuffRows")}</p>;
   return <div className="stack">
     <div className="actions">
       <Button type="button" size="sm" variant="outline" aria-pressed={showAll} onClick={() => setShowAll(!showAll)}>
-        {showAll ? "Learned and assigned" : `Show all ${all.length}`}
+        {showAll ? t("learnedAssigned") : t("showAll", { count: all.length.toLocaleString(locale) })}
       </Button>
-      {skill && <select aria-label="Party buff skill" value={skill} onChange={(event) => setSelected(event.target.value)}>
-        {visible.map((key) => <option key={key} value={key}>{key} · {buffs[key].length} recipients</option>)}
+      {skill && <select aria-label={t("buffSkill")} value={skill} onChange={(event) => setSelected(event.target.value)}>
+        {visible.map((key) => <option key={key} value={key}>{key} · {t(buffs[key].length === 1 ? "oneRecipient" : "recipientCount", { count: buffs[key].length.toLocaleString(locale) })}</option>)}
       </select>}
     </div>
-    {!skill ? <p>{ranks == null ? "Learned party buffs unavailable." : "No learned or assigned party buffs."}</p> : <>
+    {!skill ? <p>{t(ranks == null ? "learnedBuffsUnavailable" : "noBuffs")}</p> : <>
       {learned(skill).length > 0 ? <p className="muted">
-        {learned(skill).map(({ name, level }) => `${name.trim()}${level == null ? "" : ` Lv ${level}`}`).join(" · ")}
-      </p> : <p className="muted">{ranks == null ? "Learned ranks unavailable." : "No learned rank for this buff."}</p>}
+        {learned(skill).map(({ name, level }) => level == null ? name.trim() : t("skillLevel", { name: name.trim(), level: level.toLocaleString(locale) })).join(" · ")}
+      </p> : <p className="muted">{t(ranks == null ? "ranksUnavailable" : "noRank")}</p>}
       {onChange ? <>
-        <OrderedSettings key={skill} field={{ section: "Party", key: skill, label: `${skill} recipients`, unit: "player_names" }}
+        <OrderedSettings key={skill} field={{ section: "Party", key: skill, label: t("skillRecipients", { name: skill }), unit: "player_names" }}
           names={buffs[skill]} pending={pending} playerSuggestions={suggestions}
           onChange={(names) => onChange({ ...buffs, [skill]: names })} />
-        {observations?.party == null && <small>Current party roster unavailable.</small>}
-        {observations?.players?.source !== "nearby" && <small>Nearby player suggestions unavailable.</small>}
-      </> : <p>{buffs[skill].join(", ") || "No recipients."}</p>}
+        {observations?.party == null && <small>{t("partyUnavailable")}</small>}
+        {observations?.players?.source !== "nearby" && <small>{t("nearbyUnavailable")}</small>}
+      </> : <p>{buffs[skill].join(", ") || t("noRecipients")}</p>}
     </>}
   </div>;
 }
@@ -464,6 +492,10 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
   panel: Panel;
   onSave: (changes: Record<string, Setting>) => void;
 }) {
+  const locale = useLocale();
+  const t = useCopy(profileEditorCopy);
+  const title = useCopy(panelTitles)(panel);
+  const reviewTitle = t("review", { panel: title });
   const [draft, setDraft] = useState<Record<string, Draft>>({});
   const [review, setReview] = useState(false);
   const [selectedSkillList, setSelectedSkillList] = useState<string>();
@@ -518,27 +550,28 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
     onSave(changes);
   }
   const skillGroupSwitcher = skillLists.length > 1 ? (
-    <select aria-label="Skill group" value={skillList} onChange={(event) => {
+    <select aria-label={t("skillGroup")} value={skillList} onChange={(event) => {
       setSelectedSkillList(event.target.value);
       setReview(false);
     }}>
       {skillLists.map((field) => {
         const listVal = draft[field.key] ?? data.values?.[field.key];
         const count = Array.isArray(listVal) ? listVal.length : 0;
-        return <option key={field.key} value={field.key}>{field.label} ({count})</option>;
+        return <option key={field.key} value={field.key}>{profileFieldLabel(field.label, locale)} ({count.toLocaleString(locale)})</option>;
       })}
     </select>
   ) : undefined;
   return <div className="stack">
-    {bulkFields.length > 0 && <div className="actions" role="group" aria-label={`${section} bulk choices`}>
+    {bulkFields.length > 0 && <div className="actions" role="group" aria-label={t("bulkChoices", { section: profileFieldLabel(section, locale) })}>
       {[true, false].map((enabled) => <Button key={String(enabled)} type="button" size="sm" variant="outline"
         disabled={pending || bulkFields.every((field) => (draft[field.key] ?? data.values?.[field.key]) === enabled)}
-        onClick={() => toggleBulk(enabled)}>{enabled ? "Enable all" : "Disable all"}</Button>)}
+        onClick={() => toggleBulk(enabled)}>{t(enabled ? "enableAll" : "disableAll")}</Button>)}
     </div>}
     <ProfileFieldList fields={sectionFields} interactive renderValue={(field, controlId) => {
       const previous = data.values?.[field.key];
       const raw = draft[field.key];
-      const unit = unitLabel[field.unit];
+      const unit = unitLabel(field.unit, locale);
+      const label = profileFieldLabel(field.label, locale);
       const readOnly = usesChoices(field) && !field.choices?.some((choice) => !choice.read_only);
       const passwordStatus = passwordStatusKeys[field.key];
       const needsPassword = passwordStatus !== undefined && previous === false
@@ -549,38 +582,38 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
         return <PartyBuffSettings character={character} buffs={isPartyBuffs(raw) ? raw : previous}
           ranks={data.party_buff_ranks} pending={pending} onChange={(buffs) => change(field.key, buffs)} />;
       }
-      return previous === undefined || readOnly ? displayValue(field, previous) : Array.isArray(previous) ? (
+      return previous === undefined || readOnly ? displayValue(field, previous, locale) : Array.isArray(previous) ? (
         <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending} skillOptions={data.skill_options}
           groupSwitcher={field.unit === "skill_names" ? skillGroupSwitcher : undefined}
           onChange={(names) => change(field.key, names)} />
       ) : typeof previous === "boolean" ? (
-        <input id={controlId} type="checkbox" aria-label={field.label} checked={(raw ?? previous) === true}
+        <input id={controlId} type="checkbox" aria-label={label} checked={(raw ?? previous) === true}
           disabled={pending || needsPassword} onChange={(event) => change(field.key, event.target.checked)} />
       ) : usesChoices(field) ? (
         <div className="stack">
-          <select id={controlId} aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
+          <select id={controlId} aria-label={label} value={typeof raw === "string" ? raw : String(previous)}
             aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
             disabled={pending} onChange={(event) => change(field.key, event.target.value)}>
             {field.choices?.map((choice) => (
-              <option key={choice.value} value={choice.value} disabled={choice.read_only}>{choice.label}</option>
+              <option key={choice.value} value={choice.value} disabled={choice.read_only}>{choiceLabel(field, choice, locale)}</option>
             ))}
           </select>
-          {field.choices_available === false && <small className="muted">Learned choices unavailable</small>}
+          {field.choices_available === false && <small className="muted">{t("choicesUnavailable")}</small>}
           {field.choices_available === true && !field.choices?.some((choice) => choice.value && !choice.read_only)
-            && <small className="muted">No matching learned skills</small>}
+            && <small className="muted">{t("noSkills")}</small>}
         </div>
       ) : field.unit === "player_name" || field.unit === "text" ? (
-        <input id={controlId} type="text" aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
+        <input id={controlId} type="text" aria-label={label} value={typeof raw === "string" ? raw : String(previous)}
           maxLength={field.unit === "player_name" ? 64 : maximum(field)} disabled={pending}
           aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
           onChange={(event) => change(field.key, event.target.value)} />
       ) : field.unit === "clock" ? (
-        <input id={controlId} type="time" aria-label={field.label} step={60} value={typeof raw === "string" ? raw : String(previous)}
+        <input id={controlId} type="time" aria-label={label} step={60} value={typeof raw === "string" ? raw : String(previous)}
           disabled={pending} aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
           onChange={(event) => change(field.key, event.target.value)} />
       ) : (
         <span className="protection-value">
-          <input id={controlId} type="number" aria-label={unit ? `${field.label} (${unit})` : field.label}
+          <input id={controlId} type="number" aria-label={unit ? `${label} (${unit})` : label}
             min={minimum(field)} max={maximum(field)} step={fractional(field) ? "any" : "1"}
             aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
             value={typeof raw === "string" ? raw : previous} disabled={pending || inactiveMinimum}
@@ -589,25 +622,25 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
         </span>
       );
     }} />
-    {invalid && <p role="alert">Check the highlighted settings before saving.</p>}
-    {invalidMatchingLevels && <p role="alert">Both matching levels must be available, and the minimum must be at most the maximum.</p>}
-    {invalidAcademyTarget && <p role="alert">Enter the player name or title for each enabled academy join option.</p>}
-    {review && <section className="panel stack" aria-label={`Review ${panelTitles[panel].toLowerCase()} changes`}>
-      <h3>Review {panelTitles[panel].toLowerCase()} changes</h3>
-      <p>Save to {character.name} on {character.server} and reload {profileLabel(profile)} in phBot.</p>
+    {invalid && <p role="alert">{t("invalid")}</p>}
+    {invalidMatchingLevels && <p role="alert">{t("invalidLevels")}</p>}
+    {invalidAcademyTarget && <p role="alert">{t("invalidAcademy")}</p>}
+    {review && <section className="panel stack" aria-label={reviewTitle}>
+      <h3>{reviewTitle}</h3>
+      <p>{t("saveAndReload", { name: character.name, server: character.server, profile: profileLabel(profile, locale) })}</p>
       <ul className="divided-list">{edits.map(({ field, previous, next }) => <li key={field.key}>
-        <strong>{field.section} · {field.label}</strong>: {displayValue(field, previous)} → {displayValue(field, next)}
+        <strong>{profileFieldLabel(field.section, locale)} · {profileFieldLabel(field.label, locale)}</strong>: {displayValue(field, previous, locale)} → {displayValue(field, next, locale)}
       </li>)}</ul>
     </section>}
     {edits.length > 0 && <div className="actions">
       {review ? <>
-        <Button disabled={!ready} onClick={save}>Confirm save</Button>
-        <Button variant="outline" onClick={() => setReview(false)}>Cancel review</Button>
-      </> : <Button disabled={!ready} onClick={() => setReview(true)}>Review changes ({edits.length})</Button>}
+        <Button disabled={!ready} onClick={save}>{t("confirm")}</Button>
+        <Button variant="outline" onClick={() => setReview(false)}>{t("cancelReview")}</Button>
+      </> : <Button disabled={!ready} onClick={() => setReview(true)}>{t("reviewCount", { count: edits.length.toLocaleString(locale) })}</Button>}
       <Button variant="outline" disabled={pending} onClick={() => {
         setDraft({});
         setReview(false);
-      }}>Discard changes</Button>
+      }}>{t("discard")}</Button>
     </div>}
   </div>;
 }
@@ -681,12 +714,15 @@ export function useProfileSave<Request = ProfileUpdate>(id: string, csrf: string
 type SaveFeedback = Pick<ReturnType<typeof useProfileSave>, "status" | "receiptError" | "error" | "retry" | "pending">;
 
 export function ProfileSaveFeedback({ save, label }: { save: SaveFeedback; label: string }) {
+  const t = useCopy(profileEditorCopy);
+  const status = useCopy(commandStatusCopy);
   return <>
-    {save.status && <p role="status">{label} · {save.status}</p>}
-    {save.receiptError && <p role="alert">Unable to load the save receipt.</p>}
+    {save.status && <p role="status">{label} · {Object.hasOwn(commandStatusCopy, save.status)
+      ? status(save.status as keyof typeof commandStatusCopy) : t("unknownStatus")}</p>}
+    {save.receiptError && <p role="alert">{t("receiptUnavailable")}</p>}
     {save.error && <div className="actions">
-      <p role="alert">{save.error.message}</p>
-      {save.retry && <Button variant="outline" disabled={save.pending} onClick={save.retry}>Retry same request</Button>}
+      <p role="alert" lang="en">{save.error.message}</p>
+      {save.retry && <Button variant="outline" disabled={save.pending} onClick={save.retry}>{t("retry")}</Button>}
     </div>}
   </>;
 }
@@ -703,6 +739,8 @@ function LureScriptAssignment({ id, character, csrf, canWrite, sample, profile }
   id: string; character: Character; csrf: string; canWrite: boolean;
   sample?: LureScript | null; profile: string | null;
 }) {
+  const locale = useLocale();
+  const t = useCopy(profileEditorCopy);
   const [selected, setSelected] = useState("");
   const [review, setReview] = useState<LureAssignment>();
   const client = useQueryClient();
@@ -728,39 +766,39 @@ function LureScriptAssignment({ id, character, csrf, canWrite, sample, profile }
       void client.invalidateQueries({ queryKey: ["character", id] });
     }
   }, [client, id, save.status]);
-  return <section className="stack" aria-label="Lure script assignment">
-    <h3>Lure script file</h3>
-    <p>{sample == null ? "Saved script status unavailable."
-      : sample.assigned ? "A script is assigned in phBot." : "No script is assigned."}</p>
+  return <section className="stack" aria-label={t("lureAssignment")}>
+    <h3>{t("lureFile")}</h3>
+    <p>{t(sample == null ? "lureUnavailable" : sample.assigned ? "lureAssigned" : "lureUnassigned")}</p>
     {eligible && <>
-      {scripts.length === 0 && <p>No eligible lure script files were reported by this phBot installation.</p>}
-      {(assigned || scripts.length > 0) && <label>File on the phBot PC{" "}
+      {scripts.length === 0 && <p>{t("noLureFiles")}</p>}
+      {(assigned || scripts.length > 0) && <label>{t("localFile")}{" "}
         <select value={choice || clear ? selected : ""} disabled={save.blocked} onChange={(event) => {
           setSelected(event.target.value);
           setReview(undefined);
         }}>
-          <option value="">Choose a file</option>
-          {assigned && <option value="clear">Clear assignment</option>}
+          <option value="">{t("chooseFile")}</option>
+          {assigned && <option value="clear">{t("clearAssignment")}</option>}
           {scripts.map((script) => <option key={script.id} value={script.id}>{script.label}</option>)}
         </select>
       </label>}
-      {confirmed && <p>{clear ? "Clear the lure script for" : `Assign ${choice?.label} to`}
-        {" "}{character.name} in {profileLabel(confirmed.profile)}.</p>}
-      {review && !confirmed && <p role="status">The saved profile or file choices changed. Review the current selection.</p>}
+      {confirmed && <p>{t(clear ? "clearLure" : "assignLure", {
+        file: choice?.label ?? "", name: character.name, profile: profileLabel(confirmed.profile, locale),
+      })}</p>}
+      {review && !confirmed && <p role="status">{t("changedLure")}</p>}
       {(assigned || scripts.length > 0) && <div className="actions">
         {confirmed ? <>
           <Button type="button" disabled={save.blocked} onClick={() => {
             save.submit({ action: "assign_training_script", request_id: crypto.randomUUID(), parameters: confirmed });
             setReview(undefined);
             setSelected("");
-          }}>{clear ? "Confirm removal" : "Confirm assignment"}</Button>
-          <Button type="button" variant="outline" onClick={() => setReview(undefined)}>Cancel review</Button>
+          }}>{t(clear ? "confirmRemoval" : "confirmAssignment")}</Button>
+          <Button type="button" variant="outline" onClick={() => setReview(undefined)}>{t("cancelReview")}</Button>
         </> : <Button type="button" disabled={!proposed || save.blocked} onClick={() => setReview(proposed)}>
-          {clear ? "Review removal" : "Review assignment"}
+          {t(clear ? "reviewRemoval" : "reviewAssignment")}
         </Button>}
       </div>}
     </>}
-    {canWrite && <ProfileSaveFeedback save={save} label="Lure script change" />}
+    {canWrite && <ProfileSaveFeedback save={save} label={t("lureChange")} />}
   </section>;
 }
 
@@ -770,6 +808,10 @@ export function SavedProfileSettings({
   id: string; character: Character; csrf: string; canWrite: boolean; panel: Panel;
   expanded?: boolean; section?: string; visible?: boolean;
 }) {
+  const locale = useLocale();
+  const t = useCopy(profileEditorCopy);
+  const title = useCopy(panelTitles)(panel);
+  const savedSettings = t("savedSettings", { panel: title });
   const [open, setOpen] = useState(expanded);
   const [localSection, setSection] = useState({
     attack: "Attack", protection: "Potions", town: "Options", party: "Options", training: "Collision", trace: "Options",
@@ -781,7 +823,6 @@ export function SavedProfileSettings({
   const section = externalSection ?? localSection;
   const observe = visible && (open || externalSection !== undefined);
   const reportedRevision = reportedSettingsRevision(panel, character);
-  const title = panelTitles[panel];
   const query = useSavedProfileSettings(id, character, panel, observe);
   const save = useProfileSave(id, csrf, canWrite);
   const data = query.data;
@@ -797,25 +838,25 @@ export function SavedProfileSettings({
     configured={data?.values?.[`${passwordPanel}.password_status`] === "configured"}
     required={data?.values?.[passwordPanel === "party" ? "party.Require Password" : "academy.Matching Require Password"] === true}
     busy={save.blocked || !editable} />;
-  const content = query.error ? <p role="alert">{query.error.message}</p> : !data ? (
-    <p role="status">Loading profile…</p>
+  const content = query.error ? <p role="alert" lang="en">{query.error.message}</p> : !data ? (
+    <p role="status">{t("loading")}</p>
   ) : <div className="stack">
     {externalSection === undefined && (data.values !== null || data.lure_script != null)
-      && <div className="segmented" role="group" aria-label={`${title} sections`}>
+      && <div className="segmented" role="group" aria-label={t("sections", { panel: title })}>
         {[...new Set(data.fields.map((field) => field.section))].map((name) => (
           <Button key={name} type="button" variant={section === name ? "default" : "outline"}
-            aria-pressed={section === name} onClick={() => setSection(name)}>{name}</Button>
+            aria-pressed={section === name} onClick={() => setSection(name)}>{profileFieldLabel(name, locale)}</Button>
         ))}
     </div>}
     <p className="profile-meta-bar">
-      {data.profile === null ? "Active profile unavailable" : `Profile: ${profileLabel(data.profile)}`}
-      {data.at !== null && ` · Sampled ${new Date(data.at * 1000).toLocaleString()}`}
+      {data.profile === null ? t("profileUnavailable") : t("currentProfile", { profile: profileLabel(data.profile, locale) })}
+      {data.at !== null && <> · {t("sampled", { time: new Date(data.at * 1000).toLocaleString(locale) })}</>}
     </p>
     {panel === "attack" && section === "Lure" && <section className="panel">
       <LureScriptAssignment id={id} character={character}
         csrf={csrf} canWrite={canWrite} sample={data.lure_script} profile={data.profile} />
     </section>}
-    {data.values === null ? <section className="panel empty"><p>Saved settings unavailable for this profile.</p></section> : <>
+    {data.values === null ? <section className="panel empty"><p>{t("settingsUnavailable")}</p></section> : <>
       {editable ? <SettingsEditor key={revision} data={data} section={section} character={character} panel={panel}
         profile={profile} pending={save.blocked} onSave={(changes) => {
           save.submit({ action: `set_${panel}`, request_id: crypto.randomUUID(),
@@ -826,25 +867,25 @@ export function SavedProfileSettings({
             return isPartyBuffs(value) ? <PartyBuffSettings character={character} buffs={value}
               ranks={data.party_buff_ranks} /> : (
               typeof value === "boolean"
-                ? <span className="badge" data-tone={value ? "ok" : undefined}>{value ? "On" : "Off"}</span>
-                : displayValue(field, value)
+                ? <span className="badge" data-tone={value ? "ok" : undefined}>{t(value ? "on" : "off")}</span>
+                : displayValue(field, value, locale)
             );
           }} />}
-      {canWrite && !editable && <p className="muted">Editing requires a fresh saved profile from a publisher with {title} editing enabled.</p>}
+      {canWrite && !editable && <p className="muted">{t("requiresFresh", { panel: title })}</p>}
     </>}
-    {canWrite && <ProfileSaveFeedback save={save} label={`${title} save`} />}
+    {canWrite && <ProfileSaveFeedback save={save} label={t("saveLabel", { panel: title })} />}
   </div>;
   if (externalSection !== undefined) {
     return <div hidden={!visible}>
-      <section className="profile-settings" aria-label={`${title} ${section.toLowerCase()}`}>{content}{passwordEditor}</section>
+      <section className="profile-settings" aria-label={t("panelAndSection", { panel: title, section: profileFieldLabel(section, locale) })}>{content}{passwordEditor}</section>
     </div>;
   }
   if (expanded) {
-    return <section className="profile-settings" aria-label={`Saved ${title.toLowerCase()} settings`}>{content}{passwordEditor}</section>;
+    return <section className="profile-settings" aria-label={savedSettings}>{content}{passwordEditor}</section>;
   }
   return (
     <details className="panel profile-settings" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>Saved {title.toLowerCase()} settings</summary>
+      <summary>{savedSettings}</summary>
       {open && <>{content}{passwordEditor}</>}
     </details>
   );
