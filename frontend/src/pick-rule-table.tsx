@@ -3,20 +3,16 @@ import { Menu } from "@base-ui/react/menu";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Character, type PickRuleSource } from "./lib/api";
+import { useCopy, useLocale, type Locale } from "./lib/locale";
+import { pickFacetLabel, pickFilterCopy } from "./lib/pick-filter-copy";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { profileLabel } from "./native-selection";
 import { RequestErrorText } from "./request-error-text";
 
-const flags = {
-  "": "All rules", configured: "Any enabled rule", pick: "Pick", pet_pick: "Pet pick",
-  sell: "Sell", store: "Store", drop: "Drop", store_guild: "Store guild",
-  take_storage: "Take from storage", take_guild: "Take from guild storage",
-};
-const labels = { ...flags, take_quantity: "Take quantity", pick_quantity: "Pick quantity", has_sound: "Sound" };
 const booleanColumns = ["pick", "pet_pick", "sell", "store", "drop", "store_guild", "take_storage", "take_guild"] as const;
 const quantityColumns = ["take_quantity", "pick_quantity"] as const;
 const tableColumns = [...booleanColumns, "take_quantity", "has_sound", "pick_quantity"] as const;
-const tableLabels = { ...labels, name: "Item", id: "ID", level: "Level" };
+const filterFlags = ["", "configured", ...booleanColumns] as const;
 const sortedColumns = ["name", "id", "level", ...tableColumns] as const;
 const pageSize = 50;
 const quantityLimit = 100_000;
@@ -26,6 +22,8 @@ type Quantity = (typeof quantityColumns)[number];
 type Column = Flag | Quantity;
 type Editor = Quantity | "has_sound";
 type RuleValue = boolean | number;
+type PickText = ReturnType<typeof useCopy<keyof typeof pickFilterCopy>>;
+type SelectionError = Error | "limit" | "changed" | "loadSelection";
 type RuleChanges = Partial<Record<Column, RuleValue>>;
 type SoundEdit = { kind: "assign"; id: string } | { kind: "clear" };
 type SoundChoice = { id: string; label: string };
@@ -79,15 +77,15 @@ type SaveRequest = {
     item_ids: number[]; changes: RuleChanges; sound?: SoundEdit };
 };
 
-function ruleLabel(value: RuleValue | null | undefined) {
-  if (value == null) return "Unavailable";
-  if (typeof value === "number") return value.toLocaleString();
-  return value ? "On" : "Off";
+function ruleLabel(value: RuleValue | null | undefined, t: PickText, locale: Locale) {
+  if (value == null) return t("unavailable");
+  if (typeof value === "number") return value.toLocaleString(locale);
+  return t(value ? "on" : "off");
 }
 
-function cellLabel(row: PickRule, column: (typeof tableColumns)[number]) {
-  if (column === "has_sound" && row.has_sound != null) return row.has_sound ? "Configured" : "None";
-  return ruleLabel(row[column]);
+function cellLabel(row: PickRule, column: (typeof tableColumns)[number], t: PickText, locale: Locale) {
+  if (column === "has_sound" && row.has_sound != null) return t(row.has_sound ? "soundSet" : "none");
+  return ruleLabel(row[column], t, locale);
 }
 
 function quantityValue(raw: string): number | undefined {
@@ -96,13 +94,15 @@ function quantityValue(raw: string): number | undefined {
   return Number.isSafeInteger(value) && value <= quantityLimit ? value : undefined;
 }
 
-function itemLabel(row: PickRule) {
-  return row.name ?? row.code ?? `Item ${row.id}`;
+function itemLabel(row: PickRule, t: PickText) {
+  return row.name ?? row.code ?? t("itemFallback", { id: String(row.id) });
 }
 
 export function PickRuleTable({ id, character, csrf, canWrite }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
 }) {
+  const t = useCopy(pickFilterCopy);
+  const locale = useLocale();
   const [draft, setDraft] = useState("");
   const [term, setTerm] = useState("");
   const [category, setCategory] = useState<string | null>(null);
@@ -116,7 +116,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
   const [editing, setEditing] = useState<EditDraft | null>(null);
   const [menu, setMenu] = useState<{ scope: string; id: number; anchor?: Element } | null>(null);
   const [focus, setFocus] = useState<{ scope: string; field: Editor } | null>(null);
-  const [selectionStatus, setSelectionStatus] = useState<{ scope: string; controller?: AbortController; error?: string } | null>(null);
+  const [selectionStatus, setSelectionStatus] = useState<{ scope: string; controller?: AbortController; error?: SelectionError } | null>(null);
   const selectionRead = useRef<AbortController | null>(null);
   const editorId = useId();
   const client = useQueryClient();
@@ -219,7 +219,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
   function setSelected(rows: Map<number, PickRule>, anchor?: number) {
     if (scope === null || editRevision === null || editProfile === null) return;
     if (rows.size > selectionLimit) {
-      setSelectionStatus({ scope, error: `This publisher supports up to ${selectionLimit.toLocaleString()} selected items.` });
+      setSelectionStatus({ scope, error: "limit" });
       return;
     }
     setSelectionStatus(null);
@@ -238,13 +238,15 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      if (result.revision !== editRevision) throw new Error("The filter changed. Refresh the view and select again.");
+      if (result.revision !== editRevision) {
+        setSelectionStatus({ scope, error: "changed" });
+        return;
+      }
       const rows = new Map(range?.extend ? draftEdit?.rows : undefined);
       for (const row of result.rows) rows.set(row.id, row);
       setSelected(rows, range?.start);
     } catch (error) {
-      if (!controller.signal.aborted) setSelectionStatus({ scope, error: error instanceof Error
-        ? error.message : "Unable to load the selected items." });
+      if (!controller.signal.aborted) setSelectionStatus({ scope, error: error instanceof Error ? error : "loadSelection" });
     } finally {
       if (controller.signal.aborted) {
         setSelectionStatus((previous) => previous?.controller === controller ? null : previous);
@@ -302,7 +304,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
     setEditing(null);
   }
 
-  return <section className="panel stack" aria-label="Saved item rules">
+  return <section className="panel stack" aria-label={t("savedRules")}>
     <form className="actions" onSubmit={(event) => {
       event.preventDefault();
       const value = draft.trim();
@@ -310,95 +312,93 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
       else resetView();
       setTerm(value);
     }}>
-      <label>Item name, code or ID{" "}<input type="search" maxLength={120} value={draft}
+      <label>{t("query")}{" "}<input type="search" maxLength={120} value={draft}
         onChange={(event) => setDraft(event.target.value)} /></label>
-      <Button type="submit">Search</Button>
+      <Button type="submit">{t("search")}</Button>
       {term && <Button type="button" variant="outline" onClick={() => {
         resetView(); setTerm(""); setDraft("");
-      }}>Clear search</Button>}
+      }}>{t("clearSearch")}</Button>}
     </form>
     <div className="actions">
-      <label>Category{" "}<select value={category ?? "choose"} onChange={(event) => {
+      <label>{t("category")}{" "}<select value={category ?? "choose"} onChange={(event) => {
         changeCategory(event.target.value === "choose" ? null : event.target.value);
       }}>
-        <option value="choose">Choose a category</option>
-        <option value="">All items</option>
-        {category && !categoryChoice && <option value={category} disabled>Category unavailable</option>}
-        {facets?.categories.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+        <option value="choose">{t("chooseCategory")}</option>
+        <option value="">{t("allItems")}</option>
+        {category && !categoryChoice && <option value={category} disabled>{t("categoryUnavailable")}</option>}
+        {facets?.categories.map(({ key, label }) => <option key={key} value={key}>{pickFacetLabel(label, locale)}</option>)}
       </select></label>
-      {!!categoryChoice?.subcategories.length && <label>Subcategory{" "}<select value={subcategory} onChange={(event) => {
+      {!!categoryChoice?.subcategories.length && <label>{t("subcategory")}{" "}<select value={subcategory} onChange={(event) => {
         resetView(); setSubcategory(event.target.value);
       }}>
-        {!categoryChoice.requires_subcategory && <option value="">All</option>}
-        {categoryChoice.subcategories.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+        {!categoryChoice.requires_subcategory && <option value="">{t("all")}</option>}
+        {categoryChoice.subcategories.map(({ key, label }) => <option key={key} value={key}>{pickFacetLabel(label, locale)}</option>)}
       </select></label>}
       {category === "wearable" && categoryChoice && <>
-        <label>Degree{" "}<select value={degree} onChange={(event) => { resetView(); setDegree(event.target.value); }}>
-          <option value="">Any degree</option>
-          {degree && !facets?.degrees.includes(Number(degree)) && <option value={degree} disabled>Degree {degree} unavailable</option>}
-          {facets?.degrees.map((value) => <option key={value} value={value}>Degree {String(value).padStart(2, "0")}</option>)}
+        <label>{t("degree")}{" "}<select value={degree} onChange={(event) => { resetView(); setDegree(event.target.value); }}>
+          <option value="">{t("anyDegree")}</option>
+          {degree && !facets?.degrees.includes(Number(degree)) && <option value={degree} disabled>{t("degreeGone", { number: degree })}</option>}
+          {facets?.degrees.map((value) => <option key={value} value={value}>{t("degreeNumber", { number: value.toLocaleString(locale, { minimumIntegerDigits: 2 }) })}</option>)}
         </select></label>
-        <label>Gender{" "}<select value={gender} onChange={(event) => { resetView(); setGender(event.target.value); }}>
-          <option value="">Any</option>
-          {gender && !facets?.genders.some((value) => value === gender) && <option value={gender} disabled>Gender unavailable</option>}
-          {facets?.genders.map((value) => <option key={value} value={value}>{value === "male" ? "Men" : "Women"}</option>)}
+        <label>{t("gender")}{" "}<select value={gender} onChange={(event) => { resetView(); setGender(event.target.value); }}>
+          <option value="">{t("any")}</option>
+          {gender && !facets?.genders.some((value) => value === gender) && <option value={gender} disabled>{t("genderGone")}</option>}
+          {facets?.genders.map((value) => <option key={value} value={value}>{t(value)}</option>)}
         </select></label>
       </>}
-      <label>Rule{" "}<select value={flag} onChange={(event) => { resetView(); setFlag(event.target.value); }}>
-        {Object.entries(flags).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      <label>{t("rule")}{" "}<select value={flag} onChange={(event) => { resetView(); setFlag(event.target.value); }}>
+        {filterFlags.map((value) => <option key={value} value={value}>{t(value || "allRules")}</option>)}
       </select></label>
       <Button type="button" variant="outline" disabled={category === null || request.isFetching} onClick={() => void request.refetch()}>
-        Refresh view
+        {t("refresh")}
       </Button>
     </div>
     {page?.status === "ready" && source === "locale_shared" && <p>
-      Shared locale filter. Saves affect every bot on this installation using this shared locale filter.
+      {t("shared")}
     </p>}
-    {page?.status === "ready" && source === "unconfirmed" && <p>Personal item rules. phBot’s active source is unconfirmed.</p>}
+    {page?.status === "ready" && source === "unconfirmed" && <p>{t("unconfirmed")}</p>}
     {request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page ? (
-      <p role="status">Loading saved item rules…</p>
-    ) : page.status === "waiting" ? <p role="status">Waiting for the latest item rules from phBot.</p>
-      : page.status === "unavailable" ? <p>{source === "locale_shared"
-        ? "Shared rules are available to the character and installation owner after the native database is configured."
-        : "Saved item rules are unavailable from this reporter."}</p>
-      : category === null ? <p>Choose a category or search for an item.</p>
+      <p role="status">{t("loading")}</p>
+    ) : page.status === "waiting" ? <p role="status">{t("waiting")}</p>
+      : page.status === "unavailable" ? <p>{t(source === "locale_shared" ? "sharedUnavailable" : "rulesUnavailable")}</p>
+      : category === null ? <p>{t("chooseOrSearch")}</p>
       : <>
-        {page.at !== null && <p className="muted">{page.fresh ? "Observed" : "Last observed · reporter stale"}{" "}
-          <time dateTime={new Date(page.at * 1000).toISOString()}>{new Date(page.at * 1000).toLocaleString()}</time>
+        {page.at !== null && <p className="muted">{t(page.fresh ? "observed" : "stale")}{" "}
+          <time dateTime={new Date(page.at * 1000).toISOString()}>{new Date(page.at * 1000).toLocaleString(locale)}</time>
         </p>}
-        {editRevision !== null && <div className="actions" aria-label="Item rule selection" role="group">
-          <span role="status">{selecting ? "Loading selection…" : `${selected.length.toLocaleString()} selected`}</span>
+        {editRevision !== null && <div className="actions" aria-label={t("selection")} role="group">
+          <span role="status">{selecting ? t("loadingSelection") : t("selected", { count: selected.length.toLocaleString(locale) })}</span>
           <Button type="button" variant="outline" disabled={blocked || page.total === 0 || page.total > selectionLimit}
-            aria-keyshortcuts="Control+A Meta+A" onClick={() => void selectResults()}>Select all results</Button>
+            aria-keyshortcuts="Control+A Meta+A" onClick={() => void selectResults()}>{t("selectAll")}</Button>
           <Button type="button" variant="outline" disabled={blocked || pageSelection.length === 0
             || selected.length + pageSelection.length > selectionLimit} onClick={() => {
             setSelected(new Map([...selected, ...pageSelection].map((row) => [row.id, row])), draftEdit?.anchor);
           }}>
-            Select page
+            {t("selectPage")}
           </Button>
           <Button type="button" variant="outline" disabled={blocked || !selected.length} onClick={() => {
             setEditing(null);
             setSelectionStatus(null);
-          }}>Clear selection</Button>
-          {page.total > selectionLimit && <span className="muted">This publisher supports up to {selectionLimit.toLocaleString()} selected items.</span>}
+          }}>{t("clearSelection")}</Button>
+          {page.total > selectionLimit && <span className="muted">{t("limit", { count: selectionLimit.toLocaleString(locale) })}</span>}
         </div>}
-        {status?.error && <p role="alert">{status.error}</p>}
+        {status?.error && <p role="alert">{status.error instanceof Error ? <RequestErrorText error={status.error} /> : t(status.error, { count: selectionLimit.toLocaleString(locale) })}</p>}
         {page.rows.length ? <div className="table-scroll">
-          <table aria-label="Pick filter item rules" onKeyDown={(event) => {
+          <table aria-label={t("table")} onKeyDown={(event) => {
             if (scope !== null && !blocked && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
               event.preventDefault();
               void selectResults();
             }
           }}>
             <thead><tr>
-              {editRevision !== null && <th scope="col">Select</th>}
+              {editRevision !== null && <th scope="col">{t("select")}</th>}
               {sortedColumns.map((column) => <th key={column} scope="col"
                 aria-sort={sort === column ? descending ? "descending" : "ascending" : undefined}>
                 <button type="button" className="item-name" onClick={() => changeSort(column)}>
-                  {tableLabels[column]}{sort === column && <span aria-hidden="true"> {descending ? "↓" : "↑"}</span>}
+                  {t(column)}{sort === column && <span aria-hidden="true"> {descending ? "↓" : "↑"}</span>}
                 </button>
               </th>)}
-              {editRevision !== null && <th scope="col">Actions</th>}
+              {editRevision !== null && <th scope="col">{t("actions")}</th>}
             </tr></thead>
             <tbody>{page.rows.map((row) => {
               const checked = draftEdit?.rows.has(row.id) ?? false;
@@ -418,16 +418,16 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
                   openActions(row, event.currentTarget);
                 }
               } : undefined}>
-                {editRevision !== null && <td><input type="checkbox" aria-label={`Select ${itemLabel(row)} (${row.id})`}
+                {editRevision !== null && <td><input type="checkbox" aria-label={t("selectItem", { name: itemLabel(row, t), id: String(row.id) })}
                   checked={checked} disabled={!maySelect} onChange={(event) => {
                     const native = event.nativeEvent;
                     select(row, "shiftKey" in native && native.shiftKey === true, true);
                   }} onKeyDown={(event) => {
                     if (event.key === " " && event.shiftKey) { event.preventDefault(); select(row, true, true); }
                   }} /></td>}
-                <th scope="row" title={row.code ?? undefined}>{itemLabel(row)}</th>
-                <td>{row.id}</td><td>{row.level ?? "—"}</td>
-                {tableColumns.map((column) => <td key={column}>{cellLabel(row, column)}</td>)}
+                <th scope="row" title={row.code ?? undefined}>{itemLabel(row, t)}</th>
+                <td>{row.id}</td><td>{row.level?.toLocaleString(locale) ?? "—"}</td>
+                {tableColumns.map((column) => <td key={column}>{cellLabel(row, column, t, locale)}</td>)}
                 {editRevision !== null && <td><PickRuleActions row={row} disabled={!maySelect} open={open}
                   anchor={open ? menu?.anchor : undefined} supported={supported} soundAvailable={soundAvailable}
                   canAssignSound={!!page.sound_choices?.length} hasSound={hasSelectedSound}
@@ -440,70 +440,70 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
               </tr>;
             })}</tbody>
           </table>
-        </div> : <p>No item rules match this page.</p>}
+        </div> : <p>{t("noMatch")}</p>}
         {(offset > 0 || page.rows.length > 0) && <div className="actions">
-          {page.rows.length > 0 && <span>{offset + 1}–{offset + page.rows.length} of {page.total}</span>}
+          {page.rows.length > 0 && <span>{t("range", { from: (offset + 1).toLocaleString(locale), to: (offset + page.rows.length).toLocaleString(locale), total: page.total.toLocaleString(locale) })}</span>}
           <Button type="button" variant="outline" disabled={selecting || offset === 0}
-            onClick={() => setOffset(Math.max(0, offset - pageSize))}>Previous</Button>
+            onClick={() => setOffset(Math.max(0, offset - pageSize))}>{t("previous")}</Button>
           <Button type="button" variant="outline" disabled={selecting || page.next_offset === null} onClick={() => {
             if (page.next_offset !== null) setOffset(page.next_offset);
-          }}>Next</Button>
+          }}>{t("next")}</Button>
         </div>}
-        {draftEdit && selected.length > 0 && <section className="stack" aria-label="Edit selected item rules">
-          <h3>Change selected rules</h3>
+        {draftEdit && selected.length > 0 && <section className="stack" aria-label={t("editSelected")}>
+          <h3>{t("changeSelected")}</h3>
           <div className="actions">
-            {booleanColumns.map((column) => <label key={column}>{labels[column]}{" "}<select
+            {booleanColumns.map((column) => <label key={column}>{t(column)}{" "}<select
               value={draftEdit.changes[column] === undefined ? "" : String(draftEdit.changes[column])}
               disabled={blocked || !supported.has(column)}
               onChange={(event) => editFlag(column, event.target.value)}>
-              <option value="">Keep current</option><option value="true">On</option><option value="false">Off</option>
+              <option value="">{t("keep")}</option><option value="true">{t("on")}</option><option value="false">{t("off")}</option>
             </select></label>)}
             {quantityColumns.map((column) => {
               const raw = draftEdit.quantities[column] ?? "";
-              return <label key={column}>{labels[column]}{" "}<input id={`${editorId}-${column}`} inputMode="numeric" placeholder="Keep current"
+              return <label key={column}>{t(column)}{" "}<input id={`${editorId}-${column}`} inputMode="numeric" placeholder={t("keep")}
                 value={raw} disabled={blocked || !supported.has(column)}
                 aria-invalid={raw !== "" && quantityValue(raw) === undefined}
                 onChange={(event) => setEditing({
                   ...draftEdit, quantities: { ...draftEdit.quantities, [column]: event.target.value }, review: false,
                 })} /></label>;
             })}
-            {(soundAvailable || draftEdit.sound) && <label>Pickup sound{" "}
+            {(soundAvailable || draftEdit.sound) && <label>{t("pickupSound")}{" "}
               <select id={`${editorId}-has_sound`} value={draftEdit.sound ?? ""} disabled={blocked}
                 onChange={(event) => setEditing({ ...draftEdit, sound: event.target.value, review: false })}>
-                <option value="">Keep current</option>
-                {invalidSound && <option value={draftEdit.sound} disabled>Previously selected sound unavailable</option>}
-                {soundAvailable && <option value="clear" disabled={!hasSelectedSound}>Remove sound</option>}
+                <option value="">{t("keep")}</option>
+                {invalidSound && <option value={draftEdit.sound} disabled>{t("soundGone")}</option>}
+                {soundAvailable && <option value="clear" disabled={!hasSelectedSound}>{t("removeSound")}</option>}
                 {soundAvailable && page.sound_choices?.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
               </select>
             </label>}
           </div>
-          {invalidQuantity && <p role="alert">Enter a whole quantity from 0 to {quantityLimit.toLocaleString()}.</p>}
-          {invalidSound && <p role="alert">The selected sound is unavailable. Choose a current sound or keep the saved setting.</p>}
+          {invalidQuantity && <p role="alert">{t("quantityError", { limit: quantityLimit.toLocaleString(locale) })}</p>}
+          {invalidSound && <p role="alert">{t("soundError")}</p>}
           {draftEdit.review ? <>
-            <p>{draftEdit.source === "locale_shared" ? "Save to the shared locale filter" : `Save to ${character.name} on ${character.server}`}
-              {` using ${profileLabel(draftEdit.profile)}. `}
-              The receipt confirms the database save. Verify the active filter in phBot before relying on the change.</p>
+            <p>{t(draftEdit.source === "locale_shared" ? "saveSharedUsing" : "saveTo", {
+              name: character.name, server: character.server, profile: profileLabel(draftEdit.profile, locale),
+            })} {t("receiptHelp")}</p>
             <PickRuleReview rows={selected} renderChanges={(row) => {
               const review = changes.filter(({ column, value }) => row[column] !== value)
-                .map(({ column, value }) => `${labels[column]} ${ruleLabel(row[column])} → ${ruleLabel(value)}`);
-              if (sound?.kind === "assign" && chosenSound) review.push(`Sound → ${chosenSound.label}`);
-              if (sound?.kind === "clear" && row.has_sound) review.push("Remove sound");
-              return review.join(", ") || "No change";
+                .map(({ column, value }) => t("change", { field: t(column), before: ruleLabel(row[column], t, locale), after: ruleLabel(value, t, locale) }));
+              if (sound?.kind === "assign" && chosenSound) review.push(t("soundChange", { name: chosenSound.label }));
+              if (sound?.kind === "clear" && row.has_sound) review.push(t("removeSound"));
+              return review.join(", ") || t("noChange");
             }} />
             <div className="actions">
               <Button disabled={blocked || !changed || invalidQuantity || invalidSound} onClick={confirm}>
-                {draftEdit.source === "locale_shared" ? "Save shared filter" : "Confirm save"}
+                {t(draftEdit.source === "locale_shared" ? "saveShared" : "confirm")}
               </Button>
-              <Button variant="outline" onClick={() => setEditing({ ...draftEdit, review: false })}>Cancel review</Button>
+              <Button variant="outline" onClick={() => setEditing({ ...draftEdit, review: false })}>{t("cancelReview")}</Button>
             </div>
           </> : <div className="actions">
             <Button disabled={blocked || !changed || invalidQuantity || invalidSound} onClick={() => setEditing({ ...draftEdit, review: true })}>
-              Review changes
+              {t("review")}
             </Button>
           </div>}
         </section>}
       </>}
-    {canWrite && <ProfileSaveFeedback save={save} label="Item rule save" />}
+    {canWrite && <ProfileSaveFeedback save={save} label={t("saveLabel")} />}
   </section>;
 }
 
@@ -522,44 +522,47 @@ function PickRuleActions({ row, disabled, open, anchor, supported, soundAvailabl
   onFocus: (field: Editor) => void;
   onRemoveSound: () => void;
 }) {
+  const t = useCopy(pickFilterCopy);
   const trigger = useId();
   return <Menu.Root open={open} triggerId={trigger} onOpenChange={onOpen} modal={false}>
     <Menu.Trigger id={trigger} render={<Button size="sm" variant="outline" disabled={disabled}
-      aria-label={`Actions for ${itemLabel(row)} (${row.id})`} />}>Actions</Menu.Trigger>
+      aria-label={t("actionsFor", { name: itemLabel(row, t), id: String(row.id) })} />}>{t("actions")}</Menu.Trigger>
     <Menu.Portal><Menu.Positioner className="theme-positioner" anchor={anchor} align="end" sideOffset={8}>
-      <Menu.Popup className="theme-menu" aria-label="Selected item rule actions">
+      <Menu.Popup className="theme-menu" aria-label={t("ruleActions")}>
         {([true, false] as const).map((value) => <Menu.SubmenuRoot key={String(value)}>
           <Menu.SubmenuTrigger className="theme-menu-item" disabled={disabled || !booleanColumns.some((flag) => supported.has(flag))}>
-            {value ? "Enable rule" : "Disable rule"}<span aria-hidden="true">›</span>
+            {t(value ? "enable" : "disable")}<span aria-hidden="true">›</span>
           </Menu.SubmenuTrigger>
           <Menu.Portal><Menu.Positioner className="theme-positioner" side="right" align="start" sideOffset={4}>
             <Menu.Popup className="theme-menu">
               {booleanColumns.map((flag) => <Menu.Item key={flag} className="theme-menu-item"
-                disabled={disabled || !supported.has(flag)} onClick={() => onFlag(flag, String(value))}>{labels[flag]}</Menu.Item>)}
+                disabled={disabled || !supported.has(flag)} onClick={() => onFlag(flag, String(value))}>{t(flag)}</Menu.Item>)}
             </Menu.Popup>
           </Menu.Positioner></Menu.Portal>
         </Menu.SubmenuRoot>)}
         {quantityColumns.map((field) => <Menu.Item key={field} className="theme-menu-item"
-          disabled={disabled || !supported.has(field)} onClick={() => onFocus(field)}>{labels[field]}…</Menu.Item>)}
+          disabled={disabled || !supported.has(field)} onClick={() => onFocus(field)}>{t(field)}…</Menu.Item>)}
         <Menu.Item className="theme-menu-item" disabled={disabled || !soundAvailable || !canAssignSound}
-          onClick={() => onFocus("has_sound")}>Set sound…</Menu.Item>
+          onClick={() => onFocus("has_sound")}>{t("setSound")}</Menu.Item>
         <Menu.Item className="theme-menu-item" disabled={disabled || !soundAvailable || !hasSound}
-          onClick={onRemoveSound}>Remove sound</Menu.Item>
+          onClick={onRemoveSound}>{t("removeSound")}</Menu.Item>
       </Menu.Popup>
     </Menu.Positioner></Menu.Portal>
   </Menu.Root>;
 }
 
 function PickRuleReview({ rows, renderChanges }: { rows: PickRule[]; renderChanges: (row: PickRule) => string }) {
+  const t = useCopy(pickFilterCopy);
+  const locale = useLocale();
   const [offset, setOffset] = useState(0);
   return <>
     <ul>{rows.slice(offset, offset + pageSize).map((row) => (
-      <li key={row.id}>{itemLabel(row)} ({row.id}) · {renderChanges(row)}</li>
+      <li key={row.id}>{itemLabel(row, t)} ({row.id}) · {renderChanges(row)}</li>
     ))}</ul>
-    {rows.length > pageSize && <nav className="actions" aria-label="Selected items in review">
-      <span>{(offset + 1).toLocaleString()}–{Math.min(offset + pageSize, rows.length).toLocaleString()} of {rows.length.toLocaleString()}</span>
-      <Button variant="outline" disabled={offset === 0} onClick={() => setOffset(offset - pageSize)}>Previous</Button>
-      <Button variant="outline" disabled={offset + pageSize >= rows.length} onClick={() => setOffset(offset + pageSize)}>Next</Button>
+    {rows.length > pageSize && <nav className="actions" aria-label={t("reviewItems")}>
+      <span>{t("range", { from: (offset + 1).toLocaleString(locale), to: Math.min(offset + pageSize, rows.length).toLocaleString(locale), total: rows.length.toLocaleString(locale) })}</span>
+      <Button variant="outline" disabled={offset === 0} onClick={() => setOffset(offset - pageSize)}>{t("previous")}</Button>
+      <Button variant="outline" disabled={offset + pageSize >= rows.length} onClick={() => setOffset(offset + pageSize)}>{t("next")}</Button>
     </nav>}
   </>;
 }

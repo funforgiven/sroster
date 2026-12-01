@@ -2,14 +2,14 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post, type Character, type PickRuleSource } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
+import { pickFacetLabel, pickFilterCopy } from "./lib/pick-filter-copy";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { profileLabel } from "./native-selection";
 import { RequestErrorText } from "./request-error-text";
 
-const columns = {
-  pick: "Pick", pet_pick: "Pet pick", sell: "Sell", store: "Store", store_guild: "Store guild",
-} as const;
-type Flag = keyof typeof columns;
+const columns = ["pick", "pet_pick", "sell", "store", "store_guild"] as const;
+type Flag = (typeof columns)[number];
 type Group = { key: string; label: string; matched: number; complete: boolean; flags: Flag[] };
 type Catalog = {
   status: "waiting" | "unavailable" | "ready"; fresh: boolean; revision: string | null;
@@ -23,6 +23,8 @@ type Command = { action: "edit_pick_rules"; request_id: string; parameters: Draf
 export function EzPickFilter({ id, character, csrf, canWrite }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
 }) {
+  const t = useCopy(pickFilterCopy);
+  const locale = useLocale();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [review, setReview] = useState<Preview | null>(null);
   const client = useQueryClient();
@@ -75,54 +77,53 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
     preview.reset();
   }
 
-  return <section className="panel stack" aria-label="EZ Pick Filter">
-    <h2>EZ Filter</h2>
-    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !data ? <p role="status">Loading item groups…</p>
-      : data.status === "unavailable" ? <p>{source === "locale_shared" ? "The shared locale EZ Filter is unavailable."
-        : "This publisher has no qualified EZ Filter catalog."}</p>
-      : data.status === "waiting" ? <p role="status">Waiting for the current item catalog from phBot.</p> : <>
-        {scope && <p>Shared locale filter. Saves affect every bot on this installation using this shared locale filter.</p>}
-        {source === "unconfirmed" && <p>Personal item rules. phBot’s active filter source is unconfirmed.</p>}
-        <p>For each group you select, the checked rules turn on and its other applicable rules turn off.</p>
+  return <section className="panel stack" aria-label={t("ezHeading")}>
+    <h2>{t("EZ Filter")}</h2>
+    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !data ? <p role="status">{t("loadingGroups")}</p>
+      : data.status === "unavailable" ? <p>{t(source === "locale_shared" ? "noSharedEz" : "noEzCatalog")}</p>
+      : data.status === "waiting" ? <p role="status">{t("waitingEz")}</p> : <>
+        {scope && <p>{t("shared")}</p>}
+        {source === "unconfirmed" && <p>{t("unconfirmed")}</p>}
+        <p>{t("groupHelp")}</p>
         <div className="table-scroll ez-filter-scroll">
           <table className="ez-filter-table">
-            <thead><tr><th scope="col">Item group</th><th scope="col">Items</th>
-              {Object.values(columns).map((label) => <th key={label} scope="col">{label}</th>)}
+            <thead><tr><th scope="col">{t("group")}</th><th scope="col">{t("Items")}</th>
+              {columns.map((flag) => <th key={flag} scope="col">{t(flag)}</th>)}
             </tr></thead>
             <tbody>
-              <tr><th scope="row">Every eligible group</th><td aria-hidden="true">—</td>
-                {(Object.keys(columns) as Flag[]).map((flag) => {
+              <tr><th scope="row">{t("eligible")}</th><td aria-hidden="true">—</td>
+                {columns.map((flag) => {
                   const keys = editableGroups.filter((group) => group.flags.includes(flag)).map((group) => group.key);
                   const count = keys.filter((key) => draft?.groups[key]?.includes(flag)).length;
-                  return <td key={flag}><input type="checkbox" aria-label={`${columns[flag]} for every group`}
+                  return <td key={flag}><input type="checkbox" aria-label={t("everyGroup", { rule: t(flag) })}
                     disabled={!ready || keys.length === 0} checked={keys.length > 0 && count === keys.length}
                     ref={(input) => { if (input) input.indeterminate = count > 0 && count < keys.length; }}
                     onChange={(event) => toggle(keys, flag, event.target.checked)} /></td>;
                 })}
               </tr>
               {data.groups.map((group) => <tr key={group.key}>
-                <th scope="row">{group.label}</th>
-                <td>{group.matched.toLocaleString()}{!group.complete && " · incomplete"}</td>
-                {(Object.keys(columns) as Flag[]).map((flag) => <td key={flag}>{group.flags.includes(flag)
-                  ? <input type="checkbox" aria-label={`${group.label} ${columns[flag]}`}
+                <th scope="row">{pickFacetLabel(group.label, locale)}</th>
+                <td>{group.matched.toLocaleString(locale)}{!group.complete && ` · ${t("incomplete")}`}</td>
+                {columns.map((flag) => <td key={flag}>{group.flags.includes(flag)
+                  ? <input type="checkbox" aria-label={t("groupRule", { group: pickFacetLabel(group.label, locale), rule: t(flag) })}
                     checked={draft?.groups[group.key]?.includes(flag) ?? false}
                     disabled={!ready || group.matched === 0 || !group.complete}
                     onChange={(event) => toggle([group.key], flag, event.target.checked)} />
-                  : <span aria-label="Unavailable for this group">—</span>}</td>)}
+                  : <span aria-label={t("groupUnavailable")}>—</span>}</td>)}
               </tr>)}
             </tbody>
           </table>
         </div>
-        {stale && <p role="status">The saved item rules changed. Clear this draft and review the current catalog.</p>}
+        {stale && <p role="status">{t("ezStale")}</p>}
         {preview.error && <p role="alert"><RequestErrorText error={preview.error} /></p>}
-        {review && !stale && draft && <section className="stack" aria-label="Review EZ Filter changes">
-          <h3>Review {review.changed.toLocaleString()} changed item rules</h3>
-          <p>{character.name} · {profileLabel(draft.profile)}</p>
+        {review && !stale && draft && <section className="stack" aria-label={t("ezReview")}>
+          <h3>{t("ezReviewCount", { count: review.changed.toLocaleString(locale) })}</h3>
+          <p>{character.name} · {profileLabel(draft.profile, locale)}</p>
           <ul>{review.groups.map((row) => <li key={row.group}>
-            <strong>{data.groups.find((group) => group.key === row.group)?.label ?? row.group}</strong>
-            {" "}{row.changed.toLocaleString()} of {row.matched.toLocaleString()} items change.
-            {" "}On · {row.on.map((flag) => columns[flag]).join(", ")}
-            {row.off.length > 0 && ` · Off · ${row.off.map((flag) => columns[flag]).join(", ")}`}
+            <strong>{pickFacetLabel(data.groups.find((group) => group.key === row.group)?.label ?? row.group, locale)}</strong>
+            {" · "}{t("ezChanges", { changed: row.changed.toLocaleString(locale), total: row.matched.toLocaleString(locale) })}
+            {" · "}{t("ezOn", { rules: row.on.map((flag) => t(flag)).join(", ") || t("none") })}
+            {row.off.length > 0 && <> · {t("ezOff", { rules: row.off.map((flag) => t(flag)).join(", ") })}</>}
           </li>)}</ul>
         </section>}
         {canWrite && <div className="actions">
@@ -131,16 +132,16 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
             save.submit({ action: "edit_pick_rules", request_id: crypto.randomUUID(), parameters: draft });
             setDraft(null);
             setReview(null);
-          }}>{scope ? "Save shared filter" : "Apply reviewed changes"}</Button> : <Button disabled={!ready || !draft} onClick={() => {
+          }}>{t(scope ? "saveShared" : "apply")}</Button> : <Button disabled={!ready || !draft} onClick={() => {
             if (draft) preview.mutate(draft);
-          }}>Review changes</Button>}
+          }}>{t("review")}</Button>}
           <Button variant="outline" disabled={!draft || preview.isPending} onClick={() => {
             setDraft(null);
             setReview(null);
             preview.reset();
-          }}>Clear draft</Button>
+          }}>{t("clearDraft")}</Button>
         </div>}
       </>}
-    {canWrite && <ProfileSaveFeedback save={save} label="EZ Filter save" />}
+    {canWrite && <ProfileSaveFeedback save={save} label={t("ezSave")} />}
   </section>;
 }

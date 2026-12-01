@@ -31,6 +31,7 @@ import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../s
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
 import { masteryCopy } from "../src/lib/mastery-copy.ts";
 import { overlayCopy } from "../src/lib/overlay-copy.ts";
+import { pickFacetCopy, pickFacetLabel, pickFilterCopy } from "../src/lib/pick-filter-copy.ts";
 import { preferenceCopy } from "../src/lib/preference-copy.ts";
 import { profileEditorCopy } from "../src/lib/profile-editor-copy.ts";
 import { profileFieldCopy, profileFieldLabel } from "../src/lib/profile-field-copy.ts";
@@ -51,6 +52,28 @@ import { viewerCopy, viewerInventoryCopy } from "../src/world3d/viewer-copy.ts";
 function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
+
+test("Pick Filter localizes all backend facet and EZ group labels and keeps unknown labels intact", () => {
+  const facets = readFileSync(new URL("../../backend/src/pick_rules/facets.rs", import.meta.url), "utf8")
+    .split("pub(super) fn supported")[0];
+  const ez = readFileSync(new URL("../../backend/src/pick_rules/ez.rs", import.meta.url), "utf8")
+    .split("fn label(self)")[1].split("pub(super) fn flags")[0];
+  const labels = new Set([...facets.matchAll(/\(\w+, "([^"]+)"/g), ...ez.matchAll(/=> "([^"]+)"/g)].map(([, label]) => label));
+  assert.deepEqual(Object.keys(pickFacetCopy).sort(), [...labels].sort());
+  for (const dictionary of [pickFacetCopy, pickFilterCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, Object.keys(localeNames).length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  assert.equal(pickFacetLabel("CH Heavy", "tr"), "Çin ağır zırhı");
+  assert.equal(pickFacetLabel("Materials", "pt-BR"), "Materiais");
+  assert.equal(pickFacetLabel("Future group", "es"), "Future group");
+  assert.equal(copyFor(pickFilterCopy, "de")("soundChange", { name: "Rare.wav" }), "Ton → Rare.wav");
+});
 
 test("quest and pet copy keeps native names, IDs and values available in every locale", () => {
   for (const dictionary of [questCopy, activityCopy]) {

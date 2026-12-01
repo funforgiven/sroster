@@ -1,6 +1,8 @@
 import { useState, type ComponentProps } from "react";
 import { Button } from "./components/ui/button";
 import { EzPickFilter } from "./ez-pick-filter";
+import { useCopy } from "./lib/locale";
+import { pickFilterCopy } from "./lib/pick-filter-copy";
 import { PickRuleTable } from "./pick-rule-table";
 import { SavedProfileSettings } from "./profile-settings";
 
@@ -19,6 +21,7 @@ export default function CharacterPickFilter({ canEditRules, canEditGold, ...sett
   canEditRules: boolean;
   canEditGold: boolean;
 }) {
+  const t = useCopy(pickFilterCopy);
   const [active, setActive] = useState<{ view: View; section: Section }>({ view: "Pick Filter", section: "Items" });
   const showsItems = active.view === "Pick Filter";
   const showsEz = active.view === "EZ Filter";
@@ -26,17 +29,17 @@ export default function CharacterPickFilter({ canEditRules, canEditGold, ...sett
   const choices = sections[active.view];
 
   return <div className="stack">
-    <div className="segmented" role="group" aria-label="Pick filter views">
+    <div className="segmented" role="group" aria-label={t("views")}>
       {(Object.keys(sections) as View[]).map((view) => (
         <Button key={view} type="button" variant={active.view === view ? "default" : "outline"}
-          aria-pressed={active.view === view} onClick={() => setActive({ view, section: sections[view][0] })}>{view}</Button>
+          aria-pressed={active.view === view} onClick={() => setActive({ view, section: sections[view][0] })}>{t(view)}</Button>
       ))}
     </div>
-    {choices.length > 1 && <div className="segmented" role="group" aria-label={`${active.view} sections`}>
+    {choices.length > 1 && <div className="segmented" role="group" aria-label={t("sections", { panel: t(active.view) })}>
       {choices.map((section) => (
         <Button key={section} type="button" variant={active.section === section ? "default" : "outline"}
           aria-pressed={active.section === section} onClick={() => setActive({ view: active.view, section })}>
-          {section === active.view ? "General" : section}
+          {t(section === active.view ? "general" : section)}
         </Button>
       ))}
     </div>}

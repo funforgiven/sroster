@@ -342,6 +342,8 @@ Masteries, the skill tree, learned skills and skill book tables, and the auto-le
 
 Active Quests, the quest catalog, bulk selection, native description dialog, rule review and walk-script picker use the saved language. Quest IDs, descriptions, names and script choices retain the reported values. Character activity timestamps and Pet views also use the locale, including the compact Overview panel and empty and unavailable states. Verify locale changes preserve filters, quest selections, the current review, the pet tab and the profile section keys. Check selection failures and stale reports in all five languages.
 
+Pick Filter and EZ Filter translate all 78 authored facet and group captions in the backend catalogs, the filter and settings tabs, rule editing, eligibility notices, quantities and save reviews. The API continues to supply eligible choices, group keys and native item and sound names. Check a table with selected items, a sound choice, an EZ preview, an unconfirmed source and a shared locale filter review while switching languages.
+
 Continue the source audit across the roster and Overview layout editors, sharing dialogs, the remaining character controls and public pages. Audit remaining client errors, phBot action receipts and exported outputs. Review both literal strings and labels built from application metadata. The final pass must cover desktop and phone in all five languages, switch locale with a draft, modal and active filters, and check failed requests and release-only output. The locale regressions are written and reserved for that pass.
 
 #### Alerts and gameplay notifications localization — 2026-12-01
