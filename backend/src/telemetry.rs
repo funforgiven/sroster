@@ -228,6 +228,11 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         out.insert("trade_items_edit".into(), json!(true));
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
+        && out.contains_key("stall_rules_revision") && input.get("stall_rules_edit").and_then(Value::as_bool) == Some(true)
+    {
+        out.insert("stall_rules_edit".into(), json!(true));
+    }
+    if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
         && out.contains_key("profile") && out.contains_key("quest_catalog_revision") && out.contains_key("quest_rules_revision")
         && input.get("quest_rules_edit").and_then(Value::as_bool) == Some(true)
     {

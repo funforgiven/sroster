@@ -2808,6 +2808,63 @@ class PublisherTests(unittest.TestCase):
         self.plugin.stall_rules.observe(self.config, report, scope, None)
         self.assertNotIn("stall_rules_revision", report)
 
+    def test_stall_filter_writes_confirm_native_values_and_roll_back_a_failed_bulk_edit(self):
+        database = self.root / "Legion_Blade.db3"
+        with sqlite3.connect(database) as db:
+            db.executescript("""CREATE TABLE stall(id INTEGER PRIMARY KEY, servername TEXT COLLATE NOCASE,
+                name TEXT, level INTEGER, stall BOOLEAN, stall_price INTEGER, consignment BOOLEAN,
+                consignment_price INTEGER, quantity INTEGER, rare BOOLEAN, CHECK(id<>27 OR quantity<>99));
+                INSERT INTO stall VALUES (16,'ITEM_A','Fixture normal item',11,0,0,0,0,1,0),
+                    (27,'ITEM_B','Fixture rare item',12,0,12,0,20,1,1),
+                    (29,'ITEM_C',NULL,1,0,0,0,0,1,0);
+                CREATE TABLE unrelated(note TEXT); INSERT INTO unrelated VALUES('keep');""")
+        target = {"server": "Legion", "name": "Blade"}
+        me = self.plugin.get_character_data()
+        self.plugin.get_profile.return_value = "Hunt"
+        config = {**self.config, "stall_rule_characters": [target],
+                  "command_characters": [{**target, "settings": ["stall_rules"]}]}
+        scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
+        report = {**target, "bot_controls": True, "profile": "Hunt",
+                  "game_session": self.plugin.game_session_id(self.plugin.game_epoch)}
+
+        def change(params):
+            return self.plugin.change_stall_rules(config, me, {"parameters": params})
+
+        with patch.object(self.plugin.phBot, "get_config_path", create=True), \
+             patch.object(self.plugin, "same_game_session", return_value=True):
+            self.plugin.stall_rules.observe(config, report, scope, None)
+            self.assertTrue(report["stall_rules_edit"])
+            params = {"expected_revision": report["stall_rules_revision"], "item_ids": [16, 27],
+                      "changes": {"stall": True, "stall_price": "9223372036854775807", "consignment": True,
+                                  "consignment_price": "9007199254740993", "quantity": 0}}
+            for bad in ({"item_ids": [16, 16]}, {"changes": {"rare": False}}, {"changes": {"stall": 1}},
+                        {"changes": {"stall_price": "00"}}, {"changes": {"consignment_price": 1}},
+                        {"changes": {"stall_price": "9223372036854775808"}}, {"changes": {"quantity": 2**31}}):
+                self.assertFalse(change({**params, **bad}))
+            with self.assertRaises(sqlite3.IntegrityError):
+                change({**params, "changes": {"quantity": 99}})
+            with sqlite3.connect(database) as db:
+                self.assertEqual(db.execute("SELECT quantity FROM stall WHERE id=16").fetchone(), (1,))
+                db.execute("UPDATE stall SET servername='ITEM_b' WHERE id=27")
+            self.assertFalse(change(params))
+            with sqlite3.connect(database) as db:
+                db.execute("UPDATE stall SET servername='ITEM_B' WHERE id=27")
+                db.execute("CREATE TRIGGER stall_unsupported AFTER UPDATE ON stall BEGIN SELECT 1; END")
+            self.assertFalse(change(params))
+            with sqlite3.connect(database) as db:
+                db.execute("DROP TRIGGER stall_unsupported")
+            self.assertTrue(change(params))
+            self.assertFalse(change(params))
+            self.assertTrue(self.plugin.stall_rules.dirty.is_set())
+        with sqlite3.connect(database) as db:
+            fields = "id,stall,stall_price,consignment,consignment_price,quantity,rare"
+            self.assertEqual(db.execute(f"SELECT {fields} FROM stall ORDER BY id").fetchall(), [
+                (16, 1, 9223372036854775807, 1, 9007199254740993, 0, 0),
+                (27, 1, 9223372036854775807, 1, 9007199254740993, 0, 1),
+                (29, 0, 0, 0, 0, 1, 0),
+            ])
+            self.assertEqual(db.execute("SELECT note FROM unrelated").fetchone(), ("keep",))
+
     def test_town_buy_catalog_and_save_keep_other_items_and_tables_unchanged(self):
         from uuid import uuid4
 

@@ -261,6 +261,7 @@ pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
         crate::pick_rules::EDIT_ACTION => Ok(serde_json::json!(crate::pick_rules::Edit::parse(value)?)),
         crate::town_buy::EDIT_ACTION => Ok(serde_json::json!(crate::town_buy::Edit::parse(value)?)),
         crate::trade_items::EDIT_ACTION => Ok(serde_json::json!(crate::trade_items::Edit::parse(value)?)),
+        crate::stall_rules::EDIT_ACTION => Ok(serde_json::json!(crate::stall_rules::Edit::parse(value)?)),
         crate::quest_catalog::rules::EDIT_ACTION => Ok(serde_json::json!(crate::quest_catalog::rules::Edit::parse(value)?)),
         "set_auto_mastery" => super::mastery::parameters(value),
         "set_training_radius" => Ok(serde_json::json!(RadiusChange::parse(value)?)),
@@ -320,6 +321,8 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
         crate::town_buy::EDIT_ACTION => crate::town_buy::Edit::parse(parameters.clone())
             .is_ok_and(|edit| edit.matches(report)),
         crate::trade_items::EDIT_ACTION => crate::trade_items::Edit::parse(parameters.clone())
+            .is_ok_and(|edit| edit.matches(report)),
+        crate::stall_rules::EDIT_ACTION => crate::stall_rules::Edit::parse(parameters.clone())
             .is_ok_and(|edit| edit.matches(report)),
         crate::quest_catalog::rules::EDIT_ACTION => crate::quest_catalog::rules::Edit::parse(parameters.clone())
             .is_ok_and(|edit| edit.matches(report)),

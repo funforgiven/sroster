@@ -81,8 +81,7 @@ export default function CharacterStall({ id, character, csrf, canWrite, canPubli
       <Tabs.Tab value="options" className={buttonVariants({ variant: "outline" })}>Options</Tabs.Tab>
     </Tabs.List>
     <Tabs.Panel value="stall"><section className="panel">{listing}</section></Tabs.Panel>
-    <Tabs.Panel value="filter"><StallFilter id={id} revision={typeof character.stall_rules_revision === "string"
-      ? character.stall_rules_revision : undefined} /></Tabs.Panel>
+    <Tabs.Panel value="filter"><StallFilter id={id} character={character} csrf={csrf} canWrite={canWrite} /></Tabs.Panel>
     <Tabs.Panel value="options" keepMounted>
       <SavedProfileSettings id={id} character={character} csrf={csrf} canWrite={canWrite}
         panel="stall_options" section="Options" visible={tab === "options"} />

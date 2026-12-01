@@ -2205,7 +2205,7 @@ class CharacterRulePublisher:
         if self.snapshot is not None:
             data[self.revision_field] = self.snapshot[0]
             profile = data.get("profile")
-            if (self.can_edit is not None and data.get("bot_controls") is True and valid_profile_name(profile)
+            if (data.get("bot_controls") is True and valid_profile_name(profile)
                     and profile.casefold() != PROFILE_HOLD.casefold() and self.can_edit(config, data, saved)):
                 data[self.edit_field] = True
 
@@ -2377,6 +2377,8 @@ def save_trade_items(source, session, params):
 
 
 STALL_RULE_LIMIT = 40_000
+STALL_RULE_FLAGS = {"stall", "consignment"}
+STALL_RULE_PRICES = {"stall_price", "consignment_price"}
 
 
 def stall_rule_price(value):
@@ -2421,10 +2423,71 @@ def read_stall_rules(server, name):
     return read_character_rules(server, name, project_stall_rules)
 
 
+def can_edit_stall_rules(config, me, _saved=None):
+    return (matches(config.get("stall_rule_characters"), me)
+            and setting_enabled(config, me, "stall_rules", "get_config_path"))
+
+
+def save_stall_rules(source, session, params):
+    try:
+        import sqlite3
+    except ImportError:
+        return False
+    ids, changes = params["item_ids"], params["changes"]
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= STALL_RULE_LIMIT
+            or any(social_int(item_id, 1, 2**32 - 1) is None for item_id in ids) or len(set(ids)) != len(ids)
+            or not isinstance(changes, dict) or not changes
+            or not changes.keys() <= STALL_RULE_FLAGS | STALL_RULE_PRICES | {"quantity"}):
+        return False
+    encoded = []
+    for field, value in changes.items():
+        if field in STALL_RULE_FLAGS:
+            if type(value) is not bool:
+                return False
+        elif field in STALL_RULE_PRICES:
+            if (not isinstance(value, str) or not re.fullmatch(r"0|[1-9][0-9]{0,18}", value)
+                    or int(value) > 2**63 - 1):
+                return False
+        elif social_int(value, 0, 2**31 - 1) is None:
+            return False
+        encoded.append(int(value))
+    values = tuple(encoded)
+    db = sqlite3.connect(source.as_uri() + "?mode=rw", uri=True, timeout=0.2)
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name='stall'").fetchone():
+                return False
+            rows = project_stall_rules(db)
+            revision = character_rules_revision(session, "stall-rules", rows)
+            if revision is None or revision != params["expected_revision"]:
+                return False
+            selected = {row["id"]: row for row in rows}
+            if any(item_id not in selected or selected[item_id]["code"] is None
+                   or any(selected[item_id][field] is None for field in changes) for item_id in ids):
+                return False
+            targets = {item_id: selected[item_id]["code"] for item_id in ids
+                       if any(selected[item_id][field] != value for field, value in changes.items())}
+            if not targets:
+                return False
+            assignments = ",".join(field + "=?" for field in changes)
+            updates = (values + target for target in targets.items())
+            written = db.executemany(f"UPDATE stall SET {assignments} WHERE id=? AND servername=? COLLATE BINARY", updates)
+            columns = ",".join(changes)
+            observed = {item_id for item_id, code, *fields in db.execute(f"SELECT id,servername,{columns} FROM stall")
+                        if item_id in targets and targets[item_id] == code and tuple(fields) == values}
+            if written.rowcount != len(targets) or observed != targets.keys():
+                db.rollback()
+                return False
+        return True
+    finally:
+        db.close()
+
+
 pick_rules = CharacterRulePublisher("pick-rules", "pick_rule_characters", "rows", read_pick_rules, can_edit_pick_rules)
 town_buy = CharacterRulePublisher("town-buy", "town_buy_characters", "items", read_town_buy, can_edit_town_buy)
 trade_items = CharacterRulePublisher("trade-items", "trade_item_characters", "items", read_trade_items, can_edit_trade_items)
-stall_rules = CharacterRulePublisher("stall-rules", "stall_rule_characters", "rows", read_stall_rules, None)
+stall_rules = CharacterRulePublisher("stall-rules", "stall_rule_characters", "rows", read_stall_rules, can_edit_stall_rules)
 quest_rules = CharacterRulePublisher("quest-rules", "quest_rule_characters", "rows", read_quest_rules, can_edit_quest_rules)
 
 
@@ -2942,7 +3005,8 @@ def post(config, data, route="report", expected_credential=None):
         if response.status == 204:
             return None
         if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next"):
-            limit = 131072 if route == "commands/next" else 4096
+            # A stall filter command can contain up to 40,000 exact unsigned item IDs.
+            limit = 512 * 1024 if route == "commands/next" else 4096
             raw = response.read(limit + 1)
             if len(raw) <= limit:
                 return json.loads(raw)
@@ -4704,6 +4768,23 @@ def change_trade_items(config, me, cmd):
     return True
 
 
+def change_stall_rules(config, me, cmd):
+    global next_report
+    params = cmd.get("parameters")
+    if (not isinstance(params, dict) or params.keys() != {"expected_revision", "item_ids", "changes"}
+            or not same_game_session(config, me, cmd) or not can_edit_stall_rules(config, me)):
+        return False
+    profile = get_profile()
+    if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold():
+        return False
+    source = character_db_path(me["server"], me["name"])
+    if source is None or not save_stall_rules(source, game_session_id(game_epoch), params):
+        return False
+    stall_rules.dirty.set()
+    next_report = 0
+    return True
+
+
 def change_quest_rules(config, me, cmd):
     global next_report
     params = cmd.get("parameters")
@@ -5368,6 +5449,8 @@ def handle_command():
                 success = change_town_buy(cfg, me, cmd)
             elif cmd.get("action") == "edit_trade_items":
                 success = change_trade_items(cfg, me, cmd)
+            elif cmd.get("action") == "edit_stall_rules":
+                success = change_stall_rules(cfg, me, cmd)
             elif cmd.get("action") == "edit_quest_rules":
                 success = change_quest_rules(cfg, me, cmd)
             elif cmd.get("action") in PROFILE_WRITES:
@@ -5414,7 +5497,7 @@ def handle_command():
     except Exception:
         success = False
     ack_options = {}
-    if cmd.get("action") in (*PROFILE_WRITES, "edit_pick_rules", "edit_town_buy", "edit_trade_items", "edit_quest_rules",
+    if cmd.get("action") in (*PROFILE_WRITES, "edit_pick_rules", "edit_town_buy", "edit_trade_items", "edit_stall_rules", "edit_quest_rules",
                              "reverse_return", "start_trade", "stop_trade",
                              *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
