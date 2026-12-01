@@ -10,7 +10,7 @@ const GROUPS: [Group; 13] = [
     Group::Armor, Group::Weapons, Group::Hp, Group::Mp, Group::Vigors, Group::Universal,
     Group::Purification, Group::Elixirs, Group::Materials, Group::Elements, Group::Tablets, Group::Stones, Group::Quest,
 ];
-const FLAGS: [Flag; 5] = [Flag::Pick, Flag::PetPick, Flag::Sell, Flag::Store, Flag::StoreGuild];
+const FLAGS: [RuleKey; 5] = [RuleKey::Pick, RuleKey::PetPick, RuleKey::Sell, RuleKey::Store, RuleKey::StoreGuild];
 
 impl Group {
     fn label(self) -> &'static str {
@@ -22,7 +22,7 @@ impl Group {
         }
     }
 
-    pub(super) fn flags(self) -> &'static [Flag] {
+    pub(super) fn flags(self) -> &'static [RuleKey] {
         if self == Self::Quest { &FLAGS[..3] } else { &FLAGS }
     }
 }
@@ -32,11 +32,11 @@ pub(super) struct Preview {
     group: Group,
     matched: usize,
     pub(super) changed: usize,
-    on: Vec<Flag>,
-    off: Vec<Flag>,
+    on: Vec<RuleKey>,
+    off: Vec<RuleKey>,
 }
 
-pub(super) fn plan(rows: &[Rule], groups: &BTreeMap<Group, Vec<Flag>>) -> Option<Vec<Preview>> {
+pub(super) fn plan(rows: &[Rule], groups: &BTreeMap<Group, Vec<RuleKey>>) -> Option<Vec<Preview>> {
     groups.iter().map(|(&group, on)| {
         let mut matched = 0;
         let mut changed = 0;

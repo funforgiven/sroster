@@ -2661,8 +2661,14 @@ class PublisherTests(unittest.TestCase):
             "id": 18, "name": "Fixture blade", "code": "ITEM_FIXTURE", "level": 10,
             "tid1": 1, "tid2": 6, "tid3": 0, "rare": False, "pick": True,
             "pet_pick": False, "sell": None, "store": True, "store_guild": False, "ez_group": "weapons",
+            "has_sound": True,
         })
         self.assertIsNone(expected[1]["pick"])
+        self.assertNotIn("has_sound", expected[1])
+        self.assertNotIn("take_quantity", expected[0])
+        base_rows = [{key: value for key, value in row.items() if key != "has_sound"} for row in expected]
+        with patch.object(self.plugin, "CHARACTER_RULE_BYTES", len(self.plugin.payload_bytes(base_rows)) + 2048):
+            self.assertEqual(self.plugin.read_pick_rules("Legion", "Blade"), base_rows)
         self.assertIsNone(self.plugin.read_pick_rules("../Legion", "Blade"))
         self.assertIsNone(self.plugin.read_pick_rules("Legion", "Bard"))
         with patch.object(self.plugin, "PICK_RULE_LIMIT", 1):
@@ -2697,11 +2703,13 @@ class PublisherTests(unittest.TestCase):
         connection.executescript("""
             CREATE TABLE pickfilter(id INTEGER PRIMARY KEY, name TEXT, type TEXT, level INTEGER,
                 tid1 INTEGER, tid2 INTEGER, tid3 INTEGER, rare BOOLEAN, pick BOOLEAN, pet BOOLEAN,
-                sell BOOLEAN, store BOOLEAN, storeguild BOOLEAN, sound TEXT);
+                sell BOOLEAN, store BOOLEAN, storeguild BOOLEAN, sound TEXT, drop_item BOOLEAN,
+                takestorage BOOLEAN, takeguildstorage BOOLEAN, take_quantity INTEGER, quantity INTEGER);
             CREATE TABLE chat(message TEXT);
             INSERT INTO chat VALUES('private chat fixture');
-            INSERT INTO pickfilter(id,pick,pet,sell,store,storeguild,sound)
-            VALUES (18,1,0,0,1,0,'private path'),(22,0,1,0,0,1,NULL),(31,1,0,NULL,1,0,NULL);
+            INSERT INTO pickfilter(id,pick,pet,sell,store,storeguild,sound,drop_item,takestorage,takeguildstorage,take_quantity,quantity)
+            VALUES (18,1,0,0,1,0,'private path',0,0,1,73,150000),(22,0,1,0,0,1,'',0,0,1,0,2),
+                   (31,1,0,NULL,1,0,NULL,NULL,NULL,0,NULL,2);
         """)
         target = {"server": "Legion", "name": "Blade"}
         config = {**self.config, "pick_rule_characters": [target],
@@ -2735,10 +2743,15 @@ class PublisherTests(unittest.TestCase):
             initial = report()
             self.assertTrue(initial["pick_rules_edit"])
             params = {"profile": "Hunt", "expected_revision": initial["pick_rules_revision"],
-                      "item_ids": [18, 22], "changes": {"pick": False, "sell": True, "store_guild": True}}
+                      "item_ids": [18, 22], "changes": {"pick": False, "sell": True, "store_guild": True,
+                      "drop": True, "take_storage": True, "take_guild": False,
+                      "take_quantity": 100_000, "pick_quantity": 0}}
             for update in ({"profile": "Other"}, {"expected_revision": "0" * 64}, {"item_ids": [18, 18]},
                            {"item_ids": [18, 31]}, {"item_ids": [18, 99]}, {"item_ids": [True]},
-                           {"changes": {"sound": True}}, {"changes": {"pick": 0}}):
+                           {"changes": {"sound": True}}, {"changes": {"pick": 0}}, {"changes": {"drop": 1}},
+                           {"changes": {"pick_quantity": -1}}, {"changes": {"take_quantity": 100_001}},
+                           {"changes": {"take_quantity": 1.5}}, {"changes": {"take_quantity": True}},
+                           {"changes": {"take_quantity": 50}, "item_ids": [18, 31]}):
                 self.assertFalse(dispatch({**params, **update}))
             self.assertFalse(dispatch(params, (scope, session[1] + 1)))
 
@@ -2754,10 +2767,18 @@ class PublisherTests(unittest.TestCase):
                 connection.rollback()
             self.assertEqual(connection.execute("SELECT id,pick,sell FROM pickfilter ORDER BY id").fetchall(),
                              [(18, 1, 0), (22, 0, 0), (31, 1, None)])
+            connection.execute("UPDATE pickfilter SET quantity=200000 WHERE id=18")
+            connection.commit()
+            self.assertFalse(dispatch(params))
+            connection.execute("UPDATE pickfilter SET quantity=150000 WHERE id=18")
+            connection.commit()
             self.assertTrue(dispatch(params))
             self.assertEqual(connection.execute(
-                "SELECT id,pick,pet,sell,store,storeguild,sound FROM pickfilter ORDER BY id"
-            ).fetchall(), [(18, 0, 0, 1, 1, 1, "private path"), (22, 0, 1, 1, 0, 1, None), (31, 1, 0, None, 1, 0, None)])
+                "SELECT id,pick,pet,sell,store,storeguild,sound,drop_item,takestorage,takeguildstorage,take_quantity,quantity"
+                " FROM pickfilter ORDER BY id"
+            ).fetchall(), [(18, 0, 0, 1, 1, 1, "private path", 1, 1, 0, 100_000, 0),
+                           (22, 0, 1, 1, 0, 1, "", 1, 1, 0, 100_000, 0),
+                           (31, 1, 0, None, 1, 0, None, None, None, 0, None, 2)])
             self.assertEqual(connection.execute("SELECT message FROM chat").fetchone(), ("private chat fixture",))
             self.assertFalse(dispatch(params))
             updated = report()
@@ -2778,11 +2799,14 @@ class PublisherTests(unittest.TestCase):
                 CREATE TABLE pickfilter(id INTEGER PRIMARY KEY, name TEXT, type TEXT, level INTEGER,
                     tid1 INTEGER, tid2 INTEGER, tid3 INTEGER, rare BOOLEAN, pick BOOLEAN, pet BOOLEAN,
                     sell BOOLEAN, store BOOLEAN, storeguild BOOLEAN, sound TEXT);
+                ALTER TABLE pickfilter ADD COLUMN drop_item BOOLEAN;
+                ALTER TABLE pickfilter ADD COLUMN quantity INTEGER;
                 INSERT INTO pickfilter(id,type,tid1,tid2,tid3,pick,pet,sell,store,storeguild,sound) VALUES
                     (110,'ITEM_ETC_HP_POTION_03',3,1,1,0,1,1,1,0,'local'),
                     (111,'ITEM_QNO_HP_FIXTURE',3,1,1,0,1,1,1,0,NULL),
                     (112,'ITEM_QNO_DELIVERY',3,9,0,0,1,1,1,1,NULL),
                     (113,'ITEM_ETC_ARCHEMY_MATERIAL_FIXTURE',3,11,4,0,0,0,NULL,0,NULL);
+                UPDATE pickfilter SET drop_item=1,quantity=50 WHERE id=110;
             """)
             connection.executemany(
                 "INSERT INTO pickfilter(id,tid1,tid2,tid3,pick,pet,sell,store,storeguild) VALUES (?,1,11,3,1,0,0,1,0)",
@@ -2803,6 +2827,7 @@ class PublisherTests(unittest.TestCase):
         self.assertFalse(self.plugin.save_pick_rules(database, session, changes))
         with sqlite3.connect(database) as connection:
             rows = connection.execute("SELECT id,pick,pet,sell,store,storeguild,sound FROM pickfilter ORDER BY id").fetchall()
+            self.assertEqual(connection.execute("SELECT drop_item,quantity FROM pickfilter WHERE id=110").fetchone(), (1, 50))
         self.assertEqual(rows[:105], [(item, 0, 0, 1, 0, 0, None) for item in range(1, 106)])
         self.assertEqual(rows[-4:], [(110, 1, 0, 0, 0, 0, "local"), (111, 0, 1, 1, 1, 0, None),
                                      (112, 0, 1, 0, 1, 1, None), (113, 0, 0, 0, None, 0, None)])

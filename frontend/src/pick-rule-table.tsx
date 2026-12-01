@@ -11,21 +11,30 @@ const categories = {
 };
 const flags = {
   "": "All rules", configured: "Any enabled rule", pick: "Pick", pet_pick: "Pet pick",
-  sell: "Sell", store: "Store", store_guild: "Store guild",
+  sell: "Sell", store: "Store", drop: "Drop", store_guild: "Store guild",
+  take_storage: "Take from storage", take_guild: "Take from guild storage",
 };
+const labels = { ...flags, take_quantity: "Take quantity", pick_quantity: "Pick quantity", has_sound: "Sound" };
 const sorts = { id: "Item ID", name: "Name", level: "Level" };
-const columns = ["pick", "pet_pick", "sell", "store", "store_guild"] as const;
+const booleanColumns = ["pick", "pet_pick", "sell", "store", "drop", "store_guild", "take_storage", "take_guild"] as const;
+const quantityColumns = ["take_quantity", "pick_quantity"] as const;
+const tableColumns = [...booleanColumns, "take_quantity", "has_sound", "pick_quantity"] as const;
 const pageSize = 50;
 const selectionLimit = 100;
-type Column = (typeof columns)[number];
-type RuleChanges = Partial<Record<Column, boolean>>;
+const quantityLimit = 100_000;
+type Flag = (typeof booleanColumns)[number];
+type Quantity = (typeof quantityColumns)[number];
+type Column = Flag | Quantity;
+type RuleValue = boolean | number;
+type RuleChanges = Partial<Record<Column, RuleValue>>;
 
 type PickRule = {
   id: number;
   name: string | null;
   code: string | null;
   level: number | null;
-} & Record<Column, boolean | null>;
+  has_sound?: boolean | null;
+} & Partial<Record<Flag, boolean | null> & Record<Quantity, number | null>>;
 
 type Page = {
   status: "unavailable" | "waiting" | "ready";
@@ -42,7 +51,8 @@ type EditDraft = {
   revision: string;
   profile: string;
   rows: Map<number, PickRule>;
-  changes: RuleChanges;
+  changes: Partial<Record<Flag, boolean>>;
+  quantities: Partial<Record<Quantity, string>>;
   review: boolean;
 };
 
@@ -52,9 +62,21 @@ type SaveRequest = {
   parameters: { profile: string; expected_revision: string; item_ids: number[]; changes: RuleChanges };
 };
 
-function flagLabel(value: boolean | null) {
-  if (value === null) return "Unavailable";
+function ruleLabel(value: RuleValue | null | undefined) {
+  if (value == null) return "Unavailable";
+  if (typeof value === "number") return value.toLocaleString();
   return value ? "On" : "Off";
+}
+
+function cellLabel(row: PickRule, column: (typeof tableColumns)[number]) {
+  if (column === "has_sound" && row.has_sound != null) return row.has_sound ? "Configured" : "None";
+  return ruleLabel(row[column]);
+}
+
+function quantityValue(raw: string): number | undefined {
+  if (!/^\d+$/.test(raw)) return undefined;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value <= quantityLimit ? value : undefined;
 }
 
 function itemLabel(row: PickRule) {
@@ -92,10 +114,19 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
   const editRevision = editProfile !== null ? page?.revision ?? null : null;
   const draftEdit = editing && editing.revision === editRevision && editing.profile === editProfile ? editing : null;
   const selected = draftEdit ? [...draftEdit.rows.values()] : [];
-  const changes = columns.flatMap((column) => {
+  const changes: { column: Column; value: RuleValue }[] = [];
+  for (const column of booleanColumns) {
     const value = draftEdit?.changes[column];
-    return value === undefined ? [] : [{ column, value }];
-  });
+    if (value !== undefined) changes.push({ column, value });
+  }
+  let invalidQuantity = false;
+  for (const column of quantityColumns) {
+    const raw = draftEdit?.quantities[column];
+    if (raw === undefined || raw === "") continue;
+    const value = quantityValue(raw);
+    if (value === undefined) invalidQuantity = true;
+    else changes.push({ column, value });
+  }
   const changed = changes.some(({ column, value }) => selected.some((row) => row[column] !== value));
   const pageSelection = page?.rows.filter((row) => !draftEdit?.rows.has(row.id)) ?? [];
 
@@ -111,11 +142,11 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
       else next.delete(row.id);
     }
     if (next.size <= selectionLimit) {
-      setEditing({ revision: editRevision, profile: editProfile, rows: next, changes: {}, review: false });
+      setEditing({ revision: editRevision, profile: editProfile, rows: next, changes: {}, quantities: {}, review: false });
     }
   }
 
-  function editFlag(column: Column, value: string) {
+  function editFlag(column: Flag, value: string) {
     if (!draftEdit || save.blocked) return;
     const next = { ...draftEdit.changes };
     if (value === "") delete next[column];
@@ -124,7 +155,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
   }
 
   function confirm() {
-    if (!draftEdit?.review || !changed || save.blocked) return;
+    if (!draftEdit?.review || !changed || invalidQuantity || save.blocked) return;
     save.submit({
       action: "edit_pick_rules",
       request_id: crypto.randomUUID(),
@@ -132,7 +163,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
         profile: draftEdit.profile,
         expected_revision: draftEdit.revision,
         item_ids: [...draftEdit.rows.keys()],
-        changes: draftEdit.changes,
+        changes: Object.fromEntries(changes.map(({ column, value }) => [column, value])),
       },
     });
     setEditing(null);
@@ -187,7 +218,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
             <thead><tr>
               {editRevision !== null && <th scope="col">Select</th>}
               <th>Item</th><th>ID</th><th>Level</th>
-              {columns.map((column) => <th key={column}>{flags[column]}</th>)}
+              {tableColumns.map((column) => <th key={column}>{labels[column]}</th>)}
             </tr></thead>
             <tbody>{page.rows.map((row) => <tr key={row.id}>
               {editRevision !== null && <td><input type="checkbox" aria-label={`Select ${itemLabel(row)} (${row.id})`}
@@ -196,7 +227,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
                 onChange={(event) => select([row], event.target.checked)} /></td>}
               <th scope="row" title={row.code ?? undefined}>{itemLabel(row)}</th>
               <td>{row.id}</td><td>{row.level ?? "—"}</td>
-              {columns.map((column) => <td key={column}>{flagLabel(row[column])}</td>)}
+              {tableColumns.map((column) => <td key={column}>{cellLabel(row, column)}</td>)}
             </tr>)}</tbody>
           </table>
         </div> : <p>No item rules match this page.</p>}
@@ -211,26 +242,36 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
         {draftEdit && selected.length > 0 && <section className="stack" aria-label="Edit selected item rules">
           <h3>Change selected rules</h3>
           <div className="actions">
-            {columns.map((column) => <label key={column}>{flags[column]}{" "}<select
+            {booleanColumns.map((column) => <label key={column}>{labels[column]}{" "}<select
               value={draftEdit.changes[column] === undefined ? "" : String(draftEdit.changes[column])}
-              disabled={save.blocked || selected.some((row) => row[column] === null)}
+              disabled={save.blocked || selected.some((row) => row[column] == null)}
               onChange={(event) => editFlag(column, event.target.value)}>
               <option value="">Keep current</option><option value="true">On</option><option value="false">Off</option>
             </select></label>)}
+            {quantityColumns.map((column) => {
+              const raw = draftEdit.quantities[column] ?? "";
+              return <label key={column}>{labels[column]}{" "}<input inputMode="numeric" placeholder="Keep current"
+                value={raw} disabled={save.blocked || selected.some((row) => row[column] == null)}
+                aria-invalid={raw !== "" && quantityValue(raw) === undefined}
+                onChange={(event) => setEditing({
+                  ...draftEdit, quantities: { ...draftEdit.quantities, [column]: event.target.value }, review: false,
+                })} /></label>;
+            })}
           </div>
+          {invalidQuantity && <p role="alert">Enter a whole quantity from 0 to {quantityLimit.toLocaleString()}.</p>}
           {draftEdit.review ? <>
             <p>Save to {character.name} on {character.server} using {profileLabel(draftEdit.profile)}.
               The receipt confirms the database save. Verify the active filter in phBot before relying on the change.</p>
             <ul>{selected.map((row) => <li key={row.id}>{itemLabel(row)} ({row.id}) · {changes
               .filter(({ column, value }) => row[column] !== value)
-              .map(({ column, value }) => `${flags[column]} ${flagLabel(row[column])} → ${flagLabel(value)}`)
+              .map(({ column, value }) => `${labels[column]} ${ruleLabel(row[column])} → ${ruleLabel(value)}`)
               .join(", ") || "No change"}</li>)}</ul>
             <div className="actions">
-              <Button disabled={save.blocked || !changed} onClick={confirm}>Confirm save</Button>
+              <Button disabled={save.blocked || !changed || invalidQuantity} onClick={confirm}>Confirm save</Button>
               <Button variant="outline" onClick={() => setEditing({ ...draftEdit, review: false })}>Cancel review</Button>
             </div>
           </> : <div className="actions">
-            <Button disabled={save.blocked || !changed} onClick={() => setEditing({ ...draftEdit, review: true })}>
+            <Button disabled={save.blocked || !changed || invalidQuantity} onClick={() => setEditing({ ...draftEdit, review: true })}>
               Review changes
             </Button>
           </div>}

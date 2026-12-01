@@ -14,6 +14,7 @@ use crate::{
 
 const MAX_ROWS: usize = 40_000;
 const MAX_EDIT_ITEMS: usize = 100;
+const MAX_QUANTITY: u32 = 100_000;
 pub(crate) const EDIT_ACTION: &str = "edit_pick_rules";
 pub(crate) mod ez;
 
@@ -33,6 +34,18 @@ struct Rule {
     sell: Option<bool>,
     store: Option<bool>,
     store_guild: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drop: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    take_storage: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    take_guild: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    take_quantity: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pick_quantity: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    has_sound: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ez_group: Option<ez::Group>,
 }
@@ -93,7 +106,17 @@ enum Category { Weapons, Shields, Armor, Accessories, Other }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
-enum Flag { Configured, Pick, PetPick, Sell, Store, StoreGuild }
+enum RuleKey { Configured, Pick, PetPick, Sell, Store, StoreGuild, Drop, TakeStorage, TakeGuild, TakeQuantity, PickQuantity }
+
+impl RuleKey {
+    fn is_quantity(self) -> bool {
+        matches!(self, Self::TakeQuantity | Self::PickQuantity)
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+enum RuleValue { Flag(bool), Quantity(u32) }
 
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -108,7 +131,7 @@ enum Sort {
 pub struct Filter {
     q: Option<String>,
     category: Option<Category>,
-    flag: Option<Flag>,
+    flag: Option<RuleKey>,
     ez_group: Option<ez::Group>,
     sort: Option<Sort>,
     offset: Option<usize>,
@@ -126,14 +149,27 @@ impl Rule {
         }
     }
 
-    fn flag(&self, flag: Flag) -> Option<bool> {
+    fn flag(&self, flag: RuleKey) -> Option<bool> {
         match flag {
-            Flag::Configured => Some([self.pick, self.pet_pick, self.sell, self.store, self.store_guild].contains(&Some(true))),
-            Flag::Pick => self.pick,
-            Flag::PetPick => self.pet_pick,
-            Flag::Sell => self.sell,
-            Flag::Store => self.store,
-            Flag::StoreGuild => self.store_guild,
+            RuleKey::Configured => Some([self.pick, self.pet_pick, self.sell, self.store, self.store_guild,
+                self.drop, self.take_storage, self.take_guild].contains(&Some(true))),
+            RuleKey::Pick => self.pick,
+            RuleKey::PetPick => self.pet_pick,
+            RuleKey::Sell => self.sell,
+            RuleKey::Store => self.store,
+            RuleKey::StoreGuild => self.store_guild,
+            RuleKey::Drop => self.drop,
+            RuleKey::TakeStorage => self.take_storage,
+            RuleKey::TakeGuild => self.take_guild,
+            RuleKey::TakeQuantity | RuleKey::PickQuantity => None,
+        }
+    }
+
+    fn value(&self, key: RuleKey) -> Option<RuleValue> {
+        match key {
+            RuleKey::TakeQuantity => self.take_quantity.map(RuleValue::Quantity),
+            RuleKey::PickQuantity => self.pick_quantity.map(RuleValue::Quantity),
+            _ => self.flag(key).map(RuleValue::Flag),
         }
     }
 }
@@ -146,9 +182,9 @@ pub(crate) struct Edit {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     item_ids: Vec<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    changes: BTreeMap<Flag, bool>,
+    changes: BTreeMap<RuleKey, RuleValue>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    groups: BTreeMap<ez::Group, Vec<Flag>>,
+    groups: BTreeMap<ez::Group, Vec<RuleKey>>,
 }
 
 impl Edit {
@@ -169,7 +205,10 @@ impl Edit {
         } else {
             !edit.item_ids.is_empty() && edit.item_ids.len() <= MAX_EDIT_ITEMS
                 && edit.item_ids[0] != 0 && edit.item_ids.windows(2).all(|pair| pair[0] != pair[1])
-                && !edit.changes.is_empty() && !edit.changes.contains_key(&Flag::Configured)
+                && !edit.changes.is_empty() && edit.changes.iter().all(|(&key, &value)| match value {
+                    RuleValue::Flag(_) => !key.is_quantity() && key != RuleKey::Configured,
+                    RuleValue::Quantity(amount) => key.is_quantity() && amount <= MAX_QUANTITY,
+                })
         };
         if !valid || !profile_name(&edit.profile) || !hex_revision(&edit.expected_revision) {
             return Err(invalid());
@@ -202,8 +241,8 @@ pub(crate) fn matches_saved_edit(db: &Connection, character: i64, parameters: &V
     let mut different = false;
     for id in edit.item_ids {
         let Ok(index) = rows.binary_search_by_key(&id, |row| row.id) else { return Ok(false) };
-        for (&flag, &value) in &edit.changes {
-            let Some(previous) = rows[index].flag(flag) else { return Ok(false) };
+        for (&key, &value) in &edit.changes {
+            let Some(previous) = rows[index].value(key) else { return Ok(false) };
             different |= previous != value;
         }
     }
@@ -222,6 +261,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let offset = filter.offset.unwrap_or_default();
     if term.chars().count() > 120 || term.chars().any(char::is_control)
         || !(1..=100).contains(&limit) || offset > MAX_ROWS
+        || filter.flag.is_some_and(RuleKey::is_quantity)
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid pick filter search."));
     }

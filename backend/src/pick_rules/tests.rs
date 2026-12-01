@@ -207,7 +207,11 @@ async fn selected_item_edits_require_current_frame_access_and_observed_flags() {
     }));
     let frame = publisher("/v1/pick-rules", json!({
         "server":"Legion","name":"Blade","at":at,"revision":revision,
-        "rows":[{"id":11,"pick":true,"sell":false},{"id":12,"pick":false,"sell":false},
+        "rows":[
+                {"id":11,"pick":true,"sell":false,"drop":false,"take_storage":false,"take_guild":true,
+                 "take_quantity":0,"pick_quantity":150000,"has_sound":true},
+                {"id":12,"pick":false,"sell":false,"drop":false,"take_storage":false,"take_guild":true,
+                 "take_quantity":73,"pick_quantity":2,"has_sound":false},
                 {"id":30,"pick":false,"store":true}]
     }));
     let read = async || {
@@ -234,7 +238,9 @@ async fn selected_item_edits_require_current_frame_access_and_observed_flags() {
     let parameters = |ids: Value, changes: Value| json!({
         "profile":"Hunt","expected_revision":revision,"item_ids":ids,"changes":changes
     });
-    let edit = parameters(json!([12,11]), json!({"pick":false,"sell":true}));
+    let changes = json!({"pick":false,"sell":true,"drop":true,"take_storage":true,"take_guild":false,
+        "take_quantity":100000,"pick_quantity":0});
+    let edit = parameters(json!([12,11]), changes.clone());
     assert_eq!(api.clone().oneshot(report(at, &revision, true)).await.unwrap().status(), 204);
     assert!(read().await["edit_profile"].is_null());
     assert_eq!(queue(uuid::Uuid::new_v4(), edit.clone()).await.status(), 404);
@@ -244,7 +250,13 @@ async fn selected_item_edits_require_current_frame_access_and_observed_flags() {
     }).await.unwrap();
     assert_eq!(queue(uuid::Uuid::new_v4(), edit.clone()).await.status(), 409);
     assert_eq!(api.clone().oneshot(frame).await.unwrap().status(), 204);
-    assert_eq!(read().await["edit_profile"], "Hunt");
+    let sample = read().await;
+    assert_eq!(sample["edit_profile"], "Hunt");
+    assert_eq!(sample["rows"][0]["pick_quantity"], 150000);
+    assert_eq!(sample["rows"][0]["take_quantity"], 0);
+    assert_eq!(sample["rows"][0]["take_guild"], true);
+    assert_eq!(sample["rows"][0]["has_sound"], true);
+    assert!(sample["rows"][2].get("take_quantity").is_none());
     for args in [
         parameters(json!([0]), json!({"sell":true})),
         parameters(json!([11,11]), json!({"sell":true})),
@@ -252,6 +264,13 @@ async fn selected_item_edits_require_current_frame_access_and_observed_flags() {
         parameters(json!([11]), json!({"configured":true})),
         parameters(json!([11]), json!({"sell":null})),
         parameters(json!([11]), json!({"sell":1})),
+        parameters(json!([11]), json!({"take_storage":1})),
+        parameters(json!([11]), json!({"take_quantity":100001})),
+        parameters(json!([11]), json!({"take_quantity":true})),
+        parameters(json!([11]), json!({"pick_quantity":2.5})),
+        parameters(json!([11]), json!({"pick_quantity":-1})),
+        parameters(json!([11]), json!({"pick_quantity":150000})),
+        parameters(json!([11]), json!({"has_sound":false})),
         parameters(json!([11]), json!({})),
     ] {
         assert_eq!(queue(uuid::Uuid::new_v4(), args).await.status(), 400);
@@ -259,6 +278,7 @@ async fn selected_item_edits_require_current_frame_access_and_observed_flags() {
     for args in [
         parameters(json!([11,999]), json!({"sell":true})),
         parameters(json!([11,30]), json!({"sell":true})),
+        parameters(json!([11,30]), json!({"take_storage":true,"take_quantity":50})),
         parameters(json!([11,12]), json!({"sell":false})),
         json!({"profile":"Other","expected_revision":revision,"item_ids":[11],"changes":{"sell":true}}),
     ] {
@@ -268,7 +288,7 @@ async fn selected_item_edits_require_current_frame_access_and_observed_flags() {
     let accepted = queue(id, edit.clone()).await;
     assert_eq!(accepted.status(), 202);
     let receipt = to_bytes(accepted.into_body(), 4096).await.unwrap();
-    let retry = queue(id, parameters(json!([11,12]), json!({"pick":false,"sell":true}))).await;
+    let retry = queue(id, parameters(json!([11,12]), changes.clone())).await;
     assert_eq!(retry.status(), 202);
     assert_eq!(to_bytes(retry.into_body(), 4096).await.unwrap(), receipt);
     assert_eq!(api.clone().oneshot(report(at + 1, &next_revision, true)).await.unwrap().status(), 204);
@@ -294,5 +314,5 @@ async fn selected_item_edits_require_current_frame_access_and_observed_flags() {
     assert_eq!(queue(uuid::Uuid::new_v4(), edit).await.status(), 202);
     let command = claim().await;
     assert_eq!(command["action"], EDIT_ACTION);
-    assert_eq!(command["parameters"], parameters(json!([11,12]), json!({"pick":false,"sell":true})));
+    assert_eq!(command["parameters"], parameters(json!([11,12]), changes));
 }

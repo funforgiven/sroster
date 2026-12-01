@@ -2126,9 +2126,14 @@ def read_quest_catalog(config, server, active):
 PICK_RULE_LIMIT = 40_000
 CHARACTER_RULE_BYTES = 8 * 1024 * 1024
 PICK_RULE_EDIT_LIMIT = 100
+PICK_RULE_QUANTITY_LIMIT = 100_000
+PICK_RULE_EZ_COLUMNS = ("pick", "pet_pick", "sell", "store", "store_guild")
 PICK_RULE_COLUMNS = {
     "pick": "pick", "pet_pick": "pet", "sell": "sell", "store": "store", "store_guild": "storeguild",
+    "drop": "drop_item", "take_storage": "takestorage", "take_guild": "takeguildstorage",
 }
+PICK_RULE_QUANTITIES = {"take_quantity": "take_quantity", "pick_quantity": "quantity"}
+PICK_RULE_EDIT_COLUMNS = {**PICK_RULE_COLUMNS, **PICK_RULE_QUANTITIES}
 PICK_RULE_EZ_GROUPS = {"armor", "weapons", "hp", "mp", "vigors", "universal", "purification",
                        "elixirs", "materials", "elements", "tablets", "stones", "quest"}
 
@@ -2206,16 +2211,23 @@ def read_pick_rules(server, name):
 def project_pick_rules(db):
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pickfilter'").fetchone() is None:
         return None
+    schema = {column[1] for column in db.execute("PRAGMA table_info(pickfilter)")}
+    optional = {key: column for key, column in PICK_RULE_EDIT_COLUMNS.items()
+                if key not in PICK_RULE_EZ_COLUMNS and column in schema}
+    if "sound" in schema:
+        optional["has_sound"] = "CASE WHEN typeof(sound)='text' THEN length(sound)>0 END"
+    projection = ",".join(["id", "CASE WHEN length(name)<=120 THEN name END",
+                           "CASE WHEN length(type)<=120 THEN type END",
+                           "level", "tid1", "tid2", "tid3", "rare", "pick", "pet", "sell", "store", "storeguild",
+                           *optional.values()])
     records = db.execute(
-        """SELECT id,CASE WHEN length(name)<=120 THEN name END,CASE WHEN length(type)<=120 THEN type END,
-                  level,tid1,tid2,tid3,rare,pick,pet,sell,store,storeguild
-           FROM pickfilter ORDER BY id LIMIT ?""", (PICK_RULE_LIMIT + 1,),
+        f"SELECT {projection} FROM pickfilter ORDER BY id LIMIT ?", (PICK_RULE_LIMIT + 1,),
     ).fetchall()
     if len(records) > PICK_RULE_LIMIT:
         return None
     rows = []
     previous = 0
-    for item_id, label, code, level, tid1, tid2, tid3, rare, pick, pet, sell, store, guild in records:
+    for item_id, label, code, level, tid1, tid2, tid3, rare, pick, pet, sell, store, guild, *extra in records:
         if social_int(item_id, previous + 1, 2**32 - 1) is None:
             return None
         previous = item_id
@@ -2227,7 +2239,16 @@ def project_pick_rules(db):
         group = pick_rule_ez_group(row["tid1"], row["tid2"], row["tid3"], row["code"])
         if group is not None:
             row["ez_group"] = group
+        for key, value in zip(optional, extra):
+            decoded = social_int(value, 0, 2**32 - 1) if key in PICK_RULE_QUANTITIES else social_flag(value)
+            if decoded is not None:
+                row[key] = decoded
         rows.append(row)
+    if optional and len(payload_bytes(rows)) > CHARACTER_RULE_BYTES - 2048:
+        # Keep the existing item catalog within its wire limit when the optional fields do not fit.
+        for row in rows:
+            for key in optional:
+                row.pop(key, None)
     return rows
 
 
@@ -2249,7 +2270,7 @@ def pick_rule_edit_groups(groups):
         return None
     edits = {}
     for group, flags in groups.items():
-        columns = tuple(PICK_RULE_COLUMNS)[:3] if group == "quest" else tuple(PICK_RULE_COLUMNS)
+        columns = PICK_RULE_EZ_COLUMNS[:3] if group == "quest" else PICK_RULE_EZ_COLUMNS
         if (not isinstance(flags, list) or not flags or any(flag not in columns for flag in flags)
                 or len(set(flags)) != len(flags)):
             return None
@@ -2272,8 +2293,9 @@ def pick_rule_batches(rows, params):
         ids, changes = params["item_ids"], params["changes"]
         if (not isinstance(ids, list) or not 1 <= len(ids) <= PICK_RULE_EDIT_LIMIT
                 or any(social_int(item, 1, 2**32 - 1) is None for item in ids) or len(set(ids)) != len(ids)
-                or not isinstance(changes, dict) or not changes or not changes.keys() <= PICK_RULE_COLUMNS.keys()
-                or any(type(value) is not bool for value in changes.values())):
+                or not isinstance(changes, dict) or not changes or not changes.keys() <= PICK_RULE_EDIT_COLUMNS.keys()
+                or any((social_int(value, 0, PICK_RULE_QUANTITY_LIMIT) is None if key in PICK_RULE_QUANTITIES
+                        else type(value) is not bool) for key, value in changes.items())):
             return None
         wanted = set(ids)
         matching = [row for row in rows if row["id"] in wanted]
@@ -2282,7 +2304,7 @@ def pick_rule_batches(rows, params):
         selected = [(matching, tuple(changes.items()))]
     batches = []
     for matching, changes in selected:
-        if not matching or any(row[key] is None for row in matching for key, _ in changes):
+        if not matching or any(row.get(key) is None for row in matching for key, _ in changes):
             return None
         ids = [row["id"] for row in matching if any(row[key] != value for key, value in changes)]
         if ids:
@@ -2309,7 +2331,7 @@ def save_pick_rules(source, session, params):
             if not batches:
                 return False
             for ids, changes in batches:
-                names = [PICK_RULE_COLUMNS[key] for key, _ in changes]
+                names = [PICK_RULE_EDIT_COLUMNS[key] for key, _ in changes]
                 assignments = ",".join(name + "=?" for name in names)
                 values = tuple(int(value) for _, value in changes)
                 for start in range(0, len(ids), PICK_RULE_EDIT_LIMIT):
