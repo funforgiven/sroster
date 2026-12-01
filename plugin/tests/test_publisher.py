@@ -1816,18 +1816,18 @@ class PublisherTests(unittest.TestCase):
         plugin.get_inventory.return_value = bag([])
         with patch.object(plugin.phBot, "get_item", side_effect=native.get, create=True):
             self.assertTrue(plugin.handle_joymax(0xB034, bought((13, 14), 10)))
-            plugin.npc_purchases.flush()
+            plugin.shop_purchases.flush()
             self.assertFalse(plugin.event_buffer)
             plugin.get_inventory.return_value = bag([(13, 731, "Bag potion", 6), (14, 739, "Other model", 5)])
-            plugin.npc_purchases.flush()
+            plugin.shop_purchases.flush()
             self.assertFalse(plugin.event_buffer)
             plugin.get_inventory.return_value = bag([(13, 731, "Bag potion", 6), (14, 731, "Bag potion", 3)])
-            plugin.npc_purchases.flush()
+            plugin.shop_purchases.flush()
             self.assertFalse(plugin.event_buffer)
             plugin.handle_joymax(0xB034, buyback(15, 2, 3))
             plugin.get_inventory.return_value = stock
-            plugin.npc_purchases.flush()
-            plugin.npc_purchases.flush()
+            plugin.shop_purchases.flush()
+            plugin.shop_purchases.flush()
             self.assertEqual([(e["kind"], e["amount"], e["label"]) for _, e, _ in plugin.event_buffer], [
                 ("item_purchase", 731, "Native potion"), ("item_purchase", 739, "Native scroll"),
             ])
@@ -1838,17 +1838,17 @@ class PublisherTests(unittest.TestCase):
             for packet in (bought((13,), 6)[:-1], bought((13,), 6, unknown=1), bought((13, 13), 5),
                            bought((12,), 5), bought((13,), 0), bought((), 5), buyback(15, 255, 3), b"\x02\x08\x02"):
                 plugin.handle_joymax(0xB034, packet)
-                plugin.npc_purchases.flush()
+                plugin.shop_purchases.flush()
             self.assertEqual(len(plugin.event_buffer), 2)
 
             with patch.object(plugin.time, "monotonic", return_value=100) as clock:
                 plugin.handle_joymax(0xB034, bought((13,), 6))
-                clock.return_value = 100 + plugin.NPC_PURCHASE_READBACK_SECONDS
-                plugin.npc_purchases.flush()
+                clock.return_value = 100 + plugin.SHOP_PURCHASE_READBACK_SECONDS
+                plugin.shop_purchases.flush()
             for opcode, packet in ((0xB034, b"\x01\x07\x0d"), (0x3040, b""), (0xB0B4, b"\x01\x02")):
                 plugin.handle_joymax(0xB034, bought((13,), 6))
                 plugin.handle_joymax(opcode, packet)
-                plugin.npc_purchases.flush()
+                plugin.shop_purchases.flush()
             self.assertEqual(len(plugin.event_buffer), 2)
 
             def superseded_inventory():
@@ -1857,15 +1857,53 @@ class PublisherTests(unittest.TestCase):
 
             plugin.handle_joymax(0xB034, bought((13,), 6))
             with patch.object(plugin, "inventory_slots", side_effect=superseded_inventory):
-                plugin.npc_purchases.flush()
+                plugin.shop_purchases.flush()
             self.assertEqual(len(plugin.event_buffer), 2)
             plugin.handle_joymax(0xB034, bought((13,), 6))
             plugin.joined_game()
             plugin.active_game_frame = (scope, int(time.time()))
-            plugin.npc_purchases.flush()
+            plugin.shop_purchases.flush()
             plugin.handle_joymax(0xB034, bought((13,), 6))
             plugin.CONFIG.write_text(json.dumps(self.config))
-            plugin.npc_purchases.flush()
+            plugin.shop_purchases.flush()
+            self.assertEqual(len(plugin.event_buffer), 2)
+
+    def test_token_and_item_mall_purchase_slots_use_their_own_native_layouts(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        config = dict(self.config, item_watch_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        plugin.active_config = config
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        plugin.active_game_frame = (scope, int(time.time()))
+        bag = [None] * 17
+        bag[13] = {"model": 731, "name": "Native scroll", "quantity": 4}
+        bag[14] = {"model": 739, "name": "Native item", "quantity": 1}
+        bag[15] = {"model": 739, "name": "Native item", "quantity": 1}
+        plugin.get_inventory.return_value = {"size": len(bag), "items": bag}
+
+        def token_purchase(token_slot=16):
+            return b"\x01\x2b\x02\x00\x01\x0d" + struct.pack("<HBBHI", 3, 1, token_slot, 0, 101)
+
+        def mall_purchase(slots, rental, quantity=0):
+            header = b"\x01\x18" + struct.pack("<HBBBB", 583, 0, 1, 2, len(slots))
+            return header + bytes(slots) + struct.pack("<H", quantity) + rental
+
+        rentals = bytes(4) + struct.pack("<I", 1) + bytes(10)
+        with patch.object(plugin.phBot, "get_item", return_value=None, create=True):
+            self.assertTrue(plugin.handle_joymax(0xB034, token_purchase()))
+            self.assertTrue(plugin.handle_joymax(0xB034, mall_purchase((14, 15), rentals)))
+            plugin.shop_purchases.flush()
+            self.assertEqual([(e["kind"], e["amount"], e["label"]) for _, e, _ in plugin.event_buffer], [
+                ("item_purchase", 731, "Native scroll"), ("item_purchase", 739, "Native item"),
+            ])
+            for packet in (token_purchase()[:-1], token_purchase(13), token_purchase(255),
+                           mall_purchase((14, 15), rentals[:-1]), mall_purchase((14,), struct.pack("<I", 4)),
+                           mall_purchase((14,), rentals), mall_purchase((14, 14), bytes(8)),
+                           mall_purchase((14,), bytes(4), quantity=2)):
+                plugin.handle_joymax(0xB034, packet)
+                plugin.shop_purchases.flush()
             self.assertEqual(len(plugin.event_buffer), 2)
 
     def test_watched_stall_purchases_use_only_the_buyers_confirmed_slot(self):

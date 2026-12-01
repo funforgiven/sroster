@@ -126,7 +126,7 @@ For a vSRO server with a verified loot notice, put the party’s telemetry-selec
 
 ### Enable watched item acquisitions
 
-For a vSRO server with verified inventory, stall and exchange layouts, add each telemetry-selected character’s exact `server` and `name` to `item_watch_characters` in `Config/Sroster.json`. **Alerts → Items on my list** matches supported pickups, NPC shop purchases and buybacks, stall purchases and completed player trades. **History → Events** offers separate pickup, purchase and trade filters to viewers with current character access. [Pickup contract](docs/api.md#inventory-pickups) · [NPC shop contract](docs/api.md#items-purchased-from-npc-shops) · [Stall purchase contract](docs/api.md#items-purchased-from-player-stalls) · [Player exchange contract](docs/api.md#items-received-in-player-exchanges)
+For a vSRO server with verified inventory, stall and exchange layouts, add each telemetry-selected character’s exact `server` and `name` to `item_watch_characters` in `Config/Sroster.json`. **Alerts → Items on my list** matches supported pickups, shop and stall purchases, buybacks and completed player trades. The shop source covers supported NPC, token and item mall results. **History → Events** offers separate pickup, purchase and trade filters to viewers with current character access. [Pickup contract](docs/api.md#inventory-pickups) · [Shop contract](docs/api.md#items-purchased-from-npc-shops) · [Stall purchase contract](docs/api.md#items-purchased-from-player-stalls) · [Player exchange contract](docs/api.md#items-received-in-player-exchanges)
 
 ### Enable avatar inventory
 

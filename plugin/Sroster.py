@@ -4150,6 +4150,7 @@ gold_storage_moves = GoldStorageMoves()
 STALL_OPCODES = {0xB0B1, 0xB0B2, 0xB0B3, 0xB0BA, 0x30B7, 0x30B9}
 STALL_VISITOR_OPCODES = {0xB0B1, 0xB0B3, 0xB0B4, 0xB0B5, 0xB0BA, 0x30B7, 0x30B9}
 STALL_SLOTS = 10
+VSRO_RENT_PAYLOAD_BYTES = {0: 0, 1: 10, 2: 8, 3: 16}
 
 
 def read_vsro_listing_item(data, offset):
@@ -4164,7 +4165,7 @@ def read_vsro_item_record(data, offset, *, character_data=False):
         return None
     rent = int.from_bytes(data[offset:offset + 4], "little")
     if rent:
-        rent_bytes = {1: 10, 2: 8, 3: 16}.get(rent) if character_data else None
+        rent_bytes = VSRO_RENT_PAYLOAD_BYTES.get(rent) if character_data else None
         if rent_bytes is None:
             return None
         offset += rent_bytes
@@ -5031,11 +5032,13 @@ PARTY_PICKUP_TO_BAG = 0x1C
 PICKUP_OPERATIONS = {PICKUP_TO_BAG, PICKUP_TO_PET, PARTY_PICKUP_TO_BAG}
 NPC_BUY = 0x08
 NPC_BUYBACK = 0x22
-NPC_PURCHASE_BUFFER = 64
-NPC_PURCHASE_READBACK_SECONDS = 2
+NPC_TOKEN_BUY = 0x2B
+ITEM_MALL_BUY = 0x18
+SHOP_PURCHASE_BUFFER = 64
+SHOP_PURCHASE_READBACK_SECONDS = 2
 # These replies can change a confirmed destination before phBot is sampled.
-NPC_PURCHASE_INTERRUPTS = {0x3040, 0xB04C, 0x3087, 0xB0B4, 0xB508, 0xB509, 0xB50A}
-NpcPurchase = namedtuple("NpcPurchase", "session slots quantity at deadline")
+SHOP_PURCHASE_INTERRUPTS = {0x3040, 0xB04C, 0x3087, 0xB0B4, 0xB508, 0xB509, 0xB50A}
+ShopPurchase = namedtuple("ShopPurchase", "session slots quantity at deadline")
 
 
 def item_watch_enabled(config, me, locale):
@@ -5069,23 +5072,44 @@ def inventory_pickup(data):
     return item["model"], item["name"]
 
 
-def npc_purchase_slots(data):
-    # A normal buy lists every destination before its amount and four zero bytes.
-    if len(data) >= 12 and data[1] == NPC_BUY:
-        count = data[4]
-        if not count or len(data) != 11 + count or data[-4:] != bytes(4):
+def shop_purchase_slots(data):
+    if len(data) < 2:
+        return None
+    operation = data[1]
+    if operation in (NPC_BUY, NPC_TOKEN_BUY) and len(data) >= 8:
+        end = 5 + data[4]
+        slots = tuple(data[5:end])
+        quantity = int.from_bytes(data[end:end + 2], "little")
+        tail = data[end + 2:]
+        if operation == NPC_BUY and tail != bytes(4):
             return None
-        slots = tuple(data[5:5 + count])
-        quantity = int.from_bytes(data[-6:-4], "little")
-    elif len(data) == 6 and data[1] == NPC_BUYBACK and data[3] != 0xFF:
+        if operation == NPC_TOKEN_BUY and (len(tail) != 8 or not BAG_START <= tail[1] < 0xFE or tail[1] in slots):
+            return None
+    elif operation == NPC_BUYBACK and len(data) == 6 and data[3] != 0xFF:
         slots, quantity = (data[2],), int.from_bytes(data[4:], "little")
+    elif operation == ITEM_MALL_BUY and len(data) >= 10:
+        end = 8 + data[7]
+        if end + 2 > len(data):
+            return None
+        slots = tuple(data[8:end])
+        quantity = int.from_bytes(data[end:end + 2], "little") or 1
+        offset = end + 2
+        for _ in slots:
+            if offset + 4 > len(data):
+                return None
+            rent = VSRO_RENT_PAYLOAD_BYTES.get(int.from_bytes(data[offset:offset + 4], "little"))
+            if rent is None:
+                return None
+            offset += 4 + rent
+        if offset != len(data):
+            return None
     else:
         return None
-    if quantity and len(set(slots)) == len(slots) and all(BAG_START <= slot < 0xFE for slot in slots):
+    if slots and quantity and len(set(slots)) == len(slots) and all(BAG_START <= slot < 0xFE for slot in slots):
         return slots, quantity
 
 
-class NpcPurchases:
+class ShopPurchases:
     def __init__(self):
         self.lock = threading.Lock()
         self.pending = ()
@@ -5097,7 +5121,7 @@ class NpcPurchases:
     def capture(self, frame, data):
         if not isinstance(data, (bytes, bytearray)) or data[:1] != b"\x01":
             return
-        destinations = npc_purchase_slots(data)
+        destinations = shop_purchase_slots(data)
         session = item_watch_session(frame) if destinations is not None else None
         if session is None:
             if self.pending:
@@ -5107,8 +5131,8 @@ class NpcPurchases:
         now = time.monotonic()
         with self.lock:
             pending = tuple(entry for entry in self.pending if entry.session == session and entry.deadline > now)
-            entry = NpcPurchase(session, slots, quantity, int(time.time()), now + NPC_PURCHASE_READBACK_SECONDS)
-            self.pending = (*pending[-(NPC_PURCHASE_BUFFER - 1):], entry)
+            entry = ShopPurchase(session, slots, quantity, int(time.time()), now + SHOP_PURCHASE_READBACK_SECONDS)
+            self.pending = (*pending[-(SHOP_PURCHASE_BUFFER - 1):], entry)
 
     def flush(self):
         pending = self.pending
@@ -5160,7 +5184,7 @@ class NpcPurchases:
             return model, name
 
 
-npc_purchases = NpcPurchases()
+shop_purchases = ShopPurchases()
 
 
 class ExchangeAcquisitions:
@@ -6145,8 +6169,8 @@ def handle_joymax(opcode, data):
         return True
     if game_loading:
         return True
-    if npc_purchases.pending and opcode in NPC_PURCHASE_INTERRUPTS:
-        npc_purchases.reset()
+    if shop_purchases.pending and opcode in SHOP_PURCHASE_INTERRUPTS:
+        shop_purchases.reset()
     frame = active_game_frame
     if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
                   ENTITY_MOVE, ENTITY_STOP, ENTITY_GAIT, ENTITY_SPEED, ENTITY_RIDE, ENTITY_EQUIP, ENTITY_UNEQUIP):
@@ -6156,8 +6180,8 @@ def handle_joymax(opcode, data):
             academy_notice.capture(opcode, data)
     elif opcode == 0xB034:
         avatar_inventory.capture_move(data)
-        if npc_purchases.pending or (active_config and active_config.get("item_watch_characters")):
-            npc_purchases.capture(frame, data)
+        if shop_purchases.pending or (active_config and active_config.get("item_watch_characters")):
+            shop_purchases.capture(frame, data)
         if frame is not None:
             gold_storage_moves.capture((frame[0], game_epoch), data)
             if (isinstance(data, (bytes, bytearray)) and len(data) >= 2
@@ -6335,7 +6359,7 @@ def disconnected():
                              kwargs={"expected_credential": scope[-1]}, daemon=True).start()
     game_epoch += 1
     game_loading = True
-    npc_purchases.reset()
+    shop_purchases.reset()
     chat_capture.reset()
     avatar_inventory.reset()
     native_vip.reset()
@@ -6358,7 +6382,7 @@ def connected():
     disconnect_request = None
     game_epoch += 1
     game_loading = True
-    npc_purchases.reset()
+    shop_purchases.reset()
     chat_capture.reset()
     avatar_inventory.reset()
     native_vip.reset()
@@ -6376,7 +6400,7 @@ def joined_game():
     global disconnect_request
     disconnect_request = None
     game_epoch += 1
-    npc_purchases.reset()
+    shop_purchases.reset()
     chat_capture.reset()
     avatar_inventory.reset()
     native_vip.reset()
@@ -6397,7 +6421,7 @@ def teleported():
     gold_location_epoch += 1
     stall_sales.close()
     stall_purchases.reset()
-    npc_purchases.reset()
+    shop_purchases.reset()
     exchange_acquisitions.reset()
     nearby_spawns.reset()
 
@@ -9198,7 +9222,7 @@ def event_loop():
         disconnect_request = None
     check_native_transitions()
     guild_invite.tick()
-    npc_purchases.flush()
+    shop_purchases.flush()
     try:
         if profile_writer.tick():
             return
