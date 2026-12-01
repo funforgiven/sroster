@@ -173,6 +173,8 @@ News, Changelog and first-visit page guides are outside Sroster’s parity scope
 
 The local production build passed the navigation and locale tests. Signed-out and signed-in browser fixtures confirmed the removed links, content and guide controls are absent. Legacy URLs use the existing page fallbacks. The API returned 404 for all seven retired endpoints, and all 56 database tests and the roster Next steps test passed.
 
+The roster’s separate Next steps card is also retired. A populated roster opens directly to the dashboard panels. The empty roster links to Installations. Older clients can still use the dismissal endpoint.
+
 #### Feedback — 2026-12-01
 
 Sroster’s footer opens the six-category form with the current pathname and blank optional contact. Schema v49 adds the private inbox, durable receipts and a UUID-only login continuation for reviewer links. The submission text and contact stay in the inbox. A configured Discord webhook receives a reviewer-only link. The optional destination remains unset for this implementation pass. Verify form validation and focus, query and fragment exclusion, cancellation, a lost-response retry, reviewer access from a new sign-in, account export and deletion, and disposable Discord delivery including rate limits and snapshot restore. [Feedback API](docs/api.md#feedback)

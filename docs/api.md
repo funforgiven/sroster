@@ -734,7 +734,9 @@ The iSRO adapter applies to enrolled characters on phBot locale 18. Use `vip_log
 
 `POST /v1/report` accepts `vip: {game_session,observed_at,period_ends_at,source:"isro_login_unix"}` under a current game session and linked account. `observed_at` is a positive Unix time no later than the report, and `period_ends_at` is a Unix date or explicit null. The private roster, WebSocket and character detail project `vip: {observed_at,period_ends_at,source}`. Null is inactive and an omitted object is unavailable. The countdown is separate from Premium Gold Time. Public profiles omit the VIP field.
 
-### Roster next steps
+### Legacy roster next steps
+
+The current web app omits the Next steps card. Previously loaded clients can still read or dismiss it.
 
 `GET /api/preferences/next-steps` returns `{"dismissed":false}` for a signed-in player who has yet to dismiss the roster’s Next steps card. `POST /api/preferences/next-steps/dismiss` requires CSRF and an unlocked session, takes no parameters and returns `{"dismissed":true}`. Retries keep the original dismissal time. All sessions of that player read the same state. The account export includes the saved dismissal time as Unix seconds and account deletion removes the row.
 
