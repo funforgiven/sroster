@@ -41,6 +41,7 @@ import { scheduleClock, scheduleCopy, schedulePreset, scheduleRecurrence, weekda
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "../src/lib/sharing-copy.ts";
 import { statisticsCopy } from "../src/lib/statistics-copy.ts";
 import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-format.ts";
+import { hudCopy, monsterRankCopy } from "../src/world3d/hud-copy.ts";
 import { viewerSettingsCopy } from "../src/world3d/settings-copy.ts";
 
 function placeholders(message: string) {
@@ -59,6 +60,21 @@ test("3D settings translate tab labels, graphics support, help and duration plac
   assert.equal(t("graphicsQuality"), "Grafik kalitesi");
   assert.equal(t("minutes", { count: "15" }), "15 dakika");
   assert.equal(copyFor(viewerSettingsCopy, "pt-BR")("noWebgl"), "WebGL2 indisponível");
+});
+
+test("3D HUD captions and native rank mappings cover every language", () => {
+  for (const dictionary of [hudCopy, monsterRankCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, Object.keys(localeNames).length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  assert.equal(copyFor(hudCopy, "es")("destinationCount", { count: "2" }), "2 destinos");
+  assert.equal(copyFor(hudCopy, "de")("experience", { percent: "12,50 %" }), "Erfahrung 12,50 %");
+  assert.equal(copyFor(monsterRankCopy, "pt-BR")("party_giant"), "Gigante de grupo");
 });
 
 test("schedule copy localizes recurrence and display times while keeping ISO days and the draft time", () => {

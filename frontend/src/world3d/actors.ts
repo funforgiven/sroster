@@ -427,7 +427,7 @@ export class ActorSystem {
       id,
       kind: isSelf ? "character" : isParty ? "party" : "player",
       name: actor.name,
-      subtitle: actor.guild ? `<${actor.guild}>` : isReal ? "Real equipment" : "Approximate gear",
+      guild: actor.guild,
       level: actor.level,
       hp: actor.hp,
       hp_max: actor.hp_max,
@@ -539,7 +539,7 @@ export class ActorSystem {
       id,
       kind: "monster",
       name: monster.name,
-      subtitle: kind !== "normal" ? kind.replace("_", " ") : "Monster",
+      monster_rank: kind,
       level: monster.level,
       hp: monster.hp,
       hp_max: monster.hp_max,
@@ -602,7 +602,6 @@ export class ActorSystem {
       id,
       kind: "npc",
       name: npc.name,
-      subtitle: npc.stall ? "Stall (view only)" : "NPC (view only)",
       stall: Boolean(npc.stall),
     };
     body.traverse((obj) => {
@@ -659,7 +658,7 @@ export class ActorSystem {
       id,
       kind: "pet",
       name: pet.name,
-      subtitle: pet.kind ? `${pet.kind} pet` : "Summoned pet",
+      pet_kind: pet.kind,
       hp: pet.hp,
       hp_max: pet.hp_max,
     };
@@ -718,7 +717,7 @@ export class ActorSystem {
       id,
       kind: "drop",
       name: drop.plus ? `${drop.name} (+${drop.plus})` : drop.name,
-      subtitle: drop.can_pick === false ? "Pickup unavailable" : "Ground drop",
+      pickup_available: drop.can_pick,
     };
     body.traverse((obj) => {
       obj.userData.pick = { kind: "entity", entity: selection };

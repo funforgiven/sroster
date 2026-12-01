@@ -441,7 +441,6 @@ export class World3dEngine {
           id: `tp:${tp.source_id}`,
           kind: "teleport",
           name: tp.name,
-          subtitle: tp.destinations.length > 0 ? `${tp.destinations.length} destinations` : "Teleport gate",
           teleport: tp,
         });
         this.callbacks.onTeleportClick(tp);

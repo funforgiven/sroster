@@ -363,7 +363,10 @@ export interface SelectedEntity3d {
   id: string;
   kind: "character" | "party" | "player" | "monster" | "npc" | "pet" | "drop" | "teleport";
   name: string;
-  subtitle?: string;
+  guild?: string | null;
+  monster_rank?: string | null;
+  pet_kind?: string | null;
+  pickup_available?: boolean | null;
   level?: number | null;
   hp?: number | null;
   hp_max?: number | null;

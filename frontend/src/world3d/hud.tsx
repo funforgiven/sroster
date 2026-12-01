@@ -15,6 +15,9 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { useCopy, useLocale, type Locale } from "../lib/locale";
+import { RequestErrorText } from "../request-error-text";
+import { hudCopy, monsterRankCopy } from "./hud-copy";
 import type {
   Scene3dSnapshot,
   SelectedEntity3d,
@@ -28,16 +31,12 @@ function pct(value: number | null | undefined, max: number | null | undefined): 
   return Math.max(0, Math.min(100, (value / max) * 100));
 }
 
-function formatNum(value: number | null | undefined): string {
-  return typeof value === "number" && Number.isFinite(value) ? Math.round(value).toLocaleString() : "—";
-}
-
-function formatDuration(seconds: number | null | undefined): string | null {
+function formatDuration(seconds: number | null | undefined, locale: Locale): string | null {
   if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return null;
   const s = Math.ceil(seconds);
-  if (s >= 3600) return `${Math.floor(s / 3600)}h`;
-  if (s >= 60) return `${Math.floor(s / 60)}m`;
-  return `${s}s`;
+  const unit = s >= 3600 ? "hour" : s >= 60 ? "minute" : "second";
+  const count = s >= 3600 ? Math.floor(s / 3600) : s >= 60 ? Math.floor(s / 60) : s;
+  return count.toLocaleString(locale, { style: "unit", unit, unitDisplay: "narrow" });
 }
 
 export function World3dHud({
@@ -93,6 +92,11 @@ export function World3dHud({
   onUseTeleport: (teleport: Teleport3d, destination: TeleportLink3d) => void;
   onDismissTip: (tip: "controls" | "appearance", permanent: boolean) => void;
 }) {
+  const locale = useLocale();
+  const t = useCopy(hudCopy);
+  const rank = useCopy(monsterRankCopy);
+  const formatNum = (value: number | null | undefined) =>
+    typeof value === "number" && Number.isFinite(value) ? Math.round(value).toLocaleString(locale) : "—";
   const ch = snapshot.character;
   const buffs = ch.buffs ?? [];
   const hpPct = pct(ch.hp, ch.hp_max);
@@ -114,7 +118,6 @@ export function World3dHud({
           level: snapshot.target.level,
           hp: snapshot.target.hp,
           hp_max: snapshot.target.hp_max,
-          subtitle: snapshot.target.kind,
         }
       : null);
 
@@ -122,18 +125,39 @@ export function World3dHud({
   const showAppearanceTip = !settings.dismissed_tips.appearance && !sessionDismissedTips.appearance;
 
   const statusTone = !ch.online ? "warn" : ch.dead ? "danger" : ch.botting ? "ok" : "primary";
-  const statusLabel = !ch.online ? "Offline" : ch.dead ? "Dead" : ch.botting ? "Botting" : "Manual";
+  const statusLabel = t(!ch.online ? "offline" : ch.dead ? "dead" : ch.botting ? "botting" : "manual");
+  const xp = (xpPct / 100).toLocaleString(locale, {
+    style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2,
+  });
+
+  function targetCaption(target: SelectedEntity3d) {
+    if (typeof target.level === "number") return t("level", { level: formatNum(target.level) });
+    if (target.guild) return `<${target.guild}>`;
+    if (target.appearance) return t(target.appearance === "real" ? "realGear" : "approximate");
+    if (target.teleport?.destinations.length) {
+      const count = target.teleport.destinations.length;
+      return t(count === 1 ? "oneDestination" : "destinationCount", { count: formatNum(count) });
+    }
+    if (target.kind === "npc" && target.stall) return t("stall");
+    if (target.kind === "drop" && target.pickup_available === false) return t("pickupUnavailable");
+    if (target.kind === "pet" && target.pet_kind) return `${t("pet")} · ${target.pet_kind}`;
+    const monsterRank = target.monster_rank;
+    if (monsterRank && monsterRank !== "normal") {
+      return Object.hasOwn(monsterRankCopy, monsterRank) ? rank(monsterRank as keyof typeof monsterRankCopy) : monsterRank;
+    }
+    return t(target.kind === "character" ? "self" : target.kind);
+  }
 
   return (
     <div className="world3d-hud-layer">
       {/* Top Left: Character Vitals, Buff Icons & FPS */}
       <div className="world3d-hud-tl">
         {settings.show_character_hud && (
-          <section className="world3d-char-hud" aria-label="Character status">
+          <section className="world3d-char-hud" aria-label={t("characterStatus")}>
             <div className="world3d-char-head">
               <div className="world3d-char-identity">
                 <strong className="world3d-char-name">{ch.name}</strong>
-                {typeof ch.level === "number" && <span className="world3d-char-level">Lv {ch.level}</span>}
+                {typeof ch.level === "number" && <span className="world3d-char-level">{t("level", { level: formatNum(ch.level) })}</span>}
               </div>
               <span className="badge" data-tone={statusTone} data-dot>
                 {statusLabel}
@@ -141,7 +165,7 @@ export function World3dHud({
             </div>
             <div className="world3d-vital-bars">
               <div className="world3d-vital-row">
-                <span className="world3d-vital-tag">HP</span>
+                <span className="world3d-vital-tag">{t("hp")}</span>
                 <div className="world3d-bar" data-kind="hp">
                   <span className="world3d-bar-fill" style={{ width: `${hpPct}%` }} aria-hidden="true" />
                   <span className="world3d-bar-text">
@@ -150,7 +174,7 @@ export function World3dHud({
                 </div>
               </div>
               <div className="world3d-vital-row">
-                <span className="world3d-vital-tag">MP</span>
+                <span className="world3d-vital-tag">{t("mp")}</span>
                 <div className="world3d-bar" data-kind="mp">
                   <span className="world3d-bar-fill" style={{ width: `${mpPct}%` }} aria-hidden="true" />
                   <span className="world3d-bar-text">
@@ -163,9 +187,9 @@ export function World3dHud({
         )}
 
         {settings.show_buffs && buffs.length > 0 && (
-          <ul className="world3d-buffs" aria-label="Active buffs">
+          <ul className="world3d-buffs" aria-label={t("buffs")}>
             {buffs.map((buff, idx) => {
-              const rem = formatDuration(buff.remaining_seconds);
+              const rem = formatDuration(buff.remaining_seconds, locale);
               return (
                 <li
                   key={`${buff.id ?? buff.name}-${idx}`}
@@ -183,34 +207,34 @@ export function World3dHud({
         )}
 
         {settings.show_fps && (
-          <output className="world3d-fps-badge" aria-label="Frames per second">
-            {fps} FPS
+          <output className="world3d-fps-badge" aria-label={t("fpsLabel")}>
+            {t("fps", { count: formatNum(fps) })}
           </output>
         )}
       </div>
 
       {/* Top Center: Selected Target & Teleport Picker */}
       {settings.show_selected_target && activeTarget && (
-        <section className="world3d-target-hud" aria-label="Selected target">
+        <section className="world3d-target-hud" aria-label={t("selectedTarget")}>
           <div className="world3d-target-head">
             <div>
               <strong>{activeTarget.name}</strong>
               <span className="world3d-target-sub">
-                {typeof activeTarget.level === "number" ? `Lv ${activeTarget.level}` : activeTarget.subtitle ?? activeTarget.kind}
+                {targetCaption(activeTarget)}
               </span>
             </div>
             <div className="world3d-target-badges">
               {activeTarget.appearance === "approximate" && (
-                <span className="badge" data-tone="warn">Approximate gear</span>
+                <span className="badge" data-tone="warn">{t("approximate")}</span>
               )}
               {(activeTarget.kind === "npc" || activeTarget.stall) && (
-                <span className="badge">View only</span>
+                <span className="badge">{t("viewOnly")}</span>
               )}
               {selected && (
                 <button
                   type="button"
                   className="world3d-icon-btn"
-                  aria-label="Clear target"
+                  aria-label={t("clearTarget")}
                   onClick={onClearSelected}
                 >
                   <X size={13} />
@@ -234,17 +258,17 @@ export function World3dHud({
 
           {activeTarget.kind === "npc" && (
             <p className="world3d-target-note">
-              NPC and stall interactions are not supported in the 3D viewer.
+              {t("npcHelp")}
             </p>
           )}
 
           {activeTarget.kind === "teleport" && activeTarget.teleport && (
             <div className="world3d-teleport-box">
               {activeTarget.teleport.destinations.length === 0 ? (
-                <p className="world3d-target-note">No teleport destinations reported for this gate.</p>
+                <p className="world3d-target-note">{t("noDestinations")}</p>
               ) : (
                 <>
-                  <div className="world3d-teleport-list" role="group" aria-label="Teleport destinations">
+                  <div className="world3d-teleport-list" role="group" aria-label={t("destinations")}>
                     {activeTarget.teleport.destinations.map((dest) => (
                       <Button
                         key={dest.id}
@@ -255,17 +279,13 @@ export function World3dHud({
                         onClick={() => onUseTeleport(activeTarget.teleport!, dest)}
                       >
                         {dest.name}
-                        {typeof dest.gold === "number" && dest.gold > 0 ? ` (${dest.gold.toLocaleString()}g)` : ""}
+                        {typeof dest.gold === "number" && dest.gold > 0 ? ` (${t("gold", { count: formatNum(dest.gold) })})` : ""}
                       </Button>
                     ))}
                   </div>
                   {(!snapshot.capabilities.can_teleport || locked) && (
                     <p className="world3d-target-note">
-                      {locked
-                        ? "Unlock your PIN to use teleports."
-                        : snapshot.access === "read"
-                          ? "Gameplay access is required to use teleports."
-                          : "Teleport control is unavailable for this character."}
+                      {t(locked ? "unlockTeleport" : snapshot.access === "read" ? "teleportAccess" : "teleportUnavailable")}
                     </p>
                   )}
                 </>
@@ -276,12 +296,12 @@ export function World3dHud({
       )}
 
       {/* Top Right: 3D Toolbar */}
-      <div className="world3d-toolbar" role="toolbar" aria-label="3D viewer controls">
+      <div className="world3d-toolbar" role="toolbar" aria-label={t("controls")}>
         <button
           type="button"
           className="world3d-tool-btn"
-          aria-label="Zoom in"
-          title="Zoom in (+)"
+          aria-label={t("zoomIn")}
+          title={t("zoomInHint")}
           onClick={onZoomIn}
         >
           <ZoomIn size={15} />
@@ -289,8 +309,8 @@ export function World3dHud({
         <button
           type="button"
           className="world3d-tool-btn"
-          aria-label="Zoom out"
-          title="Zoom out (−)"
+          aria-label={t("zoomOut")}
+          title={t("zoomOutHint")}
           onClick={onZoomOut}
         >
           <ZoomOut size={15} />
@@ -298,10 +318,10 @@ export function World3dHud({
         <button
           type="button"
           className="world3d-tool-btn"
-          aria-label="Character inventory (I)"
+          aria-label={t("inventoryShortcut")}
           aria-pressed={inventoryOpen}
           data-active={inventoryOpen || undefined}
-          title="Character inventory (I)"
+          title={t("inventoryShortcut")}
           onClick={onToggleInventory}
         >
           <Backpack size={15} />
@@ -309,10 +329,10 @@ export function World3dHud({
         <button
           type="button"
           className="world3d-tool-btn"
-          aria-label="Pet inventory"
+          aria-label={t("petInventory")}
           aria-pressed={petOpen}
           data-active={petOpen || undefined}
-          title={snapshot.capabilities.has_pet_bag ? "Pet inventory (P)" : "Pet inventory (no summoned bag)"}
+          title={t(snapshot.capabilities.has_pet_bag ? "petShortcut" : "petUnavailable")}
           onClick={onTogglePet}
         >
           <PawPrint size={15} />
@@ -321,10 +341,10 @@ export function World3dHud({
           <button
             type="button"
             className="world3d-tool-btn"
-            aria-label={expanded ? "Back into page" : "Expand over page"}
+            aria-label={t(expanded ? "backIntoPage" : "expandOverPage")}
             aria-pressed={expanded}
             data-active={expanded || undefined}
-            title={expanded ? "Back into page" : "Expand over page"}
+            title={t(expanded ? "backIntoPage" : "expandOverPage")}
             onClick={onToggleExpand}
           >
             {expanded ? <Shrink size={15} /> : <Expand size={15} />}
@@ -333,10 +353,10 @@ export function World3dHud({
         <button
           type="button"
           className="world3d-tool-btn"
-          aria-label={fullscreen ? "Exit full screen" : "Full screen"}
+          aria-label={t(fullscreen ? "exitFullscreen" : "fullscreen")}
           aria-pressed={fullscreen}
           data-active={fullscreen || undefined}
-          title={fullscreen ? "Exit full screen" : "Full screen"}
+          title={t(fullscreen ? "exitFullscreen" : "fullscreen")}
           onClick={onToggleFullscreen}
         >
           {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
@@ -344,14 +364,14 @@ export function World3dHud({
         <button
           type="button"
           className="world3d-tool-btn world3d-tool-btn-label"
-          aria-label="Effects settings"
+          aria-label={t("effectsSettings")}
           aria-pressed={settingsOpen}
           data-active={settingsOpen || undefined}
-          title="Effects and display settings"
+          title={t("effectsDisplay")}
           onClick={onToggleSettings}
         >
           <SlidersHorizontal size={14} />
-          <span>Effects</span>
+          <span>{t("effects")}</span>
         </button>
         {detached ? (
           <Link
@@ -359,17 +379,17 @@ export function World3dHud({
             params={{ id: String(ch.id) }}
             search={{ panel: "map" }}
             className="world3d-tool-btn world3d-tool-btn-label"
-            title="Return to character Map & 3D"
+            title={t("returnCharacter")}
           >
             <ArrowLeft size={14} />
-            <span>Character</span>
+            <span>{t("character")}</span>
           </Link>
         ) : (
           <button
             type="button"
             className="world3d-tool-btn"
-            aria-label="Open in its own window"
-            title="Open in its own window"
+            aria-label={t("openWindow")}
+            title={t("openWindow")}
             onClick={onOpenDetached}
           >
             <ExternalLink size={15} />
@@ -381,7 +401,7 @@ export function World3dHud({
       <div className="world3d-hud-bottom">
         {statusMessage && (
           <div className="world3d-status-toast" role="status" data-tone={statusMessage.tone}>
-            {statusMessage.text}
+            {statusMessage.tone === "danger" ? <RequestErrorText error={statusMessage.text} /> : statusMessage.text}
           </div>
         )}
 
@@ -390,7 +410,7 @@ export function World3dHud({
             {showControlsTip && (
               <div className="world3d-tip-banner" role="note">
                 <span>
-                  Drag to turn, scroll to zoom. Click ground to walk when the bot is stopped, or click a glowing teleport gate to travel.
+                  {t("controlTip")}
                 </span>
                 <div className="world3d-tip-actions">
                   <button
@@ -398,12 +418,12 @@ export function World3dHud({
                     className="world3d-tip-link"
                     onClick={() => onDismissTip("controls", true)}
                   >
-                    Don&apos;t show again
+                    {t("dontShow")}
                   </button>
                   <button
                     type="button"
                     className="world3d-icon-btn"
-                    aria-label="Dismiss controls tip"
+                    aria-label={t("dismissControl")}
                     onClick={() => onDismissTip("controls", false)}
                   >
                     <X size={13} />
@@ -414,7 +434,7 @@ export function World3dHud({
             {showAppearanceTip && (
               <div className="world3d-tip-banner" role="note">
                 <span>
-                  Nearby unshared players use approximate appearance from race and skill. NPCs and stalls are view-only, and the 3D scene is silent.
+                  {t("appearanceTip")}
                 </span>
                 <div className="world3d-tip-actions">
                   <button
@@ -422,12 +442,12 @@ export function World3dHud({
                     className="world3d-tip-link"
                     onClick={() => onDismissTip("appearance", true)}
                   >
-                    Don&apos;t show again
+                    {t("dontShow")}
                   </button>
                   <button
                     type="button"
                     className="world3d-icon-btn"
-                    aria-label="Dismiss appearance notice"
+                    aria-label={t("dismissAppearance")}
                     onClick={() => onDismissTip("appearance", false)}
                   >
                     <X size={13} />
@@ -439,7 +459,7 @@ export function World3dHud({
         )}
 
         {settings.show_experience_bar && (
-          <div className="world3d-exp-bar" aria-label={`Experience ${xpPct.toFixed(2)}%`}>
+          <div className="world3d-exp-bar" aria-label={t("experience", { percent: xp })}>
             <div className="world3d-exp-segments" aria-hidden="true">
               {Array.from({ length: 10 }, (_, idx) => {
                 const segStart = idx * 10;
@@ -451,21 +471,18 @@ export function World3dHud({
                 );
               })}
             </div>
-            <span className="world3d-exp-label">EXP {xpPct.toFixed(2)}%</span>
+            <span className="world3d-exp-label">{t("experienceShort", { percent: xp })}</span>
           </div>
         )}
 
         <div className="world3d-coord-strip">
           <span>
-            Drag to turn, scroll to zoom · {Math.round(ch.x)}, {Math.round(ch.y)}
-            {ch.zone ? ` · ${ch.zone}` : ` · Region ${ch.region}`}
+            {t("dragZoom")} · X {formatNum(ch.x)} · Y {formatNum(ch.y)}
+            {ch.zone ? ` · ${ch.zone}` : ch.region != null ? ` · ${t("region", { id: String(ch.region) })}` : null}
           </span>
           <span className="world3d-asset-pill">
-            {snapshot.assets.source === "configured"
-              ? "Client assets"
-              : snapshot.assets.source === "publisher"
-                ? "phBot assets"
-                : "Procedural terrain"}
+            {t(snapshot.assets.source === "configured" ? "clientAssets" :
+              snapshot.assets.source === "publisher" ? "publisherAssets" : "procedural")}
           </span>
         </div>
       </div>

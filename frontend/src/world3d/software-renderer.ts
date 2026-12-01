@@ -4,7 +4,9 @@ import {
   characterSightDistance,
   gameToScene,
   isCaveRegion,
+  NATIVE_TO_WORLD,
   placedObjectPosition,
+  terrainPlaneAt,
 } from "./coordinates";
 import type { TerrainSystem } from "./terrain";
 import type {
@@ -226,16 +228,26 @@ export class Software3dFallback {
         let r: number;
         let g: number;
         let bl: number;
+        const wx = (a.wx + c.wx) / 2;
+        const wy = (a.wy + c.wy) / 2;
+        const plane = terrainPlaneAt(regionBundle, wx, wy);
+        const surface = terrain.sampleSurfaceColor(wx, wy);
         if (isCave) {
           r = 56 + avgH * 2;
           g = 62 + avgH * 2;
           bl = 74 + avgH * 2;
-        } else if (avgH < -0.9) {
+        } else if (plane?.water_type === 0 ? avgH + anchor.z <= plane.height * NATIVE_TO_WORLD : !regionBundle && avgH < -0.9) {
           // Water basin / shore
           const wave = Math.sin(elapsed * 2.2 + a.wx * 0.25) * (settings.water_detail === "high" ? 10 : 4);
           r = (settings.water_reflection ? 48 : 34) + wave;
           g = (settings.water_reflection ? 118 : 96) + wave;
           bl = (settings.water_reflection ? 168 : 138) + wave;
+        } else if (plane?.water_type === 1 && avgH + anchor.z <= plane.height * NATIVE_TO_WORLD + 0.05) {
+          [r, g, bl] = [179, 210, 222];
+        } else if (surface) {
+          [r, g, bl] = surface;
+        } else if (regionBundle?.area === "outdoor") {
+          [r, g, bl] = [159, 159, 159];
         } else if (slope > 1.2 || avgH > 3.2) {
           // Rocky ridge
           r = 128 + avgH * 3;
@@ -374,7 +386,6 @@ export class Software3dFallback {
           id: `tp:${tp.source_id}`,
           kind: "teleport",
           name: tp.name,
-          subtitle: tp.destinations.length > 0 ? `${tp.destinations.length} destinations` : "Teleport gate",
           teleport: tp,
         },
       });
@@ -434,7 +445,7 @@ export class Software3dFallback {
           hp_max: actor.hp_max,
           appearance: actor.appearance,
           stall: actor.stall,
-          subtitle: kind === "character" ? "You" : kind === "party" ? "Party member" : "Nearby player",
+          guild: actor.guild,
         },
       });
 
@@ -517,7 +528,7 @@ export class Software3dFallback {
           level: mob.level,
           hp: mob.hp,
           hp_max: mob.hp_max,
-          subtitle: mob.kind ?? "Monster",
+          monster_rank: mob.kind,
         },
       });
       drawables.push({
@@ -562,7 +573,6 @@ export class Software3dFallback {
           kind: "npc",
           name: npc.name,
           stall: Boolean(npc.stall),
-          subtitle: npc.stall ? "Stall (view only)" : "NPC (view only)",
         },
       });
       drawables.push({
