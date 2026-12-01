@@ -1837,7 +1837,7 @@ def social_snapshot(me, party, native_players=UNREAD_PLAYERS):
     guild = optional_read("get_guild") if joined_guild else {}
     union = optional_read("get_guild_union") if joined_guild else {}
     zones = {}
-    return {
+    observations = {
         "party": social_rows(party, 32, lambda row: party_member(row, me, zones)),
         "guild": social_rows(guild, 256, lambda row: guild_member(row, zones)),
         "guild_union": social_rows(union, 64, lambda row: {
@@ -1851,6 +1851,9 @@ def social_snapshot(me, party, native_players=UNREAD_PLAYERS):
         "players": players_observation(me, party, native_players),
         "taxi": taxi_passengers(optional_read("get_taxi")),
     }
+    if observations["guild"] and (locale := native_pick_locale(me)) is not None:
+        observations["game_locale"] = locale
+    return observations
 
 
 def guild_container(me, native, rarities=None):

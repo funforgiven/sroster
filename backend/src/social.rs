@@ -41,11 +41,35 @@ struct GuildMember {
     authority: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     role: Option<GuildRole>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authorities: Option<GuildAuthorities>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum GuildRole { Master, Member }
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GuildAuthorities {
+    join: bool,
+    withdraw: bool,
+    union: bool,
+    storage: bool,
+    notice: bool,
+}
+
+impl GuildAuthorities {
+    fn from_vsro(mask: u32) -> Self {
+        Self {
+            join: mask & 0x01 != 0,
+            withdraw: mask & 0x02 != 0,
+            union: mask & 0x04 != 0,
+            storage: mask & 0x08 != 0,
+            notice: mask & 0x10 != 0,
+        }
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -125,6 +149,8 @@ impl Players {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Observations {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    game_locale: Option<u8>,
     party: Option<Vec<PartyMember>>,
     guild: Option<Vec<GuildMember>>,
     guild_union: Option<Vec<UnionGuild>>,
@@ -135,7 +161,7 @@ struct Observations {
 
 impl Observations {
     fn valid(&self) -> bool {
-        valid_roster(&self.party, 32, |m| m.name.as_str(), |m| {
+        self.game_locale != Some(0) && valid_roster(&self.party, 32, |m| m.name.as_str(), |m| {
             let has_region = m.position.as_ref().and_then(|p| p.region).is_some_and(|region| region > 0);
             m.guild.as_deref().is_none_or(|guild| label(guild,120))
                 && m.hp.is_none_or(|hp| hp <= 10) && m.mp.is_none_or(|mp| mp <= 10)
@@ -144,7 +170,7 @@ impl Observations {
                 && m.zone.as_deref().is_none_or(|zone| has_region && label(zone, 120))
                 && m.distance.is_none_or(|distance| has_region && (0.0..=3_000_000.0).contains(&distance))
         }) && valid_roster(&self.guild, 256, |m| m.name.as_str(), |m| {
-            m.role.is_none() && (m.region.is_none() || m.online == Some(true))
+            m.role.is_none() && m.authorities.is_none() && (m.region.is_none() || m.online == Some(true))
                 && m.zone.as_deref().is_none_or(|zone| m.region.is_some_and(|region| region > 0) && label(zone, 120))
         })
             && valid_roster(&self.guild_union, 64, |g| g.name.as_str(), |g| g.master.as_deref().is_none_or(|name| label(name,120)))
@@ -161,6 +187,18 @@ impl Observations {
         if members.iter().any(|member| member.name == master) {
             for member in members {
                 member.role = Some(if member.name == master { GuildRole::Master } else { GuildRole::Member });
+            }
+        }
+    }
+
+    fn derive_guild_authorities(&mut self, has_guild: bool) {
+        const VSRO_LOCALE: u8 = 22;
+        if self.game_locale.take() != Some(VSRO_LOCALE) || !has_guild {
+            return;
+        }
+        if let Some(members) = self.guild.as_mut() {
+            for member in members {
+                member.authorities = member.authority.map(GuildAuthorities::from_vsro);
             }
         }
     }
@@ -244,6 +282,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         let mut observations = raw.map(|value| serde_json::from_str::<Observations>(&value)).transpose()
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Social observations unavailable."))?;
         if let Some(frame) = observations.as_mut() {
+            frame.derive_guild_authorities(guild.is_some());
             if let Some(guild) = guild {
                 frame.derive_guild_roles(&guild);
             }

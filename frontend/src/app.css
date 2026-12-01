@@ -928,8 +928,10 @@ body:has(.stream-page) {
 .trade-items-review { width: min(38rem, calc(100vw - 2rem)); }
 .trade-item-review-rows { max-block-size: 18rem; overflow: auto; overflow-wrap: anywhere; }
 .quest-notice { white-space: pre-wrap; overflow-wrap: anywhere; }
-.quest-details-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .25rem .8rem; }
-.quest-details-facts dd { margin: 0; overflow-wrap: anywhere; }
+:is(.quest-details-facts, .guild-authority-facts) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .25rem .8rem;
+}
+:is(.quest-details-facts, .guild-authority-facts) dd { margin: 0; overflow-wrap: anywhere; }
 
 .notes-composer {
   display: grid;

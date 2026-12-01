@@ -255,7 +255,7 @@ class PublisherTests(unittest.TestCase):
         self.assertNotEqual(first, self.plugin.collect(self.plugin.get_character_data())["game_session"])
 
     def test_social_snapshot_projects_native_rosters_and_omits_player_ids(self):
-        me = dict(self.plugin.get_character_data(), guild="Fixture")
+        me = dict(self.plugin.get_character_data(), guild="Fixture", locale=self.plugin.VSRO)
         self.plugin.get_party.return_value = {
             1: {"name":" Blade ","level":51,"hp_percent":4,"mp_percent":11,"player_id":0,"x":0,"y":0},
             2: {"name":"Bard","player_id":400,"region":-17,"x":60,"y":-20,"leader":True,"guild":"Fixture"},
@@ -281,6 +281,9 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(blade["mp"])
         self.assertFalse(observed["guild"][0]["online"])
         self.assertIsNone(observed["guild"][0]["region"])
+        self.assertEqual(observed["game_locale"], 22)
+        self.assertEqual(observed["guild"][0]["authority"], 2**32 - 1)
+        self.assertNotIn("authorities", observed["guild"][0])
         self.assertEqual(observed["guild_union"][0]["master"],"Master")
         self.assertEqual(observed["academy"],[{"name":"Apprentice","level":None,"online":True,"member_type":0}])
 

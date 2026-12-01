@@ -305,7 +305,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <SavedProfileSettings key={`${id}:${canWrite("attack")}`} {...gameplay("attack")} panel="trace" section="Options" />
       </div>;
       case "guild": return <div className="stack">
-        <GuildRoster key={id} id={id} name={typeof character.guild === "string" ? character.guild : undefined}
+        <GuildRoster key={`${id}:${character.guild ?? ""}`} id={id} name={typeof character.guild === "string" ? character.guild : undefined}
           canInvite={character.online ? character.guild_can_invite : undefined} />
         {canWrite("social") && <GuildInvite key={`invite:${id}`} id={id} csrf={csrf} character={character} />}
         {canWrite("social") && canUseItems && <GuildDonation key={`donation:${id}`} id={id} csrf={csrf} character={character} />}

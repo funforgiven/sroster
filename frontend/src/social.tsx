@@ -1,6 +1,8 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { Dialog } from "@base-ui/react/dialog";
+import { Menu } from "@base-ui/react/menu";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { useLocale } from "./lib/locale";
@@ -26,7 +28,12 @@ type GuildMember = Member & {
   zone?: string;
   donated_gp: number | null;
   authority: number | null;
+  authorities?: Record<(typeof guildAuthorityLabels)[number][0], boolean>;
 };
+const guildAuthorityLabels = [
+  ["join", "Join"], ["withdraw", "Withdraw"], ["union", "Union"],
+  ["storage", "Storage"], ["notice", "Notice"],
+] as const;
 type UnionGuild = Member & { count: number | null; master: string | null };
 type AcademyMember = Member & { online: boolean | null; member_type: number | null };
 type PlayerGear = Member & { model: number | null; degree: number | null; plus: number | null };
@@ -67,17 +74,19 @@ function SocialStatus({ result }: { result: ReturnType<typeof useSocial> }) {
   </p>;
 }
 
-function RosterTable<Row extends Member>({ rows, columns, nameLabel = "Name", nameCell, rowKey }: {
+function RosterTable<Row extends Member>({ rows, columns, nameLabel = "Name", nameCell, rowKey, onRowContextMenu }: {
   rows: Row[];
   columns: { label: string; value: (row: Row) => ReactNode }[];
   nameLabel?: string;
   nameCell?: (row: Row) => ReactNode;
   rowKey?: (row: Row, index: number) => string;
+  onRowContextMenu?: (event: MouseEvent<HTMLTableRowElement>, row: Row) => void;
 }) {
   return <div className="table-scroll">
     <table>
       <thead><tr><th scope="col">{nameLabel}</th>{columns.map((col) => <th key={col.label} scope="col">{col.label}</th>)}</tr></thead>
-      <tbody>{rows.map((row, index) => <tr key={rowKey ? rowKey(row, index) : row.name}>
+      <tbody>{rows.map((row, index) => <tr key={rowKey ? rowKey(row, index) : row.name}
+        onContextMenu={onRowContextMenu ? (event) => onRowContextMenu(event, row) : undefined}>
         <th scope="row">{nameCell ? nameCell(row) : row.name}</th>
         {columns.map((col) => <td key={col.label}>{col.value(row)}</td>)}
       </tr>)}</tbody>
@@ -201,12 +210,36 @@ export function PartyRoster({ id, compact = false, reportedCount, memberActions 
   </section>;
 }
 
+function GuildMemberMenu({ player, open, onOpenChange, onView }: {
+  player: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onView: (source: HTMLButtonElement | null) => void;
+}) {
+  const id = useId();
+  const source = useRef<HTMLButtonElement>(null);
+  return <Menu.Root open={open} triggerId={id} onOpenChange={onOpenChange} modal={false}>
+    <Menu.Trigger id={id} ref={source} className="item-name" aria-label={`Actions for ${player}`}>{player}</Menu.Trigger>
+    <Menu.Portal>
+      <Menu.Positioner className="theme-positioner" sideOffset={5}>
+        <Menu.Popup className="theme-menu" aria-label={`Guild member actions for ${player}`}>
+          <Menu.Item className="theme-menu-item" onClick={() => onView(source.current)}>View authority</Menu.Item>
+        </Menu.Popup>
+      </Menu.Positioner>
+    </Menu.Portal>
+  </Menu.Root>;
+}
+
 export function GuildRoster({ id, name, canInvite }: { id: string; name?: string; canInvite?: boolean }) {
   const [tab, setTab] = useState<"guild" | "guild_union">("guild");
+  const [menu, setMenu] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const authorityTrigger = useRef<HTMLButtonElement>(null);
   const result = useSocial(id);
   const frame = result.data;
   const guild = frame?.observations?.guild;
   const union = frame?.observations?.guild_union;
+  const member = tab === "guild" && !result.error ? guild?.find((row) => row.name === selected) : undefined;
   return <section className="panel">
     <h2>Guild{name && ` · ${name}`}</h2>
     {name && <p>Invitation authority: {canInvite === true ? "Allowed" : canInvite === false ? "Restricted" : "Unavailable"}</p>}
@@ -218,7 +251,16 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
     {!result.error && frame?.at != null && (tab === "guild" ? (
       guild == null ? <p>Guild information unavailable for this observation.</p>
       : guild.length === 0 ? <p>No guild members reported.</p>
-      : <RosterTable rows={guild} columns={[
+      : <RosterTable rows={guild} onRowContextMenu={(event, row) => {
+        event.preventDefault();
+        setMenu(row.name);
+      }} nameCell={(row) => <GuildMemberMenu player={row.name} open={menu === row.name}
+        onOpenChange={(open) => setMenu((current) => open ? row.name : current === row.name ? null : current)}
+        onView={(source) => {
+          authorityTrigger.current = source;
+          setMenu(null);
+          setSelected(row.name);
+        }} />} columns={[
         { label: "Level", value: (row) => display(row.level) },
         { label: "Type", value: (row) => row.role === "master" ? "Master" : row.role === "member" ? "Member" : "—" },
         { label: "Online", value: (row) => online(row.online) },
@@ -237,6 +279,25 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
         { label: "Members", value: (row) => display(row.count) },
       ]} />
     ))}
+    <Dialog.Root open={member !== undefined} onOpenChange={(open) => { if (!open) setSelected(null); }}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="pin-backdrop" />
+        <Dialog.Popup className="panel pin-dialog stack" finalFocus={authorityTrigger}>
+          {member && <>
+            <Dialog.Title>Guild authority · {member.name}</Dialog.Title>
+            <Dialog.Description>{member.authorities
+              ? frame?.fresh ? "Permissions reported by phBot." : "Permissions from the last observation."
+              : "Named permissions are unavailable for this observation."}</Dialog.Description>
+            {member.authorities && <dl className="guild-authority-facts">
+              {guildAuthorityLabels.map(([key, label]) => <div key={key} className="contents">
+                <dt>{label}</dt><dd>{member.authorities?.[key] ? "Allowed" : "Restricted"}</dd>
+              </div>)}
+            </dl>}
+            <Dialog.Close render={<Button variant="outline" />}>Close</Dialog.Close>
+          </>}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
     <Link to="/characters/$id" params={{ id }} search={{ panel: "guild-storage" }}>Open guild storage</Link>
   </section>;
 }

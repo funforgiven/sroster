@@ -35,11 +35,14 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
         "game_account_id":17,"game_session":game_session,"guild":guild,
     }));
     let observations = json!({
+        "game_locale":22,
         "party":[{"name":"Bard","level":51,"hp":3,"mp":10,"nearby":false},
             {"name":"Cleric","nearby":true,"position":{"region":32769,"x":14,"y":-52},"zone":"Donwhang Stone Cave","distance":0},
             {"name":"Mage","nearby":true,"position":{"region":25000,"x":14,"y":-52}}],
         "guild":[{"name":"Bard","level":51,"online":true,"region":32769,"zone":"Donwhang Stone Cave"},
-            {"name":"Cleric","level":53,"online":false},{"name":"Mage","online":true,"region":25000,"authority":u32::MAX}],
+            {"name":"Cleric","level":53,"online":false,"authority":0},
+            {"name":"Mage","online":true,"region":25000,"authority":u32::MAX},
+            {"name":"Scout","online":false,"authority":0x8000_0015u32}],
         "guild_union":[{"name":"Guild A","level":5,"count":23,"master":"Bard"},
             {"name":"Partner guild","master":"Mage"}],"academy":null,
         "players":{"source":"nearby","rows":[{"name":"Visitor","guild":"Fixture","level":66,
@@ -81,6 +84,9 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     invalid["guild"][2]["role"] = json!("master");
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
     let mut invalid = observations.clone();
+    invalid["guild"][0]["authorities"] = json!({"join":true,"withdraw":true,"union":true,"storage":true,"notice":true});
+    assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
+    let mut invalid = observations.clone();
     invalid["players"]["source"] = json!("party");
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
     let mut invalid = observations.clone();
@@ -103,12 +109,21 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert_eq!(accepted["observations"]["guild"][0]["region"],32769);
     assert_eq!(accepted["observations"]["guild"][0]["zone"],"Donwhang Stone Cave");
     assert_eq!(accepted["observations"]["guild"][0]["role"],"master");
+    assert!(accepted["observations"]["guild"][0].get("authorities").is_none());
     assert!(accepted["observations"]["guild"][1].get("zone").is_none());
     assert_eq!(accepted["observations"]["guild"][1]["role"],"member");
+    assert_eq!(accepted["observations"]["guild"][1]["authorities"],
+        json!({"join":false,"withdraw":false,"union":false,"storage":false,"notice":false}));
     assert_eq!(accepted["observations"]["guild"][2]["region"],25000);
     assert!(accepted["observations"]["guild"][2].get("zone").is_none());
     assert_eq!(accepted["observations"]["guild"][2]["role"],"member");
     assert_eq!(accepted["observations"]["guild"][2]["authority"],json!(u32::MAX));
+    assert_eq!(accepted["observations"]["guild"][2]["authorities"],
+        json!({"join":true,"withdraw":true,"union":true,"storage":true,"notice":true}));
+    assert_eq!(accepted["observations"]["guild"][3]["authority"],json!(0x8000_0015u32));
+    assert_eq!(accepted["observations"]["guild"][3]["authorities"],
+        json!({"join":true,"withdraw":false,"union":true,"storage":false,"notice":true}));
+    assert!(accepted["observations"].get("game_locale").is_none());
     assert_eq!(accepted["observations"]["academy"],Value::Null);
     assert_eq!(accepted["observations"]["players"]["source"],"nearby");
     assert_eq!(accepted["observations"]["players"]["rows"][0]["gear"][0]["plus"],0);
@@ -126,12 +141,14 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert_eq!(send(read(path)).await.1["fresh"],false);
     assert_eq!(send(base(at+2,&session,"Guild B")).await.0,StatusCode::NO_CONTENT);
     assert_eq!(send(read(path)).await.1["observations"],Value::Null);
-    let other_guild = json!({"party":[],"guild":[{"name":"Bard"}],"guild_union":[
+    let other_guild = json!({"game_locale":18,"party":[],"guild":[{"name":"Bard","authority":31}],"guild_union":[
         {"name":"Guild A","master":"Bard"},{"name":"Guild B","master":"Absent player"},
     ]});
     assert_eq!(send(side(at+2,&session,other_guild)).await.0,StatusCode::NO_CONTENT);
     let changed_guild = send(read(path)).await.1;
     assert!(changed_guild["observations"]["guild"][0].get("role").is_none());
+    assert!(changed_guild["observations"]["guild"][0].get("authorities").is_none());
+    assert_eq!(changed_guild["observations"]["guild"][0]["authority"],31);
     assert!(changed_guild["observations"]["players"].is_null());
     assert!(changed_guild["observations"]["taxi"].is_null());
     assert_eq!(send(base(at+3,&"c".repeat(32),"Guild B")).await.0,StatusCode::NO_CONTENT);

@@ -210,6 +210,8 @@ On a fresh Party roster, open **Lists** beside a member to review the exact invi
 
 **Social → Guild** shows guild members, native locations and saved invitation policies. Add `"guild"` to the character’s publisher `settings` to enable reviewed changes to the automatic invitation and acceptance settings. [Guild API](docs/api.md#guild-roster-and-invitations)
 
+Open a vSRO guild member’s name or row menu and choose **View authority** to read its five native permission flags. Each character viewer sees the latest scoped observation and its freshness. [Guild API](docs/api.md#guild-roster-and-invitations)
+
 On vSRO, Guild shows the current character’s invitation authority from phBot’s roster. Add `"invite_guild_member"` to the character’s publisher `actions` and turn off **Invite All** in the saved phBot profile to review a manual invitation in **Guild** or **Players**. The picker comes from nearby native players and refreshes with the current login. Sroster confirms the selected player’s appearance in the guild roster. [Guild invitation API](docs/api.md#invite-a-guild-member)
 
 For a vSRO server with a verified donation protocol, add `"donate_guild_gp"` to the character’s publisher `actions` to expose **Donate GP**. A player with Social and Use items access reviews the exact SP amount and current guild before sending. A donation spends SP in the game. The receipt distinguishes a confirmed donation from a request whose result is unknown. [Guild donation API](docs/api.md#donate-guild-points)
