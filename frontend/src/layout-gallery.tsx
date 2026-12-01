@@ -13,16 +13,19 @@ import { deviceNames, titles as overviewTitles } from "./lib/overview-layouts";
 import { useSession } from "./lib/session";
 
 function LayoutPreview({ layout }: { layout: Publication }) {
-  if (layout.surface === "roster" && layout.board.grid.mode === "advanced") {
-    const cells = layout.board.grid.blocks.filter((block) => block.visible);
+  const grid = layout.surface === "roster"
+    ? { ...layout.board.grid, blocks: layout.board.grid.blocks.map((block) => ({ ...block, title: rosterTitles[block.kind] })) }
+    : layout.board.grid && { ...layout.board.grid, blocks: layout.board.grid.blocks.map((block) => ({ ...block, title: overviewTitles[block.kind] })) };
+  if (grid?.mode === "advanced") {
+    const cells = grid.blocks.filter((block) => block.visible);
     if (cells.length === 0) return <p className="layout-preview">All blocks hidden</p>;
     const rows = Math.max(...cells.map((block) => block.y + block.height));
     return <div className="layout-preview advanced" aria-label="Layout preview"
       style={{ gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
-      {cells.map((block) => <span key={block.kind} title={rosterTitles[block.kind]} style={{
+      {cells.map((block) => <span key={block.kind} title={block.title} style={{
         gridColumn: `${block.x + 1} / span ${block.width}`,
         gridRow: `${block.y + 1} / span ${block.height}`,
-      }}>{rosterTitles[block.kind]}</span>)}
+      }}>{block.title}</span>)}
     </div>;
   }
   const blocks = (layout.surface === "roster"

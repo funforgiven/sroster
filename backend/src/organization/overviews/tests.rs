@@ -113,7 +113,10 @@ async fn overview_layouts_keep_device_defaults_and_private_overrides_scoped() {
     cards.iter_mut().find(|card| card["kind"] == "sp_per_hour").unwrap()["visible"] = json!(true);
     let returned = send("PUT",&viewer,update.clone()).await;
     assert_eq!(returned.0, StatusCode::OK);
-    assert_eq!(returned.1["settings"]["layouts"], update["layouts"]);
+    let mut expected = update["layouts"].clone();
+    let cells = expected[0]["grid"]["computer"]["blocks"].as_array_mut().unwrap();
+    cells.iter_mut().find(|cell| cell["kind"] == "sp_per_hour").unwrap()["visible"] = json!(true);
+    assert_eq!(returned.1["settings"]["layouts"], expected);
     assert_eq!(returned.1["settings"]["layouts"][0]["devices"]["phone"], original_phone);
     assert_ne!(returned.1["settings"]["layouts"][0]["devices"]["computer"], original_computer);
     assert_eq!(send("GET",&owner,Value::Null).await.1["settings"]["revision"],0);

@@ -17,24 +17,28 @@ export type Kind = keyof typeof titles;
 export type Device = "computer" | "phone";
 export type Mode = "simple" | "advanced";
 type Geometry = { x: number; y: number; width: number; height: number };
-type Cell = Geometry & { kind: Kind; visible: boolean };
-export type Board = { mode: Mode; blocks: Cell[] };
-export type Grids = Record<Device, Board>;
-export type UpdateBoard = (board: Board, anchor?: Kind) => void;
+type Cell<K extends string> = Geometry & { kind: K; visible: boolean };
+export type Board<K extends string = Kind> = { mode: Mode; blocks: Cell<K>[] };
+export type Grids<K extends string = Kind> = Record<Device, Board<K>>;
+export type UpdateBoard<K extends string = Kind> = (board: Board<K>, anchor?: K) => void;
 
-export function GridControls({
+export function GridControls<K extends string>({
   board,
+  labels,
   saving,
   update,
 }: {
-  board: Board;
+  board: Board<K>;
+  labels: Record<K, string>;
   saving: boolean;
-  update: UpdateBoard;
+  update: UpdateBoard<K>;
 }) {
-  const [kind, setKind] = useState<Kind>("today");
-  const cell = board.blocks.find((block) => block.kind === kind)!;
-  const label = titles[kind];
-  function replace(changes: Partial<Cell>, anchor?: Kind) {
+  const [selected, setSelected] = useState<K>(board.blocks[0].kind);
+  const cell = board.blocks.find((block) => block.kind === selected) ?? board.blocks[0];
+  const kind = cell.kind;
+  const label = labels[kind];
+  function replace(changes: Partial<Cell<K>>, anchor?: K) {
+    if (saving) return;
     update(
       {
         ...board,
@@ -64,11 +68,11 @@ export function GridControls({
         Block{" "}
         <select
           value={kind}
-          onChange={(event) => setKind(event.target.value as Kind)}
+          onChange={(event) => setSelected(event.target.value as K)}
         >
           {board.blocks.map((block) => (
             <option key={block.kind} value={block.kind}>
-              {titles[block.kind]}
+              {labels[block.kind]}
             </option>
           ))}
         </select>
@@ -153,9 +157,10 @@ export function GridControls({
   );
 }
 
-type Gesture = {
+type Gesture<K extends string> = {
   pointer: number;
-  kind: Kind;
+  kind: K;
+  board: Board<K>;
   resize: boolean;
   startX: number;
   startY: number;
@@ -163,7 +168,7 @@ type Gesture = {
   rowStep: number;
   initial: Geometry;
 };
-function targetCell(gesture: Gesture, event: PointerEvent): Geometry {
+function targetCell(gesture: Gesture<string>, event: PointerEvent): Geometry {
   const dx = Math.round((event.clientX - gesture.startX) / gesture.colStep);
   const dy = Math.round((event.clientY - gesture.startY) / gesture.rowStep);
   const { x, y, width, height } = gesture.initial;
@@ -185,35 +190,40 @@ const position = ({ x, y, width, height }: Geometry) => ({
   gridArea: `${y + 1} / ${x + 1} / span ${height} / span ${width}`,
 });
 
-export function DashboardGrid({
+export function DashboardGrid<K extends string>({
   board,
+  labels,
+  regionLabel,
   panels,
   edit,
   saving,
   phone,
   update,
 }: {
-  board: Board;
-  panels: Record<Kind, ReactNode>;
+  board: Board<K>;
+  labels: Record<K, string>;
+  regionLabel?: string;
+  panels: Partial<Record<K, ReactNode>>;
   edit: boolean;
   saving: boolean;
   phone: boolean;
-  update: UpdateBoard;
+  update?: UpdateBoard<K>;
 }) {
   const grid = useRef<HTMLDivElement>(null);
-  const drag = useRef<Gesture | null>(null);
+  const drag = useRef<Gesture<K> | null>(null);
   const [preview, setPreview] = useState<Geometry | null>(null);
   function begin(
     event: PointerEvent<HTMLElement>,
-    cell: Cell,
+    cell: Cell<K>,
     resize: boolean,
   ) {
-    if (saving || !grid.current || !event.isPrimary || event.button !== 0)
+    if (!update || saving || !grid.current || !event.isPrimary || event.button !== 0)
       return;
     const style = getComputedStyle(grid.current);
     drag.current = {
       pointer: event.pointerId,
       kind: cell.kind,
+      board,
       resize,
       startX: event.clientX,
       startY: event.clientY,
@@ -236,6 +246,7 @@ export function DashboardGrid({
     if (!gesture || gesture.pointer !== event.pointerId) return;
     const geometry = targetCell(gesture, event);
     cancel();
+    if (saving || gesture.board !== board) return;
     const { x, y, width, height } = gesture.initial;
     if (
       x === geometry.x &&
@@ -244,7 +255,7 @@ export function DashboardGrid({
       height === geometry.height
     )
       return;
-    update(
+    update?.(
       {
         ...board,
         blocks: board.blocks.map((block) =>
@@ -263,7 +274,7 @@ export function DashboardGrid({
         (phone ? " phone-preview" : "")
       }
       role="region"
-      aria-label={edit ? "Dashboard preview" : "Dashboard"}
+      aria-label={regionLabel ?? (edit ? "Dashboard preview" : "Dashboard")}
       onPointerMove={move}
       onPointerUp={finish}
       onPointerCancel={cancel}
@@ -277,14 +288,14 @@ export function DashboardGrid({
             data-block={cell.kind}
             className="dashboard-block grid-panel"
             style={position(cell)}
-            aria-label={titles[cell.kind] + " block"}
+            aria-label={labels[cell.kind] + " block"}
           >
             {edit && (
               <div
                 className="grid-handle"
                 onPointerDown={(event) => begin(event, cell, false)}
               >
-                <strong>{titles[cell.kind]}</strong>
+                <strong>{labels[cell.kind]}</strong>
                 <span>
                   {cell.width} × {cell.height}
                 </span>
@@ -294,7 +305,7 @@ export function DashboardGrid({
             {edit && (
               <div
                 className="grid-resize"
-                title={"Resize " + titles[cell.kind]}
+                title={"Resize " + labels[cell.kind]}
                 onPointerDown={(event) => begin(event, cell, true)}
                 aria-hidden="true"
               >

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Board, Kind } from "../dashboard-grid";
 import type { FlowBlock } from "../flow-cards-editor";
 import { api } from "./api";
-import type { Device, OverviewBlock } from "./overview-layouts";
+import type { Card, Device, OverviewBlock } from "./overview-layouts";
 import { useSession } from "./session";
 
 export type Surface = "overview" | "roster";
@@ -10,7 +10,7 @@ export type Visibility = "link" | "public";
 export type Sort = "liked" | "newest" | "used";
 export type GallerySearch = { surface?: Surface; device?: Device; sort?: Sort; offset?: number };
 export type RosterBoard = { blocks: FlowBlock<Kind>[]; grid: Board };
-export type OverviewBoard = { blocks: OverviewBlock[] };
+export type OverviewBoard = { blocks: OverviewBlock[]; grid?: Board<Card> };
 export type Adoption<T> = { id: string; title: string; revision: number; board: T };
 export type Adoptions<T> = Record<Device, Adoption<T> | null>;
 export type Publication = {

@@ -1,4 +1,5 @@
 import type { FlowBlock } from "../flow-cards-editor";
+import type { Grids } from "../dashboard-grid";
 
 const standardTitles = {
   now: "Now", map: "Live map", pace: "Pace", drops: "Last drops", deaths: "Last deaths",
@@ -29,13 +30,14 @@ export type OverviewBlock = FlowBlock<Card> & { tiles?: Tile[] };
 export type FixedCard = Exclude<keyof typeof standardTitles, TileGroup>;
 export type Device = "computer" | "phone";
 export type Devices = Record<Device, OverviewBlock[]>;
-export type Layout = { id: string; name: string; devices: Devices };
+export type Layout = { id: string; name: string; devices: Devices; grid?: Grids<Card> };
 export type Override = { character_id: number; device: Device; layout: string | null };
 export type Settings = {
   revision: number;
   layouts: Layout[];
   defaults: Record<Device, string | null>;
   overrides: Override[];
+  placement?: { layout: string; device: Device; kind: Card };
 };
 
 export const deviceNames: Record<Device, string> = { computer: "Computer", phone: "Phone" };

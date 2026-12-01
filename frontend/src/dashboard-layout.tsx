@@ -304,6 +304,7 @@ export default function DashboardLayout({
               </p>
               <GridControls
                 board={board}
+                labels={titles}
                 saving={saving}
                 update={updateBoard}
               />
@@ -375,6 +376,7 @@ export default function DashboardLayout({
         <DashboardGrid
           key={(shared?.id ?? displayLayout?.id ?? "preset") + screen}
           board={hideLive ? { ...board, blocks: applyLiveVisibility(board.blocks, true) } : board}
+          labels={titles}
           panels={displayPanels}
           edit={edit}
           saving={saving}

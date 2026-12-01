@@ -1,9 +1,10 @@
 use super::{Kind, invalid, repeated};
 use crate::db::Result;
 use serde::{Deserialize, Serialize};
+use std::hash::Hash;
 use uuid::Uuid;
 
-const COLUMNS: u16 = 12;
+pub(in crate::organization) const COLUMNS: u16 = 12;
 const MAX_ROWS: u16 = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -13,25 +14,25 @@ pub(super) enum Device {
     Phone,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum Mode {
+pub(in crate::organization) enum Mode {
     Simple,
     Advanced,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Cell {
-    kind: Kind,
-    x: u16,
-    y: u16,
-    width: u16,
-    height: u16,
-    visible: bool,
+pub(in crate::organization) struct Cell<K> {
+    pub kind: K,
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+    pub visible: bool,
 }
 
-impl Cell {
+impl<K: Copy> Cell<K> {
     fn fits(self) -> bool {
         self.width > 0
             && self.height > 0
@@ -56,12 +57,12 @@ impl Cell {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Board {
-    mode: Mode,
-    blocks: Vec<Cell>,
+pub(in crate::organization) struct Board<K> {
+    pub mode: Mode,
+    pub blocks: Vec<Cell<K>>,
 }
 
-impl Board {
+impl Board<Kind> {
     fn new(device: Device) -> Self {
         use Kind::*;
         let geometry = match device {
@@ -94,8 +95,11 @@ impl Board {
         }
     }
 
-    fn settle(&mut self, anchor: Option<Kind>) -> Result<()> {
-        if self.blocks.len() != 4
+}
+
+impl<K: Copy + Ord + Hash> Board<K> {
+    pub(in crate::organization) fn settle(&mut self, count: usize, anchor: Option<K>) -> Result<()> {
+        if self.blocks.len() != count
             || repeated(self.blocks.iter().map(|b| b.kind))
             || self.blocks.iter().any(|b| !b.fits())
         {
@@ -106,7 +110,7 @@ impl Board {
             return Err(invalid());
         }
         visible.sort_by_key(|b| (Some(b.kind) != anchor, b.y, b.x, b.kind));
-        let mut placed: Vec<Cell> = Vec::with_capacity(visible.len());
+        let mut placed: Vec<Cell<K>> = Vec::with_capacity(visible.len());
         for cell in visible {
             while let Some(bottom) = placed
                 .iter()
@@ -131,8 +135,8 @@ impl Board {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Grids {
-    computer: Board,
-    phone: Board,
+    computer: Board<Kind>,
+    phone: Board<Kind>,
 }
 
 impl Default for Grids {
@@ -155,7 +159,7 @@ impl Grids {
             (Device::Phone, &mut self.phone),
         ] {
             let anchor = placement.filter(|p| p.device == device).map(|p| p.kind);
-            board.settle(anchor)?;
+            board.settle(4, anchor)?;
         }
         Ok(())
     }

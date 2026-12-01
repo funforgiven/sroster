@@ -5,9 +5,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{accessible, gallery::{self, Device, Surface}, repeated};
+use super::layouts::grid::{Board, COLUMNS, Cell, Mode};
 use crate::{auth, db::{ApiError, App, Result}, telemetry::label};
 
-#[derive(Clone, Copy, Eq, Hash, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Card {
     Now, Map, Pace, Drops, Deaths, Controls, Supplies, Training, Party, Stall, Pets, Details, Console,
@@ -42,13 +43,17 @@ const PACE: &[&str] = &[
     "botting_seconds", "session_deaths", "gold_today", "xp_per_hour", "sp_per_hour",
 ];
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Devices<T> { computer: T, phone: T }
 
 impl<T> Devices<T> {
     fn get(&self, device: Device) -> &T {
         match device { Device::Computer => &self.computer, Device::Phone => &self.phone }
+    }
+
+    fn get_mut(&mut self, device: Device) -> &mut T {
+        match device { Device::Computer => &mut self.computer, Device::Phone => &mut self.phone }
     }
 }
 
@@ -68,15 +73,29 @@ struct Block {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct PublishedBoard { blocks: Vec<Block> }
+struct PublishedBoard {
+    blocks: Vec<Block>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grid: Option<Board<Card>>,
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Layout { id: Uuid, name: String, devices: Devices<Vec<Block>> }
+struct Layout {
+    id: Uuid,
+    name: String,
+    devices: Devices<Vec<Block>>,
+    #[serde(default)]
+    grid: Option<Devices<Board<Card>>>,
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Override { character_id: i64, device: Device, layout: Option<Uuid> }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Placement { layout: Uuid, device: Device, kind: Card }
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -85,6 +104,8 @@ pub struct Settings {
     defaults: Devices<Option<Uuid>>,
     layouts: Vec<Layout>,
     overrides: Vec<Override>,
+    #[serde(default, skip_serializing)]
+    placement: Option<Placement>,
 }
 
 fn invalid() -> ApiError { ApiError(StatusCode::BAD_REQUEST, "Invalid Overview layouts or selection.") }
@@ -124,6 +145,36 @@ fn extra_blocks(device: Device) -> impl Iterator<Item=Block> {
 fn preset() -> Devices<Vec<Block>> {
     let board = |device| CARDS.into_iter().map(|kind| block(kind, device, true)).chain(extra_blocks(device)).collect();
     Devices { computer: board(Device::Computer), phone: board(Device::Phone) }
+}
+
+fn seed_grid(blocks: &[Block], device: Device) -> Board<Card> {
+    let (mut x, mut y) = (0, 0);
+    let height = 8;
+    let blocks = blocks.iter().map(|block| {
+        let width = if device == Device::Phone { COLUMNS } else { u16::from(block.width) * (COLUMNS / 2) };
+        if x + width > COLUMNS {
+            x = 0;
+            y += height;
+        }
+        let cell = Cell { kind: block.kind, x, y, width, height, visible: block.visible };
+        x += width;
+        cell
+    }).collect();
+    Board { mode: Mode::Simple, blocks }
+}
+
+fn seed_grids(devices: &Devices<Vec<Block>>) -> Devices<Board<Card>> {
+    Devices {
+        computer: seed_grid(&devices.computer, Device::Computer),
+        phone: seed_grid(&devices.phone, Device::Phone),
+    }
+}
+
+fn settle_grid(grid: &mut Board<Card>, blocks: &[Block], anchor: Option<Card>) -> Result<()> {
+    for cell in &mut grid.blocks {
+        cell.visible = blocks.iter().find(|block| block.kind == cell.kind).ok_or_else(invalid)?.visible;
+    }
+    grid.settle(blocks.len(), anchor).map_err(|_| invalid())
 }
 
 fn normalize_board(blocks: &mut Vec<Block>, device: Device) -> Result<()> {
@@ -177,9 +228,25 @@ fn normalize_board(blocks: &mut Vec<Block>, device: Device) -> Result<()> {
 }
 
 fn response(db: &Connection, viewer: i64, settings: &Settings) -> Result<Json<Value>> {
-    Ok(Json(json!({"settings":settings,"preset":{"name":"As it comes","devices":preset()},
+    let devices = preset();
+    let grid = seed_grids(&devices);
+    Ok(Json(json!({"settings":settings,"preset":{"name":"As it comes","devices":devices,"grid":grid},
         "adoptions":gallery::adoptions(db,viewer,Surface::Overview)?,
     })))
+}
+
+fn normalize_layout(layout: &mut Layout, old: Option<&Layout>, placement: Option<&Placement>) -> Result<()> {
+    for device in [Device::Computer, Device::Phone] {
+        normalize_board(layout.devices.get_mut(device), device)?;
+    }
+    let devices = &layout.devices;
+    let grid = layout.grid.get_or_insert_with(|| old.and_then(|layout| layout.grid.clone())
+        .unwrap_or_else(|| seed_grids(devices)));
+    for device in [Device::Computer, Device::Phone] {
+        let anchor = placement.filter(|p| p.device == device).map(|p| p.kind);
+        settle_grid(grid.get_mut(device), devices.get(device), anchor)?;
+    }
+    Ok(())
 }
 
 fn load(db: &Connection, viewer: i64) -> Result<Settings> {
@@ -190,8 +257,7 @@ fn load(db: &Connection, viewer: i64) -> Result<Settings> {
     let Some(raw) = stored else { return Ok(Settings::default()); };
     let mut settings: Settings = serde_json::from_str(&raw).map_err(|_| unavailable())?;
     for layout in &mut settings.layouts {
-        normalize_board(&mut layout.devices.computer, Device::Computer).map_err(|_| unavailable())?;
-        normalize_board(&mut layout.devices.phone, Device::Phone).map_err(|_| unavailable())?;
+        normalize_layout(layout, None, None).map_err(|_| unavailable())?;
     }
     Ok(settings)
 }
@@ -199,14 +265,20 @@ fn load(db: &Connection, viewer: i64) -> Result<Settings> {
 impl Settings {
     fn publication_board(&self, source: Uuid, device: Device) -> Option<Value> {
         let layout = self.layouts.iter().find(|layout| layout.id == source)?;
-        Some(json!({"blocks":layout.devices.get(device)}))
+        let blocks = layout.devices.get(device);
+        let grid = layout.grid.as_ref().map(|grid| grid.get(device)).filter(|grid| grid.mode == Mode::Advanced);
+        Some(match grid {
+            Some(grid) => json!({"blocks":blocks,"grid":grid}),
+            None => json!({"blocks":blocks}),
+        })
     }
 
-    fn validate(&mut self) -> Result<()> {
+    fn validate(&mut self, old: &Self) -> Result<()> {
         let references = [self.defaults.computer, self.defaults.phone].into_iter()
             .chain(self.overrides.iter().map(|pick| pick.layout)).flatten();
         if repeated(self.layouts.iter().map(|layout| layout.id))
             || repeated(self.overrides.iter().map(|pick| (pick.character_id, pick.device)))
+            || self.placement.as_ref().is_some_and(|p| !self.layouts.iter().any(|layout| layout.id == p.layout))
             || !references.into_iter().all(|id| self.layouts.iter().any(|layout| layout.id == id))
         {
             return Err(invalid());
@@ -214,8 +286,9 @@ impl Settings {
         for layout in &mut self.layouts {
             layout.name = layout.name.trim().to_owned();
             if !label(&layout.name, 80) { return Err(invalid()); }
-            normalize_board(&mut layout.devices.computer, Device::Computer)?;
-            normalize_board(&mut layout.devices.phone, Device::Phone)?;
+            let previous = old.layouts.iter().find(|existing| existing.id == layout.id);
+            let placement = self.placement.as_ref().filter(|p| p.layout == layout.id);
+            normalize_layout(layout, previous, placement)?;
         }
         Ok(())
     }
@@ -237,6 +310,10 @@ pub(super) fn publication_board(db: &Connection, viewer: i64, source: Uuid, devi
 pub(super) fn normalize_publication_board(raw: &str, device: Device) -> Result<Value> {
     let mut board: PublishedBoard = serde_json::from_str(raw).map_err(|_| invalid())?;
     normalize_board(&mut board.blocks, device)?;
+    if let Some(grid) = &mut board.grid {
+        settle_grid(grid, &board.blocks, None)?;
+        if grid.mode == Mode::Simple { board.grid = None; }
+    }
     Ok(json!(board))
 }
 
@@ -269,7 +346,7 @@ pub async fn save(State(app): State<App>, headers: HeaderMap, Json(mut settings)
         if old.revision != settings.revision {
             return Err(ApiError(StatusCode::CONFLICT, "Overview layouts changed in another session. Reload to edit."));
         }
-        settings.validate()?;
+        settings.validate(&old)?;
         if !settings.overrides.is_empty() {
             let visible = accessible(&tx, viewer)?;
             if settings.overrides.iter().any(|pick| !visible.contains(&pick.character_id)) {

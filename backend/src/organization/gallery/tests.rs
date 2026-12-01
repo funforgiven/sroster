@@ -199,6 +199,66 @@ async fn older_overview_publications_keep_tile_order_and_follow_one_devices_sour
 }
 
 #[tokio::test]
+async fn advanced_overview_geometry_follows_the_published_device_and_survives_older_writes() {
+    fn cell<'a>(board: &'a Value, kind: &str) -> &'a Value {
+        board["blocks"].as_array().unwrap().iter().find(|cell| cell["kind"] == kind).unwrap()
+    }
+
+    let (_tmp, app, friend) = fixture().await;
+    let owner = owner_session(&app).await;
+    let preset = call(&app, "GET", OVERVIEW, Some(&owner), Value::Null).await.1["preset"].clone();
+    let source = Uuid::new_v4();
+    let (status, created) = call(&app, "PUT", OVERVIEW, Some(&owner), json!({
+        "revision":0,"defaults":{"computer":source,"phone":null},"overrides":[],
+        "layouts":[{"id":source,"name":"My Overview","devices":preset["devices"]}],
+    })).await;
+    assert_eq!(status, 200);
+    let grid = &created["settings"]["layouts"][0]["grid"];
+    assert_eq!(grid, &preset["grid"]);
+    assert_eq!(cell(&grid["phone"], "now")["width"], 12);
+    let mut edit = created["settings"].clone();
+    edit["layouts"][0]["grid"]["computer"]["mode"] = json!("advanced");
+    let now = &mut edit["layouts"][0]["grid"]["computer"]["blocks"][0];
+    assert_eq!(now["kind"], "now");
+    now["y"] = json!(8);
+    now["height"] = json!(5);
+    assert_eq!(call(&app, "PUT", OVERVIEW, Some(&owner), edit.clone()).await.0, 400);
+    edit["placement"] = json!({"layout":source,"device":"computer","kind":"now"});
+    let (status, placed) = call(&app, "PUT", OVERVIEW, Some(&owner), edit).await;
+    assert_eq!(status, 200);
+    let grid = &placed["settings"]["layouts"][0]["grid"];
+    assert_eq!(cell(&grid["computer"], "now")["y"], 8);
+    assert_eq!(cell(&grid["computer"], "map")["y"], 13);
+    assert_eq!(grid["phone"], preset["grid"]["phone"]);
+    assert!(placed["settings"].get("placement").is_none());
+
+    let (status, publication) = call(&app, "POST", GALLERY, Some(&owner), json!({
+        "source":source,"surface":"overview","device":"computer","title":"Wide Overview",
+        "author":"Peer","visibility":"public",
+    })).await;
+    assert_eq!(status, 201);
+    assert_eq!(publication["board"]["grid"], grid["computer"]);
+    let detail = format!("{GALLERY}/{}", publication["id"].as_str().unwrap());
+    assert_eq!(call(&app, "PUT", &format!("{detail}/use"), Some(&friend), Value::Null).await.0, 200);
+    let mut legacy_write = placed["settings"].clone();
+    let layout = &mut legacy_write["layouts"][0];
+    layout.as_object_mut().unwrap().remove("grid");
+    layout["devices"]["computer"][0]["visible"] = json!(false);
+    let (status, hidden) = call(&app, "PUT", OVERVIEW, Some(&owner), legacy_write).await;
+    assert_eq!(status, 200);
+    let current = &hidden["settings"]["layouts"][0]["grid"]["computer"];
+    assert_eq!(current["mode"], "advanced");
+    assert_eq!(cell(current, "now")["visible"], false);
+    assert_eq!(cell(current, "now")["height"], 5);
+    let adopted = call(&app, "GET", OVERVIEW, Some(&friend), Value::Null).await.1;
+    assert_eq!(adopted["adoptions"]["computer"]["board"]["grid"], *current);
+    assert!(adopted["adoptions"]["phone"].is_null());
+    let guest = call(&app, "GET", &detail, None, Value::Null).await.1;
+    assert_eq!(guest["board"], adopted["adoptions"]["computer"]["board"]);
+    assert_eq!(guest["revision"], json!(publication["revision"].as_i64().unwrap() + 1));
+}
+
+#[tokio::test]
 async fn publishing_and_selecting_a_roster_phone_board_has_independent_scope() {
     let (_tmp, app, friend) = fixture().await;
     let owner = owner_session(&app).await;

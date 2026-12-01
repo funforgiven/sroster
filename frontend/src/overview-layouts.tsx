@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
+import { DashboardGrid, GridControls, type Board, type Grids } from "./dashboard-grid";
 import { FlowCardsEditor } from "./flow-cards-editor";
 import { api, type Character } from "./lib/api";
 import { display } from "./measurements";
@@ -15,15 +16,22 @@ import { useLayoutDevice } from "./lib/layout-device";
 import {
   activeLayout, deleteLayout, deviceNames, devices, fallbackBoard, isMetric, metricTitles,
   overrideFor, placement, placeMetric, setOverride, tileGroups, tileTitles, titles,
-  type Device, type Devices, type FixedCard, type Layout, type Metric, type OverviewBlock,
+  type Card, type Device, type Devices, type FixedCard, type Layout, type Metric, type OverviewBlock,
   type Settings, type Tile, type TileGroup, type TileKind,
 } from "./lib/overview-layouts";
 
-type Response = { settings: Settings; preset: { name: string; devices: Devices }; adoptions?: Adoptions<OverviewBoard> };
+type Response = {
+  settings: Settings;
+  preset: { name: string; devices: Devices; grid: Grids<Card> };
+  adoptions?: Adoptions<OverviewBoard>;
+};
 const path = "/api/preferences/overview-layouts";
 const key = ["overview-layouts"];
 const asItComes = "preset";
 const inherited = "inherited";
+const previewPanels = Object.fromEntries(
+  Object.entries(titles).map(([kind, title]) => [kind, <section className="panel"><h3>{title}</h3></section>]),
+) as Record<Card, ReactNode>;
 
 function useOverviewLayouts() {
   const session = useSession();
@@ -101,13 +109,31 @@ export function OverviewLayoutPreferences() {
   const { settings, preset } = data;
   const editing = settings.layouts.find((layout) => layout.id === selected);
   const board = editing?.devices[device];
+  const grid = editing ? (editing.grid ?? preset.grid)[device] : undefined;
 
-  function update(layout: Layout) {
-    save.mutate({ ...settings, layouts: settings.layouts.map((existing) => existing.id === layout.id ? layout : existing) });
+  function update(layout: Layout, anchor?: Card) {
+    if (disabled) return;
+    save.mutate({ ...settings,
+      layouts: settings.layouts.map((existing) => existing.id === layout.id ? layout : existing),
+      placement: anchor ? { layout: layout.id, device, kind: anchor } : undefined,
+    });
   }
 
   function updateBoard(blocks: OverviewBlock[]) {
-    if (editing) update({ ...editing, devices: { ...editing.devices, [device]: blocks } });
+    if (!editing || !board) return;
+    const revealed = blocks.find((block) => block.visible && !board.some((old) => old.kind === block.kind && old.visible));
+    update({ ...editing, devices: { ...editing.devices, [device]: blocks } }, revealed?.kind);
+  }
+
+  function updateGrid(next: Board<Card>, anchor?: Card) {
+    if (!editing || !board) return;
+    const shown = new Set(next.blocks.filter(({ visible }) => visible).map(({ kind }) => kind));
+    const arranged = anchor && isMetric(anchor) && shown.has(anchor) && placement(board, anchor) !== "card"
+      ? placeMetric(board, anchor, "card") : board;
+    const blocks = arranged.map((block) => ({ ...block, visible: shown.has(block.kind) }));
+    update({ ...editing, devices: { ...editing.devices, [device]: blocks },
+      grid: { ...(editing.grid ?? preset.grid), [device]: next },
+    }, anchor);
   }
 
   function create(copy?: Layout) {
@@ -115,7 +141,7 @@ export function OverviewLayoutPreferences() {
     const base = copy ? `${copy.name.slice(0, 64)} copy` : "Overview layout";
     let name = base;
     for (let i = 2; settings.layouts.some((layout) => layout.name === name); i++) name = `${base} ${i}`;
-    const layout = { id: crypto.randomUUID(), name, devices: copy?.devices ?? preset.devices };
+    const layout = { id: crypto.randomUUID(), name, devices: copy?.devices ?? preset.devices, grid: copy?.grid ?? preset.grid };
     save.mutate({ ...settings, layouts: [...settings.layouts, layout] }, {
       onSuccess: () => { setSelected(layout.id); setDevice(screen); setConfirm(false); },
     });
@@ -153,7 +179,7 @@ export function OverviewLayoutPreferences() {
         </select>
       </label>}
     </div>
-    {editing && board && <>
+    {editing && board && grid && <>
       <form key={`${editing.id}/${editing.name}`} className="actions" onSubmit={(event) => {
         event.preventDefault();
         const name = String(new FormData(event.currentTarget).get("name") ?? "").trim();
@@ -166,17 +192,28 @@ export function OverviewLayoutPreferences() {
         {devices.map((value) => <Button key={value} variant="outline" aria-pressed={device === value}
           onClick={() => setDevice(value)}>{deviceNames[value]}</Button>)}
       </div>
-      <FlowCardsEditor blocks={board} titles={titles} label={`${deviceNames[device]} Overview cards`}
+      <div className="actions" role="group" aria-label="Overview layout mode">
+        {(["simple", "advanced"] as const).map((mode) => <Button key={mode}
+          variant={grid.mode === mode ? "default" : "outline"} aria-pressed={grid.mode === mode}
+          disabled={disabled} onClick={() => updateGrid({ ...grid, mode })}>
+          {mode === "simple" ? "Simple" : "Advanced"}
+        </Button>)}
+      </div>
+      {grid.mode === "advanced" ? <>
+        <GridControls key={`${editing.id}:${device}`} board={grid} labels={titles} saving={disabled} update={updateGrid} />
+        <DashboardGrid key={`${editing.id}:${device}`} board={grid} labels={titles} panels={previewPanels}
+          regionLabel="Overview grid preview" edit saving={disabled} phone={device === "phone"} update={updateGrid} />
+      </> : <FlowCardsEditor blocks={board} titles={titles} label={`${deviceNames[device]} Overview cards`}
         saving={disabled} update={updateBoard} visibilityControl={({ kind }) => {
           if (!isMetric(kind)) return null;
-          return <select aria-label={`Placement for ${metricTitles[kind]}`} disabled={disabled} value={placement(board, kind)}
-            onChange={(event) => updateBoard(placeMetric(board, kind, event.target.value))}>
-            <option value="hidden">Hidden</option>
-            <option value="card">Standalone card</option>
-            <option value="now">Tile in Now</option>
-            <option value="pace">Tile in Pace</option>
-          </select>;
-        }} />
+          return <MetricPlacement board={board} kind={kind} disabled={disabled} update={updateBoard} />;
+        }} />}
+      {grid.mode === "advanced" && <details className="panel">
+        <summary>Extra metrics</summary>
+        <div className="actions">{(Object.keys(metricTitles) as Metric[]).map((kind) => <label key={kind}>
+          {metricTitles[kind]} <MetricPlacement board={board} kind={kind} disabled={disabled} update={updateBoard} />
+        </label>)}</div>
+      </details>}
       {tileGroups.map((group) => <TilesEditor key={`${editing.id}:${device}:${group}`} group={group}
         tiles={board.find((block) => block.kind === group)?.tiles ?? []} disabled={disabled}
         update={(tiles) => updateBoard(board.map((block) => block.kind === group ? { ...block, tiles } : block))} />)}
@@ -184,6 +221,7 @@ export function OverviewLayoutPreferences() {
         <ShareLayout key={editing.id} source={editing} surface="overview" device={device} disabled={disabled} />
         <Button variant="outline" disabled={disabled} onClick={() => update({ ...editing,
           devices: { ...editing.devices, [device]: preset.devices[device] },
+          grid: { ...(editing.grid ?? preset.grid), [device]: { ...preset.grid[device], mode: grid.mode } },
         })}>Restore this device</Button>
         <Button variant="outline" disabled={disabled} onClick={() => create(editing)}>Duplicate</Button>
         <Button variant="outline" disabled={disabled} onClick={() => {
@@ -197,6 +235,18 @@ export function OverviewLayoutPreferences() {
     {save.error && <ReloadLayouts message={save.error.message} reload={() => { save.reset(); void query.refetch(); }} />}
     {adoptedChoice.change.error && <p role="alert">{adoptedChoice.change.error.message}</p>}
   </section>;
+}
+
+function MetricPlacement({ board, kind, disabled, update }: {
+  board: OverviewBlock[]; kind: Metric; disabled: boolean; update: (blocks: OverviewBlock[]) => void;
+}) {
+  return <select aria-label={`Placement for ${metricTitles[kind]}`} disabled={disabled} value={placement(board, kind)}
+    onChange={(event) => update(placeMetric(board, kind, event.target.value))}>
+    <option value="hidden">Hidden</option>
+    <option value="card">Standalone card</option>
+    <option value="now">Tile in Now</option>
+    <option value="pace">Tile in Pace</option>
+  </select>;
 }
 
 function needsMetrics(kind: TileKind | OverviewBlock["kind"]): kind is ObservedMetric {
@@ -247,6 +297,7 @@ export function OverviewLayout({ character, cards }: { character: Character; car
   const inheritedName = defaultAdoption?.title ?? data?.settings.layouts.find((layout) => layout.id === defaultId)?.name ?? "As it comes";
   const personal = data?.settings.layouts.find((layout) => layout.id === active);
   const board = adopted?.board.blocks ?? (personal?.devices ?? data?.preset.devices)?.[device] ?? fallbackBoard(device);
+  const grid = adopted ? adopted.board.grid : personal?.grid?.[device];
   const visible = board.filter((block) => block.visible);
   const measure = visible.some((block) => needsMetrics(block.kind)
     || block.tiles?.some((tile) => tile.visible && needsMetrics(tile.kind)));
@@ -297,9 +348,11 @@ export function OverviewLayout({ character, cards }: { character: Character; car
       Observed since {new Date(sample.start * 1000).toLocaleString()}
       {!sample.fresh && ` · Last report ${new Date(sample.at * 1000).toLocaleString()}`}
     </p>}
-    {!!visible.length ? <div className="dashboard-grid">
+    {visible.length === 0 ? <p>This Overview layout has every card hidden.</p> : grid?.mode === "advanced" ? <DashboardGrid
+      board={grid} labels={titles} regionLabel="Character Overview" edit={false} saving={disabled} phone={false}
+      panels={Object.fromEntries(visible.map((block) => [block.kind, content(block)]))} /> : <div className="dashboard-grid">
       {visible.map((block) => <section className={`dashboard-block width-${block.width}`} aria-label={titles[block.kind]}
         key={block.kind}>{content(block)}</section>)}
-    </div> : <p>This Overview layout has every card hidden.</p>}
+    </div>}
   </>;
 }

@@ -1,4 +1,4 @@
-mod grid;
+pub(super) mod grid;
 
 use super::{gallery::{self, Device, Surface}, repeated};
 use crate::{
