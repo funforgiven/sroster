@@ -80,6 +80,10 @@ test("the journal exposes the audited categories in order and preserves exact ev
   ]);
   assert.ok(eventKinds.includes("death") && eventKinds.includes("transport_death"));
   assert.ok(eventKinds.includes("alchemy_attempt") && eventKinds.includes("gold"));
+  for (const acquisition of ["item_trade", "item_pickup", "item_purchase"] as const) {
+    assert.ok(eventKinds.includes(acquisition));
+    assert.ok(!Object.hasOwn(eventFilterCopy, acquisition));
+  }
 });
 
 test("Alert labels cover the API rule IDs, quiet-hour exceptions and standalone receipts", () => {
