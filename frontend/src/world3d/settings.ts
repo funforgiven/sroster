@@ -180,7 +180,9 @@ export function subscribeViewer3dSync(onMessage: (type: "settings_updated" | "co
   }
 }
 
-export async function detectGraphicsBackend(): Promise<string> {
+type GraphicsSupport = { webgl2: boolean; webgpu: "unavailable" | "detected" | "missing" };
+
+export async function detectGraphicsBackend(): Promise<GraphicsSupport> {
   let hasWebgl2 = false;
   try {
     if (typeof document !== "undefined") {
@@ -190,17 +192,15 @@ export async function detectGraphicsBackend(): Promise<string> {
   } catch {
     hasWebgl2 = false;
   }
-  let webgpuNote = "WebGPU unavailable";
+  let webgpu: GraphicsSupport["webgpu"] = "unavailable";
   try {
     const gpu = (navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } }).gpu;
     if (gpu) {
       const adapter = await gpu.requestAdapter();
-      webgpuNote = adapter ? "WebGPU adapter detected" : "WebGPU found no graphics card";
+      webgpu = adapter ? "detected" : "missing";
     }
   } catch {
-    webgpuNote = "WebGPU unavailable";
+    webgpu = "unavailable";
   }
-  return hasWebgl2
-    ? `Drawn with WebGL2 · ${webgpuNote}`
-    : `Drawn with Software 3D fallback · WebGL2 unavailable (${webgpuNote})`;
+  return { webgl2: hasWebgl2, webgpu };
 }

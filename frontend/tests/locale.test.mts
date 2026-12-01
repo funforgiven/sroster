@@ -41,10 +41,25 @@ import { scheduleClock, scheduleCopy, schedulePreset, scheduleRecurrence, weekda
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "../src/lib/sharing-copy.ts";
 import { statisticsCopy } from "../src/lib/statistics-copy.ts";
 import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-format.ts";
+import { viewerSettingsCopy } from "../src/world3d/settings-copy.ts";
 
 function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
+
+test("3D settings translate tab labels, graphics support, help and duration placeholders", () => {
+  for (const [key, entries] of Object.entries(viewerSettingsCopy)) {
+    assert.equal(entries.length, Object.keys(localeNames).length, key);
+    for (const text of entries) {
+      assert.ok(text.trim(), key);
+      assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+    }
+  }
+  const t = copyFor(viewerSettingsCopy, "tr");
+  assert.equal(t("graphicsQuality"), "Grafik kalitesi");
+  assert.equal(t("minutes", { count: "15" }), "15 dakika");
+  assert.equal(copyFor(viewerSettingsCopy, "pt-BR")("noWebgl"), "WebGL2 indisponível");
+});
 
 test("schedule copy localizes recurrence and display times while keeping ISO days and the draft time", () => {
   for (const [key, entries] of Object.entries(scheduleCopy)) {
