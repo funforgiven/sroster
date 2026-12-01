@@ -4622,21 +4622,26 @@ class PublisherTests(unittest.TestCase):
 
     def test_map_events_snapshot_the_reporter_at_the_callback(self):
         me = self.plugin.get_character_data.return_value
-        me.update(region=-32761, x=-542.5, y=14)
-        self.plugin.handle_event(7, "")
-        me.update(region=25000, x=10, y=20)
-        self.plugin.handle_event(6, "123")
-        self.plugin.handle_event(5, "456")
-        self.plugin.handle_event(4, "Nearby fixture")
-        me.update(x=float("nan"))
-        self.plugin.handle_event(7, "")
-        me.update(x=500, y=100)
+        names = {32775: "Native cave", 25000: "\n"}
+        with patch.object(self.plugin.phBot, "get_zone_name", side_effect=names.get) as find_zone:
+            me.update(region=-32761, x=-542.5, y=14)
+            self.plugin.handle_event(7, "")
+            me.update(region=25000, x=10, y=20)
+            self.plugin.handle_event(6, "123")
+            self.plugin.handle_event(5, "456")
+            self.plugin.handle_event(4, "Nearby fixture")
+            me.update(x=float("nan"))
+            self.plugin.handle_event(7, "")
+        self.assertEqual([call.args for call in find_zone.call_args_list], [(-32761,), (32775,), (25000,), (25000,)])
+        me.update(region=25001, x=500, y=100)
         report = self.plugin.collect(me)
         with patch.object(self.plugin, "post") as post:
             self.plugin.publish_events(self.config, report)
             sent = post.call_args.args[1]["events"]
         self.assertEqual([event["kind"] for event in sent], ["death", "drop", "rare_drop", "attack", "death"])
         self.assertEqual(sent[0]["position"], {"region": 32775, "x": -542.5, "y": 14})
+        self.assertEqual(sent[0]["position_zone"], "Native cave")
+        self.assertTrue(all("position_zone" not in event for event in sent[1:]))
         self.assertEqual(sent[1]["position"], {"region": 25000, "x": 10, "y": 20})
         self.assertEqual(sent[2]["position"], sent[1]["position"])
         self.assertNotIn("position", sent[3])

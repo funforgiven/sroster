@@ -33,7 +33,7 @@ type Alert = {
   server: string | null;
   label: string | null;
   amount: number | null;
-  position?: { region: number; x: number; y: number } | null;
+  position?: { region: number; x: number; y: number; zone?: string } | null;
 };
 const names: Record<string, string> = {
   game_disconnect: "Disconnected from the game",
@@ -96,7 +96,8 @@ const coordinate = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }
 
 function alertLocation({ position }: Alert) {
   if (!position) return null;
-  return `Region ${position.region} · ${coordinate.format(position.x)}, ${coordinate.format(position.y)}`;
+  const area = position.zone ?? `Region ${position.region}`;
+  return `${area} · ${coordinate.format(position.x)}, ${coordinate.format(position.y)}`;
 }
 
 function age(at: number) {

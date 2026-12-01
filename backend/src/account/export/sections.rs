@@ -101,7 +101,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         FROM native_console_log n JOIN owned c ON c.id=n.character AND c.installation_id=n.installation AND c.account_id IS n.account
         JOIN sroster_installation i ON i.id=n.installation AND i.revoked_at IS NULL
         WHERE n.owner=?1 AND n.at>=unixepoch()-86400 ORDER BY n.id", &[]),
-    ("map_event_positions", "SELECT event,installation,region,x,y FROM map_event_positions
+    ("map_event_positions", "SELECT event,installation,region,x,y,zone FROM map_event_positions
         WHERE event IN events ORDER BY event", &[]),
     ("alchemy_attempts", "SELECT event,slot,success,model FROM alchemy_attempts WHERE event IN events ORDER BY event", &[]),
     ("gold", "SELECT character,account,at,balance FROM gold_samples WHERE character IN (SELECT id FROM owned)

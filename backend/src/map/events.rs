@@ -28,9 +28,9 @@ impl Position {
             && (-1_000_000.0..=1_000_000.0).contains(&self.y)
     }
 
-    pub(crate) fn save(self, db: &Connection, event: i64, installation: i64) -> Result<()> {
-        db.execute("INSERT INTO map_event_positions(event,installation,region,x,y) VALUES(?1,?2,?3,?4,?5)",
-            params![event,installation,self.region,self.x,self.y])?;
+    pub(crate) fn save(self, db: &Connection, event: i64, installation: i64, zone: Option<&str>) -> Result<()> {
+        db.execute("INSERT INTO map_event_positions(event,installation,region,x,y,zone) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![event,installation,self.region,self.x,self.y,zone])?;
         Ok(())
     }
 }
@@ -78,7 +78,7 @@ pub async fn list(
         let regions = region.map(|region| MapArea::new(region,x,y).regions()).unwrap_or_default();
         let position = area_filter("p.region", "p.x", "p.y");
         let mut statement = tx.prepare(&format!(
-            "SELECT e.id,c.id,c.name,e.kind,e.label,e.at,p.x,p.y
+            "SELECT e.id,c.id,c.name,e.kind,e.label,e.at,p.x,p.y,p.region,p.zone
              FROM character_events e JOIN sroster_character c ON c.id=e.character AND c.account_id IS e.account
              JOIN map_event_positions p ON p.event=e.id AND p.installation=c.installation_id
              WHERE {VISIBLE} AND c.server=?2 AND {position} AND e.at BETWEEN ?5 AND ?6
@@ -89,6 +89,7 @@ pub async fn list(
                 "id":row.get::<_,i64>(0)?, "character_id":row.get::<_,i64>(1)?, "character":row.get::<_,String>(2)?,
                 "kind":row.get::<_,String>(3)?, "label":row.get::<_,Option<String>>(4)?, "at":row.get::<_,i64>(5)?,
                 "x":row.get::<_,f64>(6)?, "y":row.get::<_,f64>(7)?,
+                "region":row.get::<_,u16>(8)?, "zone":row.get::<_,Option<String>>(9)?,
             })))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let truncated = markers.len() > MAX_MARKERS;
         markers.truncate(MAX_MARKERS);

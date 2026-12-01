@@ -265,11 +265,17 @@ pub async fn inbox(State(app): State<App>, headers: HeaderMap) -> Result<Json<Va
         let scope=visible();
         let unread:i64=tx.query_row(&format!("SELECT count(*) {SOURCES} WHERE {scope} AND a.read_at IS NULL"),[user.id],|r|r.get(0))?;
         let mut query=tx.prepare(&format!("SELECT a.id,a.kind,a.at,a.read_at IS NOT NULL,c.id,c.name,c.server,e.label,e.amount,
-            p.region,p.x,p.y {SOURCES} LEFT JOIN map_event_positions p ON p.event=e.id
+            p.region,p.x,p.y,p.zone {SOURCES} LEFT JOIN map_event_positions p ON p.event=e.id
             WHERE {scope} ORDER BY a.at DESC,a.id DESC LIMIT 100"))?;
         let rows=query.query_map([user.id],|r|{
             let position = match (r.get::<_,Option<i64>>(9)?,r.get::<_,Option<f64>>(10)?,r.get::<_,Option<f64>>(11)?) {
-                (Some(region),Some(x),Some(y)) => Some(json!({"region":region,"x":x,"y":y})),
+                (Some(region),Some(x),Some(y)) => {
+                    let mut point = json!({"region":region,"x":x,"y":y});
+                    if let Some(zone) = r.get::<_,Option<String>>(12)? {
+                        point["zone"] = json!(zone);
+                    }
+                    Some(point)
+                }
                 _ => None,
             };
             Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?,

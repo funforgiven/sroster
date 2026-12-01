@@ -1660,6 +1660,13 @@ def social_region(value):
     return value % 65536 if social_int(value, -32768, 65535) is not None else None
 
 
+def native_zone_name(raw_region, region):
+    name = social_label(optional_read("get_zone_name", raw_region))
+    if name is None and raw_region != region:
+        name = social_label(optional_read("get_zone_name", region))
+    return name
+
+
 def social_rows(native, maximum, project):
     if isinstance(native, dict):
         native = native.values()
@@ -1698,10 +1705,7 @@ def guild_member(native, zones):
     zone = None
     if region:
         if region not in zones:
-            name = social_label(optional_read("get_zone_name", raw_region))
-            if name is None and raw_region != region:
-                name = social_label(optional_read("get_zone_name", region))
-            zones[region] = name
+            zones[region] = native_zone_name(raw_region, region)
         zone = zones[region]
     return {
         "level": social_int(native.get("level"), 1, 255), "online": online,
@@ -4082,10 +4086,14 @@ def handle_event(t, data):
             return
         event = {"id": str(uuid.uuid4()), "at": int(time.time()), "kind": kind}
         if kind in MAP_EVENT_TYPES:
-            region = social_region(me.get("region"))
+            raw_region = me.get("region")
+            region = social_region(raw_region)
             x, y = me.get("x"), me.get("y")
             if region is not None and all(type(n) in (float, int) and -1_000_000 <= n <= 1_000_000 for n in (x, y)):
                 event["position"] = {"region": region, "x": x, "y": y}
+                name = native_zone_name(raw_region, region)
+                if name is not None:
+                    event["position_zone"] = name
         if kind in ("drop", "rare_drop"):
             model = int(data)
             if not 0 < model < 2**32:

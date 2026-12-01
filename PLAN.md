@@ -85,6 +85,12 @@ The OBS panel and private preview now add back personal-storage deposits that Sr
 
 During final acceptance, compare a confirmed deposit with an ordinary spend and earnings in the same report interval. Compare the OBS panel and preview after a reset in the same second, a different game account, and an absent or measured zero change. Verify that disabling session totals and reading the separate drop source both withhold the gold amounts.
 
+#### Original event locations — 2026-12-01
+
+The publisher reads the native zone name during the phBot death or equipment-drop callback and sends it with the original reporter coordinates. Alerts, the bell and map pins show the saved name as the character moves. The map returns each marker’s actual region, including adjacent outdoor sections. Schema v89 preserves existing marker coordinates and leaves earlier names unknown. The receiver accepts older publishers, and the top-level event field keeps new publishers compatible with older receivers. [World map events API](docs/api.md#world-map-events) · [phBot Game Data API](https://plugins.phbot.org/phbot-api/game-data)
+
+During final acceptance, compare one outdoor and one cave event with the native region and recognized zone name. Move to another region before delivery, then resend the event and confirm its coordinates and name remain stable. Check a missing native name, a legacy event, an adjacent outdoor marker, the v88 upgrade and a revoked grant with Alerts and Map already open.
+
 #### Public news — 2026-12-01
 
 Sroster now serves its own announcements through the signed-out home, News archive, and individual article routes. The API negotiates the five audited locale choices and falls back to English. The lead article includes two original illustrations with localized captions and numbered keyboard-operable tabs. Verify anonymous and signed-in responses, weighted browser preferences and explicit locale links, back navigation, unavailable slugs, keyboard and touch media selection, and picture rendering in both palettes during the final pass. The shell-wide language preference remains open. [News API](docs/api.md#public-news) · [Content and illustration source](backend/assets/news/README.md)

@@ -12,6 +12,8 @@ export type EventMarker = {
   kind: "death" | "rare_drop" | "drop";
   label: string | null;
   at: number;
+  region?: number;
+  zone?: string | null;
   x: number;
   y: number;
 };
@@ -20,6 +22,11 @@ const labels: Record<EventMarker["kind"], string> = { death: "Death", rare_drop:
 
 export function eventTitle(marker: EventMarker) {
   return `${labels[marker.kind]}${marker.label ? ` · ${marker.label}` : ""}`;
+}
+
+function eventArea(marker: EventMarker) {
+  if (marker.zone) return ` · ${marker.zone}`;
+  return marker.region === undefined ? "" : ` · Region ${marker.region}`;
 }
 
 export function useMapEvents(character: number, region: number, server: string, settings?: MapEventSettings, active = true) {
@@ -64,7 +71,7 @@ export function MapEventPins({ markers, selected, projectX, projectY, focus }: {
     {markers.map((marker) => <g key={marker.id} className={`map-event-pin ${marker.kind}`}
       transform={`translate(${projectX(marker.x)} ${projectY(marker.y)})`}
       onClick={focus ? (event) => { event.stopPropagation(); focus(marker); } : undefined}>
-      <title>{eventTitle(marker)} · {marker.character} · {new Date(marker.at * 1000).toLocaleString()}</title>
+      <title>{eventTitle(marker)} · {marker.character}{eventArea(marker)} · {new Date(marker.at * 1000).toLocaleString()}</title>
       <circle r={selected?.id === marker.id ? 11 : 8} />
       {marker.kind === "death" ? <path d="M-3 -3L3 3M3 -3L-3 3" /> : marker.kind === "rare_drop"
         ? <path d="M0 -4L4 0 0 4 -4 0Z" /> : <path d="M-3 -3H3V3H-3Z" />}
@@ -81,7 +88,7 @@ export function MapEventList({ markers, selected, focus, loading, truncated }: {
   markers: EventMarker[]; selected?: EventMarker; focus: (marker: EventMarker) => void; loading: boolean; truncated: boolean;
 }) {
   return <div className="map-events-list">
-    {selected && <p role="status">{eventTitle(selected)} · {selected.character} · <EventTime at={selected.at} />
+    {selected && <p role="status">{eventTitle(selected)} · {selected.character}{eventArea(selected)} · <EventTime at={selected.at} />
       {` · ${selected.x.toFixed(1)}, ${selected.y.toFixed(1)}`}</p>}
     {loading ? <p role="status">Loading map events…</p> : markers.length ? (
       <details>

@@ -92,7 +92,8 @@ async fn read_all_updates_only_currently_visible_receipts_even_beyond_the_first_
             VALUES(2,'Warrior','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
             INSERT INTO character_events(id,character,event_key,at,kind) VALUES
                 (1,1,'visible',unixepoch(),'death'),(2,2,'unshared',unixepoch(),'death');
-            INSERT INTO map_event_positions(event,installation,region,x,y) VALUES(1,1,25038,125.5,-60),(2,1,24440,15,16);
+            INSERT INTO map_event_positions(event,installation,region,x,y,zone) VALUES
+                (1,1,25038,125.5,-60,'Reported frontier'),(2,1,24440,15,16,'Private zone');
             INSERT INTO gameplay_alerts(recipient,event,kind,at) VALUES
                 (2,1,'death',unixepoch()),(2,2,'death',unixepoch()),(1,1,'death',unixepoch());
             WITH RECURSIVE counter(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM counter WHERE n<101)
@@ -117,7 +118,8 @@ async fn read_all_updates_only_currently_visible_receipts_even_beyond_the_first_
     assert_eq!(visible.len(), 100);
     assert_eq!(before["unread"], 102);
     let shared = visible.iter().find(|alert| alert["kind"] == "death").unwrap();
-    assert_eq!(shared["position"], json!({"region":25038,"x":125.5,"y":-60.0}));
+    assert_eq!(shared["position"], json!({"region":25038,"x":125.5,"y":-60.0,"zone":"Reported frontier"}));
+    assert!(!before.to_string().contains("Private zone"));
     assert_eq!(mark("wrong").await, 403);
     assert_eq!(mark("fixture-csrf").await, 204);
     assert_eq!(mark("fixture-csrf").await, 204);

@@ -130,6 +130,8 @@ struct Event {
     drop_item: Option<DropItem>,
     alchemy_attempt: Option<AlchemyAttempt>,
     position: Option<crate::map::events::Position>,
+    // Older receivers use the strict Position object and can ignore this sibling.
+    position_zone: Option<String>,
     message_session: Option<String>,
 }
 
@@ -225,6 +227,9 @@ pub async fn ingest(
                 })
                 || (e.kind == "alchemy_attempt") != e.alchemy_attempt.is_some()
                 || e.position.as_ref().is_some_and(|position| !position.valid(&e.kind))
+                || e.position_zone.as_deref().is_some_and(|zone| {
+                    e.position.is_none() || !label(zone, 120)
+                })
                 || e.alchemy_attempt.as_ref().is_some_and(|attempt| {
                     attempt.slot < 13 || attempt.model == Some(0)
                         || e.amount.is_some_and(|plus| !(0..=255).contains(&plus))
@@ -292,7 +297,7 @@ pub async fn ingest(
             if inserted == 1 {
                 let id = tx.last_insert_rowid();
                 if let Some(position) = e.position {
-                    position.save(&tx, id, installation)?;
+                    position.save(&tx, id, installation, e.position_zone.as_deref())?;
                 }
                 if let Some(item) = e.drop_item {
                     tx.execute(

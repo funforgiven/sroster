@@ -43,9 +43,11 @@ async fn event_positions_keep_the_original_point_and_current_viewer_scope() {
     let event = |kind:&str, time:i64, region:u16, x:f64| json!({
         "id":Uuid::new_v4(),"kind":kind,"at":time,"position":{"region":region,"x":x,"y":40},
     });
-    let death = event("death",now-10,12,22.5);
+    let mut death = event("death",now-10,12,22.5);
+    death["position_zone"] = json!("Original cave");
     let mut retry = death.clone();
     retry["position"]["x"] = json!(999);
+    retry["position_zone"] = json!("Wrong cave");
     assert_eq!(publish("Blade","Legion",vec![death,event("drop",now-3610,12,32.0),
         event("drop",now-10,14,31.0)]).await,204);
     assert_eq!(publish("Blade","Legion",vec![retry]).await,204);
@@ -55,7 +57,18 @@ async fn event_positions_keep_the_original_point_and_current_viewer_scope() {
     assert_eq!(publish("Blade","Legion",vec![event("attack",now-12,12,77.0)]).await,400);
     assert_eq!(publish("Blade","Legion",vec![event("death",now-12,12,1_000_001.0)]).await,400);
     let legacy = json!({"id":Uuid::new_v4(),"kind":"death","at":now-12});
-    assert_eq!(publish("Blade","Legion",vec![legacy]).await,204);
+    assert_eq!(publish("Blade","Legion",vec![legacy.clone()]).await,204);
+    let mut missing_position = legacy;
+    missing_position["position_zone"] = json!("No point");
+    assert_eq!(publish("Blade","Legion",vec![missing_position]).await,400);
+    let mut bad_zone = event("death",now-12,12,21.0);
+    bad_zone["position_zone"] = json!("Bad\nzone");
+    assert_eq!(publish("Blade","Legion",vec![bad_zone]).await,400);
+
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.zone','Later live name') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
 
     assert_eq!(read(&app,"",MARKERS).await.0,401);
     assert_eq!(read(&app,&friend,"/api/characters/3/map/events").await.0,404);
@@ -64,8 +77,11 @@ async fn event_positions_keep_the_original_point_and_current_viewer_scope() {
     assert_eq!((initial["server"].as_str(),initial["region"].as_u64()),(Some("Legion"),Some(12)));
     assert_eq!(initial["markers"].as_array().unwrap().len(),2);
     assert_eq!(initial["markers"][0]["x"],22.5);
+    assert_eq!(initial["markers"][0]["region"],12);
+    assert_eq!(initial["markers"][0]["zone"],"Original cave");
     assert_eq!(initial["markers"][1]["character"],"Bard");
     assert_eq!(initial["markers"][1]["x"],17.0);
+    assert!(initial["markers"][1]["zone"].is_null());
     assert!(initial["markers"][1]["account"].is_null());
     let equipment = read(&app,&friend,&format!("{MARKERS}?hours=6&deaths=false&rares=false")).await.1;
     assert_eq!(equipment["markers"].as_array().unwrap().len(),1);
@@ -74,7 +90,7 @@ async fn event_positions_keep_the_original_point_and_current_viewer_scope() {
     app.db(move |db| {
         db.execute("UPDATE sroster_character SET account_id=10 WHERE id=2", [])?;
         db.execute("INSERT INTO character_events(character,event_key,at,kind) VALUES(1,'expired-map',?1,'death')", [now-86401])?;
-        db.execute("INSERT INTO map_event_positions VALUES(?1,1,12,10,11)",[db.last_insert_rowid()])?;
+        db.execute("INSERT INTO map_event_positions(event,installation,region,x,y) VALUES(?1,1,12,10,11)",[db.last_insert_rowid()])?;
         super::prune(db, now)?;
         assert_eq!(db.query_row("SELECT count(*) FROM character_events WHERE event_key='expired-map'",[],|r|r.get::<_,i64>(0))?,1);
         assert_eq!(db.query_row("SELECT count(*) FROM map_event_positions WHERE event IN (
@@ -102,7 +118,7 @@ async fn event_markers_cross_only_verified_outdoor_boundaries() {
         ] {
             db.execute("INSERT INTO character_events(character,event_key,at,kind,label) VALUES(1,?1,?2,'death',?1)",
                 params![key,now])?;
-            db.execute("INSERT INTO map_event_positions VALUES(?1,1,?2,?3,?4)",
+            db.execute("INSERT INTO map_event_positions(event,installation,region,x,y) VALUES(?1,1,?2,?3,?4)",
                 params![db.last_insert_rowid(),region,x,y])?;
         }
         Ok(())
@@ -113,6 +129,7 @@ async fn event_markers_cross_only_verified_outdoor_boundaries() {
     let markers = result["markers"].as_array().unwrap();
     assert_eq!(markers.len(), 2);
     assert_eq!(markers[0]["label"], "adjacent");
+    assert_eq!(markers[0]["region"], 25001);
     assert_eq!(markers[1]["label"], "same");
 
     app.db(|db| {
