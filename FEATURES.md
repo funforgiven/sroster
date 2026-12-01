@@ -256,7 +256,7 @@ The Layouts destination and both Layout menus link to the same gallery. The gall
 | ID | Schedule contract | Acceptance |
 | --- | --- | --- |
 | SCHEDULE-DST | Start/Stop/Return/Disconnect with selected character or every owned character, weekday mask, local HH:MM, IANA timezone and enabled/paused state. Defaults are Return at midnight every day. | Test skipped spring hour, first autumn overlap occurrence, missed minute after downtime, three calendar presets and custom days. Verify next time and per-character receipt. |
-| SCHEDULE-DISPATCH-SCOPE | All-owned includes future owned characters only and skips ineligible ones. Single-character may be granted gameplay. Editing, pausing, deleting and restore cancel or pause pending work. | Revoke after enqueue, add a future eligible reporter, change account scope, and inspect exact last occurrence results plus next one. |
+| SCHEDULE-DISPATCH-SCOPE | All-owned includes future owned characters and skips ineligible ones. Single-character requires ownership, full gameplay access or Run the bot. The creator can pause a schedule after losing access to its target. Editing, pausing, deleting and restore cancel or pause pending work. | Revoke Run the bot while retaining training access, then inspect the target list and receipts, check a pending claim, pause and require restored access to resume. Add a future eligible reporter and change account scope independently. [Schedule access checks](PLAN.md#individual-schedules-use-the-bot-control-permission--2026-12-02) |
 
 
 ## Legacy monitor and telemetry

@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
+import { useSession } from "./lib/session";
 
 interface Target {
   id: number;
@@ -142,19 +143,23 @@ export function Schedules({ csrf }: { csrf: string }) {
   const [draft, setDraft] = useState<Draft>(blank);
   const [expanded, setExpanded] = useState<string | null>(null);
   const client = useQueryClient();
+  const session = useSession();
+  const canWrite = !!csrf && !session.data?.user?.locked;
   const [notice, setNotice] = useState("");
   const result = useQuery({
     meta: { characterAccess: true },
     queryKey: ["schedules"],
-    queryFn: () =>
-      api<{ schedules: Schedule[]; characters: Target[] }>("/api/schedules"),
+    queryFn: ({ signal }) =>
+      api<{ schedules: Schedule[]; characters: Target[] }>("/api/schedules", { signal }),
     refetchInterval: 10000,
   });
   const headers = { "Content-Type": "application/json", "X-CSRF-Token": csrf };
   const change = useMutation({
     mutationFn: async (
       action:
-        { kind: "save"; data: Draft } | { kind: "delete"; data: Schedule },
+        { kind: "save"; data: Draft }
+        | { kind: "toggle"; data: Schedule }
+        | { kind: "delete"; data: Schedule },
     ) => {
       const { data } = action;
       if (action.kind === "delete") {
@@ -163,6 +168,14 @@ export function Schedules({ csrf }: { csrf: string }) {
           headers,
         });
         return "Schedule removed.";
+      }
+      if (action.kind === "toggle") {
+        await api(`/api/schedules/${data.id}`, {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({ revision: data.revision, enabled: !data.enabled }),
+        });
+        return data.enabled ? "Schedule paused." : "Schedule resumed.";
       }
       const d = action.data;
       await api(`/api/schedules/${d.id}`, {
@@ -192,9 +205,11 @@ export function Schedules({ csrf }: { csrf: string }) {
     setDraft((d) => ({ ...d, ...values }));
     setNotice("");
   }
+  const targetAllowed = draft.target === "all" || (!result.isError
+    && result.data?.characters.some((target) => String(target.id) === draft.target) === true);
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (draft.target && draft.days.length)
+    if (canWrite && targetAllowed && !change.isPending && draft.days.length)
       change.mutate({ kind: "save", data: draft });
   }
   const preset =
@@ -214,7 +229,7 @@ export function Schedules({ csrf }: { csrf: string }) {
           <label>
             Who
             <select
-              value={draft.target}
+              value={targetAllowed ? draft.target : ""}
               required
               onChange={(e) => patch({ target: e.target.value })}
             >
@@ -227,6 +242,8 @@ export function Schedules({ csrf }: { csrf: string }) {
               ))}
             </select>
           </label>
+          {draft.target && !targetAllowed && result.isSuccess &&
+            <p role="status">Choose a character you have permission to control.</p>}
           <label>
             What
             <select
@@ -309,7 +326,7 @@ export function Schedules({ csrf }: { csrf: string }) {
           <div className="actions">
             <Button
               type="submit"
-              disabled={change.isPending || !draft.target || !draft.days.length}
+              disabled={!canWrite || change.isPending || !targetAllowed || !draft.days.length}
             >
               {draft.revision ? "Save changes" : "Add schedule"}
             </Button>
@@ -388,7 +405,7 @@ export function Schedules({ csrf }: { csrf: string }) {
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={!s.available || change.isPending}
+                          disabled={!canWrite || !s.available || change.isPending}
                           onClick={() => {
                             setDraft(fromSchedule(s));
                             setNotice("");
@@ -399,12 +416,9 @@ export function Schedules({ csrf }: { csrf: string }) {
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={!s.available || change.isPending}
+                          disabled={!canWrite || (!s.enabled && !s.available) || change.isPending}
                           onClick={() =>
-                            change.mutate({
-                              kind: "save",
-                              data: { ...fromSchedule(s), enabled: !s.enabled },
-                            })
+                            change.mutate({ kind: "toggle", data: s })
                           }
                         >
                           {s.enabled ? "Pause" : "Resume"}
@@ -412,7 +426,7 @@ export function Schedules({ csrf }: { csrf: string }) {
                         <Button
                           size="sm"
                           variant="ghost"
-                          disabled={change.isPending}
+                          disabled={!canWrite || change.isPending}
                           onClick={() =>
                             change.mutate({ kind: "delete", data: s })
                           }

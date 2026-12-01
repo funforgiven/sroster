@@ -2,7 +2,8 @@ use crate::{
     auth,
     commands::RECEIPT_STATUS,
     db::{ApiError, App, Result},
-    sharing::permissions::PLAY,
+    roster::ONLINE_SECONDS,
+    sharing::permissions::{RUN_BOT, write_scope},
 };
 use axum::{
     Json,
@@ -41,6 +42,22 @@ fn hidden() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Schedule unavailable.")
 }
 
+fn target_scope() -> String {
+    write_scope(&[RUN_BOT])
+}
+
+fn require_target(db: &Connection, actor: i64, target: Option<i64>) -> Result<()> {
+    if let Some(id) = target {
+        let scope = target_scope();
+        db.query_row(
+            &format!("SELECT c.id FROM sroster_character c WHERE {scope} AND c.id=?2"),
+            params![actor, id],
+            |_| Ok(()),
+        )?;
+    }
+    Ok(())
+}
+
 // Select the first occurrence on an ambiguous day and skip a nonexistent local minute.
 fn next_time(after: i64, minute: u32, days: u8, zone: Tz) -> Result<i64> {
     let date = DateTime::from_timestamp(after, 0)
@@ -68,9 +85,10 @@ fn next_time(after: i64, minute: u32, days: u8, zone: Tz) -> Result<i64> {
 
 pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
+    let scope = target_scope();
     Ok(Json(app.db(move |db|{
         let tx=db.transaction()?;
-        let mut targets=tx.prepare(&format!("SELECT c.id,c.name,c.server FROM sroster_character c WHERE {PLAY} ORDER BY c.server,c.name"))?;
+        let mut targets=tx.prepare(&format!("SELECT c.id,c.name,c.server FROM sroster_character c WHERE {scope} ORDER BY c.server,c.name"))?;
         let characters=targets.query_map([user.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"server":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut q=tx.prepare("SELECT id,character,action,minute,weekdays,timezone,enabled,revision,next_at,last_at,last_count
             FROM schedules WHERE actor=?1 ORDER BY enabled DESC,next_at,id")?;
@@ -104,6 +122,7 @@ pub async fn receipts(
 ) -> Result<Json<Value>> {
     let actor = auth::user(&app, &headers).await?.id;
     let id = id.to_string();
+    let scope = target_scope();
     app.db(move |db| {
         let tx = db.transaction()?;
         let last: Option<i64> = tx.query_row(
@@ -119,7 +138,7 @@ pub async fn receipts(
              FROM gameplay_commands g JOIN schedule_commands s ON s.command=g.id
              JOIN sroster_character c ON c.id=g.target
              JOIN command_accounts a ON a.command=g.id AND a.account IS c.account_id
-             WHERE g.actor=?1 AND g.request_id GLOB ?2 AND s.schedule=?3 AND {PLAY}
+             WHERE g.actor=?1 AND g.request_id GLOB ?2 AND s.schedule=?3 AND {scope}
              ORDER BY c.server,c.name,c.id"
         ))?;
         let commands = query
@@ -174,9 +193,7 @@ pub async fn save(
         let prior:Option<(i64,u32)>=tx.query_row("SELECT actor,revision FROM schedules WHERE id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         if prior.is_some_and(|(owner,_)|owner!=actor){return Err(hidden());}
         if prior.map_or(0,|(_,r)|r)!=edit.revision{return Err(conflict());}
-        if let Some(target)=edit.character{
-            tx.query_row(&format!("SELECT id FROM sroster_character c WHERE {PLAY} AND c.id=?2"),params![actor,target],|_|Ok(()))?;
-        }
+        require_target(&tx,actor,edit.character)?;
         let revision=edit.revision.checked_add(1).ok_or_else(conflict)?;
         cancel_pending(&tx,&id)?;
         tx.execute("INSERT INTO schedules(id,actor,character,action,minute,weekdays,timezone,enabled,revision,next_at)
@@ -185,6 +202,49 @@ pub async fn save(
             enabled=excluded.enabled,revision=excluded.revision,next_at=excluded.next_at",
             params![id,actor,edit.character,edit.action,minute,mask,zone.name(),edit.enabled,revision,next])?;
         tx.commit()?;Ok(Json(json!({"revision":revision})))
+    }).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetEnabled {
+    revision: u32,
+    enabled: bool,
+}
+
+pub async fn set_enabled(
+    State(app): State<App>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(change): Json<SetEnabled>,
+) -> Result<Json<Value>> {
+    let actor = auth::writer(&app, &headers).await?.id;
+    let id = id.to_string();
+    app.db(move |db| {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (revision, target, minute, days, zone, next_at): (u32, Option<i64>, u32, u8, String, i64) =
+            tx.query_row(
+                "SELECT revision,character,minute,weekdays,timezone,next_at FROM schedules WHERE id=?1 AND actor=?2",
+                params![id, actor],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            )?;
+        if revision != change.revision {
+            return Err(conflict());
+        }
+        let next = if change.enabled {
+            require_target(&tx, actor, target)?;
+            next_time(Utc::now().timestamp(), minute, days, zone.parse().map_err(|_| invalid())?)?
+        } else {
+            next_at
+        };
+        let revision = revision.checked_add(1).ok_or_else(conflict)?;
+        cancel_pending(&tx, &id)?;
+        tx.execute(
+            "UPDATE schedules SET enabled=?2,revision=?3,next_at=?4 WHERE id=?1",
+            params![id, change.enabled, revision, next],
+        )?;
+        tx.commit()?;
+        Ok(Json(json!({"revision": revision})))
     }).await
 }
 
@@ -243,12 +303,13 @@ pub fn tick(db: &mut Connection, now: i64) -> Result<()> {
     let due=tx.prepare("SELECT id,actor,character,action,minute,weekdays,timezone,next_at FROM schedules WHERE enabled=1 AND next_at<=?1 ORDER BY next_at,id LIMIT 100")?
         .query_map([now],|r|Ok(Due{id:r.get(0)?,actor:r.get(1)?,character:r.get(2)?,action:r.get(3)?,minute:r.get(4)?,days:r.get(5)?,zone:r.get(6)?,at:r.get(7)?}))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let scope = target_scope();
     for job in due {
         let mut count = 0;
         if now - job.at < 60 {
             let targets=tx.prepare(&format!("SELECT c.id,c.installation_id FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
-                WHERE {PLAY} AND ((?2 IS NULL AND c.owner_id=?1) OR c.id=?2) AND i.revoked_at IS NULL
-                AND unixepoch(c.received_at)>=?3-90 AND json_extract(c.latest,'$.bot_controls')=1
+                WHERE {scope} AND ((?2 IS NULL AND c.owner_id=?1) OR c.id=?2) AND i.revoked_at IS NULL
+                AND unixepoch(c.received_at)>=?3-{ONLINE_SECONDS} AND json_extract(c.latest,'$.bot_controls')=1
                 AND (?4!='return_to_town' OR json_extract(c.latest,'$.return_controls')=1)
                 AND (?4!='disconnect' OR json_extract(c.latest,'$.disconnect_controls')=1)"))?
                 .query_map(params![job.actor,job.character,now,job.action],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?

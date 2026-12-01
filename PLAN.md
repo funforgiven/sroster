@@ -2475,6 +2475,12 @@ Installations now shows the PC’s creation age and the age of its latest accept
 
 Creation and rotation offer one-time Copy and Hide controls. If clipboard access fails, Copy selects the credential for manual copying. Setup instructions use the existing phBot Config directory and the operator’s HTTPS publisher endpoint. In the final pass, verify v111 migration, two independent PCs, first and overdue reports, stale or duplicate reports, character move and revocation. Exercise desktop and phone-width copy, hide, lock, expiry, cancellation and replacement activation before rolling out to Gorgonzola. API and locale regressions are written. [phBot Config API](https://plugins.phbot.org/phbot-api/config)
 
+#### Individual schedules use the bot control permission — 2026-12-02
+
+An Operator or custom friend with Run the bot can schedule the same four actions available through direct commands. The API uses current ownership, full gameplay access or that specific permission for selectable targets, schedule writes, occurrence dispatch and receipt reads. The creator can pause if permission is removed. Resume rechecks the target and starts with the next future occurrence. Both operations use the schedule revision, and pausing cancels still-queued work. The editor clears an unavailable target from its visible selector and retains the time and day choices. [Schedule API](docs/api.md#recurring-gameplay-schedules)
+
+The written regression covers a training-only grant, an Operator grant, permissions narrowing while a command is queued, withdrawal of receipts, and pausing after the target becomes unavailable. In the final browser pass, keep the editor and results open during a grant downgrade, pause, restore Run the bot and resume. Confirm independent owners cannot see or change the author's schedule and that an all-owned schedule still excludes every shared character.
+
 ## Implementation milestones and dependencies
 
 The operator requested a code-first implementation pass on 2026-11-30. Continue writing features and regression tests. The final verification pass will run the suites, exercise browser and native flows, and fix failures before parity and deployment are assessed. Earlier dated test results remain evidence for the revisions they covered.
