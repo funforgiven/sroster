@@ -14,14 +14,12 @@ import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarke
 import { screenToSvg } from "./lib/map-coordinates";
 import { useCopy } from "./lib/locale";
 import type { Organization } from "./roster-organization";
+import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
 
 type Point = { x: number; y: number };
 type Marker = Point & { name: string; region: number; plus?: number; blue?: boolean; can_pick?: boolean; reporter?: string };
 type Located = Character & Point & { region: number };
-type Layer = "party" | "players" | "monsters" | "npcs" | "drops";
 type Layers = Record<Layer, Marker[] | null>;
-type MapLayer = Layer | "characters" | "names" | "training_radius";
-type Preferences = { layers: MapLayer[]; hidden: MapLayer[]; events?: MapEventSettings };
 type MapFit = "focus" | "party" | "route" | "waypoints" | "event";
 type Frame = {
   at: number | null;
@@ -94,6 +92,7 @@ function Scene({
   onDraft,
   worldEvents = false,
   radar,
+  viewer,
 }: {
   focus: Located;
   members: Located[];
@@ -102,6 +101,7 @@ function Scene({
   onDraft: (value: string) => void;
   worldEvents?: boolean;
   radar?: RadarSelection;
+  viewer: ReturnType<typeof useMapViewer>;
 }) {
   const dropText = useCopy(dropCopy);
   const radarText = useCopy(radarCopy);
@@ -130,14 +130,10 @@ function Scene({
     (focus.route_walk === true || focus.route_teleports === true);
   const [hidden, setHidden] = useState<number[]>([]);
   const cache = useQueryClient();
-  const preferenceKey = ["map-preferences"];
-  const preferences = useQuery({
-    queryKey: preferenceKey,
-    queryFn: () => api<Preferences>("/api/map/preferences"),
-  });
+  const { preferences, paused, isActive } = viewer;
   const updateLayer = useMutation({
     mutationFn: ({ layer, visible }: { layer: MapLayer; visible: boolean }) =>
-      api<Preferences>("/api/map/preferences/" + layer, {
+      api<MapPreferences>("/api/map/preferences/" + layer, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -145,22 +141,22 @@ function Scene({
         },
         body: JSON.stringify({ visible }),
       }),
-    onSuccess: (next) => cache.setQueryData(preferenceKey, next),
+    onSuccess: (next) => cache.setQueryData(mapPreferencesKey, next),
     onSettled: () => {
-      void cache.invalidateQueries({ queryKey: preferenceKey });
+      void cache.invalidateQueries({ queryKey: mapPreferencesKey });
     },
   });
   const eventSettings = worldEvents ? preferences.data?.events : undefined;
   const updateEvents = useMutation({
-    mutationFn: (change: Partial<MapEventSettings>) => api<Preferences>("/api/map/preferences/events", {
+    mutationFn: (change: Partial<MapEventSettings>) => api<MapPreferences>("/api/map/preferences/events", {
       method: "PUT",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": session.data?.csrf_token ?? "" },
       body: JSON.stringify(change),
     }),
-    onSuccess: (next) => cache.setQueryData(preferenceKey, next),
-    onSettled: () => { void cache.invalidateQueries({ queryKey: preferenceKey }); },
+    onSuccess: (next) => cache.setQueryData(mapPreferencesKey, next),
+    onSettled: () => { void cache.invalidateQueries({ queryKey: mapPreferencesKey }); },
   });
-  const eventFeed = useMapEvents(focus.id, focus.region, focus.server, eventSettings);
+  const eventFeed = useMapEvents(focus.id, focus.region, focus.server, eventSettings, !paused);
   const eventFrame = eventSettings?.visible && !eventFeed.isError ? eventFeed.data : undefined;
   const eventMarkers = eventFrame?.server === focus.server && eventFrame.region === focus.region
     ? eventFrame.markers.filter((marker) => !hidden.includes(marker.character_id)
@@ -181,14 +177,14 @@ function Scene({
   const canSample = group
     ? members.some((member) => member.online && member.radar_sampling === true && groupMembers.includes(member.id))
     : focus.online && focus.radar_sampling === true;
-  const sampling = radar?.sampling === true && canSample;
+  const sampling = !paused && radar?.sampling === true && canSample;
   const csrf = session.data?.csrf_token;
   const [radarRequestError, setRadarRequestError] = useState<string>();
   useEffect(() => {
     if (!sampling || !csrf) return;
     let request: AbortController | undefined;
     const refresh = () => {
-      if (document.hidden || request) return;
+      if (document.hidden || request || !isActive()) return;
       const current = new AbortController();
       request = current;
       void api(`/api/characters/${focus.id}/map/radar/request`, {
@@ -208,13 +204,13 @@ function Scene({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [focus.id, group, sampling, csrf]);
+  }, [focus.id, group, sampling, csrf, isActive]);
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const frame = useQuery({
     meta: { characterAccess: true },
     queryKey: ["nearby", focus.id, focus.received_at],
     queryFn: ({ signal }) => api<Frame>(`/api/characters/${focus.id}/nearby`, { signal }),
-    enabled: !group && focus.online,
+    enabled: !paused && !group && focus.online,
     refetchInterval: worldEvents && !sampling ? 10000 : 5000,
     gcTime: 15000,
   });
@@ -222,7 +218,7 @@ function Scene({
     meta: { characterAccess: true },
     queryKey: ["map-radar", focus.id, focus.server, focus.region, group],
     queryFn: ({ signal }) => api<GroupRadar>(`/api/characters/${focus.id}/map/radar/${group}`, { signal }),
-    enabled: Boolean(group),
+    enabled: !paused && Boolean(group),
     refetchInterval: sampling ? 5000 : 10000,
     gcTime: 15000,
     retry: false,
@@ -838,16 +834,20 @@ export function CharacterMap({ member, draft, onDraft }: {
   draft: string;
   onDraft: (draft: string) => void;
 }) {
-  const roster = useParty({ refetchInterval: 10000 });
+  const viewer = useMapViewer();
+  const roster = useParty({ enabled: !viewer.paused, refetchInterval: 10000 });
   if (!located(member)) return <p>This character has no available map position.</p>;
   const members = (roster.data?.members ?? []).filter(located).filter((candidate) =>
     candidate.id !== member.id && candidate.server === member.server && candidate.region === member.region,
   );
   return (
-    <div className="panel">
-      <Scene key={`${member.id}/${member.server}/${member.region}`} focus={member}
-        members={[member, ...members]} at={roster.data?.now ?? Math.floor(Date.now() / 1000)}
-        draft={draft} onDraft={onDraft} />
+    <div className="panel" {...viewer.activity}>
+      <MapViewerSettings viewer={viewer} />
+      <div hidden={viewer.paused}>
+        <Scene key={`${member.id}/${member.server}/${member.region}`} focus={member}
+          members={[member, ...members]} at={roster.data?.now ?? Math.floor(Date.now() / 1000)}
+          draft={draft} onDraft={onDraft} viewer={viewer} />
+      </div>
     </div>
   );
 }
@@ -882,16 +882,19 @@ function FleetMap({
 }) {
   const session = useSession();
   const { selected, drafts } = workspace;
-  const roster = useParty({ refetchInterval: 10000 });
+  const viewer = useMapViewer();
+  const roster = useParty({ enabled: !viewer.paused, refetchInterval: 10000 });
   const organization = useQuery({
     queryKey: ["roster-organization"],
     queryFn: ({ signal }) => api<Organization>("/api/roster/organization", { signal }),
     meta: { characterAccess: true },
-    enabled: !embedded,
+    enabled: !embedded && !viewer.paused,
     refetchInterval: embedded ? false : 10000,
   });
-  if (roster.isError) return <p role="alert">{roster.error.message}</p>;
-  if (!roster.data) return <p role="status">Loading map…</p>;
+  if (roster.isError && !viewer.paused) return <p role="alert">{roster.error.message}</p>;
+  if (!roster.data) return viewer.paused
+    ? <div className="panel"><MapViewerSettings viewer={viewer} /></div>
+    : <p role="status">Loading map…</p>;
   const positions = roster.data.members.filter(located);
   const focus =
     selected == null ? positions[0] : positions.find((c) => c.id === selected);
@@ -903,83 +906,87 @@ function FleetMap({
         <h1>World map</h1>
         <PageTour tour="world_map" />
       </>}
-      <div className="panel">
-        <label>
-          {embedded ? "Character in the live panel" : "Focus character"}{" "}
-          <select
-            value={focus?.id ?? ""}
-            onChange={(event) => {
-              const value = event.target.value;
-              setWorkspace((previous) => ({ ...previous, selected: value ? Number(value) : undefined }));
-            }}
-          >
-            {!focus && <option value="">Choose a character</option>}
-            {positions.map((c) => (
-              <option value={c.id} key={c.id}>
-                {c.server} · {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {embedded && focus && (
-          <>
-            <Link to="/characters/$id" params={{ id: String(focus.id) }}>
-              Open {focus.name}
-            </Link>
-            {(focus.access === "owner" || focus.access === "play") &&
-              focus.bot_controls === true &&
-              session.data?.csrf_token &&
-              !session.data.user?.locked && (
-                <Gameplay
-                  key={focus.id}
-                  id={String(focus.id)}
-                  character={focus}
-                  csrf={session.data.csrf_token}
-                  canWrite
-                  variant="compact"
-                />
+      <div className="panel" {...viewer.activity}>
+        <MapViewerSettings viewer={viewer} />
+        <div hidden={viewer.paused}>
+          <label>
+            {embedded ? "Character in the live panel" : "Focus character"}{" "}
+            <select
+              value={focus?.id ?? ""}
+              onChange={(event) => {
+                const value = event.target.value;
+                setWorkspace((previous) => ({ ...previous, selected: value ? Number(value) : undefined }));
+              }}
+            >
+              {!focus && <option value="">Choose a character</option>}
+              {positions.map((c) => (
+                <option value={c.id} key={c.id}>
+                  {c.server} · {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {embedded && focus && (
+            <>
+              <Link to="/characters/$id" params={{ id: String(focus.id) }}>
+                Open {focus.name}
+              </Link>
+              {(focus.access === "owner" || focus.access === "play") &&
+                focus.bot_controls === true &&
+                session.data?.csrf_token &&
+                !session.data.user?.locked && (
+                  <Gameplay
+                    key={focus.id}
+                    id={String(focus.id)}
+                    character={focus}
+                    csrf={session.data.csrf_token}
+                    canWrite
+                    variant="compact"
+                  />
+                )}
+            </>
+          )}
+          {focus ? (
+            <Scene
+              key={`${focus.id}/${focus.server}/${focus.region}`}
+              focus={focus}
+              draft={drafts[focus.id] ?? ""}
+              onDraft={(value) =>
+                setWorkspace((previous) => ({ ...previous, drafts: { ...previous.drafts, [focus.id]: value } }))
+              }
+              members={positions.filter(
+                (c) => c.server === focus.server && c.region === focus.region,
               )}
-          </>
-        )}
-        {focus ? (
-          <Scene
-            key={`${focus.id}/${focus.server}/${focus.region}`}
-            focus={focus}
-            draft={drafts[focus.id] ?? ""}
-            onDraft={(value) =>
-              setWorkspace((previous) => ({ ...previous, drafts: { ...previous.drafts, [focus.id]: value } }))
-            }
-            members={positions.filter(
-              (c) => c.server === focus.server && c.region === focus.region,
-            )}
-            at={roster.data.now}
-            worldEvents={!embedded}
-            radar={embedded ? undefined : {
-              groups, selected: radarGroup, sampling: workspace.radarSampling === true,
-              select: (group) => setWorkspace((previous) => ({ ...previous, radarGroup: group })),
-              setSampling: (enabled) => setWorkspace((previous) => ({ ...previous, radarSampling: enabled })),
-            }}
-          />
-        ) : (
-          <p>
-            {selected
-              ? "This character has no available map position."
-              : "Waiting for character positions."}
-          </p>
-        )}
-        {Object.entries(drafts)
-          .filter(
-            ([id, text]) => text && !positions.some((c) => c.id === Number(id)),
-          )
-          .map(([id, text]) => (
-            <details className="route-script" key={id}>
-              <summary>Recover script draft</summary>
-              <label>
-                Your script text
-                <textarea readOnly value={text} rows={5} />
-              </label>
-            </details>
-          ))}
+              at={roster.data.now}
+              worldEvents={!embedded}
+              viewer={viewer}
+              radar={embedded ? undefined : {
+                groups, selected: radarGroup, sampling: workspace.radarSampling === true,
+                select: (group) => setWorkspace((previous) => ({ ...previous, radarGroup: group })),
+                setSampling: (enabled) => setWorkspace((previous) => ({ ...previous, radarSampling: enabled })),
+              }}
+            />
+          ) : (
+            <p>
+              {selected
+                ? "This character has no available map position."
+                : "Waiting for character positions."}
+            </p>
+          )}
+          {Object.entries(drafts)
+            .filter(
+              ([id, text]) => text && !positions.some((c) => c.id === Number(id)),
+            )
+            .map(([id, text]) => (
+              <details className="route-script" key={id}>
+                <summary>Recover script draft</summary>
+                <label>
+                  Your script text
+                  <textarea readOnly value={text} rows={5} />
+                </label>
+              </details>
+            ))}
+        </div>
       </div>
     </>
   );

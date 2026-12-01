@@ -509,6 +509,8 @@
   padding: 0;
   margin: 0 0 1rem;
 }
+.map-viewer-settings { margin-block-end: .75rem; }
+.map-viewer-settings [role="status"] { margin: 0; }
 .map-controls legend {
   font-weight: 650;
   margin-bottom: 0.45rem;

@@ -13,6 +13,7 @@
     "test:dashboard-navigation": "node --test tests/dashboard-navigation.test.mts",
     "test:install": "node --test tests/app-install.test.mts",
     "test:locale": "node --test tests/locale.test.mts",
+    "test:map": "node --test tests/map-idle.test.mts",
     "test:roster-columns": "node --test tests/roster-column-widths.test.mts",
     "preview": "vite preview"
   },

@@ -413,6 +413,7 @@ fn router(state: db::App) -> Router {
         .route("/api/characters/{id}/containers", get(containers::list))
         .route("/api/map/preferences", get(map::preferences::get))
         .route("/api/map/preferences/events", axum::routing::put(map::events::set_preferences))
+        .route("/api/map/preferences/idle", axum::routing::put(map::preferences::set_idle))
         .route("/api/characters/{id}/map/events", get(map::events::list))
         .route("/api/characters/{id}/map/radar/{group}", get(map::radar::group))
         .route("/api/characters/{id}/map/radar/request", post(map::radar::sampling::request))

@@ -22,17 +22,17 @@ export function eventTitle(marker: EventMarker) {
   return `${labels[marker.kind]}${marker.label ? ` · ${marker.label}` : ""}`;
 }
 
-export function useMapEvents(character: number, region: number, server: string, settings?: MapEventSettings) {
+export function useMapEvents(character: number, region: number, server: string, settings?: MapEventSettings, active = true) {
   const hours = settings?.hours ?? 1;
   const deaths = settings?.deaths ?? true;
   const rares = settings?.rares ?? true;
   const equipment = settings?.equipment ?? true;
   return useQuery({
     queryKey: ["map-events", character, server, region, hours, deaths, rares, equipment],
-    queryFn: () => api<EventFrame>(`/api/characters/${character}/map/events?` + new URLSearchParams({
+    queryFn: ({ signal }) => api<EventFrame>(`/api/characters/${character}/map/events?` + new URLSearchParams({
       hours: String(hours), deaths: String(deaths), rares: String(rares), equipment: String(equipment),
-    })),
-    enabled: !!settings?.visible && (deaths || rares || equipment),
+    }), { signal }),
+    enabled: active && !!settings?.visible && (deaths || rares || equipment),
     refetchInterval: 10000,
     meta: { characterAccess: true },
   });

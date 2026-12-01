@@ -464,18 +464,34 @@ async fn personal_map_layers_merge_independent_changes_and_require_an_unlocked_w
             .unwrap()
             .status()
     };
+    let set_idle = async |minutes: u8, csrf: &str| {
+        api.clone().oneshot(
+            Request::put("/api/map/preferences/idle")
+                .header("cookie", format!("sroster_session={friend}"))
+                .header("x-csrf-token", csrf)
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"minutes":minutes}).to_string())).unwrap(),
+        ).await.unwrap().status()
+    };
     assert_eq!(get("").await.0, 401);
     assert_eq!(get(&friend).await.1["hidden"], json!([]));
+    assert_eq!(get(&friend).await.1["idle"], json!({"minutes":15,"choices":[5,15,30,60]}));
+    assert_eq!(set_idle(5, "bad").await, 403);
+    assert_eq!(set_idle(0, "fixture-csrf").await, 400);
     assert_eq!(set("monsters", false, "bad").await, 403);
     assert_eq!(set("unknown", false, "fixture-csrf").await, 400);
-    let (a, b) = tokio::join!(
+    let (a, b, idle) = tokio::join!(
         set("monsters", false, "fixture-csrf"),
-        set("names", false, "fixture-csrf")
+        set("names", false, "fixture-csrf"),
+        set_idle(5, "fixture-csrf"),
     );
     assert_eq!(a, 200);
     assert_eq!(b, 200);
+    assert_eq!(idle, 200);
     assert_eq!(set("names", false, "fixture-csrf").await, 200);
     assert_eq!(get(&friend).await.1["hidden"], json!(["monsters", "names"]));
+    assert_eq!(get(&friend).await.1["idle"]["minutes"], 5);
+    assert_eq!(get(&owner).await.1["idle"]["minutes"], 15);
     assert_eq!(get(&owner).await.1["hidden"], json!([]));
     assert_eq!(set("monsters", true, "fixture-csrf").await, 200);
     assert_eq!(set("players", false, "fixture-csrf").await, 200);

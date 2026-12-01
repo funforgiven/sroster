@@ -1169,6 +1169,11 @@ CREATE TABLE IF NOT EXISTS hidden_map_layers (
     PRIMARY KEY(player,layer)
 );
 
+CREATE TABLE IF NOT EXISTS map_idle_preferences (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    minutes INTEGER NOT NULL CHECK(minutes IN (5,15,30,60))
+);
+
 CREATE TABLE IF NOT EXISTS map_event_preferences (
     player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
     visible INTEGER NOT NULL CHECK(visible IN (0,1)),

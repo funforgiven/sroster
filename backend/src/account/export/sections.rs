@@ -153,6 +153,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("layout_adoptions", "SELECT publication,surface,device FROM layout_gallery_uses WHERE player=?1
         ORDER BY surface,device", &[]),
     ("hidden_map_layers", "SELECT layer FROM hidden_map_layers WHERE player=?1 ORDER BY layer", &[]),
+    ("map_idle_preferences", "SELECT minutes FROM map_idle_preferences WHERE player=?1", &[]),
     ("map_event_preferences", "SELECT visible,hours,deaths,rares,equipment FROM map_event_preferences WHERE player=?1", &[]),
     ("alert_preferences", "SELECT revision,in_app,shared,kinds,no_progress_minutes,watch_terms FROM alert_preferences WHERE player=?1", &["kinds","watch_terms"]),
     ("quiet_hours", "SELECT revision,enabled,timezone,starts,ends,exceptions FROM alert_quiet_hours WHERE player=?1", &["exceptions"]),

@@ -173,6 +173,12 @@ The private map frame now keeps phBot’s item model, enhancement, blue-attribut
 
 In the final pass, observe two instances with the same model and different attributes, a blocked pickup and an empty ground layer. Compare the Blade’s map with the native views and verify stale data, a hidden Drops layer, account reassignment and revoked friend access.
 
+#### Live map inactivity — 2026-12-01
+
+World map, the character map and the roster Live panel share a saved 5, 15, 30 or 60-minute inactivity setting. Schema v84 initializes absent settings to 15 minutes and keeps existing layer and event preferences. A paused map hides its scene and stops polling the map views and issuing radar demand. **Continue** resumes the same view. Authenticated roster access updates still apply while paused. A paused map can retain its authored route draft and account settings. [Map preferences API](docs/api.md#private-2d-map)
+
+In the final pass, change the interval in one signed-in browser and reload the second. Verify the v83 upgrade, CSRF and lock rules, a foreground deadline, a browser returning after the deadline, and tabbing to Continue. Compare map requests and native radar demand across pause and resume, and revoke a friend grant while paused. Reuse the saved preference for the 3D viewer when that phase begins.
+
 #### World map group radar — 2026-12-01
 
 The World map can switch between its focus character and a named roster group. The backend reads the group from the viewer’s roster organization and returns fresh phBot frames for characters they can still access in the selected server and region. The map labels observations by reporter and shows each contributor’s report time. **Request live radar** issues demand every ten seconds while the page is visible. An opted-in publisher reads phBot on its native thread once per valid claim. Schema v83 stores demand and its latest sample separately from the regular map frame. The receiver rechecks account and viewer scope before accepting a response. [Private map API](docs/api.md#private-2d-map) · [Reference walkthrough](FEATURES.md#contextual-website-settings)
