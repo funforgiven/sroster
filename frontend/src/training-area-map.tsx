@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { panOffset, screenToSvg, wheelDeltaY, wheelZoom } from "./lib/map-coordinates";
+import { useCopy, useLocale } from "./lib/locale";
+import { trainingAreaCopy, trainingCoordinate } from "./lib/training-area-copy";
 import { MapTerrain } from "./map-terrain";
 import { RequestErrorText } from "./request-error-text";
 
@@ -30,15 +32,16 @@ function identity(monster: Monster, useModel = true) {
   return JSON.stringify([(useModel ? monster.model : null) ?? monster.name, monster.level ?? null]);
 }
 
-function monsterLabel(monster: Monster) {
-  return monster.level == null ? monster.name : `${monster.name} · Level ${monster.level}`;
-}
-
 function PreviewMap({ preview, source, terrain }: {
   preview: Preview;
   source?: "sightings" | "spawns";
   terrain?: { id: number; server: string; profile: string };
 }) {
+  const t = useCopy(trainingAreaCopy);
+  const locale = useLocale();
+  const n = (value: number) => trainingCoordinate(value, locale);
+  const monsterLabel = (monster: Monster) => monster.level == null ? monster.name :
+    `${monster.name} · ${t("speciesLevel", { level: n(monster.level) })}`;
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [panning, setPanning] = useState(false);
@@ -94,9 +97,8 @@ function PreviewMap({ preview, source, terrain }: {
     svg.addEventListener("wheel", onWheel, { passive: false });
     return () => svg.removeEventListener("wheel", onWheel);
   }, [hasCenter]);
-  if (!center) return <p role="status">This area has no saved map position.</p>;
+  if (!center) return <p role="status">{t("mapEmpty")}</p>;
   const unknownFloor = monsters?.unknown_floor ?? 0;
-  const floorLabel = source === "spawns" ? "spawn location" : "sighting";
   const species = monsters?.species ?? [];
   const hasModelGroups = species.some((row) => row.model != null);
   const highlight = [hovered, focused, selected].find((key) => key && species.some((row) => identity(row) === key));
@@ -161,14 +163,14 @@ function PreviewMap({ preview, source, terrain }: {
 
   return <div className="training-area-map">
     <div className="stack">
-      <div className="actions" role="group" aria-label="Training map controls">
-        <span>Region {center.region}</span>
+      <div className="actions" role="group" aria-label={t("mapControls")}>
+        <span>{t("regionId", { id: String(center.region) })}</span>
         <Button type="button" size="sm" variant="outline" disabled={scale >= 8}
-          onClick={() => setScale((last) => Math.min(8, last * 1.5))}>Zoom in</Button>
+          onClick={() => setScale((last) => Math.min(8, last * 1.5))}>{t("zoomIn")}</Button>
         <Button type="button" size="sm" variant="outline" disabled={scale <= 0.5}
-          onClick={() => setScale((last) => Math.max(0.5, last / 1.5))}>Zoom out</Button>
+          onClick={() => setScale((last) => Math.max(0.5, last / 1.5))}>{t("zoomOut")}</Button>
         <Button type="button" size="sm" variant="outline" disabled={scale === 1 && offset.x === 0 && offset.y === 0}
-          onClick={() => { setScale(1); setOffset({ x: 0, y: 0 }); }}>Fit area</Button>
+          onClick={() => { setScale(1); setOffset({ x: 0, y: 0 }); }}>{t("fit")}</Button>
       </div>
       <div className="map-canvas">
         <svg ref={svgRef} viewBox="0 0 600 340" role="img"
@@ -179,20 +181,19 @@ function PreviewMap({ preview, source, terrain }: {
           onPointerCancel={() => { panDrag.current = null; setPanning(false); }}
           onPointerLeave={(event) => { if (panDrag.current?.pointer === event.pointerId && !panDrag.current.captured) panDrag.current = null; }}
           onLostPointerCapture={() => { panDrag.current = null; setPanning(false); }}
-          aria-label={source === "spawns" ? `Server spawn locations for ${area}`
-            : source === "sightings" ? `Observed positions near ${area}` : `Saved geometry and live sightings around ${area}`}>
+          aria-label={t(source === "spawns" ? "spawnMap" : source === "sightings" ? "sightingMap" : "geometryMap", { name: area })}>
           {terrain && <MapTerrain focus={{ id: terrain.id, server: terrain.server, ...center }}
             source={{ kind: "training", profile: terrain.profile, area }} size={[600, 340]}
             centerX={cx} centerY={cy} factor={factor} projectX={projectX} projectY={projectY} />}
           <path d={`M 0 ${centerPy} H 600 M ${centerPx} 0 V 340`} className="training-map-grid" aria-hidden="true" />
           {radius !== null && <circle className="map-ring" cx={centerPx} cy={centerPy} r={radius * factor}>
-            <title>Attack radius {radius}</title>
+            <title>{t("radiusValue", { radius: n(radius) })}</title>
           </circle>}
           {pickup !== null && pickup > 0 && <circle className="training-map-pickup" cx={centerPx} cy={centerPy} r={pickup * factor}>
-            <title>Pickup radius {pickup}</title>
+            <title>{t("pickupValue", { radius: n(pickup) })}</title>
           </circle>}
           <path className="training-map-center" d={`M ${centerPx - 4} ${centerPy} H ${centerPx + 4} M ${centerPx} ${centerPy - 4} V ${centerPy + 4}`}>
-            <title>{terrain ? "Saved area center" : "Selected location"}</title>
+            <title>{t(terrain ? "savedCenter" : "selectedLocation")}</title>
           </path>
           {sightings.map((marker, index) => {
             const active = !highlight || identity(marker, hasModelGroups) === highlight;
@@ -203,23 +204,22 @@ function PreviewMap({ preview, source, terrain }: {
             </circle>;
           })}
           {reported && <circle cx={projectX(reported.x)} cy={projectY(reported.y)} r={5} className="training-map-live">
-            <title>Current character position</title>
+            <title>{t("currentPosition")}</title>
           </circle>}
         </svg>
       </div>
-      <p>Solid ring is the attack radius. Dashed ring is the pickup radius.
-        {reported && ` Character position ${reported.x.toFixed(1)}, ${reported.y.toFixed(1)}.`}</p>
+      <p>{t("legend")}
+        {reported && <> {t("positionXY", { x: trainingCoordinate(reported.x, locale, 1), y: trainingCoordinate(reported.y, locale, 1) })}</>}</p>
     </div>
-    <aside className="stack" aria-label={source === "spawns" ? "Spawn locations" : "Monster sightings"}>
-      <h4>{source === "spawns" ? "Server spawn locations" : source === "sightings" ? "Recent sightings" : "Monsters here"}</h4>
-      {monsters === null ? <p>{source === "spawns" ? "Spawn locations are unavailable for this area."
-        : "Fresh sightings are unavailable for this area."}</p> : <>
-        <p>{monsters.in_radius !== null && `${monsters.in_radius} in attack radius · `}
-          {monsters.nearby} {source ? "locations shown on this map" : "reported nearby"}</p>
+    <aside className="stack" aria-label={t(source === "spawns" ? "spawnLocations" : "sightings")}>
+      <h4>{t(source === "spawns" ? "spawnLocations" : source === "sightings" ? "nearbySightings" : "monstersHere")}</h4>
+      {monsters === null ? <p>{t(source === "spawns" ? "noSpawns" : "noSightings")}</p> : <>
+        <p>{monsters.in_radius !== null && <> {t("inRadius", { count: n(monsters.in_radius) })} · </>}
+          {t(source ? "locationsShown" : "reportedNearby", { count: n(monsters.nearby) })}</p>
         {monsters.total != null && monsters.total > monsters.nearby && (
-          <p>Showing the nearest {monsters.nearby} of {monsters.total} spawn locations.</p>
+          <p>{t("nearest", { count: n(monsters.nearby), total: n(monsters.total) })}</p>
         )}
-        {unknownFloor > 0 && <p>{unknownFloor} {floorLabel}{unknownFloor === 1 ? "" : "s"} with an unknown floor.</p>}
+        {unknownFloor > 0 && <p>{t(source === "spawns" ? "unknownSpawnFloor" : "unknownSightingFloor", { count: n(unknownFloor) })}</p>}
         {species.length > 0 && <ul className="training-map-species">
           {species.map((row) => {
             const key = identity(row);
@@ -227,7 +227,7 @@ function PreviewMap({ preview, source, terrain }: {
               onPointerEnter={() => setHovered(key)} onPointerLeave={() => setHovered(undefined)}
               onFocus={() => setFocused(key)} onBlur={() => setFocused(undefined)}
               onClick={() => setSelected(selected === key ? undefined : key)}>
-              {displayName(row)} · {row.nearby}{row.in_radius !== null && ` (${row.in_radius} inside)`}
+              {displayName(row)} · {n(row.nearby)}{row.in_radius !== null && ` (${t("inside", { count: n(row.in_radius) })})`}
             </Button></li>;
           })}
         </ul>}
@@ -251,6 +251,7 @@ export function TrainingMonsterMap({ center, name, level, locations, radius, pic
 export function TrainingAreaMap({ id, character, profile, area, sampledAt }: {
   id: string; character: Character; profile: string; area: string; sampledAt: number | null;
 }) {
+  const t = useCopy(trainingAreaCopy);
   const [layer, setLayer] = useState<"sightings" | "spawns">("sightings");
   const query = useQuery({
     meta: { characterAccess: true },
@@ -264,18 +265,18 @@ export function TrainingAreaMap({ id, character, profile, area, sampledAt }: {
   const showSpawns = layer === "spawns" && query.data?.spawn_catalog;
   const display = query.data && { ...query.data, live: character.online ? query.data.live : null,
     monsters: showSpawns ? query.data.spawns ?? null : character.online ? query.data.monsters : null };
-  return <section className="stack" aria-label="Saved training area map">
-    <h3>{area} on the map</h3>
+  return <section className="stack" aria-label={t("savedMap")}>
+    <h3>{t("onMap", { name: area })}</h3>
     {query.data?.spawn_catalog && !query.error && (
-      <label>Monster layer <select value={layer} onChange={(event) => setLayer(event.target.value === "spawns" ? "spawns" : "sightings")}>
-        <option value="sightings">Nearby sightings</option>
-        <option value="spawns">Server spawn locations</option>
+      <label>{t("monsterLayer")} <select value={layer} onChange={(event) => setLayer(event.target.value === "spawns" ? "spawns" : "sightings")}>
+        <option value="sightings">{t("nearbySightings")}</option>
+        <option value="spawns">{t("spawnLocations")}</option>
       </select></label>
     )}
     {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : display ? <PreviewMap key={JSON.stringify([profile, area])} preview={display}
         source={showSpawns ? "spawns" : undefined}
         terrain={{ id: character.id, server: character.server, profile }} />
-        : <p role="status">Loading area map…</p>}
+        : <p role="status">{t("loadingMap")}</p>}
   </section>;
 }

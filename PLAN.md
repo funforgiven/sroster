@@ -356,6 +356,8 @@ Stall stock, public market consent, sale receipts, carried item rules and the st
 
 Town Buy, nearby NPC stock, the Trade loop, cargo and Trade Items use the saved language for searches, unavailable states, quantities, pagination, rule validation and purchase reviews. Choice eligibility and native IDs, names and draft values remain unchanged in the API. Verify stale reports, partial NPC stock, empty and unavailable cargo, a Town Buy edit, and a selected Trade purchase review across languages.
 
+Training area cards, activation, coordinate editing, management actions, the monster picker and the training map now translate their form, map, source and receipt states. Display numbers and dates use the selected locale. Shareable coordinate strings retain the phBot format and native area and monster names stay intact. Verify saved and absent coordinates, an indoor floor with unknown height, area rename or delete with linked conditions, and a retained paste draft across a language switch.
+
 Layouts Gallery, public publication details, layout sharing and simple and advanced thumbnails use the active locale. Saved titles, bylines and publication identifiers retain their recorded values. Verify signed-out filters and previews, an existing link-only publication, an unsaved title and byline, and a clipboard result after a language switch.
 
 Roster and Overview layout controls translate device defaults, generated names, live panel visibility, grid placement, keyboard reorder names and metric tiles. Custom layouts keep their stored names and rules. Verify both device modes, typed coordinates and name edits, a failed placement preview, inherited and character-specific layouts, and a live metric or time value after switching languages.

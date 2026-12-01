@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
+import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { trainingAreaCopy, trainingCoordinate } from "./lib/training-area-copy";
 import { profileLabel } from "./native-selection";
 import type { TrainingAreaTarget } from "./training-area-edit";
 import { TrainingMonsterMap } from "./training-area-map";
@@ -23,11 +25,13 @@ function locationKey(area: Location) {
   return JSON.stringify([area.region, area.x, area.y, area.z, area.seen_at]);
 }
 
-function locationLabel(area: Location) {
-  const region = area.zone ? `${area.zone} (${area.region})` : `Region ${area.region}`;
-  const height = area.region < 0x8000 ? "" : area.z == null ? " · Height unavailable" : ` · Z ${area.z}`;
+function locationLabel(area: Location, locale: Locale) {
+  const t = copyFor(trainingAreaCopy, locale);
+  const region = area.zone ? `${area.zone} (${area.region})` : t("regionId", { id: String(area.region) });
+  const height = area.region < 0x8000 ? "" : ` · ${area.z == null ? t("unknownHeight") : `Z ${trainingCoordinate(area.z, locale)}`}`;
   const spawn = area.spawn_id == null ? "" : ` · #${area.spawn_id}`;
-  return `${region} · ${area.x.toFixed(1)}, ${area.y.toFixed(1)}${height}${spawn}`;
+  const n = (value: number) => value.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return `${region} · X ${n(area.x)} · Y ${n(area.y)}${height}${spawn}`;
 }
 
 function previewLocations(selected: Location, areas: Location[]) {
@@ -41,6 +45,8 @@ export function TrainingMonsterPicker({ id, character, target, current, onPick, 
   id: string; character: Character; target: MonsterAreaTarget; current: boolean;
   onPick: (target: TrainingAreaTarget) => void; onClose: () => void;
 }) {
+  const t = useCopy(trainingAreaCopy);
+  const locale = useLocale();
   const [level, setLevel] = useState(String(character.level));
   const [model, setModel] = useState("");
   const [area, setArea] = useState("");
@@ -81,67 +87,64 @@ export function TrainingMonsterPicker({ id, character, target, current, onPick, 
     setArea("");
   }
 
-  return <section className="stack" aria-label="Choose a monster location">
-    <h3>Choose monster for {target.area.name}</h3>
-    <p>{profileLabel(target.profile)} · {character.name}</p>
+  return <section className="stack" aria-label={t("pickLocation")}>
+    <h3>{t("monsterFor", { name: target.area.name })}</h3>
+    <p>{profileLabel(target.profile, locale)} · {character.name}</p>
     <div className="actions">
-      <label>Level <input type="number" min={1} max={255} step={1} value={level} autoFocus disabled={!current}
+      <label>{t("level")} <input type="number" min={1} max={255} step={1} value={level} autoFocus disabled={!current}
         onChange={(event) => changeLevel(event.target.value)} /></label>
       <Button type="button" variant="outline" disabled={!current || numericLevel === character.level}
-        onClick={() => changeLevel(String(character.level))}>Current level</Button>
-      {(source || data?.spawn_catalog) && <label>Locations <select value={activeSource} disabled={!current}
+        onClick={() => changeLevel(String(character.level))}>{t("currentLevel")}</Button>
+      {(source || data?.spawn_catalog) && <label>{t("locations")} <select value={activeSource} disabled={!current}
         onChange={(event) => {
           setSource(event.target.value === "spawns" ? "spawns" : "sightings");
           setModel("");
           changePage(0);
         }}>
-        <option value="spawns">Server spawn locations</option>
-        <option value="sightings">Observed sightings</option>
+        <option value="spawns">{t("spawnLocations")}</option>
+        <option value="sightings">{t("sightings")}</option>
       </select></label>}
-      <label>Monster <select disabled={!monsters.length} value={monster ? model : ""} onChange={(event) => {
+      <label>{t("monster")} <select disabled={!monsters.length} value={monster ? model : ""} onChange={(event) => {
         setModel(event.target.value);
         changePage(0);
       }}>
-        <option value="">Choose a monster</option>
+        <option value="">{t("chooseMonster")}</option>
         {monsters.map((entry) => <option key={entry.model} value={entry.model}>
-          {entry.name} · #{entry.model} · {entry.area_count} {entry.area_count === 1 ? "area" : "areas"}
+          {entry.name} · #{entry.model} · {t(entry.area_count === 1 ? "oneArea" : "manyAreas", { count: entry.area_count.toLocaleString(locale) })}
         </option>)}
       </select></label>
-      <label>Area <select disabled={!monster || !areas.length} value={selected ? area : ""} onChange={(event) => setArea(event.target.value)}>
-        <option value="">Choose a location</option>
-        {areas.map((entry) => <option key={locationKey(entry)} value={locationKey(entry)}>{locationLabel(entry)}</option>)}
+      <label>{t("area")} <select disabled={!monster || !areas.length} value={selected ? area : ""} onChange={(event) => setArea(event.target.value)}>
+        <option value="">{t("chooseLocation")}</option>
+        {areas.map((entry) => <option key={locationKey(entry)} value={locationKey(entry)}>{locationLabel(entry, locale)}</option>)}
       </select></label>
     </div>
-    {monster && (offset > 0 || data?.next_offset != null) && <nav className="actions" aria-label="Observed location pages">
+    {monster && (offset > 0 || data?.next_offset != null) && <nav className="actions" aria-label={t("pages")}>
       <Button type="button" variant="outline" disabled={data?.previous_offset == null || query.isPlaceholderData}
-        onClick={() => { if (data?.previous_offset != null) changePage(data.previous_offset); }}>Previous areas</Button>
+        onClick={() => { if (data?.previous_offset != null) changePage(data.previous_offset); }}>{t("previousAreas")}</Button>
       <Button type="button" variant="outline" disabled={data?.next_offset == null || query.isPlaceholderData}
-        onClick={() => { if (data?.next_offset != null) changePage(data.next_offset); }}>Next areas</Button>
+        onClick={() => { if (data?.next_offset != null) changePage(data.next_offset); }}>{t("nextAreas")}</Button>
     </nav>}
-    {!current ? <p role="status">The active profile or area changed. Choose the saved area again.</p>
-      : !validLevel ? <p>Enter a whole level from 1 to 255.</p>
+    {!current ? <p role="status">{t("staleArea")}</p>
+      : !validLevel ? <p>{t("invalidLevel")}</p>
       : query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
-      : query.isPending || query.isPlaceholderData ? <p role="status">Loading monster locations…</p>
-      : data?.status === "unavailable" ? <p>{activeSource === "spawns" ? "The server spawn catalog is unavailable."
-        : "Monster locations are unavailable from the scoped phBot reporters."}</p>
-      : !model && monsters.length === 0 ? <p>{activeSource === "spawns" ? `No spawn locations for monsters at level ${numericLevel}.`
-        : `No locations observed for monsters at level ${numericLevel}.`}</p>
-      : monster && areas.length === 0 ? <p>{activeSource === "spawns" ? "No spawn locations on this page."
-        : "This monster has no recent locations in the available reports."}</p> : null}
+      : query.isPending || query.isPlaceholderData ? <p role="status">{t("loadingLocations")}</p>
+      : data?.status === "unavailable" ? <p>{t(activeSource === "spawns" ? "noSpawnCatalog" : "noLocationSource")}</p>
+      : !model && monsters.length === 0 ? <p>{t(activeSource === "spawns" ? "noSpawnsLevel" : "noSightingsLevel", { level: numericLevel.toLocaleString(locale) })}</p>
+      : monster && areas.length === 0 ? <p>{t(activeSource === "spawns" ? "noSpawnPage" : "noSightingPage")}</p> : null}
     {monster && selected && <>
-      <p>{locationLabel(selected)}
-        {selected.seen_at != null && ` · Seen ${new Date(selected.seen_at * 1000).toLocaleString()}`}</p>
+      <p>{locationLabel(selected, locale)}
+        {selected.seen_at != null && ` · ${t("seen", { time: new Date(selected.seen_at * 1000).toLocaleString(locale) })}`}</p>
       <TrainingMonsterMap key={locationKey(selected)} center={selected} name={monster.name} level={numericLevel}
         source={activeSource} locations={previewLocations(selected, areas)} radius={target.area.radius} pickup={target.area.pick_radius} />
-      {useHeight == null && <p>phBot did not report a height here. Enter Z in the area editor before saving.</p>}
+      {useHeight == null && <p>{t("missingHeight")}</p>}
     </>}
     <div className="actions">
       <Button type="button" disabled={!current || !selected || !monster} onClick={() => {
         if (current && selected && monster) onPick({ ...target, position: {
           region: selected.region, x: selected.x, y: selected.y, z: useHeight,
         } });
-      }}>Use location</Button>
-      <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+      }}>{t("useLocation")}</Button>
+      <Button type="button" variant="outline" onClick={onClose}>{t("cancel")}</Button>
     </div>
   </section>;
 }

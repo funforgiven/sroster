@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
+import { trainingAreaCopy, trainingCoordinate } from "./lib/training-area-copy";
 import { profileLabel, trainingAreaChoices, type TrainingAreaSelection } from "./native-selection";
 import { ProfileSaveFeedback, SavedProfileSettings, useProfileSave, useSavedProfileSettings } from "./profile-settings";
 import { reportedPosition, TrainingAreaEditor, type TrainingAreaRequest, type TrainingAreaTarget } from "./training-area-edit";
@@ -16,13 +18,12 @@ import { RequestErrorText } from "./request-error-text";
 const views = ["Training", "Conditions", "Collision", "Options", "Script", "Flowers"] as const;
 type EnableAreaRequest = { action: "set_training_area"; request_id: string; parameters: TrainingAreaSelection };
 
-function coordinate(value: number | null) {
-  return value?.toLocaleString(undefined, { maximumFractionDigits: 6 }) ?? "—";
-}
-
 function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
 }) {
+  const t = useCopy(trainingAreaCopy);
+  const locale = useLocale();
+  const coordinate = (value: number | null) => trainingCoordinate(value, locale);
   const [edit, setEdit] = useState<TrainingAreaTarget | null>(null);
   const [manage, setManage] = useState<AreaManagementTarget | null>(null);
   const [scriptTarget, setScriptTarget] = useState<TrainingScriptTarget | null>(null);
@@ -64,27 +65,27 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
   }, [client, id, save.status]);
 
   return <div className="stack" aria-labelledby="saved-training-heading">
-    <h2 id="saved-training-heading" className="sr-only">Saved training areas</h2>
+    <h2 id="saved-training-heading" className="sr-only">{t("title")}</h2>
     {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !sample ? (
-      <p role="status">Loading saved training areas…</p>
+      <p role="status">{t("loading")}</p>
     ) : <div className="workspace-main-side">
       <div className="stack">
         <div className="row">
           <div className="actions">
             {editable && areas && <>
               {areas.length < 128 && <Button type="button" size="sm" disabled={busy}
-                onClick={() => setEdit({ area: null, profile, revision, position: livePosition })}>Add area</Button>}
+                onClick={() => setEdit({ area: null, profile, revision, position: livePosition })}>{t("add")}</Button>}
               <Button type="button" size="sm" variant="outline" disabled={busy || !canUseCurrent} onClick={() => {
                 if (canUseCurrent) setEdit({ area: activeArea ?? null, profile, revision, position: livePosition });
-              }}>Get current</Button>
+              }}>{t("current")}</Button>
             </>}
           </div>
-          {sample.profile !== null && <small className="muted">{profileLabel(sample.profile)}
-            {sample.at !== null && ` · Sampled ${new Date(sample.at * 1000).toLocaleString()}`}</small>}
+          {sample.profile !== null && <small className="muted">{profileLabel(sample.profile, locale)}
+            {sample.at !== null && ` · ${t("sampled", { time: new Date(sample.at * 1000).toLocaleString(locale) })}`}</small>}
         </div>
-        {areas == null ? <section className="panel empty"><p>Saved training areas are unavailable from this profile.</p></section>
-          : !areas.length ? <section className="panel empty"><p>This profile has no saved training areas.</p></section>
-          : <div className="stack" role="list" aria-label="Saved training areas">
+        {areas == null ? <section className="panel empty"><p>{t("unavailable")}</p></section>
+          : !areas.length ? <section className="panel empty"><p>{t("empty")}</p></section>
+          : <div className="stack" role="list" aria-label={t("title")}>
             {areas.map((area) => {
               const choice = activation?.get(area.name);
               const isSelected = area.name === selectedArea?.name;
@@ -94,14 +95,14 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
                   <div className="row">
                     <div className="actions">
                       <Button type="button" size="sm" variant={isSelected ? "secondary" : "ghost"}
-                        aria-label={`Show ${area.name} on the map`}
+                        aria-label={t("showOnMap", { name: area.name })}
                         aria-pressed={isSelected}
                         onClick={() => { if (profile != null) setMapSelection({ profile, camp: area.name }); }}>
                         <strong>{area.name}</strong>
                       </Button>
-                      {isActive && <span className="badge" data-tone="ok" data-dot>Active</span>}
-                      {!isActive && <span className="badge">{area.enabled ? "Enabled" : "Disabled"}</span>}
-                      {area.has_script === true && <span className="badge" data-tone="primary">Script</span>}
+                      {isActive && <span className="badge" data-tone="ok" data-dot>{t("active")}</span>}
+                      {!isActive && <span className="badge">{t(area.enabled ? "enabled" : "disabled")}</span>}
+                      {area.has_script === true && <span className="badge" data-tone="primary">{t("Script")}</span>}
                     </div>
                     <TrainingAreaActions area={area} editable={editable} canDelete={canDelete(area)} busy={busy}
                       enable={choice ? () => setEnableArea(choice) : choice}
@@ -115,10 +116,10 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
                         ? () => setScriptTarget({ profile, camp: area.name }) : undefined} />
                   </div>
                   <div className="training-area-meta">
-                    <span>Radius <strong>{coordinate(area.radius)}</strong></span>
-                    <span>Pick radius <strong>{coordinate(area.pick_radius)}</strong></span>
-                    <span>Region <strong>{area.region ?? "—"}</strong></span>
-                    <span>Pos <strong>{[area.x, area.y].map(coordinate).join(", ")}</strong></span>
+                    <span>{t("compactRadius")} <strong>{coordinate(area.radius)}</strong></span>
+                    <span>{t("pick_radius")} <strong>{coordinate(area.pick_radius)}</strong></span>
+                    <span>{t("region")} <strong>{area.region ?? "—"}</strong></span>
+                    <span>{t("position")} <strong>{[area.x, area.y].map(coordinate).join(", ")}</strong></span>
                   </div>
                 </section>
               );
@@ -126,7 +127,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
           </div>}
         {livePosition && (
           <small className="muted">
-            Character position: X {coordinate(livePosition.x)}, Y {coordinate(livePosition.y)}
+            {t("positionXY", { x: coordinate(livePosition.x), y: coordinate(livePosition.y) })}
           </small>
         )}
       </div>
@@ -141,17 +142,17 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
     {edit && <TrainingAreaEditor id={id} character={character} csrf={csrf} target={edit}
       current={editable && edit.profile === profile && edit.revision === revision}
       onClose={() => setEdit(null)} />}
-    {enableArea && canWrite && <section className="panel stack" aria-label="Review training area activation">
-      <h3>Enable {enableArea.area}</h3>
-      <p>{character.name} on {character.server} · {profileLabel(enableArea.expected_profile)}</p>
-      {!enableReady && <p role="status">The saved profile or active area changed. Choose the area again.</p>}
+    {enableArea && canWrite && <section className="panel stack" aria-label={t("reviewEnable")}>
+      <h3>{t("enableName", { name: enableArea.area })}</h3>
+      <p>{t("target", { name: character.name, server: character.server, profile: profileLabel(enableArea.expected_profile, locale) })}</p>
+      {!enableReady && <p role="status">{t("staleArea")}</p>}
       <div className="actions">
         <Button type="button" disabled={!enableReady} onClick={() => {
           if (!enableReady) return;
           save.submit({ action: "set_training_area", request_id: crypto.randomUUID(), parameters: enableArea });
           setEnableArea(null);
-        }}>Confirm enable</Button>
-        <Button type="button" variant="outline" autoFocus onClick={() => setEnableArea(null)}>Cancel</Button>
+        }}>{t("confirmEnable")}</Button>
+        <Button type="button" variant="outline" autoFocus onClick={() => setEnableArea(null)}>{t("cancel")}</Button>
       </div>
     </section>}
     {canWrite && !query.error && manage && <ReviewAreaManagement target={manage} areas={areas ?? []} character={character}
@@ -164,7 +165,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
         } });
         setManage(null);
       }} cancel={() => setManage(null)} />}
-    {canWrite && <ProfileSaveFeedback save={save} label="Training area change" />}
+    {canWrite && <ProfileSaveFeedback save={save} label={t("change")} />}
     {canWrite && scriptTarget && <TrainingScript id={id} character={character} csrf={csrf} canWrite={canWrite}
       target={scriptTarget} onClose={() => setScriptTarget(null)} />}
   </div>;
@@ -173,13 +174,14 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
 export default function CharacterTraining({ children, ...settings }: {
   id: string; character: Character; csrf: string; canWrite: boolean; children: ReactNode;
 }) {
+  const t = useCopy(trainingAreaCopy);
   const [view, setView] = useState<(typeof views)[number]>("Training");
   const showAreas = view === "Training";
   return <div className="stack">
-    <div className="segmented" role="group" aria-label="Training area views">
+    <div className="segmented" role="group" aria-label={t("views")}>
       {views.map((name) => (
         <Button key={name} type="button" variant={name === view ? "default" : "outline"}
-          aria-pressed={name === view} onClick={() => setView(name)}>{name}</Button>
+          aria-pressed={name === view} onClick={() => setView(name)}>{t(name)}</Button>
       ))}
     </div>
     {showAreas && <><SavedTrainingAreas {...settings} /><div className="columns">{children}</div></>}
