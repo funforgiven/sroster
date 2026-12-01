@@ -29,6 +29,7 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 pub(crate) struct Terrain {
     root: PathBuf,
     servers: HashMap<String, BTreeMap<String, Tile>>,
+    altitude_bands: HashMap<String, HashMap<u16, Vec<Altitude>>>,
 }
 
 #[derive(Deserialize)]
@@ -54,11 +55,50 @@ struct Tile {
     altitude: Option<Altitude>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Altitude {
     min: f64,
     max: f64,
+}
+
+impl Altitude {
+    fn contains(self, height: f64) -> bool {
+        self.min <= height && height < self.max
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FloorRelation {
+    Same,
+    Other,
+    Unknown,
+}
+
+#[derive(Default)]
+pub(crate) struct CaveFloor<'a> {
+    bands: &'a [Altitude],
+    selected: Option<Altitude>,
+}
+
+impl CaveFloor<'_> {
+    fn band_at(bands: &[Altitude], height: Option<f64>) -> Option<Altitude> {
+        let height = height?;
+        let mut matches = bands.iter().copied().filter(|band| band.contains(height));
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
+    }
+
+    pub(crate) fn compare(&self, height: Option<f64>) -> FloorRelation {
+        if self.bands.is_empty() {
+            return FloorRelation::Same;
+        }
+        match self.selected.zip(Self::band_at(self.bands, height)) {
+            Some((selected, other)) if selected == other => FloorRelation::Same,
+            Some(_) => FloorRelation::Other,
+            None => FloorRelation::Unknown,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -121,18 +161,31 @@ impl Terrain {
         let manifest: Manifest = serde_json::from_slice(&bytes).context("Parse Sroster terrain manifest")?;
         ensure!(manifest.version == 1, "Unsupported terrain manifest version");
         let mut servers: HashMap<String, BTreeMap<String, Tile>> = HashMap::new();
+        let mut altitude_bands: HashMap<String, HashMap<u16, Vec<Altitude>>> = HashMap::new();
         for entry in manifest.tiles {
             ensure!(label(&entry.server, 120) && valid_id(&entry.id) && entry.bounds.valid()
                 && entry.region != Some(0), "Invalid terrain tile");
             if let Some(altitude) = entry.altitude {
                 ensure!(entry.region.is_some() && altitude.min >= -1_000_000.0 && altitude.max <= 1_000_000.0
                     && altitude.min < altitude.max, "Invalid terrain altitude range");
+                if let Some(region) = entry.region.filter(|region| *region >= 0x8000) {
+                    let bands = altitude_bands.entry(entry.server.clone()).or_default().entry(region).or_default();
+                    if !bands.contains(&altitude) {
+                        bands.push(altitude);
+                    }
+                }
             }
             let tile = Tile { region: entry.region, bounds: entry.bounds, altitude: entry.altitude };
             ensure!(servers.entry(entry.server).or_default().insert(entry.id, tile).is_none(),
                 "Duplicate terrain tile ID for a server");
         }
-        Ok(Self { root, servers })
+        Ok(Self { root, servers, altitude_bands })
+    }
+
+    pub(crate) fn cave_floor(&self, server: &str, region: u16, height: Option<f64>) -> CaveFloor<'_> {
+        let bands = self.altitude_bands.get(server).and_then(|regions| regions.get(&region))
+            .map(Vec::as_slice).unwrap_or_default();
+        CaveFloor { bands, selected: CaveFloor::band_at(bands, height) }
     }
 
     async fn png(&self, id: &str) -> Result<Vec<u8>> {
@@ -168,11 +221,22 @@ struct Scope {
 }
 
 impl Scope {
-    fn contains(&self, tile: &Tile) -> bool {
+    fn cave_floor<'a>(&self, terrain: Option<&'a Terrain>) -> CaveFloor<'a> {
+        self.region.zip(terrain).map(|(region, terrain)| terrain.cave_floor(&self.server, region, self.z))
+            .unwrap_or_default()
+    }
+
+    fn contains(&self, tile: &Tile, floor: &CaveFloor<'_>) -> bool {
         match self.region {
             Some(_) if self.outdoor => tile.region.is_none(),
             Some(region) => tile.region == Some(region)
-                && tile.altitude.is_none_or(|altitude| self.z.is_some_and(|z| z >= altitude.min && z < altitude.max)),
+                && tile.altitude.is_none_or(|altitude| {
+                    if floor.bands.is_empty() {
+                        self.z.is_some_and(|z| altitude.contains(z))
+                    } else {
+                        floor.selected == Some(altitude)
+                    }
+                }),
             None => false,
         }
     }
@@ -206,10 +270,11 @@ fn list_tiles(terrain: Option<&Terrain>, scope: &Scope, viewport: Bounds) -> Res
     if !viewport.valid() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Use a valid terrain viewport."));
     }
+    let floor = scope.cave_floor(terrain);
     let mut tiles: Vec<_> = terrain
         .and_then(|terrain| terrain.servers.get(&scope.server))
         .into_iter().flatten()
-        .filter(|(_, tile)| scope.contains(tile) && tile.bounds.intersects(viewport))
+        .filter(|(_, tile)| scope.contains(tile, &floor) && tile.bounds.intersects(viewport))
         .collect();
     tiles.sort_by(|(left_id, left), (right_id, right)| left.bounds.distance_to_center(viewport)
         .total_cmp(&right.bounds.distance_to_center(viewport)).then_with(|| left_id.cmp(right_id)));
@@ -229,8 +294,9 @@ pub async fn image(
 
 async fn tile_image(terrain: Option<&Terrain>, scope: &Scope, tile_id: &str) -> Result<Response> {
     let terrain = terrain.ok_or_else(unavailable)?;
+    let floor = scope.cave_floor(Some(terrain));
     terrain.servers.get(&scope.server)
-        .and_then(|tiles| tiles.get(tile_id)).filter(|tile| scope.contains(tile)).ok_or_else(unavailable)?;
+        .and_then(|tiles| tiles.get(tile_id)).filter(|tile| scope.contains(tile, &floor)).ok_or_else(unavailable)?;
     let png = terrain.png(tile_id).await?;
     Ok(([(header::CONTENT_TYPE, "image/png"), (header::HeaderName::from_static("cross-origin-resource-policy"), "same-origin")], png)
         .into_response())

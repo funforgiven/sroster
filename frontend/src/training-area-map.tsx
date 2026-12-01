@@ -12,9 +12,10 @@ type Preview = {
   area: string;
   center: Position | null;
   live: Position | null;
+  live_on_map?: boolean;
   radius: number | null;
   pick_radius: number | null;
-  monsters: { nearby: number; in_radius: number | null; species: Species[]; sightings: Sighting[] } | null;
+  monsters: { nearby: number; in_radius: number | null; unknown_floor?: number; species: Species[]; sightings: Sighting[] } | null;
 };
 
 function identity(monster: Monster) {
@@ -35,10 +36,11 @@ function PreviewMap({ preview, observed = false, terrain }: {
   const [focused, setFocused] = useState<string>();
   const [selected, setSelected] = useState<string>();
   const highlight = hovered ?? focused ?? selected;
-  const { area, center, live, radius, pick_radius: pickup, monsters } = preview;
+  const { area, center, live, live_on_map, radius, pick_radius: pickup, monsters } = preview;
   if (!center) return <p role="status">This area has no saved map position.</p>;
-  const reported = live?.region === center.region ? live : null;
+  const reported = (live_on_map ?? (live?.region === center.region)) ? live : null;
   const sightings = monsters?.sightings ?? [];
+  const unknownFloor = monsters?.unknown_floor ?? 0;
   const farthest = Math.max(35, radius ?? 0, pickup ?? 0, ...[...sightings, ...(reported ? [reported] : [])]
     .map((point) => Math.hypot(point.x - center.x, point.y - center.y)));
   const factor = (145 / farthest) * scale;
@@ -89,9 +91,10 @@ function PreviewMap({ preview, observed = false, terrain }: {
     </div>
     <aside className="stack" aria-label="Monster sightings">
       <h4>{observed ? "Recent sightings" : "Monsters here"}</h4>
-      {monsters === null ? <p>Fresh sightings are unavailable for this region.</p> : <>
+      {monsters === null ? <p>Fresh sightings are unavailable for this area.</p> : <>
         <p>{monsters.in_radius !== null && `${monsters.in_radius} in attack radius · `}
           {monsters.nearby} {observed ? "observed locations in this region on this page" : "reported nearby"}</p>
+        {unknownFloor > 0 && <p>{unknownFloor} {unknownFloor === 1 ? "sighting has" : "sightings have"} an unknown floor.</p>}
         {monsters.species.length > 0 && <ul className="training-map-species">
           {monsters.species.map((row) => {
             const key = identity(row);

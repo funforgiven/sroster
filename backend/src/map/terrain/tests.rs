@@ -106,22 +106,31 @@ async fn training_terrain_uses_the_selected_saved_area_and_rechecks_image_access
     cave["altitude"] = json!({"min":-10,"max":10});
     let mut upper = tile("Legion", "upper", Some(32769), 6336);
     upper["altitude"] = json!({"min":10,"max":50});
+    let mut lower_neighbor = tile("Legion", "cave_neighbor", Some(32769), 6528);
+    lower_neighbor["altitude"] = cave["altitude"].clone();
+    let mut other_server = tile("Other", "other_server", Some(32769), 6336);
+    other_server["altitude"] = json!({"min":-4,"max":4});
+    let mut overlap = tile("Legion", "overlap", Some(32769), 6336);
+    overlap["altitude"] = json!({"min":60,"max":70});
+    let mut overlapping = tile("Legion", "overlapping", Some(32769), 6336);
+    overlapping["altitude"] = json!({"min":65,"max":75});
     let manifest = json!({"version":1,"tiles":[
-        cave, upper, tile("Legion","outdoor",None,6336),
-        tile("Other","other_server",Some(32769),6336),
+        cave, lower_neighbor, upper, overlap, overlapping, tile("Legion","outdoor",None,6336), other_server,
     ]});
     let dir = temp.path();
     std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
     let png = resvg::tiny_skia::Pixmap::new(1, 1).unwrap().encode_png().unwrap();
-    for id in ["cave", "upper", "outdoor", "other_server"] {
+    for id in ["cave", "cave_neighbor", "upper", "overlap", "overlapping", "outdoor", "other_server"] {
         std::fs::write(dir.join(format!("{id}.png")), &png).unwrap();
     }
     app.terrain = Some(Arc::new(Terrain::load(dir).unwrap()));
     app.db(|db| {
         db.execute("UPDATE sroster_character SET latest=json_object('profile','','region',25000,'x',6428.2,'y',1086.7) WHERE id=1", [])?;
         let areas = json!([
-            {"name":"Cave & side","enabled":false,"region":32769,"x":6428.2,"y":1086.7,"z":0},
+            {"name":"Cave & side","enabled":false,"region":32769,"x":6428.2,"y":1086.7,"z":0,"radius_based":true,"radius":5},
+            {"name":"Upper","enabled":false,"region":32769,"x":6428.2,"y":1086.7,"z":10,"radius_based":true,"radius":5},
             {"name":"Unknown floor","enabled":false,"region":32769,"x":6428.2,"y":1086.7},
+            {"name":"Ambiguous","enabled":false,"region":32769,"x":6428.2,"y":1086.7,"z":66},
             {"name":"Town","enabled":true,"region":25000,"x":6428.2,"y":1086.7,"z":0},
             {"name":"Wrong section","enabled":false,"region":25001,"x":6428.2,"y":1086.7}
         ]);
@@ -140,7 +149,7 @@ async fn training_terrain_uses_the_selected_saved_area_and_rechecks_image_access
     let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 16_000).await.unwrap()).unwrap();
     assert_eq!(data["region"], 32769);
     assert_eq!(data["z"], 0.);
-    assert_eq!(data["tiles"].as_array().unwrap().len(), 1);
+    assert_eq!(data["tiles"].as_array().unwrap().len(), 2);
     assert_eq!(data["tiles"][0]["id"], "cave");
     let response = read(&app, &friend, &image).await;
     assert_eq!(response.status(), 200);
@@ -152,8 +161,56 @@ async fn training_terrain_uses_the_selected_saved_area_and_rechecks_image_access
     for area in ["Unknown+floor", "Wrong+section", "Missing"] {
         assert_eq!(read(&app, &friend, &format!("{path}/cave?profile=&area={area}")).await.status(), 404);
     }
+    for id in ["overlap", "overlapping"] {
+        assert_eq!(read(&app, &friend, &format!("{path}/{id}?profile=&area=Ambiguous")).await.status(), 404);
+    }
     assert_eq!(read(&app, &friend, &format!("{path}/outdoor?profile=&area=Town")).await.status(), 200);
     assert_eq!(read(&app, &friend, &format!("{path}{VIEW}&profile=Other&area=Town")).await.status(), 404);
+    let preview = async |area: &str| {
+        let path = format!("/api/characters/1/training/area-map?profile=&area={area}");
+        let response = read(&app, &friend, &path).await;
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16_000).await.unwrap()).unwrap()
+    };
+    assert_eq!(preview("Cave+%26+side").await["live_on_map"], false);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.region',32769,'$.z',0) WHERE id=1", [])?;
+        let layers = json!({"monsters":[
+            {"name":"Lower","region":32769,"x":6428.2,"y":1086.7,"z":-10},
+            {"name":"Upper","region":32769,"x":6428.2,"y":1086.7,"z":10},
+            {"name":"Missing height","region":32769,"x":6428.2,"y":1086.7},
+            {"name":"Outside calibration","region":32769,"x":6428.2,"y":1086.7,"z":50},
+            {"name":"Other region","region":32770,"x":6428.2,"y":1086.7}
+        ]});
+        db.execute("INSERT INTO map_frames(character,at,layers)
+            SELECT id,reported_at,?1 FROM sroster_character WHERE id=1", [layers.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let lower = preview("Cave+%26+side").await;
+    assert_eq!(lower["live_on_map"], true);
+    assert_eq!(lower["monsters"]["nearby"], 1);
+    assert_eq!(lower["monsters"]["in_radius"], 1);
+    assert_eq!(lower["monsters"]["unknown_floor"], 2);
+    assert_eq!(lower["monsters"]["sightings"][0]["name"], "Lower");
+    assert_eq!(lower["monsters"]["species"][0]["name"], "Lower");
+    let upper = preview("Upper").await;
+    assert_eq!(upper["live"]["region"], 32769);
+    assert_eq!(upper["live_on_map"], false);
+    assert!(upper["monsters"].is_null());
+    assert!(preview("Unknown+floor").await["monsters"].is_null());
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.z',10) WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let upper = preview("Upper").await;
+    assert_eq!(upper["live_on_map"], true);
+    assert_eq!(upper["monsters"]["sightings"][0]["name"], "Upper");
+    assert_eq!(preview("Cave+%26+side").await["live_on_map"], false);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.z') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(preview("Upper").await["live_on_map"], false);
     app.db(|db| {
         db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','Changed') WHERE id=1", [])?;
         Ok(())
@@ -166,6 +223,16 @@ async fn training_terrain_uses_the_selected_saved_area_and_rechecks_image_access
     }).await.unwrap();
     assert_eq!(read(&app, &friend, &view).await.status(), 404);
     assert_eq!(read(&app, &friend, &image).await.status(), 404);
+}
+
+#[test]
+fn overlapping_cave_altitudes_do_not_supply_a_floor() {
+    let bands = [Altitude { min: -10., max: 10. }, Altitude { min: 5., max: 20. }];
+    let floor = CaveFloor { bands: &bands, selected: CaveFloor::band_at(&bands, Some(0.)) };
+    assert!(floor.compare(Some(4.)) == FloorRelation::Same);
+    assert!(floor.compare(Some(6.)) == FloorRelation::Unknown);
+    assert!(floor.compare(Some(10.)) == FloorRelation::Other);
+    assert!(CaveFloor::band_at(&bands, Some(6.)).is_none());
 }
 
 #[tokio::test]

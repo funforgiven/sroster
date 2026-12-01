@@ -51,7 +51,9 @@ async fn saved_training_map_counts_only_fresh_same_region_monsters_from_the_scop
     assert_eq!(preview["center"], json!({"region":32775,"x":0.0,"y":0.0}));
     assert_eq!(preview["pick_radius"], 8.0);
     assert_eq!(preview["live"]["x"], 3.0);
+    assert_eq!(preview["live_on_map"], true);
     assert_eq!(preview["monsters"]["nearby"], 3);
+    assert_eq!(preview["monsters"]["unknown_floor"], 0);
     assert_eq!(preview["monsters"]["in_radius"], 2);
     assert_eq!(preview["monsters"]["species"][0], json!({"name":"Wolf","level":31,"nearby":2,"in_radius":1}));
     assert_eq!(preview["monsters"]["species"][1]["level"], Value::Null);
