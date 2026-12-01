@@ -799,6 +799,86 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0x3015, player(49, "Unqualified monster", monster) + b"\x04")
             assert_visible(names | {"Known prefix", "Clone without catalog"})
 
+    def test_nearby_gear_follows_native_equip_and_unequip_for_the_current_player(self):
+        plugin = self.plugin
+        region = (93 << 8) | 135
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, region=region, x=0, y=192)
+        plugin.get_character_data.return_value = me
+        plugin.get_party.return_value = {}
+        config = {**self.config, "nearby_spawn_characters": [{"server": "Legion", "name": "Blade"}]}
+        plugin.CONFIG.write_text(json.dumps(config))
+
+        def spawn(uid, name):
+            encoded = name.encode("ascii")
+            motion = (struct.pack("<IHfffHBBBH", uid, region, 100, 0, 180, 0, 0, 1, 0, 0)
+                      + struct.pack("<IfffB", 1, 40, 60, 100, 0))
+            worn = struct.pack("<IBBBBBBIBIBI", 960001, 0, 0, 0, 0, 90, 3, 701, 4, 703, 8, 705)
+            avatars = struct.pack("<BBIBB", 5, 1, 708, 3, 0)
+            return (worn + avatars + motion + struct.pack("<H", len(encoded)) + encoded
+                    + bytes(8 + 2 + 4 + 2 + 14 + 2) + b"\x04")
+
+        def change(opcode, uid, slot, model, suffix=b""):
+            plugin.handle_joymax(opcode, struct.pack("<IBI", uid, slot, model) + suffix)
+
+        def observe():
+            social, layers = {}, {}
+            plugin.collect(me, nearby=layers, social=social, publisher_config=config)
+            result = social["players"]
+            self.assertEqual(result["source"], "spawns")
+            self.assertEqual({pin["name"] for pin in layers["players"]}, {row["name"] for row in result["rows"]})
+            for row in result["rows"]:
+                self.assertEqual(row["position"], {"region": region, "x": 10.0, "y": 210.0})
+                self.assertEqual(len(row["gear"]), len({item["model"] for item in row["gear"]}))
+                self.assertTrue(all(set(item) == {"name", "model", "level", "degree", "plus"}
+                                    for item in row["gear"]))
+            return {row["name"]: {item["model"]: (item["name"], item["plus"]) for item in row["gear"]}
+                    for row in result["rows"]}
+
+        models = {701: ("Old Mail", 1, 1, 3), 702: ("New Mail", 1, 11, 3),
+                  703: ("Bow", 1, 6, 6), 704: ("Spear", 1, 6, 4), 705: ("Arrows", 3, 4, 1),
+                  706: ("Bolts", 3, 4, 2), 707: ("Shield", 1, 4, 2), 708: ("Hat", 1, 13, 1),
+                  709: ("Dress", 1, 13, 2), 710: ("Spirit", 1, 14, 1), 711: ("Ring", 1, 12, 3)}
+        items = {model: {"name": name, "tid1": kind, "tid2": family, "tid3": subtype}
+                 for model, (name, kind, family, subtype) in models.items()}
+        with patch.object(plugin.phBot, "get_monster", return_value={"servername": "CHAR_CH_MAN_FIXTURE"}, create=True), \
+             patch.object(plugin.phBot, "get_item", side_effect=items.get, create=True):
+            plugin.handle_joymax(0x3015, spawn(41, "Visitor"))
+            plugin.handle_joymax(0x3015, spawn(42, "Other visitor"))
+            original = {701: ("Old Mail", 4), 703: ("Bow", 8), 705: ("Arrows", None), 708: ("Hat", 3)}
+            self.assertEqual(observe(), {"Visitor": original, "Other visitor": original})
+
+            change(0x3038, 41, 1, 702, b"\x0a")
+            change(0x3038, 41, 6, 704, b"\x05")
+            change(0x3038, 41, 6, 704, b"\x0b")
+            change(0x3039, 41, 6, 703)
+            change(0x3038, 41, 7, 706)
+            change(0x3038, 41, 1, 709, b"\x02")
+            change(0x3038, 41, 3, 710, b"\x00")
+            change(0x3039, 41, 0, 708)
+            change(0x3038, 41, 11, 711, b"\x04")
+            updated = {702: ("New Mail", 10), 704: ("Spear", 11), 706: ("Bolts", None),
+                       709: ("Dress", 2), 710: ("Spirit", 0)}
+            self.assertEqual(observe(), {"Visitor": updated, "Other visitor": original})
+
+            change(0x3039, 41, 2, 702)
+            change(0x3038, 41, 6, 703)
+            change(0x3038, 41, 1, 701, b"\x0c\x01")
+            change(0x3038, 41, 6, 900, b"\x09")
+            change(0x3039, 41, 7, 706, b"\x00")
+            change(0x3038, 99, 1, 701, b"\x02")
+            self.assertEqual(observe(), {"Visitor": updated, "Other visitor": original})
+
+            change(0x3038, 41, 7, 707, b"\x06")
+            change(0x3039, 41, 6, 704)
+            change(0x3039, 41, 4, 709)
+            self.assertEqual(observe(), {"Visitor": {702: ("New Mail", 10), 707: ("Shield", 6),
+                                                     710: ("Spirit", 0)}, "Other visitor": original})
+            plugin.handle_joymax(0x3016, struct.pack("<I", 41))
+            change(0x3038, 41, 6, 704, b"\x01")
+            self.assertEqual(observe(), {"Other visitor": original})
+            plugin.handle_joymax(0x3015, spawn(41, "Returned visitor"))
+            self.assertEqual(observe(), {"Returned visitor": original, "Other visitor": original})
+
     def test_academy_notice_follows_the_current_camp_and_exact_native_text(self):
         plugin = self.plugin
         me = dict(plugin.get_character_data(), locale=plugin.VSRO, guild="")

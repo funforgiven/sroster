@@ -5025,6 +5025,7 @@ ENTITY_SPAWN, ENTITY_DESPAWN = 0x3015, 0x3016
 ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA = 0x3017, 0x3018, 0x3019
 ENTITY_MOVE, ENTITY_STOP = 0xB021, 0xB023
 ENTITY_GAIT, ENTITY_SPEED, ENTITY_RIDE = 0x30BF, 0x30D0, 0xB0CB
+ENTITY_EQUIP, ENTITY_UNEQUIP = 0x3038, 0x3039
 SPAWN_SKILL_ZONE = 0xFFFFFFFF
 PLAYER_MODELS = ("CHAR_CH_MAN_", "CHAR_CH_WOMAN_", "CHAR_EU_MAN_", "CHAR_EU_WOMAN_")
 MAX_ENTITY_GROUP_BYTES, MAX_ENTITY_GROUP_ROWS, MAX_SPAWN_ACTORS = 262144, 1024, 512
@@ -5032,12 +5033,37 @@ SpawnPoint = namedtuple("SpawnPoint", "region x y")
 SpawnLeg = namedtuple("SpawnLeg", "destination duration started")
 SpawnMotion = namedtuple("SpawnMotion", "position speeds running leg")
 SpawnPlayer = namedtuple("SpawnPlayer", "name guild gear mount")
+SpawnGear = namedtuple("SpawnGear", "model slot avatar display")
 UNKNOWN_SPAWN_MOTION = SpawnMotion(None, (None, None), None, None)
 
 
 @lru_cache(maxsize=2048)
 def spawn_catalog(epoch, method, model):
     return optional_read(method, model)
+
+
+def spawn_gear_slot(native):
+    kind, family = native.get("tid1"), native.get("tid2")
+    if (kind, family) == (3, 4):
+        return 7  # Arrows and bolts share the offhand slot.
+    if kind != 1:
+        return None
+    subtype = native.get("tid3")
+    if family in (1, 2, 3, 9, 10, 11) and social_int(subtype, 1, 6) is not None:
+        return (0, 2, 1, 4, 3, 5)[subtype - 1]  # Armor type order differs from the slots.
+    if family == 4 and social_int(subtype, 1, 2) is not None:
+        return 7
+    if family == 6:
+        return 6
+    if family == 7:
+        return 8
+
+
+def spawn_gear(model, native, plus, *, avatar):
+    name = social_label(native.get("name"))
+    display = {"model": model, "name": name, "level": native.get("level"),
+               "degree": native.get("degree"), "plus": plus} if name is not None else None
+    return SpawnGear(model, None if avatar else spawn_gear_slot(native), avatar, display)
 
 
 class PlayerSpawnReader:
@@ -5079,9 +5105,7 @@ class PlayerSpawnReader:
                 raise ValueError("Unsupported worn item layout")
             plus = self.unpack("B")[0] if kind == 1 else None
             wearing_job_suit |= kind == 1 and family == 7
-            if (name := social_label(native.get("name"))) is not None:
-                items.append({"model": model, "name": name, "level": native.get("level"),
-                              "degree": native.get("degree"), "plus": plus})
+            items.append(spawn_gear(model, native, plus, avatar=avatars))
         return items, wearing_job_suit
 
 
@@ -5449,7 +5473,8 @@ class NearbySpawns:
             region = social_region(me.get("region"))
             rows = {}
             for uid, player in self.players.copy().items():
-                row = {"name": player.name, "guild": player.guild, "items": player.gear}
+                row = {"name": player.name, "guild": player.guild,
+                       "items": [piece.display for piece in player.gear if piece.display is not None]}
                 motion = self.active_motion(uid, player)
                 position = current_spawn_point(motion, now)
                 if position is not None and (position.region < 0x8000 or position.region == region):
@@ -5561,6 +5586,34 @@ class NearbySpawns:
             current = self.vehicle_motion.get(uid, UNKNOWN_SPAWN_MOTION)
             self.remember_vehicle(uid, self.rebase_pace(current, running=running))
 
+    def update_gear(self, opcode, data):
+        if len(data) not in (9, 10):
+            return
+        uid, slot, model = struct.unpack_from("<IBI", data)
+        player = self.players.get(uid)
+        if player is None or not model:
+            return
+        native = spawn_catalog(game_epoch, "get_item", model)
+        if not isinstance(native, dict):
+            return
+        equip = opcode == ENTITY_EQUIP
+        has_plus = equip and native.get("tid1") == 1
+        if len(data) != (10 if has_plus else 9):
+            return
+        avatar = native.get("tid1") == 1 and native.get("tid2") in AVATAR_ITEM_FAMILIES
+        piece = spawn_gear(model, native, data[9] if has_plus else None, avatar=avatar)
+        if not avatar and (piece.slot is None or piece.slot != slot):
+            return
+        gear = [old for old in player.gear if old.model != model]
+        if equip:
+            if not avatar:
+                gear = [old for old in gear if old.slot != slot]
+            if sum(old.avatar == avatar for old in gear) >= (5 if avatar else 9):
+                return
+            gear.append(piece)
+            gear.sort(key=lambda old: old.slot if old.slot is not None else 9)
+        self.players[uid] = player._replace(gear=gear)
+
     def movement(self, opcode, data):
         if len(data) <= 4:
             return
@@ -5620,6 +5673,8 @@ class NearbySpawns:
             self.update_speeds(data)
         elif opcode == ENTITY_GAIT:
             self.update_gait(data)
+        elif opcode in (ENTITY_EQUIP, ENTITY_UNEQUIP):
+            self.update_gear(opcode, data)
         elif opcode == ENTITY_GROUP_BEGIN:
             count = int.from_bytes(data[1:], "little") if len(data) == 3 else 0
             self.group = ((data[0], count, bytearray())
@@ -5792,7 +5847,7 @@ def handle_joymax(opcode, data):
         return True
     frame = active_game_frame
     if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
-                  ENTITY_MOVE, ENTITY_STOP, ENTITY_GAIT, ENTITY_SPEED, ENTITY_RIDE):
+                  ENTITY_MOVE, ENTITY_STOP, ENTITY_GAIT, ENTITY_SPEED, ENTITY_RIDE, ENTITY_EQUIP, ENTITY_UNEQUIP):
         nearby_spawns.capture(opcode, data)
     elif opcode in (ACADEMY_CAMP, ACADEMY_UPDATE, ACADEMY_FORMED):
         if native_pick_locale(optional_read("get_character_data") or {}) == VSRO:
