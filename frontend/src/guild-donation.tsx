@@ -3,19 +3,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { post, type Character } from "./lib/api";
 import { useCommandReceipt } from "./lib/command-receipt";
-import { useLocale } from "./lib/locale";
+import { useCopy, useLocale } from "./lib/locale";
+import { guildDonationCopy, guildReceiptKey } from "./lib/social-action-copy";
 import { RequestErrorText } from "./request-error-text";
-
-const statuses: Record<string, string> = {
-  queued: "Waiting for phBot.",
-  dispatched: "Waiting for the game to confirm the donation.",
-  done: "The game confirmed the donation.",
-  failed: "The donation was rejected.",
-  cancelled: "The donation was cancelled before dispatch.",
-  expired: "The donation expired before dispatch.",
-  unconfirmed: "The donation could not be confirmed. Check your SP and guild points in phBot.",
-  unavailable: "This donation receipt is unavailable.",
-};
 
 type Review = {
   request_id: string;
@@ -24,6 +14,7 @@ type Review = {
 
 export function GuildDonation({ id, csrf, character }: { id: string; csrf: string; character: Character }) {
   const locale = useLocale();
+  const t = useCopy(guildDonationCopy);
   const cache = useQueryClient();
   const [amount, setAmount] = useState("");
   const [review, setReview] = useState<Review | null>(null);
@@ -47,7 +38,7 @@ export function GuildDonation({ id, csrf, character }: { id: string; csrf: strin
   const current = review && valid && !waiting && frame && frame.revision === review.parameters.expected_revision
     && frame.guild === review.parameters.guild && skillPoints === review.parameters.skill_points;
   return <section className="panel">
-    <h2>Donate GP</h2>
+    <h2>{t("title")}</h2>
     {frame ? <form className="actions" onSubmit={(event) => {
       event.preventDefault();
       if (!frame || !canReview || review) return;
@@ -55,24 +46,25 @@ export function GuildDonation({ id, csrf, character }: { id: string; csrf: strin
       setReview({ request_id: crypto.randomUUID(),
         parameters: { guild: frame.guild, expected_revision: frame.revision, skill_points: skillPoints } });
     }}>
-      <label>Skill points <input type="text" inputMode="numeric" maxLength={10}
+      <label>{t("skillPoints")} <input type="text" inputMode="numeric" maxLength={10}
         value={amount} disabled={waiting || submit.isPending || review !== null}
         onChange={(event) => setAmount(event.target.value)} /></label>
-      <span>{frame.available_sp.toLocaleString(locale)} SP available</span>
-      {review === null && <Button type="submit" variant="outline" disabled={!canReview}>Review donation</Button>}
-    </form> : <p>Waiting for an eligible guild and SP report.</p>}
+      <span>{t("available", { count: frame.available_sp.toLocaleString(locale) })}</span>
+      {review === null && <Button type="submit" variant="outline" disabled={!canReview}>{t("review")}</Button>}
+    </form> : <p>{t("noReport")}</p>}
     {review && <div className="actions">
-      <p role="status">{submit.isPending ? "Sending reviewed donation…" : current
-        ? `Spend ${review.parameters.skill_points.toLocaleString(locale)} SP from ${character.name} to donate to ${review.parameters.guild}?`
-        : "The reviewed guild or available SP changed. Review the donation again."}</p>
-      <Button type="button" disabled={!current || submit.isPending} onClick={() => { if (current) submit.mutate(review); }}>Confirm donation</Button>
+      <p role="status">{submit.isPending ? t("sending") : current
+        ? t("prompt", { count: review.parameters.skill_points.toLocaleString(locale),
+          character: character.name, guild: review.parameters.guild })
+        : t("changed")}</p>
+      <Button type="button" disabled={!current || submit.isPending} onClick={() => { if (current) submit.mutate(review); }}>{t("confirm")}</Button>
       <Button type="button" variant="outline" disabled={submit.isPending} onClick={() => {
         submit.reset();
         setReview(null);
-      }}>Cancel</Button>
+      }}>{t("cancel")}</Button>
     </div>}
     {submit.error && <p role="alert"><RequestErrorText error={submit.error} /></p>}
     {receiptError && <p role="alert"><RequestErrorText error={receiptError} /></p>}
-    {receipt && <p role="status">{status ? statuses[status] : "Waiting for the donation receipt."}</p>}
+    {receipt && <p role="status">{t(guildReceiptKey(status))}</p>}
   </section>;
 }

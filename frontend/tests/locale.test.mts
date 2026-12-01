@@ -62,6 +62,35 @@ function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
 
+test("Social action reviews and receipts keep native targets and show every status in each language", () => {
+  const locales = Object.keys(localeNames) as Locale[];
+  for (const dictionary of [guildInviteCopy, guildDonationCopy, partyListCopy, partyMemberActionCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, locales.length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  const names = { character: "GökKılıcı", guild: "İstanbul {character}", player: "Süvari" };
+  for (const locale of locales) {
+    const invite = copyFor(guildInviteCopy, locale);
+    const donation = copyFor(guildDonationCopy, locale);
+    const party = copyFor(partyListCopy, locale);
+    const count = (1200).toLocaleString(locale);
+    for (const value of Object.values(names)) assert.ok(invite("prompt", names).includes(value));
+    assert.ok(donation("prompt", { ...names, count }).includes(count));
+    assert.ok(party("review", { action: "Rule", character: names.character, server: "Özel", profile: "Gece" }).includes("Gece"));
+    for (const text of [invite, donation]) {
+      assert.notEqual(text(guildReceiptKey("queued")), text(guildReceiptKey("dispatched")));
+      assert.notEqual(text(guildReceiptKey("done")), text(guildReceiptKey("unconfirmed")));
+      assert.equal(text(guildReceiptKey("title")), text("unavailable"));
+      assert.equal(text(guildReceiptKey(undefined)), text("receiptWaiting"));
+    }
+  }
+});
+
 test("Social roster copy covers every locale and retains native identity and measurement units", () => {
   const locales = Object.keys(localeNames) as Locale[];
   for (const dictionary of [socialCopy, guildAuthorityCopy, academyRoleCopy]) {

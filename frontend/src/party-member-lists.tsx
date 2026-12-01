@@ -2,7 +2,10 @@ import { Popover } from "@base-ui/react/popover";
 import { useState } from "react";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
 import { nextMemberList, partyMemberActions, type PartyMemberAction } from "./lib/party-member-lists";
+import { profileFieldLabel } from "./lib/profile-field-copy";
+import { partyListCopy, partyMemberActionCopy } from "./lib/social-action-copy";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, reportedSettingsRevision, useProfileSave, useSavedProfileSettings,
   type ProfileUpdate } from "./profile-settings";
@@ -30,6 +33,9 @@ function MemberListMenu({ member, character, frames, blocked, submit }: {
   member: string; character: Character; frames: Record<PartyMemberAction["panel"], Frame>;
   blocked: boolean; submit: (update: ProfileUpdate) => void;
 }) {
+  const locale = useLocale();
+  const t = useCopy(partyListCopy);
+  const actionLabel = useCopy(partyMemberActionCopy);
   const [open, setOpen] = useState(false);
   const [review, setReview] = useState<Candidate | null>(null);
   const reviewedFrame = review && frames[review.action.panel];
@@ -55,28 +61,30 @@ function MemberListMenu({ member, character, frames, blocked, submit }: {
     setOpen(next);
     if (!next) setReview(null);
   }}>
-    <Popover.Trigger className="item-name" aria-label={`Saved list actions for ${member}`}>Lists</Popover.Trigger>
+    <Popover.Trigger className="item-name" aria-label={t("trigger", { member })}>{t("lists")}</Popover.Trigger>
     <Popover.Portal>
       <Popover.Positioner className="item-card-position" side="bottom" align="end" sideOffset={6} collisionPadding={8}>
         <Popover.Popup className="item-card stack party-member-menu">
-          <Popover.Title>Saved lists · {member}</Popover.Title>
+          <Popover.Title>{t("title", { member })}</Popover.Title>
           {review ? <>
-            <p>{review.action.label} in {profileLabel(review.profile)} for {character.name} on {character.server}.</p>
+            <p>{t("review", { action: actionLabel(review.action.id), profile: profileLabel(review.profile, locale),
+              character: character.name, server: character.server })}</p>
             <dl>
-              <div><dt>{review.action.list} before</dt><dd>{review.before.join(", ") || "Empty"}</dd></div>
-              <div><dt>After</dt><dd>{review.after.join(", ") || "Empty"}</dd></div>
+              <div><dt>{t("before", { list: profileFieldLabel(review.action.list, locale) })}</dt>
+                <dd>{review.before.join(", ") || t("empty")}</dd></div>
+              <div><dt>{t("after")}</dt><dd>{review.after.join(", ") || t("empty")}</dd></div>
             </dl>
-            {!fresh && <p role="status">The saved profile changed. Review the current list again.</p>}
+            {!fresh && <p role="status">{t("changed")}</p>}
             <div className="actions">
-              <Button size="sm" disabled={blocked || !fresh} onClick={confirm}>Confirm save</Button>
-              <Button size="sm" variant="outline" onClick={() => setReview(null)}>Back</Button>
+              <Button size="sm" disabled={blocked || !fresh} onClick={confirm}>{t("confirm")}</Button>
+              <Button size="sm" variant="outline" onClick={() => setReview(null)}>{t("back")}</Button>
             </div>
           </> : partyMemberActions.map((action) => {
             const next = candidate(action, member, frames[action.panel]);
             return <Button key={action.id} size="sm" variant="outline" disabled={!next || blocked}
-              onClick={() => setReview(next)}>{action.label}</Button>;
+              onClick={() => setReview(next)}>{actionLabel(action.id)}</Button>;
           })}
-          <Popover.Close className="item-card-close">Close</Popover.Close>
+          <Popover.Close className="item-card-close">{t("close")}</Popover.Close>
         </Popover.Popup>
       </Popover.Positioner>
     </Popover.Portal>
@@ -86,6 +94,7 @@ function MemberListMenu({ member, character, frames, blocked, submit }: {
 export function PartyRosterLists({ id, character, csrf, canWrite, reportedCount }: {
   id: string; character: Character; csrf: string; canWrite: boolean; reportedCount?: number;
 }) {
+  const t = useCopy(partyListCopy);
   const party = useSavedProfileSettings(id, character, "party", canWrite);
   const attack = useSavedProfileSettings(id, character, "attack", canWrite);
   const save = useProfileSave(id, csrf, canWrite);
@@ -99,6 +108,6 @@ export function PartyRosterLists({ id, character, csrf, canWrite, reportedCount 
     <PartyRoster id={id} reportedCount={reportedCount} memberActions={canWrite ? (member) => (
       <MemberListMenu member={member} character={character} frames={frames} blocked={save.blocked} submit={save.submit} />
     ) : undefined} />
-    {canWrite && <ProfileSaveFeedback save={save} label="Party member list save" />}
+    {canWrite && <ProfileSaveFeedback save={save} label={t("feedback")} />}
   </>;
 }
