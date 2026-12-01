@@ -2,7 +2,14 @@
 
 Sroster is a free Silkroad Online dashboard and phBot integration. The public deployment will serve provisioned players and people viewing shared characters. Every gameplay feature is available to every player. Omit billing, subscriptions, commercial feature gates, News, Changelog, and first-visit page guides.
 
-Include 3D in feature parity. Audit its behavior with the other features, and start its implementation only when every other feature is ready.
+Include 3D in feature parity. Audit its requirements while working on non-3D parity. Start or resume 3D implementation, asset integration, and parity verification only after `RELEASE-NON3D` passes and its dated evidence is recorded in [PLAN.md](PLAN.md).
+
+## 3D fidelity
+
+- Use the actual Silkroad client as the visual reference and SROverseer as the feature reference. Render native meshes, textures, animations, effects and game artwork from a matching, authorized client. Use artwork and fonts whose license or permission covers the viewer. Preserve their original proportions, colors, typography and motion where used.
+- Use the client's viewport composition, relative placement, proportions, palette and typography as visual guidance for the HUD and overlays. Keep their interface recognizably Sroster's. Exact reproduction of the proprietary interface requires permission to reproduce the design.
+- Research the native asset files, formats and applicable game builds as each behavior is implemented. Record sources, unsupported variants, any approximations and the evidence needed to close each gap in [FEATURES.md](FEATURES.md) and [PLAN.md](PLAN.md).
+- Verify visuals against matching in-game scenes. Record the server and client build, region and floor, camera and viewport, time and lighting, character and equipment, animation or effect state, and which HUD panels and overlays are open. Verify SROverseer behavior separately. Record each fidelity difference and its acceptance check.
 
 ## Application architecture
 
