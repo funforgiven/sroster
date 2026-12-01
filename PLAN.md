@@ -354,12 +354,6 @@ Character command controls translate bot and trade actions, radius changes, nati
 
 Continue the source audit across sharing permissions, remaining character controls and public access paths. Audit remaining client errors, phBot action receipts and exported outputs. Review both literal strings and labels built from application metadata. The final pass must cover desktop and phone in all five languages, switch locale with a draft, modal and active filters, and check failed requests and release-only output. The locale regressions are written and reserved for that pass.
 
-#### Social roster localization — 2026-12-02
-
-Nearby Players, Party, Guild and Union, Taxi and Academy now use the saved language for roster headings, tabs, visible and accessible labels, unavailable and stale observations, Guild authority and Academy notice dialogs, and the Taxi countdown. The same formatters interpret counts, distances, coordinates, percentages and time without changing native IDs, names and notice content. [Social acceptance](FEATURES.md#character-configuration-and-native-settings) · [Party telemetry](docs/api.md#party-member-locations) · [Academy settings](docs/api.md#saved-academy-settings)
-
-Written cases cover five-language completeness, native identity, unknown and empty states, vitals and native versus estimated Taxi expiry. During final verification, switch languages with active Party and Academy subpanels, expanded player gear, the authority menu, a notice open and a running Taxi countdown. Check keyboard focus, dates and numeric units, layout at phone width, and revocation on an open view. The catalog now records the already-written Academy and Stall native mappings. Populated Academy list schema and live settings behavior still require their own evidence.
-
 #### Alerts and gameplay notifications localization — 2026-12-01
 
 The gameplay bell and Recent alerts use the saved language for receipt titles, unread counts, time and coordinates. The in-app settings, supported rules, watch list, Quiet hours and By group use the same translated rule labels. Native labels, watch terms, group names and region IDs retain their source values. Push and Discord setup, client messages, delivery receipt labels and the Alerts tour also use the saved language. Server diagnostics retain their English text. Outbound notification text is independent of the browser presentation and its language needs separate reference evidence. [Gameplay alert API](docs/api.md#in-app-gameplay-alerts) · [Reference settings](FEATURES.md#contextual-website-settings)
