@@ -2457,6 +2457,12 @@ The owner's link form describes the basic profile and each optional section. Eac
 
 In the final pass issue a basic link and a second link with Location and Activity. Exercise Copy and its manual fallback, open from an independent signed-out browser, check locale and report freshness, and revoke one link while both are open. Verify that only the revoked view loses access and that toggling one section removes it on the next refresh. Compare inventory absent, empty and populated. The API projection and locale regressions are written and await execution.
 
+#### Installation reporting status and credential copy — 2026-12-02
+
+Installations now shows the PC’s creation age and the age of its latest accepted report. Status changes from Awaiting first report to Reporting, then Report overdue after the same 90-second threshold as the roster. Revocation takes precedence. Schema v112 initializes each installation's timestamp from its latest retained report. Subsequent accepted reports advance it in the same transaction as the character report and any credential activation. Moving a character to another PC preserves the original installation’s history. [Installation API](docs/api.md#plugin-installations-and-reports)
+
+Creation and rotation offer one-time Copy and Hide controls. If clipboard access fails, Copy selects the credential for manual copying. Setup instructions use the existing phBot Config directory and the operator’s HTTPS publisher endpoint. In the final pass, verify v111 migration, two independent PCs, first and overdue reports, stale or duplicate reports, character move and revocation. Exercise desktop and phone-width copy, hide, lock, expiry, cancellation and replacement activation before rolling out to Gorgonzola. API and locale regressions are written. [phBot Config API](https://plugins.phbot.org/phbot-api/config)
+
 ## Implementation milestones and dependencies
 
 The operator requested a code-first implementation pass on 2026-11-30. Continue writing features and regression tests. The final verification pass will run the suites, exercise browser and native flows, and fix failures before parity and deployment are assessed. Earlier dated test results remain evidence for the revisions they covered.

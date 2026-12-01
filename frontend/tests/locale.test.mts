@@ -17,8 +17,9 @@ import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from ".
 import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent } from "../src/lib/history-events.ts";
 import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history-measurement-copy.ts";
 import { inventoryCopy } from "../src/lib/inventory-copy.ts";
+import { installationCopy, installationStatusCopy } from "../src/lib/installation-copy.ts";
 import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.ts";
-import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
+import { copyFor, localeNames, relativeAge, type Locale } from "../src/lib/locale.ts";
 import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../src/lib/map-copy.ts";
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
 import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy, publicSectionHelp } from "../src/lib/public-character-copy.ts";
@@ -99,6 +100,22 @@ test("public character copy describes just the public fields and preserves nativ
   assert.equal(publicFactValue("mobs", [], "de"), "Keine gemeldet");
   assert.equal(publicFactValue("mobs", ["Mangyang"], "de"), "Mangyang");
   assert.equal(publicFactValue("mobs", [{ name: "Mangyang" }], "de"), null);
+});
+
+test("installation phases and rotation deadlines follow the viewer's language", () => {
+  for (const dictionary of [installationCopy, installationStatusCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, Object.keys(localeNames).length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  assert.equal(copyFor(installationStatusCopy, "de")("awaiting_report"), "Erste Meldung ausstehend");
+  const t = copyFor(installationCopy, "es");
+  assert.equal(t("lastReport", { time: relativeAge(70, 100, "es") }), "Último informe hace 30 segundos");
+  assert.match(t("pending", { time: "14:05:09" }), /14:05:09/);
 });
 
 test("History, Statistics, Console, and Alerts copy keep their placeholders in every supported language", () => {

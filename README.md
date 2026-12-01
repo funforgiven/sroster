@@ -245,7 +245,7 @@ Copy [Sroster.py](plugin/Sroster.py) to the phBot `Plugins` directory. Create a 
 }
 ```
 
-Reload the plugin list in the Blade's phBot and enable Sroster. Check for its first report in the signed-in roster. Add the remaining five server/name pairs after verifying the Blade. An empty list pauses reporting. Omitting `characters` enrolls all characters on that installation. The plugin rereads this file every 20 seconds.
+Reload the plugin list in the Blade's phBot and enable Sroster. Check that its first report appears in the signed-in roster and changes the PC's status under **Installations** to **Reporting**. Use **Copy credential** when you create or rotate a credential and save it to the private `token_file` on that PC. Add the remaining five server/name pairs after verifying the Blade. An empty list pauses reporting. Omitting `characters` enrolls all characters on that installation. The plugin rereads this file every 20 seconds.
 
 ### Choose what enrolled characters report
 

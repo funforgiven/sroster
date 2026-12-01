@@ -9,6 +9,11 @@ CREATE TABLE IF NOT EXISTS "sroster_installation" (
     "owner_id" bigint NOT NULL REFERENCES "sroster_player" ("id") DEFERRABLE INITIALLY DEFERRED
 );
 
+CREATE TABLE IF NOT EXISTS installation_reports (
+    installation INTEGER PRIMARY KEY REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    last_report_at INTEGER NOT NULL CHECK(last_report_at>=0)
+);
+
 CREATE TABLE IF NOT EXISTS "sroster_character" (
     "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
     "server" varchar(120) NOT NULL,

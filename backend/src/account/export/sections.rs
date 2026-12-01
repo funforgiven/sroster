@@ -11,8 +11,9 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("chat_preferences", "SELECT revision,categories FROM chat_preferences WHERE player=?1", &["categories"]),
     ("profile", "SELECT p.issuer,p.subject,p.display_name,n.nickname,EXISTS(SELECT 1 FROM dashboard_pins d WHERE d.player=p.id) AS dashboard_pin_enabled
         FROM sroster_player p LEFT JOIN player_nicknames n ON n.player=p.id WHERE p.id=?1", &[]),
-    ("installations", "SELECT i.id,i.name,i.created_at,i.revoked_at,r.expires AS rotation_expires,r.completed AS rotation_completed
-        FROM sroster_installation i LEFT JOIN installation_rotations r ON r.installation=i.id WHERE i.owner_id=?1 ORDER BY i.id", &[]),
+    ("installations", "SELECT i.id,i.name,i.created_at,i.revoked_at,reports.last_report_at,r.expires AS rotation_expires,r.completed AS rotation_completed
+        FROM sroster_installation i LEFT JOIN installation_rotations r ON r.installation=i.id
+        LEFT JOIN installation_reports reports ON reports.installation=i.id WHERE i.owner_id=?1 ORDER BY i.id", &[]),
     ("game_accounts", "SELECT id,server,number FROM sroster_gameaccount WHERE owner_id=?1 ORDER BY id", &[]),
     ("admission_preferences", "SELECT ask_first FROM admission_preferences WHERE owner=?1", &[]),
     ("admissions", "SELECT server,name,installation,game_account,state,first_seen,admitted_at

@@ -8,6 +8,64 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn installation_status_follows_accepted_reports_and_survives_a_character_move() {
+    use crate::{db::App, telemetry::{Report, save}};
+    let (_temp, prior, friend) = fixture().await;
+    let now = chrono::Utc::now().timestamp();
+    let old_at = now - 180;
+    let owner = auth::random();
+    let session = auth::digest(&owner);
+    prior.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [session])?;
+        db.execute("INSERT INTO sroster_installation (id,name,credential_digest,owner_id,created_at)
+            VALUES(2,'New PC','new-pc',1,CURRENT_TIMESTAMP)", [])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,received_at=datetime(?1,'unixepoch')", [old_at])?;
+        db.execute_batch("DROP TABLE installation_reports; PRAGMA user_version=111;")?;
+        Ok(())
+    }).await.unwrap();
+    let app = App::new(prior.path.as_ref().clone(), prior.origin.to_string()).await.unwrap();
+    let api = router(app.clone());
+    let list = async |session: &str| {
+        let response = api.clone().oneshot(Request::get("/api/installations")
+            .header("cookie", format!("sroster_session={session}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+    };
+    assert_eq!(list(&friend).await["installations"], json!([]));
+    let before = list(&owner).await;
+    assert_eq!(before["installations"][0]["status"], "stale");
+    assert_eq!(before["installations"][0]["last_report_at"], old_at);
+    assert_eq!(before["installations"][1]["status"], "awaiting_report");
+    assert!(before["installations"][1]["last_report_at"].is_null());
+
+    app.db(move |db| {
+        let report = |at| Report { version: 1, at, name: "Blade".into(), server: "Legion".into(),
+            level: 114, game_account_id: None, measurements: serde_json::Map::new() };
+        let new_digest = "new-pc".to_owned();
+        assert!(save(db, new_digest.clone(), report(now - 9), now - 7)?);
+        assert!(!save(db, new_digest.clone(), report(now - 9), now - 6)?);
+        assert_eq!(save(db, new_digest, report(now - 10), now - 5).unwrap_err().0, 409);
+        assert_eq!(db.query_row("SELECT installation_id FROM sroster_character WHERE id=1", [], |r| r.get::<_, i64>(0))?, 2);
+        Ok(())
+    }).await.unwrap();
+    let reported = list(&owner).await;
+    assert_eq!(reported["installations"][0]["last_report_at"], old_at);
+    assert_eq!(reported["installations"][1]["status"], "reporting");
+    assert_eq!(reported["installations"][1]["last_report_at"], now - 7);
+    assert!(reported["now"].as_i64().unwrap() >= now - 7);
+
+    let revoke = api.clone().oneshot(Request::post("/api/installations/2/revoke")
+        .header("cookie", format!("sroster_session={owner}"))
+        .header("x-csrf-token", "fixture-csrf")
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(revoke.status(), 204);
+    let after = list(&owner).await;
+    assert_eq!(after["installations"][1]["status"], "revoked");
+    assert_eq!(after["installations"][1]["last_report_at"], now - 7);
+}
+
+#[tokio::test]
 async fn replacement_activates_on_fresh_data_and_preserves_other_installations() {
     let (_temp, app, friend) = fixture().await;
     let api = router(app.clone());

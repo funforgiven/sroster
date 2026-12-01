@@ -126,11 +126,4 @@ export function alertLocation(position: AlertPosition, locale: Locale) {
   return `${area} · X ${coordinate.format(position.x)} · Y ${coordinate.format(position.y)}`;
 }
 
-export function alertAge(at: number, now: number, locale: Locale) {
-  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-  const seconds = Math.max(0, now - at);
-  if (seconds < 60) return relative.format(-seconds, "second");
-  if (seconds < 3600) return relative.format(-Math.floor(seconds / 60), "minute");
-  if (seconds < 86400) return relative.format(-Math.floor(seconds / 3600), "hour");
-  return relative.format(-Math.floor(seconds / 86400), "day");
-}
+export { relativeAge as alertAge } from "./locale.ts";

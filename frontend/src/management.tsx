@@ -14,7 +14,8 @@ import {
   grantAccessLabel, grantPermissionSummary, grantPresets, permissionChoices, permissionCopy, presetChoices, presetCopy,
   type GrantPermission, type GrantPreset,
 } from "./lib/grant-permissions";
-import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { installationCopy, installationStatusCopy, type InstallationStatus } from "./lib/installation-copy";
+import { copyFor, relativeAge, useCopy, useLocale, type Locale } from "./lib/locale";
 import { isPublicSection, publicLinkCopy, publicSectionCopy, publicSectionHelp, type PublicSection } from "./lib/public-character-copy";
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "./lib/sharing-copy";
 import { useParty } from "./lib/party";
@@ -25,7 +26,10 @@ export { SharedCharacter } from "./shared-character";
 type Installation = {
   id: number;
   name: string;
+  created_at: number;
   revoked_at: number | null;
+  last_report_at?: number | null;
+  status?: InstallationStatus;
   rotation_expires: number | null;
   rotated_at: number | null;
 };
@@ -57,11 +61,12 @@ type GrantSettings = {
   grants: Grant[];
 };
 
-function useWrite<T>(path: string, csrf: string, refresh: readonly unknown[]) {
+function useWrite<T>(path: string, csrf: string, refresh: readonly unknown[], gcTime?: number) {
   const queries = useQueryClient();
   return useMutation({
     mutationFn: (body: unknown) => post<T>(path, csrf, body),
     onSuccess: () => queries.invalidateQueries({ queryKey: refresh }),
+    gcTime,
   });
 }
 function Revoke({
@@ -92,18 +97,47 @@ function Revoke({
   );
 }
 
+function IssuedInstallationCredential({ token, hide }: { token: string; hide: () => void }) {
+  const t = useCopy(installationCopy);
+  const field = useRef<HTMLInputElement>(null);
+  const [status, setStatus] = useState<"copied" | "copyManually" | null>(null);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(token);
+      setStatus("copied");
+    } catch {
+      field.current?.focus();
+      field.current?.select();
+      setStatus("copyManually");
+    }
+  }
+  return <div className="stack">
+    <input ref={field} value={token} aria-label={t("credential")} className="secret" readOnly
+      autoComplete="off" spellCheck={false} onFocus={(event) => event.currentTarget.select()} />
+    <div className="actions">
+      <Button size="sm" variant="outline" onClick={copy}>{t("copy")}</Button>
+      <Button size="sm" variant="outline" onClick={hide}>{t("hide")}</Button>
+    </div>
+    {status && <p role="status">{t(status)}</p>}
+  </div>;
+}
+
 function Rotation({
   installation,
   csrf,
+  canWrite,
 }: {
   installation: Installation;
   csrf: string;
+  canWrite: boolean;
 }) {
+  const locale = useLocale();
+  const t = useCopy(installationCopy);
   const client = useQueryClient();
   const path = `/api/installations/${installation.id}/rotation`;
   const issue = useWrite<{ token: string; expires: number }>(path, csrf, [
     "installations",
-  ]);
+  ], 0);
   const cancel = useMutation({
     mutationFn: () =>
       api(path, { method: "DELETE", headers: { "X-CSRF-Token": csrf } }),
@@ -117,61 +151,56 @@ function Rotation({
       {installation.rotation_expires ? (
         <>
           <p>
-            Replace the credential file on this PC before{" "}
-            {new Date(
-              installation.rotation_expires * 1000,
-            ).toLocaleTimeString()}
-            . Its next new report activates the replacement.
+            {t("pending", { time: new Date(installation.rotation_expires * 1000).toLocaleTimeString(locale) })}
           </p>
-          {issue.data?.expires === installation.rotation_expires && (
-            <>
-              <code className="secret">{issue.data.token}</code>
-              <Button variant="outline" onClick={() => issue.reset()}>
-                Hide replacement
-              </Button>
-            </>
-          )}
+          {canWrite && issue.data && issue.data.expires === installation.rotation_expires &&
+            <IssuedInstallationCredential key={issue.data.expires} token={issue.data.token} hide={issue.reset} />}
           <Button
             variant="outline"
-            disabled={cancel.isPending}
+            disabled={!canWrite || cancel.isPending}
             onClick={() => cancel.mutate()}
           >
-            Cancel rotation
+            {t("cancelRotation")}
           </Button>
         </>
       ) : (
         <>
           {installation.rotated_at && (
             <small>
-              Last rotated{" "}
-              {new Date(installation.rotated_at * 1000).toLocaleString()}
+              {t("rotated", { time: new Date(installation.rotated_at * 1000).toLocaleString(locale) })}
             </small>
           )}
           <Button
             variant="outline"
-            disabled={issue.isPending}
+            disabled={!canWrite || issue.isPending}
             onClick={() => issue.mutate({})}
           >
-            Rotate credential
+            {t("rotate")}
           </Button>
         </>
       )}
       {(issue.error || cancel.error) && (
-        <p role="alert">{(issue.error || cancel.error)?.message}</p>
+        <p role="alert" lang="en">{(issue.error || cancel.error)?.message}</p>
       )}
     </div>
   );
 }
 
 export function Installations({ csrf }: { csrf: string }) {
+  const locale = useLocale();
+  const t = useCopy(installationCopy);
+  const statusLabel = useCopy(installationStatusCopy);
+  const session = useSession();
+  const canWrite = !!csrf && !session.data?.user?.locked;
   const key = ["installations"];
   const list = useQuery({
     queryKey: key,
-    queryFn: () => api<{ installations: Installation[] }>("/api/installations"),
-    refetchInterval: (query) =>
-      query.state.data?.installations.some((i) => i.rotation_expires !== null)
-        ? 3000
-        : false,
+    queryFn: ({ signal }) => api<{ installations: Installation[]; now?: number }>("/api/installations", { signal }),
+    refetchInterval: (query) => {
+      const rows = query.state.data?.installations ?? [];
+      if (rows.some((row) => row.rotation_expires !== null)) return 3000;
+      return rows.some((row) => row.revoked_at === null) ? 10000 : false;
+    },
   });
   const roster = useParty();
   const ownedCharacters = roster.data?.members.filter((character) => character.access === "owner") ?? [];
@@ -179,9 +208,11 @@ export function Installations({ csrf }: { csrf: string }) {
     "/api/installations",
     csrf,
     key,
+    0,
   );
   function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!canWrite || issue.isPending) return;
     const form = e.currentTarget;
     issue.mutate(
       { name: new FormData(form).get("name") },
@@ -189,52 +220,69 @@ export function Installations({ csrf }: { csrf: string }) {
     );
   }
   const installations = list.data?.installations ?? [];
+  const showCredential = canWrite && issue.data
+    && !installations.some((installation) => installation.id === issue.data?.id && installation.revoked_at !== null);
+  const now = list.data?.now ?? Math.floor(Date.now() / 1000);
+  function installationTime(label: "created" | "lastReport", timestamp: number) {
+    const date = new Date(timestamp * 1000);
+    return <time dateTime={date.toISOString()} title={date.toLocaleString(locale)}>
+      {t(label, { time: relativeAge(timestamp, now, locale) })}
+    </time>;
+  }
   return (
     <>
-      <div className="page-header">
+      <div className="page-header" lang={locale}>
         <div>
-          <h1>Installations</h1>
-          <p>Manage connected phBot PCs, rotate credentials and review new characters.</p>
+          <h1>{t("title")}</h1>
+          <p>{t("intro")}</p>
         </div>
       </div>
       <div className="workspace-main-side">
         <div className="stack">
-          <section className="panel">
+          <section className="panel" lang={locale}>
             <div className="row">
-              <h2>Connected PCs</h2>
-              <span className="badge">{installations.length}</span>
+              <h2>{t("pcList")}</h2>
+              <span className="badge">{installations.length.toLocaleString(locale)}</span>
             </div>
             {list.isError ? (
-              <p role="alert">{list.error.message}</p>
+              <p role="alert" lang="en">{list.error.message}</p>
             ) : list.isPending ? (
-              <p role="status">Loading installations…</p>
+              <p role="status">{t("loading")}</p>
             ) : installations.length === 0 ? (
-              <p>No PCs connected yet. Create a plugin credential on the right to connect phBot.</p>
+              <p>{t("empty")}</p>
             ) : (
               <div className="divided-list">
-                {installations.map((i) => (
-                  <div className="row" key={i.id}>
-                    <div>
-                      <div className="actions">
-                        <strong>{i.name}</strong>
-                        <span className="badge" data-tone={i.revoked_at ? "danger" : "ok"} data-dot>
-                          {i.revoked_at ? "Revoked" : "Active"}
-                        </span>
+                {installations.map((installation) => {
+                  const status = installation.revoked_at !== null ? "revoked" : installation.status ?? "unavailable";
+                  return (
+                    <div className="row" key={installation.id}>
+                      <div>
+                        <div className="actions">
+                          <strong>{installation.name}</strong>
+                          <span className="badge"
+                            data-tone={status === "revoked" ? "danger" : status === "reporting" ? "ok" : "warn"} data-dot>
+                            {statusLabel(status)}
+                          </span>
+                        </div>
+                        <small>{installationTime("created", installation.created_at)}
+                          {installation.last_report_at != null && <> · {installationTime("lastReport", installation.last_report_at)}</>}
+                        </small>
                       </div>
+                      {installation.revoked_at === null && (
+                        <div className="actions">
+                          <Rotation installation={installation} csrf={csrf} canWrite={canWrite} />
+                          <Revoke
+                            path={`/api/installations/${installation.id}/revoke`}
+                            csrf={csrf}
+                            refresh={key}
+                            disabled={!canWrite}
+                            label={t("revoke")}
+                          />
+                        </div>
+                      )}
                     </div>
-                    {!i.revoked_at && (
-                      <div className="actions">
-                        <Rotation installation={i} csrf={csrf} />
-                        <Revoke
-                          path={`/api/installations/${i.id}/revoke`}
-                          csrf={csrf}
-                          refresh={key}
-                          label="Revoke credential"
-                        />
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -243,28 +291,22 @@ export function Installations({ csrf }: { csrf: string }) {
           </Suspense>
         </div>
         <div className="stack">
-          <section className="panel">
-            <h2>Connect a PC</h2>
+          <section className="panel" lang={locale}>
+            <h2>{t("connect")}</h2>
+            <p>{t("setup")}</p>
             <form className="stack" onSubmit={create}>
               <label>
-                PC name <input type="text" name="name" required maxLength={100} />
+                {t("pcName")} <input type="text" name="name" required maxLength={100} disabled={!canWrite} />
               </label>
-              <Button type="submit" disabled={issue.isPending}>
-                Create plugin credential
+              <Button type="submit" disabled={!canWrite || issue.isPending}>
+                {t("create")}
               </Button>
             </form>
-            {issue.error && <p role="alert">{issue.error.message}</p>}
-            {issue.data && (
+            {issue.error && <p role="alert" lang="en">{issue.error.message}</p>}
+            {showCredential && issue.data && (
               <div className="stack">
-                <p>
-                  Save this credential in the private file configured for this PC.
-                </p>
-                <code className="secret">{issue.data.token}</code>
-                <div className="actions">
-                  <Button variant="outline" size="sm" onClick={() => issue.reset()}>
-                    Hide credential
-                  </Button>
-                </div>
+                <p>{t("saveCredential")}</p>
+                <IssuedInstallationCredential key={issue.data.id} token={issue.data.token} hide={issue.reset} />
               </div>
             )}
           </section>

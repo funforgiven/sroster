@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 111;
+const SCHEMA_VERSION: i64 = 112;
 
 #[derive(Clone)]
 pub struct App {
@@ -322,6 +322,13 @@ fn initialize(db: &mut Connection) -> Result<()> {
     grants::restore(&tx, staged_grants)?;
     if version < 111 {
         tx.execute_batch("DROP TABLE IF EXISTS tour_preferences;")?;
+    }
+    if version < 112 {
+        tx.execute_batch("INSERT INTO installation_reports(installation,last_report_at)
+            SELECT i.id,max(unixepoch(c.received_at)) FROM sroster_installation i
+            JOIN sroster_character c ON c.installation_id=i.id AND c.owner_id=i.owner_id
+            WHERE unixepoch(c.received_at)>=0 GROUP BY i.id
+            ON CONFLICT(installation) DO NOTHING;")?;
     }
     if version < SCHEMA_VERSION {
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {

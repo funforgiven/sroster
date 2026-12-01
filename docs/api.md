@@ -93,10 +93,12 @@ All four routes require an existing ZITADEL-backed session and its CSRF token. `
 
 | Method | Route | Contract |
 | --- | --- | --- |
-| GET | `/api/installations` | Owner’s installation IDs, PC names, creation times and revocation times. |
+| GET | `/api/installations` | Owner’s installations and receiver time `now`. Each row has `id`, `name`, `created_at`, nullable `revoked_at`, `last_report_at`, `rotation_expires` and `rotated_at`, and the current `status`. |
 | POST | `/api/installations` | Send `{"name":"PC name"}`. Returns 201 with ID, name and a one-time bearer credential. |
 | POST | `/api/installations/{id}/revoke` | Owner only. Returns 204. Every subsequent report using that credential is rejected. |
 | POST | `/v1/report` | Installation bearer credential and an `application/json` version-1 report, at most 64 KiB. Required fields are `version`, `at` (Unix seconds), `server`, `name` and `level`. The optional numeric `game_account_id` is used internally for whole-account grants. Returns 204 for accepted or duplicate reports, 409 for an older report, 400 for invalid data or clock skew over 75 seconds, and 401 for a revoked or invalid credential. |
+
+Installation status is `awaiting_report` before a known accepted report, `reporting` through 90 seconds after the latest one, `stale` afterward, or `revoked` once the owner revokes access. `last_report_at` is the receiver's accepted time in Unix seconds. The same transaction accepts the character's new report, advances this timestamp and activates a pending credential when applicable. Retries and rejected reports leave it unchanged. The timestamp belongs to the installation even if a character moves to another PC or leaves the roster. During migration it is initialized from the most recent retained character report for that installation. The owner list returns only metadata.
 
 Enrolled characters publish supported native gameplay projections by default. An explicit source allowlist limits which enrolled characters report that source. Supported settings edits are available by default under the existing owner and friend permissions. The local installation-wide and per-character read-only controls remove advertised write capabilities and are checked again at native execution. [Publisher settings and explicit sources](../README.md#choose-what-enrolled-characters-report)
 

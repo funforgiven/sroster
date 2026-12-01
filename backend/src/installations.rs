@@ -1,6 +1,7 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    roster::ONLINE_SECONDS,
     telemetry::label,
 };
 use axum::{
@@ -13,13 +14,34 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
-    let u = auth::user(&app, &headers).await?;
-    Ok(Json(app.db(move|db|{
-        let mut s=db.prepare("SELECT i.id,i.name,unixepoch(i.created_at),unixepoch(i.revoked_at),
-            CASE WHEN r.pending_digest IS NOT NULL AND r.expires>unixepoch() AND i.revoked_at IS NULL THEN r.expires END,r.completed
-            FROM sroster_installation i LEFT JOIN installation_rotations r ON r.installation=i.id WHERE i.owner_id=?1 ORDER BY i.id")?;
-        let rows=s.query_map([u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"created_at":r.get::<_,i64>(2)?,"revoked_at":r.get::<_,Option<i64>>(3)?,"rotation_expires":r.get::<_,Option<i64>>(4)?,"rotated_at":r.get::<_,Option<i64>>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(json!({"installations":rows}))
+    let owner = auth::user(&app, &headers).await?.id;
+    Ok(Json(app.db(move |db| {
+        let now = chrono::Utc::now().timestamp();
+        let mut statement = db.prepare(
+            "SELECT i.id,i.name,unixepoch(i.created_at),unixepoch(i.revoked_at),reports.last_report_at,
+                CASE WHEN r.pending_digest IS NOT NULL AND r.expires>?2 AND i.revoked_at IS NULL
+                    THEN r.expires END,r.completed
+             FROM sroster_installation i
+             LEFT JOIN installation_rotations r ON r.installation=i.id
+             LEFT JOIN installation_reports reports ON reports.installation=i.id
+             WHERE i.owner_id=?1 ORDER BY i.id",
+        )?;
+        let rows = statement.query_map(params![owner, now], |row| {
+            let revoked_at: Option<i64> = row.get(3)?;
+            let last_report_at: Option<i64> = row.get(4)?;
+            let status = match (revoked_at, last_report_at) {
+                (Some(_), _) => "revoked",
+                (None, None) => "awaiting_report",
+                (None, Some(at)) if at >= now - ONLINE_SECONDS => "reporting",
+                (None, Some(_)) => "stale",
+            };
+            Ok(json!({
+                "id": row.get::<_, i64>(0)?, "name": row.get::<_, String>(1)?,
+                "created_at": row.get::<_, i64>(2)?, "revoked_at": revoked_at, "last_report_at": last_report_at,
+                "status": status, "rotation_expires": row.get::<_, Option<i64>>(5)?, "rotated_at": row.get::<_, Option<i64>>(6)?,
+            }))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!({"installations": rows, "now": now}))
     }).await?))
 }
 
@@ -130,8 +152,13 @@ impl Publisher {
             .optional()?.ok_or_else(auth::unauthenticated)
     }
 
-    /// Activate only inside the transaction accepting this new character report.
+    /// Record progress and activate a replacement inside the accepted report transaction.
     pub fn accept(&self, db: &Connection, digest: &str, now: i64) -> Result<()> {
+        db.execute(
+            "INSERT INTO installation_reports(installation,last_report_at) VALUES(?1,?2)
+             ON CONFLICT(installation) DO UPDATE SET last_report_at=max(last_report_at,excluded.last_report_at)",
+            params![self.id, now],
+        )?;
         if self.replacement {
             db.execute(
                 "UPDATE sroster_installation SET credential_digest=?1 WHERE id=?2",
