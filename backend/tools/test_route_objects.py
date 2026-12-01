@@ -1,5 +1,5 @@
 from math import pi
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from struct import pack, pack_into
 from tempfile import TemporaryDirectory
 import unittest
@@ -117,6 +117,17 @@ class ObjectCollisionTests(unittest.TestCase):
             "meshes_outside_section": 1,
             "unavailable_asset_ids": [79],
         })
+
+    def test_reading_native_bounds_does_not_require_a_navigation_mesh(self):
+        header = reference(b"JMXVRES 0109", 40, "")
+        boxes = pack("<12f", 0, -50, -30, 0, 20, 30, -1, -52, -35, 1, 22, 35)
+        self.write("Res/Door.bsr", header + boxes + pack("<I", 0))
+        self.write("Res/Matrix.bsr", header + boxes + pack("<I", 1) + bytes(64))
+        catalog = ObjectCatalog(self.root, self.index)
+        prop = PurePosixPath("res/door.bsr")
+        self.assertIsNone(catalog.mesh_reference(prop))
+        self.assertEqual(catalog.collision_bounds(prop), ((-1, -35, -52), (1, 35, 22)))
+        self.assertIsNone(catalog.collision_bounds(PurePosixPath("res/matrix.bsr")))
 
     def test_rejects_escaping_resources_and_duplicate_object_ids(self):
         self.write("Res/Example.bsr", reference(b"JMXVRES 0109", 40, "prim\\..\\outside.bms"))

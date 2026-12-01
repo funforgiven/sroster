@@ -105,6 +105,12 @@ python backend/tools/route_dungeon.py /path/to/exported-Data 0x8001
 
 Preserve the native paths and use the export for the exact server. The inspector requires the selected file’s authored region to agree with the enabled table entry. [Cave definition source](docs/api.md#native-cave-definition-source)
 
+With the room assets exported at their original paths, use the cave walking probe to inspect height-qualified point candidates and direct legs. Supply the dungeon’s local X, Y and height in native tenths, before applying the phBot region offset. The result reports rooms with unresolved geometry or links.
+
+```sh
+python backend/tools/route_cave_walk.py /path/to/exported-Data 0x8001 --start 900 -340 0 --end 1000 -340 0
+```
+
 ## Configure native item art
 
 With Pillow installed, import locally exported client textures using the matching phBot `Data` catalog and exact roster server name. Point `--source` to the texture directory relative to the catalog’s `items.icon` paths.

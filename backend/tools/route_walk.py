@@ -65,6 +65,10 @@ class ProjectedObject:
     def segment(self, edge):
         return tuple(self.vertices[i] for i in edge.vertices)
 
+    def uses_edge(self, cell, edge):
+        triangle = self.mesh.triangles[cell]
+        return triangle.flags == 0 and set(edge.vertices).issubset(triangle.vertices)
+
 
 def cross(a, b, c):
     return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
@@ -166,6 +170,20 @@ def same_edge(source, target):
         if all(math.dist(a, b) <= LINK_ALIGNMENT for a, b in zip(source, candidate)):
             return candidate
     return None
+
+
+def inline_portals(index, obj):
+    for edge in obj.mesh.inline:
+        source, target = edge.cells
+        if target == NO_CELL or source == target or edge.flags & UNDERPASS:
+            continue
+        if not all(obj.uses_edge(cell, edge) for cell in (source, target)):
+            continue
+        segment = obj.segment(edge)
+        if edge_permits(edge.flags, leaving=True):
+            yield Portal(Face(source, index), Face(target, index), segment, segment)
+        if edge_permits(edge.flags, leaving=False):
+            yield Portal(Face(target, index), Face(source, index), segment, segment)
 
 
 class WalkingSection:
@@ -282,24 +300,9 @@ class WalkingSection:
 
     def object_portals(self):
         for index, obj in self.objects.items():
-            for edge in obj.mesh.inline:
-                source, target = edge.cells
-                if target == NO_CELL or source == target or edge.flags & UNDERPASS:
-                    continue
-                if not all(self.uses_edge(obj, cell, edge) for cell in (source, target)):
-                    continue
-                segment = obj.segment(edge)
-                if edge_permits(edge.flags, leaving=True):
-                    yield Portal(Face(source, index), Face(target, index), segment, segment)
-                if edge_permits(edge.flags, leaving=False):
-                    yield Portal(Face(target, index), Face(source, index), segment, segment)
+            yield from inline_portals(index, obj)
             yield from self.linked_portals(index, obj)
             yield from self.ground_portals(index, obj)
-
-    @staticmethod
-    def uses_edge(obj, cell, edge):
-        triangle = obj.mesh.triangles[cell]
-        return triangle.flags == 0 and set(edge.vertices).issubset(triangle.vertices)
 
     def linked_portals(self, index, obj):
         placement = self.section.objects[index]
@@ -311,7 +314,7 @@ class WalkingSection:
                 continue
             left, right = obj.mesh.outline[from_edge], target.mesh.outline[to_edge]
             a, b = left.cells[0], right.cells[0]
-            if not (self.uses_edge(obj, a, left) and self.uses_edge(target, b, right)
+            if not (obj.uses_edge(a, left) and target.uses_edge(b, right)
                     and edge_permits(left.flags, leaving=True, outline=True)
                     and edge_permits(right.flags, leaving=False, outline=True)):
                 continue
@@ -328,7 +331,7 @@ class WalkingSection:
     def ground_portals(self, index, obj):
         for edge in obj.mesh.outline:
             cell, target = edge.cells
-            if target != NO_CELL or not self.uses_edge(obj, cell, edge):
+            if target != NO_CELL or not obj.uses_edge(cell, edge):
                 continue
             entering = edge_permits(edge.flags, leaving=False, outline=True)
             leaving = edge_permits(edge.flags, leaving=True, outline=True)

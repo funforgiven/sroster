@@ -1,0 +1,63 @@
+from math import pi
+from pathlib import PurePosixPath
+import unittest
+
+from route_cave_walk import Obstacle, WalkingDungeon
+from route_dungeon import Block, CollisionObject, Dungeon
+from route_objects import NO_CELL, ObjectEdge, ObjectMesh, OutlineGrid, Triangle
+from route_terrain import BLOCK_SOURCE_TO_TARGET, GLOBAL
+from route_walk import Face
+
+
+def mesh(vertices, rim, flags=GLOBAL):
+    return ObjectMesh(vertices, (), (Triangle((0, 1, 2), 0, None),),
+                      (ObjectEdge(rim, (0, NO_CELL), flags, None),), (),
+                      (), OutlineGrid((0, 0), 0, 0, ()), 0)
+
+
+class Catalog:
+    def __init__(self):
+        first = mesh(((0, 0, 0), (100, 0, 0), (100, 100, 0)), (1, 2))
+        second = mesh(((0, 0, 0), (0, 100, 0), (100, 0, 0)), (0, 1),
+                      GLOBAL | BLOCK_SOURCE_TO_TARGET)
+        self.meshes = {"a.bsr": first, "b.bsr": second}
+
+    def mesh_reference(self, reference):
+        return self.meshes[reference.name]
+
+    def collision_bounds(self, reference):
+        return ((0, -10, -50), (0, 10, 25))
+
+
+def dungeon(*, obstacles=()):
+    first = PurePosixPath("a.bsr")
+    second = PurePosixPath("b.bsr")
+    return Dungeon(32769, ((0, 0, 0), (200, 100, 140)), (
+        Block(first, (0, 0, 0), 0, 0, 0, (1,), obstacles),
+        Block(second, (100, 0, 0), 0, 1, 0, (0,), ()),
+        Block(first, (0, 0, 140), 0, 0, 1, (), ()),
+    ))
+
+
+class CaveWalkTests(unittest.TestCase):
+    def test_keeps_floors_separate_and_honors_direction_of_a_matching_rim(self):
+        cave = WalkingDungeon(dungeon(), Catalog())
+        self.assertEqual([p.position[2] for p in cave.surfaces_at((60, 20), None)], [0, 140])
+        self.assertEqual([p.face for p in cave.surfaces_at((60, 20), 140)], [Face(0, 2)])
+        forward, unresolved = cave.portals(0)
+        self.assertFalse(unresolved)
+        self.assertEqual([(p.source, p.destination) for p in forward], [(Face(0, 0), Face(0, 1))])
+        self.assertEqual(cave.portals(1), ((), False))
+        self.assertEqual(cave.portals(2), ((), False))
+
+    def test_scopes_uncertain_door_by_native_position_and_height(self):
+        door = CollisionObject(PurePosixPath("door.bsr"), (90, 20, 50), (0, 0, 0), (1, 1, 1))
+        cave = WalkingDungeon(dungeon(obstacles=(door,)), Catalog())
+        self.assertEqual(cave.direct_leg(Face(0, 0), (80, 20), (95, 20)), "unavailable")
+        self.assertEqual(cave.direct_leg(Face(0, 0), (80, 50), (95, 50)), "walkable")
+        self.assertEqual(cave.direct_leg(Face(0, 2), (80, 20), (95, 20)), "walkable")
+
+    def test_rotates_a_door_box_and_leaves_adjacent_motion_clear(self):
+        door = Obstacle((90, 20, 50), pi / 2, (1, 1, 1), ((0, -10, -50), (0, 10, 25)))
+        self.assertTrue(door.intersects((90, 5, 0), (90, 35, 0)))
+        self.assertFalse(door.intersects((105, 5, 0), (105, 35, 0)))

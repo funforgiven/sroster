@@ -28,6 +28,7 @@ VERTEX = Struct("<fffB")
 TRIANGLE = Struct("<HHHH")
 EDGE = Struct("<HHHHB")
 GRID = Struct("<ffIII")
+COLLISION_BOXES = Struct("<12f")
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +108,7 @@ def read_text(cursor):
     return bytes(cursor.take(size)).decode("cp949")
 
 
-def read_reference(raw, signature, field):
+def reference_cursor(raw, signature, field):
     if len(raw) < field + U32.size or raw[:12] != signature:
         raise ValueError("unsupported native object resource")
     offset, = U32.unpack_from(raw, field)
@@ -115,7 +116,14 @@ def read_reference(raw, signature, field):
         return None
     if offset < field + U32.size or offset + U32.size > len(raw):
         raise ValueError("invalid collision resource offset")
-    target = read_text(Cursor(raw, offset))
+    return Cursor(raw, offset)
+
+
+def read_reference(raw, signature, field):
+    cursor = reference_cursor(raw, signature, field)
+    if cursor is None:
+        return None
+    target = read_text(cursor)
     return client_path(target) if target else None
 
 
@@ -226,6 +234,22 @@ class ObjectCatalog:
         if path is None:
             raise FileNotFoundError(f"unknown native asset ID {asset}")
         return self.mesh_reference(path)
+
+    @lru_cache(maxsize=128)
+    def collision_bounds(self, reference):
+        raw = bounded_read(self.asset_path(reference), MAX_ASSET_BYTES)
+        cursor = reference_cursor(raw, b"JMXVRES 0109", 40)
+        if cursor is None:
+            return None
+        read_text(cursor)
+        boxes = cursor.read(COLLISION_BOXES)
+        matrix, = cursor.read(U32)
+        if matrix or not all(math.isfinite(value) for value in boxes):
+            return None
+        limits = tuple((boxes[index], boxes[index + 3], boxes[index + 6], boxes[index + 9]) for index in (0, 2, 1))
+        if any(a > b or c > d for a, b, c, d in limits):
+            return None
+        return tuple(min(a, c) for a, _, c, _ in limits), tuple(max(b, d) for _, b, _, d in limits)
 
     @lru_cache(maxsize=512)
     def mesh_reference(self, path):
