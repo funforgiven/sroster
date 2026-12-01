@@ -1,5 +1,4 @@
 import {
-  botActions,
   available,
   travelDescription,
   type BotAction,
@@ -9,7 +8,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post, type Character } from "./lib/api";
 import { commandReceiptStatus } from "./lib/console-events";
-import { useLocale } from "./lib/locale";
+import { useCopy, useLocale } from "./lib/locale";
+import { commandActionCopy } from "./lib/console-copy";
+import { rosterTableCopy } from "./lib/roster-table-copy";
 import { canPerform, type GrantPermission } from "./lib/grant-permissions";
 import {
   NativeSelectionCommand,
@@ -20,7 +21,7 @@ import {
 } from "./native-selection";
 import { ReverseCommand, type ReverseParameters, type ReverseTarget } from "./reverse-command";
 import {
-  NativeTransitionControls, nativeTransitionLabels,
+  NativeTransitionControls,
   type NativeTransitionAction, type TransitionParameters, type TransitionTarget,
 } from "./native-transition";
 import { RequestErrorText } from "./request-error-text";
@@ -33,15 +34,6 @@ type Request = {
 };
 type Accepted = { character: number; id: string };
 type Receipt = Accepted & { action: Action; status: string; arrival_observed?: boolean };
-const receiptLabels: Record<Action, string> = {
-  ...botActions,
-  ...nativeSelectionLabels,
-  ...nativeTransitionLabels,
-  start_bot: "Start",
-  stop_bot: "Stop",
-  stop_trace: "Stop trace",
-  reverse_return: "Reverse return",
-};
 
 export function RosterCommands({
   members,
@@ -50,9 +42,11 @@ export function RosterCommands({
   members: Character[];
   csrf: string;
 }) {
+  const t = useCopy(rosterTableCopy);
+  const actionText = useCopy(commandActionCopy);
   const locale = useLocale();
   const cache = useQueryClient();
-  const [confirm, setConfirm] = useState<BotAction | null>(null);
+  const [confirm, setConfirm] = useState<"return_to_town" | "disconnect" | null>(null);
   const [attempt, setAttempt] = useState<Request | null>(null);
   const [accepted, setAccepted] = useState<Accepted[]>([]);
   const send = useMutation({
@@ -128,14 +122,14 @@ export function RosterCommands({
           disabled={send.isPending || !enabled}
           onClick={() => queue("start_bot")}
         >
-          Start selected
+          {t("startSelected")}
         </Button>
         <Button
           variant="outline"
           disabled={send.isPending || !enabled}
           onClick={() => queue("stop_bot")}
         >
-          Stop selected
+          {t("stopSelected")}
         </Button>
         {members.every((member) => member.stop_trace_controls === true) && (
           <Button
@@ -143,7 +137,7 @@ export function RosterCommands({
             disabled={!csrf || !enabled || send.isPending}
             onClick={() => queue("stop_trace")}
           >
-            Stop trace on selected
+            {t("stopTrace")}
           </Button>
         )}
         {(["return_to_town", "disconnect"] as const)
@@ -155,14 +149,12 @@ export function RosterCommands({
               disabled={send.isPending || !enabled}
               onClick={() => setConfirm(action)}
             >
-              {action === "return_to_town"
-                ? "Return selected to town"
-                : "Disconnect selected"}
+              {t(action === "return_to_town" ? "returnSelected" : "disconnectSelected")}
             </Button>
           ))}
         {confirm && members.every((m) => available(confirm, m)) && (
           <>
-            <span>{travelDescription(confirm, members.length)}</span>
+            <span>{travelDescription(confirm, members.length, locale)}</span>
             <Button
               disabled={send.isPending || !enabled}
               onClick={() => {
@@ -170,15 +162,15 @@ export function RosterCommands({
                 setConfirm(null);
               }}
             >
-              Confirm {botActions[confirm].toLowerCase()}
+              {t(confirm === "return_to_town" ? "confirmReturn" : "confirmDisconnect")}
             </Button>
             <Button variant="outline" onClick={() => setConfirm(null)}>
-              Cancel
+              {t("cancel")}
             </Button>
           </>
         )}
       </div>}
-      {!enabled && <p>Each selected character needs to be online with bot controls enabled.</p>}
+      {!enabled && <p>{t("commandNeedsOnline")}</p>}
       {(Object.keys(nativeSelectionLabels) as NativeSelection[])
         .filter((action) => action === "set_training_area" ? training : operate).map((action) => (
         <NativeSelectionCommand
@@ -196,16 +188,15 @@ export function RosterCommands({
       {send.error && <p role="alert"><RequestErrorText error={send.error} /></p>}
       {receipts.error && <p role="alert"><RequestErrorText error={receipts.error} /></p>}
       {accepted.length > 0 && !receipts.data && !receipts.error && (
-        <p role="status">Loading command receipts…</p>
+        <p role="status">{t("loadingReceipts")}</p>
       )}
       {!!receipts.data?.commands.length && (
-        <ul aria-label="Selected character command receipts">
+        <ul aria-label={t("receipts")}>
           {receipts.data.commands.map((receipt) => (
             <li key={receipt.id}>
               {members.find((m) => m.id === receipt.character)?.name} ·{" "}
-              {receiptLabels[receipt.action]}{" "}
-              · {receipt.action === "reverse_return"
-                ? commandReceiptStatus(receipt.action, receipt.status, locale, receipt.arrival_observed) : receipt.status}
+              {actionText(receipt.action)}{" "}
+              · {commandReceiptStatus(receipt.action, receipt.status, locale, receipt.arrival_observed)}
             </li>
           ))}
         </ul>

@@ -13,6 +13,8 @@ import { ColumnResize } from "./roster-column-resize";
 import { defaultColumnWidth } from "./lib/roster-column-widths";
 import { Button, buttonVariants } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
+import { rosterTableCopy } from "./lib/roster-table-copy";
 import { canPerform } from "./lib/grant-permissions";
 import { RequestErrorText } from "./request-error-text";
 
@@ -73,6 +75,8 @@ function RosterTable({
   selection?: Selection;
   move?: (first: number, second: number) => void;
 }) {
+  const t = useCopy(rosterTableCopy);
+  const locale = useLocale();
   const tableId = useId();
   const settings = controls.query.data;
   const limits = settings?.width_limits;
@@ -90,19 +94,19 @@ function RosterTable({
         </colgroup>
         <thead>
           <tr>
-            {selection && <th scope="col" aria-label="Selection" />}
+            {selection && <th scope="col" aria-label={t("selection")} />}
             {dimensions.map(({ column, width }) => (
               <th key={column} scope="col" className={controls.editable && limits ? "resizable-column" : undefined}>
-                {columnTitle(column)}
+                {columnTitle(column, locale)}
                 {controls.editable && settings && limits && <ColumnResize
-                  label={columnTitle(column)} table={tableId} width={width} limits={limits}
+                  label={columnTitle(column, locale)} table={tableId} width={width} limits={limits}
                   revision={settings.revision} disabled={controls.save.isPending}
                   preview={(next, revision) => controls.previewWidth(column, next, revision)}
                   commit={(next, revision) => controls.commitWidth(column, next, revision)}
                 />}
               </th>
             ))}
-            {move && <th>Order</th>}
+            {move && <th>{t("order")}</th>}
           </tr>
         </thead>
         <tbody>
@@ -112,13 +116,13 @@ function RosterTable({
                 <td>
                   <PickRows
                     rows={[m]}
-                    label={"Pick " + m.name + " on " + m.server}
+                    label={t("pickCharacter", { name: m.name, server: m.server })}
                     selection={selection}
                   />
                 </td>
               )}
               {dimensions.map(({ column }) => (
-                <td key={column}>{columnCell(column, m, now)}</td>
+                <td key={column}>{columnCell(column, m, now, locale)}</td>
               ))}
               {move && (
                 <td className="move-controls">
@@ -128,7 +132,7 @@ function RosterTable({
                       <Button
                         variant="outline"
                         key={step}
-                        aria-label={`Move ${m.name} ${step < 0 ? "up" : "down"}`}
+                        aria-label={t(step < 0 ? "up" : "down", { name: m.name })}
                         disabled={!neighbor}
                         onClick={() => neighbor && move(m.id, neighbor.id)}
                       >
@@ -159,11 +163,12 @@ function GroupEditor({
   cancel: () => void;
   disabled: boolean;
 }) {
+  const t = useCopy(rosterTableCopy);
   const [name, setName] = useState(group.name);
   const [selected, setSelected] = useState(group.members);
   return (
     <form
-      aria-label="Group editor"
+      aria-label={t("groupEditor")}
       className="panel roster-editor"
       onSubmit={(event) => {
         event.preventDefault();
@@ -172,7 +177,7 @@ function GroupEditor({
       }}
     >
       <label>
-        Group name{" "}
+        {t("groupName")}{" "}
         <input
           value={name}
           maxLength={80}
@@ -181,7 +186,7 @@ function GroupEditor({
         />
       </label>
       <fieldset>
-        <legend>Characters</legend>
+        <legend>{t("characters")}</legend>
         {members.map((m) => (
           <label key={m.id}>
             <input
@@ -199,13 +204,13 @@ function GroupEditor({
           </label>
         ))}
       </fieldset>
-      <p>Selected characters move here from their current group.</p>
+      <p>{t("moveHelp")}</p>
       <div className="actions">
         <Button type="submit" disabled={disabled || !name.trim()}>
-          Save group
+          {t("saveGroup")}
         </Button>
         <Button type="button" variant="outline" onClick={cancel}>
-          Cancel
+          {t("cancel")}
         </Button>
       </div>
     </form>
@@ -221,6 +226,8 @@ export function OrganizedRoster({
   now: number;
   csrf: string;
 }) {
+  const t = useCopy(rosterTableCopy);
+  const locale = useLocale();
   const queries = useQueryClient();
   const controls = useRosterColumns(csrf);
   const current = useQuery({
@@ -323,14 +330,14 @@ export function OrganizedRoster({
           <label className="checkbox-option">
             <PickRows
               rows={ordered}
-              label="Pick every character"
+              label={t("pickEvery")}
               selection={selection}
             />
-            Pick all
+            {t("pickAll")}
           </label>
           {selected.length > 0 && (
             <>
-              <span className="badge" data-tone="primary" role="status">{selected.length} picked</span>
+              <span className="badge" data-tone="primary" role="status">{t("picked", { count: selected.length.toLocaleString(locale) })}</span>
               {allOwned && (
                 <Button
                   variant="outline"
@@ -338,7 +345,7 @@ export function OrganizedRoster({
                   aria-expanded={sharing}
                   onClick={() => setSharing(!sharing)}
                 >
-                  Share selected
+                  {t("share")}
                 </Button>
               )}
               <Button
@@ -349,7 +356,7 @@ export function OrganizedRoster({
                   setSharing(false);
                 }}
               >
-                Clear selection
+                {t("clear")}
               </Button>
             </>
           )}
@@ -362,7 +369,7 @@ export function OrganizedRoster({
             aria-pressed={arranging}
             onClick={() => setArranging(!arranging)}
           >
-            {arranging ? "Finish arranging" : "Arrange roster"}
+            {t(arranging ? "doneArranging" : "arrange")}
           </Button>
           <Button
             variant="outline"
@@ -380,7 +387,7 @@ export function OrganizedRoster({
               })
             }
           >
-            New group
+            {t("newGroup")}
           </Button>
           {arranging && org.order.length > 0 && (
             <Button
@@ -389,7 +396,7 @@ export function OrganizedRoster({
               disabled={!!editor || store.isPending}
               onClick={() => store.mutate({ ...org, order: [] })}
             >
-              Use default order
+              {t("defaultOrder")}
             </Button>
           )}
         </div>
@@ -437,7 +444,7 @@ export function OrganizedRoster({
               void current.refetch();
             }}
           >
-            Reload settings
+            {t("reloadSettings")}
           </Button>
         </p>
       )}
@@ -463,7 +470,7 @@ export function OrganizedRoster({
             <div className="roster-group-heading">
               <PickRows
                 rows={rows}
-                label={"Pick group " + group.name}
+                label={t("pickGroup", { name: group.name })}
                 selection={selection}
               />
               <h2>
@@ -487,22 +494,22 @@ export function OrganizedRoster({
                 </button>
               </h2>
               <span className="badge">
-                {rows.filter((m) => m.online).length} of {rows.length} online
+                {t("onlineCount", { online: rows.filter((m) => m.online).length.toLocaleString(locale), total: rows.length.toLocaleString(locale) })}
               </span>
               <div className="actions">
                 <Link to="/alerts" hash={`group-${group.id}`} className={buttonVariants({ variant: "outline", size: "sm" })}
-                  aria-label={`Alerts for ${group.name}`}>Alerts</Link>
+                  aria-label={t("alertsFor", { name: group.name })}>{t("alerts")}</Link>
                 <Button
                   variant="outline"
                   size="sm"
                   disabled={!!editor || store.isPending}
                   onClick={() => setEditor({ revision: org.revision, group })}
                 >
-                  Edit group
+                  {t("editGroup")}
                 </Button>
                 {remove === group.id ? (
                   <>
-                    <span>Remove this group?</span>
+                    <span>{t("removeQuestion")}</span>
                     <Button
                       variant="outline"
                       size="sm"
@@ -514,10 +521,10 @@ export function OrganizedRoster({
                         })
                       }
                     >
-                      Confirm removal
+                      {t("confirmRemoval")}
                     </Button>
                     <Button variant="outline" size="sm" onClick={() => setRemove(null)}>
-                      Cancel
+                      {t("cancel")}
                     </Button>
                   </>
                 ) : (
@@ -527,7 +534,7 @@ export function OrganizedRoster({
                     disabled={!!editor || store.isPending}
                     onClick={() => setRemove(group.id)}
                   >
-                    Remove group
+                    {t("remove")}
                   </Button>
                 )}
               </div>
@@ -542,14 +549,14 @@ export function OrganizedRoster({
                   move={canMove ? move : undefined}
                 />
               ) : (
-                <p>No reporting characters in this group.</p>
+                <p>{t("noReports")}</p>
               ))}
           </section>
         );
       })}
       {ungrouped.length > 0 && (
         <>
-          {org.groups.length > 0 && <h2>Ungrouped</h2>}
+          {org.groups.length > 0 && <h2>{t("ungrouped")}</h2>}
           <RosterTable
             controls={controls}
             members={ungrouped}

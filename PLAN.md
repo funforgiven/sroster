@@ -348,7 +348,9 @@ Layouts Gallery, public publication details, layout sharing and simple and advan
 
 Roster and Overview layout controls translate device defaults, generated names, live panel visibility, grid placement, keyboard reorder names and metric tiles. Custom layouts keep their stored names and rules. Verify both device modes, typed coordinates and name edits, a failed placement preview, inherited and character-specific layouts, and a live metric or time value after switching languages.
 
-Continue the source audit across roster organization, sharing permissions, remaining character controls and public access paths. Audit remaining client errors, phBot action receipts and exported outputs. Review both literal strings and labels built from application metadata. The final pass must cover desktop and phone in all five languages, switch locale with a draft, modal and active filters, and check failed requests and release-only output. The locale regressions are written and reserved for that pass.
+The roster translates the 26 available column captions, telemetry labels and durations, column resize controls, group editing and selection, and batch bot confirmations and receipts. Character names, server names, saved group names and batch request IDs retain their values. Verify a resized column, group name draft, selection and expanded confirmation across a language change. Compare mixed permissions and stale reports, and check that a batched arrival receipt stays distinct from a queued command.
+
+Continue the source audit across sharing permissions, remaining character controls and public access paths. Audit remaining client errors, phBot action receipts and exported outputs. Review both literal strings and labels built from application metadata. The final pass must cover desktop and phone in all five languages, switch locale with a draft, modal and active filters, and check failed requests and release-only output. The locale regressions are written and reserved for that pass.
 
 #### Alerts and gameplay notifications localization — 2026-12-01
 

@@ -1,4 +1,6 @@
 import type { Character } from "./api";
+import { copyFor, type Locale } from "./locale";
+import { travelCopy } from "./roster-table-copy";
 export const botActions = {
   start_bot: "Start bot",
   stop_bot: "Stop bot",
@@ -15,13 +17,9 @@ export function available(action: BotAction, member: Character) {
   if (action === "disconnect") return member.disconnect_controls === true;
   return true;
 }
-export function travelDescription(action: BotAction, count: number) {
-  if (action === "return_to_town")
-    return count === 1
-      ? "Use one return scroll?"
-      : "Use one return scroll on each of the " + count + " characters?";
-  if (action === "disconnect")
-    return count === 1
-      ? "Disconnect this character from the game?"
-      : "Disconnect all " + count + " characters from the game?";
+export function travelDescription(action: BotAction, count: number, locale: Locale = "en") {
+  const t = copyFor(travelCopy, locale);
+  const values = { count: count.toLocaleString(locale) };
+  if (action === "return_to_town") return t(count === 1 ? "returnOne" : "returnMany", values);
+  if (action === "disconnect") return t(count === 1 ? "disconnectOne" : "disconnectMany", values);
 }

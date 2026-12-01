@@ -9,39 +9,15 @@ import { defaultColumnWidth, withColumnWidth, type ColumnWidthLimits } from "./l
 import { useSession } from "./lib/session";
 import { display } from "./measurements";
 import { PremiumTimer, VipTimer } from "./premium-timer";
-import { formatPing } from "./lib/statistics-format";
+import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { characterCopy } from "./lib/character-copy";
+import { overviewTileCopy } from "./lib/layout-copy";
+import { rosterColumnCopy, rosterTableCopy } from "./lib/roster-table-copy";
+import { formatPing, formatStatistics } from "./lib/statistics-format";
 import { RequestErrorText } from "./request-error-text";
 
 const path = "/api/roster/columns";
 const key = ["roster-columns"];
-const names: Record<string, string> = {
-  character: "Character",
-  server: "Server",
-  status: "Status",
-  level: "Level",
-  hp: "HP",
-  xp_rate: "XP/min",
-  camp: "Camp",
-  last_report: "Last report",
-  zone: "Zone",
-  vitals: "HP, MP and EXP",
-  xp_per_hour: "EXP per hour",
-  xp_percent: "EXP %",
-  level_eta_seconds: "Level up in",
-  gold: "Gold",
-  gold_per_hour: "Gold / h",
-  sp_per_hour: "SP per hour",
-  kill_count: "Kills",
-  kills_per_hour: "Kills / h",
-  session_deaths: "Deaths",
-  botting_seconds: "Botting for",
-  job: "Job",
-  job_goods: "Job goods",
-  premium: "Premium",
-  vip: "VIP",
-  ping: "Ping",
-  inventory: "Inventory",
-};
 export const initialColumns = [
   "character",
   "server",
@@ -52,8 +28,8 @@ export const initialColumns = [
   "camp",
   "last_report",
 ];
-export function columnTitle(key: string) {
-  return names[key] ?? key;
+export function columnTitle(key: string, locale: Locale) {
+  return Object.hasOwn(rosterColumnCopy, key) ? copyFor(rosterColumnCopy, locale)(key as keyof typeof rosterColumnCopy) : key;
 }
 type Preferences = {
   revision: number;
@@ -116,6 +92,8 @@ export function ColumnPicker({
 }: {
   controls: ReturnType<typeof useRosterColumns>;
 }) {
+  const t = useCopy(rosterTableCopy);
+  const locale = useLocale();
   const { query, save } = controls;
   const settings = query.data;
   if (!settings)
@@ -126,13 +104,13 @@ export function ColumnPicker({
       <Popover.Root>
         <Popover.Trigger className={buttonVariants({ variant: "outline", size: "sm" })}>
           <Columns3 aria-hidden="true" />
-          Columns
+          {t("columns")}
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Positioner className="layout-popover-position" side="bottom" align="end" sideOffset={6} collisionPadding={8}>
             <Popover.Popup className="roster-columns-popup">
               <fieldset disabled={disabled}>
-                <legend>Visible columns</legend>
+                <legend>{t("visible")}</legend>
                 {settings.available.map((key) => {
                   const checked = settings.visible.includes(key);
                   return (
@@ -150,7 +128,7 @@ export function ColumnPicker({
                           })
                         }
                       />
-                      {columnTitle(key)}
+                      {columnTitle(key, locale)}
                     </label>
                   );
                 })}
@@ -159,13 +137,13 @@ export function ColumnPicker({
                 <Button variant="outline" size="sm" disabled={disabled} onClick={() => save.mutate({
                   revision: settings.revision,
                   visible: settings.defaults,
-                })}>Restore default columns</Button>
+                })}>{t("restore")}</Button>
                 {settings.widths && Object.keys(settings.widths).length > 0 &&
                   <Button variant="outline" size="sm" disabled={disabled} onClick={() => save.mutate({
                     revision: settings.revision,
                     visible: settings.visible,
                     widths: {},
-                  })}>Reset column widths</Button>}
+                  })}>{t("reset")}</Button>}
               </div>
             </Popover.Popup>
           </Popover.Positioner>
@@ -182,7 +160,7 @@ export function ColumnPicker({
               void query.refetch();
             }}
           >
-            Reload columns
+            {t("reloadColumns")}
           </Button>
         </p>
       )}
@@ -190,13 +168,17 @@ export function ColumnPicker({
   );
 }
 
-function elapsed(seconds: number) {
+function elapsed(seconds: number, locale: Locale) {
   const n = Math.max(0, Math.round(seconds));
-  if (n < 60) return `${n}s`;
-  if (n < 3600) return `${Math.floor(n / 60)}m ${n % 60}s`;
-  return `${Math.floor(n / 3600)}h ${Math.floor((n % 3600) / 60)}m`;
+  const duration = (value: number, unit: "hour" | "minute" | "second") =>
+    value.toLocaleString(locale, { style: "unit", unit, unitDisplay: "narrow" });
+  if (n < 60) return duration(n, "second");
+  if (n < 3600) return `${duration(Math.floor(n / 60), "minute")} ${duration(n % 60, "second")}`;
+  return `${duration(Math.floor(n / 3600), "hour")} ${duration(Math.floor((n % 3600) / 60), "minute")}`;
 }
-export function columnCell(key: string, m: Character, now: number) {
+export function columnCell(key: string, m: Character, now: number, locale: Locale) {
+  const t = copyFor(rosterTableCopy, locale);
+  const stats = copyFor(overviewTileCopy, locale);
   const n = m[key];
   switch (key) {
     case "character":
@@ -208,57 +190,55 @@ export function columnCell(key: string, m: Character, now: number) {
     case "status":
       return (
         <span className="badge" data-tone={m.online ? "ok" : "warn"} data-dot>
-          {m.online ? "Online" : "Stale"}
-          {m.online && m.tracing === true && " · Tracing"}
+          {t(m.online ? "online" : "stale")}
+          {m.online && m.tracing === true && ` · ${t("tracing")}`}
         </span>
       );
     case "hp":
-      return `${display(m.hp)} / ${display(m.hp_max)}`;
+      return `${display(m.hp, locale)} / ${display(m.hp_max, locale)}`;
     case "vitals":
       return (
         <>
-          {display(m.hp)} / {display(m.hp_max)} HP
+          {display(m.hp, locale)} / {display(m.hp_max, locale)} {stats("hp_vitals")}
           <br />
-          {display(m.mp)} / {display(m.mp_max)} MP
+          {display(m.mp, locale)} / {display(m.mp_max, locale)} {stats("mp_vitals")}
           <br />
-          {display(m.xp)} / {display(m.max_xp)} EXP
+          {display(m.xp, locale)} / {display(m.max_xp, locale)} {stats("xp_percent")}
         </>
       );
     case "last_report":
-      return Math.max(0, now - m.received_at) + "s ago";
+      return new Intl.RelativeTimeFormat(locale, { style: "short" }).format(-Math.max(0, now - m.received_at), "second");
     case "xp_percent":
-      return typeof n === "number"
-        ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) + "%"
-        : "—";
+      return formatStatistics(locale).percent(n);
     case "level_eta_seconds":
     case "botting_seconds":
-      return typeof n === "number" ? elapsed(n) : "—";
+      return typeof n === "number" ? elapsed(n, locale) : "—";
     case "session_deaths":
       return m.session_events ? (
-        <span title={`Observed since ${new Date(m.session_events.started_at * 1000).toLocaleString()}`}>
-          {m.session_events.deaths.toLocaleString()}
+        <span title={t("observedSince", { time: new Date(m.session_events.started_at * 1000).toLocaleString(locale) })}>
+          {m.session_events.deaths.toLocaleString(locale)}
         </span>
       ) : "—";
     case "inventory":
       return typeof m.free_slots === "number"
-        ? m.free_slots + " free slots"
+        ? t(m.free_slots === 1 ? "oneFree" : "manyFree", { count: m.free_slots.toLocaleString(locale) })
         : "—";
     case "job":
       return typeof m.job_type === "string"
         ? m.job_type +
             (m.job_type.toLowerCase() !== "none" &&
             typeof m.job_level === "number"
-              ? ` · Lv ${m.job_level}`
+              ? ` · ${copyFor(characterCopy, locale)("levelBadge", { level: m.job_level.toLocaleString(locale) })}`
               : "")
         : "—";
     case "job_goods": {
       const { pouch_units, transport_units } = m.job_goods ?? {};
       const counts: string[] = [];
       if (pouch_units !== undefined) {
-        counts.push(`${pouch_units.toLocaleString()} pouch`);
+        counts.push(t("inPouch", { count: pouch_units.toLocaleString(locale) }));
       }
       if (transport_units !== undefined) {
-        counts.push(`${transport_units.toLocaleString()} transport`);
+        counts.push(t("inTransport", { count: transport_units.toLocaleString(locale) }));
       }
       return counts.join(" · ") || "—";
     }
@@ -267,8 +247,8 @@ export function columnCell(key: string, m: Character, now: number) {
     case "vip":
       return m.vip ? <VipTimer vip={m.vip} now={now} /> : "—";
     case "ping":
-      return formatPing(m.ping?.ms);
+      return formatPing(m.ping?.ms, locale);
     default:
-      return display(typeof n === "number" ? Math.round(n) : n);
+      return display(typeof n === "number" ? Math.round(n) : n, locale);
   }
 }

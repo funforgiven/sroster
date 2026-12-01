@@ -11,6 +11,7 @@ import { allChatCategories } from "../src/lib/chat-categories.ts";
 import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-copy.ts";
 import { chatSendChannels } from "../src/lib/chat-crypto.ts";
 import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories, nativeLogCopy } from "../src/lib/console-copy.ts";
+import { travelDescription } from "../src/lib/commands.ts";
 import { consoleMessage, type ConsoleEntry } from "../src/lib/console-events.ts";
 import { eventDetailCopy, eventFilterCopy, eventKindCopy, historyCopy, historyItemCopy } from "../src/lib/history-copy.ts";
 import { expiryWarningCopy } from "../src/lib/expiry-warning-copy.ts";
@@ -42,6 +43,7 @@ import { requestErrorText } from "../src/lib/request-errors.ts";
 import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy, publicSectionHelp } from "../src/lib/public-character-copy.ts";
 import { routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
 import { rosterCopy } from "../src/lib/roster-copy.ts";
+import { rosterColumnCopy, rosterTableCopy, travelCopy } from "../src/lib/roster-table-copy.ts";
 import { scheduleClock, scheduleCopy, schedulePreset, scheduleRecurrence, weekdayName } from "../src/lib/schedule-copy.ts";
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "../src/lib/sharing-copy.ts";
 import { statisticsCopy } from "../src/lib/statistics-copy.ts";
@@ -53,6 +55,24 @@ import { viewerCopy, viewerInventoryCopy } from "../src/world3d/viewer-copy.ts";
 function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
+
+test("roster columns, selection and command confirmations cover every language", () => {
+  const columns = readFileSync(new URL("../../backend/src/organization/columns.rs", import.meta.url), "utf8")
+    .match(/const AVAILABLE:[\s\S]+?= &\[([^\]]+)\];/)?.[1] ?? "";
+  assert.deepEqual(Object.keys(rosterColumnCopy), [...columns.matchAll(/"([^"]+)"/g)].map(([, key]) => key));
+  for (const dictionary of [rosterColumnCopy, rosterTableCopy, travelCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, Object.keys(localeNames).length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  assert.equal(travelDescription("return_to_town", 1, "tr"), "Bir dönüş parşömeni kullanılsın mı?");
+  assert.equal(travelDescription("disconnect", 6, "pt-BR"), "Desconectar todos os 6 personagens do jogo?");
+  assert.equal(copyFor(rosterTableCopy, "de")("pickCharacter", { name: "Rooftrollen", server: "Legion" }), "Rooftrollen auf Legion auswählen");
+});
 
 test("layout copy keeps titles, block identity and audiences available in every locale", () => {
   for (const dictionary of [layoutCopy, layoutEditorCopy, overviewBlockCopy, overviewTileCopy, rosterBlockCopy]) {

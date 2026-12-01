@@ -1,4 +1,6 @@
 import { useRef } from "react";
+import { useCopy, useLocale } from "./lib/locale";
+import { rosterTableCopy } from "./lib/roster-table-copy";
 import { clampColumnWidth, keyboardColumnWidth, type ColumnWidthLimits } from "./lib/roster-column-widths";
 
 export function ColumnResize({ label, table, width, limits, revision, disabled, preview, commit }: {
@@ -11,6 +13,8 @@ export function ColumnResize({ label, table, width, limits, revision, disabled, 
   preview: (width: number | null, revision: number) => void;
   commit: (width: number | null, revision: number) => void;
 }) {
+  const t = useCopy(rosterTableCopy);
+  const locale = useLocale();
   const drag = useRef<{ pointer: number; x: number; width: number; revision: number } | null>(null);
   function stop(pointer: number) {
     const active = drag.current;
@@ -24,15 +28,15 @@ export function ColumnResize({ label, table, width, limits, revision, disabled, 
     role="separator"
     tabIndex={0}
     aria-orientation="vertical"
-    aria-label={`Resize ${label}`}
+    aria-label={t("resize", { name: label })}
     aria-controls={table}
     aria-disabled={disabled}
     aria-valuenow={width}
-    aria-valuetext={`${width} pixels`}
+    aria-valuetext={t("pixels", { count: width.toLocaleString(locale) })}
     aria-valuemin={limits.min}
     aria-valuemax={limits.max}
     aria-keyshortcuts="ArrowLeft ArrowRight Home End Enter"
-    title="Drag to resize, double-click or press Enter to reset"
+    title={t("resizeHelp")}
     onPointerDown={(event) => {
       if (disabled || event.button !== 0 || !event.isPrimary || drag.current) return;
       event.currentTarget.focus({ preventScroll: true });
