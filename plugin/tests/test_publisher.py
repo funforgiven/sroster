@@ -1727,6 +1727,68 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(observe.sample(next_session, config, me, 18))
             self.assertIsNone(observe.snapshot())
 
+    def test_native_consignment_quotes_require_a_matching_unambiguous_registration(self):
+        plugin = self.plugin
+        config = dict(self.config, consignment_characters=self.config["characters"])
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        plugin.active_game_frame = (scope, int(time.time()))
+        observe = plugin.consignment
+        session = (scope, plugin.game_epoch)
+        self.assertTrue(observe.sample(session, config, me, plugin.VSRO))
+        empty_list = b"\x01\x00"
+
+        def request(slot=13, model=731, price=2**64 - 1, reserved=0):
+            return struct.pack("<BBHHIIQ", 1, slot, 4, reserved, model, 5, price)
+
+        def result(listing, slot=13, model=731):
+            return b"\x01\x01" + struct.pack("<BBIIQQI", slot, 0, listing, model, 5, 15, 1_800_000_001)
+
+        def fields(listing):
+            row = next(item for item in observe.snapshot()["items"] if item["id"] == listing)
+            return row["quantity"], row["price"]
+
+        plugin.handle_joymax(0xB50E, empty_list)
+        self.assertTrue(plugin.handle_silkroad(0x7508, request()))
+        self.assertEqual(observe.snapshot()["items"], [])
+        self.assertTrue(plugin.handle_joymax(0xB508, result(1)))
+        self.assertEqual(fields(1), (4, str(2**64 - 1)))
+
+        with patch.object(plugin.time, "monotonic", side_effect=[50, 50 + plugin.CONSIGNMENT_QUOTE_SECONDS]):
+            plugin.handle_silkroad(0x7508, request())
+            plugin.handle_joymax(0xB508, result(2))
+        self.assertEqual(fields(2), (None, None))
+        for listing, outgoing, reply in (
+                (3, request(), result(3, slot=14)),
+                (4, request(), result(4, model=999)),
+                (5, request(reserved=1), result(5)),
+                (6, request()[:-1], result(6))):
+            with self.subTest(listing=listing):
+                plugin.handle_silkroad(0x7508, outgoing)
+                plugin.handle_joymax(0xB508, reply)
+                self.assertEqual(fields(listing), (None, None))
+
+        plugin.handle_silkroad(0x7508, request())
+        plugin.handle_joymax(0xB50E, empty_list)
+        plugin.handle_silkroad(0x7508, request(price=99))
+        plugin.handle_joymax(0xB508, b"\x02\x00")
+        plugin.handle_joymax(0xB508, result(7))
+        self.assertEqual(fields(7), (None, None))
+        plugin.handle_silkroad(0x7508, request(price=0))
+        plugin.handle_joymax(0xB508, result(8))
+        self.assertEqual(fields(8), (4, "0"))
+
+        plugin.handle_silkroad(0x7508, request())
+        plugin.joined_game()
+        next_session = (scope, plugin.game_epoch)
+        self.assertTrue(observe.sample(next_session, config, me, plugin.VSRO))
+        plugin.handle_joymax(0xB50E, empty_list)
+        plugin.handle_joymax(0xB508, result(9))
+        self.assertEqual(fields(9), (None, None))
+        full_row = struct.pack("<IBIIQQQI", 9, 0, 731, 8, 777, 5, 15, 1_800_000_001)
+        plugin.handle_joymax(0xB50E, b"\x01\x01" + full_row)
+        self.assertEqual(fields(9), (8, "777"))
+
     def test_guild_invite_checks_native_authority_and_confirms_the_exact_new_member(self):
         plugin = self.plugin
         target = {"server": "Legion", "name": "Blade"}

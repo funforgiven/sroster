@@ -4796,6 +4796,7 @@ stall_sales = StallSales()
 
 
 CONSIGNMENT_LIST = 0xB50E
+CONSIGNMENT_REGISTER_REQUEST = 0x7508
 CONSIGNMENT_REGISTER = 0xB508
 CONSIGNMENT_RETURN = 0xB509
 CONSIGNMENT_SETTLE = 0xB50B
@@ -4803,7 +4804,9 @@ CONSIGNMENT_UPDATE = 0x350D
 CONSIGNMENT_OPCODES = {CONSIGNMENT_LIST, CONSIGNMENT_REGISTER, CONSIGNMENT_RETURN,
                        CONSIGNMENT_SETTLE, CONSIGNMENT_UPDATE}
 CONSIGNMENT_LIST_ROW = struct.Struct("<IBIIQ16xI")
-CONSIGNMENT_REGISTER_ROW = struct.Struct("<xBII16xI")
+CONSIGNMENT_SINGLE_REQUEST = struct.Struct("<BBHHI4xQ")
+CONSIGNMENT_REGISTER_ROW = struct.Struct("<BBII16xI")
+CONSIGNMENT_QUOTE_SECONDS = 10
 CONSIGNMENT_SETTLE_ROW = struct.Struct("<I")
 CONSIGNMENT_UPDATE_ROW = struct.Struct("<IIB4x")
 
@@ -4839,6 +4842,8 @@ class ConsignmentObserver:
         self.session = None
         self.rows = None
         self.at = None
+        self.registration_outstanding = 0
+        self.registration_quote = None
 
     def sample(self, session, config, me, locale):
         selected_session = (session if session[0][2] is not None and locale == VSRO
@@ -4856,9 +4861,29 @@ class ConsignmentObserver:
             for listing, item in sorted(self.rows.items())
         ]}
 
+    def register_request(self, session, data):
+        if self.session is None or self.session != session:
+            return
+        self.registration_outstanding += 1
+        self.registration_quote = None
+        # Overlapping requests stay unattributed even if one is later refused.
+        if self.registration_outstanding != 1 or not isinstance(data, (bytes, bytearray)):
+            return
+        if len(data) != CONSIGNMENT_SINGLE_REQUEST.size:
+            return
+        count, slot, quantity, reserved, model, price = CONSIGNMENT_SINGLE_REQUEST.unpack(data)
+        if count == 1 and slot >= BAG_START and quantity and reserved == 0 and model:
+            self.registration_quote = (slot, model, quantity, str(price),
+                                       time.monotonic() + CONSIGNMENT_QUOTE_SECONDS)
+
     def capture(self, session, opcode, data):
         if self.session is None or self.session != session or not isinstance(data, (bytes, bytearray)):
             return
+        quote = None
+        if opcode == CONSIGNMENT_REGISTER and self.registration_outstanding:
+            quote = self.registration_quote
+            self.registration_quote = None
+            self.registration_outstanding -= 1
         if opcode != CONSIGNMENT_UPDATE and data[:1] != b"\x01":
             return  # A refused request leaves the last successful observation in place.
         if opcode == CONSIGNMENT_LIST:
@@ -4866,7 +4891,7 @@ class ConsignmentObserver:
         elif self.rows is None:
             return  # Deltas alone cannot establish a complete list.
         else:
-            self.rows = self.changed(opcode, data)
+            self.rows = self.changed(opcode, data, quote)
         self.at = int(time.time()) if self.rows is not None else None
 
     @staticmethod
@@ -4882,16 +4907,20 @@ class ConsignmentObserver:
                              "state": state, "expires_at": expires or None}
         return rows
 
-    def changed(self, opcode, data):
+    def changed(self, opcode, data, quote):
         rows = self.rows.copy()
         if opcode == CONSIGNMENT_REGISTER:
             records = consignment_records(data, 2, CONSIGNMENT_REGISTER_ROW)
             if records is None:
                 return None
-            for state, listing, model, expires in records:
+            for slot, state, listing, model, expires in records:
                 if model == 0 or (listing in rows and rows[listing]["model"] != model):
                     return None
-                rows.setdefault(listing, {"model": model, "state": state, "quantity": None, "price": None,
+                quantity = price = None
+                if (data[1] == 1 and quote is not None and (slot, model) == quote[:2]
+                        and time.monotonic() < quote[4]):
+                    quantity, price = quote[2:4]
+                rows.setdefault(listing, {"model": model, "state": state, "quantity": quantity, "price": price,
                                           "expires_at": expires or None})
             return rows if len(rows) <= 255 else None
         if opcode == CONSIGNMENT_SETTLE:
@@ -5830,6 +5859,10 @@ def handle_silkroad(opcode, data):
         guild_donation.client_request(data)
     elif opcode == GUILD_INVITE and not game_loading:
         guild_invite.client_request(data)
+    elif opcode == CONSIGNMENT_REGISTER_REQUEST and not game_loading:
+        session = consignment_packet_session(opcode, data, active_game_frame)
+        if session is not None:
+            consignment.register_request(session, data)
     elif opcode in STONE_REQUESTS and not game_loading:
         stone_attempts.request(data)
     return True
