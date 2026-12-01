@@ -28,6 +28,17 @@ From the repository root, run `cargo run --manifest-path backend/Cargo.toml`. It
 
 Choose **Install Sroster** in the header when your browser offers it. On iPhone or iPad, open the home page in Safari, use **Share → Add to Home Screen**, enable **Open as Web App** if shown, and tap **Add**. Browsers can also offer installation in their own menu. The launcher opens the Sroster home page. To receive push alerts on that device, enroll it from **Alerts**. [Browser installation guidance](https://developer.chrome.com/docs/modern-web-guidance/guides/pwa/install-web-app) · [Apple’s Safari guide](https://support.apple.com/en-ie/guide/iphone/iphea86e5236/27/ios/27)
 
+## Configure private 2D terrain
+
+With Pillow installed in your local Python environment, import the outdoor tiles from an authorized client’s exported `Media/minimap` directory. Use the exact server name shown on the roster.
+
+```sh
+python backend/tools/import_minimap.py --server Legion --source /path/to/Media/minimap --destination .local/terrain
+SROSTER_MAP_ASSETS="$PWD/.local/terrain" cargo run --manifest-path backend/Cargo.toml
+```
+
+Keep the tiles in the private backend directory. The World, character and dashboard Live maps show available tiles behind their existing markers. To add indoor tiles, calibrate their bounds and any floor height ranges against phBot and add them to the manifest. The import command refreshes outdoor entries for the chosen server and preserves existing indoor entries and other servers. Restart the API after changing the manifest. [Terrain API and manifest](docs/api.md#private-2d-terrain) · [Pillow DDS support](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html#dds)
+
 ## Browse and share layouts
 
 Open **Layouts** to browse published Characters and Overview layouts by screen and sort order. Signed-in players can like a layout or use it as the read-only default for its screen and page. **Stop using** restores the preset. To publish a personal layout, open **Share this layout** from the roster or Overview layout controls, choose a screen and public author name, then choose gallery or link-only visibility. Later edits to the board reach adopters automatically. [Gallery API](docs/api.md#layout-gallery)

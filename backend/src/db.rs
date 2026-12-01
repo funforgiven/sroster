@@ -22,6 +22,7 @@ pub struct App {
     pub(crate) discord: Option<Arc<crate::alerts::discord::Discord>>,
     pub(crate) push: Option<Arc<crate::alerts::push::Push>>,
     pub(crate) feedback: crate::feedback::Config,
+    pub(crate) terrain: Option<Arc<crate::map::terrain::Terrain>>,
 }
 
 #[derive(Debug)]
@@ -237,6 +238,7 @@ impl App {
             discord: None,
             push: None,
             feedback: Default::default(),
+            terrain: None,
         };
         app.db(initialize).await?;
         Ok(app)

@@ -1,0 +1,120 @@
+use axum::{body::{Body, to_bytes}, http::Request};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use super::*;
+use crate::{router, tests::fixture};
+
+const PATH: &str = "/api/characters/1/map/terrain";
+const VIEW: &str = "?left=6300&bottom=960&right=6600&top=1140";
+
+async fn read(app: &App, session: &str, path: &str) -> Response {
+    router(app.clone()).oneshot(Request::get(path)
+        .header("cookie", format!("sroster_session={session}"))
+        .body(Body::empty()).unwrap()).await.unwrap()
+}
+
+fn tile(server: &str, id: &str, region: Option<u16>, left: i64) -> Value {
+    json!({"server":server,"id":id,"region":region,
+        "bounds":{"left":left,"bottom":960,"right":left+192,"top":1152}})
+}
+
+#[tokio::test]
+async fn terrain_uses_the_current_reporters_server_space_and_grant() {
+    let (temp, mut app, friend) = fixture().await;
+    let mut cave = tile("Legion","cave",Some(32769),6336);
+    cave["altitude"] = json!({"min":-10,"max":10});
+    let mut upper_floor = tile("Legion","upper_floor",Some(32769),6336);
+    upper_floor["altitude"] = json!({"min":10,"max":50});
+    let manifest = json!({"version":1,"tiles":[
+        tile("Legion","outdoor",None,6336),
+        tile("Legion","next_section",None,6528),
+        tile("Legion","too_far",None,6720),
+        cave,
+        upper_floor,
+        tile("Legion","other_cave",Some(32770),6336),
+        tile("Other","other_server",None,6336),
+    ]});
+    let dir = temp.path();
+    std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+    let png = resvg::tiny_skia::Pixmap::new(1,1).unwrap().encode_png().unwrap();
+    std::fs::write(dir.join("outdoor.png"), &png).unwrap();
+    std::fs::write(dir.join("cave.png"), &png).unwrap();
+    std::fs::write(dir.join("upper_floor.png"), &png).unwrap();
+    std::fs::write(dir.join("next_section.png"), b"not an image").unwrap();
+    app.terrain = Some(Arc::new(Terrain::load(dir).unwrap()));
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_object('region',25000,'x',6428.2,'y',1086.7) WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+
+    let listing = format!("{PATH}{VIEW}");
+    assert_eq!(read(&app, "", &listing).await.status(), 401);
+    assert_eq!(read(&app, "", &format!("{PATH}/outdoor")).await.status(), 401);
+    assert_eq!(read(&app, &friend, &format!("{PATH}?left=10&bottom=0&right=5&top=8")).await.status(), 400);
+    let view = read(&app, &friend, &listing).await;
+    assert_eq!(view.status(), 200);
+    let value: Value = serde_json::from_slice(&to_bytes(view.into_body(), 16_000).await.unwrap()).unwrap();
+    assert_eq!(value, json!({"server":"Legion","region":25000,"outdoor":true,"z":null,"truncated":false,
+        "tiles":[{"id":"outdoor","bounds":{"left":6336.,"bottom":960.,"right":6528.,"top":1152.}},
+                 {"id":"next_section","bounds":{"left":6528.,"bottom":960.,"right":6720.,"top":1152.}}]}));
+    for tile in ["other_server", "next_section", "cave"] {
+        assert_eq!(read(&app, &friend, &format!("{PATH}/{tile}")).await.status(), 404);
+    }
+    let image = read(&app, &friend, &format!("{PATH}/outdoor")).await;
+    assert_eq!(image.status(), 200);
+    assert_eq!(image.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(image.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(&to_bytes(image.into_body(), 1024).await.unwrap()[..], png.as_slice());
+
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_object('region',32769,'x',6428.2,'y',1086.7,'z',0) WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let view = read(&app, &friend, &listing).await;
+    let value: Value = serde_json::from_slice(&to_bytes(view.into_body(), 16_000).await.unwrap()).unwrap();
+    assert_eq!(value["tiles"].as_array().unwrap().len(), 1);
+    assert_eq!(value["tiles"][0]["id"], "cave");
+    assert_eq!(value["outdoor"], false);
+    assert_eq!(read(&app, &friend, &format!("{PATH}/outdoor")).await.status(), 404);
+    assert_eq!(read(&app, &friend, &format!("{PATH}/other_cave")).await.status(), 404);
+    assert_eq!(read(&app, &friend, &format!("{PATH}/cave")).await.status(), 200);
+    assert_eq!(read(&app, &friend, &format!("{PATH}/upper_floor")).await.status(), 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.z',10) WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&app, &friend, &format!("{PATH}/cave")).await.status(), 404);
+    assert_eq!(read(&app, &friend, &format!("{PATH}/upper_floor")).await.status(), 200);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.z') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&app, &friend, &format!("{PATH}/upper_floor")).await.status(), 404);
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read(&app, &friend, &listing).await.status(), 404);
+    assert_eq!(read(&app, &friend, &format!("{PATH}/cave")).await.status(), 404);
+}
+
+#[test]
+fn manifest_requires_unique_ids_safe_filenames_and_ordered_bounds() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let repeated = tile("Legion","tile",None,6336);
+    let mut reversed = tile("Legion","reversed",None,6336);
+    reversed["bounds"]["right"] = json!(6300);
+    let mut outdoor_altitude = tile("Legion","outdoor_altitude",None,6336);
+    outdoor_altitude["altitude"] = json!({"min":0,"max":1});
+    for rows in [
+        vec![tile("Legion","../private",None,6300)],
+        vec![repeated.clone(), repeated],
+        vec![reversed],
+        vec![outdoor_altitude],
+    ] {
+        std::fs::write(root.join("manifest.json"), json!({"version":1,"tiles":rows}).to_string()).unwrap();
+        assert!(Terrain::load(root).is_err());
+    }
+}

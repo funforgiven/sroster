@@ -6,6 +6,7 @@ pub mod preferences;
 pub mod radar;
 pub mod routes;
 pub mod scripts;
+pub mod terrain;
 use crate::{
     auth,
     db::{ApiError, App, Result},

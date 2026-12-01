@@ -90,6 +90,7 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(alerts::push::run(state.clone()));
     }
     state.feedback = feedback::Config::configured()?;
+    state.terrain = map::terrain::Terrain::configured()?;
     if state.feedback.notices_enabled() {
         tokio::spawn(feedback::run(state.clone()));
     }
@@ -415,6 +416,8 @@ fn router(state: db::App) -> Router {
         .route("/api/map/preferences/events", axum::routing::put(map::events::set_preferences))
         .route("/api/map/preferences/idle", axum::routing::put(map::preferences::set_idle))
         .route("/api/characters/{id}/map/events", get(map::events::list))
+        .route("/api/characters/{id}/map/terrain", get(map::terrain::list))
+        .route("/api/characters/{id}/map/terrain/{tile}", get(map::terrain::image))
         .route("/api/characters/{id}/map/radar/{group}", get(map::radar::group))
         .route("/api/characters/{id}/map/radar/request", post(map::radar::sampling::request))
         .route(

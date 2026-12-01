@@ -12,6 +12,7 @@ import type { DestinationDraft } from "./native-route";
 import { coordinates, maxStops, orderedPoints, useWaypointPlan, type Coordinates, type Placement, type WaypointDraft, type WaypointPlan } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { inMapArea, outdoorRegion, screenToSvg } from "./lib/map-coordinates";
+import { MapTerrain } from "./map-terrain";
 import { useCopy } from "./lib/locale";
 import type { Organization } from "./roster-organization";
 import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
@@ -498,6 +499,8 @@ function Scene({
             aria-label={`Positions in region ${focus.region}, focused on ${focus.name}`}
           >
             <rect width="800" height="400" fill="var(--map-background)" />
+            {!paused && <MapTerrain focus={focus} centerX={cx} centerY={cy} factor={factor}
+              projectX={projectX} projectY={projectY} />}
             {ticks(cx - 400 / factor, cx + 400 / factor).map((x) => (
               <g key={x} className="map-gridline">
                 <line x1={projectX(x)} y1="0" x2={projectX(x)} y2="400" />
