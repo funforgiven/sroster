@@ -124,6 +124,19 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
     {
         out.insert("gold_per_loop".into(), json!(gold));
     }
+    if let Some(native) = input.get("native_sp").and_then(Value::as_object) {
+        let mut readings = Map::new();
+        for field in ["per_minute", "per_hour", "gained"] {
+            if let Some(value) = native.get(field).filter(|value| {
+                value.as_f64().is_some_and(|number| number.abs() <= 9_007_199_254_740_991.0)
+            }) {
+                readings.insert(field.into(), value.clone());
+            }
+        }
+        if !readings.is_empty() {
+            out.insert("native_sp".into(), Value::Object(readings));
+        }
+    }
     for key in ["job_xp", "job_max_xp", "kill_count"] {
         if let Some(v) = input
             .get(key)

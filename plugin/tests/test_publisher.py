@@ -235,6 +235,17 @@ class PublisherTests(unittest.TestCase):
         for amount in (True, 2**53, -(2**53), 125.0, "125", None):
             self.assertNotIn("gold_per_loop", self.plugin.collect(dict(me, gold_per_loop=amount)))
 
+    def test_native_sp_readings_preserve_zero_and_keep_sources_independent(self):
+        me = {**self.plugin.get_character_data.return_value, "sp": 42}
+        self.assertNotIn("native_sp", self.plugin.collect(me))
+        readings = self.plugin.collect(dict(me, sp_minute=0, sp_hour=12.5, sp_gained=-5))
+        self.assertEqual(readings["sp"], 42)
+        self.assertEqual(readings["native_sp"], {"per_minute": 0, "per_hour": 12.5, "gained": -5})
+        for invalid in (True, float("inf"), float("nan"), 2**53, -(2**53), "5", None):
+            readings = self.plugin.collect(dict(me, sp_minute=invalid, sp_gained=0))
+            self.assertEqual(readings["native_sp"], {"gained": 0})
+            self.assertNotIn("native_sp", self.plugin.collect(dict(me, sp_hour=invalid)))
+
     def test_no_progress_session_marker_changes_when_the_game_rejoins(self):
         first = self.plugin.collect(self.plugin.get_character_data())["game_session"]
         self.assertRegex(first, r"^[a-f0-9]{32}$")

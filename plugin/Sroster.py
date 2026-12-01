@@ -3326,6 +3326,13 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     gold_per_loop = social_int(me.get("gold_per_loop"), -(2**53 - 1), 2**53 - 1)
     if gold_per_loop is not None:
         data["gold_per_loop"] = gold_per_loop
+    native_sp = {}
+    for native_key, field in (("sp_minute", "per_minute"), ("sp_hour", "per_hour"), ("sp_gained", "gained")):
+        value = me.get(native_key)
+        if type(value) in (int, float) and abs(value) <= 2**53 - 1:
+            native_sp[field] = value
+    if native_sp:
+        data["native_sp"] = native_sp
     data["game_session"] = game_session_id(game_epoch)
     # Keep the native account ID in the authenticated envelope. It is never
     # part of a character view; the receiver uses it for account-scoped grants.

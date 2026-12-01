@@ -59,6 +59,7 @@ export interface Character {
   role?: string;
   xp_rate?: number;
   gold_per_loop?: number;
+  native_sp?: { per_minute?: number; per_hour?: number; gained?: number };
   inventory?: Item[];
   session_events?: SessionEvents;
   job_goods?: { pouch_units?: number; transport_units?: number };

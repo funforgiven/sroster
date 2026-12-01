@@ -41,6 +41,8 @@ export const statisticsCopy = {
   jobXpHour: ["Job EXP per hour", "Saatlik meslek EXP", "Berufs-EXP pro Stunde", "EXP de oficio por hora", "EXP de profissão por hora"],
   jobXpGained: ["Job EXP gained", "Kazanılan meslek EXP", "Gewonnene Berufs-EXP", "EXP de oficio ganada", "EXP de profissão obtida"],
   spGained: ["SP gained", "Kazanılan SP", "Gewonnene SP", "SP ganados", "SP obtidos"],
+  fromPhBot: ["phBot", "phBot", "phBot", "phBot", "phBot"],
+  fromReports: ["From reports", "Raporlardan", "Aus Meldungen", "Según los informes", "Segundo os relatórios"],
   xpRatio: ["EXP ratio", "EXP oranı", "EXP-Verhältnis", "Proporción de EXP", "Proporção de EXP"],
   goldGained: ["Gold gained", "Kazanılan altın", "Gewonnenes Gold", "Oro ganado", "Ouro obtido"],
   levelEta: ["Time to level", "Sonraki seviyeye kalan süre", "Zeit bis zum Stufenaufstieg", "Tiempo hasta subir de nivel", "Tempo até o próximo nível"],

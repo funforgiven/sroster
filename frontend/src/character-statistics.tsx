@@ -47,11 +47,16 @@ function Live({ character }: { character: Character }) {
     ["levelEta", duration(character.level_eta_seconds)],
     ["deaths", number(counts?.deaths)],
   ] as const;
-  const { job_xp: jobXp, job_max_xp: maxJobXp, sp_per_hour: spRate, xp_percent_per_hour: xpRate } = character;
+  const { job_xp: jobXp, job_max_xp: maxJobXp, sp_per_hour: spRate, xp_percent_per_hour: xpRate, native_sp: nativeSp } = character;
   const jobPercent = typeof jobXp === "number" && typeof maxJobXp === "number" && maxJobXp > 0 && jobXp <= maxJobXp
     ? 100 * jobXp / maxJobXp : undefined;
   const run = useOverviewMetrics(character.id);
   const gains = run.isError ? null : run.data?.values;
+  function skillPointReading(native: number | undefined, observed: unknown) {
+    const value = native ?? observed;
+    if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+    return <>{number(value)} <small className="muted">{t(native === undefined ? "fromReports" : "fromPhBot")}</small></>;
+  }
   const details = [
     ["hp", `${number(character.hp)} / ${number(character.hp_max)}`],
     ["mp", `${number(character.mp)} / ${number(character.mp_max)}`],
@@ -65,11 +70,11 @@ function Live({ character }: { character: Character }) {
     ["gameTime", duration(gains?.in_game_time)],
     ["status", status],
     ["xpMinute", percent(typeof xpRate === "number" ? xpRate / 60 : undefined)],
-    ["spMinute", number(typeof spRate === "number" ? spRate / 60 : undefined)],
-    ["spHour", number(spRate)],
+    ["spMinute", skillPointReading(nativeSp?.per_minute, typeof spRate === "number" ? spRate / 60 : undefined)],
+    ["spHour", skillPointReading(nativeSp?.per_hour, spRate)],
     ["jobXpHour", percent(gains?.job_xp_percent_per_hour)],
     ["xpGained", percent(gains?.xp_percent_gained)],
-    ["spGained", number(gains?.sp_gained)],
+    ["spGained", skillPointReading(nativeSp?.gained, gains?.sp_gained)],
     ["jobXpGained", percent(gains?.job_xp_percent_gained)],
     ["xpRatio", percent(typeof character.exp_ratio === "number" ? character.exp_ratio * 100 : undefined)],
     ["goldGained", goldAmount(gains?.gold_gained, locale)],
