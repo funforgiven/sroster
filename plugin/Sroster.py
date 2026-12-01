@@ -2189,13 +2189,19 @@ def character_db_path(server, name):
 
 def read_character_rules(server, name, project):
     try:
+        return read_rule_database(character_db_path(server, name), project)
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def read_rule_database(source, project):
+    if source is None:
+        return None
+    try:
         import sqlite3
     except ImportError:
         return None
     try:
-        source = character_db_path(server, name)
-        if source is None:
-            return None
         db = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=0.2)
         try:
             return project(db)
@@ -2207,6 +2213,39 @@ def read_character_rules(server, name, project):
 
 def read_pick_rules(server, name):
     return read_character_rules(server, name, project_pick_rules)
+
+
+def native_pick_locale(me):
+    return (social_int(me.get("locale"), 1, 255)
+            or social_int(optional_read("get_locale"), 1, 255))
+
+
+def pick_rule_source(config, me, saved, locale):
+    shared = saved.get("Shared Pick Filter") if isinstance(saved, dict) else None
+    try:
+        personal = character_db_path(me["server"], me["name"])
+    except (OSError, ValueError, RuntimeError):
+        personal = None
+    if shared is not True:
+        return ("personal" if shared is False else "unconfirmed"), personal, shared is False
+    sources = config.get("shared_pick_rules")
+    entry = sources.get(str(locale)) if locale is not None and isinstance(sources, dict) else None
+    file = entry.get("file") if isinstance(entry, dict) else None
+    if not isinstance(file, str) or not re.fullmatch(r"(?:Config|Data)/[A-Za-z0-9_. -]{1,120}\.(?:db3|sqlite3?)", file):
+        return "locale_shared", None, False
+    try:
+        config_dir = CONFIG.parent.resolve(strict=True)
+        directory, name = file.split("/")
+        root = config_dir if directory == "Config" else (config_dir.parent / "Data").resolve(strict=True)
+        candidate = root / name
+        path = candidate.resolve(strict=True)
+        if candidate.is_symlink() or path.parent != root or not path.is_file() or path == personal:
+            return "locale_shared", None, False
+        if personal is not None and path.samefile(personal):
+            return "locale_shared", None, False
+        return "locale_shared", path, entry.get("edit") is True
+    except (OSError, ValueError, RuntimeError):
+        return "locale_shared", None, False
 
 
 class PickRuleRows(list):
@@ -2267,17 +2306,18 @@ def project_pick_rules(db):
     return rows
 
 
-def character_rules_revision(session, route, rows):
+def character_rules_revision(session, route, rows, source=None):
     encoded = payload_bytes(rows) if rows is not None else b""
     if encoded and len(encoded) <= CHARACTER_RULE_BYTES - 2048:
         digest = hashlib.sha256(encoded).hexdigest()
         private_sound = getattr(rows, "sound_digest", None)
-        return mastery_revision(session, route, [digest, private_sound] if private_sound is not None else digest)
+        values = [digest, private_sound] if private_sound is not None else digest
+        return mastery_revision(session, route, [source, values] if source is not None else values)
     return None
 
 
 def can_edit_pick_rules(config, me, saved):
-    return (isinstance(saved, dict) and saved.get("Shared Pick Filter") is False
+    return (isinstance(saved, dict) and type(saved.get("Shared Pick Filter")) is bool
             and matches(config.get("pick_rule_characters"), me)
             and setting_enabled(config, me, "pick_rules", "get_config_path"))
 
@@ -2335,7 +2375,7 @@ def pick_rule_batches(rows, params, sound_path=None):
     return batches
 
 
-def save_pick_rules(source, session, params, sound_path=None):
+def save_pick_rules(source, session, params, sound_path=None, revision_source=None):
     if ("sound" in params) != (sound_path is not None) or ("groups" in params and sound_path is not None):
         return False
     try:
@@ -2349,7 +2389,7 @@ def save_pick_rules(source, session, params, sound_path=None):
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name='pickfilter'").fetchone():
                 return False
             rows = project_pick_rules(db)
-            revision = character_rules_revision(session, "pick-rules", rows)
+            revision = character_rules_revision(session, "pick-rules", rows, revision_source)
             if rows is None or revision is None or revision != params["expected_revision"]:
                 return False
             batches = pick_rule_batches(rows, params, sound_path)
@@ -2474,7 +2514,7 @@ class CharacterRulePublisher:
         self.snapshot = None
         self.delivered = None
 
-    def observe(self, config, data, scope, saved):
+    def observe(self, config, data, scope, saved, *, read_args=None, revision_source=None, editable=True):
         data.pop(self.revision_field, None)
         data.pop(self.edit_field, None)
         session = data.get("game_session")
@@ -2482,15 +2522,16 @@ class CharacterRulePublisher:
             if self.identity is not None:
                 self.reset(None)
             return
-        identity = (scope, session)
+        args = (data["server"], data["name"]) if read_args is None else read_args
+        identity = (scope, session, args, revision_source)
         if self.identity != identity:
             self.reset(identity)
         now = time.monotonic()
         if now >= self.next_read or self.dirty.is_set():
             self.dirty.clear()
             self.next_read = now + 60
-            rows = self.read(data["server"], data["name"])
-            revision = character_rules_revision(session, self.route, rows)
+            rows = self.read(*args)
+            revision = character_rules_revision(session, self.route, rows, revision_source)
             if revision is not None:
                 self.snapshot = revision, rows
             else:
@@ -2500,11 +2541,11 @@ class CharacterRulePublisher:
         if self.snapshot is not None:
             data[self.revision_field] = self.snapshot[0]
             profile = data.get("profile")
-            if (data.get("bot_controls") is True and valid_profile_name(profile)
+            if (editable and data.get("bot_controls") is True and valid_profile_name(profile)
                     and profile.casefold() != PROFILE_HOLD.casefold() and self.can_edit(config, data, saved)):
                 data[self.edit_field] = True
 
-    def send(self, config, envelope, credential, extra=None):
+    def send(self, config, envelope, credential, extra=None, *, route=None):
         if self.snapshot is None:
             return
         revision, rows = self.snapshot
@@ -2513,7 +2554,7 @@ class CharacterRulePublisher:
         if self.delivered is not None and identity == self.delivered[0] and now < self.delivered[1]:
             return
         try:
-            post(config, dict(envelope, revision=revision, **{self.payload_key: rows}, **(extra or {})), self.route, credential)
+            post(config, dict(envelope, revision=revision, **{self.payload_key: rows}, **(extra or {})), route or self.route, credential)
             self.delivered = identity, now + 300
         except (OSError, ValueError):
             self.delivered = None
@@ -2779,7 +2820,7 @@ def save_stall_rules(source, session, params):
         db.close()
 
 
-pick_rules = CharacterRulePublisher("pick-rules", "pick_rule_characters", "rows", read_pick_rules, can_edit_pick_rules)
+pick_rules = CharacterRulePublisher("pick-rules", "pick_rule_characters", "rows", read_rule_database, can_edit_pick_rules)
 town_buy = CharacterRulePublisher("town-buy", "town_buy_characters", "items", read_town_buy, can_edit_town_buy)
 trade_items = CharacterRulePublisher("trade-items", "trade_item_characters", "items", read_trade_items, can_edit_trade_items)
 stall_rules = CharacterRulePublisher("stall-rules", "stall_rule_characters", "rows", read_stall_rules, can_edit_stall_rules)
@@ -4071,7 +4112,7 @@ gold_log = GoldLog()
 
 
 def publish(config, data, containers, nearby=None, protection=None, log_source=None, training=None, social=None,
-            script_target=None, pick_rules_vsro=False):
+            script_target=None, pick_rules_locale=None):
     global last_containers, last_social, last_quest_catalog, last_confirmed_game_frame, outcome
     try:
         scope = event_scope(config, data["server"], data["name"], data.get("game_account_id"))
@@ -4097,19 +4138,26 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         empty = [key.casefold() for key in ("Items", "Consignment") if stall.get(key) == {}]
         if empty:
             data["stall_empty_item_maps"] = empty
-    pick_rules.observe(config, data, scope, profile)
+    data.pop("pick_rules_source", None)
+    pick_mode, pick_path, pick_edit = "unconfirmed", None, False
+    if matches(config.get("pick_rule_characters"), data):
+        pick_mode, pick_path, pick_edit = pick_rule_source(config, data, profile, pick_rules_locale)
+        data["pick_rules_source"] = pick_mode
+    revision_source = (pick_rules_locale, str(pick_path)) if pick_mode == "locale_shared" else None
+    pick_rules.observe(config, data, scope, profile, read_args=(pick_path, project_pick_rules),
+                       revision_source=revision_source, editable=pick_edit)
     data.pop("pick_rules_bulk_edit", None)
     if data.get("pick_rules_edit") is True:
         data["pick_rules_bulk_edit"] = True
     data.pop("pick_rules_sound_edit", None)
-    pick_sound_catalog = None
+    pick_frame = {"source": "locale_shared"} if pick_mode == "locale_shared" else {}
     if data.get("pick_rules_edit") is True and any("has_sound" in row for row in pick_rules.snapshot[1]):
         data["pick_rules_sound_edit"] = True
         choices = [{"id": token, "label": label} for token, label, _ in
                    local_pick_sounds(config, data, data["game_session"], data["profile"])]
-        pick_sound_catalog = {"sound_catalog": {"profile": data["profile"], "choices": choices}}
+        pick_frame["sound_catalog"] = {"profile": data["profile"], "choices": choices}
     data.pop("pick_rules_ez", None)
-    if pick_rules_vsro and "pick_rules_revision" in data:
+    if pick_rules_locale == VSRO and "pick_rules_revision" in data:
         data["pick_rules_ez"] = True
     town_buy.observe(config, data, scope, profile)
     trade_items.observe(config, data, scope, profile)
@@ -4234,7 +4282,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 last_quest_catalog = (identity, now + 300)
             except (OSError, ValueError):
                 last_quest_catalog = None
-    pick_rules.send(config, envelope, scope[-1], pick_sound_catalog)
+    pick_rules.send(config, envelope, scope[-1], pick_frame or None,
+                    route="pick-rules/shared" if pick_mode == "locale_shared" else None)
     town_buy.send(config, envelope, scope[-1])
     trade_items.send(config, envelope, scope[-1])
     stall_rules.send(config, envelope, scope[-1])
@@ -5099,12 +5148,13 @@ def change_pick_rules(config, me, cmd):
     params = cmd.get("parameters")
     if not isinstance(params, dict) or not same_game_session(config, me, cmd):
         return False
+    locale = native_pick_locale(me)
+    keys = params.keys() - {"scope"}
     if "groups" in params:
-        if (params.keys() != {"profile", "expected_revision", "groups"}
-                or not (me.get("locale") == VSRO or optional_read("get_locale") == VSRO)):
+        if keys != {"profile", "expected_revision", "groups"} or locale != VSRO:
             return False
-    elif (not {"profile", "expected_revision", "item_ids"} <= params.keys()
-          or not params.keys() <= {"profile", "expected_revision", "item_ids", "changes", "sound"}
+    elif (not {"profile", "expected_revision", "item_ids"} <= keys
+          or not keys <= {"profile", "expected_revision", "item_ids", "changes", "sound"}
           or not ("changes" in params or "sound" in params)):
         return False
     profile = params["profile"]
@@ -5112,6 +5162,9 @@ def change_pick_rules(config, me, cmd):
         return False
     saved = read_native_profile(optional_read("get_config_path"), profile_filename(me, profile))
     if not can_edit_pick_rules(config, me, saved):
+        return False
+    mode, source, editable = pick_rule_source(config, me, saved, locale)
+    if not editable or source is None or mode != params.get("scope", "personal"):
         return False
     session = game_session_id(game_epoch)
     sound_path = None
@@ -5125,8 +5178,8 @@ def change_pick_rules(config, me, cmd):
                                if token == sound["id"]), None)
         if sound_path is None:
             return False
-    source = character_db_path(me["server"], me["name"])
-    if source is None or not save_pick_rules(source, session, params, sound_path):
+    revision_source = (locale, str(source)) if mode == "locale_shared" else None
+    if not save_pick_rules(source, session, params, sound_path, revision_source):
         return False
     pick_rules.dirty.set()
     next_report = 0
@@ -6080,7 +6133,7 @@ def event_loop():
                     worker = threading.Thread(target=publish,
                                               args=(active_config, payload, containers, nearby, protection, log_source, training, social),
                                               kwargs={"script_target": script_target,
-                                                      "pick_rules_vsro": me.get("locale") == VSRO or optional_read("get_locale") == VSRO},
+                                                      "pick_rules_locale": native_pick_locale(me)},
                                               daemon=True)
                     worker.start()
                 else:

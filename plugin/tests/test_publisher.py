@@ -2677,7 +2677,7 @@ class PublisherTests(unittest.TestCase):
         config = {**self.config, "pick_rule_characters": [{"server": "Legion", "name": "Blade"}]}
         with patch.object(self.plugin, "post") as post, patch.object(self.plugin.time, "monotonic", return_value=10):
             data = self.plugin.collect(self.plugin.get_character_data())
-            self.plugin.publish(config, data, {}, pick_rules_vsro=True)
+            self.plugin.publish(config, data, {}, pick_rules_locale=self.plugin.VSRO)
             revision = data["pick_rules_revision"]
             self.assertTrue(data["pick_rules_ez"])
             self.assertNotIn("pick_rules_bulk_edit", data)
@@ -2693,6 +2693,81 @@ class PublisherTests(unittest.TestCase):
             self.plugin.publish(self.config, data, {})
             self.assertNotIn("pick_rules_revision", data)
         self.assertEqual(connection.execute("SELECT message FROM chat").fetchone(), ("private chat fixture",))
+
+    def test_shared_pick_filter_uses_the_active_locale_and_keeps_personal_rules_separate(self):
+        personal = self.root / "Legion_Blade.db3"
+        shared = self.root / "NativeFilterFixture.db3"
+        other = self.root / "OtherFilterFixture.db3"
+        for path in (personal, shared, other):
+            with sqlite3.connect(path) as db:
+                db.executescript("CREATE TABLE pickfilter(id INTEGER PRIMARY KEY,name TEXT,type TEXT,level INTEGER,"
+                                 "tid1 INTEGER,tid2 INTEGER,tid3 INTEGER,rare INTEGER,pick INTEGER,pet INTEGER,"
+                                 "sell INTEGER,store INTEGER,storeguild INTEGER);"
+                                 "INSERT INTO pickfilter VALUES(18,'Fixture','ITEM_CH_BLADE_01_A',1,1,6,3,0,0,0,0,0,0);")
+        native_profile = self.root / "Legion_Blade.Hunt.json"
+        native_path = (str(native_profile), native_profile.name)
+        target = {"server": "Legion", "name": "Blade"}
+        locale = self.plugin.VSRO
+        me = {**self.plugin.get_character_data(), "locale": locale}
+        local_map = {str(locale): {"file": "Config/" + shared.name, "edit": True}}
+        config = {**self.config, "pick_rule_characters": [target], "shared_pick_rules": local_map,
+                  "command_characters": [{**target, "settings": ["pick_rules"]}]}
+        scope = self.plugin.event_scope(config, me["server"], me["name"], me["account_id"])
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        self.plugin.get_profile.return_value = "Hunt"
+
+        def publish(settings=config, observed_locale=locale):
+            data = self.plugin.collect(me)
+            data["bot_controls"] = True
+            self.plugin.publish(settings, data, {}, protection=native_path, pick_rules_locale=observed_locale)
+            return data
+
+        def edit(settings, params):
+            command = {"parameters": params, "_local_session": (scope, self.plugin.game_epoch)}
+            return self.plugin.change_pick_rules(settings, me, command)
+
+        def flags():
+            return [self.plugin.read_rule_database(path, self.plugin.project_pick_rules)[0]["pick"]
+                    for path in (personal, shared, other)]
+
+        with patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(native_profile)), \
+             patch.object(self.plugin, "post") as post, patch.object(self.plugin.time, "monotonic", return_value=20):
+            native_profile.write_text(json.dumps({"Shared Pick Filter": False}))
+            first = publish()
+            self.assertEqual(first["pick_rules_source"], "personal")
+            native_profile.write_text(json.dumps({"Shared Pick Filter": True}))
+            missing = publish(observed_locale=locale + 1)
+            self.assertEqual(missing["pick_rules_source"], "locale_shared")
+            self.assertNotIn("pick_rules_revision", missing)
+            self.assertNotIn("pick_rules_edit", missing)
+            post.reset_mock()
+            available = publish()
+            self.assertEqual(available["pick_rules_source"], "locale_shared")
+            self.assertNotEqual(available["pick_rules_revision"], first["pick_rules_revision"])
+            self.assertTrue(available["pick_rules_edit"])
+            frame = next(call.args[1] for call in post.call_args_list if len(call.args) > 2 and call.args[2] == "pick-rules/shared")
+            self.assertEqual(frame["source"], "locale_shared")
+            self.assertNotIn(shared.name, json.dumps(frame))
+            params = {"profile": "Hunt", "expected_revision": available["pick_rules_revision"],
+                      "scope": "locale_shared", "item_ids": [18], "changes": {"pick": True}}
+            implicit = {key: value for key, value in params.items() if key != "scope"}
+            self.assertFalse(edit(config, implicit))
+            for path in (personal.name, "../" + shared.name, other.name):
+                wrong = {**config, "shared_pick_rules": {str(locale): {"file": "Config/" + path, "edit": True}}}
+                self.assertFalse(edit(wrong, params))
+            view = {**config, "shared_pick_rules": {str(locale): {"file": "Config/" + shared.name}}}
+            self.assertNotIn("pick_rules_edit", publish(view))
+            self.assertFalse(edit(view, params))
+            self.assertEqual(flags(), [False, False, False])
+            self.assertTrue(edit(config, params))
+            self.assertEqual(flags(), [False, True, False])
+            native_profile.write_text(json.dumps({"Shared Pick Filter": False}))
+            self.assertFalse(edit(config, params))
+            self.assertEqual(publish()["pick_rules_revision"], first["pick_rules_revision"])
+            native_profile.write_text("{}")
+            unknown = publish()
+            self.assertEqual(unknown["pick_rules_source"], "unconfirmed")
+            self.assertNotIn("pick_rules_edit", unknown)
 
     def test_item_rule_command_rechecks_the_saved_personal_catalog_and_updates_only_selected_columns(self):
         from uuid import uuid4
