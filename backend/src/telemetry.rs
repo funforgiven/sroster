@@ -224,6 +224,9 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         && input.get("pick_rules_edit").and_then(Value::as_bool) == Some(true)
     {
         out.insert("pick_rules_edit".into(), json!(true));
+        if input.get("pick_rules_sound_edit") == Some(&Value::Bool(true)) {
+            out.insert("pick_rules_sound_edit".into(), json!(true));
+        }
     }
     if out.get("bot_controls").and_then(Value::as_bool) == Some(true)
         && out.contains_key("town_buy_revision")

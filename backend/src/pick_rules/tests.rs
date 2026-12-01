@@ -4,6 +4,86 @@ use axum::{body::{Body, to_bytes}, http::Request};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn sound_choices_are_private_and_rechecked_at_claim() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publisher = async |path: &str, value: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(value.to_string())).unwrap()).await.unwrap();
+    let revision = "a".repeat(64);
+    let choice = "b".repeat(64);
+    let choices = json!([{"id":choice,"label":"Rare pickup"}]);
+    let rows = json!([{"id":2,"has_sound":true,"drop":false},{"id":3,"has_sound":false,"drop":false},{"id":4,"drop":false}]);
+    let report = |at| json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":"Hunt","bot_controls":true,"pick_rules_revision":revision,"pick_rules_edit":true,"pick_rules_sound_edit":true});
+    let frame = |at, profile: &str, choices: Value| json!({"server":"Legion","name":"Blade","at":at,
+        "revision":revision,"rows":rows,"sound_catalog":{"profile":profile,"choices":choices}});
+    let queue = async |parameters: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":EDIT_ACTION,"request_id":uuid::Uuid::new_v4(),"parameters":parameters}).to_string())).unwrap())
+        .await.unwrap().status();
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/pick-rules")
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap()
+    };
+    let parameters = |items: Value, sound: Value| json!({"profile":"Hunt","expected_revision":revision,"item_ids":items,"sound":sound});
+    let mut assign = parameters(json!([3,2]), json!({"kind":"assign","id":choice}));
+    assign["changes"] = json!({"drop":true});
+    assert_eq!(publisher("/v1/report", report(at)).await.status(), 204);
+    assert_eq!(publisher("/v1/pick-rules", frame(at, "Other", choices.clone())).await.status(), 409);
+    assert_eq!(publisher("/v1/pick-rules", frame(at, "Hunt", choices.clone())).await.status(), 204);
+    assert_eq!(read().await["rows"][0]["has_sound"], true);
+    assert!(read().await["sound_choices"].is_null());
+    assert_eq!(queue(assign.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read().await["sound_choices"], choices);
+    for rejected in [
+        parameters(json!([2]), json!({"kind":"assign","id":"not-an-id"})),
+        parameters(json!([2]), json!({"kind":"assign","id":choice,"path":"host.wav"})),
+        parameters(json!([2]), json!({"kind":"clear","path":"host.wav"})),
+    ] {
+        assert_eq!(queue(rejected).await, 400);
+    }
+    for rejected in [
+        parameters(json!([2]), json!({"kind":"assign","id":"c".repeat(64)})),
+        parameters(json!([2,4]), json!({"kind":"clear"})),
+        parameters(json!([3]), json!({"kind":"clear"})),
+    ] {
+        assert_eq!(queue(rejected).await, 409);
+    }
+    let claim = async || {
+        let response = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap()["command"].clone()
+    };
+    assert_eq!(queue(assign.clone()).await, 202);
+    let delivered = claim().await;
+    assign["item_ids"] = json!([2,3]);
+    assert_eq!(delivered["parameters"], assign);
+    assert_eq!(queue(assign.clone()).await, 202);
+    assert_eq!(publisher("/v1/report", report(at + 1)).await.status(), 204);
+    assert_eq!(publisher("/v1/pick-rules", frame(at + 1, "Hunt", json!([]))).await.status(), 204);
+    assert_eq!(read().await["sound_choices"], json!([]));
+    assert!(claim().await.is_null());
+    assert_eq!(queue(assign).await, 409);
+    let clear = parameters(json!([2]), json!({"kind":"clear"}));
+    assert_eq!(queue(clear.clone()).await, 202);
+    assert_eq!(claim().await["parameters"], clear);
+}
+
+#[tokio::test]
 async fn ez_groups_preview_and_queue_the_same_revision_with_quest_storage_untouched() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

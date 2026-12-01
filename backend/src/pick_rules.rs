@@ -17,6 +17,7 @@ const MAX_EDIT_ITEMS: usize = 100;
 const MAX_QUANTITY: u32 = 100_000;
 pub(crate) const EDIT_ACTION: &str = "edit_pick_rules";
 pub(crate) mod ez;
+mod sounds;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -56,11 +57,15 @@ pub struct Frame {
     target: ReportTarget,
     revision: String,
     rows: Vec<Rule>,
+    sound_catalog: Option<sounds::Catalog>,
 }
 
 pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
     if !hex_revision(&frame.revision) || frame.rows.len() > MAX_ROWS
+        || frame.sound_catalog.as_ref().is_some_and(|catalog| {
+            !catalog.valid() || frame.rows.iter().all(|row| row.has_sound.is_none())
+        })
         || !frame.rows.windows(2).all(|pair| pair[0].id < pair[1].id)
         || frame.rows.iter().any(|row| {
             row.id == 0 || row.name.as_deref().is_some_and(|name| !label(name, 120))
@@ -94,6 +99,7 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
         if written == 0 {
             return Err(ApiError(StatusCode::CONFLICT, "Pick filter revision already describes different rules."));
         }
+        sounds::store(&tx, character, frame.sound_catalog)?;
         tx.commit()?;
         Ok(())
     }).await?;
@@ -185,13 +191,15 @@ pub(crate) struct Edit {
     changes: BTreeMap<RuleKey, RuleValue>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     groups: BTreeMap<ez::Group, Vec<RuleKey>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sound: Option<sounds::Edit>,
 }
 
 impl Edit {
     pub(crate) fn parse(value: Value) -> Result<Self> {
         let invalid = || ApiError(StatusCode::BAD_REQUEST, "Invalid item rules, IDs or revision.");
         let by_group = value.get("groups").is_some();
-        if by_group && (value.get("item_ids").is_some() || value.get("changes").is_some()) {
+        if by_group && (value.get("item_ids").is_some() || value.get("changes").is_some() || value.get("sound").is_some()) {
             return Err(invalid());
         }
         let mut edit: Self = serde_json::from_value(value).map_err(|_| invalid())?;
@@ -205,7 +213,9 @@ impl Edit {
         } else {
             !edit.item_ids.is_empty() && edit.item_ids.len() <= MAX_EDIT_ITEMS
                 && edit.item_ids[0] != 0 && edit.item_ids.windows(2).all(|pair| pair[0] != pair[1])
-                && !edit.changes.is_empty() && edit.changes.iter().all(|(&key, &value)| match value {
+                && (!edit.changes.is_empty() || edit.sound.is_some())
+                && edit.sound.as_ref().is_none_or(sounds::Edit::valid)
+                && edit.changes.iter().all(|(&key, &value)| match value {
                     RuleValue::Flag(_) => !key.is_quantity() && key != RuleKey::Configured,
                     RuleValue::Quantity(amount) => key.is_quantity() && amount <= MAX_QUANTITY,
                 })
@@ -221,6 +231,7 @@ impl Edit {
             && report["pick_rules_revision"].as_str() == Some(self.expected_revision.as_str())
             && report["profile"].as_str() == Some(self.profile.as_str())
             && (self.groups.is_empty() || report["pick_rules_ez"] == true)
+            && (self.sound.is_none() || report["pick_rules_sound_edit"] == true)
     }
 }
 
@@ -238,9 +249,18 @@ pub(crate) fn matches_saved_edit(db: &Connection, character: i64, parameters: &V
     if !edit.groups.is_empty() {
         return Ok(ez::plan(&rows, &edit.groups).is_some_and(|plan| plan.iter().any(|row| row.changed > 0)));
     }
+    if let Some(sound) = edit.sound.as_ref()
+        && !sounds::choices(db, character, &edit.profile)?.is_some_and(|choices| sound.known_choice(&choices))
+    {
+        return Ok(false);
+    }
     let mut different = false;
     for id in edit.item_ids {
         let Ok(index) = rows.binary_search_by_key(&id, |row| row.id) else { return Ok(false) };
+        if let Some(sound) = edit.sound.as_ref() {
+            let Some(has_sound) = rows[index].has_sound else { return Ok(false) };
+            different |= has_sound || matches!(sound, sounds::Edit::Assign { .. });
+        }
         for (&key, &value) in &edit.changes {
             let Some(previous) = rows[index].value(key) else { return Ok(false) };
             different |= previous != value;
@@ -284,7 +304,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         let Some(raw) = raw else {
             let status = if expected.is_some() { "waiting" } else { "unavailable" };
             return Ok(Json(json!({"status":status,"at":null,"fresh":false,"revision":expected,
-                "edit_profile":null,"total":0,"rows":[],"next_offset":null})));
+                "edit_profile":null,"sound_choices":null,"total":0,"rows":[],"next_offset":null})));
         };
         if filter.ez_group.is_some() && !grouped {
             return Err(ApiError(StatusCode::CONFLICT, "EZ item groups are unavailable."));
@@ -317,8 +337,13 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
             }
             row
         }).collect();
+        let edit_profile = edit_profile.filter(|_| fresh);
+        let sound_choices = match edit_profile.as_deref() {
+            Some(profile) => sounds::choices(db, id, profile)?,
+            None => None,
+        };
         Ok(Json(json!({"status":"ready","at":at,"fresh":fresh,"revision":expected,"total":total,
-            "edit_profile":edit_profile.filter(|_| fresh),"rows":page,"next_offset":next_offset})))
+            "edit_profile":edit_profile,"sound_choices":sound_choices,"rows":page,"next_offset":next_offset})))
     }).await
 }
 

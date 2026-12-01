@@ -27,6 +27,8 @@ type Quantity = (typeof quantityColumns)[number];
 type Column = Flag | Quantity;
 type RuleValue = boolean | number;
 type RuleChanges = Partial<Record<Column, RuleValue>>;
+type SoundEdit = { kind: "assign"; id: string } | { kind: "clear" };
+type SoundChoice = { id: string; label: string };
 
 type PickRule = {
   id: number;
@@ -42,6 +44,7 @@ type Page = {
   fresh: boolean;
   revision: string | null;
   edit_profile: string | null;
+  sound_choices?: SoundChoice[] | null;
   total: number;
   rows: PickRule[];
   next_offset: number | null;
@@ -53,13 +56,14 @@ type EditDraft = {
   rows: Map<number, PickRule>;
   changes: Partial<Record<Flag, boolean>>;
   quantities: Partial<Record<Quantity, string>>;
+  sound?: string;
   review: boolean;
 };
 
 type SaveRequest = {
   action: "edit_pick_rules";
   request_id: string;
-  parameters: { profile: string; expected_revision: string; item_ids: number[]; changes: RuleChanges };
+  parameters: { profile: string; expected_revision: string; item_ids: number[]; changes: RuleChanges; sound?: SoundEdit };
 };
 
 function ruleLabel(value: RuleValue | null | undefined) {
@@ -127,7 +131,14 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
     if (value === undefined) invalidQuantity = true;
     else changes.push({ column, value });
   }
-  const changed = changes.some(({ column, value }) => selected.some((row) => row[column] !== value));
+  const soundAvailable = page?.sound_choices != null && selected.every((row) => row.has_sound != null);
+  const chosenSound = page?.sound_choices?.find((choice) => choice.id === draftEdit?.sound);
+  const sound: SoundEdit | undefined = !soundAvailable ? undefined
+    : chosenSound ? { kind: "assign", id: chosenSound.id }
+    : draftEdit?.sound === "clear" ? { kind: "clear" } : undefined;
+  const invalidSound = !!draftEdit?.sound && sound === undefined;
+  const changed = changes.some(({ column, value }) => selected.some((row) => row[column] !== value))
+    || sound?.kind === "assign" || sound?.kind === "clear" && selected.some((row) => row.has_sound === true);
   const pageSelection = page?.rows.filter((row) => !draftEdit?.rows.has(row.id)) ?? [];
 
   useEffect(() => {
@@ -155,7 +166,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
   }
 
   function confirm() {
-    if (!draftEdit?.review || !changed || invalidQuantity || save.blocked) return;
+    if (!draftEdit?.review || !changed || invalidQuantity || invalidSound || save.blocked) return;
     save.submit({
       action: "edit_pick_rules",
       request_id: crypto.randomUUID(),
@@ -164,6 +175,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
         expected_revision: draftEdit.revision,
         item_ids: [...draftEdit.rows.keys()],
         changes: Object.fromEntries(changes.map(({ column, value }) => [column, value])),
+        sound,
       },
     });
     setEditing(null);
@@ -257,21 +269,34 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
                   ...draftEdit, quantities: { ...draftEdit.quantities, [column]: event.target.value }, review: false,
                 })} /></label>;
             })}
+            {(soundAvailable || draftEdit.sound) && <label>Pickup sound{" "}
+              <select value={draftEdit.sound ?? ""} disabled={save.blocked}
+                onChange={(event) => setEditing({ ...draftEdit, sound: event.target.value, review: false })}>
+                <option value="">Keep current</option>
+                {invalidSound && <option value={draftEdit.sound} disabled>Previously selected sound unavailable</option>}
+                {soundAvailable && <option value="clear" disabled={!selected.some((row) => row.has_sound)}>Remove sound</option>}
+                {soundAvailable && page.sound_choices?.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+              </select>
+            </label>}
           </div>
           {invalidQuantity && <p role="alert">Enter a whole quantity from 0 to {quantityLimit.toLocaleString()}.</p>}
+          {invalidSound && <p role="alert">The selected sound is unavailable. Choose a current sound or keep the saved setting.</p>}
           {draftEdit.review ? <>
             <p>Save to {character.name} on {character.server} using {profileLabel(draftEdit.profile)}.
               The receipt confirms the database save. Verify the active filter in phBot before relying on the change.</p>
-            <ul>{selected.map((row) => <li key={row.id}>{itemLabel(row)} ({row.id}) · {changes
-              .filter(({ column, value }) => row[column] !== value)
-              .map(({ column, value }) => `${labels[column]} ${ruleLabel(row[column])} → ${ruleLabel(value)}`)
-              .join(", ") || "No change"}</li>)}</ul>
+            <ul>{selected.map((row) => {
+              const review = changes.filter(({ column, value }) => row[column] !== value)
+                .map(({ column, value }) => `${labels[column]} ${ruleLabel(row[column])} → ${ruleLabel(value)}`);
+              if (sound?.kind === "assign" && chosenSound) review.push(`Sound → ${chosenSound.label}`);
+              if (sound?.kind === "clear" && row.has_sound) review.push("Remove sound");
+              return <li key={row.id}>{itemLabel(row)} ({row.id}) · {review.join(", ") || "No change"}</li>;
+            })}</ul>
             <div className="actions">
-              <Button disabled={save.blocked || !changed || invalidQuantity} onClick={confirm}>Confirm save</Button>
+              <Button disabled={save.blocked || !changed || invalidQuantity || invalidSound} onClick={confirm}>Confirm save</Button>
               <Button variant="outline" onClick={() => setEditing({ ...draftEdit, review: false })}>Cancel review</Button>
             </div>
           </> : <div className="actions">
-            <Button disabled={save.blocked || !changed || invalidQuantity} onClick={() => setEditing({ ...draftEdit, review: true })}>
+            <Button disabled={save.blocked || !changed || invalidQuantity || invalidSound} onClick={() => setEditing({ ...draftEdit, review: true })}>
               Review changes
             </Button>
           </div>}

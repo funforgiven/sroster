@@ -2786,6 +2786,83 @@ class PublisherTests(unittest.TestCase):
             self.assertNotEqual(updated["pick_rules_revision"], initial["pick_rules_revision"])
             self.assertFalse(dispatch({**params, "expected_revision": updated["pick_rules_revision"]}))
 
+    def test_pick_sound_assignment_keeps_paths_local_and_rechecks_saved_values_and_wav_contents(self):
+        import wave
+
+        database = self.root / "Legion_Blade.db3"
+        profile = self.root / "Legion_Blade.Hunt.json"
+        profile.write_text(json.dumps({"Shared Pick Filter": False}))
+        audio = self.root / "private pickup.wav"
+        invalid = self.root / "invalid.wav"
+        invalid.write_bytes(b"not a WAV")
+
+        def write_audio(samples):
+            with wave.open(str(audio), "wb") as wav:
+                wav.setparams((1, 1, 8000, 0, "NONE", "not compressed"))
+                wav.writeframes(samples)
+
+        write_audio(b"\x80\x81")
+        connection = sqlite3.connect(database)
+        self.addCleanup(connection.close)
+        connection.executescript("""
+            CREATE TABLE pickfilter(id INTEGER PRIMARY KEY, name TEXT, type TEXT, level INTEGER,
+                tid1 INTEGER, tid2 INTEGER, tid3 INTEGER, rare BOOLEAN, pick BOOLEAN, pet BOOLEAN,
+                sell BOOLEAN, store BOOLEAN, storeguild BOOLEAN, sound TEXT);
+            INSERT INTO pickfilter(id,pick,sound) VALUES
+                (18,0,'private original.wav'),(22,1,''),(30,1,NULL);
+        """)
+        target = {"server": "Legion", "name": "Blade"}
+        config = {**self.config, "pick_rule_characters": [target],
+                  "command_characters": [{**target, "settings": ["pick_rules"], "pick_rule_sound_files": {
+                      "Rare pickup": audio.name, "Invalid": invalid.name, "Missing": "missing.wav",
+                  }}]}
+        me = self.plugin.get_character_data()
+        self.plugin.get_profile.return_value = "Hunt"
+        scope = self.plugin.event_scope(config, me["server"], me["name"], me["account_id"])
+        self.plugin.active_game_frame = (scope, int(time.time()))
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        revision = self.plugin.character_rules_revision(session, "pick-rules", self.plugin.read_pick_rules("Legion", "Blade"))
+        [(choice_id, label, path)] = self.plugin.local_pick_sounds(config, me, session, "Hunt")
+        self.assertEqual((label, path), ("Rare pickup", audio.resolve()))
+        self.assertNotEqual(next(self.plugin.local_pick_sounds(config, me, session, "Other"))[0], choice_id)
+        params = {"profile": "Hunt", "expected_revision": revision, "item_ids": [18, 22],
+                  "changes": {"pick": True}, "sound": {"kind": "assign", "id": choice_id}}
+
+        def dispatch(changes):
+            return self.plugin.change_pick_rules(config, me, {"parameters": changes,
+                "_local_session": (scope, self.plugin.game_epoch)})
+
+        with patch.object(self.plugin.phBot, "get_config_path", create=True, return_value=str(profile)), \
+             patch.object(self.plugin, "post") as post:
+            data = self.plugin.collect(me)
+            data["bot_controls"] = True
+            self.plugin.publish(config, data, {}, protection=(str(profile), profile.name))
+            self.assertTrue(data["pick_rules_sound_edit"])
+            self.assertNotIn("sound_catalog", data)
+            frame = next(call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "pick-rules")
+            self.assertEqual(frame["sound_catalog"], {"profile":"Hunt", "choices":[{"id":choice_id, "label":label}]})
+            self.assertNotIn(audio.name, json.dumps(frame))
+            self.assertNotIn("private original.wav", json.dumps(frame))
+            self.assertIs(frame["rows"][1]["has_sound"], False)
+            self.assertFalse(dispatch({**params, "sound": {"kind": "assign", "id": choice_id, "path": str(audio)}}))
+            self.assertFalse(dispatch({**params, "item_ids": [18, 30]}))
+            connection.execute("UPDATE pickfilter SET sound='private changed.wav' WHERE id=18")
+            connection.commit()
+            self.assertFalse(dispatch(params))
+            connection.execute("UPDATE pickfilter SET sound='private original.wav' WHERE id=18")
+            connection.commit()
+            write_audio(b"\x80\x80")
+            self.assertFalse(dispatch(params))
+            write_audio(b"\x80\x81")
+            self.assertTrue(dispatch(params))
+            self.assertEqual(connection.execute("SELECT id,pick,sound FROM pickfilter ORDER BY id").fetchall(),
+                             [(18, 1, str(path)), (22, 1, str(path)), (30, 1, None)])
+            after = self.plugin.character_rules_revision(session, "pick-rules", self.plugin.read_pick_rules("Legion", "Blade"))
+            clear = {"profile":"Hunt", "expected_revision":after, "item_ids":[18], "sound":{"kind":"clear"}}
+            self.assertTrue(dispatch(clear))
+            self.assertEqual(connection.execute("SELECT id,pick,sound FROM pickfilter ORDER BY id").fetchall(),
+                             [(18, 1, ""), (22, 1, str(path)), (30, 1, None)])
+
     def test_ez_pick_rules_apply_all_matched_rows_and_keep_other_rules_and_columns(self):
         classify = self.plugin.pick_rule_ez_group
         self.assertEqual(classify(3, 11, 3, "ITEM_MALL_DSTAB_HP"), "tablets")

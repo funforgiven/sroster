@@ -2127,6 +2127,7 @@ PICK_RULE_LIMIT = 40_000
 CHARACTER_RULE_BYTES = 8 * 1024 * 1024
 PICK_RULE_EDIT_LIMIT = 100
 PICK_RULE_QUANTITY_LIMIT = 100_000
+PICK_RULE_SOUND_BYTES = 16 * 1024 * 1024
 PICK_RULE_EZ_COLUMNS = ("pick", "pet_pick", "sell", "store", "store_guild")
 PICK_RULE_COLUMNS = {
     "pick": "pick", "pet_pick": "pet", "sell": "sell", "store": "store", "store_guild": "storeguild",
@@ -2208,14 +2209,20 @@ def read_pick_rules(server, name):
     return read_character_rules(server, name, project_pick_rules)
 
 
+class PickRuleRows(list):
+    # The local digest binds edits to exact saved sounds while the wire list reports presence.
+    sound_digest = None
+
+
 def project_pick_rules(db):
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pickfilter'").fetchone() is None:
         return None
     schema = {column[1] for column in db.execute("PRAGMA table_info(pickfilter)")}
     optional = {key: column for key, column in PICK_RULE_EDIT_COLUMNS.items()
                 if key not in PICK_RULE_EZ_COLUMNS and column in schema}
-    if "sound" in schema:
-        optional["has_sound"] = "CASE WHEN typeof(sound)='text' THEN length(sound)>0 END"
+    sounds = "sound" in schema
+    if sounds:
+        optional["has_sound"] = "CASE WHEN typeof(sound)='text' AND length(sound)<=512 THEN sound END"
     projection = ",".join(["id", "CASE WHEN length(name)<=120 THEN name END",
                            "CASE WHEN length(type)<=120 THEN type END",
                            "level", "tid1", "tid2", "tid3", "rare", "pick", "pet", "sell", "store", "storeguild",
@@ -2225,7 +2232,8 @@ def project_pick_rules(db):
     ).fetchall()
     if len(records) > PICK_RULE_LIMIT:
         return None
-    rows = []
+    rows = PickRuleRows()
+    sound_digest = hashlib.sha256() if sounds else None
     previous = 0
     for item_id, label, code, level, tid1, tid2, tid3, rare, pick, pet, sell, store, guild, *extra in records:
         if social_int(item_id, previous + 1, 2**32 - 1) is None:
@@ -2240,7 +2248,12 @@ def project_pick_rules(db):
         if group is not None:
             row["ez_group"] = group
         for key, value in zip(optional, extra):
-            decoded = social_int(value, 0, 2**32 - 1) if key in PICK_RULE_QUANTITIES else social_flag(value)
+            if key == "has_sound":
+                decoded = bool(value) if isinstance(value, str) else None
+                if decoded:
+                    sound_digest.update(payload_bytes([item_id, value]))
+            else:
+                decoded = social_int(value, 0, 2**32 - 1) if key in PICK_RULE_QUANTITIES else social_flag(value)
             if decoded is not None:
                 row[key] = decoded
         rows.append(row)
@@ -2249,13 +2262,17 @@ def project_pick_rules(db):
         for row in rows:
             for key in optional:
                 row.pop(key, None)
+    elif sound_digest is not None:
+        rows.sound_digest = sound_digest.hexdigest()
     return rows
 
 
 def character_rules_revision(session, route, rows):
     encoded = payload_bytes(rows) if rows is not None else b""
     if encoded and len(encoded) <= CHARACTER_RULE_BYTES - 2048:
-        return mastery_revision(session, route, hashlib.sha256(encoded).hexdigest())
+        digest = hashlib.sha256(encoded).hexdigest()
+        private_sound = getattr(rows, "sound_digest", None)
+        return mastery_revision(session, route, [digest, private_sound] if private_sound is not None else digest)
     return None
 
 
@@ -2278,7 +2295,7 @@ def pick_rule_edit_groups(groups):
     return edits
 
 
-def pick_rule_batches(rows, params):
+def pick_rule_batches(rows, params, sound_path=None):
     if "groups" in params:
         groups = pick_rule_edit_groups(params["groups"])
         if groups is None:
@@ -2290,10 +2307,11 @@ def pick_rule_batches(rows, params):
                 observed[group].append(row)
         selected = [(observed[group], changes) for group, changes in groups.items()]
     else:
-        ids, changes = params["item_ids"], params["changes"]
+        ids, changes = params["item_ids"], params.get("changes", {})
         if (not isinstance(ids, list) or not 1 <= len(ids) <= PICK_RULE_EDIT_LIMIT
                 or any(social_int(item, 1, 2**32 - 1) is None for item in ids) or len(set(ids)) != len(ids)
-                or not isinstance(changes, dict) or not changes or not changes.keys() <= PICK_RULE_EDIT_COLUMNS.keys()
+                or not isinstance(changes, dict) or not (changes or sound_path is not None)
+                or not changes.keys() <= PICK_RULE_EDIT_COLUMNS.keys()
                 or any((social_int(value, 0, PICK_RULE_QUANTITY_LIMIT) is None if key in PICK_RULE_QUANTITIES
                         else type(value) is not bool) for key, value in changes.items())):
             return None
@@ -2306,13 +2324,20 @@ def pick_rule_batches(rows, params):
     for matching, changes in selected:
         if not matching or any(row.get(key) is None for row in matching for key, _ in changes):
             return None
-        ids = [row["id"] for row in matching if any(row[key] != value for key, value in changes)]
+        if sound_path is not None and any(row.get("has_sound") is None for row in matching):
+            return None
+        ids = [row["id"] for row in matching if any(row[key] != value for key, value in changes)
+               or sound_path is not None and (sound_path or row["has_sound"])]
         if ids:
+            if sound_path is not None:
+                changes += (("sound", sound_path),)
             batches.append((ids, changes))
     return batches
 
 
-def save_pick_rules(source, session, params):
+def save_pick_rules(source, session, params, sound_path=None):
+    if ("sound" in params) != (sound_path is not None) or ("groups" in params and sound_path is not None):
+        return False
     try:
         import sqlite3
     except ImportError:
@@ -2327,13 +2352,13 @@ def save_pick_rules(source, session, params):
             revision = character_rules_revision(session, "pick-rules", rows)
             if rows is None or revision is None or revision != params["expected_revision"]:
                 return False
-            batches = pick_rule_batches(rows, params)
+            batches = pick_rule_batches(rows, params, sound_path)
             if not batches:
                 return False
             for ids, changes in batches:
-                names = [PICK_RULE_EDIT_COLUMNS[key] for key, _ in changes]
+                names = ["sound" if key == "sound" else PICK_RULE_EDIT_COLUMNS[key] for key, _ in changes]
                 assignments = ",".join(name + "=?" for name in names)
-                values = tuple(int(value) for _, value in changes)
+                values = tuple(value if key == "sound" else int(value) for key, value in changes)
                 for start in range(0, len(ids), PICK_RULE_EDIT_LIMIT):
                     page = tuple(ids[start:start + PICK_RULE_EDIT_LIMIT])
                     markers = ",".join("?" for _ in page)
@@ -4073,6 +4098,13 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         if empty:
             data["stall_empty_item_maps"] = empty
     pick_rules.observe(config, data, scope, profile)
+    data.pop("pick_rules_sound_edit", None)
+    pick_sound_catalog = None
+    if data.get("pick_rules_edit") is True and any("has_sound" in row for row in pick_rules.snapshot[1]):
+        data["pick_rules_sound_edit"] = True
+        choices = [{"id": token, "label": label} for token, label, _ in
+                   local_pick_sounds(config, data, data["game_session"], data["profile"])]
+        pick_sound_catalog = {"sound_catalog": {"profile": data["profile"], "choices": choices}}
     data.pop("pick_rules_ez", None)
     if pick_rules_vsro and "pick_rules_revision" in data:
         data["pick_rules_ez"] = True
@@ -4199,7 +4231,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 last_quest_catalog = (identity, now + 300)
             except (OSError, ValueError):
                 last_quest_catalog = None
-    pick_rules.send(config, envelope, scope[-1])
+    pick_rules.send(config, envelope, scope[-1], pick_sound_catalog)
     town_buy.send(config, envelope, scope[-1])
     trade_items.send(config, envelope, scope[-1])
     stall_rules.send(config, envelope, scope[-1])
@@ -5068,7 +5100,9 @@ def change_pick_rules(config, me, cmd):
         if (params.keys() != {"profile", "expected_revision", "groups"}
                 or not (me.get("locale") == VSRO or optional_read("get_locale") == VSRO)):
             return False
-    elif params.keys() != {"profile", "expected_revision", "item_ids", "changes"}:
+    elif (not {"profile", "expected_revision", "item_ids"} <= params.keys()
+          or not params.keys() <= {"profile", "expected_revision", "item_ids", "changes", "sound"}
+          or not ("changes" in params or "sound" in params)):
         return False
     profile = params["profile"]
     if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold() or get_profile() != profile:
@@ -5076,8 +5110,20 @@ def change_pick_rules(config, me, cmd):
     saved = read_native_profile(optional_read("get_config_path"), profile_filename(me, profile))
     if not can_edit_pick_rules(config, me, saved):
         return False
+    session = game_session_id(game_epoch)
+    sound_path = None
+    if "sound" in params:
+        sound = params["sound"]
+        if sound == {"kind": "clear"}:
+            sound_path = ""
+        elif (isinstance(sound, dict) and sound.keys() == {"kind", "id"} and sound["kind"] == "assign"
+              and isinstance(sound["id"], str) and re.fullmatch(r"[a-f0-9]{64}", sound["id"])):
+            sound_path = next((str(path) for token, _, path in local_pick_sounds(config, me, session, profile)
+                               if token == sound["id"]), None)
+        if sound_path is None:
+            return False
     source = character_db_path(me["server"], me["name"])
-    if source is None or not save_pick_rules(source, game_session_id(game_epoch), params):
+    if source is None or not save_pick_rules(source, session, params, sound_path):
         return False
     pick_rules.dirty.set()
     next_report = 0
@@ -5605,19 +5651,24 @@ def materialize_training_script(payload):
     return path
 
 
-def read_local_training_script(filename, quest=False, lure=False):
+def configured_local_path(filename, suffix):
     if (not isinstance(filename, str) or not 1 <= len(filename) <= 1024 or "\0" in filename
             or filename.startswith(("//", "\\\\"))):
         return None
+    path = Path(filename)
+    if path.suffix.lower() != suffix or (path.drive and not path.is_absolute()):
+        return None
+    path = CONFIG.parent / path
+    if not stat.S_ISREG(path.lstat().st_mode):
+        return None
+    path = path.resolve(strict=True)
+    return None if str(path).startswith(("//", "\\\\")) else path
+
+
+def read_local_training_script(filename, quest=False, lure=False):
     try:
-        path = Path(filename)
-        if path.suffix.lower() != ".txt" or (path.drive and not path.is_absolute()):
-            return None
-        path = CONFIG.parent / path
-        if not stat.S_ISREG(path.lstat().st_mode):
-            return None
-        path = path.resolve(strict=True)
-        if str(path).startswith(("//", "\\\\")):
+        path = configured_local_path(filename, ".txt")
+        if path is None:
             return None
         with path.open("rb") as source:
             info = os.fstat(source.fileno())
@@ -5648,7 +5699,7 @@ def read_local_training_script(filename, quest=False, lure=False):
         return None
 
 
-def local_script_choices(config, me, session, profile, setting, files_key, quest=False, lure=False):
+def configured_local_choices(config, me, setting, files_key):
     choices = {}
     for entry in config.get("command_characters") or []:
         if not matches([entry], me) or not isinstance(entry.get("settings"), list) or setting not in entry["settings"]:
@@ -5661,8 +5712,12 @@ def local_script_choices(config, me, session, profile, setting, files_key, quest
                 break
             if valid_label(label) and label.strip() == label:
                 choices.setdefault(label, filename)
-    for label in sorted(choices, key=str.casefold):
-        selected = read_local_training_script(choices[label], quest, lure)
+    return sorted(choices.items(), key=lambda item: item[0].casefold())
+
+
+def local_script_choices(config, me, session, profile, setting, files_key, quest=False, lure=False):
+    for label, filename in configured_local_choices(config, me, setting, files_key):
+        selected = read_local_training_script(filename, quest, lure)
         if selected is not None:
             path, digest = selected
             if quest and len(str(path)) > 1024 or lure and not valid_label(str(path), 1024):
@@ -5682,6 +5737,48 @@ def local_quest_scripts(config, me, session, profile):
 
 def local_lure_scripts(config, me, session, profile):
     return local_script_choices(config, me, session, profile, "lure_script", "lure_script_files", lure=True)
+
+
+def valid_wave_file(raw):
+    if len(raw) < 44 or raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
+        return False
+    end = int.from_bytes(raw[4:8], "little") + 8
+    if end > len(raw):
+        return False
+    offset = 12
+    fmt, data = False, False
+    while offset + 8 <= end:
+        chunk = raw[offset:offset + 4]
+        size = int.from_bytes(raw[offset + 4:offset + 8], "little")
+        offset += 8
+        if size > end - offset:
+            return False
+        fmt |= chunk == b"fmt " and size >= 16
+        data |= chunk == b"data" and size > 0
+        if fmt and data:
+            return True
+        offset += size + size % 2
+    return False
+
+
+def local_pick_sounds(config, me, session, profile):
+    for label, filename in configured_local_choices(config, me, "pick_rules", "pick_rule_sound_files"):
+        try:
+            path = configured_local_path(filename, ".wav")
+            if path is None or not valid_label(str(path), 512):
+                continue
+            with path.open("rb") as source:
+                info = os.fstat(source.fileno())
+                if not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= PICK_RULE_SOUND_BYTES:
+                    continue
+                raw = source.read(PICK_RULE_SOUND_BYTES + 1)
+            if len(raw) > PICK_RULE_SOUND_BYTES or not valid_wave_file(raw):
+                continue
+        except (OSError, ValueError, RuntimeError):
+            continue
+        token = mastery_revision(session, "local-pick-sound:" + profile,
+                                 [label, str(path), hashlib.sha256(raw).hexdigest()])
+        yield token, label, path
 
 
 def prepare_lure_script(config, me, command, saved, session):

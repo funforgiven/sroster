@@ -525,6 +525,12 @@ CREATE TABLE IF NOT EXISTS pick_rule_frames (
     rules TEXT NOT NULL CHECK(json_type(rules)='array')
 );
 
+CREATE TABLE IF NOT EXISTS pick_rule_sound_catalogs (
+    character INTEGER PRIMARY KEY REFERENCES pick_rule_frames(character) ON DELETE CASCADE,
+    profile TEXT NOT NULL,
+    choices TEXT NOT NULL CHECK(json_valid(choices))
+);
+
 CREATE TABLE IF NOT EXISTS town_buy_frames (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
     installation INTEGER NOT NULL REFERENCES sroster_installation(id),
