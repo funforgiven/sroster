@@ -93,7 +93,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         l.elapsed AS level_elapsed,d.source AS drop_source,d.category AS drop_category,d.facts AS drop_facts
         FROM character_events e LEFT JOIN character_level_times l ON l.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         WHERE e.id IN events ORDER BY e.id", &["drop_facts"]),
-    ("native_console_log", "SELECT n.character,n.at,n.category,n.kind,n.amount,n.x,n.y,n.label,n.sp
+    ("native_console_log", "SELECT n.character,n.at,n.category,n.kind,n.amount,n.x,n.y,n.label,n.sp,n.version,n.python_version
         FROM native_console_log n JOIN owned c ON c.id=n.character AND c.installation_id=n.installation AND c.account_id IS n.account
         JOIN sroster_installation i ON i.id=n.installation AND i.revoked_at IS NULL
         WHERE n.owner=?1 AND n.at>=unixepoch()-86400 ORDER BY n.id", &[]),

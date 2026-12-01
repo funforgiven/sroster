@@ -92,7 +92,7 @@ An explicit selection binds the Sroster HTTPS connection to the adapter and addr
 
 ### Enable phBot Console logs
 
-Add a `native_log_characters` array to `Config/Sroster.json` with the exact `server` and `name` of each telemetry-selected character. In **Console → Log → Show**, enable **phBot log**. The publisher sends typed Gold and Walking entries from new lines only. Raw log text stays on the machine. The Console honors the character’s current friend grants. [Console log contract](docs/api.md#phbot-console-log)
+Add a `native_log_characters` array to `Config/Sroster.json` with the exact `server` and `name` of each telemetry-selected character. In **Console → Log → Show**, enable **phBot log**. The publisher sends recognized gold, walking, progression, town, and plugin lifecycle entries from new lines. The Console honors the character’s current friend grants. To show an embedded plugin’s name in its lifecycle entries, add its display name to the optional `native_log_plugin_names` array in `Config/Sroster.json`. Names matching a `.py` file in phBot’s `Plugins` folder are discovered locally. Raw log text stays on the machine. [Console log contract](docs/api.md#phbot-console-log)
 
 ### Enable encrypted incoming chat
 

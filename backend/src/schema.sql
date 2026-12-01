@@ -247,7 +247,9 @@ CREATE TABLE IF NOT EXISTS native_console_log (
     x INTEGER,
     y INTEGER,
     label TEXT,
-    sp INTEGER
+    sp INTEGER,
+    version TEXT,
+    python_version TEXT
 );
 CREATE INDEX IF NOT EXISTS console_log_by_character ON native_console_log(character, id DESC);
 CREATE INDEX IF NOT EXISTS console_log_by_time ON native_console_log(at);

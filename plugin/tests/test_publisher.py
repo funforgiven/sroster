@@ -845,6 +845,35 @@ class PublisherTests(unittest.TestCase):
             append(b"[09:25:18] Script: Walking to 11, 12\n")
             self.assertIsNone(read(200, False))
 
+    def test_console_plugin_lifecycle_checks_the_reporter_and_resolves_known_names(self):
+        logs = self.root / "Log"
+        logs.mkdir()
+        plugins = self.root / "Plugins"
+        plugins.mkdir()
+        (plugins / "DiskPlugin.py").write_text("# Local filename fixture")
+        path = logs / "Legion_Blade_Log.txt"
+        path.write_bytes(b"")
+        reader = self.plugin.GoldLog()
+        report = {"at": 100, "server": "Legion", "name": "Blade"}
+        with patch.object(self.plugin, "CONFIG", self.root / "Config" / "Sroster.json"):
+            self.assertIsNone(reader.read(str(logs), "fixture", 1, report, console=True))
+            with path.open("ab") as stream:
+                stream.write(b"[09:25:01] Plugin: [DiskPlugin] v1.2.03 loaded (Python 3.8.10)\n"
+                             b"[09:25:02] Plugin: [Embedded Agent] Connected for legion/BLADE\n"
+                             b"[09:25:03] Plugin: [Unknown] Connected for Other/Blade\n"
+                             b"[09:25:04] Plugin: [Unknown] Connected for Legion/Another\n"
+                             b"[09:25:05] Plugin: [Unknown] v1.0 loaded (Python v3.8.10)\n"
+                             b"[09:25:06] Plugin: [Invalid/Path] v1.0 loaded (Python 3.8.10)\n"
+                             b"[09:25:07] Plugin: [DiskPlugin] v1.0 loaded (unqualified runtime)\n"
+                             b"[09:25:08] Plugin: [DiskPlugin] Arbitrary message\n")
+            result = reader.read(str(logs), "fixture", 1, {**report, "at": 120}, console=True,
+                                 plugin_names=["Embedded Agent"])
+        self.assertEqual(result, {"native_log": [
+            {"kind": "plugin_loaded", "label": "DiskPlugin", "version": "1.2.03", "python_version": "3.8.10"},
+            {"kind": "plugin_connected", "label": "Embedded Agent"},
+            {"kind": "plugin_loaded", "label": None, "version": "1.0", "python_version": "3.8.10"},
+        ]})
+
     def test_saved_profile_exports_only_cataloged_gameplay_scalars_from_the_active_file(self):
         fields = json.loads((Path(__file__).resolve().parents[2]/"backend/src/protection-fields.json").read_text())
         existing = {key for names in self.plugin.PROTECTION_FIELDS.values() for key in names}

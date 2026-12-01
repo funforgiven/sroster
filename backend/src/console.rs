@@ -118,20 +118,21 @@ pub async fn list(
         WHERE {VISIBLE} AND (?2 IS NULL OR c.id=?2)
     ), activity AS (
         SELECT e.id*2 AS sequence,e.at,c.id,c.name,c.server,'event' AS source,e.kind,e.label,e.amount,e.previous,NULL AS status,t.elapsed,
-               NULL AS category,NULL AS x,NULL AS y,NULL AS sp
+               NULL AS category,NULL AS x,NULL AS y,NULL AS sp,NULL AS version,NULL AS python_version
         FROM visible c JOIN character_events e ON e.character=c.id
         LEFT JOIN character_level_times t ON t.event=e.id
         WHERE ?3 AND (c.owned OR e.account IS c.account_id) AND e.at>=unixepoch()-86400
           AND e.private_owner IS NULL AND e.kind NOT IN ('bot_start','bot_stop','no_progress')
         UNION ALL
         SELECT g.rowid*2+1,coalesce(g.completed,g.created),c.id,c.name,c.server,'command',g.action,NULL,NULL,NULL,
-        {RECEIPT_STATUS},NULL,NULL,NULL,NULL,NULL
+        {RECEIPT_STATUS},NULL,NULL,NULL,NULL,NULL,NULL,NULL
         FROM visible c JOIN gameplay_commands g ON g.target=c.id LEFT JOIN command_accounts a ON a.command=g.id
         WHERE ?4 AND (c.owned OR (a.command IS NOT NULL AND a.account IS c.account_id))
           AND (NOT {SHARED_PICK_RECEIPT} OR (c.owned AND g.actor=?1))
           AND coalesce(g.completed,g.created)>=unixepoch()-86400
         UNION ALL
-        SELECT n.id-4503599627370496,n.at,c.id,c.name,c.server,'log',n.kind,n.label,n.amount,NULL,NULL,NULL,n.category,n.x,n.y,n.sp
+        SELECT n.id-4503599627370496,n.at,c.id,c.name,c.server,'log',n.kind,n.label,n.amount,NULL,NULL,NULL,
+            n.category,n.x,n.y,n.sp,n.version,n.python_version
         FROM visible c JOIN native_console_log n ON n.character=c.id AND n.owner=c.owner_id
             AND n.installation=c.installation_id AND n.account IS c.account_id
         JOIN sroster_installation i ON i.id=n.installation AND i.revoked_at IS NULL
@@ -152,6 +153,8 @@ pub async fn list(
                 row["x"] = json!(r.get::<_,Option<i64>>(13)?);
                 row["y"] = json!(r.get::<_,Option<i64>>(14)?);
                 if let Some(sp) = r.get::<_,Option<i64>>(15)? { row["sp"] = json!(sp); }
+                if let Some(version) = r.get::<_,Option<String>>(16)? { row["version"] = json!(version); }
+                if let Some(python) = r.get::<_,Option<String>>(17)? { row["python_version"] = json!(python); }
             }
             Ok(row)
         })?;
@@ -232,13 +235,18 @@ mod tests {
             {"kind":"mastery_level_up","label":"Cold","amount":112},
             {"kind":"skill_level_up"},
             {"kind":"return_to_town_plugin"},
-            {"kind":"town_loaded"}
+            {"kind":"town_loaded"},
+            {"kind":"plugin_loaded","label":"DiskPlugin","version":"1.2.03","python_version":"3.8.10"},
+            {"kind":"plugin_connected"}
         ]);
         assert_eq!(publish(at + 2, progress.clone()).await, 204);
         assert_eq!(publish(at + 2, progress).await, 204);
         assert_eq!(publish(at + 3, json!([{"kind":"character_level_up","text":"unqualified log text"}])).await, 204);
         assert_eq!(publish(at + 4, json!([{"kind":"experience_gain","amount":5,"sp":9007199254740992i64}])).await, 204);
         assert_eq!(publish(at + 5, json!([{"kind":"skill_level_up","label":"Invalid\nlabel"}])).await, 204);
+        assert_eq!(publish(at + 6, json!([{"kind":"plugin_connected","label":"relative/path"}])).await, 204);
+        assert_eq!(publish(at + 7, json!([{"kind":"plugin_loaded","version":"1.2-preview","python_version":"3.8.10"}])).await, 204);
+        assert_eq!(publish(at + 8, json!([{"kind":"plugin_connected","server":"Legion","name":"Another"}])).await, 204);
         let activity = read(&friend, "/api/console?source=log&log_categories=experience,skills").await.1;
         let activity = activity["events"].as_array().unwrap();
         assert_eq!(activity.len(), 4);
@@ -254,6 +262,15 @@ mod tests {
         assert_eq!(town.len(), 2);
         assert_eq!(town[0]["kind"], "town_loaded");
         assert_eq!(town[1]["kind"], "return_to_town_plugin");
+        let plugins = read(&friend, "/api/console?source=log&log_categories=plugins").await.1;
+        let plugins = plugins["events"].as_array().unwrap();
+        assert_eq!(plugins.len(), 2);
+        assert_eq!(plugins[0]["kind"], "plugin_connected");
+        assert!(plugins[0]["label"].is_null());
+        assert!(plugins[0].get("version").is_none());
+        assert_eq!(plugins[1]["label"], "DiskPlugin");
+        assert_eq!(plugins[1]["version"], "1.2.03");
+        assert_eq!(plugins[1]["python_version"], "3.8.10");
         app.db(|db| {
             let latest: String = db.query_row("SELECT latest FROM sroster_character WHERE id=1", [], |r| r.get(0))?;
             assert!(!latest.contains("native_log"));

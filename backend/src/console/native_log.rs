@@ -38,6 +38,8 @@ enum Line {
     SkillLevelUp { label: Option<String> },
     ReturnToTownPlugin {},
     TownLoaded {},
+    PluginLoaded { label: Option<String>, version: String, python_version: String },
+    PluginConnected { label: Option<String> },
 }
 
 #[derive(Default)]
@@ -49,6 +51,8 @@ struct Fields {
     y: Option<i32>,
     label: Option<String>,
     sp: Option<i64>,
+    version: Option<String>,
+    python_version: Option<String>,
 }
 
 impl Fields {
@@ -59,6 +63,22 @@ impl Fields {
 
 fn native_name(label: Option<&str>) -> bool {
     label.is_none_or(|name| crate::telemetry::label(name, 120))
+}
+
+fn plugin_name(label: Option<&str>) -> bool {
+    label.is_none_or(|name| {
+        let bytes = name.as_bytes();
+        bytes.len() <= 64 && bytes.first().is_some_and(u8::is_ascii_alphabetic)
+            && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+            && bytes.iter().all(|b| b.is_ascii_alphanumeric() || b" ._-".contains(b))
+    })
+}
+
+fn dotted_version(value: &str) -> bool {
+    let mut parts = value.split('.');
+    (2..=4).contains(&parts.clone().count()) && parts.all(|part| {
+        (1..=5).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
+    })
 }
 
 impl Line {
@@ -79,6 +99,11 @@ impl Line {
                 Fields { label, ..Fields::new("skills", "skill_level_up") },
             Self::ReturnToTownPlugin {} => Fields::new("town", "return_to_town_plugin"),
             Self::TownLoaded {} => Fields::new("other", "town_loaded"),
+            Self::PluginLoaded { label, version, python_version }
+                if plugin_name(label.as_deref()) && dotted_version(&version) && dotted_version(&python_version) =>
+                Fields { label, version: Some(version), python_version: Some(python_version), ..Fields::new("plugins", "plugin_loaded") },
+            Self::PluginConnected { label } if plugin_name(label.as_deref()) =>
+                Fields { label, ..Fields::new("plugins", "plugin_connected") },
             _ => return None,
         })
     }
@@ -94,11 +119,12 @@ pub(crate) fn record(db: &Connection, character: i64, owner: i64, installation: 
         .collect::<Option<Vec<_>>>() else {
         return Ok(());
     };
-    let mut insert = db.prepare_cached("INSERT INTO native_console_log(character,owner,installation,account,at,category,kind,amount,x,y,label,sp)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?;
+    let mut insert = db.prepare_cached("INSERT INTO native_console_log(
+        character,owner,installation,account,at,category,kind,amount,x,y,label,sp,version,python_version)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)")?;
     for line in lines {
         insert.execute(params![character, owner, installation, account, at, line.category, line.kind,
-            line.amount, line.x, line.y, line.label, line.sp])?;
+            line.amount, line.x, line.y, line.label, line.sp, line.version, line.python_version])?;
     }
     db.execute("DELETE FROM native_console_log WHERE character=?1 AND id < (
         SELECT id FROM native_console_log WHERE character=?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",

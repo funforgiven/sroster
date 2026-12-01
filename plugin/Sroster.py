@@ -4030,6 +4030,22 @@ def console_skill_name(report, raw, mastery=False):
     return name if name and name in names else None
 
 
+def console_plugin_name(raw, configured):
+    name = raw.decode("ascii")
+    if isinstance(configured, list) and name in configured:
+        return name
+    # Disk plugins can expose their filenames. Embedded plugin labels may require explicit approval.
+    directory = CONFIG.parent.parent / "Plugins"
+    path = directory / (name + ".py")
+    try:
+        if (not directory.is_symlink() and not path.is_symlink() and path.is_file()
+                and path.resolve(strict=True).parent == directory.resolve(strict=True)):
+            return name
+    except (OSError, RuntimeError):
+        pass
+    return None
+
+
 class GoldLog:
     """Tail the active character's log for typed gold evidence and optional Console entries."""
     timestamp = rb"\[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] "
@@ -4044,6 +4060,10 @@ class GoldLog:
     skill = re.compile(timestamp + bracketed_name + rb" has been leveled up")
     return_plugin = re.compile(timestamp + rb"Returning to town due to plugin")
     town_loaded = re.compile(timestamp + rb"Town: Loaded")
+    plugin_prefix = timestamp + rb"Plugin: \[([A-Za-z][A-Za-z0-9 ._-]{0,62}[A-Za-z0-9]|[A-Za-z])\] "
+    plugin_version = rb"(\d{1,5}(?:\.\d{1,5}){1,3})"
+    plugin_loaded = re.compile(plugin_prefix + rb"v" + plugin_version + rb" loaded \(Python v?" + plugin_version + rb"\)")
+    plugin_connected = re.compile(plugin_prefix + rb"Connected for ([^/\r\n]{1,480})/([^/\r\n]{1,480})")
     limit = 128 * 1024
     max_console_batch = 64
     max_console_amount = (1 << 53) - 1
@@ -4060,7 +4080,7 @@ class GoldLog:
         stream.seek(max(0, offset - 64))
         return hashlib.sha256(stream.read(min(64, offset))).digest()
 
-    def gameplay_line(self, line, report):
+    def gameplay_line(self, line, report, plugin_names):
         match = self.walk.fullmatch(line)
         if match:
             x, y = map(int, match.groups())
@@ -4086,9 +4106,23 @@ class GoldLog:
             return {"kind": "return_to_town_plugin"}
         if self.town_loaded.fullmatch(line):
             return {"kind": "town_loaded"}
+        match = self.plugin_loaded.fullmatch(line)
+        if match:
+            name, version, python = match.groups()
+            return {"kind": "plugin_loaded", "label": console_plugin_name(name, plugin_names),
+                    "version": version.decode("ascii"), "python_version": python.decode("ascii")}
+        match = self.plugin_connected.fullmatch(line)
+        if match:
+            name, server, character = match.groups()
+            try:
+                reporter = (server.decode("utf-8").casefold(), character.decode("utf-8").casefold())
+            except UnicodeDecodeError:
+                return None
+            if reporter == (report["server"].casefold(), report["name"].casefold()):
+                return {"kind": "plugin_connected", "label": console_plugin_name(name, plugin_names)}
         return None
 
-    def read(self, directory, scope, epoch, report, console=False):
+    def read(self, directory, scope, epoch, report, console=False, plugin_names=None):
         server, name = report["server"], report["name"]
         at = report["at"]
         capture = console and self.console
@@ -4151,7 +4185,7 @@ class GoldLog:
                         if entries is not None and amount <= self.max_console_amount:
                             entries.append({"kind": "gold_pickup", "amount": amount})
                     elif entries is not None:
-                        entry = self.gameplay_line(line, report)
+                        entry = self.gameplay_line(line, report, plugin_names)
                         if entry is not None:
                             entries.append(entry)
                 result = {}
@@ -4180,7 +4214,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         return
     if log_source is not None:
         console_log = matches(config.get("native_log_characters"), data)
-        evidence = gold_log.read(log_source[0], scope, log_source[1], data, console=console_log)
+        evidence = gold_log.read(log_source[0], scope, log_source[1], data, console=console_log,
+                                 plugin_names=config.get("native_log_plugin_names"))
         if evidence is not None:
             data.update(evidence)
     catalog = read_quest_catalog(config, data["server"], data.get("activity", {}).get("quests"))

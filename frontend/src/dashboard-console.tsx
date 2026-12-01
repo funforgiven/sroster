@@ -11,7 +11,7 @@ type Entry =
   | (HistoryEvent & { source: "event" })
   | { id: number; at: number; character: string; source: "log"; kind: string;
       category: string; amount: number | null; x: number | null; y: number | null;
-      label: string | null; sp?: number }
+      label: string | null; sp?: number; version?: string; python_version?: string }
   | {
       id: number;
       at: number;
@@ -64,6 +64,8 @@ function message(e: Entry) {
     if (e.kind === "skill_level_up") return `${e.label ?? "Skill"} leveled up`;
     if (e.kind === "return_to_town_plugin") return "Returning to town at a plugin’s request";
     if (e.kind === "town_loaded") return "Town automation loaded";
+    if (e.kind === "plugin_loaded") return `${e.label ?? "Plugin"} v${e.version} loaded (Python ${e.python_version})`;
+    if (e.kind === "plugin_connected") return `${e.label ?? "Plugin"} connected for this character`;
     return logCategories[e.category as LogCategory] ?? "phBot log";
   }
   if (e.source === "command")
