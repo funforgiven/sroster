@@ -3,6 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ActivityStatus, useActivity, type AutoMastery } from "./character-activity";
 import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
+import { masteryCopy } from "./lib/mastery-copy";
 import { MasteryTree } from "./mastery-tree";
 import { display } from "./measurements";
 import { profileLabel } from "./native-selection";
@@ -14,9 +16,12 @@ type Update = {
   parameters: { profile: string; expected_revision: string; settings: AutoMastery };
 };
 
-function OrderedSettings({ title, rows, options, disabled, save }: {
-  title: string; rows: string[]; options: string[]; disabled: boolean; save: (values: string[]) => void;
+function OrderedSettings({ field, rows, options, disabled, save }: {
+  field: "masteries" | "skills"; rows: string[]; options: string[]; disabled: boolean; save: (values: string[]) => void;
 }) {
+  const t = useCopy(masteryCopy);
+  const locale = useLocale();
+  const title = t(field === "masteries" ? "autoMasteries" : "autoSkills");
   const [selected, setSelected] = useState("");
   const choices = options.filter((name) => !rows.includes(name));
   function move(index: number, delta: number) {
@@ -31,22 +36,22 @@ function OrderedSettings({ title, rows, options, disabled, save }: {
     {rows.length ? <ol>{rows.map((name, index) => <li key={`${name}:${index}`}>
       <div className="actions">
         <span>{name}</span>
-        <Button type="button" size="sm" variant="outline" aria-label={`Move ${name} up`} disabled={disabled || index === 0} onClick={() => move(index, -1)}>Up</Button>
-        <Button type="button" size="sm" variant="outline" aria-label={`Move ${name} down`} disabled={disabled || index === rows.length - 1} onClick={() => move(index, 1)}>Down</Button>
-        <Button type="button" size="sm" variant="outline" aria-label={`Remove ${name}`} disabled={disabled} onClick={() => save(rows.filter((_, i) => i !== index))}>Remove</Button>
+        <Button type="button" size="sm" variant="outline" aria-label={t("moveUp", { name, position: (index + 1).toLocaleString(locale), field: title })} disabled={disabled || index === 0} onClick={() => move(index, -1)}>{t("up")}</Button>
+        <Button type="button" size="sm" variant="outline" aria-label={t("moveDown", { name, position: (index + 1).toLocaleString(locale), field: title })} disabled={disabled || index === rows.length - 1} onClick={() => move(index, 1)}>{t("down")}</Button>
+        <Button type="button" size="sm" variant="outline" aria-label={t("removeEntry", { name, position: (index + 1).toLocaleString(locale), field: title })} disabled={disabled} onClick={() => save(rows.filter((_, i) => i !== index))}>{t("remove")}</Button>
       </div>
-    </li>)}</ol> : <p>No entries configured.</p>}
+    </li>)}</ol> : <p>{t("noEntries")}</p>}
     <div className="actions">
-      <label>Add to {title.toLowerCase()} <select value={choices.includes(selected) ? selected : ""}
+      <label>{t(field === "masteries" ? "addMastery" : "addSkill")} <select value={choices.includes(selected) ? selected : ""}
         disabled={disabled || !choices.length} onChange={(event) => setSelected(event.target.value)}>
-        <option value="">Choose an entry</option>
+        <option value="">{t("chooseEntry")}</option>
         {choices.map((name) => <option key={name} value={name}>{name}</option>)}
       </select></label>
       <Button type="button" variant="outline" disabled={disabled || !choices.includes(selected)} onClick={() => {
         save([...rows, selected]);
         setSelected("");
-      }}>Add</Button>
-      <Button type="button" variant="outline" disabled={disabled || !rows.length} onClick={() => save([])}>Clear list</Button>
+      }}>{t("add")}</Button>
+      <Button type="button" variant="outline" disabled={disabled || !rows.length} onClick={() => save([])}>{t("clearList")}</Button>
     </div>
   </section>;
 }
@@ -55,6 +60,8 @@ function MasteryEditor({ settings, draft, confirming, masteries, skills, disable
   settings: AutoMastery; draft: AutoMastery; confirming: boolean; masteries: string[]; skills: string[]; disabled: boolean;
   profile: string; update: (next: AutoMastery, review?: boolean) => void; save: (values: AutoMastery) => void;
 }) {
+  const t = useCopy(masteryCopy);
+  const locale = useLocale();
   const equal = draft.gap === settings.gap && JSON.stringify([draft.masteries, draft.skills])
     === JSON.stringify([settings.masteries, settings.skills]);
   const duplicate = new Set(draft.masteries).size !== draft.masteries.length || new Set(draft.skills).size !== draft.skills.length;
@@ -63,31 +70,31 @@ function MasteryEditor({ settings, draft, confirming, masteries, skills, disable
   const reviewTitle = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (confirming) reviewTitle.current?.focus(); }, [confirming]);
   return <>
-    <label>Gap <select value={draft.gap} disabled={disabled} onChange={(e) => update({ ...draft, gap: Number(e.target.value) })}>
-      {Array.from({ length: 10 }, (_, n) => <option key={n}>{n}</option>)}
+    <label>{t("gap")} <select value={draft.gap} disabled={disabled} onChange={(e) => update({ ...draft, gap: Number(e.target.value) })}>
+      {Array.from({ length: 10 }, (_, n) => <option key={n} value={n}>{n.toLocaleString(locale)}</option>)}
     </select></label>
-    <OrderedSettings title="Auto masteries" rows={draft.masteries} options={masteries} disabled={disabled}
+    <OrderedSettings field="masteries" rows={draft.masteries} options={masteries} disabled={disabled}
       save={(rows) => update({ ...draft, masteries: rows })} />
-    <OrderedSettings title="Auto skills" rows={draft.skills} options={skills} disabled={disabled}
+    <OrderedSettings field="skills" rows={draft.skills} options={skills} disabled={disabled}
       save={(rows) => update({ ...draft, skills: rows })} />
-    {duplicate && <p role="status">Remove duplicate entries before saving.</p>}
-    {tooMany && <p role="status">Choose up to 32 masteries and 256 skill names.</p>}
-    {confirming && <section aria-label="Review auto leveling">
-      <h3 ref={reviewTitle} tabIndex={-1}>Review auto leveling</h3>
-      <p>Save these settings and reload {profileLabel(profile)} in phBot.</p>
-      {draft.gap !== settings.gap && <p>Gap {settings.gap} → {draft.gap}</p>}
+    {duplicate && <p role="status">{t("duplicates")}</p>}
+    {tooMany && <p role="status">{t("limits", { masteries: (32).toLocaleString(locale), skills: (256).toLocaleString(locale) })}</p>}
+    {confirming && <section aria-label={t("review")}>
+      <h3 ref={reviewTitle} tabIndex={-1}>{t("review")}</h3>
+      <p>{t("reload", { profile: profileLabel(profile, locale) })}</p>
+      {draft.gap !== settings.gap && <p>{t("gapChange", { before: settings.gap.toLocaleString(locale), after: draft.gap.toLocaleString(locale) })}</p>}
       {(["masteries", "skills"] as const).map((field) => JSON.stringify(settings[field]) === JSON.stringify(draft[field]) ? null
         : <dl key={field}>
-          <dt>Auto {field} before</dt><dd>{settings[field].join(", ") || "None configured"}</dd>
-          <dt>Auto {field} after</dt><dd>{draft[field].join(", ") || "None configured"}</dd>
+          <dt>{t("before", { field: t(field === "masteries" ? "autoMasteries" : "autoSkills") })}</dt><dd>{settings[field].join(", ") || t("none")}</dd>
+          <dt>{t("after", { field: t(field === "masteries" ? "autoMasteries" : "autoSkills") })}</dt><dd>{draft[field].join(", ") || t("none")}</dd>
         </dl>)}
     </section>}
     <div className="actions">
       {confirming ? <>
-        <Button disabled={!allowed} onClick={() => save(draft)}>Confirm save</Button>
-        <Button variant="outline" onClick={() => update(draft)}>Cancel review</Button>
-      </> : <Button disabled={!allowed} onClick={() => update(draft, true)}>Review changes</Button>}
-      <Button variant="outline" disabled={equal || disabled} onClick={() => update(settings)}>Discard changes</Button>
+        <Button disabled={!allowed} onClick={() => save(draft)}>{t("confirm")}</Button>
+        <Button variant="outline" onClick={() => update(draft)}>{t("cancelReview")}</Button>
+      </> : <Button disabled={!allowed} onClick={() => update(draft, true)}>{t("reviewChanges")}</Button>}
+      <Button variant="outline" disabled={equal || disabled} onClick={() => update(settings)}>{t("discard")}</Button>
     </div>
   </>;
 }
@@ -95,6 +102,8 @@ function MasteryEditor({ settings, draft, confirming, masteries, skills, disable
 export default function CharacterMasteries({ id, character, csrf, canWrite }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
 }) {
+  const t = useCopy(masteryCopy);
+  const locale = useLocale();
   const result = useActivity(id);
   const snapshot = result.error ? null : result.data?.observations?.mastery;
   const [school, setSchool] = useState("");
@@ -131,7 +140,7 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
   return <div className="stack">
     <ActivityStatus result={result} />
     {disciplines.length > 0 ? (
-      <div className="card-grid" aria-label="Masteries">
+      <div className="card-grid" aria-label={t("masteries")}>
         {disciplines.map((row) => {
           const autoOn = snapshot?.auto?.masteries.includes(row.name);
           const pct = row.level != null ? Math.max(0, Math.min(100, (row.level / maxMastery) * 100)) : 0;
@@ -140,14 +149,14 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
               <div className="row">
                 <strong>{row.name}</strong>
                 <span className="badge" data-tone={row.level && row.level >= character.level ? "ok" : undefined}>
-                  {row.level == null ? "—" : `Lv ${row.level}`}
+                  {row.level == null ? "—" : t("levelBadge", { level: row.level.toLocaleString(locale) })}
                 </span>
               </div>
               <div className="vital-bar" data-vital="xp" aria-hidden="true">
                 <span style={{ width: `${pct}%` }} />
               </div>
               <small className="muted">
-                {row.category ? `${row.category} · ` : ""}Auto level up: {autoOn ? "on" : "off"}
+                {row.category ? `${row.category} · ` : ""}{t(autoOn ? "autoOn" : "autoOff")}
               </small>
             </section>
           );
@@ -155,53 +164,53 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
       </div>
     ) : snapshot?.disciplines == null && character.masteries != null && (
       <section className="panel">
-        <h2 className="card-label">Masteries</h2>
-        <p>{display(character.masteries)}</p>
+        <h2 className="card-label">{t("masteries")}</h2>
+        <p>{display(character.masteries, locale)}</p>
       </section>
     )}
     <div className="workspace-main-side">
       <section className="panel stack">
         <div className="row">
-          <h2>Skills</h2>
-          <div className="segmented" role="group" aria-label="Skill views">
-            <Button type="button" size="sm" aria-pressed={tab === "tree"} variant={tab === "tree" ? "default" : "outline"} onClick={() => setTab("tree")}>Tree</Button>
-            <Button type="button" size="sm" aria-pressed={tab === "learned"} variant={tab === "learned" ? "default" : "outline"} onClick={() => setTab("learned")}>Learned</Button>
-            <Button type="button" size="sm" aria-pressed={tab === "catalog"} variant={tab === "catalog" ? "default" : "outline"} onClick={() => setTab("catalog")}>Catalog</Button>
+          <h2>{t("skills")}</h2>
+          <div className="segmented" role="group" aria-label={t("views")}>
+            <Button type="button" size="sm" aria-pressed={tab === "tree"} variant={tab === "tree" ? "default" : "outline"} onClick={() => setTab("tree")}>{t("tree")}</Button>
+            <Button type="button" size="sm" aria-pressed={tab === "learned"} variant={tab === "learned" ? "default" : "outline"} onClick={() => setTab("learned")}>{t("learned")}</Button>
+            <Button type="button" size="sm" aria-pressed={tab === "catalog"} variant={tab === "catalog" ? "default" : "outline"} onClick={() => setTab("catalog")}>{t("catalog")}</Button>
           </div>
         </div>
         <div className="filter-bar">
           <div className="filter-search">
-            <input type="search" aria-label="Search skills" placeholder="Search skills…" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input type="search" aria-label={t("search")} placeholder={t("search")} value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          <label>Mastery <select value={school} onChange={(e) => setSchool(e.target.value)}>
-            <option value="">All masteries</option>{disciplines.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
+          <label>{t("mastery")} <select value={school} onChange={(e) => setSchool(e.target.value)}>
+            <option value="">{t("allMasteries")}</option>{disciplines.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
           </select></label>
         </div>
         {tab === "tree" ? snapshot ? <MasteryTree snapshot={snapshot} listed={draft} blocked={save.blocked}
           school={school} search={search} change={scope !== null ? (next) => update(next, true) : undefined} />
-          : <p>Mastery observations are unavailable.</p>
-          : tab === "learned" ? learned == null ? <p>Learned skills are unavailable for this report.</p>
+          : <p>{t("missingMasteries")}</p>
+          : tab === "learned" ? learned == null ? <p>{t("missingLearned")}</p>
           : learned.length ? <div className="table-scroll"><table>
-            <thead><tr><th>Skill</th><th>Mastery</th><th>Level</th><th>State</th></tr></thead>
+            <thead><tr><th>{t("skill")}</th><th>{t("mastery")}</th><th>{t("level")}</th><th>{t("state")}</th></tr></thead>
             <tbody>{learned.map((row) => <tr key={row.id}>
-              <th scope="row">{row.name}{snapshot?.auto?.skills.includes(row.name) && " · Auto"}</th><td>{disciplineName(row.mastery)}</td>
-              <td>{row.level ?? "—"}</td><td>{row.active ? "Active" : row.can_cast === true ? "Can cast" : row.can_cast === false ? "Unavailable" : "—"}</td>
+              <th scope="row">{row.name}{snapshot?.auto?.skills.includes(row.name) && ` · ${t("auto")}`}</th><td>{disciplineName(row.mastery)}</td>
+              <td>{row.level?.toLocaleString(locale) ?? "—"}</td><td>{row.active ? t("active") : row.can_cast === true ? t("canCast") : row.can_cast === false ? t("unavailable") : "—"}</td>
             </tr>)}</tbody>
-          </table></div> : <p>No matching learned skills.</p>
-          : books == null ? <p>A matching phBot catalog is unavailable for this report.</p>
+          </table></div> : <p>{t("noMatchingLearned")}</p>
+          : books == null ? <p>{t("missingCatalog")}</p>
           : books.length ? <div className="table-scroll"><table>
-            <thead><tr><th>Skill book</th><th>Mastery</th><th>Series</th><th>Required level</th></tr></thead>
+            <thead><tr><th>{t("skillBook")}</th><th>{t("mastery")}</th><th>{t("series")}</th><th>{t("requiredLevel")}</th></tr></thead>
             <tbody>{books.map((row) => <tr key={`${row.mastery}:${row.id}`}>
-              <th scope="row">{row.name}{snapshot?.auto?.skills.includes(row.name) && " · Auto"}</th><td>{disciplineName(row.mastery)}</td>
-              <td>{row.series ?? "—"}</td><td>{row.required_level}</td>
+              <th scope="row">{row.name}{snapshot?.auto?.skills.includes(row.name) && ` · ${t("auto")}`}</th><td>{disciplineName(row.mastery)}</td>
+              <td>{row.series?.toLocaleString(locale) ?? "—"}</td><td>{row.required_level.toLocaleString(locale)}</td>
             </tr>)}</tbody>
-          </table></div> : <p>No matching skill books.</p>}
+          </table></div> : <p>{t("noBooks")}</p>}
       </section>
       <div className="stack">
         <section className="panel stack">
-          <h2 className="card-label">Auto leveling</h2>
-          {profile != null && <small className="muted">Active profile · {profileLabel(profile)}</small>}
-          {snapshot?.auto == null ? <p>Saved auto leveling settings are unavailable.</p>
+          <h2 className="card-label">{t("autoLeveling")}</h2>
+          {profile != null && <small className="muted">{t("currentProfile", { profile: profileLabel(profile, locale) })}</small>}
+          {snapshot?.auto == null ? <p>{t("missingAuto")}</p>
             : writable && profile != null && revision != null && draft ? <MasteryEditor key={revision}
               settings={snapshot.auto} draft={draft} confirming={activeEdit?.review === true} profile={profile}
               masteries={[...new Set(disciplines.map((row) => row.name))].sort()}
@@ -211,18 +220,18 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
                   parameters: { profile, expected_revision: revision, settings } });
                 setEdit((current) => current && { ...current, review: false });
               }} />
-            : <dl><div><dt>Gap</dt><dd>{snapshot.auto.gap}</dd></div>
-              <div><dt>Auto masteries</dt><dd>{snapshot.auto.masteries.join(", ") || "None configured"}</dd></div>
-              <div><dt>Auto skills</dt><dd>{snapshot.auto.skills.join(", ") || "None configured"}</dd></div></dl>}
-          {canWrite && <ProfileSaveFeedback save={save} label="Auto leveling save" />}
+            : <dl><div><dt>{t("gap")}</dt><dd>{snapshot.auto.gap.toLocaleString(locale)}</dd></div>
+              <div><dt>{t("autoMasteries")}</dt><dd>{snapshot.auto.masteries.join(", ") || t("none")}</dd></div>
+              <div><dt>{t("autoSkills")}</dt><dd>{snapshot.auto.skills.join(", ") || t("none")}</dd></div></dl>}
+          {canWrite && <ProfileSaveFeedback save={save} label={t("save")} />}
         </section>
         <section className="panel">
-          <h2 className="card-label">Equipment and buffs</h2>
+          <h2 className="card-label">{t("gearAndBuffs")}</h2>
           <dl>
-            <div><dt>Weapon</dt><dd>{display(character.weapon)}</dd></div>
-            <div><dt>Shield</dt><dd>{display(character.shield)}</dd></div>
-            <div><dt>Lowest durability</dt><dd>{display(character.durability)}</dd></div>
-            <div><dt>Active buffs</dt><dd>{display(character.buffs)}</dd></div>
+            <div><dt>{t("weapon")}</dt><dd>{display(character.weapon, locale)}</dd></div>
+            <div><dt>{t("shield")}</dt><dd>{display(character.shield, locale)}</dd></div>
+            <div><dt>{t("lowestDurability")}</dt><dd>{display(character.durability, locale)}</dd></div>
+            <div><dt>{t("activeBuffs")}</dt><dd>{display(character.buffs, locale)}</dd></div>
           </dl>
         </section>
       </div>

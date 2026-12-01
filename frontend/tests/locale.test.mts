@@ -28,6 +28,7 @@ import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.t
 import { copyFor, localeNames, relativeAge, type Locale } from "../src/lib/locale.ts";
 import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../src/lib/map-copy.ts";
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
+import { masteryCopy } from "../src/lib/mastery-copy.ts";
 import { overlayCopy } from "../src/lib/overlay-copy.ts";
 import { preferenceCopy } from "../src/lib/preference-copy.ts";
 import { profileEditorCopy } from "../src/lib/profile-editor-copy.ts";
@@ -48,6 +49,18 @@ import { viewerCopy, viewerInventoryCopy } from "../src/world3d/viewer-copy.ts";
 function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
+
+test("mastery automation labels preserve native spell names and use full review messages", () => {
+  for (const [key, entries] of Object.entries(masteryCopy)) {
+    assert.equal(entries.length, Object.keys(localeNames).length, key);
+    for (const text of entries) {
+      assert.ok(text.trim(), key);
+      assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+    }
+  }
+  assert.equal(copyFor(masteryCopy, "tr")("inContext", { name: "Fire Shield", context: "Flame" }), "Flame içinde Fire Shield");
+  assert.equal(copyFor(masteryCopy, "de")("gapChange", { before: "2", after: "4" }), "Stufenabstand 2 → 4");
+});
 
 test("3D settings translate tab labels, graphics support, help and duration placeholders", () => {
   for (const [key, entries] of Object.entries(viewerSettingsCopy)) {
