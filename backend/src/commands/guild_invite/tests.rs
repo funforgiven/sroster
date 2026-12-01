@@ -62,14 +62,19 @@ async fn guild_invite_requires_the_current_authority_and_exact_publisher_choice(
     assert_eq!(queued.0, 202);
     assert_eq!(queue(same).await.1, queued.1);
     assert_eq!(queue(command("Native Guild", "Native Bard", &revision)).await.0, 409);
-    assert_eq!(request("/v1/report", report(1, 17, false, &revision), true).await.0, 204);
+    let mut despawned = report(1, 17, true, &revision);
+    despawned["guild_invite"]["choices"] = json!([]);
+    assert_eq!(request("/v1/report", despawned, true).await.0, 204);
     assert!(claim().await.is_null());
-    assert_eq!(request("/v1/report", report(2, 17, true, &replaced), true).await.0, 204);
+    assert_eq!(queue(command("Native Guild", "Native Bard", &revision)).await.0, 409);
+    assert_eq!(request("/v1/report", report(2, 17, false, &replaced), true).await.0, 204);
+    assert_eq!(queue(command("Native Guild", "Native Bard", &replaced)).await.0, 409);
+    assert_eq!(request("/v1/report", report(3, 17, true, &replaced), true).await.0, 204);
     assert_eq!(queue(command("Native Guild", "Native Bard", &replaced)).await.0, 202);
     let dispatched = claim().await;
     assert_eq!(dispatched["parameters"], json!({"guild":"Native Guild","player":"Native Bard","expected_revision":replaced}));
     assert!(claim().await.is_null());
-    assert_eq!(request("/v1/report", report(3, 18, true, &replaced), true).await.0, 204);
+    assert_eq!(request("/v1/report", report(4, 18, true, &replaced), true).await.0, 204);
     let path = format!("/v1/commands/{}/ack", dispatched["id"].as_str().unwrap());
     assert_eq!(request(&path, json!({"server":"Legion","name":"Blade","success":true}), true).await.0, 404);
 }

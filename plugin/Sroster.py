@@ -5569,7 +5569,7 @@ MAX_ENTITY_GROUP_BYTES, MAX_ENTITY_GROUP_ROWS, MAX_SPAWN_ACTORS = 262144, 1024, 
 SpawnPoint = namedtuple("SpawnPoint", "region x y")
 SpawnLeg = namedtuple("SpawnLeg", "destination duration started")
 SpawnMotion = namedtuple("SpawnMotion", "position speeds running leg")
-SpawnPlayer = namedtuple("SpawnPlayer", "name guild gear mount life_state")
+SpawnPlayer = namedtuple("SpawnPlayer", "name guild gear mount life_state guildless")
 SpawnGear = namedtuple("SpawnGear", "model slot avatar display")
 UNKNOWN_SPAWN_MOTION = SpawnMotion(None, (None, None), None, None)
 
@@ -5925,9 +5925,13 @@ def read_spawn_record(data, offset, now, observer, *, group=False):
         if riding not in (0, 1) or mount in (0, uid):
             return None
         _, interaction, _ = reader.unpack("BBB")
-        guild = social_label(reader.text(decode=True))
+        guild_name = reader.text(decode=True)
+        guild = social_label(guild_name)
+        guildless = False
         if not in_job:
-            reader.take(4)  # Guild ID, nickname, crest/union fields and flags.
+            guild_id, = reader.unpack("I")
+            guildless = guild_name == "" and guild_id == 0
+            # Nickname, crest/union fields and flags.
             reader.text()
             reader.take(14)
         if interaction == 4:
@@ -5936,7 +5940,7 @@ def read_spawn_record(data, offset, now, observer, *, group=False):
         reader.take(2)  # Timer and team.
         if name is None:
             return None
-        return reader.offset, uid, SpawnPlayer(name, guild, gear + avatars, mount, life_state), motion
+        return reader.offset, uid, SpawnPlayer(name, guild, gear + avatars, mount, life_state, guildless), motion
     except (ValueError, struct.error, LookupError, TypeError):
         return None
 
@@ -6011,6 +6015,8 @@ class NearbySpawns:
             rows = {}
             for uid, player in self.players.copy().items():
                 row = {"name": player.name, "guild": player.guild, "_spawn_life_state": player.life_state,
+                       "_spawn_guildless": player.guildless,
+                       "_spawn_job_suit": any(piece.slot == JOB_SLOT for piece in player.gear),
                        "items": [piece.display for piece in player.gear if piece.display is not None]}
                 motion = self.active_motion(uid, player)
                 position = current_spawn_point(motion, now)
@@ -6269,6 +6275,55 @@ def nearby_player_source(config, me):
     if isinstance(native, dict):
         return native, "nearby"
     return nearby_spawns.snapshot(config, me), "spawns"
+
+
+def nearby_player_identities(me, players, source, party):
+    """Match actor IDs and exact names across the current native observations."""
+    if not isinstance(players, dict) and party is None:
+        return None
+    own_name = me["name"].casefold()
+    actors, ids_by_name = {}, {}
+    native_rows = players.items() if isinstance(players, dict) else ()
+    party_rows = ((player["player_id"], player) for player in party or ())
+    for origin, rows in ((source, native_rows), ("party", party_rows)):
+        for uid, row in rows:
+            if social_int(uid, 1, 2**32 - 1) is None or not isinstance(row, dict):
+                continue
+            name = row.get("name")
+            if not valid_label(name, 64) or name != name.strip() or name.casefold() == own_name:
+                continue
+            actors.setdefault(uid, {}).setdefault(name, []).append((origin, row))
+            ids_by_name.setdefault(name.casefold(), set()).add(uid)
+
+    result = {}
+    for uid, names in actors.items():
+        if len(names) != 1:
+            continue
+        name, observations = next(iter(names.items()))
+        if len(ids_by_name[name.casefold()]) != 1:
+            continue
+        # State 1 is alive in the supported vSRO spawn layout. A contradictory
+        # party or API observation also leaves the actor ineligible.
+        if any(row.get("dead") is True or row.get("hp_percent") == 0
+               or (origin == "spawns" and row.get("_spawn_life_state") != 1) for origin, row in observations):
+            continue
+        result[name] = (uid, observations)
+    return result
+
+
+def nearby_spawn_distance(me, player):
+    region, other = social_region(me.get("region")), social_region(player.get("region"))
+    if not region or not other:
+        return None
+    x, y, px, py = me.get("x"), me.get("y"), player.get("x"), player.get("y")
+    if not all(type(value) in (int, float) and abs(value) <= 1_000_000 for value in (x, y, px, py)):
+        return None
+    if (region | other) & 0x8000:
+        if region != other:
+            return None
+    elif outdoor_map_region(x, y) != region or outdoor_map_region(px, py) != other:
+        return None
+    return math.hypot(px - x, py - y)
 
 
 STONE_REQUESTS, STONE_RESULT = (0x7150, 0x7151), 0xB151
@@ -8461,6 +8516,7 @@ guild_donation = GuildDonation()
 
 GUILD_INVITE, GUILD_INVITE_RESULT = 0x70F3, 0xB0F3
 GUILD_INVITE_AUTHORITY = 0x01
+GUILD_INVITE_RANGE = 60  # The native 600-unit 3D reach is expressed in tenths.
 GUILD_INVITE_WAIT = 31  # Native invitations expire at 30 seconds.
 GuildInvitation = namedtuple("GuildInvitation", "config target command deadline session guild player")
 
@@ -8493,35 +8549,30 @@ def guild_manual_invites(me):
     return (guild_fields(profile) or {}).get("guild.Invite All") is False
 
 
-def guild_invite_targets(me, members):
-    players = optional_read("get_players")
-    nearby = list(players.items()) if isinstance(players, dict) else []
+def guild_invite_targets(config, me, members):
+    players, source = nearby_player_source(config, me)
     party = nearby_party_players(me, optional_read("get_party"))
     region = social_region(me.get("region"))
-    if region is None:
+    if not region:
         party = None
-    if party is not None:
-        nearby.extend((row["player_id"], row) for row in party
-                      if social_region(row.get("region")) == region
-                      and (not isinstance(players, dict) or row["player_id"] not in players))
-    if not isinstance(players, dict) and party is None:
+    elif party is not None:
+        party = [row for row in party if social_region(row.get("region")) == region]
+    identities = nearby_player_identities(me, players, source, party)
+    if identities is None:
         return None
-    excluded = {me["name"].casefold(), *(name.casefold() for name in members)}
-    grouped = {}
-    by_uid = {}
-    for uid, row in nearby:
-        if social_int(uid, 1, 2**32 - 1) is None or not isinstance(row, dict):
+    excluded = {name.casefold() for name in members}
+    targets = {}
+    for name, (uid, observations) in sorted(identities.items(), key=lambda row: row[0].casefold()):
+        if name.casefold() in excluded or any(row.get("guild") for _, row in observations):
             continue
-        name = row.get("name")
-        if not valid_label(name, 64) or name.strip() != name:
-            continue
-        by_uid.setdefault(uid, set()).add(name)
-        if (name.casefold() in excluded or row.get("dead") is True or row.get("hp_percent") == 0
-                or row.get("guild")):
-            continue
-        grouped.setdefault(name.casefold(), set()).add((name, uid))
-    return {name: uid for _, rows in sorted(grouped.items()) if len(rows) == 1
-            for name, uid in rows if len(by_uid[uid]) == 1}
+        spawn = next((row for origin, row in observations if origin == "spawns"), None)
+        if spawn is not None:
+            distance = nearby_spawn_distance(me, spawn)
+            if (spawn.get("_spawn_guildless") is not True or spawn.get("_spawn_job_suit") is not False
+                    or distance is None or distance > GUILD_INVITE_RANGE):
+                continue
+        targets[name] = uid
+    return targets
 
 
 class GuildInvite:
@@ -8541,7 +8592,7 @@ class GuildInvite:
         if context is None or context[2] is not True:
             return None
         guild, member, _, members = context
-        targets = guild_invite_targets(me, members)
+        targets = guild_invite_targets(config, me, members)
         if targets is None:
             return None
         return guild, {
@@ -8622,63 +8673,22 @@ class GuildInvite:
 guild_invite = GuildInvite()
 
 
-def trace_spawn_in_range(me, player):
-    region, other = social_region(me.get("region")), social_region(player.get("region"))
-    if not region or not other:
-        return False
-    x, y, px, py = me.get("x"), me.get("y"), player.get("x"), player.get("y")
-    if not all(type(value) in (int, float) and abs(value) <= 1_000_000 for value in (x, y, px, py)):
-        return False
-    if (region | other) & 0x8000:
-        if region != other:
-            return False
-    elif outdoor_map_region(x, y) != region or outdoor_map_region(px, py) != other:
-        return False
-    return math.hypot(px - x, py - y) < 75
-
-
 def trace_targets(config, me):
     players, source = nearby_player_source(config, me)
     party = nearby_party_players(me, optional_read("get_party"))
-    available = source if isinstance(players, dict) else "party" if party is not None else None
-    if available is None:
+    identities = nearby_player_identities(me, players, source, party)
+    if identities is None:
         return None, None
-
-    own_name = me["name"].casefold()
-    names_by_id, actors_by_name = {}, {}
-    eligible = {source: set(), "party": set()}
-    excluded = set()
-    native_rows = players.items() if isinstance(players, dict) else ()
-    party_rows = ((player["player_id"], player) for player in party or ())
-    for origin, rows in ((source, native_rows), ("party", party_rows)):
-        for uid, row in rows:
-            if social_int(uid, 1, 2**32 - 1) is None or not isinstance(row, dict):
-                continue
-            name = row.get("name")
-            if not valid_label(name, 64) or name != name.strip() or name.casefold() == own_name:
-                continue
-            names_by_id.setdefault(uid, set()).add(name)
-            actors_by_name.setdefault(name.casefold(), set()).add(uid)
-            # Life state 1 is the vSRO engine's alive state. Treat other or
-            # unknown states as ineligible, including a conflicting party read.
-            if (row.get("dead") is True or row.get("hp_percent") == 0
-                    or (origin == "spawns" and row.get("_spawn_life_state") != 1)):
-                excluded.add(uid)
-            elif origin != "spawns" or trace_spawn_in_range(me, row):
-                eligible[origin].add(uid)
-
     choices = {}
-    for uid, names in names_by_id.items():
-        if len(names) != 1 or uid in excluded:
-            continue
-        name = next(iter(names))
-        if len(actors_by_name[name.casefold()]) == 1:
-            if uid in eligible[source]:
-                choices[name] = source
-            elif uid in eligible["party"]:
-                choices[name] = "party"
+    for name, (_, observations) in identities.items():
+        for origin, row in observations:
+            if origin == "spawns" and ((distance := nearby_spawn_distance(me, row)) is None or distance >= 75):
+                continue
+            choices[name] = origin
+            break
     names = sorted(choices)[:128]
     origins = {choices[name] for name in names}
+    available = source if isinstance(players, dict) else "party"
     return names, source if source in origins else "party" if origins else available
 
 

@@ -363,12 +363,12 @@ class PublisherTests(unittest.TestCase):
             encoded = value.encode("ascii")
             return struct.pack("<H", len(encoded)) + encoded
 
-        def record(uid, name, section=region, x=100, y=180, life=1):
+        def record(uid, name, section=region, x=100, y=180, life=1, guild="Native Guild", guild_id=0):
             return (struct.pack("<IBBBBBBIBI", 990001, 0, 0, 0, 0, 90, 2, 100, 7, 101)
                     + bytes((5, 0, 0))
                     + struct.pack("<IHfffHBBBH", uid, section, x, 0, y, 0, 0, 1, 0, 0)
-                    + struct.pack("<IfffB", life, 40, 60, 100, 0) + text(name) + bytes(8) + text("Native Guild")
-                    + bytes(4) + text("") + bytes(16))
+                    + struct.pack("<IfffB", life, 40, 60, 100, 0) + text(name) + bytes(8) + text(guild)
+                    + struct.pack("<I", guild_id) + text("") + bytes(16))
 
         def collect():
             social, nearby = {}, {}
@@ -377,7 +377,8 @@ class PublisherTests(unittest.TestCase):
 
         bodies = {990001: {"servername": "CHAR_EU_WOMAN_FIXTURE"}, 990999: {"servername": "MOB_TEST"}}
         items = {100: {"name": "Native Bow", "tid1": 1, "tid2": 6, "level": 72},
-                 101: {"name": "Native Arrows", "tid1": 3, "tid2": 4}}
+                 101: {"name": "Native Arrows", "tid1": 3, "tid2": 4},
+                 102: {"name": "Native job suit", "tid1": 1, "tid2": 7}}
         with patch.object(plugin.phBot, "get_monster", side_effect=bodies.get, create=True), \
              patch.object(plugin.phBot, "get_item", side_effect=items.get, create=True), \
              patch.object(plugin.phBot, "get_players", return_value=None, create=True) as native_players, \
@@ -410,6 +411,22 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(plugin.trace_targets(config, me), ([], "spawns"))
             plugin.handle_joymax(0x3016, struct.pack("<I", 44))
             self.assertEqual(plugin.trace_targets(config, me), (["Native Visitor"], "spawns"))
+
+            # A named guild or a positive guild ID independently rules out the actor.
+            self.assertEqual(plugin.guild_invite_targets(config, me, []), {})
+            plugin.handle_joymax(0x3015, record(44, "Guildless", x=600, y=0, guild="") + b"\x04")
+            plugin.handle_joymax(0x3015, record(45, "Hidden guild", guild="", guild_id=17) + b"\x04")
+            plugin.handle_joymax(0x3015, record(46, "Out of reach", x=601, y=0, guild="") + b"\x04")
+            self.assertEqual(plugin.guild_invite_targets(config, me, []), {"Guildless": 44})
+            self.assertEqual(plugin.guild_invite_targets(config, me, ["Guildless"]), {})
+            plugin.handle_joymax(0x3038, struct.pack("<IBIB", 44, 8, 102, 0))
+            self.assertEqual(plugin.guild_invite_targets(config, me, []), {})
+            plugin.handle_joymax(0x3039, struct.pack("<IBI", 44, 8, 102))
+            self.assertEqual(plugin.guild_invite_targets(config, me, []), {"Guildless": 44})
+            plugin.handle_joymax(0x30BF, struct.pack("<IBB", 44, 0, 2))
+            self.assertEqual(plugin.guild_invite_targets(config, me, []), {})
+            for uid in (44, 45, 46):
+                plugin.handle_joymax(0x3016, struct.pack("<I", uid))
 
             east = region + 1
             # Source X/Z use finer wire units. The accepted destination crosses
@@ -2335,6 +2352,32 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0xB0F3, struct.pack("<BH", 2, 0x4C16))
             thread.assert_not_called()
             self.assertIsNone(plugin.guild_invite.observation(cfg, me, session))
+
+            plugin.guild_invite.reset()
+            plugin.get_party.return_value = None
+            get_players.return_value = None
+            me.update(region=(92 << 8) | 135, x=10, y=10)
+            spawned = {821: {"name": "Native Visitor", "region": me["region"], "x": 20, "y": 10,
+                             "_spawn_guildless": True, "_spawn_life_state": 1, "_spawn_job_suit": False}}
+            with patch.object(plugin.nearby_spawns, "snapshot", return_value=spawned) as read_spawns:
+                inject.reset_mock()
+                spawn_choice = plugin.guild_invite.observation(cfg, me, session)[1]["Native Visitor"]
+                spawn_request = {**command, "parameters":{"guild": guild, "player": "Native Visitor",
+                                                          "expected_revision": spawn_choice[1]}}
+                spawned[822] = spawned.pop(821)
+                self.assertFalse(plugin.guild_invite.start(cfg, target, me, spawn_request))
+                spawned[821] = spawned.pop(822)
+                spawned[821]["_spawn_guildless"] = False
+                self.assertFalse(plugin.guild_invite.start(cfg, target, me, spawn_request))
+                spawned[821]["_spawn_guildless"] = True
+                self.assertIsNone(plugin.guild_invite.start(cfg, target, me, spawn_request))
+                inject.assert_called_once_with(0x70F3, struct.pack("<I", 821), False)
+
+                plugin.guild_invite.reset()
+                spawned.clear()
+                self.assertEqual(plugin.guild_invite.observation(cfg, me, session)[1], {})
+                read_spawns.return_value = None
+                self.assertIsNone(plugin.guild_invite.observation(cfg, me, session))
 
     def test_guild_donation_sends_once_and_awaits_the_exact_native_acknowledgement(self):
         plugin = self.plugin
