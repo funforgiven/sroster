@@ -135,12 +135,38 @@ impl Preview {
         self.teleport_steps.iter().map(|step| (step.source.as_str(), step.destination.as_str()))
     }
 
-    pub(super) fn matches_outdoor_endpoints(&self, start: [f64; 3], end: [f64; 2]) -> bool {
+    pub(super) fn matches_outdoor_itinerary(
+        &self, start: ([f64; 2], Option<f64>),
+        stops: impl Iterator<Item = ([f64; 2], Option<f64>)>,
+        end: ([f64; 2], Option<f64>),
+    ) -> bool {
         let Some(first) = self.legs.first().and_then(|leg| leg.first()) else { return false };
         let Some(last) = self.legs.last().and_then(|leg| leg.last()) else { return false };
-        let matches = |p: &Point, x: f64, y: f64| (p.x - x).abs() <= 0.001 && (p.y - y).abs() <= 0.001;
-        matches(first, start[0], start[1]) && matches(last, end[0], end[1])
-            && self.legs.iter().flatten().all(|p| p.region.is_none() && super::coordinates::outdoor_region(p.x, p.y).is_some())
+        // The outdoor solver projects explicit heights to a standing surface
+        // up to two world units away. The remaining tolerance is script rounding.
+        let matches = |p: &Point, ([x, y], z): ([f64; 2], Option<f64>)| {
+            (p.x - x).abs() <= 0.001 && (p.y - y).abs() <= 0.001
+                && z.is_none_or(|height| (p.z - height).abs() <= 2.001)
+        };
+        if !(matches(first, start) && matches(last, end)) {
+            return false;
+        }
+        let mut stops = stops.peekable();
+        for point in self.legs.iter().flatten() {
+            if point.region.is_some() || super::coordinates::outdoor_region(point.x, point.y).is_none() {
+                return false;
+            }
+            while stops.next_if(|&stop| matches(point, stop)).is_some() {}
+        }
+        stops.next().is_none()
+    }
+
+    pub(super) fn set_training(&mut self, input: &Training, active_radius: Option<f64>) {
+        if let Some(end) = self.legs.last().and_then(|leg| leg.last()) {
+            self.training = Some(TrainingPreview { x: end.x, y: end.y,
+                radius: input.radius.map(f64::from).or(active_radius.filter(|r| (0.0..=1000.0).contains(r))),
+            });
+        }
     }
 
     pub(super) fn apply_teleport_fares(&mut self, fares: &[Option<TeleportFare>]) -> bool {
@@ -330,9 +356,9 @@ pub(crate) fn training_script(script: &str) -> Result<String> {
 #[serde(deny_unknown_fields)]
 struct DraftPoint { x: f64, y: f64, z: f64 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Training { radius: Option<u16> }
+pub(super) struct Training { pub(super) radius: Option<u16> }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -361,10 +387,7 @@ pub async fn draft(
         }).collect::<Vec<_>>().join("\n");
         let mut preview = parse(&script)?;
         if let Some(training) = input.training {
-            let end = input.points.last().expect("validated waypoint count");
-            preview.training = Some(TrainingPreview { x:end.x, y:end.y,
-                radius:training.radius.map(f64::from).or(radius.filter(|r| (0.0..=1000.0).contains(r))),
-            });
+            preview.set_training(&training, radius);
         }
         Ok(Json(serde_json::json!({"script":script,"preview":preview})))
     }).await

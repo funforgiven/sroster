@@ -9,7 +9,8 @@ import { PageTour } from "./guided-tours";
 import { RouteScript, type RoutePreview } from "./route-preview";
 import { Gameplay } from "./gameplay";
 import type { DestinationDraft } from "./native-route";
-import { coordinates, maxStops, orderedPoints, useWaypointPlan, type Coordinates, type Placement, type WaypointDraft, type WaypointPlan } from "./lib/route-draft";
+import { coordinates, maxStops, orderedPoints, useWaypointPlan, type Coordinates, type Placement,
+  type WaypointDraft, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { canPerform } from "./lib/grant-permissions";
 import { inMapArea, outdoorRegion, screenToSvg } from "./lib/map-coordinates";
@@ -138,12 +139,24 @@ function Scene({
   const routeCapabilities = useQuery({
     queryKey: ["route-capabilities", focus.id, focus.server, focus.region],
     enabled: canInspectJob,
-    queryFn: () => api<{ job_ferries: boolean }>(`/api/characters/${focus.id}/routes/capabilities`),
+    queryFn: () => api<{ job_ferries: boolean; outdoor_walking: boolean }>(`/api/characters/${focus.id}/routes/capabilities`),
     meta: { characterAccess: true },
     staleTime: 30_000,
     retry: false,
   });
   const jobFerries = canInspectJob && routeCapabilities.data?.job_ferries === true && !routeCapabilities.isError;
+  const outdoorWalking = canInspectJob && routeCapabilities.data?.outdoor_walking === true && !routeCapabilities.isError;
+  const [preferredWaypointStyle, setPreferredWaypointStyle] = useState<WaypointStyle | null>(null);
+  const waypointStyle = preferredWaypointStyle === "manual" || preferredWaypointStyle === "walking" && outdoorWalking
+    || preferredWaypointStyle === "job_ferries" && jobFerries
+    ? preferredWaypointStyle : outdoorWalking ? "walking" : "manual";
+  function placeWaypoint(target: Placement, point: Coordinates, before?: string) {
+    editor.place(target, point, before, waypointStyle !== "manual");
+  }
+  function setWaypointStyle(style: WaypointStyle) {
+    setPreferredWaypointStyle(style);
+    setPreview((current) => current?.source ? null : current);
+  }
   const canCalculate =
     focus.online && !!session.data?.user &&
     (focus.route_walk === true || focus.route_teleports === true || jobFerries);
@@ -251,7 +264,7 @@ function Scene({
     start && (start.region == null || inMapArea(focus, { x: start.x, y: start.y, region: start.region }))
   ) ?? [];
   const points = planning ? orderedPoints(editor.current).flatMap((point) => {
-    const position = coordinates(point);
+    const position = coordinates(waypointStyle !== "manual" && !point.z.trim() ? { ...point, z: "0" } : point);
     return position ? [{ ...position, draft: point }] : [];
   }) : [];
   const anchors: Point[] =
@@ -316,7 +329,7 @@ function Scene({
       const region = outdoorRegion(focus.x, focus.y) === focus.region
         ? outdoorRegion(point.x, point.y) ?? focus.region : focus.region;
       setDestination({ region: String(region), x: String(point.x), y: String(point.y) });
-    } else if (planning) editor.place(picking, point);
+    } else if (planning) placeWaypoint(picking, point);
     setPicking(null);
     setContext(null);
   }
@@ -343,7 +356,7 @@ function Scene({
     if (moved.current) {
       const point = active.world(event.clientX, event.clientY);
       if (active.point) editor.update({ ...active.point, x: String(point.x), y: String(point.y) });
-      else editor.place("stop", point, active.before);
+      else placeWaypoint("stop", point, active.before);
       setPicking(null);
     }
     drag.current = null;
@@ -488,12 +501,12 @@ function Scene({
       {planning && context && <div className="actions" role="group" aria-label={t("waypointActions")} onKeyDown={(event) => {
         if (event.key === "Escape") setContext(null);
       }}>
-        <Button variant="outline" onClick={() => { editor.place("start", context.point); setContext(null); setPicking(null); }}>{t("startHere")}</Button>
+        <Button variant="outline" onClick={() => { placeWaypoint("start", context.point); setContext(null); setPicking(null); }}>{t("startHere")}</Button>
         <Button variant="outline" disabled={editor.current.stops.length >= maxStops} onClick={() => {
-          editor.place("stop", context.point, context.id); setContext(null); setPicking(null);
+          placeWaypoint("stop", context.point, context.id); setContext(null); setPicking(null);
         }}>{t("stopHere")}</Button>
         <Button variant="outline" onClick={() => {
-          editor.place("destination", context.point); setContext(null); setPicking(null);
+          placeWaypoint("destination", context.point); setContext(null); setPicking(null);
         }}>{t("endHere")}</Button>
         {context.id && context.id !== "start" && <Button variant="outline" onClick={() => {
           editor.remove(context.id!); setContext(null); setPicking(null);
@@ -798,7 +811,8 @@ function Scene({
       <RouteScript
         character={focus.id}
         fromWaypoints={preview?.source != null}
-        waypoints={planning ? { region: focus.region, origin, editor, onFit: () => center("waypoints"),
+        waypoints={planning ? { region: focus.region, origin, editor, style: waypointStyle, setStyle: setWaypointStyle,
+          outdoor: outdoorWalking, jobFerries, onFit: () => center("waypoints"),
           onClear: () => { editor.clear(); setPicking(null); setContext(null); } } : undefined}
         native={
           canCalculate

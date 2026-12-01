@@ -5,21 +5,47 @@ import { api, post } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { outdoorRegion, walkingDestinationRegion, type RegionPosition } from "./lib/map-coordinates";
 import { routeCopy, routeStatusCopy } from "./lib/route-copy";
+import type { RouteItinerary, RoutePoint } from "./lib/route-draft";
 import { useSession } from "./lib/session";
 import type { RoutePreview } from "./route-preview";
 
-type Mode = "walking" | "allow_teleports" | "job_ferries";
+export type RouteMode = "walking" | "allow_teleports" | "job_ferries";
 export type DestinationDraft = { region: string; x: string; y: string };
 type Calculation = {
   status: string;
   script: string | null;
   preview: RoutePreview | null;
 };
-type Request = {
+export type RouteRequest = {
   request_id: string;
-  mode: Mode;
-  destination: { region: number; x: number; y: number; z: number | null };
+  mode: RouteMode;
+  destination: RoutePoint;
+  itinerary?: RouteItinerary;
 };
+
+export function useRouteCalculation(character: number) {
+  const csrf = useSession().data?.csrf_token ?? "";
+  const create = useMutation({
+    mutationFn: (body: RouteRequest) =>
+      post<{ id: string }>(`/api/characters/${character}/routes/calculate`, csrf, body)
+        .then(({ id }) => ({ id, request: body })),
+  });
+  const id = create.data?.id;
+  const result = useQuery({
+    queryKey: ["native-route", character, id],
+    meta: { characterAccess: true },
+    enabled: !!id,
+    queryFn: () => api<Calculation>(`/api/characters/${character}/routes/calculations/${id}`),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === "queued" || status === "running" ? 1500 : false;
+    },
+    retry: false,
+  });
+  const status = result.data?.status;
+  const pending = create.isPending || (!!id && (result.isPending || status === "queued" || status === "running"));
+  return { csrf, create, result, status, pending };
+}
 export function NativeRoute({
   character,
   origin,
@@ -46,42 +72,21 @@ export function NativeRoute({
   const locale = useLocale();
   const t = useCopy(routeCopy);
   const statusText = useCopy(routeStatusCopy);
-  const session = useSession();
-  const csrf = session.data?.csrf_token ?? "";
-  const [preferredMode, setPreferredMode] = useState<Mode | null>(null);
+  const { csrf, create, result, status, pending } = useRouteCalculation(character);
+  const [preferredMode, setPreferredMode] = useState<RouteMode | null>(null);
   const available = { walking, allow_teleports: teleports, job_ferries: jobFerries };
   const mode = preferredMode && available[preferredMode] ? preferredMode
     : walking ? "walking" : teleports ? "allow_teleports" : "job_ferries";
   const job = mode === "job_ferries";
-  const [attempt, setAttempt] = useState<Request | null>(null);
+  const [attempt, setAttempt] = useState<RouteRequest | null>(null);
   const [height, setHeight] = useState("0");
   const [jobHeight, setJobHeight] = useState("");
-  const create = useMutation({
-    mutationFn: (body: Request) =>
-      post<{ id: string }>(`/api/characters/${character}/routes/calculate`, csrf, body)
-        .then(({ id }) => ({ id, request: body })),
-    onSuccess: () => setAttempt(null),
-  });
-  const id = create.data?.id;
-  const result = useQuery({
-    queryKey: ["native-route", character, id],
-    meta: { characterAccess: true },
-    enabled: !!id,
-    queryFn: () => api<Calculation>(`/api/characters/${character}/routes/calculations/${id}`),
-    refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      return status === "queued" || status === "running" ? 1500 : false;
-    },
-    retry: false,
-  });
-  const status = result.data?.status;
-  const pending = create.isPending || (!!id && (result.isPending || status === "queued" || status === "running"));
   const x = Number(destination.x);
   const y = Number(destination.y);
   const region = job ? outdoorRegion(x, y)
     : mode === "walking" ? walkingDestinationRegion(origin, x, y, worldWalking) : Number(destination.region);
   const currentPoint = { region, x, y, z: job ? jobHeight.trim() ? Number(jobHeight) : null : Number(height) };
-  function samePoint(previous: Request | null | undefined) {
+  function samePoint(previous: RouteRequest | null | undefined) {
     return previous != null && previous.mode === mode && (["region", "x", "y", "z"] as const).every(
       (key) => currentPoint[key] === previous.destination[key],
     );
@@ -105,7 +110,7 @@ export function NativeRoute({
     const body = attempt && samePoint(attempt)
       ? attempt : { request_id: crypto.randomUUID(), mode, destination: { ...currentPoint, region } };
     setAttempt(body);
-    create.mutate(body);
+    create.mutate(body, { onSuccess: () => setAttempt(null) });
   }
   return (
     <form className="stack" onSubmit={submit} lang={locale}>
@@ -115,7 +120,7 @@ export function NativeRoute({
           {t("mode")}
           <select
             value={mode}
-            onChange={(event) => setPreferredMode(event.target.value as Mode)}
+            onChange={(event) => setPreferredMode(event.target.value as RouteMode)}
           >
             {walking && <option value="walking">{t("walking")}</option>}
             {teleports && <option value="allow_teleports">{t("allowTeleports")}</option>}
@@ -159,7 +164,7 @@ export function NativeRoute({
       {result.error && <p role="alert" lang="en">{result.error.message}</p>}
       {status && !result.error && <p role="status">{status === "ready" && !ready
         ? t("changedDestination")
-        : statusText(calculationStatus(status, create.data?.request.mode))}</p>}
+        : statusText(calculationStatus(status, create.data?.request))}</p>}
       {ready && !pending && <Button type="button" variant="outline" disabled={previewBusy} onClick={() => {
         if (ready.script && ready.preview) onUse(ready.script,ready.preview);
       }}>{t("useCalculation")}</Button>}
@@ -167,8 +172,10 @@ export function NativeRoute({
   );
 }
 
-function calculationStatus(status: string, mode: Mode | undefined): keyof typeof routeStatusCopy {
-  const jobStatus = `job_${status}`;
-  if (mode === "job_ferries" && Object.hasOwn(routeStatusCopy, jobStatus)) return jobStatus as keyof typeof routeStatusCopy;
+export function calculationStatus(status: string, request: RouteRequest | undefined): keyof typeof routeStatusCopy {
+  const local = request?.itinerary && request.mode === "walking" ? "outdoor"
+    : request?.mode === "job_ferries" ? "job" : null;
+  const localStatus = `${local}_${status}`;
+  if (local && Object.hasOwn(routeStatusCopy, localStatus)) return localStatus as keyof typeof routeStatusCopy;
   return Object.hasOwn(routeStatusCopy, status) ? status as keyof typeof routeStatusCopy : "unknown";
 }

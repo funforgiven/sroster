@@ -132,3 +132,26 @@ class OutdoorRouteSearchTests(unittest.TestCase):
     def test_search_limits_return_unavailable_without_a_script(self):
         result = planner({WEST: section()}).find(point(WEST, 10, 20), point(WEST, 30, 20), max_expansions=0)
         self.assertEqual(preview(result), {"status": "unavailable", "script": None})
+
+    def test_visits_ordered_waypoints_before_finishing(self):
+        search = planner({WEST: section()})
+        start, first, second, end = (point(WEST, *xy) for xy in [(10,10),(180,10),(30,180),(180,180)])
+        route = search.find(start, end, stops=(first, second, second))
+        self.assertEqual(route.status, "ready")
+        self.assertEqual(route.start.point, start)
+        self.assertEqual([step.point for step, _ in route.steps], [first, second, end])
+
+    def test_automatic_stop_cannot_switch_to_a_disconnected_surface(self):
+        deck = mesh(((20,20,250),(100,20,250),(20,100,250)))
+        native = section([placement(88)])
+        start, end = point(WEST, 30, 30, 0), point(WEST, 45, 45, 250)
+        waypoint = point(WEST, 40, 40, None)
+        search = planner({WEST: native}, catalog=Catalog({88: deck}))
+        self.assertEqual(search.find(start, end, stops=(waypoint,)).status, "no_path")
+
+    def test_walking_only_cannot_use_the_same_ferry_shortcut(self):
+        regions = {WEST: section(), HARBOR: replace(section(), region=HARBOR)}
+        start, stop, end = point(WEST, 200, 500), point(WEST, 360, 500), point(HARBOR, 600, 540)
+        ferries = ferry_network(network(), "Legion")
+        self.assertEqual(planner(regions, ferries=ferries).find(start, end, stops=(stop,)).status, "ready")
+        self.assertEqual(planner(regions).find(start, end, stops=(stop,)).status, "no_path")

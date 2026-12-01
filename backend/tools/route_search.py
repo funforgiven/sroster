@@ -416,15 +416,21 @@ class RouteSearch:
         self.incomplete |= "unavailable" in statuses
         return all(status == "walkable" for status in statuses)
 
-    def find(self, start, end, *, timeout=30.0, max_expansions=MAX_EXPANSIONS):
+    def find(self, start, end, *, stops=(), timeout=30.0, max_expansions=MAX_EXPANSIONS):
         deadline = time.monotonic() + timeout
-        initial, goals = self.locate(start), set(self.locate(end))
-        if not initial or not goals:
+        targets = (*stops, end)
+        initial = self.locate(start)
+        goals = [set(self.locate(target)) for target in targets]
+        if not initial or any(not choices for choices in goals):
             return Itinerary("unavailable" if self.incomplete else "no_path")
-        fixed = defaultdict(dict)
+        goal_sites = []
+        boarding = defaultdict(dict)
         ferry_steps = defaultdict(list)
-        for goal in goals:
-            fixed[(goal.point.region, goal.face)][goal] = None
+        for choices in goals:
+            scoped = defaultdict(dict)
+            for goal in choices:
+                scoped[(goal.point.region, goal.face)][goal] = None
+            goal_sites.append(scoped)
         # Resolve boarding and arrival locations only once for this search.
         for ferry in self.ferries:
             boards, arrivals = (self.locate(point) for point in (ferry.departure, ferry.arrival))
@@ -432,36 +438,57 @@ class RouteSearch:
                 self.incomplete = True
                 continue
             for board in boards:
-                fixed[(board.point.region, board.face)][board] = None
+                boarding[(board.point.region, board.face)][board] = None
                 ferry_steps[board].extend((arrival, ferry) for arrival in arrivals)
-        lower = relaxed_distances(self.ferries, end)
+        lower = [relaxed_distances(self.ferries, target) for target in targets]
 
-        def estimate(point):
-            return min([walk_seconds(point, end)] + [
+        def leg_bound(point, stage):
+            return min([walk_seconds(point, targets[stage])] + [
                 walk_seconds(point, ferry.departure) + FERRY_TIME + cost
-                for ferry, cost in zip(self.ferries, lower)
+                for ferry, cost in zip(self.ferries, lower[stage])
             ])
+
+        suffix = [0.0] * len(targets)
+        for stage in range(len(targets) - 2, -1, -1):
+            suffix[stage] = leg_bound(targets[stage], stage + 1) + suffix[stage + 1]
 
         items = []
         serial = count()
-        best = dict.fromkeys(initial, 0.0)
+        best = {}
         parents = {}
+
+        def visit(site, stage, cost, previous=None, ferry=None):
+            state = (site, stage)
+            if cost < best.get(state, math.inf):
+                best[state] = cost
+                if previous is not None:
+                    parents[state] = (previous, ferry)
+                estimate = leg_bound(site.point, stage) + suffix[stage]
+                heappush(items, (cost + estimate, next(serial), cost, state))
+
         for site in initial:
-            heappush(items, (estimate(site.point), next(serial), 0.0, site))
+            visit(site, 0, 0.0)
         expanded = 0
         while items:
             if expanded >= max_expansions or time.monotonic() >= deadline:
                 return Itinerary("unavailable")
-            _, _, spent, site = heappop(items)
-            if spent != best[site]:
+            _, _, spent, state = heappop(items)
+            if spent != best[state]:
                 continue
-            if site in goals:
-                return reconstruct(site, parents)
+            site, stage = state
+            if site in goals[stage]:
+                if stage == len(goals) - 1:
+                    return reconstruct(state, parents)
+                # Keep the actual surface through the stop. Another layer at
+                # the same XY may only be reached via a legitimate connection.
+                visit(site, stage + 1, spent, state)
+                continue
             expanded += 1
             region, face = site.point.region, site.face
             walking = self.section(region)
             crossings, detours = self.connections(region, face)
-            candidates = dict.fromkeys(chain(crossings, detours, fixed.get((region, face), ())))
+            candidates = dict.fromkeys(chain(crossings, detours, boarding.get((region, face), ()),
+                                             goal_sites[stage].get((region, face), ())))
             moves = chain(
                 ((destination, None) for destination in crossings.get(site, ())),
                 ferry_steps.get(site, ()),
@@ -470,17 +497,15 @@ class RouteSearch:
             )
             for destination, ferry in moves:
                 cost = spent + (FERRY_TIME if ferry else walk_seconds(site.point, destination.point))
-                if cost < best.get(destination, math.inf):
-                    best[destination] = cost
-                    parents[destination] = (site, ferry)
-                    heappush(items, (cost + estimate(destination.point), next(serial), cost, destination))
+                visit(destination, stage, cost, state, ferry)
         return Itinerary("unavailable" if self.incomplete else "no_path")
 
 
-def reconstruct(site, parents):
+def reconstruct(state, parents):
     itinerary = []
-    while site in parents:
-        previous, ferry = parents[site]
-        itinerary.append((site, ferry))
-        site = previous
-    return Itinerary("ready", site, tuple(reversed(itinerary)))
+    while state in parents:
+        previous, ferry = parents[state]
+        if previous[0] != state[0] or ferry is not None:
+            itinerary.append((state[0], ferry))
+        state = previous
+    return Itinerary("ready", state[0], tuple(reversed(itinerary)))

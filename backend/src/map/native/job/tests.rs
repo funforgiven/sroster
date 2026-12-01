@@ -86,7 +86,8 @@ async fn routes_job_previews_to_the_server_worker_and_preserves_the_scoped_quote
     let target = json!({"server":"Legion","name":"Blade"});
     assert!(publisher(&api, &credential, "/v1/routes/next", target).await.1["route"].is_null());
     let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
-    assert_eq!(claimed.start, [6461.0,1095.0,0.0]);
+    assert_eq!(claimed.start.xy(), [6461.0,1095.0]);
+    assert_eq!(claimed.start.z, Some(0.0));
     assert_eq!(claimed.destination.z, None);
     let forged = publisher(&api, &credential, &format!("/v1/routes/{id}/result"),
         json!({"server":"Legion","name":"Blade","status":"no_path","script":null})).await;
@@ -128,4 +129,57 @@ async fn routes_job_previews_to_the_server_worker_and_preserves_the_scoped_quote
         [second.to_string()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
     )?)).await.unwrap();
     assert_eq!(state, ("cancelled".into(), None));
+}
+
+#[tokio::test]
+async fn ordered_walking_preview_uses_the_edited_start_and_rejects_ferries_and_skipped_stops() {
+    let (root, mut app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [
+            json!({"region":25000,"x":6461.0,"y":1095.0,"z":0.0,"radius":66.0,"game_session":"current","route_walk":true}).to_string(),
+        ])?;
+        Ok(())
+    }).await.unwrap();
+    let planner = configured(root.path());
+    app.job_routes = Some(planner.clone());
+    let api = router(app.clone());
+    let calculate = "/api/characters/1/routes/calculate";
+    let id = Uuid::new_v4();
+    let route = json!({"request_id":id,"mode":"walking",
+        "itinerary":{"start":{"region":25000,"x":6400,"y":1095,"z":null},
+            "stops":[{"region":25001,"x":6550,"y":1095},{"region":25000,"x":6500,"y":1095,"z":10}],
+            "training":{"radius":null}},
+        "destination":{"region":25001,"x":6600,"y":1095}
+    });
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(route.clone()), true).await.0, 202);
+    let mut reordered = route.clone();
+    reordered["itinerary"]["stops"].as_array_mut().unwrap().reverse();
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(reordered), true).await.0, 409);
+    assert!(publisher(&api, &credential, "/v1/routes/next", json!({"server":"Legion","name":"Blade"})).await.1["route"].is_null());
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert_eq!(claimed.start.xy(), [6400.0, 1095.0]);
+    assert_eq!(claimed.start.z, None);
+    assert_eq!(claimed.stops.iter().map(|stop| stop.x).collect::<Vec<_>>(), [6550.0, 6500.0]);
+    let head = "walk,6400,1095,10";
+    let tail = "walk,6600,1095,20";
+    let script = format!("{head}\nwalk,6550,1095,10\nwalk,6500,1095,10\n{tail}");
+    for invalid in [
+        format!("{head}\n{tail}"),
+        format!("{head}\nwalk,6500,1095,10\nwalk,6550,1095,10\n{tail}"),
+        format!("{head}\nwalk,6550,1095,10\nwalk,6500,1095,40\n{tail}"),
+        format!("{head}\nteleport,GATE_NPC_A_FERRY,GATE_NPC_B_FERRY2\nwalk,6550,1095,10\nwalk,6500,1095,10\n{tail}"),
+    ] {
+        let rejected = planner.outcome(&claimed, Some(WorkerReply { status: Outcome::Ready, script: Some(invalid) }));
+        assert_eq!(rejected.state, "unavailable");
+    }
+    let output = planner.outcome(&claimed, Some(WorkerReply { status: Outcome::Ready, script: Some(script.clone()) }));
+    complete(&app, claimed, output).await.unwrap();
+    let status = format!("/api/characters/1/routes/calculations/{id}");
+    let result = request(&api, Some(&viewer), &status, None, false).await.1;
+    assert_eq!(result["script"], script);
+    assert_eq!(result["preview"]["estimated_gold"], 0);
+    assert_eq!(result["preview"]["training"], json!({"x":6600.,"y":1095.,"radius":66.}));
 }

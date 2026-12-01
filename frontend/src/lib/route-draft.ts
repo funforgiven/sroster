@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { outdoorRegion } from "./map-coordinates";
 
 export type Coordinates = { x: number; y: number; z: number };
 export type WaypointDraft = { id: string; x: string; y: string; z: string };
@@ -11,6 +12,9 @@ export type WaypointPlan = {
   radius: string;
 };
 export type DraftRequest = { region: number; points: Coordinates[]; training?: { radius: number | null } };
+export type RoutePoint = { region: number; x: number; y: number; z: number | null };
+export type RouteItinerary = { start?: RoutePoint; stops: RoutePoint[]; training?: { radius: number | null } };
+export type WaypointStyle = "manual" | "walking" | "job_ferries";
 export const maxStops = 30;
 
 function waypoint(id: string, point: Coordinates): WaypointDraft {
@@ -37,6 +41,23 @@ export function draftRequest(region: number, plan: WaypointPlan): DraftRequest |
     ...(plan.training ? { training: { radius } } : {}) };
 }
 
+export function routedDraft(plan: WaypointPlan): { destination: RoutePoint; itinerary: RouteItinerary } | null {
+  if (!plan.destination) return null;
+  const points = orderedPoints(plan).map((point): RoutePoint | null => {
+    if (!point.x.trim() || !point.y.trim()) return null;
+    const x = Number(point.x), y = Number(point.y), z = point.z.trim() ? Number(point.z) : null;
+    const region = outdoorRegion(x, y);
+    if (region === null || z !== null && (!Number.isFinite(z) || Math.abs(z) > 1_000_000)) return null;
+    return { x, y, z, region };
+  });
+  const [start, ...after] = points;
+  const destination = after.pop();
+  if (!start || !destination || !after.every((point): point is RoutePoint => point !== null)) return null;
+  const radius = plan.radius.trim() ? Number(plan.radius) : null;
+  if (plan.training && radius !== null && (!Number.isInteger(radius) || radius < 0 || radius > 1000)) return null;
+  return { destination, itinerary: { start, stops: after, ...(plan.training ? { training: { radius } } : {}) } };
+}
+
 export function useWaypointPlan(origin: Coordinates) {
   const initial: WaypointPlan = { start: waypoint("start", origin), stops: [], destination: null, training: false, radius: "" };
   const [state, set] = useState<{ current: WaypointPlan | null; undo: WaypointPlan[] }>({ current: null, undo: [] });
@@ -47,8 +68,9 @@ export function useWaypointPlan(origin: Coordinates) {
       return next === current ? previous : { current: next, undo: [...previous.undo.slice(-31), current] };
     });
   }
-  function place(target: Placement, point: Coordinates, before?: string) {
+  function place(target: Placement, point: Coordinates, before?: string, automaticHeight = false) {
     const next = waypoint(target === "stop" ? crypto.randomUUID() : target, point);
+    if (automaticHeight) next.z = "";
     change((plan) => {
       if (target !== "stop") return { ...plan, [target]: next };
       if (plan.stops.length >= maxStops) return plan;

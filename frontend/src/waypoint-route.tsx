@@ -1,22 +1,28 @@
+import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { post } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapWaypointLabel } from "./lib/map-copy";
-import { routeCopy } from "./lib/route-copy";
-import { useSession } from "./lib/session";
-import { draftRequest, maxStops, orderedPoints, type Coordinates, type DraftRequest,
-  type WaypointEditor, type WaypointPlan } from "./lib/route-draft";
+import { routeCopy, routeStatusCopy } from "./lib/route-copy";
+import { draftRequest, maxStops, orderedPoints, routedDraft, type Coordinates, type DraftRequest,
+  type WaypointEditor, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
+import { calculationStatus, useRouteCalculation } from "./native-route";
 import type { RoutePreview } from "./route-preview";
 
-export function WaypointRoute({ character, region, origin, editor, onClear, onFit, busy, onUse }: {
+export function WaypointRoute({ character, region, origin, editor, onClear, onFit, busy, outdoor, jobFerries, style, setStyle, onUse }: {
   character: number; region: number; origin: Coordinates; editor: WaypointEditor;
   onClear: () => void; onFit: () => void;
-  busy: boolean; onUse: (script: string, preview: RoutePreview) => void;
+  busy: boolean; outdoor: boolean; jobFerries: boolean;
+  style: WaypointStyle; setStyle: (style: WaypointStyle) => void;
+  onUse: (script: string, preview: RoutePreview) => void;
 }) {
   const locale = useLocale();
   const t = useCopy(routeCopy);
-  const csrf = useSession().data?.csrf_token;
+  const statusText = useCopy(routeStatusCopy);
+  const calculation = useRouteCalculation(character);
+  const { csrf } = calculation;
+  const [attempt, setAttempt] = useState<{ id: string; snapshot: WaypointPlan; style: WaypointStyle } | null>(null);
   const { current } = editor;
   const body = draftRequest(region, current);
   const compile = useMutation({
@@ -24,14 +30,23 @@ export function WaypointRoute({ character, region, origin, editor, onClear, onFi
       post<{ script: string; preview: RoutePreview }>(`/api/characters/${character}/routes/draft`, csrf ?? "", body)
         .then((result) => ({ ...result, snapshot })),
   });
-  const result = compile.data?.snapshot === current ? compile.data : null;
+  const routed = style !== "manual" ? routedDraft(current) : null;
+  const samePlan = attempt?.snapshot === current && attempt.style === style;
+  const solved = samePlan && calculation.create.data?.request.request_id === attempt?.id
+    && calculation.result.isSuccess && calculation.status === "ready" ? calculation.result.data : null;
+  const result = style === "manual" ? compile.data?.snapshot === current ? compile.data : null : solved;
   const adding = current.stops.length < maxStops;
   return <section className="stack" lang={locale} aria-label={t("editWaypoints")}>
     <h3>{t("waypoints")}</h3>
     <p>{t("waypointHelp")}</p>
+    {outdoor && <label>{t("mode")} <select value={style} onChange={(event) => setStyle(event.target.value as WaypointStyle)}>
+      <option value="walking">{t("walking")}</option>
+      {jobFerries && <option value="job_ferries">{t("jobFerries")}</option>}
+      <option value="manual">{t("manualWaypoints")}</option>
+    </select></label>}
     <div className="actions">
-      {!current.destination && <Button variant="outline" onClick={() => editor.place("destination", origin)}>{t("enterDestination")}</Button>}
-      <Button variant="outline" disabled={!adding} onClick={() => editor.place("stop", origin)}>{t("enterStop")}</Button>
+      {!current.destination && <Button variant="outline" onClick={() => editor.place("destination", origin, undefined, style !== "manual")}>{t("enterDestination")}</Button>}
+      <Button variant="outline" disabled={!adding} onClick={() => editor.place("stop", origin, undefined, style !== "manual")}>{t("enterStop")}</Button>
     </div>
     <ol className="route-waypoints">
       {orderedPoints(current).map((point, index) => {
@@ -44,6 +59,7 @@ export function WaypointRoute({ character, region, origin, editor, onClear, onFi
               {axis.toUpperCase()}
               <input type="number" min={-1000000} max={1000000} step="any" value={point[axis]}
                 aria-label={t("waypointAxis", { point: label, axis: axis.toUpperCase() })}
+                placeholder={axis === "z" && style !== "manual" ? t("automaticHeight") : undefined}
                 onChange={(event) => editor.update({ ...point, [axis]: event.target.value })} />
             </label>)}
             {point.id !== "start" && point.id !== "destination" && <>
@@ -76,12 +92,25 @@ export function WaypointRoute({ character, region, origin, editor, onClear, onFi
     </div>
     {current.training && <p>{t("trainingHelp")}</p>}
     <div className="actions">
-      <Button disabled={!body || !csrf || compile.isPending || busy} onClick={() => {
-        if (body) compile.mutate({ snapshot: current, body });
-      }}>{t("buildScript")}</Button>
-      {result && <Button variant="outline" disabled={busy} onClick={() => onUse(result.script, result.preview)}>{t("useWaypoints")}</Button>}
+      <Button disabled={!(style === "manual" ? body : routed) || !csrf || compile.isPending || calculation.pending || busy} onClick={() => {
+        if (style === "manual") {
+          if (body) compile.mutate({ snapshot: current, body });
+        } else if (routed) {
+          const id = samePlan && calculation.create.isError && attempt ? attempt.id : crypto.randomUUID();
+          setAttempt({ id, snapshot: current, style });
+          calculation.create.mutate({ request_id: id, mode: style, ...routed });
+        }
+      }}>{t(style === "manual" ? "buildScript" : "calculate")}</Button>
+      {result?.script && result.preview && <Button variant="outline" disabled={busy} onClick={() => {
+        if (result.script && result.preview) onUse(result.script, result.preview);
+      }}>{t("useWaypoints")}</Button>}
     </div>
-    {compile.isPending && <p role="status">{t("building")}</p>}
-    {compile.error && <p role="alert" lang="en">{compile.error.message}</p>}
+    {style === "manual" && compile.isPending && <p role="status">{t("building")}</p>}
+    {style === "manual" && compile.error && <p role="alert" lang="en">{compile.error.message}</p>}
+    {samePlan && calculation.create.error && <p role="alert" lang="en">{calculation.create.error.message}</p>}
+    {samePlan && calculation.result.error && <p role="alert" lang="en">{calculation.result.error.message}</p>}
+    {samePlan && calculation.status && !calculation.result.error && <p role="status">
+      {statusText(calculationStatus(calculation.status, calculation.create.data?.request))}
+    </p>}
   </section>;
 }

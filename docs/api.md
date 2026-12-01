@@ -512,6 +512,14 @@ The scoped calculation queue, result endpoint, expiry and rate limit apply. Axum
 
 A ready script contains outdoor world-coordinate `walk` commands and uses exact native station codes for configured directed ferries. Axum checks the script’s endpoints and each ferry pair and applies the catalog’s names and fares independently of the worker’s quote. A reverse fare requires a configured reverse link. Missing geometry and exceeding search, time or script bounds yield `unavailable`. An exhausted graph of known surfaces yields `no_path`. Both return null script text. [Ferry source](#job-route-ferry-source) · [phBot script commands](https://guide.phbot.org/phbot/script-commands)
 
+### Outdoor waypoint calculations
+
+The capability response also includes `outdoor_walking`. Use the same calculation endpoint with `mode: "walking"` or `mode: "job_ferries"` and an `itinerary` object. Its optional `start` and ordered `stops` use the destination’s `{region,x,y,z}` format. Up to 30 intermediate stops are supported. A missing start uses the fresh reporter position at dispatch. An optional `training: {radius}` adds the terminal training overlay without changing the script. A null radius uses the active reported radius when available.
+
+All points must resolve to exported outdoor regions for the selected server. Null or omitted waypoint heights allow the search to choose a reachable surface, and the search retains the actual surface through each stop. Walking with an itinerary uses the private worker with ferries disabled. Walking without an itinerary keeps the existing phBot request path. Job itineraries use the configured directed ferries. The unrestricted native mode takes only a live start and single destination. The existing direct waypoint script supports manual authoring, including caves.
+
+Axum verifies the start, ordered stops, end and explicit heights in a ready script. It rechecks access with the same scoped request, claim and result rules as Job mode. A request UUID is bound to the submitted point order and training choice. An itinerary result can be previewed, copied or saved using the existing controls. As waypoint edits change, the editor requires a new calculation to apply a preview for those edits. [Job route API](#outdoor-job-route-search)
+
 ## Recurring gameplay schedules
 
 Each occurrence checks current gameplay access, report freshness and the capability for its exact action. An all-owned schedule skips individually ineligible reporters. The schedule’s last count records how many commands it queued.

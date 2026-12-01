@@ -1083,7 +1083,8 @@ CREATE TABLE IF NOT EXISTS native_route_requests (
     expires INTEGER NOT NULL,
     dispatched INTEGER,
     script TEXT,
-    teleport_fares TEXT CHECK(teleport_fares IS NULL OR json_type(teleport_fares)='array')
+    teleport_fares TEXT CHECK(teleport_fares IS NULL OR json_type(teleport_fares)='array'),
+    itinerary TEXT CHECK(itinerary IS NULL OR json_type(itinerary)='object')
 );
 CREATE INDEX IF NOT EXISTS native_routes_by_target ON native_route_requests(character,created);
 CREATE INDEX IF NOT EXISTS native_routes_by_expiry ON native_route_requests(expires);

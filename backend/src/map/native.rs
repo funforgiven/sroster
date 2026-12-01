@@ -37,7 +37,7 @@ impl Mode {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Destination {
     region: u16,
@@ -46,12 +46,42 @@ struct Destination {
     z: Option<f64>,
 }
 
+impl Destination {
+    fn valid_coordinates(&self) -> bool {
+        [Some(self.x), Some(self.y), self.z].into_iter().flatten().all(|n| n.is_finite() && n.abs() <= 1_000_000.)
+    }
+
+    fn xy(&self) -> [f64; 2] { [self.x, self.y] }
+    fn position(&self) -> ([f64; 2], Option<f64>) { (self.xy(), self.z) }
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Itinerary {
+    start: Option<Destination>,
+    #[serde(default)]
+    stops: Vec<Destination>,
+    training: Option<routes::Training>,
+}
+
+impl Itinerary {
+    fn points(&self) -> impl Iterator<Item = &Destination> {
+        self.start.iter().chain(&self.stops)
+    }
+
+    fn valid_coordinates(&self) -> bool {
+        self.stops.len() <= 30 && self.points().all(Destination::valid_coordinates)
+            && self.training.as_ref().and_then(|t| t.radius).is_none_or(|radius| radius <= 1000)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Calculate {
     request_id: Uuid,
     mode: Mode,
     destination: Destination,
+    itinerary: Option<Itinerary>,
 }
 
 struct Scope {
@@ -106,7 +136,7 @@ pub async fn capabilities(
     app.db(move |db| {
         let scope = scope(db, actor, character)?.ok_or_else(unavailable)?;
         let available = planner.as_ref().is_some_and(|planner| planner.available(&scope));
-        Ok(Json(json!({"job_ferries": available})))
+        Ok(Json(json!({"job_ferries": available, "outdoor_walking": available})))
     }).await
 }
 
@@ -117,11 +147,18 @@ pub async fn queue(
     Json(input): Json<Calculate>,
 ) -> Result<(StatusCode,Json<Value>)> {
     let actor = auth::csrf_user(&app,&headers).await?.id;
-    if [Some(input.destination.x), Some(input.destination.y), input.destination.z]
-        .into_iter().flatten().any(|n| !n.is_finite() || n.abs() > 1_000_000.)
-        || input.mode != Mode::JobFerries && input.destination.z.is_none()
+    let local = input.mode == Mode::JobFerries || input.itinerary.is_some();
+    if !input.destination.valid_coordinates() || !local && input.destination.z.is_none()
     {
         return Err(ApiError(StatusCode::BAD_REQUEST,"Use finite destination coordinates within one million units."));
+    }
+    if let Some(itinerary) = &input.itinerary {
+        if input.mode == Mode::AllowTeleports {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Choose Walking or Job for an edited outdoor itinerary."));
+        }
+        if !itinerary.valid_coordinates() {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Use a valid outdoor start, up to 30 stops and a training radius from 0 to 1000."));
+        }
     }
     let request = input.request_id.to_string();
     let planner = app.job_routes.clone();
@@ -130,21 +167,22 @@ pub async fn queue(
         let scope = scope(&tx,actor,character)?.ok_or_else(unavailable)?;
         let mode = input.mode.label();
         let destination = json!(input.destination).to_string();
+        let itinerary = input.itinerary.as_ref().map(|plan| json!(plan).to_string());
         let now = Utc::now().timestamp();
         tx.execute("DELETE FROM native_route_requests WHERE expires<=?1",[now-RESULT_LIFETIME])?;
-        let prior: Option<(i64,i64,i64,Option<i64>,String,String)> = tx.query_row(
-            "SELECT actor,character,installation,account,mode,destination FROM native_route_requests WHERE id=?1",
-            [&request], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)),
+        let prior: Option<(i64,i64,i64,Option<i64>,String,String,Option<String>)> = tx.query_row(
+            "SELECT actor,character,installation,account,mode,destination,itinerary FROM native_route_requests WHERE id=?1",
+            [&request], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
         ).optional()?;
         if let Some(prior) = prior {
-            if prior == (actor,character,scope.installation,scope.account,mode.into(),destination) {
+            if prior == (actor,character,scope.installation,scope.account,mode.into(),destination,itinerary) {
                 return Ok(json!({"id":request}));
             }
             return Err(ApiError(StatusCode::CONFLICT,"Request ID already used."));
         }
-        if mode == job::MODE {
-            if !planner.is_some_and(|planner| planner.supports(&scope, &input.destination)) {
-                return Err(ApiError(StatusCode::CONFLICT, "Job routing is unavailable for this live character or destination."));
+        if local {
+            if !planner.is_some_and(|planner| planner.supports(&scope, &input.destination, input.itinerary.as_ref())) {
+                return Err(ApiError(StatusCode::CONFLICT, "Outdoor routing is unavailable for this character or one of the waypoints."));
             }
         } else if !scope.supports(mode, &input.destination) {
             return Err(ApiError(StatusCode::CONFLICT,"This live publisher does not offer that route mode in the requested region."));
@@ -156,9 +194,9 @@ pub async fn queue(
         )? {
             return Err(ApiError(StatusCode::TOO_MANY_REQUESTS,"Wait for the character’s current calculation or try again in five seconds."));
         }
-        tx.execute("INSERT INTO native_route_requests(id,actor,character,installation,account,destination,mode,status,created,expires)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,'queued',?8,?9)",
-            params![request,actor,character,scope.installation,scope.account,destination,mode,now,now+REQUEST_LIFETIME])?;
+        tx.execute("INSERT INTO native_route_requests(id,actor,character,installation,account,destination,mode,status,created,expires,itinerary)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,'queued',?8,?9,?10)",
+            params![request,actor,character,scope.installation,scope.account,destination,mode,now,now+REQUEST_LIFETIME,itinerary])?;
         tx.commit()?;
         Ok(json!({"id":request}))
     }).await?;
@@ -173,12 +211,12 @@ pub async fn status(
         let tx = db.transaction()?;
         let scope = scope(&tx,actor,character)?.ok_or_else(unavailable)?;
         let now = Utc::now().timestamp();
-        let (state, script, fares, quoted_at): (String, Option<String>, Option<String>, i64) = tx.query_row(
+        let (state, script, fares, quoted_at, itinerary): (String, Option<String>, Option<String>, i64, Option<String>) = tx.query_row(
             "SELECT CASE WHEN expires<=?6 AND status IN ('running','queued') THEN 'expired' ELSE status END,
-                script,teleport_fares,coalesce(dispatched,created)
+                script,teleport_fares,coalesce(dispatched,created),itinerary
              FROM native_route_requests WHERE id=?1 AND actor=?2 AND character=?3 AND installation=?4 AND account IS ?5 AND expires>?6-?7",
              params![request.to_string(),actor,character,scope.installation,scope.account,now,RESULT_LIFETIME],
-             |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+             |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
         ).optional()?.ok_or_else(unavailable)?;
         let mut preview = script.as_deref().map(routes::parse).transpose()?;
         if let (Some(preview), Some(raw)) = (&mut preview, fares) {
@@ -186,6 +224,12 @@ pub async fn status(
             let quote = routes::FareQuote { at: quoted_at, fares };
             if !preview.apply_quote(&quote, routes::FareSource::Calculation(request)) {
                 return Err(unavailable());
+            }
+        }
+        if let (Some(preview), Some(raw)) = (&mut preview, itinerary) {
+            let plan: Itinerary = serde_json::from_str(&raw).map_err(|_| unavailable())?;
+            if let Some(training) = plan.training {
+                preview.set_training(&training, scope.report["radius"].as_f64());
             }
         }
         Ok(Json(json!({"status":state,"script":script,"preview":preview})))
@@ -221,7 +265,7 @@ pub async fn next(
         let now = Utc::now().timestamp();
         let request = tx.query_row(
             "SELECT id,actor,account,mode,destination,expires FROM native_route_requests
-             WHERE character=?1 AND installation=?2 AND status='queued' AND expires>?3 AND mode<>'job_ferries'
+             WHERE character=?1 AND installation=?2 AND status='queued' AND expires>?3 AND mode<>'job_ferries' AND itinerary IS NULL
              ORDER BY created,id LIMIT 1",
             params![character,installation,now], |r| {
                 Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,Option<i64>>(2)?,r.get::<_,String>(3)?,
@@ -276,7 +320,7 @@ pub async fn finish(
         let id = request.to_string();
         let (actor,account,mode,old,old_script,expires,old_fares):(i64,Option<i64>,String,String,Option<String>,i64,Option<String>) =
             tx.query_row("SELECT actor,account,mode,status,script,expires,teleport_fares FROM native_route_requests
-                WHERE id=?1 AND character=?2 AND installation=?3 AND mode<>'job_ferries'",
+                WHERE id=?1 AND character=?2 AND installation=?3 AND mode<>'job_ferries' AND itinerary IS NULL",
                 params![id,character,installation], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
             ).optional()?.ok_or_else(unavailable)?;
         if expires<=Utc::now().timestamp() || !scope(&tx,actor,character)?.is_some_and(|s| s.account == account && s.installation == installation) {

@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 105;
+const SCHEMA_VERSION: i64 = 106;
 
 #[derive(Clone)]
 pub struct App {
@@ -82,6 +82,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
             DROP TABLE native_route_requests;")?;
     }
     tx.execute_batch(include_str!("schema.sql"))?;
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('native_route_requests') WHERE name='itinerary'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE native_route_requests ADD COLUMN itinerary TEXT
+            CHECK(itinerary IS NULL OR json_type(itinerary)='object');")?;
+    }
     if legacy_stall_prices {
         tx.execute_batch("INSERT INTO stall_items(character,slot,name,search_name,category,quantity,unit_gold)
             SELECT character,slot,name,search_name,category,quantity,unit_gold FROM stall_items_legacy;
@@ -345,6 +349,25 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_105_adds_itinerary_without_reclassifying_existing_routes() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE native_route_requests DROP COLUMN itinerary;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO native_route_requests(id,actor,character,installation,destination,mode,status,created,expires)
+                VALUES('walking',1,1,1,'{}','walking','queued',10,55),
+                      ('ferry',1,1,1,'{}','job_ferries','queued',10,55);
+            PRAGMA user_version=105;").unwrap();
+        initialize(&mut db).unwrap();
+        assert_eq!(db.query_row("SELECT count(*) FROM native_route_requests WHERE itinerary IS NULL",
+            [], |row| row.get::<_, i64>(0)).unwrap(), 2);
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_104_preserves_scoped_route_results_and_adds_job_mode() {

@@ -35,6 +35,7 @@ export const routeCopy = {
   allowTeleports: ["Allow teleports", "Işınlanmaya izin ver", "Teleports zulassen", "Permitir teletransportes", "Permitir teleportes"],
   jobFerries: ["Job (ferries, no town gates)", "Meslek (feribot var, şehir kapısı yok)", "Job (Fähren, keine Stadttore)", "Oficio (ferris, sin puertas de ciudad)", "Profissão (barcas, sem portais de cidade)"],
   automaticHeight: ["Automatic", "Otomatik", "Automatisch", "Automática", "Automática"],
+  manualWaypoints: ["Follow waypoints directly", "Doğrudan rota noktalarını izle", "Wegpunkte direkt ablaufen", "Seguir puntos directamente", "Seguir pontos diretamente"],
   destinationRegion: ["Destination region", "Hedef bölge", "Zielregion", "Región de destino", "Região de destino"],
   destinationAxis: ["Destination {axis}", "Hedef {axis}", "Ziel {axis}", "Destino {axis}", "Destino {axis}"],
   waypointHeight: ["Script waypoint height", "Betikteki rota noktası yüksekliği", "Wegpunkthöhe im Skript", "Altura del punto de ruta del script", "Altura do ponto da rota no script"],
@@ -82,6 +83,10 @@ export const routeCopy = {
 } satisfies Record<string, Translation>;
 
 export const routeStatusCopy = {
+  outdoor_queued: ["Waiting to calculate the walking route.", "Yürüme rotası hesaplanmak için bekliyor.", "Die Fußroute wartet auf die Berechnung.", "La ruta a pie está en espera.", "A rota a pé está na fila."],
+  outdoor_running: ["Calculating the walking route.", "Yürüme rotası hesaplanıyor.", "Die Fußroute wird berechnet.", "Calculando la ruta a pie.", "Calculando a rota a pé."],
+  outdoor_no_path: ["No walking route found.", "Yürüme rotası bulunamadı.", "Keine Fußroute gefunden.", "No se encontró una ruta a pie.", "Nenhuma rota a pé encontrada."],
+  outdoor_unavailable: ["The walking route could not be calculated.", "Yürüme rotası hesaplanamadı.", "Die Fußroute konnte nicht berechnet werden.", "No se pudo calcular la ruta a pie.", "Não foi possível calcular a rota a pé."],
   job_queued: ["Waiting to calculate the Job route.", "Meslek rotası hesaplanmak için bekliyor.", "Die Jobroute wartet auf die Berechnung.", "La ruta de oficio está en espera.", "A rota de profissão está na fila."],
   job_running: ["Calculating the Job route.", "Meslek rotası hesaplanıyor.", "Die Jobroute wird berechnet.", "Calculando la ruta de oficio.", "Calculando a rota de profissão."],
   job_no_path: ["No Job route found.", "Meslek rotası bulunamadı.", "Keine Jobroute gefunden.", "No se encontró una ruta de oficio.", "Nenhuma rota de profissão encontrada."],

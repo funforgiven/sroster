@@ -13,7 +13,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use tokio::{io::AsyncReadExt, process::Command, sync::Semaphore};
 
-use super::{Destination, Outcome, Scope, outdoor_region, routes, scope};
+use super::{Destination, Itinerary, Outcome, Scope, outdoor_region, routes, scope};
 use crate::{db::{App, Result}, roster::ONLINE_SECONDS, telemetry::label};
 
 #[cfg(test)]
@@ -163,9 +163,10 @@ impl Planner {
             .is_some_and(|region| self.datasets.get(&scope.server).is_some_and(|data| data.has_section(region)))
     }
 
-    pub(super) fn supports(&self, scope: &Scope, destination: &Destination) -> bool {
-        self.available(scope) && outdoor_region(destination.x, destination.y) == Some(destination.region)
-            && self.datasets[&scope.server].has_section(destination.region)
+    pub(super) fn supports(&self, scope: &Scope, destination: &Destination, itinerary: Option<&Itinerary>) -> bool {
+        self.available(scope) && std::iter::once(destination).chain(itinerary.into_iter().flat_map(Itinerary::points))
+            .all(|point| outdoor_region(point.x, point.y) == Some(point.region)
+                && self.datasets[&scope.server].has_section(point.region))
     }
 
     async fn solve(&self, job: &Pending) -> Option<WorkerReply> {
@@ -175,12 +176,15 @@ impl Planner {
             .kill_on_drop(true)
             .args(["-E", "-s", "-B", "-X", "utf8"]).arg(&self.script)
             .arg("--client-assets").arg(&dataset.assets)
-            .arg(format!("--server={}", job.server)).arg("--ferries").arg(&dataset.ferries)
-            .arg("--start").args(job.start.map(|n| n.to_string()))
-            .arg("--end").args([job.destination.x.to_string(), job.destination.y.to_string()]);
-        if let Some(z) = job.destination.z {
-            command.arg(z.to_string());
+            .arg(format!("--server={}", job.server)).arg("--ferries").arg(&dataset.ferries);
+        if job.mode != MODE {
+            command.arg("--walking-only");
         }
+        route_point(&mut command, "--start", &job.start);
+        for stop in &job.stops {
+            route_point(&mut command, "--stop", stop);
+        }
+        route_point(&mut command, "--end", &job.destination);
         let mut child = command.spawn().ok()?;
         let mut reader = child.stdout.take()?.take(OUTPUT_BYTES + 1);
         let remaining = Duration::from_secs(job.expires.saturating_sub(Utc::now().timestamp()).max(0) as u64);
@@ -209,10 +213,18 @@ impl Planner {
     }
 }
 
+fn route_point(command: &mut Command, flag: &str, point: &Destination) {
+    command.arg(flag).args(point.xy().map(|value| value.to_string()));
+    if let Some(z) = point.z {
+        command.arg(z.to_string());
+    }
+}
+
 fn job_fares(dataset: &Dataset, job: &Pending, script: &str) -> Option<Option<String>> {
     let mut preview = routes::parse(script).ok()?;
-    if !preview.is_native_route(true)
-        || !preview.matches_outdoor_endpoints(job.start, [job.destination.x, job.destination.y])
+    if !preview.is_native_route(job.mode == MODE)
+        || !preview.matches_outdoor_itinerary(job.start.position(), job.stops.iter().map(Destination::position),
+            job.destination.position())
     {
         return None;
     }
@@ -242,7 +254,9 @@ struct Pending {
     account: Option<i64>,
     server: String,
     session: Option<String>,
-    start: [f64; 3],
+    mode: String,
+    start: Destination,
+    stops: Vec<Destination>,
     destination: Destination,
     dispatched: i64,
     expires: i64,
@@ -264,23 +278,30 @@ async fn claim(app: &App, planner: Arc<Planner>) -> Result<Option<Pending>> {
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = Utc::now().timestamp();
-        let queued: Option<(String, i64, i64, i64, Option<i64>, String, i64)> = tx.query_row(
-            "SELECT id,actor,character,installation,account,destination,expires FROM native_route_requests
-             WHERE mode='job_ferries' AND status='queued' AND expires>?1 ORDER BY created,id LIMIT 1",
+        let queued: Option<(String, i64, i64, i64, Option<i64>, String, i64, String, Option<String>)> = tx.query_row(
+            "SELECT id,actor,character,installation,account,destination,expires,mode,itinerary FROM native_route_requests
+             WHERE (mode='job_ferries' OR itinerary IS NOT NULL) AND status='queued' AND expires>?1
+             ORDER BY created,id LIMIT 1",
             [now],
-            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?)),
         ).optional()?;
-        let Some((id, actor, character, installation, account, raw, expires)) = queued else { return Ok(None) };
+        let Some((id, actor, character, installation, account, raw, expires, mode, raw_itinerary)) = queued else { return Ok(None) };
         let visible = scope(&tx, actor, character)?;
         let destination = serde_json::from_str::<Destination>(&raw).ok();
         let job = visible.zip(destination).and_then(|(current, destination)| {
-            if current.installation != installation || current.account != account || !planner.supports(&current, &destination) {
+            let itinerary = raw_itinerary.as_deref().map(serde_json::from_str::<Itinerary>).transpose().ok()?;
+            if current.installation != installation || current.account != account
+                || !matches!(mode.as_str(), MODE | "walking")
+                || !planner.supports(&current, &destination, itinerary.as_ref()) {
                 return None;
             }
-            let start = outdoor_start(&current)?;
+            let [x, y, z] = outdoor_start(&current)?;
+            let plan = itinerary.unwrap_or_default();
+            let start = plan.start.unwrap_or(Destination { region: outdoor_region(x, y)?, x, y, z: Some(z) });
             Some(Pending {
-                id: id.clone(), actor, character, installation, account, server: current.server, start, destination,
-                session: current.report["game_session"].as_str().map(str::to_owned), dispatched: now, expires,
+                id: id.clone(), actor, character, installation, account, server: current.server, mode, start,
+                stops: plan.stops, destination, session: current.report["game_session"].as_str().map(str::to_owned),
+                dispatched: now, expires,
             })
         });
         if job.is_some() {
@@ -303,7 +324,8 @@ async fn complete(app: &App, job: Pending, output: Stored) -> Result<()> {
         });
         let output = if valid { output } else { Stored { state: "cancelled", script: None, fares: None } };
         tx.execute("UPDATE native_route_requests SET status=?3,script=?4,teleport_fares=?5
-            WHERE id=?1 AND mode='job_ferries' AND status='running' AND dispatched=?2 AND expires>unixepoch()",
+            WHERE id=?1 AND (mode='job_ferries' OR itinerary IS NOT NULL) AND status='running'
+                AND dispatched=?2 AND expires>unixepoch()",
             params![job.id, job.dispatched, output.state, output.script, output.fares])?;
         tx.commit()?;
         Ok(())

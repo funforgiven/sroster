@@ -87,6 +87,8 @@ To enable Job mode in the local API and map, save a private configuration file w
 
 Set `SROSTER_JOB_ROUTE_CONFIG` to the configuration file when starting the API. Restart the API after updating the configuration or ferry catalog. The route selector offers **Job (ferries, no town gates)** for a fresh outdoor character backed by a matching dataset. [Job route API](docs/api.md#outdoor-job-route-search)
 
+The waypoint editor also offers calculated Walking and Job routes for configured outdoor characters. Edit the start, add or reorder stops, and leave the height blank to use a reachable surface. **Follow waypoints directly** builds a script from the entered points. The CLI takes ordered `--stop X Y [Z]` arguments and a `--walking-only` switch. [Waypoint calculation API](docs/api.md#outdoor-waypoint-calculations)
+
 ## Configure native item art
 
 With Pillow installed, import locally exported client textures using the matching phBot `Data` catalog and exact roster server name. Point `--source` to the texture directory relative to the catalog’s `items.icon` paths.

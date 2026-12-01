@@ -1,4 +1,4 @@
-"""Calculate a private outdoor phBot preview using only native ferry links."""
+"""Calculate a private outdoor phBot preview for walking or native ferry routes."""
 
 import argparse
 import json
@@ -87,22 +87,26 @@ def main():
     parser.add_argument("--client-assets", required=True, type=Path, help="Authorized Data.pk2 export root")
     parser.add_argument("--server", required=True, help="Exact server name in the ferry manifest")
     parser.add_argument("--ferries", required=True, type=Path, help="Private output from import_job_ferries.py")
-    parser.add_argument("--start", required=True, type=float, nargs=3, metavar=("X", "Y", "Z"))
+    parser.add_argument("--walking-only", action="store_true", help="Exclude ferry crossings")
+    parser.add_argument("--start", required=True, type=float, nargs="+", metavar="COORD", help="Start X Y and optional Z")
+    parser.add_argument("--stop", action="append", default=[], type=float, nargs="+", metavar="COORD",
+                        help="An ordered intermediate point with X Y and optional Z")
     parser.add_argument("--end", required=True, type=float, nargs="+", metavar="COORD", help="Destination X Y and optional Z")
     args = parser.parse_args()
-    if len(args.end) not in (2, 3):
-        parser.error("Use destination X Y and an optional height")
+    if len(args.stop) > 30 or any(len(p) not in (2, 3) for p in (args.start, *args.stop, args.end)):
+        parser.error("Use X Y and an optional height for the start, destination and up to 30 ordered stops")
     try:
         with args.ferries.open("rb") as stream:
             raw = stream.read(1024 * 1024 + 1)
         if len(raw) > 1024 * 1024:
             raise ValueError("Ferry manifest exceeds its maximum size")
-        ferries = ferry_network(json.loads(raw), args.server)
+        ferries = () if args.walking_only else ferry_network(json.loads(raw), args.server)
         navmesh = args.client_assets / "navmesh"
         catalog = ObjectCatalog(args.client_assets, navmesh / "object.ifo")
         search = RouteSearch(lambda region: read_section(navmesh, region), catalog, ferries)
         start, end = (WorldPoint.from_world(*point) for point in (args.start, args.end))
-        result = preview(search.find(start, end))
+        stops = tuple(WorldPoint.from_world(*point) for point in args.stop)
+        result = preview(search.find(start, end, stops=stops))
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))

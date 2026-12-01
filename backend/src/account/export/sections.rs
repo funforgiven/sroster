@@ -146,9 +146,9 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("marked_events", "SELECT t.mark,t.event FROM history_mark_existing t JOIN history_marks m ON m.id=t.mark
         WHERE m.author=?1 AND t.event IN events ORDER BY t.mark,t.event", &[]),
     ("routes", "SELECT id,server,name,script,created_at,fare_quote FROM saved_route_scripts WHERE player=?1 ORDER BY id", &["fare_quote"]),
-    ("route_calculations", "SELECT n.id,n.mode,n.status,n.destination,n.created,n.expires,n.script,n.character
+    ("route_calculations", "SELECT n.id,n.mode,n.status,n.destination,n.created,n.expires,n.script,n.character,n.itinerary
         FROM native_route_requests n JOIN owned c ON c.id=n.character AND c.installation_id=n.installation AND c.account_id IS n.account
-        WHERE n.actor=?1 AND n.expires>unixepoch()-900 ORDER BY n.created,n.id", &["destination"]),
+        WHERE n.actor=?1 AND n.expires>unixepoch()-900 ORDER BY n.created,n.id", &["destination","itinerary"]),
     ("roster_groups", "SELECT revision,organization FROM roster_organization WHERE player=?1", &["organization"]),
     ("alert_group_mutes", "SELECT group_id,kind FROM alert_group_mutes WHERE player=?1 ORDER BY group_id,kind", &[]),
     ("roster_columns", "SELECT revision,visible,widths FROM roster_columns WHERE player=?1", &["visible", "widths"]),
