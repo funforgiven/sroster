@@ -2125,7 +2125,7 @@ def read_quest_catalog(config, server, active):
 
 PICK_RULE_LIMIT = 40_000
 CHARACTER_RULE_BYTES = 8 * 1024 * 1024
-PICK_RULE_EDIT_LIMIT = 100
+PICK_RULE_BATCH_SIZE = 100
 PICK_RULE_QUANTITY_LIMIT = 100_000
 PICK_RULE_SOUND_BYTES = 16 * 1024 * 1024
 PICK_RULE_EZ_COLUMNS = ("pick", "pet_pick", "sell", "store", "store_guild")
@@ -2308,7 +2308,7 @@ def pick_rule_batches(rows, params, sound_path=None):
         selected = [(observed[group], changes) for group, changes in groups.items()]
     else:
         ids, changes = params["item_ids"], params.get("changes", {})
-        if (not isinstance(ids, list) or not 1 <= len(ids) <= PICK_RULE_EDIT_LIMIT
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= PICK_RULE_LIMIT
                 or any(social_int(item, 1, 2**32 - 1) is None for item in ids) or len(set(ids)) != len(ids)
                 or not isinstance(changes, dict) or not (changes or sound_path is not None)
                 or not changes.keys() <= PICK_RULE_EDIT_COLUMNS.keys()
@@ -2359,8 +2359,8 @@ def save_pick_rules(source, session, params, sound_path=None):
                 names = ["sound" if key == "sound" else PICK_RULE_EDIT_COLUMNS[key] for key, _ in changes]
                 assignments = ",".join(name + "=?" for name in names)
                 values = tuple(value if key == "sound" else int(value) for key, value in changes)
-                for start in range(0, len(ids), PICK_RULE_EDIT_LIMIT):
-                    page = tuple(ids[start:start + PICK_RULE_EDIT_LIMIT])
+                for start in range(0, len(ids), PICK_RULE_BATCH_SIZE):
+                    page = tuple(ids[start:start + PICK_RULE_BATCH_SIZE])
                     markers = ",".join("?" for _ in page)
                     changed = db.execute(f"UPDATE pickfilter SET {assignments} WHERE id IN ({markers})", values + page)
                     readback = db.execute(f"SELECT {','.join(names)} FROM pickfilter WHERE id IN ({markers})", page)
@@ -4098,6 +4098,9 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         if empty:
             data["stall_empty_item_maps"] = empty
     pick_rules.observe(config, data, scope, profile)
+    data.pop("pick_rules_bulk_edit", None)
+    if data.get("pick_rules_edit") is True:
+        data["pick_rules_bulk_edit"] = True
     data.pop("pick_rules_sound_edit", None)
     pick_sound_catalog = None
     if data.get("pick_rules_edit") is True and any("has_sound" in row for row in pick_rules.snapshot[1]):

@@ -2680,6 +2680,7 @@ class PublisherTests(unittest.TestCase):
             self.plugin.publish(config, data, {}, pick_rules_vsro=True)
             revision = data["pick_rules_revision"]
             self.assertTrue(data["pick_rules_ez"])
+            self.assertNotIn("pick_rules_bulk_edit", data)
             frames = [call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "pick-rules"]
             self.assertEqual(frames, [{"server": "Legion", "name": "Blade", "at": data["at"],
                                        "revision": revision, "rows": expected}])
@@ -2742,6 +2743,7 @@ class PublisherTests(unittest.TestCase):
             profile.write_text(json.dumps({"Shared Pick Filter": False}))
             initial = report()
             self.assertTrue(initial["pick_rules_edit"])
+            self.assertTrue(initial["pick_rules_bulk_edit"])
             params = {"profile": "Hunt", "expected_revision": initial["pick_rules_revision"],
                       "item_ids": [18, 22], "changes": {"pick": False, "sell": True, "store_guild": True,
                       "drop": True, "take_storage": True, "take_guild": False,
@@ -2756,7 +2758,9 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(dispatch(params, (scope, session[1] + 1)))
 
             profile.write_text(json.dumps({"Shared Pick Filter": True}))
-            self.assertNotIn("pick_rules_edit", report())
+            shared = report()
+            self.assertNotIn("pick_rules_edit", shared)
+            self.assertNotIn("pick_rules_bulk_edit", shared)
             self.assertFalse(dispatch(params))
             profile.write_text(json.dumps({"Shared Pick Filter": False}))
 
@@ -2910,6 +2914,14 @@ class PublisherTests(unittest.TestCase):
                                      (112, 0, 1, 0, 1, 1, None), (113, 0, 0, 0, None, 0, None)])
         current = self.plugin.character_rules_revision(session, "pick-rules", rules())
         self.assertFalse(self.plugin.save_pick_rules(database, session, {**changes, "expected_revision": current}))
+        bulk = {"profile": "Hunt", "expected_revision": current, "item_ids": list(range(1, 106)),
+                "changes": {"drop": True}}
+        self.assertFalse(self.plugin.save_pick_rules(database, session, bulk))
+        bulk["changes"] = {"store": True}
+        self.assertTrue(self.plugin.save_pick_rules(database, session, bulk))
+        with sqlite3.connect(database) as connection:
+            saved = connection.execute("SELECT id,store FROM pickfilter WHERE id<=110 ORDER BY id").fetchall()
+        self.assertEqual(saved, [(item, 1) for item in range(1, 106)] + [(110, 0)])
 
     def test_quest_walk_script_choices_and_assignment_use_local_validated_files(self):
         source = self.root / "Legion_Blade.db3"

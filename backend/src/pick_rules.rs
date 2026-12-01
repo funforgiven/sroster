@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{cmp::Reverse, collections::BTreeMap};
 
 use axum::{Json, extract::{Path, Query, State}, http::{HeaderMap, StatusCode}};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -13,7 +13,7 @@ use crate::{
 };
 
 const MAX_ROWS: usize = 40_000;
-const MAX_EDIT_ITEMS: usize = 100;
+const LEGACY_EDIT_ITEMS: usize = 100;
 const MAX_QUANTITY: u32 = 100_000;
 pub(crate) const EDIT_ACTION: &str = "edit_pick_rules";
 pub(crate) mod ez;
@@ -131,6 +131,66 @@ enum Sort {
     Id,
     Name,
     Level,
+    Pick,
+    PetPick,
+    Sell,
+    Store,
+    Drop,
+    StoreGuild,
+    TakeStorage,
+    TakeGuild,
+    TakeQuantity,
+    PickQuantity,
+    HasSound,
+}
+
+impl Sort {
+    fn number(self, row: &Rule) -> Option<u32> {
+        let key = match self {
+            Self::Id => return Some(row.id),
+            Self::Level => return row.level.map(u32::from),
+            Self::HasSound => return row.has_sound.map(u32::from),
+            Self::Pick => RuleKey::Pick,
+            Self::PetPick => RuleKey::PetPick,
+            Self::Sell => RuleKey::Sell,
+            Self::Store => RuleKey::Store,
+            Self::Drop => RuleKey::Drop,
+            Self::StoreGuild => RuleKey::StoreGuild,
+            Self::TakeStorage => RuleKey::TakeStorage,
+            Self::TakeGuild => RuleKey::TakeGuild,
+            Self::TakeQuantity => RuleKey::TakeQuantity,
+            Self::PickQuantity => RuleKey::PickQuantity,
+            Self::Name => unreachable!("Name uses its own sort key"),
+        };
+        row.value(key).map(|value| match value {
+            RuleValue::Flag(value) => u32::from(value),
+            RuleValue::Quantity(value) => value,
+        })
+    }
+
+    fn apply(self, rows: &mut [Rule], descending: bool) {
+        let name = |row: &Rule| row.name.as_deref().or(row.code.as_deref()).map(str::to_lowercase);
+        match (self, descending) {
+            (Self::Id, false) => (),
+            (Self::Id, true) => rows.reverse(),
+            (Self::Name, false) => rows.sort_by_cached_key(|row| {
+                let value = name(row);
+                (value.is_none(), value, row.id)
+            }),
+            (Self::Name, true) => rows.sort_by_cached_key(|row| {
+                let value = name(row);
+                (value.is_none(), Reverse(value), row.id)
+            }),
+            (_, false) => rows.sort_unstable_by_key(|row| {
+                let value = self.number(row);
+                (value.is_none(), value, row.id)
+            }),
+            (_, true) => rows.sort_unstable_by_key(|row| {
+                let value = self.number(row);
+                (value.is_none(), Reverse(value), row.id)
+            }),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -140,8 +200,12 @@ pub struct Filter {
     flag: Option<RuleKey>,
     ez_group: Option<ez::Group>,
     sort: Option<Sort>,
+    descending: Option<bool>,
     offset: Option<usize>,
     limit: Option<usize>,
+    selection: Option<bool>,
+    range_start: Option<u32>,
+    range_end: Option<u32>,
 }
 
 impl Rule {
@@ -211,7 +275,7 @@ impl Edit {
                     && flags.windows(2).all(|pair| pair[0] != pair[1])
             })
         } else {
-            !edit.item_ids.is_empty() && edit.item_ids.len() <= MAX_EDIT_ITEMS
+            !edit.item_ids.is_empty() && edit.item_ids.len() <= MAX_ROWS
                 && edit.item_ids[0] != 0 && edit.item_ids.windows(2).all(|pair| pair[0] != pair[1])
                 && (!edit.changes.is_empty() || edit.sound.is_some())
                 && edit.sound.as_ref().is_none_or(sounds::Edit::valid)
@@ -230,6 +294,7 @@ impl Edit {
         report["pick_rules_edit"] == true
             && report["pick_rules_revision"].as_str() == Some(self.expected_revision.as_str())
             && report["profile"].as_str() == Some(self.profile.as_str())
+            && (self.item_ids.len() <= LEGACY_EDIT_ITEMS || report["pick_rules_bulk_edit"] == true)
             && (self.groups.is_empty() || report["pick_rules_ez"] == true)
             && (self.sound.is_none() || report["pick_rules_sound_edit"] == true)
     }
@@ -279,9 +344,12 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let term = filter.q.as_deref().unwrap_or_default().trim();
     let limit = filter.limit.unwrap_or(50);
     let offset = filter.offset.unwrap_or_default();
+    let selection = filter.selection == Some(true);
+    let range = filter.range_start.zip(filter.range_end);
     if term.chars().count() > 120 || term.chars().any(char::is_control)
         || !(1..=100).contains(&limit) || offset > MAX_ROWS
         || filter.flag.is_some_and(RuleKey::is_quantity)
+        || (filter.range_start.is_some() || filter.range_end.is_some()) && (!selection || range.is_none())
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid pick filter search."));
     }
@@ -289,22 +357,28 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let model = term.parse::<u32>().ok();
     let term = term.to_lowercase();
     app.db(move |db| {
-        let (expected, at, raw, fresh, edit_profile, grouped): (Option<String>, Option<i64>, Option<String>, bool, Option<String>, bool) = db.query_row(
+        let (expected, at, raw, fresh, edit_profile, grouped, bulk): (Option<String>, Option<i64>, Option<String>, bool, Option<String>, bool, bool) = db.query_row(
             &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL
                  THEN json_extract(c.latest,'$.pick_rules_revision') END,
                  f.at,f.rules,unixepoch(c.received_at)>=unixepoch()-90,
                  CASE WHEN {play} AND json_extract(c.latest,'$.pick_rules_edit')=1
-                 THEN json_extract(c.latest,'$.profile') END,coalesce(json_extract(c.latest,'$.pick_rules_ez')=1,0)
+                 THEN json_extract(c.latest,'$.profile') END,coalesce(json_extract(c.latest,'$.pick_rules_ez')=1,0),
+                 coalesce(json_extract(c.latest,'$.pick_rules_bulk_edit')=1,0)
              FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
              LEFT JOIN pick_rule_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
                  AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.pick_rules_revision')
              WHERE c.id=?2 AND {VISIBLE}", play=crate::commands::PLAY),
-            params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)),
+            params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?)),
         )?;
+        let edit_profile = edit_profile.filter(|_| fresh && raw.is_some());
+        let selection_limit = edit_profile.as_ref().map(|_| if bulk { MAX_ROWS } else { LEGACY_EDIT_ITEMS });
+        if selection && selection_limit.is_none() {
+            return Err(ApiError(StatusCode::CONFLICT, "Item selection requires a current editable catalog."));
+        }
         let Some(raw) = raw else {
             let status = if expected.is_some() { "waiting" } else { "unavailable" };
             return Ok(Json(json!({"status":status,"at":null,"fresh":false,"revision":expected,
-                "edit_profile":null,"sound_choices":null,"total":0,"rows":[],"next_offset":null})));
+                "edit_profile":null,"selection_limit":null,"sound_choices":null,"total":0,"rows":[],"next_offset":null})));
         };
         if filter.ez_group.is_some() && !grouped {
             return Err(ApiError(StatusCode::CONFLICT, "EZ item groups are unavailable."));
@@ -321,29 +395,33 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
                         .any(|value| value.to_lowercase().contains(&term))
                 }
         });
-        match filter.sort.unwrap_or_default() {
-            Sort::Id => {}
-            Sort::Name => rows.sort_by_cached_key(|row| {
-                let name = row.name.as_deref().or(row.code.as_deref());
-                (name.is_none(), name.unwrap_or_default().to_lowercase(), row.id)
-            }),
-            Sort::Level => rows.sort_unstable_by_key(|row| (row.level.is_none(), row.level, row.id)),
+        filter.sort.unwrap_or_default().apply(&mut rows, filter.descending == Some(true));
+        if !grouped {
+            for row in &mut rows { row.ez_group = None; }
+        }
+        if let Some(selection_limit) = selection_limit.filter(|_| selection) {
+            let selected = if let Some((start, end)) = range {
+                let start = rows.iter().position(|row| row.id == start);
+                let end = rows.iter().position(|row| row.id == end);
+                let Some((start, end)) = start.zip(end) else {
+                    return Err(ApiError(StatusCode::CONFLICT, "The selected item range is no longer available."));
+                };
+                &rows[start.min(end)..=start.max(end)]
+            } else { &rows };
+            if selected.len() > selection_limit {
+                return Err(ApiError(StatusCode::CONFLICT, "The selection exceeds the publisher's current edit limit."));
+            }
+            return Ok(Json(json!({"revision":expected,"rows":selected})));
         }
         let total = rows.len();
         let next_offset = (offset + limit < total).then_some(offset + limit);
-        let page: Vec<_> = rows.into_iter().skip(offset).take(limit).map(|mut row| {
-            if !grouped {
-                row.ez_group = None;
-            }
-            row
-        }).collect();
-        let edit_profile = edit_profile.filter(|_| fresh);
+        let page: Vec<_> = rows.into_iter().skip(offset).take(limit).collect();
         let sound_choices = match edit_profile.as_deref() {
             Some(profile) => sounds::choices(db, id, profile)?,
             None => None,
         };
         Ok(Json(json!({"status":"ready","at":at,"fresh":fresh,"revision":expected,"total":total,
-            "edit_profile":edit_profile,"sound_choices":sound_choices,"rows":page,"next_offset":next_offset})))
+            "edit_profile":edit_profile,"selection_limit":selection_limit,"sound_choices":sound_choices,"rows":page,"next_offset":next_offset})))
     }).await
 }
 

@@ -205,9 +205,11 @@ async fn item_rules_follow_report_revision_and_current_character_access() {
         "version":1,"level":114,"pick_rules_revision":revision});
     let frame = |at, revision: &str, rows| json!({"server":"Legion","name":"Blade","at":at,"revision":revision,"rows":rows});
     let rows = json!([
-        {"id":11,"name":"Gold","code":"ITEM_GOLD_A","level":0,"tid1":3,"tid2":5,"pick":true,"pet_pick":false},
-        {"id":81,"name":"Étude blade","code":"ITEM_TEST_BLADE","level":30,"tid1":1,"tid2":6,"sell":false,"store":true},
-        {"id":89,"name":"Test shield","level":5,"tid1":1,"tid2":4,"store":false}
+        {"id":11,"name":"Gold","code":"ITEM_GOLD_A","level":0,"tid1":3,"tid2":5,"pick":true,"pet_pick":false,
+         "drop":true,"take_quantity":0,"has_sound":false,"pick_quantity":0},
+        {"id":81,"name":"Étude blade","code":"ITEM_TEST_BLADE","level":30,"tid1":1,"tid2":6,"sell":false,"store":true,
+         "drop":false,"take_quantity":0,"has_sound":true,"pick_quantity":4294967295u32},
+        {"id":89,"code":"Test shield","level":5,"tid1":1,"tid2":4,"store":false}
     ]);
     assert_eq!(read("").await.1["status"], "unavailable");
     assert_eq!(send("/v1/report", report(at, Some(&revision))).await, 204);
@@ -231,6 +233,13 @@ async fn item_rules_follow_report_revision_and_current_character_access() {
     assert_eq!(read("?category=weapons&flag=store&q=%C3%89TUDE").await.1["total"], 1);
     assert_eq!(read("?category=weapons&flag=sell").await.1["total"], 0);
     assert_eq!(read("?sort=level&offset=1&limit=1").await.1["rows"][0]["id"], 89);
+    assert_eq!(read("?sort=name&descending=true").await.1["rows"][1]["id"], 89);
+    assert_eq!(read("?sort=drop&descending=true&offset=1&limit=1").await.1["rows"][0]["id"], 81);
+    assert_eq!(read("?sort=drop&offset=2").await.1["rows"][0]["id"], 89);
+    assert_eq!(read("?sort=has_sound&descending=true").await.1["rows"][0]["id"], 81);
+    assert_eq!(read("?sort=pick_quantity&descending=true").await.1["rows"][0]["pick_quantity"], 4294967295u32);
+    assert_eq!(read("?sort=take_quantity&descending=true").await.1["rows"][0]["id"], 11);
+    assert_eq!(read("?selection=true").await.0, 409);
     assert_eq!(read("?q=ITEM_TEST").await.1["total"], 1);
     assert_eq!(read("?q=8").await.1["total"], 0);
     assert_eq!(read("?q=81").await.1["total"], 1);
@@ -340,7 +349,7 @@ async fn selected_item_edits_require_current_frame_access_and_observed_flags() {
     for args in [
         parameters(json!([0]), json!({"sell":true})),
         parameters(json!([11,11]), json!({"sell":true})),
-        parameters(json!((1..=101).collect::<Vec<u32>>()), json!({"sell":true})),
+        parameters(json!((1..=40001).collect::<Vec<u32>>()), json!({"sell":true})),
         parameters(json!([11]), json!({"configured":true})),
         parameters(json!([11]), json!({"sell":null})),
         parameters(json!([11]), json!({"sell":1})),
@@ -395,4 +404,72 @@ async fn selected_item_edits_require_current_frame_access_and_observed_flags() {
     let command = claim().await;
     assert_eq!(command["action"], EDIT_ACTION);
     assert_eq!(command["parameters"], parameters(json!([11,12]), changes));
+}
+
+#[tokio::test]
+async fn bulk_selection_resolves_current_filtered_ranges_and_checks_publisher_support_at_claim() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 3;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let revision = "a".repeat(64);
+    let rows = (1..=125).map(|id| json!({"id": id, "name": "Native fixture", "pick": false,
+        "tid1": 1, "tid2": if id <= 120 { 6 } else { 4 }})).collect::<Vec<_>>();
+    let publish = async |path: &str, value: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(value.to_string())).unwrap()).await.unwrap();
+    let report = |at, bulk| json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":"Hunt","bot_controls":true,"pick_rules_revision":revision,"pick_rules_edit":true,"pick_rules_bulk_edit":bulk});
+    let read = async |query: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/characters/1/pick-rules{query}"))
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let json: Value = serde_json::from_slice(&to_bytes(response.into_body(), 64_000).await.unwrap()).unwrap();
+        (status, json)
+    };
+    let ids = (1..=120).rev().collect::<Vec<u32>>();
+    let queue = async || {
+        let value = json!({"action":EDIT_ACTION,"request_id":uuid::Uuid::new_v4(),"parameters":{
+            "profile":"Hunt","expected_revision":revision,"item_ids":ids,"changes":{"pick":true}}});
+        api.clone().oneshot(Request::post("/api/characters/1/commands")
+            .header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json").body(Body::from(value.to_string())).unwrap()).await.unwrap().status()
+    };
+    assert_eq!(publish("/v1/report", report(at, false)).await.status(), 204);
+    assert_eq!(publish("/v1/pick-rules", json!({"server":"Legion","name":"Blade","at":at,"revision":revision,"rows":rows})).await.status(), 204);
+    assert_eq!(read("").await.1["selection_limit"], 100);
+    assert_eq!(read("?selection=true&category=weapons").await.0, 409);
+    assert_eq!(queue().await, 409);
+    assert_eq!(publish("/v1/report", report(at + 1, true)).await.status(), 204);
+    assert_eq!(read("").await.1["selection_limit"], 40_000);
+    let (status, all) = read("?selection=true&limit=1&offset=50&category=weapons&descending=true").await;
+    assert_eq!(status, 200);
+    assert_eq!(all["revision"], revision);
+    let selected = all["rows"].as_array().unwrap();
+    assert_eq!(selected.len(), 120);
+    assert_eq!(selected.iter().map(|row| row["id"].as_u64().unwrap() as u32).collect::<Vec<_>>(), ids);
+    let range = read("?selection=true&category=weapons&range_start=1&range_end=51&descending=true").await.1;
+    assert_eq!(range["rows"].as_array().unwrap().len(), 51);
+    assert_eq!(range["rows"][0]["id"], 51);
+    assert_eq!(range["rows"][50]["id"], 1);
+    assert_eq!(read("?selection=true&range_start=50").await.0, 400);
+    assert_eq!(read("?selection=true&category=weapons&range_start=1&range_end=121").await.0, 409);
+    assert_eq!(queue().await, 202);
+    assert_eq!(publish("/v1/report", report(at + 2, false)).await.status(), 204);
+    let claim = publish("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
+    assert_eq!(claim.status(), 200);
+    let claim: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 16_000).await.unwrap()).unwrap();
+    assert!(claim["command"].is_null());
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET received_at=datetime('now','-91 seconds') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read("?selection=true&category=shields").await.0, 409);
 }

@@ -224,6 +224,9 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         && input.get("pick_rules_edit").and_then(Value::as_bool) == Some(true)
     {
         out.insert("pick_rules_edit".into(), json!(true));
+        if input.get("pick_rules_bulk_edit") == Some(&Value::Bool(true)) {
+            out.insert("pick_rules_bulk_edit".into(), json!(true));
+        }
         if input.get("pick_rules_sound_edit") == Some(&Value::Bool(true)) {
             out.insert("pick_rules_sound_edit".into(), json!(true));
         }
