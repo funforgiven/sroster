@@ -2770,6 +2770,44 @@ class PublisherTests(unittest.TestCase):
                              [(16, 1, 21), (27, 1, 21), (32, 0, 0)])
             self.assertEqual(db.execute("SELECT value FROM unrelated").fetchone(), ("untouched",))
 
+    def test_stall_rules_keep_native_identifiers_nullable_fields_and_exact_prices(self):
+        database = self.root / "Legion_Blade.db3"
+        with sqlite3.connect(database) as db:
+            db.executescript("""CREATE TABLE stall(id INTEGER PRIMARY KEY, servername TEXT, name TEXT, level INTEGER,
+                stall BOOLEAN, stall_price INTEGER, consignment BOOLEAN, consignment_price INTEGER,
+                quantity INTEGER, rare BOOLEAN);
+                INSERT INTO stall VALUES
+                    (16,'ITEM_A','Fixture item',11,1,9223372036854775807,0,0,0,1),
+                    (27,'ITEM_B','',0,2,-1,1,9007199254740993,1,0);
+                CREATE TABLE pickfilter(id INTEGER PRIMARY KEY, type TEXT, tid1 INTEGER, tid2 INTEGER, tid3 INTEGER);
+                INSERT INTO pickfilter VALUES (16,'ITEM_A',3,5,0),(27,'ITEM_b',1,6,1);""")
+        target = {"server": "Legion", "name": "Blade"}
+        me = self.plugin.get_character_data()
+        config = {**self.config, "stall_rule_characters": [target]}
+        scope = self.plugin.event_scope(config, "Legion", "Blade", me["account_id"])
+        report = {**target, "bot_controls": True, "profile": "Hunt",
+                  "game_session": self.plugin.game_session_id(self.plugin.game_epoch)}
+        with patch.object(self.plugin, "post") as send:
+            self.plugin.stall_rules.observe(config, report, scope, None)
+            self.plugin.stall_rules.send(config, target, scope[-1])
+            self.assertEqual(send.call_args.args[2], "stall-rules")
+            payload = send.call_args.args[1]
+        self.assertEqual(payload["revision"], report["stall_rules_revision"])
+        self.assertNotIn("stall_rules_edit", report)
+        self.assertEqual(payload["rows"], [
+            {"id": 16, "code": "ITEM_A", "name": "Fixture item", "level": 11, "rare": True,
+             "type_ids": [3, 5, 0], "stall": True, "stall_price": "9223372036854775807",
+             "consignment": False, "consignment_price": "0", "quantity": 0},
+            {"id": 27, "code": "ITEM_B", "name": None, "level": 0, "rare": False,
+             "type_ids": None, "stall": None, "stall_price": None,
+             "consignment": True, "consignment_price": "9007199254740993", "quantity": 1},
+        ])
+        with sqlite3.connect(database) as db:
+            db.execute("DROP TABLE pickfilter")
+        self.assertIsNone(self.plugin.read_stall_rules("Legion", "Blade")[0]["type_ids"])
+        self.plugin.stall_rules.observe(self.config, report, scope, None)
+        self.assertNotIn("stall_rules_revision", report)
+
     def test_town_buy_catalog_and_save_keep_other_items_and_tables_unchanged(self):
         from uuid import uuid4
 

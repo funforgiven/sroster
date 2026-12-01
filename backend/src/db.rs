@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 71;
+const SCHEMA_VERSION: i64 = 72;
 
 #[derive(Clone)]
 pub struct App {
@@ -241,10 +241,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_71_adds_the_private_stall_filter_table() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE stall_rule_frames; PRAGMA user_version=71;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(!db.prepare("SELECT 1 FROM stall_rule_frames").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
     fn version_70_adds_stall_options_and_preserves_trade_frames_and_commands() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(&include_str!("schema.sql").replace(",'set_stall_options'", "")).unwrap();
         db.execute_batch("DROP TABLE stall_option_frames;
+            DROP TABLE stall_rule_frames;
             INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
             INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
@@ -269,6 +280,7 @@ mod tests {
         db.execute_batch(&include_str!("schema.sql").replace(",'edit_trade_items','set_stall_options'", "")).unwrap();
         db.execute_batch("DROP TABLE trade_item_frames;
             DROP TABLE stall_option_frames;
+            DROP TABLE stall_rule_frames;
             INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
             INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
@@ -294,6 +306,7 @@ mod tests {
         db.execute_batch("DROP TABLE trade_option_frames;
             DROP TABLE trade_item_frames;
             DROP TABLE stall_option_frames;
+            DROP TABLE stall_rule_frames;
             INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
             INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);

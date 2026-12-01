@@ -2205,7 +2205,7 @@ class CharacterRulePublisher:
         if self.snapshot is not None:
             data[self.revision_field] = self.snapshot[0]
             profile = data.get("profile")
-            if (data.get("bot_controls") is True and valid_profile_name(profile)
+            if (self.can_edit is not None and data.get("bot_controls") is True and valid_profile_name(profile)
                     and profile.casefold() != PROFILE_HOLD.casefold() and self.can_edit(config, data, saved)):
                 data[self.edit_field] = True
 
@@ -2376,9 +2376,55 @@ def save_trade_items(source, session, params):
         db.close()
 
 
+STALL_RULE_LIMIT = 40_000
+
+
+def stall_rule_price(value):
+    return str(value) if social_int(value, 0, 2**63 - 1) is not None else None
+
+
+def project_stall_rules(db):
+    has_item_types = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pickfilter'"
+    ).fetchone() is not None
+    types = "p.tid1,p.tid2,p.tid3" if has_item_types else "NULL,NULL,NULL"
+    join = "LEFT JOIN pickfilter p ON p.id=s.id AND p.type=s.servername COLLATE BINARY" if has_item_types else ""
+    records = db.execute(
+        f"""SELECT s.id,CASE WHEN length(s.servername)<=120 THEN s.servername END,
+                   CASE WHEN length(s.name)<=120 THEN s.name END,s.level,s.rare,
+                   {types},s.stall,s.stall_price,s.consignment,s.consignment_price,s.quantity
+            FROM stall s {join} ORDER BY s.id LIMIT ?""", (STALL_RULE_LIMIT + 1,),
+    ).fetchall()
+    if len(records) > STALL_RULE_LIMIT:
+        return None
+    rows = []
+    previous = 0
+    for record in records:
+        (item_id, code, name, level, rare, tid1, tid2, tid3,
+         stall, stall_price, consignment, consignment_price, quantity) = record
+        if social_int(item_id, previous + 1, 2**32 - 1) is None:
+            return None
+        previous = item_id
+        type_ids = [social_int(tid, 0, 255) for tid in (tid1, tid2, tid3)]
+        rows.append({
+            "id": item_id, "code": code if valid_label(code) else None, "name": social_label(name),
+            "level": social_int(level, 0, 255), "rare": social_flag(rare),
+            "type_ids": type_ids if None not in type_ids else None,
+            "stall": social_flag(stall), "stall_price": stall_rule_price(stall_price),
+            "consignment": social_flag(consignment), "consignment_price": stall_rule_price(consignment_price),
+            "quantity": social_int(quantity, 0, 2**31 - 1),
+        })
+    return rows
+
+
+def read_stall_rules(server, name):
+    return read_character_rules(server, name, project_stall_rules)
+
+
 pick_rules = CharacterRulePublisher("pick-rules", "pick_rule_characters", "rows", read_pick_rules, can_edit_pick_rules)
 town_buy = CharacterRulePublisher("town-buy", "town_buy_characters", "items", read_town_buy, can_edit_town_buy)
 trade_items = CharacterRulePublisher("trade-items", "trade_item_characters", "items", read_trade_items, can_edit_trade_items)
+stall_rules = CharacterRulePublisher("stall-rules", "stall_rule_characters", "rows", read_stall_rules, None)
 quest_rules = CharacterRulePublisher("quest-rules", "quest_rule_characters", "rows", read_quest_rules, can_edit_quest_rules)
 
 
@@ -3646,6 +3692,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     pick_rules.observe(config, data, scope, profile)
     town_buy.observe(config, data, scope, profile)
     trade_items.observe(config, data, scope, profile)
+    stall_rules.observe(config, data, scope, profile)
     quest_rules.observe(config, data, scope, profile)
     data.pop("quest_rules_bulk", None)
     if catalog is not None and data.get("quest_rules_edit") is True:
@@ -3754,6 +3801,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     pick_rules.send(config, envelope, scope[-1])
     town_buy.send(config, envelope, scope[-1])
     trade_items.send(config, envelope, scope[-1])
+    stall_rules.send(config, envelope, scope[-1])
     script_catalog = None
     if catalog is not None and data.get("quest_rules_edit") is True:
         choices = [{"id": token, "label": label} for token, label, _ in

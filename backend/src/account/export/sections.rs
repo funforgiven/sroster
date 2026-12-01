@@ -44,6 +44,10 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         JOIN owned c ON c.id=f.character AND c.installation_id=f.installation AND c.account_id IS f.account
         JOIN sroster_character live ON live.id=c.id AND f.revision=json_extract(live.latest,'$.trade_items_revision')
         JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL ORDER BY f.character", &["items"]),
+    ("stall_rules", "SELECT f.character,f.at,f.rules FROM stall_rule_frames f
+        JOIN owned c ON c.id=f.character AND c.installation_id=f.installation AND c.account_id IS f.account
+        JOIN sroster_character live ON live.id=c.id AND f.revision=json_extract(live.latest,'$.stall_rules_revision')
+        JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL ORDER BY f.character", &["rules"]),
     ("pick_filter", "SELECT p.character,p.profile,p.at,p.settings FROM pick_filter_frames p
         JOIN owned c ON c.id=p.character AND c.installation_id=p.installation AND c.account_id IS p.account ORDER BY p.character", &["settings"]),
     ("pick_rules", "SELECT p.character,p.at,p.rules FROM pick_rule_frames p
