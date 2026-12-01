@@ -1076,6 +1076,41 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(observe.sample(next_session, config, me, 18))
             self.assertIsNone(observe.snapshot())
 
+    def test_isro_vip_uses_the_expiry_word_from_the_current_fragmented_login(self):
+        plugin = self.plugin
+        config = dict(self.config, vip_login_unix_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        me = dict(plugin.get_character_data(), model=1907, locale=plugin.ISRO)
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        expires = int(time.time()) + 7200
+
+        def observe(expiry, tail=b""):
+            data = bytes(4) + struct.pack("<I", me["model"]) + bytes(53) + struct.pack("<I", expiry) + tail
+            plugin.handle_joymax(0x34A5, b"")
+            plugin.handle_joymax(0x3013, data[:63])
+            plugin.handle_joymax(0x3013, data[63:])
+            return plugin.handle_joymax(0x34A6, b"")
+
+        with patch.object(plugin.phBot, "get_locale", return_value=plugin.ISRO, create=True) as locale:
+            plugin.joined_game()
+            self.assertTrue(observe(expires, b"later character fields"))
+            sample = plugin.native_vip.sample(config, me, scope, plugin.ISRO)
+            self.assertEqual(sample["period_ends_at"], expires)
+            self.assertEqual(sample["game_session"], plugin.game_session_id(plugin.game_epoch))
+            self.assertEqual(sample["source"], "isro_login_unix")
+            self.assertIsNone(plugin.native_vip.sample(config, {**me, "model":1908}, scope, plugin.ISRO))
+            self.assertIsNone(plugin.native_vip.sample(config, me, (*scope[:-1], b"other"), plugin.ISRO))
+            self.assertIsNone(plugin.native_vip.sample(self.config, me, scope, plugin.ISRO))
+            plugin.joined_game()
+            self.assertIsNone(plugin.native_vip.sample(config, me, scope, plugin.ISRO))
+            observe(0)
+            self.assertIsNone(plugin.native_vip.sample(config, me, scope, plugin.ISRO)["period_ends_at"])
+            observe(123456)  # A relative number cannot be read as a current Unix expiry.
+            self.assertIsNone(plugin.native_vip.sample(config, me, scope, plugin.ISRO))
+            locale.return_value = plugin.VSRO
+            observe(expires)
+            self.assertIsNone(plugin.native_vip.sample(config, me, scope, plugin.ISRO))
+
     def test_game_ping_uses_only_the_current_native_agent_and_unique_process_socket(self):
         plugin = self.plugin
         config = dict(self.config, game_ping_characters=self.config["characters"])

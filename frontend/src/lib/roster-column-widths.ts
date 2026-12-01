@@ -24,6 +24,7 @@ const defaultWidths: Record<string, number> = {
   job: 126,
   job_goods: 158,
   premium: 126,
+  vip: 110,
   ping: 90,
   inventory: 122,
 };

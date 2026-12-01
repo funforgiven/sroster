@@ -4292,6 +4292,57 @@ class AvatarInventory:
 avatar_inventory = AvatarInventory()
 
 
+ISRO = 18
+# The Global/iSRO 0x3013 header has a leading VIP byte and then the expiry
+# word after the common 60-byte character prefix.
+VIP_EXPIRY_OFFSET = 61
+VIP_PREFIX_SIZE = VIP_EXPIRY_OFFSET + 4
+EARLIEST_VIP_UNIX = 946684800  # 2000-01-01, before Silkroad's launch.
+
+
+class NativeVip:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.epoch = self.prefix = self.observation = self.scope = None
+
+    def capture_login(self, opcode, data):
+        if opcode == CHARACTER_DATA_BEGIN:
+            self.reset()
+            if game_loading or data or optional_read("get_locale") != ISRO:
+                return
+            try:
+                config = read_config()
+                if config and config.get("vip_login_unix_characters"):
+                    self.epoch, self.prefix = game_epoch, bytearray()
+            except (OSError, ValueError):
+                pass
+        elif self.epoch == game_epoch and self.prefix is not None:
+            if opcode == CHARACTER_DATA_PART and isinstance(data, (bytes, bytearray)):
+                self.prefix.extend(data[:VIP_PREFIX_SIZE - len(self.prefix)])
+                return
+            prefix, self.prefix = self.prefix, None
+            if opcode == CHARACTER_DATA_END and not data and len(prefix) == VIP_PREFIX_SIZE:
+                model = struct.unpack_from("<I", prefix, 4)[0]
+                expires = struct.unpack_from("<I", prefix, VIP_EXPIRY_OFFSET)[0]
+                if model and (expires == 0 or EARLIEST_VIP_UNIX <= expires < 2**32 - 1):
+                    self.observation = model, expires or None, int(time.time())
+
+    def sample(self, config, me, scope, locale):
+        reading = self.observation
+        if (reading is None or self.epoch != game_epoch or locale != ISRO or scope[2] is None
+                or reading[0] != me.get("model") or not matches(config.get("vip_login_unix_characters"), me)
+                or (self.scope is not None and self.scope != scope)):
+            return None
+        self.scope = scope
+        return {"game_session": game_session_id(self.epoch), "observed_at": reading[2],
+                "period_ends_at": reading[1], "source": "isro_login_unix"}
+
+
+native_vip = NativeVip()
+
+
 GAME_LOGIN_REPLY = 0xA102
 GAME_PING_TIMEOUT_MS = 1000
 TCP_OWNER_ROW = struct.Struct("<6I")
@@ -4797,6 +4848,7 @@ def handle_joymax(opcode, data):
         return True
     if opcode in (CHARACTER_DATA_BEGIN, CHARACTER_DATA_PART, CHARACTER_DATA_END):
         avatar_inventory.capture_login(opcode, data)
+        native_vip.capture_login(opcode, data)
         return True
     if game_loading:
         return True
@@ -4936,6 +4988,7 @@ def disconnected():
     game_loading = True
     chat_capture.reset()
     avatar_inventory.reset()
+    native_vip.reset()
     game_ping.target = None
     if active_game_frame is not None:
         lost_game_scope, at = active_game_frame
@@ -4952,6 +5005,7 @@ def connected():
     game_loading = True
     chat_capture.reset()
     avatar_inventory.reset()
+    native_vip.reset()
     game_ping.target = None
     active_game_frame = None
 
@@ -4963,6 +5017,7 @@ def joined_game():
     game_epoch += 1
     chat_capture.reset()
     avatar_inventory.reset()
+    native_vip.reset()
     game_ping.joined()
     # A selected character has no native data yet. Wait for its first sample.
     active_game_frame = None
@@ -7549,6 +7604,12 @@ def event_loop():
                     premium_timer = premium.sample(session, active_config, me, locale)
                     if premium_timer is not None:
                         payload["premium"] = premium_timer
+                    if locale == ISRO and matches(active_config.get("vip_login_unix_characters"), me):
+                        vip = native_vip.sample(active_config, me, session[0], locale)
+                        if vip is not None:
+                            payload["vip"] = vip
+                    else:
+                        native_vip.reset()
                     payload["consignment_observation"] = consignment.sample(session, active_config, me, locale)
                     consignment_stock = consignment.snapshot()
                     if consignment_stock is not None:

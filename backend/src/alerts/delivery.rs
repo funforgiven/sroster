@@ -52,7 +52,11 @@ pub(super) fn content(db: &Connection, source: &Source) -> Result<Option<Content
                 AND (e.kind!='entitlement_ending' OR EXISTS(SELECT 1 FROM premium_periods p
                     WHERE p.character=c.id AND p.account IS c.account_id AND p.expires_at>unixepoch()
                     AND json_extract(c.latest,'$.premium.period_ends_at')>unixepoch()
-                    AND e.event_key=printf('premium:%d:%d:%d',p.account,p.cycle,e.amount)))
+                    AND e.event_key=printf('premium:%d:%d:%d',p.account,p.cycle,e.amount))
+                    OR EXISTS(SELECT 1 FROM vip_periods v
+                    WHERE v.character=c.id AND v.account IS c.account_id AND v.expires_at>unixepoch()
+                    AND json_extract(c.latest,'$.vip.period_ends_at')=v.expires_at
+                    AND e.event_key=printf('vip:%d:%d:%d',v.account,v.expires_at,e.amount)))
                 AND (e.kind!='no_progress' OR (e.account IS c.account_id
                     AND unixepoch(c.received_at)>=unixepoch()-90
                     AND EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=c.installation_id AND i.revoked_at IS NULL)

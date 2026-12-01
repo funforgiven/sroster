@@ -2,9 +2,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{db::Result, telemetry::{Report, label}};
+use crate::{db::Result, entitlements::threshold, telemetry::{Report, label}};
 
-const DAY: i64 = 86_400;
 const EXPIRY_DRIFT: i64 = 90;
 
 #[derive(Deserialize)]
@@ -66,13 +65,7 @@ impl Premium {
             Some((_, cycle, _, _)) => (false, cycle + 1, 0),
             None => (false, 1, 0),
         };
-        let (stage, threshold) = if (1..DAY).contains(&remaining) {
-            (2, 1)
-        } else if (DAY..3 * DAY).contains(&remaining) {
-            (1, 3)
-        } else {
-            (0, 0)
-        };
+        let (stage, threshold) = threshold(remaining);
         let stored_stage = previous_stage.max(stage);
         // On small clock corrections use the latest period for display and
         // keep the identity horizon stable for subsequent observations.

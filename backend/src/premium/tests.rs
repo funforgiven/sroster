@@ -1,4 +1,4 @@
-use super::DAY;
+use crate::entitlements::DAY;
 use crate::{router, tests::fixture};
 use axum::{body::{Body, to_bytes}, http::Request};
 use serde_json::{Value, json};

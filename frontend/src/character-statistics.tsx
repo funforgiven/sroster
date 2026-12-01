@@ -12,6 +12,7 @@ import { useOverviewMetrics } from "./lib/overview-metrics";
 import { statisticsCopy } from "./lib/statistics-copy";
 import { formatPing, formatStatistics } from "./lib/statistics-format";
 import { HistoryCharts, LiveExperienceChart } from "./statistics";
+import { PremiumTimer, VipTimer } from "./premium-timer";
 
 const DashboardConsole = lazy(() => import("./dashboard-console"));
 
@@ -52,6 +53,7 @@ function Live({ character }: { character: Character }) {
     ? 100 * jobXp / maxJobXp : undefined;
   const run = useOverviewMetrics(character.id);
   const gains = run.isError ? null : run.data?.values;
+  const now = Math.floor(Date.now() / 1000);
   function skillPointReading(native: number | undefined, observed: unknown) {
     const value = native ?? observed;
     if (typeof value !== "number" || !Number.isFinite(value)) return "—";
@@ -68,6 +70,8 @@ function Live({ character }: { character: Character }) {
       ? `X ${number(character.x)} · Y ${number(character.y)}` : "—"],
     ["goldPerLoop", goldAmount(character.gold_per_loop, locale)],
     ["gameTime", duration(gains?.in_game_time)],
+    ["vip", character.vip ? <VipTimer vip={character.vip} now={now} /> : "—"],
+    ["premium", character.premium ? <PremiumTimer premium={character.premium} now={now} /> : "—"],
     ["status", status],
     ["ping", character.ping ? <span title={t("gameHostRoundTrip")}>{formatPing(character.ping.ms, locale)}</span> : "—"],
     ["xpMinute", percent(typeof xpRate === "number" ? xpRate / 60 : undefined)],

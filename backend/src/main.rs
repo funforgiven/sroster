@@ -16,6 +16,7 @@ mod console;
 mod consignment;
 mod containers;
 mod db;
+mod entitlements;
 mod expiry_warnings;
 mod feedback;
 mod gold;

@@ -15,6 +15,8 @@ export const expiryWarningCopy = {
 
 export const premiumCopy = {
   title: ["Premium", "Premium", "Premium", "Premium", "Premium"],
+  vip: ["VIP", "VIP", "VIP", "VIP", "VIP"],
+  vipInactive: ["Inactive", "Etkin değil", "Inaktiv", "Inactivo", "Inativo"],
   ended: ["Ended", "Sona erdi", "Beendet", "Finalizado", "Encerrado"],
   endingSoon: ["Ending soon", "Yakında sona erecek", "Endet bald", "Termina pronto", "Termina em breve"],
   remaining: ["Period remaining", "Kalan süre", "Restlaufzeit", "Tiempo restante", "Tempo restante"],

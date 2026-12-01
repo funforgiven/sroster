@@ -645,6 +645,10 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     if let Some(premium) = premium.as_ref() {
         measurements.insert("premium".into(), premium.view());
     }
+    let vip = crate::entitlements::read_vip(&report, account, session);
+    if let Some(vip) = vip.as_ref() {
+        measurements.insert("vip".into(), vip.view());
+    }
     let ping = crate::history::ping::read(&report, account, session);
     if let Some(ping) = ping.as_ref() {
         measurements.insert("ping".into(), json!(ping));
@@ -678,6 +682,9 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     crate::containers::record_avatar(&tx, (target, install, account), &report, session, same_run.is_some())?;
     if let Some(premium) = premium {
         premium.record(&tx, target, now)?;
+    }
+    if let Some(vip) = vip {
+        vip.record(&tx, target, now)?;
     }
     if let Some((ping, account)) = ping.zip(account) {
         ping.record(&tx, target, account, report.at)?;

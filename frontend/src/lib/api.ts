@@ -14,7 +14,7 @@ export interface Session {
 
 export type Measurement =
   number | string | boolean | null | string[] | Record<string, number> | Record<string, string> | Item[] | AlchemyQueueRow[]
-  | ProfileBackups | Premium | Ping;
+  | ProfileBackups | Premium | Ping | Vip;
 export type Ping = { ms: number; source: "game_host_icmp" };
 export type Premium = {
   model: number;
@@ -23,6 +23,11 @@ export type Premium = {
   period_ends_at: number | null;
   quota_seconds: number;
   paused: boolean;
+};
+export type Vip = {
+  observed_at: number;
+  period_ends_at: number | null;
+  source: "isro_login_unix";
 };
 export interface ProfileBackups {
   revision: string;
@@ -73,6 +78,7 @@ export interface Character {
   session_events?: SessionEvents;
   job_goods?: { pouch_units?: number; transport_units?: number };
   premium?: Premium;
+  vip?: Vip;
   ping?: Ping;
   alchemy_plus_items?: Record<string, string>;
   alchemy_queue?: AlchemyQueueRow[];

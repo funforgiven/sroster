@@ -1,4 +1,5 @@
 import { historyCopy } from "./history-copy.ts";
+import { premiumCopy } from "./expiry-warning-copy.ts";
 import { dailyCopy, goldHistoryCopy } from "./history-measurement-copy.ts";
 import type { Translation } from "./locale";
 import { shellCopy } from "./shell-copy.ts";
@@ -26,6 +27,8 @@ export const statisticsCopy = {
   sp: ["SP", "SP", "SP", "SP", "SP"],
   hp: ["HP", "HP", "HP", "HP", "HP"],
   mp: ["MP", "MP", "MP", "MP", "MP"],
+  vip: premiumCopy.vip,
+  premium: premiumCopy.title,
   ping: ["Ping", "Ping", "Ping", "Ping", "Ping"],
   gameHostRoundTrip: ["Game host round-trip time", "Oyun sunucusuna gidiş dönüş süresi", "Laufzeit zum Spielserver und zurück", "Tiempo de ida y vuelta al servidor del juego", "Tempo de ida e volta ao servidor do jogo"],
   pingCoverage: ["Peak {peak} · {count} samples", "En yüksek {peak} · {count} ölçüm", "Spitze {peak} · {count} Messwerte", "Pico {peak} · {count} mediciones", "Pico {peak} · {count} medições"],

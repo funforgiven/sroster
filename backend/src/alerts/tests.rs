@@ -7,6 +7,36 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn vip_delivery_requires_the_same_active_period_and_read_grant() {
+    let (_temp, app, _) = fixture().await;
+    app.db(|db| {
+        let now = chrono::Utc::now().timestamp();
+        let ends = now + 3600;
+        db.execute_batch("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(10,'Legion',10,1);
+            INSERT INTO alert_preferences(player,revision,in_app,shared,kinds)
+                VALUES(2,1,1,1,'[\"entitlement_ending\"]');")?;
+        db.execute("UPDATE sroster_character SET account_id=10,
+            latest=json_set(latest,'$.vip',json_object('period_ends_at',?1)) WHERE id=1", [ends])?;
+        db.execute("INSERT INTO vip_periods VALUES(1,10,?1,2)", [ends])?;
+        let id: i64 = db.query_row("INSERT INTO character_events(character,account,event_key,at,kind,label,amount)
+            VALUES(1,10,?1,?2,'entitlement_ending','VIP',1) RETURNING id",
+            params![format!("vip:10:{ends}:1"), now], |r| r.get(0))?;
+        let source = delivery::Source { player:2,event:Some(id),note:None,reminder:None,
+            kind:"entitlement_ending".to_owned(),occurred_at:now };
+        assert!(delivery::content(db, &source)?.is_some());
+        db.execute("UPDATE sroster_character SET latest=json_remove(latest,'$.vip') WHERE id=1", [])?;
+        assert!(delivery::content(db, &source)?.is_none());
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.vip',json_object('period_ends_at',?1)) WHERE id=1", [ends])?;
+        db.execute("UPDATE vip_periods SET expires_at=expires_at+86400", [])?;
+        assert!(delivery::content(db, &source)?.is_none());
+        db.execute("UPDATE vip_periods SET expires_at=?1", [ends])?;
+        db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
+        assert!(delivery::content(db, &source)?.is_none());
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn drop_rules_use_typed_categories_and_private_watch_terms_on_every_channel() {
     let (_temp, app, friend) = fixture().await;
     let api = router(app.clone());
