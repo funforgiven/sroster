@@ -163,7 +163,8 @@ impl Measurements {
         }
     }
 
-    fn snapshot(&self, db: &Connection, viewer: i64, server: Option<&str>) -> Result<Vec<Frame>> {
+    fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>,
+        select: impl Fn(i64, &Sample) -> Option<T>) -> Result<Vec<T>> {
         let mut query = db.prepare(&format!(
             "SELECT c.id,c.installation_id,c.account_id,f.session,i.credential_digest,c.reported_at
              FROM sroster_character c
@@ -181,13 +182,23 @@ impl Measurements {
         latest.retain(|_, sample| sample.retain_sequence());
         Ok(rows.into_iter().filter_map(|(id, reporter, at)| {
             let sample = latest.get(&id)?;
-            sample.current(&reporter, at).then(|| Frame {
-                id, values: sample.values.clone(), party: sample.party.clone(),
-                position: sample.point.map(|point| Position {
-                    point, motion: format!("{}:{}", reporter.session, sample.teleport),
-                }),
-            })
+            if !sample.current(&reporter, at) { return None; }
+            select(id, sample)
         }).collect())
+    }
+
+    fn snapshot(&self, db: &Connection, viewer: i64, server: Option<&str>) -> Result<Vec<Frame>> {
+        self.scoped(db, viewer, server, |id, sample| Some(Frame {
+            id, values: sample.values.clone(), party: sample.party.clone(),
+            position: sample.point.map(|point| Position {
+                point, motion: format!("{}:{}", sample.reporter.session, sample.teleport),
+            }),
+        }))
+    }
+
+    pub(crate) fn current_positions(&self, db: &Connection, viewer: i64, server: &str) -> Result<HashMap<i64, Point>> {
+        Ok(self.scoped(db, viewer, Some(server), |id, sample| sample.point.map(|point| (id, point)))?
+            .into_iter().collect())
     }
 }
 

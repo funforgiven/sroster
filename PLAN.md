@@ -397,6 +397,12 @@ Statistics Details and Overview extra measurements now read one provisional inte
 
 Regressions are written for a level baseline with rollover, same-job progress, job changes, a kill-counter reset, spent SP, losses in carried gold, an invalid sample clock, grant loss and replacement by the matching full report. In the final pass, measure the browser update delay and compare gain and elapsed-time reset windows with the reference and native readings, including a full-report stall, a different installation and a relog. [Reference Live Details](FEATURES.md#character-page-layout-and-nested-controls)
 
+#### Requested radar between full reports — 2026-12-02
+
+The publisher's HTTP decoder now accepts the radar claim response and samples the native map layers for that claim. The observer uses `get_position()` for missing actor regions when available. The API uses current scoped positions for both the focus and candidate reporters in group reads, demand, claims and result acceptance. This lets the group follow a live cave or outdoor transition between regular reports. A reporter that leaves after claiming loses eligibility for that result. [Radar contract and native sources](docs/api.md#private-2d-map)
+
+Regressions cover the actual publisher HTTP response decoder, native outdoor section inference, live cave transitions, an out-of-area result and fallback after the report anchor changes. In the final pass, observe a qualified nonparty player, moving monster and disappearing ground drop with live radar enabled. Verify the ten-second demand cadence in both dashboards, then repeat across a map transition and with grant loss, hidden reporters and the view paused. [Radar acceptance](FEATURES.md#map-and-route-planner)
+
 #### Map controls and events in the saved language — 2026-12-01
 
 The World map, character map and roster Live panel now use the saved language for focus, layers, pan and zoom, marker labels, waypoints, event filters, report ages and draft recovery. The World map guide also follows the saved language. Character, zone, player, monster and item names retain their native text. Coordinate readouts label the axes and use local decimal formatting. Map and event requests continue to use exact native region IDs and the existing numerics. [Map API](docs/api.md#private-2d-map)

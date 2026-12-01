@@ -3925,7 +3925,8 @@ def post(config, data, route="report", expected_credential=None):
             if route == "report":
                 return response.getheader("X-Sroster-Native-Console") == "1"
             return None
-        if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next", "native-assets/next"):
+        if response.status == 200 and route in ("commands/next", "routes/next", "chat/binding", "chat/send/next",
+                                                "native-assets/next", "map/radar/next"):
             # A stall filter command can contain up to 40,000 exact unsigned item IDs.
             limit = {"commands/next": 512 * 1024, "native-assets/next": 24 * 1024}.get(route, 4096)
             raw = response.read(limit + 1)
@@ -8037,6 +8038,9 @@ class RadarPublisher:
             proposed_config, proposed_target, proposed_session, claim = job
             if (config, target, session) != (proposed_config, proposed_target, proposed_session) or read_config() != config:
                 return
+            position = native_position()
+            if position is not None:
+                me = dict(me, region=position[0], x=position[1], y=position[2], z=position[3])
             players, _ = nearby_player_source(config, me)
             layers = nearby_snapshot(me, optional_read("get_party"), players,
                                      optional_read("get_monsters"), optional_read("get_npcs"))

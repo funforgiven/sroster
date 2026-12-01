@@ -471,7 +471,7 @@ Use [plugin/update.py](plugin/update.py) with the pinned SSH configuration, Wind
 
 Set `route_characters` to an explicit array of server/name pairs to offer native route calculations. This is independent of bot controls. The dashboard can request a walking-only path across verified outdoor sections or within the current cave, or request an itinerary that allows teleports. It opens the result as a map preview and script. The publisher calls phBot's pathfinding functions while the selected character is in game. [phBot Paths API](https://plugins.phbot.org/phbot-api/paths)
 
-Set `radar_characters` to an explicit array of server/name pairs to enable extra native map samples. In World map, choose the focus or a saved group and enable **Request live radar**. A visible browser asks once every ten seconds. Regular map reports continue at the usual cadence. [Radar API](docs/api.md#private-2d-map)
+Enrolled characters can answer extra native map sample requests. Set `radar_characters` to an explicit array of server/name pairs to limit which reporters answer. In World map, choose the focus or a saved group and enable **Request live radar**. A visible browser asks once every ten seconds. [Radar API](docs/api.md#private-2d-map)
 
 Use **Pause when unused for** on a map to change the account’s inactivity interval. **Continue** resumes an idle map and its selected radar source. [Map preferences API](docs/api.md#private-2d-map)
 

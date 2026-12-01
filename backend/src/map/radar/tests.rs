@@ -9,6 +9,83 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 #[tokio::test]
+async fn radar_scope_follows_live_region_transitions_for_group_reads_claims_and_results() {
+    let (_temp, app, viewer) = fixture().await;
+    let group = Uuid::new_v4();
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let session = "a".repeat(32);
+    let at = chrono::Utc::now().timestamp();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,latest=?2 WHERE id=1",
+            params![at,json!({"region":25000,"x":6525,"y":1095}).to_string()])?;
+        for (id, name, region) in [(2, "Scout", 25000), (3, "Traveler", 32769)] {
+            db.execute("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(?1,?2,'Legion',1,1,CURRENT_TIMESTAMP,?3,?4,'[]')",
+                params![id,name,at,json!({"region":region,"x":6525,"y":1095,"radar_sampling":true}).to_string()])?;
+            db.execute("INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',?1,2)", [id])?;
+            db.execute("INSERT INTO map_frames VALUES(?1,?2,?3)", params![id,at,json!({"monsters":[
+                {"name":"Cave monster","region":32769,"x":9,"y":23},
+                {"name":"Outdoor monster","region":25000,"x":6525,"y":1095},
+            ]}).to_string()])?;
+        }
+        for id in [1, 2, 3] {
+            crate::social::bind_report(db, id, 1, None, None, Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))?;
+        }
+        db.execute("INSERT INTO roster_organization VALUES(2,1,?1)", [json!({"revision":1,"order":[],"groups":[
+            {"id":group,"name":"Party","members":[2,3],"collapsed":false}
+        ]}).to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let call = async |path: &str, body: Option<Value>, publisher: bool| {
+        let request = if body.is_some() { Request::post(path) } else { Request::get(path) };
+        let request = if publisher { request.header("authorization", format!("Bearer {token}")) }
+            else { request.header("cookie", format!("sroster_session={viewer}")).header("x-csrf-token", "fixture-csrf") };
+        let response = api.clone().oneshot(request.header("content-type", "application/json")
+            .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string()))).unwrap()).await.unwrap();
+        let status = response.status();
+        let data = to_bytes(response.into_body(), 16_384).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&data).unwrap_or(Value::Null))
+    };
+    let read = format!("/api/characters/1/map/radar/{group}");
+    let regular = call(&read, None, false).await.1;
+    assert_eq!(regular["region"], 25000);
+    assert_eq!(regular["reporters"].as_array().unwrap().len(), 1);
+    assert_eq!(regular["reporters"][0]["layers"]["monsters"][0]["name"], "Outdoor monster");
+
+    let position = |name: &str, region, sequence| json!({"server":"Legion","name":name,"at":at,
+        "game_session":session,"sequence":sequence,"teleport":1,"position":{"region":region,"x":10,"y":20,"z":1}});
+    let live = "/v1/telemetry/live";
+    for (name, region) in [("Blade", 32769), ("Scout", 32769), ("Traveler", 32770)] {
+        assert_eq!(call(live, Some(position(name, region, 1)), true).await.0, 204);
+    }
+    let moved = call(&read, None, false).await.1;
+    assert_eq!(moved["region"], 32769);
+    assert_eq!(moved["reporters"].as_array().unwrap().len(), 1);
+    assert_eq!(moved["reporters"][0]["id"], 2);
+    assert_eq!(moved["reporters"][0]["layers"]["monsters"].as_array().unwrap().len(), 1);
+    assert_eq!(moved["reporters"][0]["layers"]["monsters"][0]["name"], "Cave monster");
+    let request = call("/api/characters/1/map/radar/request", Some(json!({"group":group})), false).await;
+    assert_eq!(request.1["requested"], 1);
+    let scout = json!({"server":"Legion","name":"Scout","at":at});
+    let claim = call("/v1/map/radar/next", Some(scout.clone()), true).await.1["claim"].as_i64().unwrap();
+    assert_eq!(call(live, Some(position("Scout", 32770, 2)), true).await.0, 204);
+    let mut response = scout;
+    response["claim"] = json!(claim);
+    response["layers"] = json!({"monsters":[]});
+    assert_eq!(call("/v1/map/radar/result", Some(response), true).await.0, 409);
+    assert_eq!(call(&read, None, false).await.1["reporters"], json!([]));
+
+    app.db(move |db| {
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at + 1])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(call(&read, None, false).await.1["region"], 25000);
+}
+
+#[tokio::test]
 async fn group_radar_reads_fresh_visible_reports_in_the_focused_space() {
     let (_tmp, app, viewer) = fixture().await;
     let group = Uuid::new_v4();

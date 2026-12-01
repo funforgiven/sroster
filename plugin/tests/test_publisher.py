@@ -6773,14 +6773,25 @@ class PublisherTests(unittest.TestCase):
         session = (scope, plugin.game_epoch)
         radar = plugin.RadarPublisher()
         plugin.active_game_frame = plugin.last_confirmed_game_frame = (scope, at)
-        with patch.object(plugin, "post", return_value={"claim": at}) as post, \
+        client = MagicMock()
+        response = client.open.return_value.__enter__.return_value
+        response.status = 200
+        response.read.return_value = json.dumps({"claim": at}).encode()
+        plugin.get_party.return_value = {1: {"name": "Scout", "player_id": 12, "x": 6528, "y": 1095}}
+        position = {"region": 25000, "x": 6527.9, "y": 1095, "z": 3}
+        with patch.object(plugin, "publisher_client", return_value=client), \
              patch.object(plugin.threading, "Thread") as thread, \
+             patch.object(plugin.phBot, "get_position", create=True, return_value=position), \
              patch.object(plugin.phBot, "get_npcs", create=True, return_value={}) as read:
             radar.tick(config, 200)
             poll = thread.call_args.kwargs
             self.assertEqual(poll["target"], radar.poll)
             poll["target"](*poll["args"])
-            post.assert_called_once_with(config, target, "map/radar/next", expected_credential=scope[-1])
+            client.open.assert_called_once()
+            request = client.open.call_args.args[0]
+            self.assertEqual(request.full_url, "https://local.example/v1/map/radar/next")
+            self.assertEqual(json.loads(request.data), target)
+            self.assertEqual(request.get_header("Authorization"), "Bearer " + self.token)
             read.assert_not_called()
             radar.worker = None
             radar.tick(config, 201)
@@ -6788,6 +6799,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(send["target"], radar.send)
             self.assertEqual(send["args"][1]["claim"], at)
             self.assertEqual(send["args"][1]["layers"]["npcs"], [])
+            self.assertEqual(send["args"][1]["layers"]["party"], [{"name": "Scout", "region": 25001, "x": 6528, "y": 1095}])
             read.assert_called_once()
             radar.worker = None
             radar.pending.put_nowait((config, target, (scope, plugin.game_epoch + 1), at))
