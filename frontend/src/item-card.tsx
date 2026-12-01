@@ -222,15 +222,14 @@ export function ItemCard({
                 className={hasBlue ? "item-tip-blues" : "item-tip-blues item-tip-blues-none"}
                 aria-label={t("blueOptions")}
               >
-                {item.blue_attributes?.length ? (
-                  item.blue_attributes.map((attribute, index) => (
-                    <div key={`${attribute.id}-${index}`}>{attribute.label}</div>
-                  ))
-                ) : (
+                {item.blue_options != null && item.blue_options !== item.blue_attributes?.length && (
                   <div>
-                    {t("blueOptions")}: {item.blue_options?.toLocaleString(locale)}
+                    {t("blueOptions")}: {item.blue_options.toLocaleString(locale)}
                   </div>
                 )}
+                {item.blue_attributes?.map((attribute, index) => (
+                  <div key={`${attribute.id}-${index}`}>{attribute.label}</div>
+                ))}
               </div>
             )}
             {hasFooterContent && (

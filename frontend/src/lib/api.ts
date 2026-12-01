@@ -54,6 +54,8 @@ export interface Item {
   durability?: number;
   facts?: ItemFacts;
   stat_rolls?: EquipmentRolls;
+  blue_options?: number;
+  blue_attributes?: BlueAttribute[];
 }
 export type ItemFacts = { level?: number; max_stack?: number; cash_item?: boolean; rare?: boolean; base_stats?: BaseEquipmentStats };
 export type BlueAttribute = { id: number; label: string };

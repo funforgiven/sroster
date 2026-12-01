@@ -406,9 +406,7 @@ pub async fn ingest(
                         || !crate::social::valid_session(&pickup.session)
                 })
                 || e.drop_attributes.as_ref().is_some_and(|attributes| {
-                    attributes.len() > 32
-                        || !e.drop_pickup.as_ref().is_some_and(|pickup| attributes.len() <= usize::from(pickup.blue_options))
-                        || attributes.iter().any(|attribute| !label(&attribute.label, 120))
+                    !crate::items::valid_blue_attributes(e.drop_pickup.as_ref().map(|pickup| pickup.blue_options), attributes)
                 })
                 || (e.drop_variance.is_some() && e.drop_pickup.is_none())
                 || (e.kind == "alchemy_attempt") != e.alchemy_attempt.is_some()

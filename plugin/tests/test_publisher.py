@@ -319,6 +319,33 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(sent["inventory"], [dict(row, facts={"rare": True, "level": 114}) for row in report["inventory"]])
         self.assertIn("base_stats", report["inventory"][0]["facts"])
 
+    def test_large_inventory_transmissions_preserve_blue_counts_when_labels_do_not_fit(self):
+        labels = [{"id": i, "label": "増" * 120} for i in range(1, 33)]
+        source = {"family": 6, "variance": 31, "blue_options": 32, "blue_attributes": labels}
+        rows = [dict(slot=slot, name="Gear", model=3, plus=7, quantity=1, roll_source=source)
+                for slot in range(13, 133)]
+        pack = {"size": 133, "items": rows}
+        cases = (
+            ("report", 65536, {"inventory": rows}, lambda body: body["inventory"]),
+            ("telemetry/inventory", 262144, {"carried": pack, "equipment": {"size": 13, "items": []}},
+             lambda body: body["carried"]["items"]),
+            ("containers", 1_048_576, {"containers": {"storage": pack}},
+             lambda body: body["containers"]["storage"]["items"]),
+        )
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.status = 204
+        with patch.object(self.plugin.request, "build_opener", return_value=opener):
+            for route, limit, data, read_items in cases:
+                with self.subTest(route=route):
+                    self.assertGreater(len(self.plugin.payload_bytes(data)), limit)
+                    self.plugin.post(self.config, data, route)
+                    body = opener.open.call_args.args[0].data
+                    self.assertLessEqual(len(body), limit)
+                    saved = read_items(json.loads(body))
+                    self.assertEqual(len(saved), len(rows))
+                    self.assertEqual(saved[0]["roll_source"], {"family": 6, "variance": 31, "blue_options": 32})
+                    self.assertEqual(rows[0]["roll_source"]["blue_attributes"], labels)
+
     def test_explicit_publisher_network_is_used_for_reports_and_auxiliary_requests(self):
         source = self.plugin.network_source(19, "192.0.2.10")
         self.assertIsNone(self.plugin.read_network_source())
@@ -2828,11 +2855,18 @@ class PublisherTests(unittest.TestCase):
         plugin.CONFIG.write_text(json.dumps(config))
         me = dict(plugin.get_character_data(), model=1907, locale=plugin.VSRO)
         scope = plugin.event_scope(config, "Legion", "Blade", 17)
-        models = {731: {"name": "Native weapon", "tid1": 1, "tid2": 6, "max_stack": 1},
+        models = {731: {"name": "Native weapon", "servername": "ITEM_NATIVE_WEAPON", "tid1": 1, "tid2": 6, "max_stack": 1},
                   732: {"name": "Native ring", "tid1": 1, "tid2": 5, "max_stack": 1}}
+        catalog = plugin.ItemCatalog({(731, "ITEM_NATIVE_WEAPON"): False}, {
+            321: ("Strength", "Strength %1 Increase (+%2%)"),
+        }, {})
         header = bytes(4) + struct.pack("<I", me["model"]) + bytes(52)
-        record = lambda model, variance: struct.pack("<IIBQI", 0, model, 7, variance, 92) + b"\x00\x01\x00\x02\x00"
-        login = (header + b"\x10\x03\x06" + record(731, 31) + b"\x0d" + record(731, 0)
+        def record(model, variance, *attributes):
+            return (struct.pack("<IIBQIB", 0, model, 7, variance, 92, len(attributes))
+                    + b"".join(struct.pack("<II", option, value) for option, value in attributes)
+                    + b"\x01\x00\x02\x00")
+
+        login = (header + b"\x10\x03\x06" + record(731, 31, (321, 4)) + b"\x0d" + record(731, 0)
                  + b"\x09" + record(732, 12) + b"\x05\x00\x00")
         slots = [None] * 16
         weapon = {"model": 731, "name": "Native weapon", "plus": 7, "quantity": 1}
@@ -2848,25 +2882,36 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0x3013, body[74:])
             plugin.handle_joymax(0x34A6, b"")
 
-        def variances(*, for_scope=scope, observed="current"):
+        def sources(*, for_scope=scope, observed="current"):
             if observed == "current":
                 observed = native.rolls
             snapshot = plugin.live_inventory_snapshot(config, "Legion", bag)
             rows = snapshot["carried"]["items"] + snapshot["equipment"]["items"]
             native.project_rolls(config, me, for_scope, plugin.VSRO, observed, rows, complete=True)
-            return {row["slot"]: row["roll_source"]["variance"] for row in rows if "roll_source" in row}
+            return {row["slot"]: row["roll_source"] for row in rows if "roll_source" in row}
+
+        def variances(**options):
+            return {slot: source["variance"] for slot, source in sources(**options).items()}
 
         with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True), \
-             patch.object(plugin.phBot, "get_item", side_effect=models.get, create=True):
+             patch.object(plugin.phBot, "get_item", side_effect=models.get, create=True), \
+             patch.object(plugin, "read_item_catalog", return_value=catalog) as catalog_read:
             plugin.joined_game()
             receive_login(login)
             self.assertIsNone(native.snapshot(config, me, scope, plugin.VSRO))
             self.assertEqual(variances(), {6: 31, 9: 12, 13: 0})
+            self.assertEqual(sources()[6]["blue_attributes"], [{"id": 321, "label": "Strength 4 Increase"}])
+            self.assertEqual(sources()[13]["blue_options"], 0)
             before_swap = native.rolls
             # The public phBot inventory fields look identical before and after this swap.
             plugin.handle_joymax(0xB034, struct.pack("<BBBBHB", 1, 0, 6, 13, 1, 0))
             self.assertEqual(variances(observed=before_swap), {})
             self.assertEqual(variances(), {6: 0, 9: 12, 13: 31})
+            self.assertEqual(sources()[13]["blue_attributes"], [{"id": 321, "label": "Strength 4 Increase"}])
+            catalog_read.return_value = plugin.ItemCatalog({}, catalog.magic_options, {})
+            self.assertEqual(sources()[13]["blue_options"], 1)
+            self.assertNotIn("blue_attributes", sources()[13])
+            catalog_read.return_value = catalog
             # A confirmed whole-item move into an empty destination can use zero quantity.
             plugin.handle_joymax(0xB034, struct.pack("<BBBBHB", 1, 0, 13, 14, 0, 0))
             slots[14], slots[13] = slots[13], None
@@ -2874,8 +2919,17 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0xB034, bytes((1, 6, 13)) + record(731, 4))
             slots[13] = weapon
             self.assertEqual(variances(), {6: 0, 9: 12, 13: 4, 14: 31})
-            plugin.handle_joymax(plugin.STONE_RESULT, bytes((1, 2, 1, 14)) + record(731, 27))
+            plugin.handle_joymax(plugin.STONE_RESULT, bytes((1, 2, 1, 14)) + record(731, 27, (321, 6), (999, 2)))
             self.assertEqual(variances(), {6: 0, 9: 12, 13: 4, 14: 27})
+            self.assertEqual(sources()[14]["blue_options"], 2)
+            self.assertEqual(sources()[14]["blue_attributes"], [{"id": 321, "label": "Strength 6 Increase"}])
+            plugin.handle_joymax(0xB150, bytes((1, 2, 0, 14, 0)) + record(731, 27, (321, 2)))
+            self.assertEqual(sources()[14]["blue_attributes"], [{"id": 321, "label": "Strength 2 Increase"}])
+            plugin.handle_joymax(0xB150, b"\x02\x23\x54")
+            self.assertEqual(sources()[14]["blue_options"], 1)
+            plugin.handle_joymax(0xB150, bytes((1, 2, 0, 14, 1)))
+            self.assertEqual(variances(), {6: 0, 9: 12, 13: 4})
+            plugin.handle_joymax(plugin.STONE_RESULT, bytes((1, 2, 1, 14)) + record(731, 27))
             slots[14] = {**weapon, "plus": 8}
             self.assertEqual(variances(), {6: 0, 9: 12, 13: 4})
             slots[14] = weapon
@@ -2919,7 +2973,7 @@ class PublisherTests(unittest.TestCase):
             rows = plugin.carried_items(bag, len(bag))
             pet = plugin.collect_containers(me, bag, {}, pets, None, None)["pickup_pet"]
             native.project_rolls(config, me, scope, plugin.VSRO, state.player if state else None, rows, complete=True)
-            native.project_pickup_pet_rolls(scope, state.pet if state else None, pets, pet)
+            native.project_pickup_pet_rolls(config, scope, state.pet if state else None, pets, pet)
 
             def variances(items):
                 return {row["slot"]: row["roll_source"]["variance"] for row in items if "roll_source" in row}
@@ -3010,7 +3064,7 @@ class PublisherTests(unittest.TestCase):
             rows = plugin.carried_items(bag, len(bag))
             containers = plugin.collect_containers(me, bag, plugin.get_storage(), {}, None, None)
             native.project_rolls(self.config, me, scope, plugin.VSRO, state.player, rows, complete=True)
-            native.project_chest_rolls(me, scope, state.chests, containers)
+            native.project_chest_rolls(self.config, me, scope, state.chests, containers)
             return rows, containers
 
         def variances(rows):

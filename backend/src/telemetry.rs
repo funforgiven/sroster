@@ -60,13 +60,13 @@ pub struct Report {
 }
 
 pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value> {
-    clean_with_rolls(level, input, crate::items::stored_equipment_rolls)
+    clean_with_instances(level, input, crate::items::EquipmentInstance::stored)
 }
 
-fn clean_with_rolls(
+fn clean_with_instances(
     level: i64,
     input: &Map<String, Value>,
-    rolls: impl Fn(&Value) -> crate::items::EquipmentRolls,
+    instance: impl Fn(&Value) -> crate::items::EquipmentInstance,
 ) -> Map<String, Value> {
     let mut out = Map::new();
     out.insert("level".into(), json!(level));
@@ -494,9 +494,10 @@ fn clean_with_rolls(
                     row["facts"] = json!(facts);
                 }
                 if item["quantity"].as_u64() == Some(1) && item["plus"].as_u64().is_some_and(|plus| plus <= 255) {
-                    let stat_rolls = rolls(item);
-                    if !stat_rolls.is_empty() {
-                        row["stat_rolls"] = json!(stat_rolls);
+                    if let Value::Object(fields) = json!(instance(item)) {
+                        for (key, value) in fields {
+                            row[key] = value;
+                        }
                     }
                 }
             }
@@ -668,9 +669,9 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     };
     let session = report.measurements.get("game_session").and_then(Value::as_str)
         .filter(|session| crate::social::valid_session(session));
-    let mut measurements = clean_with_rolls(report.level, &report.measurements, |item| {
+    let mut measurements = clean_with_instances(report.level, &report.measurements, |item| {
         if account.zip(session).is_some() {
-            crate::items::reported_equipment_rolls(&item["roll_source"])
+            crate::items::EquipmentInstance::reported(&item["roll_source"])
         } else {
             Default::default()
         }

@@ -349,7 +349,9 @@ export function ItemCountSummary({
               return (
                 <li className="sro-count-row" key={`${item.slot}:${item.name}`}>
                   <ItemCard
-                    item={slots === 1 ? item : { ...item, stat_rolls: undefined }}
+                    item={slots === 1 ? item : {
+                      ...item, stat_rolls: undefined, blue_options: undefined, blue_attributes: undefined,
+                    }}
                     label={item.plus ? `${item.name} (+${item.plus})` : item.name}
                     target={target}
                     iconSize={26}

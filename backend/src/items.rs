@@ -48,6 +48,12 @@ pub(crate) struct BlueAttribute {
     pub label: String,
 }
 
+pub(crate) fn valid_blue_attributes(count: Option<u8>, attributes: &[BlueAttribute]) -> bool {
+    attributes.len() <= 32
+        && count.is_some_and(|count| attributes.len() <= usize::from(count))
+        && attributes.iter().all(|attribute| crate::telemetry::label(&attribute.label, 120))
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum EquipmentStat {
@@ -101,17 +107,49 @@ pub(crate) fn equipment_rolls(family: Option<u8>, variance: u64) -> EquipmentRol
     }).collect()
 }
 
-pub(crate) fn reported_equipment_rolls(source: &Value) -> EquipmentRolls {
-    let family = source["family"].as_u64().and_then(|value| u8::try_from(value).ok());
-    source["variance"].as_u64().map(|variance| equipment_rolls(family, variance)).unwrap_or_default()
+#[derive(Default, Serialize)]
+pub(crate) struct EquipmentInstance {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub stat_rolls: EquipmentRolls,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blue_options: Option<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blue_attributes: Vec<BlueAttribute>,
 }
 
-pub(crate) fn stored_equipment_rolls(item: &Value) -> EquipmentRolls {
-    item["stat_rolls"].as_object().into_iter().flatten().filter_map(|(key, value)| {
-        let key = serde_json::from_value(Value::String(key.clone())).ok()?;
-        let percent = value.as_u64().filter(|percent| *percent <= 100)?;
-        Some((key, percent as u8))
-    }).collect()
+impl EquipmentInstance {
+    fn with_blue(source: &Value, stat_rolls: EquipmentRolls) -> Self {
+        let blue_options = source["blue_options"].as_u64().and_then(|count| u8::try_from(count).ok());
+        let blue_attributes: Vec<BlueAttribute> = source["blue_attributes"].as_array()
+            .filter(|entries| entries.len() <= 32)
+            .and_then(|entries| serde_json::from_value(Value::Array(entries.clone())).ok())
+            .filter(|entries: &Vec<BlueAttribute>| valid_blue_attributes(blue_options, entries))
+            .unwrap_or_default();
+        Self { stat_rolls, blue_options, blue_attributes }
+    }
+
+    pub(crate) fn reported(source: &Value) -> Self {
+        let family = source["family"].as_u64().and_then(|value| u8::try_from(value).ok());
+        let stat_rolls = source["variance"].as_u64()
+            .map(|variance| equipment_rolls(family, variance))
+            .unwrap_or_default();
+        Self::with_blue(source, stat_rolls)
+    }
+
+    pub(crate) fn stored(item: &Value) -> Self {
+        let stat_rolls = item["stat_rolls"].as_object().into_iter().flatten().filter_map(|(key, value)| {
+            let key = serde_json::from_value(Value::String(key.clone())).ok()?;
+            let percent = value.as_u64().filter(|percent| *percent <= 100)?;
+            Some((key, percent as u8))
+        }).collect();
+        Self::with_blue(item, stat_rolls)
+    }
+}
+
+impl<'de> Deserialize<'de> for EquipmentInstance {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        Value::deserialize(deserializer).map(|value| Self::stored(&value))
+    }
 }
 
 #[derive(Clone, Serialize)]

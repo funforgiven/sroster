@@ -2135,7 +2135,7 @@ def native_catalog_path(config, key, server):
 
 
 ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options combat")
-MAX_DROP_ATTRIBUTES = 32
+MAX_ITEM_ATTRIBUTES = 32
 
 # Zero-based positions in the 43-field vSRO items.combat column. Attack
 # and weapon reinforcement use the outer bounds of two native pairs.
@@ -2244,10 +2244,12 @@ def read_item_catalog(config, server):
 
 def pickup_magic_attributes(config, server, item):
     records = item.get("blue_records")
-    if not records:
-        return []
-    catalog = read_item_catalog(config, server)
-    if catalog is None or (item["model"], item["code"]) not in catalog.rarities:
+    catalog = read_item_catalog(config, server) if records else None
+    return native_magic_attributes(catalog, item["model"], item.get("code"), records)
+
+
+def native_magic_attributes(catalog, model, code, records):
+    if not records or catalog is None or (model, code) not in catalog.rarities:
         return []
     attributes = []
     for option_id, value in records:
@@ -3870,6 +3872,18 @@ def payload_bytes(data):
     return json.dumps(data, allow_nan=False, ensure_ascii=False).encode("utf-8")
 
 
+def without_inventory_blue_labels(rows):
+    trimmed = []
+    for row in rows:
+        source = row.get("roll_source") or {}
+        if "blue_attributes" in source:
+            source = source.copy()
+            source.pop("blue_attributes")
+            row = dict(row, roll_source=source)
+        trimmed.append(row)
+    return trimmed
+
+
 def post(config, data, route="report", expected_credential=None):
     endpoint = config["endpoint"]
     url = parse.urlsplit(endpoint)
@@ -3889,6 +3903,11 @@ def post(config, data, route="report", expected_credential=None):
     context = ssl.create_default_context(cafile=str(CONFIG.parent / ca_file) if ca_file else None)
     client = publisher_client(context)
     body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and any(
+        "blue_attributes" in row.get("roll_source", {}) for row in data.get("inventory", [])
+    ):
+        data = {**data, "inventory": without_inventory_blue_labels(data["inventory"])}
+        body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and any("base_stats" in row.get("facts", {}) for row in data.get("inventory", [])):
         inventory = [dict(row, facts={key: value for key, value in row["facts"].items() if key != "base_stats"})
                      if "base_stats" in row.get("facts", {}) else row for row in data["inventory"]]
@@ -3929,6 +3948,15 @@ def post(config, data, route="report", expected_credential=None):
         body = payload_bytes(dict(data, observations=dict(observations, players=reduced)))
         if len(body) > 262144:
             body = payload_bytes(dict(data, observations=dict(observations, players=None)))
+    if route == "telemetry/inventory" and len(body) > 262144:
+        containers = {kind: data[kind] for kind in ("carried", "equipment")}
+        trimmed = {kind: dict(value, items=without_inventory_blue_labels(value["items"]))
+                   for kind, value in containers.items()}
+        body = payload_bytes({**data, **trimmed})
+    if route == "containers" and len(body) > 1_048_576:
+        trimmed = {kind: dict(value, items=without_inventory_blue_labels(value["items"])) if value else value
+                   for kind, value in data["containers"].items()}
+        body = payload_bytes(dict(data, containers=trimmed))
     req = request.Request(endpoint, body,
         headers={"Content-Type":"application/json", "Authorization":"Bearer " + token}, method="POST")
     with client.open(req, timeout={"telemetry/live": 2, "telemetry/console": 2, "social": 3}.get(route, 8)) as response:
@@ -4425,9 +4453,9 @@ def read_vsro_item_record(data, offset, *, character_data=False, pickup_options=
                 return None
             count = data[offset]
             end = offset + 1 + count * width
-            if pickup_options and tag is None:
+            if (character_data or pickup_options) and kind == 1 and tag is None:
                 item["blue_options"] = count
-                if 0 < count <= MAX_DROP_ATTRIBUTES and end <= len(data):
+                if 0 < count <= MAX_ITEM_ATTRIBUTES and end <= len(data):
                     item["code"] = social_label(native.get("servername"), 128)
                     item["blue_records"] = list(struct.iter_unpack("<II", data[offset + 1:end]))
             offset = end
@@ -4737,7 +4765,7 @@ CHARACTER_DATA_BEGIN, CHARACTER_DATA_PART, CHARACTER_DATA_END = 0x34A5, 0x3013, 
 AVATAR_SLOTS = 5
 AVATAR_ITEM_FAMILIES = (13, 14)
 ROLL_ITEM_FAMILIES = frozenset((1, 2, 3, 4, 5, 6, 9, 10, 11, 12))
-RolledItem = namedtuple("RolledItem", "model plus family variance")
+RolledItem = namedtuple("RolledItem", "model plus family variance code blue_options blue_records")
 InventoryRolls = namedtuple("InventoryRolls", "player pet chests")
 PetInventoryRolls = namedtuple("PetInventoryRolls", "uid model slots")
 ChestInventoryRolls = namedtuple("ChestInventoryRolls", "target capacity slots empty opened")
@@ -4759,7 +4787,8 @@ CHEST_FRAME_SECONDS = 15
 
 def rolled_item(item):
     if item and item["tid1"] == 1 and item["tid2"] in ROLL_ITEM_FAMILIES and "variance" in item:
-        return RolledItem(item["model"], item["plus"], item["tid2"], item["variance"])
+        return RolledItem(item["model"], item["plus"], item["tid2"], item["variance"],
+                          item.get("code"), item["blue_options"], tuple(item.get("blue_records", ())))
 
 
 def active_pickup_pet(pets, uid):
@@ -4939,7 +4968,8 @@ class CharacterInventory:
         state = self.roll_state
         if state is None or observed is not state.player or not observed:
             return
-        updates, kept = self.match_rolls(observed, groups, complete)
+        matched, kept = self.match_rolls(observed, groups, complete)
+        updates = self.roll_sources(config, scope[0], matched)
         if self.roll_state is state:
             if kept != observed:
                 self.roll_state = state._replace(player=kept)
@@ -4962,11 +4992,23 @@ class CharacterInventory:
         return updates, kept
 
     @staticmethod
-    def add_roll_sources(updates):
-        for row, roll in updates:
-            row["roll_source"] = {"family": roll.family, "variance": roll.variance}
+    def roll_sources(config, server, matched):
+        catalog = read_item_catalog(config, server) if any(roll.blue_records for _, roll in matched) else None
+        updates = []
+        for row, roll in matched:
+            source = {"family": roll.family, "variance": roll.variance, "blue_options": roll.blue_options}
+            attributes = native_magic_attributes(catalog, roll.model, roll.code, roll.blue_records)
+            if attributes:
+                source["blue_attributes"] = attributes
+            updates.append((row, source))
+        return updates
 
-    def project_pickup_pet_rolls(self, scope, observed, pets, contents):
+    @staticmethod
+    def add_roll_sources(updates):
+        for row, source in updates:
+            row["roll_source"] = source
+
+    def project_pickup_pet_rolls(self, config, scope, observed, pets, contents):
         state = self.roll_state
         if (state is None or self.epoch != game_epoch or self.roll_scope != scope
                 or observed is None or state.pet is not observed or not isinstance(pets, dict)):
@@ -4982,7 +5024,8 @@ class CharacterInventory:
             return
         slots = pet.get("items")
         complete = isinstance(slots, list) and len(slots) == contents["size"]
-        updates, kept = self.match_rolls(observed.slots, (contents["items"],), complete)
+        matched, kept = self.match_rolls(observed.slots, (contents["items"],), complete)
+        updates = self.roll_sources(config, scope[0], matched)
         if self.roll_state is state:
             if kept != observed.slots:
                 self.roll_state = state._replace(pet=observed._replace(slots=kept))
@@ -5002,12 +5045,12 @@ class CharacterInventory:
     def read_native_chest(kind):
         return optional_read("get_guild_storage" if kind == "guild" else "get_storage")
 
-    def project_chest_rolls(self, me, scope, observed, containers):
+    def project_chest_rolls(self, config, me, scope, observed, containers):
         state = self.roll_state
         if state is None or self.epoch != game_epoch or self.roll_scope != scope:
             return
         chests = state.chests.copy()
-        updates = []
+        matched = []
         for kind, chest in observed.items():
             if state.chests.get(kind) is not chest:
                 continue
@@ -5028,9 +5071,10 @@ class CharacterInventory:
             if kind == "guild" and chest.empty and not contents["items"]:
                 contents["observed"] = True
             matches, kept = self.match_rolls(chest.slots, (contents["items"],), True)
-            updates.extend(matches)
+            matched.extend(matches)
             if kept != chest.slots:
                 chests[kind] = chest._replace(slots=kept)
+        updates = self.roll_sources(config, scope[0], matched)
         if self.roll_state is state:
             if chests != state.chests:
                 self.roll_state = state._replace(chests=chests)
@@ -5247,6 +5291,22 @@ class CharacterInventory:
             return PetInventoryRolls(uid, model, slots)
         return None if known else prior
 
+    @staticmethod
+    def refresh_fused_item(rolls, data):
+        if (len(data) == 3 and data[0] == 2) or data == b"\x01\x01":
+            return rolls
+        if len(data) < 4 or data[:2] != b"\x01\x02" or data[2] not in (0, 1) or not BAG_START <= data[3] < 0xFE:
+            return {slot: roll for slot, roll in rolls.items() if slot < BAG_START}
+        slot = data[3]
+        rolls.pop(slot, None)
+        # A failed fuse carries a destruction flag before any replacement item record.
+        success = data[2] == 1
+        if success or data[4:5] == b"\0":
+            record = read_vsro_item_record(data, 4 if success else 5, character_data=True)
+            if record is not None and record[0] == len(data) and (roll := rolled_item(record[1])) is not None:
+                rolls[slot] = roll
+        return rolls
+
     def capture_rolls(self, opcode, data, pickup=None, pick_pet=None):
         state = self.roll_state
         if state is None or self.epoch != game_epoch or not isinstance(data, (bytes, bytearray)):
@@ -5307,12 +5367,8 @@ class CharacterInventory:
             rolls.pop(data[0], None)  # Slot and remaining quantity.
         elif opcode == 0xB04C and len(data) >= 2 and data[0] == 1:
             rolls.pop(data[1], None)  # Successful item use carries the consumed slot.
-        elif opcode == STONE_RESULT and len(data) > 4 and data[:3] == b"\x01\x02\x01":
-            slot = data[3]
-            rolls.pop(slot, None)
-            record = read_vsro_item_record(data, 4, character_data=True)
-            if record is not None and record[0] == len(data) and (roll := rolled_item(record[1])) is not None:
-                rolls[slot] = roll
+        elif opcode in INVENTORY_FUSE_RESULTS:
+            rolls = self.refresh_fused_item(rolls, data)
         elif opcode in INVENTORY_ROLL_BAG_CHANGES and (opcode != 0xB0B4 or data[:1] == b"\x01"):
             rolls = {slot: roll for slot, roll in rolls.items() if slot < BAG_START}
         else:
@@ -5336,8 +5392,9 @@ INVENTORY_ROLL_MOVE_OFFSETS = {
 NON_PLAYER_INVENTORY_MOVES = frozenset((0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x21, 0x2C, 0x2E, 0x33))
 # Exchange, stall purchase, consignment and alchemy can replace a carried
 # instance without changing the model or enhancement seen by get_inventory.
-INVENTORY_ROLL_BAG_CHANGES = frozenset((0x3087, 0xB0B4, 0xB150, 0xB151, 0xB152, 0xB508, 0xB509, 0xB50A))
-INVENTORY_ROLL_OPCODES = INVENTORY_ROLL_BAG_CHANGES | {0x3040, 0xB04C}
+INVENTORY_ROLL_BAG_CHANGES = frozenset((0x3087, 0xB0B4, 0xB152, 0xB508, 0xB509, 0xB50A))
+INVENTORY_FUSE_RESULTS = frozenset((0xB150, 0xB151))
+INVENTORY_ROLL_OPCODES = INVENTORY_ROLL_BAG_CHANGES | INVENTORY_FUSE_RESULTS | {0x3040, 0xB04C}
 
 
 character_inventory = CharacterInventory()
@@ -10874,9 +10931,9 @@ def event_loop():
                                                       payload.get("inventory", ()),
                                                       (containers.get("equipment") or {}).get("items", ()))
                     if roll_state is not None:
-                        character_inventory.project_pickup_pet_rolls(session[0], roll_state.pet, pets,
+                        character_inventory.project_pickup_pet_rolls(active_config, session[0], roll_state.pet, pets,
                                                                     containers.get("pickup_pet"))
-                        character_inventory.project_chest_rolls(me, session[0], roll_state.chests, containers)
+                        character_inventory.project_chest_rolls(active_config, me, session[0], roll_state.chests, containers)
                     if party_loot_enabled(active_config, me, locale):
                         payload["party_loot_observation"] = True
                     if item_watch_enabled(active_config, me, locale):

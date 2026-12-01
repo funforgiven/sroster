@@ -45,9 +45,20 @@ async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_fu
         item["stat_rolls"] = json!({"physical_absorption":100,"magical_absorption":0});
         item
     };
-    let live_input = rolls(live.clone(), 5, 31u64);
+    let attributes = json!([{"id":321,"label":"Strength 4 Increase"}]);
+    let mut live_input = rolls(live.clone(), 5, 31u64);
+    live_input["roll_source"]["blue_options"] = json!(2);
+    live_input["roll_source"]["blue_attributes"] = attributes.clone();
+    let mut live_output = with_percentages(live.clone());
+    live_output["blue_options"] = json!(2);
+    live_output["blue_attributes"] = attributes.clone();
+    let mut saved_input = rolls(saved.clone(), 12, 31);
+    saved_input["roll_source"]["blue_options"] = json!(0);
+    saved_input["blue_attributes"] = attributes.clone();
+    let mut saved_output = with_percentages(saved.clone());
+    saved_output["blue_options"] = json!(0);
     let report = |anchor| json!({"version":1,"level":114,"server":"Legion","name":"Blade",
-        "at":anchor,"game_account_id":17,"game_session":session,"inventory":[rolls(saved.clone(), 12, 31)]});
+        "at":anchor,"game_account_id":17,"game_session":session,"inventory":[saved_input]});
     let frame = |anchor, sequence, slots: Value| json!({"server":"Legion","name":"Blade",
         "at":anchor,"game_session":session,"sequence":sequence,"carried":{"size":16,"items":slots},
         "equipment":{"size":13,"items":[rolls(armor.clone(), 1, 1 << 25),rolls(suit.clone(), 6, 0)],
@@ -91,11 +102,13 @@ async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_fu
     let (_, durable_card) = read(card).await;
     assert_eq!(durable_card["item"]["name"], "Durable bag item");
     assert_eq!(durable_card["item"]["stat_rolls"], with_percentages(saved.clone())["stat_rolls"]);
+    assert_eq!(durable_card["item"]["blue_options"], 0);
+    assert!(durable_card["item"].get("blue_attributes").is_none());
     assert_eq!(send(upload, frame(at, 2, json!([live_input]))).await, StatusCode::NO_CONTENT);
     let (status, body) = read(containers).await;
     assert_eq!(status, StatusCode::OK);
     let actual = &body["containers"];
-    assert_eq!(actual["carried"]["contents"], json!({"size":16,"items":[with_percentages(live.clone())]}));
+    assert_eq!(actual["carried"]["contents"], json!({"size":16,"items":[live_output]}));
     assert_eq!(actual["carried"]["live"], true);
     let mut armor_with_roll = armor.clone();
     armor_with_roll["stat_rolls"] = json!({"durability_capacity":0,"physical_reinforcement":0,"magical_reinforcement":0,
@@ -106,19 +119,32 @@ async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_fu
     let (_, live_card) = read(card).await;
     assert_eq!(live_card["item"]["name"], "Live bag item");
     assert_eq!(live_card["item"]["stat_rolls"], with_percentages(live.clone())["stat_rolls"]);
+    assert_eq!(live_card["item"]["blue_options"], 2);
+    assert_eq!(live_card["item"]["blue_attributes"], attributes);
     assert!(live_card["item"].get("roll_source").is_none());
     assert_ne!(live_card["fingerprint"], durable_card["fingerprint"]);
-    assert_eq!(read(search).await.1["items"][0]["item"], with_percentages(live.clone()));
-    assert_eq!(read(stall).await.1["rows"][0]["item"], with_percentages(live.clone()));
-    assert_eq!(read("/api/characters/1").await.1["character"]["inventory"], json!([with_percentages(saved.clone())]));
+    assert_eq!(read(search).await.1["items"][0]["item"], live_output);
+    assert_eq!(read(stall).await.1["rows"][0]["item"], live_output);
+    assert_eq!(read("/api/characters/1").await.1["character"]["inventory"], json!([saved_output]));
 
-    assert_eq!(send(upload, frame(at, 3, json!([rolls(live.clone(), 5, 31 << 5)]))).await, StatusCode::NO_CONTENT);
+    let mut rerolled_blue = live_input.clone();
+    rerolled_blue["roll_source"]["blue_attributes"][0]["label"] = json!("Strength 6 Increase");
+    assert_eq!(send(upload, frame(at, 3, json!([rerolled_blue]))).await, StatusCode::NO_CONTENT);
+    let (_, changed_blue_card) = read(card).await;
+    assert_eq!(changed_blue_card["item"]["stat_rolls"], live_card["item"]["stat_rolls"]);
+    assert_eq!(changed_blue_card["item"]["blue_attributes"][0]["label"], "Strength 6 Increase");
+    assert_ne!(changed_blue_card["fingerprint"], live_card["fingerprint"]);
+    let mut malformed_blue = rolls(live.clone(), 5, 31 << 5);
+    malformed_blue["roll_source"]["blue_options"] = json!(1);
+    malformed_blue["roll_source"]["blue_attributes"] = json!([{"id":0,"label":"Invalid native option"}]);
+    assert_eq!(send(upload, frame(at, 4, json!([malformed_blue]))).await, StatusCode::NO_CONTENT);
     let (_, changed_roll_card) = read(card).await;
     assert_eq!(changed_roll_card["item"]["stat_rolls"], json!({"physical_absorption":0,"magical_absorption":100}));
-    assert_ne!(changed_roll_card["fingerprint"], live_card["fingerprint"]);
+    assert_eq!(changed_roll_card["item"]["blue_options"], 1);
+    assert!(changed_roll_card["item"].get("blue_attributes").is_none());
     assert_eq!(send(upload, frame(at, 1, json!([]))).await, StatusCode::NO_CONTENT);
     assert_eq!(read(card).await.1["item"]["name"], "Live bag item");
-    assert_eq!(send(upload, frame(at, 4, json!([]))).await, StatusCode::NO_CONTENT);
+    assert_eq!(send(upload, frame(at, 5, json!([]))).await, StatusCode::NO_CONTENT);
     assert_eq!(read(card).await.0, StatusCode::NOT_FOUND);
     assert_eq!(read(search).await.1["items"], json!([]));
     assert_eq!(read(stall).await.1["rows"], json!([]));
@@ -127,9 +153,9 @@ async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_fu
         db.execute("UPDATE live_inventory_frames SET at=unixepoch()-7", [])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(send(upload, frame(at, 4, json!([]))).await, StatusCode::NO_CONTENT);
-    assert_eq!(read(card).await.1["item"]["name"], "Durable bag item");
     assert_eq!(send(upload, frame(at, 5, json!([]))).await, StatusCode::NO_CONTENT);
+    assert_eq!(read(card).await.1["item"]["name"], "Durable bag item");
+    assert_eq!(send(upload, frame(at, 6, json!([]))).await, StatusCode::NO_CONTENT);
     assert_eq!(read(card).await.0, StatusCode::NOT_FOUND);
     assert_eq!(send("/v1/report", report(at + 1)).await, StatusCode::NO_CONTENT);
     assert_eq!(read(card).await.1["item"]["name"], "Durable bag item");

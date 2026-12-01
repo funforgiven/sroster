@@ -51,8 +51,8 @@ struct Slot {
     facts: Option<crate::items::Facts>,
     #[serde(default, skip_serializing)]
     roll_source: Value,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    stat_rolls: crate::items::EquipmentRolls,
+    #[serde(flatten)]
+    instance: crate::items::EquipmentInstance,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -102,10 +102,10 @@ impl Container {
 
     fn contents(mut self, publish_rolls: bool) -> String {
         for item in &mut self.items {
-            item.stat_rolls = if publish_rolls && item.model.is_some() && item.quantity == Some(1)
+            item.instance = if publish_rolls && item.model.is_some() && item.quantity == Some(1)
                 && item.plus.is_some_and(|plus| plus <= 255)
             {
-                crate::items::reported_equipment_rolls(&item.roll_source)
+                crate::items::EquipmentInstance::reported(&item.roll_source)
             } else {
                 Default::default()
             };
