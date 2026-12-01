@@ -1,7 +1,7 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    map::Marker,
+    map::{Marker, MonsterMarker},
     roster::{ONLINE_SECONDS, VISIBLE},
     social::{PartyMember, valid_party_members, valid_session},
     telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
@@ -27,6 +27,7 @@ use tokio::sync::watch;
 
 const MAX_AGE: Duration = Duration::from_secs(6);
 const PARTY_LIMIT: usize = 16;
+const NEARBY_ACTOR_LIMIT: usize = 128;
 // An accepted report timestamp can be ahead of the receiver's clock on upload.
 const SEQUENCE_AGE: Duration = Duration::from_secs((2 * REPORT_CLOCK_SKEW + 1) as u64);
 
@@ -47,6 +48,7 @@ pub struct Upload {
     position: Option<Point>,
     party: Option<Vec<Marker>>,
     party_members: Option<Vec<PartyMember>>,
+    nearby: Option<NearbyActors>,
     #[serde(default)]
     values: Map<String, Value>,
 }
@@ -57,6 +59,35 @@ pub(crate) struct Point {
     pub(crate) x: f64,
     pub(crate) y: f64,
     z: f64,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NearbyActors {
+    region: u16,
+    x: f64,
+    y: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    players: Option<Vec<Marker>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    monsters: Option<Vec<MonsterMarker>>,
+}
+
+impl NearbyActors {
+    fn valid(&self, reporter: &str, point: Option<Point>) -> bool {
+        let reporter = reporter.to_lowercase();
+        let mut names = HashSet::new();
+        self.region != 0 && self.x.abs() <= 1_000_000.0 && self.y.abs() <= 1_000_000.0
+            && point.is_none_or(|point| point.region == self.region)
+            && (self.players.is_some() || self.monsters.is_some())
+            && self.players.as_ref().is_none_or(|players| players.len() <= NEARBY_ACTOR_LIMIT
+                && players.iter().all(|marker| {
+                    let name = marker.name.to_lowercase();
+                    marker.region != 0 && name != reporter && marker.valid_player() && names.insert(name)
+                }))
+            && self.monsters.as_ref().is_none_or(|monsters| monsters.len() <= NEARBY_ACTOR_LIMIT
+                && monsters.iter().all(|marker| marker.position.region != 0 && marker.valid_observation()))
+    }
 }
 
 #[derive(PartialEq)]
@@ -77,6 +108,7 @@ struct Sample {
     point: Option<Point>,
     party: Option<Vec<Marker>>,
     party_members: Option<Vec<PartyMember>>,
+    nearby: Option<NearbyActors>,
     values: Map<String, Value>,
 }
 
@@ -92,6 +124,7 @@ impl Sample {
             self.point = None;
             self.party = None;
             self.party_members = None;
+            self.nearby = None;
             self.values.clear();
         }
         age < SEQUENCE_AGE
@@ -113,12 +146,15 @@ struct Frame {
     party: Option<Vec<Marker>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     party_members: Option<Vec<PartyMember>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nearby: Option<NearbyActors>,
     values: Map<String, Value>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Scope {
     server: Option<String>,
+    focus: Option<i64>,
 }
 
 impl Measurements {
@@ -161,6 +197,7 @@ impl Measurements {
                 || previous.point != sample.point
                 || previous.party != sample.party
                 || previous.party_members != sample.party_members
+                || previous.nearby != sample.nearby
                 || previous.values != sample.values
         });
         latest.insert(id, sample);
@@ -169,17 +206,18 @@ impl Measurements {
         }
     }
 
-    fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>,
+    fn scoped<T>(&self, db: &Connection, viewer: i64, server: Option<&str>, focus: Option<i64>,
         select: impl Fn(i64, &Sample) -> Option<T>) -> Result<Vec<T>> {
         let mut query = db.prepare(&format!(
             "SELECT c.id,c.installation_id,c.account_id,f.session,i.credential_digest,c.reported_at
              FROM sroster_character c
              JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
              JOIN social_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
-             WHERE {VISIBLE} AND (?2 IS NULL OR c.server=?2) AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
+             WHERE {VISIBLE} AND (?2 IS NULL OR c.server=?2) AND (?3 IS NULL OR c.id=?3)
+                AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
              ORDER BY c.id"
         ))?;
-        let rows = query.query_map(params![viewer, server], |row| Ok((
+        let rows = query.query_map(params![viewer, server, focus], |row| Ok((
             row.get::<_, i64>(0)?,
             Reporter { installation: row.get(1)?, account: row.get(2)?, session: row.get(3)?, credential: row.get(4)? },
             row.get::<_, i64>(5)?,
@@ -193,9 +231,10 @@ impl Measurements {
         }).collect())
     }
 
-    fn snapshot(&self, db: &Connection, viewer: i64, server: Option<&str>) -> Result<Vec<Frame>> {
-        self.scoped(db, viewer, server, |id, sample| Some(Frame {
+    fn snapshot(&self, db: &Connection, viewer: i64, scope: &Scope) -> Result<Vec<Frame>> {
+        self.scoped(db, viewer, scope.server.as_deref(), scope.focus, |id, sample| Some(Frame {
             id, values: sample.values.clone(), party: sample.party.clone(), party_members: sample.party_members.clone(),
+            nearby: scope.focus.and_then(|_| sample.nearby.clone()),
             position: sample.point.map(|point| Position {
                 point, motion: format!("{}:{}", sample.reporter.session, sample.teleport),
             }),
@@ -203,7 +242,7 @@ impl Measurements {
     }
 
     pub(crate) fn current_positions(&self, db: &Connection, viewer: i64, server: &str) -> Result<HashMap<i64, Point>> {
-        Ok(self.scoped(db, viewer, Some(server), |id, sample| sample.point.map(|point| (id, point)))?
+        Ok(self.scoped(db, viewer, Some(server), None, |id, sample| sample.point.map(|point| (id, point)))?
             .into_iter().collect())
     }
 }
@@ -251,10 +290,12 @@ pub async fn ingest(
     let point = upload.position;
     let values = values(upload.values);
     if !valid_session(&upload.game_session)
-        || (point.is_none() && values.is_empty() && upload.party.is_none() && upload.party_members.is_none())
+        || (point.is_none() && values.is_empty() && upload.party.is_none()
+            && upload.party_members.is_none() && upload.nearby.is_none())
         || point.is_some_and(|p| p.region == 0 || [p.x, p.y, p.z].into_iter().any(|n| n.abs() > 1_000_000.0))
         || upload.party.as_deref().is_some_and(|party| !valid_party(party, &upload.target.name))
         || !valid_party_members(&upload.party_members)
+        || upload.nearby.as_ref().is_some_and(|nearby| !nearby.valid(&upload.target.name, point))
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
@@ -273,7 +314,8 @@ pub async fn ingest(
                 (1..=ONLINE_SECONDS).contains(&at.saturating_sub(upload.target.at))
                     && at.abs_diff(chrono::Utc::now().timestamp()) <= REPORT_CLOCK_SKEW as u64
             }), sequence: upload.sequence, teleport: upload.teleport,
-            received: Instant::now(), point, party: upload.party, party_members: upload.party_members, values,
+            received: Instant::now(), point, party: upload.party, party_members: upload.party_members,
+            nearby: upload.nearby, values,
         });
         Ok(())
     }).await?;
@@ -284,6 +326,9 @@ fn validate_scope(scope: &Scope) -> Result<()> {
     if scope.server.as_ref().is_some_and(|server| !label(server, 120)) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid map server."));
     }
+    if scope.focus.is_some_and(|id| id <= 0) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid focused character."));
+    }
     Ok(())
 }
 
@@ -291,7 +336,7 @@ pub async fn get(State(app): State<App>, headers: HeaderMap, Query(scope): Query
     let viewer = auth::user(&app, &headers).await?.id;
     validate_scope(&scope)?;
     let measurements = app.live_measurements.clone();
-    let frame = app.db(move |db| measurements.snapshot(db, viewer, scope.server.as_deref())).await?;
+    let frame = app.db(move |db| measurements.snapshot(db, viewer, &scope)).await?;
     Ok(Json(frame).into_response())
 }
 
@@ -307,10 +352,10 @@ pub async fn upgrade(
     let viewer = auth::user(&app, &headers).await?;
     validate_scope(&scope)?;
     Ok(ws.max_message_size(1024).max_frame_size(1024)
-        .on_upgrade(move |socket| stream(socket, app, viewer, scope.server)).into_response())
+        .on_upgrade(move |socket| stream(socket, app, viewer, scope)).into_response())
 }
 
-async fn stream(mut socket: WebSocket, app: App, viewer: auth::User, server: Option<String>) {
+async fn stream(mut socket: WebSocket, app: App, viewer: auth::User, scope: Scope) {
     let mut measurements_changed = app.live_measurements.changes.subscribe();
     let mut roster_changed = app.changes.subscribe();
     let mut ticker = tokio::time::interval(Duration::from_millis(150));
@@ -336,7 +381,7 @@ async fn stream(mut socket: WebSocket, app: App, viewer: auth::User, server: Opt
         last_check = Instant::now();
         let measurements = app.live_measurements.clone();
         let session = viewer.session_digest().to_owned();
-        let server = server.clone();
+        let scope = scope.clone();
         let viewer = viewer.id;
         let Ok(frame) = app.db(move |db| {
             let tx = db.transaction()?;
@@ -344,7 +389,7 @@ async fn stream(mut socket: WebSocket, app: App, viewer: auth::User, server: Opt
                 "SELECT player FROM web_sessions WHERE digest=?1 AND player=?2 AND expires>unixepoch()",
                 params![session, viewer], |row| row.get(0),
             ).optional()?;
-            active.map(|user| measurements.snapshot(&tx, user, server.as_deref())).transpose()
+            active.map(|user| measurements.snapshot(&tx, user, &scope)).transpose()
         }).await else { return };
         let Some(frame) = frame else {
             let _ = socket.send(Message::Close(None)).await;

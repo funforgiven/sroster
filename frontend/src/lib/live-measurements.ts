@@ -21,11 +21,20 @@ export type PartyMember = {
   zone?: string;
   distance?: number;
 };
+type NearbyMarker = { name: string; region: number; x: number; y: number; estimated?: boolean };
+export type LiveNearby = {
+  region: number;
+  x: number;
+  y: number;
+  players?: NearbyMarker[];
+  monsters?: (NearbyMarker & { model?: number; level?: number; z?: number })[];
+};
 export type LiveFrame = {
   id: number;
   position: LivePosition | null;
   party?: { name: string; region: number; x: number; y: number }[];
   party_members?: PartyMember[];
+  nearby?: LiveNearby;
   values: Partial<Pick<Character, "level" | "hp" | "hp_max" | "native_sp" | "session_events">>
     & Record<string, Measurement | undefined>;
 };
@@ -56,13 +65,15 @@ function readFrames(data: string): Frames | undefined {
   }
 }
 
-export function useLiveMeasurements(scope: string | null) {
+export function useLiveMeasurements(scope: string | null, focus?: number) {
   const [received, setReceived] = useState<{ scope: string; frames: Frames }>();
+  const key = scope && focus !== undefined ? JSON.stringify([scope, focus]) : scope;
   useEffect(() => {
-    if (!scope) return;
-    const key = scope;
+    if (!key) return;
+    const activeKey = key;
     const url = new URL("/api/telemetry/live", location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    if (focus !== undefined) url.searchParams.set("focus", String(focus));
     let socket: WebSocket | undefined;
     let retry: ReturnType<typeof setTimeout>;
     let delay = 500;
@@ -82,9 +93,9 @@ export function useLiveMeasurements(scope: string | null) {
         if (frames) {
           delay = 500;
           setReceived((current) => {
-            const previous = current?.scope === key ? current.frames : empty;
+            const previous = current?.scope === activeKey ? current.frames : empty;
             const shared = shareLiveFrames(previous, frames);
-            return current?.scope === key && shared === previous ? current : { scope: key, frames: shared };
+            return current?.scope === activeKey && shared === previous ? current : { scope: activeKey, frames: shared };
           });
         }
       };
@@ -112,8 +123,8 @@ export function useLiveMeasurements(scope: string | null) {
       disconnect();
       setReceived(undefined);
     };
-  }, [scope]);
-  return received?.scope === scope ? received.frames : empty;
+  }, [key, focus]);
+  return received?.scope === key ? received.frames : empty;
 }
 
 export function withLiveMeasurements(character: Character, frame: LiveFrame | undefined): Character {

@@ -42,13 +42,13 @@ impl Marker {
         self.estimated.is_none() && self.valid()
     }
 
-    fn valid_player(&self) -> bool {
+    pub(crate) fn valid_player(&self) -> bool {
         self.valid() && (self.estimated.is_none()
             || self.region & 0x8000 == 0 && coordinates::outdoor_region(self.x, self.y) == Some(self.region))
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 pub(crate) struct MonsterMarker {
     #[serde(flatten)]
     pub(crate) position: Marker,
@@ -58,6 +58,13 @@ pub(crate) struct MonsterMarker {
     pub(crate) model: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) z: Option<f64>,
+}
+
+impl MonsterMarker {
+    pub(crate) fn valid_observation(&self) -> bool {
+        self.position.valid_observation() && self.level != Some(0) && self.model != Some(0)
+            && self.z.is_none_or(|z| z.abs() <= 1_000_000.0)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -126,8 +133,7 @@ pub async fn ingest(
 
 fn validate_layers(layers: &Layers) -> Result<()> {
     if layers.monsters.as_ref().is_some_and(|monsters| {
-        monsters.len() > 128 || monsters.iter().any(|marker| !marker.position.valid_observation() || marker.level == Some(0)
-            || marker.model == Some(0) || marker.z.is_some_and(|z| z.abs() > 1_000_000.0))
+        monsters.len() > 128 || monsters.iter().any(|marker| !marker.valid_observation())
     }) || layers.drops.as_ref().is_some_and(|drops| {
         drops.len() > 128 || drops.iter().any(|drop| !drop.position.valid_observation())
     }) || [

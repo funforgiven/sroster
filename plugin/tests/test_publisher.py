@@ -101,7 +101,8 @@ class PublisherTests(unittest.TestCase):
             thread.return_value.is_alive.return_value = False
             publisher.tick(self.config, 1)
             upload = thread.call_args.kwargs["args"][1]
-            self.assertEqual({key: value for key, value in upload.items() if key not in ("values", "observed_at", "party_members")}, {
+            self.assertEqual({key: value for key, value in upload.items()
+                              if key not in ("values", "observed_at", "party_members", "nearby")}, {
                 "server": "Legion", "name": "Blade", "at": 50,
                 "game_session": plugin.game_session_id(plugin.game_epoch),
                 "sequence": 1, "teleport": 0, "position": native, "party": [],
@@ -206,6 +207,63 @@ class PublisherTests(unittest.TestCase):
             plugin.get_party.return_value = {**members, 5: {"hp_percent": 3}}
             publisher.tick(self.config, 7)
             self.assertNotIn("party_members", thread.call_args.kwargs["args"][1])
+
+    def test_focused_live_actors_follow_native_movement_and_independent_availability(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.LiveMeasurementPublisher()
+        observer = {"region": 25000, "x": 6428.2, "y": 1086.7, "z": 0}
+        plugin.get_party.return_value = {1: {"name": "Bard", "player_id": 7, "x": 6426, "y": 1088}}
+        visitor = {"name": "Visitor", "region": 25000, "x": 6429, "y": 1086, "_spawn_position_estimated": True}
+        monsters = {17: {"name": "Mangyang", "region": 25000, "x": 6430, "y": 1087, "model": 1933, "level": 1, "hp": 40}}
+        plugin.get_monsters.return_value = monsters
+        with patch.object(plugin.phBot, "get_position", create=True, return_value=observer), \
+             patch.object(plugin.phBot, "get_players", create=True, return_value=None), \
+             patch.object(plugin.nearby_spawns, "snapshot", return_value={
+                 7: {**visitor, "name": "Bard"}, 9: visitor, 11: {**visitor, "name": "Blade"},
+                 12: {**visitor, "name": "Bad estimate", "region": 32769},
+             }) as spawns, patch.object(publisher, "publish_inventory"), \
+             patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            self.assertTrue(spawns.call_args.kwargs["positions_only"])
+            first = thread.call_args.kwargs["args"][1]["nearby"]
+            self.assertEqual(first, {
+                "region": 25000, "x": 6428.2, "y": 1086.7,
+                "players": [{"name": "Visitor", "region": 25000, "x": 6429, "y": 1086, "estimated": True}],
+                "monsters": [{"name": "Mangyang", "region": 25000, "x": 6430, "y": 1087, "model": 1933, "level": 1}],
+            })
+            monsters[17]["x"] += 2
+            publisher.tick(self.config, 2)
+            self.assertEqual(thread.call_count, 2)
+            changed = thread.call_args.kwargs["args"][1]
+            self.assertEqual(changed["at"], 50)
+            self.assertEqual(changed["nearby"]["monsters"][0]["x"], 6432)
+            self.assertEqual(changed["nearby"]["players"], first["players"])
+            visitor["x"] += 1
+            publisher.tick(self.config, 3)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["nearby"]["players"][0]["x"], 6430)
+            spawns.return_value = {}
+            plugin.get_monsters.return_value = None
+            publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["nearby"], {"region": 25000, "x": 6428.2, "y": 1086.7, "players": []})
+            spawns.return_value = None
+            plugin.get_monsters.return_value = {}
+            publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["nearby"], {"region": 25000, "x": 6428.2, "y": 1086.7, "monsters": []})
+
+    def test_oversized_focused_actors_preserve_live_measurements(self):
+        plugin = self.plugin
+        marker = {"name": "標" * 120, "region": 25000, "x": 6428, "y": 1086}
+        core = {"server": "Legion", "name": "Blade", "at": 50, "values": {"hp": 0}}
+        nearby = {"region": 25000, "x": 6428, "y": 1086, "monsters": [marker] * 128}
+        client = MagicMock()
+        client.open.return_value.__enter__.return_value.status = 204
+        with patch.object(plugin, "publisher_client", return_value=client):
+            plugin.post(self.config, {**core, "nearby": nearby}, "telemetry/live")
+        self.assertEqual(json.loads(client.open.call_args.args[0].data), core)
 
     def test_live_inventory_sends_complete_native_changes_while_vitals_retries(self):
         plugin = self.plugin

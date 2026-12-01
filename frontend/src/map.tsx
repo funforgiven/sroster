@@ -5,7 +5,7 @@ import { Popover } from "@base-ui/react/popover";
 import { Layers as LayersIcon, Route as RouteIcon } from "lucide-react";
 import { useSession } from "./lib/session";
 import { Link } from "@tanstack/react-router";
-import { api, type Character } from "./lib/api";
+import { api, ApiError, type Character } from "./lib/api";
 import { useParty } from "./lib/party";
 import { Button } from "./components/ui/button";
 import type { RoutePreview } from "./route-preview";
@@ -20,6 +20,7 @@ import { inMapArea, itineraryArea, outdoorRegion, panOffset, routePointArea, rou
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
+import { useLiveMeasurements } from "./lib/live-measurements";
 import { routeCopy } from "./lib/route-copy";
 import { useMapPositions } from "./lib/map-positions";
 import type { Organization } from "./roster-organization";
@@ -244,6 +245,8 @@ function Scene({
   const labels = shown("names");
   const visibleLayers = layerKeys.filter(shown);
   const group = radar?.selected ?? "";
+  const observeNearby = !paused && showLive && !group && focus.online && (shown("players") || shown("monsters"));
+  const actorFrame = useLiveMeasurements(observeNearby ? session.data?.cache_scope ?? null : null, focus.id).get(focus.id);
   const groupMembers = radar?.groups.find(({ id }) => id === group)?.members ?? [];
   const canSample = group
     ? members.some((member) => member.online && member.radar_sampling === true
@@ -492,6 +495,10 @@ function Scene({
     ).filter((v) => v <= end);
   const plotLayers = focus.online && !frame.isError ? frame.data?.layers : null;
   const liveParty = focus.online ? positions.party(focus.id) : undefined;
+  const layerAccessLost = frame.error instanceof ApiError && [401, 403, 404].includes(frame.error.status);
+  const actorMotion = actorFrame?.position?.motion;
+  const liveNearby = !layerAccessLost && actorFrame?.nearby && inMapArea(focus, actorFrame.nearby)
+    && (!latestFocus?.motion || !actorMotion || latestFocus.motion === actorMotion) ? actorFrame.nearby : undefined;
   const radarSnapshot = group && !groupRadar.isError &&
     groupRadar.data?.server === focus.server && groupRadar.data.region === focus.region
     ? groupRadar.data : null;
@@ -506,7 +513,8 @@ function Scene({
       const markers = layers[kind];
       return markers ? [markers.map((marker) => ({ ...marker, reporter: name }))] : [];
     }) : null;
-    const focused = kind === "party" ? liveParty ?? plotLayers?.party : plotLayers?.[kind];
+    const live = kind === "party" ? liveParty : kind === "players" || kind === "monsters" ? liveNearby?.[kind] : undefined;
+    const focused = live ?? plotLayers?.[kind];
     const markers = reports ? (reports.length ? reports.flat() : null) : focused;
     return markers?.filter((marker) => inMapArea(focus, marker) &&
       ((kind !== "players" && kind !== "party") || !rosterNames.has(marker.name.toLowerCase())));

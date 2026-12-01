@@ -15,6 +15,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
         party: Some(Vec::new()),
         party_members: Some(Vec::new()),
+        nearby: Some(serde_json::from_value(json!({"region":25000,"x":8,"y":9,"monsters":[]})).unwrap()),
         values: values(json!({"hp":38}).as_object().unwrap().clone()),
     };
     measurements.record(1, sample(2, Instant::now() - MAX_AGE));
@@ -30,6 +31,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
         assert!(latest[&1].point.is_none() && latest[&1].values.is_empty());
         assert!(latest[&1].party.is_none());
         assert!(latest[&1].party_members.is_none());
+        assert!(latest[&1].nearby.is_none());
         assert!(latest[&1].observed_at.is_none());
     }
     measurements.record(1, sample(3, Instant::now()));
@@ -62,11 +64,23 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
         assert_eq!(result.status(), StatusCode::OK);
         serde_json::from_slice::<Value>(&to_bytes(result.into_body(), 4096).await.unwrap()).unwrap()
     };
+    let focused = async |focus, server: &str| {
+        let result = api.clone().oneshot(Request::get(format!("/api/telemetry?focus={focus}&server={server}"))
+            .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = result.status();
+        let body = to_bytes(result.into_body(), 4096).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+    };
     let member = json!({"name":"Scout","guild":null,"level":80,"hp":0,"mp":4,"leader":null,"nearby":false,"position":null});
+    let nearby = json!({"region":25000,"x":6428.2,"y":1086.7,
+        "players":[{"name":"Visitor","region":25000,"x":6430.0,"y":1086.7,"estimated":true}],
+        "monsters":[{"name":"Mangyang","region":25000,"x":6431.0,"y":1086.7,"model":1933,"level":1},
+                    {"name":"Mangyang","region":25000,"x":6432.0,"y":1086.7,"model":1933,"level":1}]});
     let mut point = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
         "sequence":2,"teleport":3,"position":{"region":25000,"x":6428.2,"y":1086.7,"z":11.0},
         "party":[{"name":"Scout","region":25001,"x":6529.0,"y":1086.7}],
         "party_members":[member],
+        "nearby":nearby,
         "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"botting":false,"gold_per_loop":-200,
             "native_sp":{"per_hour":15,"private_metadata":"omit"},"potions":{"hp":0,"mp":9},"private_metadata":"omit"}});
     assert_eq!(push(json!({})).await, StatusCode::UNPROCESSABLE_ENTITY);
@@ -97,6 +111,16 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     let mut native_id = point.clone();
     native_id["party_members"][0]["player_id"] = json!(12345);
     assert_eq!(push(native_id).await, StatusCode::UNPROCESSABLE_ENTITY);
+    for (field, value) in [
+        ("region", json!(32769)),
+        ("players", json!([{"name":"Blade","region":25000,"x":6430,"y":1086}])),
+        ("players", json!([{"name":"Visitor","region":32769,"x":6430,"y":1086,"estimated":true}])),
+        ("monsters", json!([{"name":"Mangyang","region":25000,"x":6430,"y":1086,"model":0}])),
+    ] {
+        let mut bad = point.clone();
+        bad["nearby"][field] = value;
+        assert_eq!(push(bad).await, StatusCode::BAD_REQUEST);
+    }
     assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await, json!([{"id":1,"position":{"motion":format!("{session}:3"),
         "region":25000,"x":6428.2,"y":1086.7,"z":11.0},
@@ -105,15 +129,21 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
         "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"xp_percent":20.0,"botting":false,
             "gold_per_loop":-200,"native_sp":{"per_hour":15},"potions":{"hp":0,"mp":9}}}]));
     assert_eq!(read("Other").await, json!([]));
+    assert_eq!(focused(1, "Legion").await.1[0]["nearby"], nearby);
+    assert_eq!(focused(1, "Other").await.1, json!([]));
+    assert_eq!(focused(999, "Legion").await.1, json!([]));
+    assert_eq!(focused(0, "Legion").await.0, StatusCode::BAD_REQUEST);
     let mut replay = point.clone();
     replay["sequence"] = json!(1);
     replay["position"]["x"] = json!(100.0);
     replay["party"] = json!([]);
     replay["party_members"] = json!([]);
+    replay["nearby"]["players"] = json!([]);
     assert_eq!(push(replay).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await[0]["position"]["x"], 6428.2);
     assert_eq!(read("Legion").await[0]["party"][0]["name"], "Scout");
     assert_eq!(read("Legion").await[0]["party_members"][0], member);
+    assert_eq!(focused(1, "Legion").await.1[0]["nearby"], nearby);
 
     let terrain = api.clone().oneshot(Request::get("/api/characters/1/map/terrain?left=6300&bottom=1000&right=6500&top=1200")
         .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
@@ -151,6 +181,7 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     next["position"] = Value::Null;
     next.as_object_mut().unwrap().remove("party");
     next.as_object_mut().unwrap().remove("party_members");
+    next.as_object_mut().unwrap().remove("nearby");
     assert_eq!(push(next).await, StatusCode::NO_CONTENT);
     let without_position = read("Legion").await;
     assert!(without_position[0]["position"].is_null());
@@ -162,6 +193,7 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
         Ok(())
     }).await.unwrap();
     assert_eq!(read("Legion").await, json!([]));
+    assert_eq!(focused(1, "Legion").await.1, json!([]));
 }
 
 #[tokio::test]
@@ -194,6 +226,7 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
         party: Some(serde_json::from_value(party).unwrap()),
         party_members: Some(hp.into_iter().map(|hp| serde_json::from_value(json!({"name":"Scout","hp":hp,"mp":8})).unwrap()).collect()),
+        nearby: None,
         values: values(json!({"hp":38,"xp":15,"max_xp":100}).as_object().unwrap().clone()),
     };
     app.live_measurements.record(1, sample(1, json!([{"name":"Scout","region":25000,"x":2.0,"y":3.0}]), Some(10)));
@@ -214,8 +247,26 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
     assert_eq!(empty[0]["party_members"], json!([]));
     app.live_measurements.record(1, sample(5, json!([]), Some(4)));
     assert_eq!(frame(&mut socket, 650).await[0]["party_members"][0]["hp"], 4);
+
+    let mut request = format!("ws://127.0.0.1:{port}/api/telemetry/live?focus=1").into_client_request().unwrap();
+    request.headers_mut().insert("origin", app.origin.parse().unwrap());
+    request.headers_mut().insert("cookie", format!("sroster_session={viewer}").parse().unwrap());
+    let (mut actors, _) = connect_async(request).await.unwrap();
+    assert!(frame(&mut actors, 1000).await[0].get("nearby").is_none());
+    let mut moving = sample(6, json!([]), Some(4));
+    moving.nearby = Some(serde_json::from_value(json!({"region":25000,"x":8.0,"y":9.0,
+        "players":[{"name":"Visitor","region":25000,"x":10.0,"y":9.0}],"monsters":[]})).unwrap());
+    app.live_measurements.record(1, moving);
+    assert_eq!(frame(&mut actors, 650).await[0]["nearby"]["players"][0]["x"], 10.0);
+    let mut empty = sample(7, json!([]), Some(4));
+    empty.nearby = Some(serde_json::from_value(json!({"region":25000,"x":8.0,"y":9.0,"players":[]})).unwrap());
+    app.live_measurements.record(1, empty);
+    let update = frame(&mut actors, 650).await;
+    assert_eq!(update[0]["nearby"]["players"], json!([]));
+    assert!(update[0]["nearby"].get("monsters").is_none());
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?; Ok(()) }).await.unwrap();
     app.notify();
     assert_eq!(frame(&mut socket, 1500).await, json!([]));
+    assert_eq!(frame(&mut actors, 1500).await, json!([]));
     server.abort();
 }
