@@ -13,10 +13,10 @@ async fn reverse_batches_validate_each_scroll_count_and_recheck_eligible_targets
     let credential = format!("sroster_{}", auth::random());
     let digest = auth::digest(&credential);
     let measurements = json!({"bot_controls":true,"reverse_scrolls":3,"reverse_busy":false,
-        "reverse_party_targets":["Bard","Bard"," Unknown",""],"reverse_places":["Hotan","Jangan"]});
+        "reverse_party_targets":["Bard","Bard"," Unknown",""],"reverse_places":["Jangan","Hotan","Jangan",""]});
     let blade = crate::telemetry::clean(50, measurements.as_object().unwrap());
     assert_eq!(blade["reverse_party_targets"], json!(["Bard"]));
-    assert_eq!(blade["reverse_places"], json!(["Hotan","Jangan"]));
+    assert_eq!(blade["reverse_places"], json!(["Jangan","Hotan"]));
     app.db(move |db| {
         db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
         db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [json!(blade).to_string()])?;

@@ -7595,6 +7595,82 @@ REVERSE_SCROLL = "ITEM_MALL_REVERSE_RETURN_SCROLL"
 REVERSE_WAIT = 90
 
 
+def reverse_place_rules(path):
+    if path.name.lower() != "refoptionalteleport.txt" or not path.is_absolute() or not path.is_file():
+        return None
+    max_bytes = 1024 * 1024
+    with path.open("rb") as source:
+        raw = source.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        return None
+    encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    rules = {}
+    for line in raw.decode(encoding).splitlines():
+        if not line.strip() or line.lstrip().startswith("//"):
+            continue
+        # vSRO Media RefOptionalTeleport. Position is X, height, Y.
+        (service, raw_id, _object, zone, _region, _x, _z, _y, world, _region_group,
+         _map_point, low, high, param1, _desc1, param2, _desc2, param3, _desc3) = line.split("\t")
+        native_id, minimum, maximum = int(raw_id), int(low), int(high)
+        if (not 0 < native_id < 2**32 or native_id in rules or not valid_label(zone, 64)
+                or zone.strip() != zone or not (0 <= minimum <= 65535 and 0 <= maximum <= 65535)
+                or (maximum > 0 and minimum > maximum)):
+            return None
+        enabled = service == "1" and world == "1" and (param1, param2, param3) == ("-1", "-1", "-1")
+        rules[native_id] = (zone, enabled, minimum, maximum)
+    return rules
+
+
+def native_reverse_places(config, me):
+    sources = config.get("reverse_place_files")
+    source = sources.get(me["server"]) if isinstance(sources, dict) else None
+    level = social_int(me.get("level"), 1, 255)
+    if not isinstance(source, str) or level is None:
+        return None
+    locale = me.get("locale")
+    if (optional_read("get_locale") if type(locale) is not int else locale) != VSRO:
+        return None
+    try:
+        import sqlite3
+    except ImportError:
+        return None
+    try:
+        database = native_catalog_path(config, "teleport_catalogs", me["server"])
+        if database is None:
+            return None
+        rules = reverse_place_rules(Path(source))
+        if rules is None:
+            return None
+        db = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+        try:
+            columns = db.execute("PRAGMA table_info(reverseteleport)").fetchall()
+            if [column[1] for column in columns if column[5]] != ["id"]:
+                return None
+            rows = db.execute("SELECT id,zone,name FROM reverseteleport ORDER BY id LIMIT 2049").fetchall()
+        finally:
+            db.close()
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        return None
+    if len(rows) > 2048:
+        return None
+
+    # phBot dispatches by name. Exclude names whose match could be ambiguous
+    # even when one of the corresponding targets is currently unavailable.
+    name_counts = Counter(name.casefold() for _, _, name in rows if isinstance(name, str))
+    matched = False
+    places = []
+    for native_id, zone, name in rows:
+        rule = rules.get(native_id) if type(native_id) is int else None
+        if rule is None or zone != rule[0]:
+            continue
+        matched = True
+        _, enabled, minimum, maximum = rule
+        if (enabled and minimum <= level and (not maximum or level <= maximum)
+                and valid_label(name, 64) and name.strip() == name and name_counts[name.casefold()] == 1):
+            places.append(name)
+    return places[:128] if matched or not rows else None
+
+
 def reverse_options(config, me):
     entry = action_entry(config, me, "reverse_return")
     if entry is None:
@@ -7612,11 +7688,14 @@ def reverse_options(config, me):
     if count > 2**32 - 1:
         return {}
     result = {"reverse_scrolls": count, "reverse_busy": time.monotonic() < next_reverse}
-    places = entry.get("reverse_places")
-    if isinstance(places, list) and 0 < len(places) <= 128 and all(
-        valid_label(place) and place == place.strip() for place in places
-    ):
-        result["reverse_places"] = sorted(set(places))
+    if "reverse_places" in entry:
+        places = entry["reverse_places"]
+        if isinstance(places, list) and len(places) <= 128 and all(
+            valid_label(place) and place == place.strip() for place in places
+        ):
+            result["reverse_places"] = sorted(set(places))
+    elif (places := native_reverse_places(config, me)) is not None:
+        result["reverse_places"] = places
     if entry.get("reverse_party") is True:
         party = optional_read("get_party")
         if isinstance(party, dict):

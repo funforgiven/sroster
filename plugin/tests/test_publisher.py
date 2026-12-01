@@ -2967,6 +2967,75 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(run("place", target="Hotan"))
             self.assertEqual(native.call_count, 4)
 
+    def test_reverse_places_join_native_id_and_zone_and_recheck_eligibility_at_dispatch(self):
+        config_dir = self.root / "Config"
+        config_dir.mkdir()
+        (config_dir / "credential").write_text(self.token)
+        self.plugin.CONFIG = config_dir / "Sroster.json"
+        data_dir = self.root / "Data"
+        data_dir.mkdir()
+        source = self.root / "refoptionalteleport.txt"
+        with closing(sqlite3.connect(data_dir / "Game.db3")) as db, db:
+            db.execute("CREATE TABLE reverseteleport (id INTEGER PRIMARY KEY, zone TEXT, name TEXT)")
+            db.executemany("INSERT INTO reverseteleport VALUES (?, ?, ?)", [
+                (1, "ZONE_WEST", "West Gate"), (2, "ZONE_CAVE", "Cave Floor"),
+                (3, "ZONE_DISABLED", "Old Ruins"), (4, "ZONE_OTHER", "Another World"),
+                (5, "ZONE_WRONG", "Wrong Zone"), (6, "ZONE_LEFT", "Similar"),
+                (7, "ZONE_RIGHT", "similar"), (8, "ZONE_PARAM", "Special Requirement"),
+                (9, "ZONE_EAST", "East Gate"), (10, "ZONE_ABSENT", "Missing Row"),
+            ])
+
+        def row(native_id, zone, *, service=1, world=1, low=0, high=0, param=-1):
+            return "\t".join(map(str, (service, native_id, "xxx", zone, 25000, 16, 0, 16,
+                                        world, -1, 1, low, high, param, "xxx", -1, "xxx", -1, "xxx")))
+
+        other_rows = [row(2, "ZONE_CAVE", low=50, high=80), row(3, "ZONE_DISABLED", service=0),
+                      row(4, "ZONE_OTHER", world=2), row(5, "ZONE_MISMATCH"), row(6, "ZONE_LEFT"),
+                      row(7, "ZONE_RIGHT", service=0), row(8, "ZONE_PARAM", param=2), row(9, "ZONE_EAST")]
+
+        def write_source(west_enabled):
+            rows = [*other_rows, row(1, "ZONE_WEST", service=int(west_enabled))]
+            source.write_text("\n".join(rows), encoding="utf-16")
+
+        me = {**self.plugin.get_character_data(), "locale": self.plugin.VSRO}
+        entry = {"server": me["server"], "name": me["name"], "actions": ["reverse_return"]}
+        config = {**self.config, "command_characters": [entry], "teleport_catalogs": {"Legion": "Game.db3"},
+                  "reverse_place_files": {"Legion": str(source)}}
+        game = self.plugin.event_scope(config, me["server"], me["name"], me["account_id"])
+        self.plugin.active_game_frame = (game, int(time.time()))
+        self.plugin.get_inventory.return_value["items"][14] = {"servername": self.plugin.REVERSE_SCROLL, "quantity": 1}
+        cmd = {"_local_session": (game, self.plugin.game_epoch),
+               "parameters": {"mode": "place", "target": "West Gate", "expected_scrolls": 1}}
+
+        with patch.object(self.plugin.phBot, "reverse_return", create=True, return_value=False) as native:
+            write_source(True)
+            self.assertEqual(self.plugin.reverse_options(config, me)["reverse_places"],
+                             ["West Gate", "Cave Floor", "East Gate"])
+            for level, expected in [(49, False), (50, True), (80, True), (81, False)]:
+                places = self.plugin.reverse_options(config, {**me, "level": level})["reverse_places"]
+                self.assertEqual("Cave Floor" in places, expected)
+            self.assertNotIn("reverse_places", self.plugin.reverse_options(config, {**me, "locale": 18}))
+            self.assertIsNone(self.plugin.native_reverse_places(config, {**me, "server": "legion"}))
+            self.assertFalse(self.plugin.use_reverse(config, me, cmd))
+            native.assert_called_once_with(3, "West Gate")
+
+            native.reset_mock()
+            write_source(False)
+            self.assertFalse(self.plugin.use_reverse(config, me, cmd))
+            native.assert_not_called()
+            source.write_text(row(9, "ZONE_EAST", service=0), encoding="utf-16")
+            self.assertEqual(self.plugin.reverse_options(config, me)["reverse_places"], [])
+            source.write_text("unrecognized schema", encoding="utf-16")
+            self.assertNotIn("reverse_places", self.plugin.reverse_options(config, me))
+            source.unlink()
+            self.assertNotIn("reverse_places", self.plugin.reverse_options(config, me))
+
+            entry["reverse_places"] = ["Verified override"]
+            write_source(True)
+            self.assertEqual(self.plugin.reverse_options(config, me)["reverse_places"], ["Verified override"])
+            entry["reverse_places"] = []
+            self.assertEqual(self.plugin.reverse_options(config, me)["reverse_places"], [])
+
     def test_leave_party_waits_for_an_empty_native_roster_in_the_same_game(self):
         from uuid import uuid4
         target = {"server": "Legion", "name": "Blade"}
