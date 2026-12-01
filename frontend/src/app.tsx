@@ -24,6 +24,7 @@ import { useAppearance } from "./lib/appearance";
 import { useSession } from "./lib/session";
 import { useLiveRoster } from "./lib/live";
 import { LiveMeasurementsContext, useLiveMeasurements } from "./lib/live-measurements";
+import { LiveRosterContext } from "./lib/party";
 import { PartyView } from "./roster";
 import { parseCharacterPanel, type CharacterPanel } from "./lib/character-panels";
 import { gallerySearch } from "./lib/layout-gallery";
@@ -111,6 +112,7 @@ function DashboardLayout() {
   const contentLanguage = englishPage ? "en" : undefined;
   return (
     <LiveMeasurementsContext.Provider value={measurements}>
+    <LiveRosterContext.Provider value={online}>
     <LocaleContext.Provider value={language.locale}>
       {user && !publicPage ? (
         <DashboardShell key={session.data?.cache_scope} user={user} csrf={session.data?.csrf_token ?? ""} online={online}
@@ -124,6 +126,7 @@ function DashboardLayout() {
         {footer}
       </>}
     </LocaleContext.Provider>
+    </LiveRosterContext.Provider>
     </LiveMeasurementsContext.Provider>
   );
 }
