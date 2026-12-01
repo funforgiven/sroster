@@ -2366,9 +2366,9 @@ class PublisherTests(unittest.TestCase):
         plugin.active_game_frame = (scope, int(time.time()))
         session = (scope, plugin.game_epoch)
 
-        def gear(model, options, *, records=None):
+        def gear(model, options, *, records=None, variance=0):
             # A socket is present even when there are zero magic options.
-            return (struct.pack("<II", 0, model) + bytes(13) + bytes((options,))
+            return (struct.pack("<IIBQI", 0, model, 0, variance, 0) + bytes((options,))
                     + (records if records is not None else struct.pack("<II", 321, 5) * options)
                     + b"\x01\x01" + bytes(9) + b"\x02\x00")
 
@@ -2381,7 +2381,8 @@ class PublisherTests(unittest.TestCase):
              patch.object(plugin.time, "monotonic", return_value=10) as clock:
             plugin.handle_event(6, "731")
             records = struct.pack("<8I", 321, 5, 322, 18, 323, 2, 999, 1)
-            plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + gear(731, 4, records=records))
+            variance = (31 << 30) | (15 << 20) | 6
+            plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + gear(731, 4, records=records, variance=variance))
             plugin.handle_joymax(0xB034, b"\x01\x11" + struct.pack("<IB", 57, 0) + gear(732, 0))
             plugin.handle_event(5, "732")
             self.assertFalse(plugin.event_buffer)
@@ -2397,6 +2398,8 @@ class PublisherTests(unittest.TestCase):
                 {"id": 323, "label": "Luck"},
             ])
             self.assertNotIn("drop_attributes", plugin.event_buffer[1][1])
+            self.assertEqual(plugin.event_buffer[0][1]["drop_variance"], variance)
+            self.assertEqual(plugin.event_buffer[1][1]["drop_variance"], 0)
             mismatched = plugin.inventory_pickup(b"\x01\x06\x0d" + gear(732, 1))
             self.assertEqual(plugin.pickup_magic_attributes(config, "Legion", mismatched), [])
             plugin.event_buffer.clear()
@@ -2416,7 +2419,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual([(event["kind"], event["amount"]) for _, event, _ in plugin.event_buffer], [
                 ("drop", 733), ("rare_drop", 733), ("drop", 734), ("drop", 735), ("drop", 736),
             ])
-            self.assertTrue(all("drop_pickup" not in event and "drop_attributes" not in event
+            self.assertTrue(all("drop_pickup" not in event and "drop_attributes" not in event and "drop_variance" not in event
                                 for _, event, _ in plugin.event_buffer))
             self.assertEqual(plugin.session_events["drops"], 7)
             self.assertEqual(plugin.session_events["rare_drops"], 2)

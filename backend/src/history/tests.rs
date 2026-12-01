@@ -181,8 +181,9 @@ async fn drop_pickup_options_follow_the_active_report_without_discarding_legacy_
         "game_account_id":17,"game_session":session,"item_watch_observation":enabled});
     let drop = |label: &str, source: &str, count: u16| json!({
         "id":uuid::Uuid::new_v4(),"at":at,"kind":"drop","label":label,"amount":731,
-        "drop_item":{"source":"equipment","tid1":1,"tid2":6,"facts":{"level":52,"blue_options":99}},
-        "drop_pickup":{"session":source,"blue_options":count}
+        "drop_item":{"source":"equipment","tid1":1,"tid2":6,"facts":{"level":52,"blue_options":99,"stat_rolls":{"critical":99}}},
+        "drop_pickup":{"session":source,"blue_options":count},
+        "drop_variance":(31_u64<<30)|(15<<20)|6
     });
     let batch = |time, events| json!({"server":"Legion","name":"Blade","at":time,"events":events});
 
@@ -196,9 +197,11 @@ async fn drop_pickup_options_follow_the_active_report_without_discarding_legacy_
     assert_eq!(post("/v1/report", report(at + 1, true)).await, 204);
     assert_eq!(post("/v1/events", batch(at + 1, json!([drop("Malformed", &session, 256)]))).await, 422);
     assert_eq!(post("/v1/events", batch(at + 1, json!([with_attributes(drop("No options", &session, 0))]))).await, 400);
+    let mut ordinary = drop("Ordinary", &session, 0);
+    ordinary.as_object_mut().unwrap().remove("drop_variance");
     let accepted = batch(at + 1, json!([
         with_attributes(drop("Stale session", &"b".repeat(32), 8)),
-        drop("Ordinary", &session, 0),
+        ordinary,
         with_attributes(drop("Blue", &session, 3)),
     ]));
     assert_eq!(post("/v1/events", accepted.clone()).await, 204);
@@ -219,9 +222,36 @@ async fn drop_pickup_options_follow_the_active_report_without_discarding_legacy_
         assert_eq!(row["drop_item"]["facts"]["blue_options"].as_u64(), blue);
         assert!(row.get("drop_pickup").is_none());
         assert!(row.get("drop_attributes").is_none());
+        assert!(row.get("drop_variance").is_none());
     }
     assert_eq!(rows[0]["drop_item"]["facts"]["blue_attributes"], known_attributes);
+    assert_eq!(rows[0]["drop_item"]["facts"]["stat_rolls"], json!({"durability_capacity":19,
+        "physical_reinforcement":0,"magical_reinforcement":0,"attack_rate":0,"physical_attack":48,
+        "magical_attack":0,"critical":100}));
     assert!(rows[1..].iter().all(|row| row["drop_item"]["facts"].get("blue_attributes").is_none()));
+    assert!(rows[1..].iter().all(|row| row["drop_item"]["facts"].get("stat_rolls").is_none()));
+}
+
+#[test]
+fn equipment_variance_reads_family_specific_order_and_rejects_unknown_widths() {
+    use crate::items::{EquipmentStat::*, equipment_rolls};
+
+    let armor = equipment_rolls(Some(1), (31 << 25) | (24 << 15));
+    assert_eq!(armor[&ParryRate], 100);
+    assert_eq!(armor[&PhysicalDefense], 77);
+    assert_eq!(armor[&DurabilityCapacity], 0);
+    assert!(!armor.contains_key(&BlockRate));
+    let shield = equipment_rolls(Some(4), (31 << 25) | (24 << 15));
+    assert_eq!(shield[&MagicalDefense], 100);
+    assert_eq!(shield[&BlockRate], 77);
+    assert!(!shield.contains_key(&ParryRate));
+    let accessory = equipment_rolls(Some(12), (1 << 5) | 31);
+    assert_eq!(accessory[&PhysicalAbsorption], 100);
+    assert_eq!(accessory[&MagicalAbsorption], 3);
+    assert_eq!(accessory.len(), 2);
+    assert!(equipment_rolls(Some(12), 1 << 10).is_empty());
+    assert!(equipment_rolls(Some(6), 1 << 35).is_empty());
+    assert!(equipment_rolls(Some(14), 0).is_empty());
 }
 
 #[tokio::test]

@@ -4402,6 +4402,8 @@ def read_vsro_item_record(data, offset, *, character_data=False, pickup_options=
             return None
         item["plus"] = data[offset]
         item["durability"] = int.from_bytes(data[offset + 9:offset + 13], "little")
+        if pickup_options and kind == 1:
+            item["variance"] = int.from_bytes(data[offset + 1:offset + 9], "little")
         offset += 13
         for tag, width in ((None, 8), (1, 9), (2, 9)):
             if tag is not None:
@@ -5468,12 +5470,14 @@ class DropPickupGroup:
 
     def publish(self, session, qualified):
         if qualified and len(self.callbacks) == 1 and len(self.pickups) == 1:
-            blue_options, attributes = self.pickups[0]
+            blue_options, attributes, variance, family = self.pickups[0]
             self.callbacks[0]["drop_pickup"] = {
                 "session": game_session_id(session[1]), "blue_options": blue_options,
             }
             if attributes:
                 self.callbacks[0]["drop_attributes"] = attributes
+            if family is not None and (self.callbacks[0].get("drop_item") or {}).get("tid2") == family:
+                self.callbacks[0]["drop_variance"] = variance
         for event in self.callbacks:
             buffer_event(session[0], event)
         self.callbacks.clear()
@@ -6708,7 +6712,9 @@ def handle_joymax(opcode, data):
                     session, config = context
                     if item["tid1"] == 1:
                         attributes = pickup_magic_attributes(config, session[0][0], item)
-                        drop_pickups.observe(session, item["model"], pickup=(item["blue_options"], attributes))
+                        drop_pickups.observe(session, item["model"], pickup=(
+                            item["blue_options"], attributes, item["variance"], item["tid2"],
+                        ))
                     elif item["name"] is not None:
                         record_item_acquisition(session, "item_pickup", item["model"], item["name"])
     elif opcode == GUILD_DONATE_RESULT:

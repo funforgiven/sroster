@@ -20,6 +20,7 @@ export const equipmentStatCopy = {
 type EquipmentStat = keyof typeof equipmentStatCopy;
 type Bounds = [number, number];
 export type BaseEquipmentStats = Partial<Record<EquipmentStat, Bounds>>;
+export type EquipmentRolls = Partial<Record<EquipmentStat, number>>;
 export const equipmentStatKeys = Object.keys(equipmentStatCopy) as EquipmentStat[];
 
 const units: Partial<Record<EquipmentStat, string>> = {
@@ -36,4 +37,13 @@ export function equipmentRange(stat: EquipmentStat, [low, high]: Bounds, locale:
 
 export function sameEquipmentStats(a?: BaseEquipmentStats, b?: BaseEquipmentStats) {
   return equipmentStatKeys.every((key) => a?.[key]?.[0] === b?.[key]?.[0] && a?.[key]?.[1] === b?.[key]?.[1]);
+}
+
+export function formattedEquipmentRolls(rolls: EquipmentRolls | undefined, locale: Locale) {
+  if (!rolls) return [];
+  const format = new Intl.NumberFormat(locale, { style: "percent" });
+  return equipmentStatKeys.flatMap((key) => {
+    const percent = rolls[key];
+    return percent === undefined ? [] : [{ key, percent: format.format(percent / 100) }];
+  });
 }

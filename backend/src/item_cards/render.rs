@@ -1,4 +1,4 @@
-use super::{Item, Theme, labels::{base_stats, count, equipment_stat, labels}};
+use super::{Item, Theme, labels::{base_stats, count, equipment_stat, labels, stat_rolls}};
 use crate::{db::{ApiError, Result}, locale::Locale};
 use axum::http::StatusCode;
 use resvg::{tiny_skia, usvg};
@@ -136,6 +136,15 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
             y += 34;
         }
     }
+    if !item.stat_rolls.is_empty() {
+        body.push_str(&format!(r#"<text x="42" y="{y}" fill="{accent}">{}</text>"#, escape(stat_rolls(locale))));
+        y += 34;
+        for (&stat, &roll) in &item.stat_rolls {
+            body.push_str(&format!(r#"<path d="M42 {} H678" stroke="{rule}"/><text x="42" y="{y}" fill="{muted}">{}</text><text x="678" y="{y}" text-anchor="end" fill="{ink}">{roll}%</text>"#,
+                y - 25, escape(equipment_stat(stat, locale))));
+            y += 34;
+        }
+    }
     for attribute in &item.blue_attributes {
         for line in lines(&attribute.label, 46) {
             body.push_str(&format!(r#"<text x="42" y="{y}" fill="{ink}">{}</text>"#, escape(&line)));
@@ -258,6 +267,16 @@ mod tests {
         let (picture, _) = svg(&item, None, Theme::Dark, Locale::Tr, false);
         for content in ["Temel ekipman değerleri", "Azami dayanıklılık", ">27</text>", "46–56", "4,2–5,2 %", "0–4"] {
             assert!(picture.contains(content), "Expected {content}");
+        }
+    }
+
+    #[test]
+    fn shows_zero_and_full_rolls_as_percentages_separately_from_base_ranges() {
+        let item: Item = serde_json::from_str(r#"{"name":"Mirage Bow","stat_rolls":{"attack_rate":0,"critical":100},
+            "facts":{"base_stats":{"critical":[6,12]}}}"#).unwrap();
+        let (picture, _) = svg(&item, None, Theme::Light, Locale::En, false);
+        for value in ["Base equipment stats", "Rolled stat percentages", ">6–12</text>", ">0%</text>", ">100%</text>"] {
+            assert!(picture.contains(value), "Expected {value}");
         }
     }
 }

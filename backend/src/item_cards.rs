@@ -20,6 +20,7 @@ use axum::{
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Item {
@@ -41,6 +42,8 @@ struct Item {
     blue_options: Option<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     blue_attributes: Vec<crate::items::BlueAttribute>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    stat_rolls: crate::items::EquipmentRolls,
     #[serde(default, deserialize_with = "crate::items::Facts::deserialize", skip_serializing_if = "Option::is_none")]
     facts: Option<crate::items::Facts>,
 }
@@ -95,6 +98,7 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
             "SELECT json_object('name',coalesce(e.label,'Unknown item'),'model',e.amount,'category',d.category,'facts',json(d.facts),
                     'blue_options',json_extract(d.facts,'$.blue_options'),
                     'blue_attributes',json(coalesce(json_extract(d.facts,'$.blue_attributes'),'[]')),
+                    'stat_rolls',json(coalesce(json_extract(d.facts,'$.stat_rolls'),'{}')),
                     'name_known',json(CASE WHEN e.label IS NULL THEN 'false' ELSE 'null' END),
                     'rare',json(CASE e.kind WHEN 'rare_drop' THEN 'true' ELSE 'false' END))
              FROM character_events e LEFT JOIN drop_items d ON d.event=e.id

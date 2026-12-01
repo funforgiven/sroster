@@ -136,6 +136,7 @@ struct Event {
     drop_item: Option<DropItem>,
     drop_pickup: Option<DropPickup>,
     drop_attributes: Option<Vec<crate::items::BlueAttribute>>,
+    drop_variance: Option<u64>,
     alchemy_attempt: Option<AlchemyAttempt>,
     position: Option<crate::map::events::Position>,
     // Older receivers use the strict Position object and can ignore this sibling.
@@ -409,6 +410,7 @@ pub async fn ingest(
                         || !e.drop_pickup.as_ref().is_some_and(|pickup| attributes.len() <= usize::from(pickup.blue_options))
                         || attributes.iter().any(|attribute| !label(&attribute.label, 120))
                 })
+                || (e.drop_variance.is_some() && e.drop_pickup.is_none())
                 || (e.kind == "alchemy_attempt") != e.alchemy_attempt.is_some()
                 || e.position.as_ref().is_some_and(|position| !position.valid(&e.kind))
                 || e.position_zone.as_deref().is_some_and(|zone| {
@@ -513,6 +515,12 @@ pub async fn ingest(
                         facts["blue_options"] = json!(pickup.blue_options);
                         if let Some(attributes) = e.drop_attributes.filter(|attributes| !attributes.is_empty()) {
                             facts["blue_attributes"] = json!(attributes);
+                        }
+                        if let Some(variance) = e.drop_variance {
+                            let rolls = crate::items::equipment_rolls(item.tid2, variance);
+                            if !rolls.is_empty() {
+                                facts["stat_rolls"] = json!(rolls);
+                            }
                         }
                     }
                     tx.execute(

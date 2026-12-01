@@ -348,11 +348,12 @@ fn data(
             let include_unclassified = settings.drop_filter.includes(false, false);
             let include_blue = settings.drop_filter.includes(false, true);
             let mut q = db.prepare(
-                "SELECT id,at,rare,label,blue_options,amount,blue_attributes FROM (
+                "SELECT id,at,rare,label,blue_options,amount,blue_attributes,stat_rolls FROM (
                     SELECT e.id,e.at,e.label,e.amount,
                         e.kind='rare_drop' OR coalesce(json_type(d.facts,'$.rare')='true',0) AS rare,
                         json_extract(d.facts,'$.blue_options') AS blue_options,
-                        json_extract(d.facts,'$.blue_attributes') AS blue_attributes
+                        json_extract(d.facts,'$.blue_attributes') AS blue_attributes,
+                        json_extract(d.facts,'$.stat_rolls') AS stat_rolls
                     FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
                     WHERE e.character=?1 AND e.account IS ?2 AND e.at>=?3
                       AND e.id>?4 AND e.kind IN ('drop','rare_drop')
@@ -368,6 +369,11 @@ fn data(
                 if let Some(raw) = r.get::<_, Option<String>>(6)?
                     && let Ok(attributes) = serde_json::from_str::<Vec<crate::items::BlueAttribute>>(&raw) {
                     card["attributes"] = json!(attributes.iter().map(|attribute| &attribute.label).collect::<Vec<_>>());
+                }
+                if let Some(raw) = r.get::<_, Option<String>>(7)?
+                    && let Ok(rolls) = serde_json::from_str::<crate::items::EquipmentRolls>(&raw)
+                    && !rolls.is_empty() {
+                    card["stat_rolls"] = json!(rolls);
                 }
                 if let Some(art) = art
                     && let Some(model) = r.get::<_, Option<i64>>(5)?.and_then(|n| u32::try_from(n).ok())

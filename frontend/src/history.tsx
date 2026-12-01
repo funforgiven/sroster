@@ -92,7 +92,7 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
     );
   }
   if (view === "Drops") {
-    const { blue_options, blue_attributes, ...facts } = event.drop_item?.facts ?? {};
+    const { blue_options, blue_attributes, stat_rolls, ...facts } = event.drop_item?.facts ?? {};
     return (
       <>
         <td>
@@ -109,6 +109,7 @@ function JournalCells({ view, event }: { view: Journal; event: HistoryEvent }) {
               category: event.drop_item?.category,
               blue_options,
               blue_attributes,
+              stat_rolls,
               facts,
               rare: event.kind === "rare_drop",
             }}

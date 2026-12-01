@@ -78,6 +78,29 @@ impl EquipmentStat {
     }
 }
 
+pub(crate) type EquipmentRolls = BTreeMap<EquipmentStat, u8>;
+
+pub(crate) fn equipment_rolls(family: Option<u8>, variance: u64) -> EquipmentRolls {
+    use EquipmentStat::*;
+    let fields: &[EquipmentStat] = match family {
+        Some(6) => &[DurabilityCapacity, PhysicalReinforcement, MagicalReinforcement, AttackRate,
+            PhysicalAttack, MagicalAttack, Critical],
+        Some(1..=3 | 9..=11) => &[DurabilityCapacity, PhysicalReinforcement, MagicalReinforcement,
+            PhysicalDefense, MagicalDefense, ParryRate],
+        Some(4) => &[DurabilityCapacity, PhysicalReinforcement, MagicalReinforcement, BlockRate,
+            PhysicalDefense, MagicalDefense],
+        Some(5 | 12) => &[PhysicalAbsorption, MagicalAbsorption],
+        _ => return BTreeMap::new(),
+    };
+    if variance >> (5 * fields.len()) != 0 {
+        return BTreeMap::new();
+    }
+    fields.iter().copied().enumerate().map(|(index, stat)| {
+        let roll = (variance >> (5 * index)) & 31;
+        (stat, (100 * roll / 31) as u8)
+    }).collect()
+}
+
 #[derive(Clone, Serialize)]
 pub(crate) struct Facts {
     #[serde(skip_serializing_if = "Option::is_none")]

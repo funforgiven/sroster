@@ -196,7 +196,8 @@ async fn overlay_drop_filters_preserve_the_source_and_apply_before_the_card_limi
             VALUES(1,'blue','drop','Native blue',unixepoch())", [])?;
         db.execute("INSERT INTO drop_items(event,source,facts) VALUES(?1,'equipment',?2)",
             rusqlite::params![db.last_insert_rowid(), json!({"blue_options":3,
-                "blue_attributes":[{"id":11,"label":"Str 5 Increase"}]}).to_string()])?;
+                "blue_attributes":[{"id":11,"label":"Str 5 Increase"}],
+                "stat_rolls":{"critical":0,"physical_attack":100}}).to_string()])?;
         for number in 1..=10 {
             db.execute("INSERT INTO character_events(character,event_key,kind,label,at) VALUES(1,?1,'drop',?1,unixepoch())",
                 [format!("Ordinary {number}")])?;
@@ -229,7 +230,9 @@ async fn overlay_drop_filters_preserve_the_source_and_apply_before_the_card_limi
             assert_eq!(card["rare"], false);
             assert_eq!(card["blue_options"], 3);
             assert_eq!(card["attributes"], json!(["Str 5 Increase"]));
+            assert_eq!(card["stat_rolls"], json!({"critical":0,"physical_attack":100}));
             assert!(card.get("blue_attributes").is_none());
+            assert!(card.get("drop_variance").is_none());
         }
         assert_eq!(rares[0]["item"], "Callback rare");
         assert_eq!(rares[1]["item"], "Catalog rare");
