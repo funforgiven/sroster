@@ -1022,10 +1022,16 @@ fieldset > label:has(> input:not([type="checkbox"]):not([type="radio"]), > selec
 
 .delivery-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: .85rem;
-  align-items: stretch;
+  align-items: start;
   margin: 0;
+}
+
+@container (min-width: 1080px) {
+  .delivery-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .card-grid {

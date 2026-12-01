@@ -6,6 +6,7 @@ pub(crate) mod no_progress;
 pub mod presence;
 pub mod push;
 pub mod quiet;
+pub mod telegram;
 use axum::{
     Json,
     extract::{Path, State},
@@ -245,7 +246,7 @@ const EVENT_RULE_MATCH: &str = "(CASE WHEN ?2='item_watch' THEN
     AND NOT EXISTS(SELECT 1 FROM muted_group_alerts m WHERE m.player=r.recipient AND m.kind=?2 AND m.character=s.character)";
 
 fn deliver(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -> Result<()> {
-    // Both channels use the same current character scope and explicit shared-alert opt-in.
+    // All channels use the same current character scope and explicit shared-alert opt-in.
     db.execute(&format!("{EVENT_RECIPIENTS}
     INSERT INTO gameplay_alerts(recipient,event,kind,at)
     SELECT r.recipient,s.id,?2,s.at FROM recipients r CROSS JOIN source s LEFT JOIN alert_preferences p ON p.player=r.recipient
@@ -255,6 +256,7 @@ fn deliver(db: &Connection, event: i64, kind: &str, watch_label: Option<&str>) -
     ON CONFLICT(recipient,event,kind) DO NOTHING"),params![event,kind,json!(DEFAULTS).to_string(),watch_label])?;
     discord::enqueue_event(db, event, kind, watch_label)?;
     push::enqueue_event(db, event, kind, watch_label)?;
+    telegram::enqueue_event(db, event, kind, watch_label)?;
     Ok(())
 }
 

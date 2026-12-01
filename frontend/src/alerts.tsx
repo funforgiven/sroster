@@ -11,6 +11,7 @@ import { Button, buttonVariants } from "./components/ui/button";
 import { QuietHours } from "./quiet-hours";
 import { DiscordAlerts } from "./discord-alerts";
 import { PushAlerts } from "./push-alerts";
+import { TelegramAlerts } from "./telegram-alerts";
 import { useSession } from "./lib/session";
 import { useCopy, useLocale } from "./lib/locale";
 import { shellCopy } from "./lib/shell-copy";
@@ -209,6 +210,7 @@ export function Alerts({ csrf }: { csrf: string }) {
           )}
           <PushAlerts />
           <DiscordAlerts />
+          <TelegramAlerts csrf={csrf} activeKinds={new Set(["reminder", ...(prefs?.kinds ?? []), ...(terms.length ? ["item_watch"] : [])])} />
         </div>
       </section>
       <div className="workspace-main-side">

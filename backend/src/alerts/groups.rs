@@ -93,6 +93,9 @@ fn cancel_muted(db: &Connection, player: i64) -> Result<()> {
         "UPDATE discord_alert_deliveries AS q SET state='cancelled' WHERE q.recipient=?1 AND q.state='queued'
          AND EXISTS(SELECT 1 FROM character_events e JOIN muted_group_alerts m ON m.character=e.character
                     WHERE e.id=q.event AND m.player=?1 AND m.kind=q.kind)",
+        "UPDATE telegram_alert_deliveries AS q SET state='cancelled' WHERE q.recipient=?1 AND q.state='queued'
+         AND EXISTS(SELECT 1 FROM character_events e JOIN muted_group_alerts m ON m.character=e.character
+                    WHERE e.id=q.event AND m.player=?1 AND m.kind=q.kind)",
         "UPDATE push_alert_deliveries AS q SET state='cancelled' WHERE q.state='queued'
          AND q.device IN (SELECT id FROM push_devices WHERE player=?1)
          AND EXISTS(SELECT 1 FROM character_events e JOIN muted_group_alerts m ON m.character=e.character

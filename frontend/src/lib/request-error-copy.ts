@@ -1,6 +1,11 @@
 import type { Translation } from "./locale";
 
 export const requestErrorCopy = {
+  "Telegram is unavailable on this deployment.": ["Telegram is unavailable on this deployment.", "Bu kurulumda Telegram kullanılamıyor.", "Telegram ist in dieser Installation nicht verfügbar.", "Telegram no está disponible en esta instalación.", "O Telegram está indisponível nesta instalação."],
+  "Telegram connection changed. Reload the settings and try again.": ["Telegram connection changed. Reload the settings and try again.", "Telegram bağlantısı değişti. Ayarları yenileyip tekrar dene.", "Die Telegram-Verbindung hat sich geändert. Lade die Einstellungen neu und versuche es erneut.", "La conexión de Telegram cambió. Vuelve a cargar los ajustes e inténtalo de nuevo.", "A conexão do Telegram mudou. Recarregue as configurações e tente novamente."],
+  "Wait a moment before creating another Telegram link.": ["Wait a moment before creating another Telegram link.", "Yeni bir Telegram bağlantısı oluşturmadan önce biraz bekle.", "Warte einen Moment, bevor du einen neuen Telegram-Link erstellst.", "Espera un momento antes de crear otro enlace de Telegram.", "Aguarde um momento antes de criar outro link do Telegram."],
+  "Wait 30 seconds between Telegram tests.": ["Wait 30 seconds between Telegram tests.", "Telegram testleri arasında 30 saniye bekle.", "Warte 30 Sekunden zwischen Telegram-Tests.", "Espera 30 segundos entre pruebas de Telegram.", "Aguarde 30 segundos entre os testes do Telegram."],
+  "Telegram webhook rejected.": ["Telegram webhook rejected.", "Telegram webhook’u reddedildi.", "Telegram-Webhook abgelehnt.", "Se rechazó el webhook de Telegram.", "O webhook do Telegram foi rejeitado."],
   "Resource unavailable.": ["Resource unavailable.", "Kaynak kullanılamıyor.", "Ressource nicht verfügbar.", "Recurso no disponible.", "Recurso indisponível."],
   "Character unavailable.": ["Character unavailable.", "Karakter kullanılamıyor.", "Charakter nicht verfügbar.", "Personaje no disponible.", "Personagem indisponível."],
   "Database operation failed.": ["Database operation failed.", "Veritabanı işlemi başarısız oldu.", "Datenbankvorgang fehlgeschlagen.", "Falló la operación de base de datos.", "A operação do banco de dados falhou."],

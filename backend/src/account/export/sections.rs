@@ -187,6 +187,9 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("discord_delivery", "SELECT revision,enabled,webhook IS NOT NULL AS configured FROM discord_alert_settings WHERE player=?1", &[]),
     ("discord_receipts", "SELECT CASE WHEN kind IN ('test','reminder') THEN kind ELSE 'event' END AS kind,
         state,created,attempted_at FROM discord_alert_deliveries WHERE recipient=?1 ORDER BY created,id", &[]),
+    ("telegram_delivery", "SELECT revision,kinds,destination IS NOT NULL AS connected FROM telegram_alert_settings WHERE player=?1", &["kinds"]),
+    ("telegram_receipts", "SELECT CASE WHEN kind IN ('test','reminder') THEN kind ELSE 'event' END AS kind,
+        state,created,attempted_at FROM telegram_alert_deliveries WHERE recipient=?1 ORDER BY created,id", &[]),
     ("push_devices", "SELECT id,name,created,expires FROM push_devices WHERE player=?1 ORDER BY created,id", &[]),
     ("push_receipts", "SELECT q.device,CASE WHEN q.kind IN ('test','reminder') THEN q.kind ELSE 'event' END AS kind,
         q.state,q.created,q.attempted_at FROM push_alert_deliveries q

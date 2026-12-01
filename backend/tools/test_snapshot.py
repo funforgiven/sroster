@@ -43,6 +43,12 @@ class SnapshotTest(unittest.TestCase):
                     INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(1,1,1,X'1234');
                     INSERT INTO discord_alert_deliveries(recipient,revision,kind,occurred_at,created,due)
                         VALUES(1,1,'test',unixepoch(),unixepoch(),unixepoch());
+                    INSERT INTO telegram_alert_settings(player,revision,bot_id,destination_key,destination,kinds)
+                        VALUES(1,1,123456,X'1122',X'3344','["death"]');
+                    INSERT INTO telegram_alert_deliveries(recipient,revision,kind,occurred_at,created,due)
+                        VALUES(1,1,'test',unixepoch(),unixepoch(),unixepoch());
+                    INSERT INTO telegram_link_codes(player,session,digest,bot_id,created,expires)
+                        VALUES(1,'private','pending',123456,unixepoch(),unixepoch()+300);
                     INSERT INTO feedback(id,author,request_id,category,message,created,relay_state,relay_tag) VALUES
                         ('queued',1,'q','idea','Feedback to keep.',unixepoch(),'queued','tag'),
                         ('sending',1,'s','idea','Feedback already claimed.',unixepoch(),'sending','tag');
@@ -59,6 +65,7 @@ class SnapshotTest(unittest.TestCase):
                 """)
                 snapshot(source, backup, restore=False)
                 self.assertEqual(live.execute("SELECT count(*) FROM web_sessions").fetchone(), (1,))
+                self.assertEqual(live.execute("SELECT count(*) FROM telegram_alert_settings").fetchone(), (1,))
             snapshot(backup, restored, restore=True)
             for path in (backup, restored):
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
@@ -68,6 +75,7 @@ class SnapshotTest(unittest.TestCase):
                         "oidc_deletion_attempts", "account_deletion_proofs",
                         "discord_alert_deliveries", "dashboard_unlocks",
                         "push_devices", "push_alert_deliveries",
+                        "telegram_link_codes", "telegram_alert_settings", "telegram_alert_deliveries",
                     ):
                         self.assertEqual(db.execute("SELECT count(*) FROM " + table).fetchone(), (0,))
                     self.assertEqual(db.execute("SELECT count(*) FROM dashboard_pins").fetchone(), (1,))

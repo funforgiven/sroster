@@ -15,6 +15,7 @@ export const deliveryStateCopy = {
 
 export const deliveryCopy = {
   pushAccepted: ["Accepted by the push service", "Bildirim hizmeti kabul etti", "Vom Push-Dienst angenommen", "Aceptada por el servicio push", "Aceito pelo serviço de push"],
+  telegramAccepted: ["Accepted by Telegram", "Telegram kabul etti", "Von Telegram angenommen", "Aceptada por Telegram", "Aceito pelo Telegram"],
   unknown: ["Delivery status unavailable", "Teslimat durumu bilinmiyor", "Zustellstatus nicht verfügbar", "Estado de entrega no disponible", "Status da entrega indisponível"],
   test: alertKindCopy.test,
   latest: ["Latest delivery", "Son teslimat", "Letzte Zustellung", "Última entrega", "Última entrega"],
@@ -56,9 +57,27 @@ export const discordCopy = {
   requestFailed: ["The Discord request could not be completed.", "Discord isteği tamamlanamadı.", "Die Discord-Anfrage konnte nicht abgeschlossen werden.", "No se pudo completar la solicitud de Discord.", "Não foi possível concluir a solicitação do Discord."],
 } satisfies Record<string, Translation>;
 
-export function deliveryStateLabel(state: string, channel: "push" | "discord", locale: Locale) {
+export const telegramCopy = {
+  loading: ["Loading Telegram settings…", "Telegram ayarları yükleniyor…", "Telegram-Einstellungen werden geladen…", "Cargando la configuración de Telegram…", "Carregando configurações do Telegram…"],
+  unavailable: ["Telegram is unavailable on this deployment.", "Bu kurulumda Telegram kullanılamıyor.", "Telegram ist in dieser Installation nicht verfügbar.", "Telegram no está disponible en esta instalación.", "O Telegram está indisponível nesta instalação."],
+  connect: ["Connect Telegram", "Telegram’ı bağla", "Telegram verbinden", "Conectar Telegram", "Conectar Telegram"],
+  reconnect: ["Connect again to use the current Telegram bot.", "Güncel Telegram botunu kullanmak için yeniden bağlan.", "Verbinde Telegram erneut, um den aktuellen Bot zu nutzen.", "Vuelve a conectar para usar el bot actual de Telegram.", "Conecte novamente para usar o bot atual do Telegram."],
+  connected: ["Telegram connected.", "Telegram bağlandı.", "Telegram verbunden.", "Telegram conectado.", "Telegram conectado."],
+  waiting: ["Tap Start in Telegram within five minutes to finish linking.", "Bağlantıyı tamamlamak için beş dakika içinde Telegram’da Başlat’a dokun.", "Tippe innerhalb von fünf Minuten in Telegram auf Start, um die Verbindung abzuschließen.", "Pulsa Iniciar en Telegram en un plazo de cinco minutos para terminar la vinculación.", "Toque em Iniciar no Telegram em até cinco minutos para concluir a vinculação."],
+  open: ["Open Telegram", "Telegram’ı aç", "Telegram öffnen", "Abrir Telegram", "Abrir Telegram"],
+  newLink: ["Create a new link", "Yeni bağlantı oluştur", "Neuen Link erstellen", "Crear un enlace nuevo", "Criar um novo link"],
+  cancelLink: ["Cancel link", "Bağlantıyı iptal et", "Verknüpfung abbrechen", "Cancelar enlace", "Cancelar link"],
+  disconnect: ["Disconnect", "Bağlantıyı kes", "Verbindung trennen", "Desconectar", "Desconectar"],
+  sendTest: ["Send test", "Test gönder", "Test senden", "Enviar prueba", "Enviar teste"],
+  rules: ["Telegram notifications", "Telegram bildirimleri", "Telegram-Benachrichtigungen", "Notificaciones de Telegram", "Notificações do Telegram"],
+  rulesHelp: ["Choose which enabled alerts to receive in Telegram. Gameplay alerts include the character name and server.", "Telegram’da almak istediğin etkin uyarıları seç. Oyun uyarıları karakter adını ve sunucuyu içerir.", "Wähle, welche aktivierten Warnungen du in Telegram erhalten möchtest. Spielwarnungen enthalten den Charakternamen und den Server.", "Elige qué alertas activadas quieres recibir en Telegram. Las alertas del juego incluyen el nombre del personaje y el servidor.", "Escolha quais alertas ativados deseja receber no Telegram. Os alertas do jogo incluem o nome do personagem e o servidor."],
+  ruleOff: ["alert off", "uyarı kapalı", "Warnung aus", "alerta desactivada", "alerta desativado"],
+} satisfies Record<string, Translation>;
+
+export function deliveryStateLabel(state: string, channel: "push" | "discord" | "telegram", locale: Locale) {
   const t = copyFor(deliveryCopy, locale);
   if (state === "sent" && channel === "push") return t("pushAccepted");
+  if (state === "sent" && channel === "telegram") return t("telegramAccepted");
   return Object.hasOwn(deliveryStateCopy, state)
     ? copyFor(deliveryStateCopy, locale)(state as keyof typeof deliveryStateCopy)
     : t("unknown");

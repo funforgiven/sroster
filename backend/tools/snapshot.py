@@ -40,6 +40,7 @@ def snapshot(source, destination, restore):
                 for table in (
                     "web_sessions", "oidc_attempts", "oidc_deletion_attempts",
                     "account_deletion_proofs", "discord_alert_deliveries", "push_devices", "chat_outbox", "django_session", "live_inventory_frames",
+                    "telegram_link_codes", "telegram_alert_settings",
                 ):
                     if table in tables:
                         db.execute("DELETE FROM " + table)

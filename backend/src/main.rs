@@ -93,6 +93,10 @@ async fn main() -> anyhow::Result<()> {
     if state.push.is_some() {
         tokio::spawn(alerts::push::run(state.clone()));
     }
+    state.telegram = alerts::telegram::configured()?;
+    if state.telegram.is_some() {
+        tokio::spawn(alerts::telegram::run(state.clone()));
+    }
     state.feedback = feedback::Config::configured()?;
     state.terrain = map::terrain::Terrain::configured()?;
     state.monster_spawns = map::spawn_catalog::Catalog::configured()?;
@@ -161,6 +165,7 @@ async fn clock(app: db::App) {
                     db.execute("DELETE FROM account_deletion_proofs WHERE expires<=?1", [now])?;
                     alerts::discord::prune(db, now)?;
                     alerts::push::prune(db, now)?;
+                    alerts::telegram::prune(db, now)?;
                     chat::prune(db, now)?;
                     chat::outgoing::prune(db, now)?;
                     console::native_log::prune(db, now)?;
@@ -273,6 +278,11 @@ fn router(state: db::App) -> Router {
         .route("/api/alerts/push", get(alerts::push::devices).post(alerts::push::register))
         .route("/api/alerts/push/{id}", axum::routing::delete(alerts::push::remove))
         .route("/api/alerts/push/{id}/test", post(alerts::push::test_delivery))
+        .route("/api/alerts/telegram", get(alerts::telegram::settings).put(alerts::telegram::save).delete(alerts::telegram::disconnect))
+        .route("/api/alerts/telegram/link", post(alerts::telegram::link))
+        .route("/api/alerts/telegram/test", post(alerts::telegram::test_delivery))
+        .route("/api/alerts/telegram/webhook", post(alerts::telegram::webhook)
+            .layer(axum::extract::DefaultBodyLimit::max(32 * 1024)))
         .route("/api/alerts/{id}/read", post(alerts::read))
         .route("/api/alerts/read-all", post(alerts::read_all))
         .route("/api/alerts/test", post(alerts::test_delivery))

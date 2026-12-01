@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 116;
+const SCHEMA_VERSION: i64 = 117;
 
 #[derive(Clone)]
 pub struct App {
@@ -25,6 +25,7 @@ pub struct App {
     pub(crate) view_changes: broadcast::Sender<crate::live::Change>,
     pub(crate) discord: Option<Arc<crate::alerts::discord::Discord>>,
     pub(crate) push: Option<Arc<crate::alerts::push::Push>>,
+    pub(crate) telegram: Option<Arc<crate::alerts::telegram::Telegram>>,
     pub(crate) feedback: crate::feedback::Config,
     pub(crate) terrain: Option<Arc<crate::map::terrain::Terrain>>,
     pub(crate) monster_spawns: Option<Arc<crate::map::spawn_catalog::Catalog>>,
@@ -382,6 +383,7 @@ impl App {
             view_changes,
             discord: None,
             push: None,
+            telegram: None,
             feedback: Default::default(),
             terrain: None,
             monster_spawns: None,
