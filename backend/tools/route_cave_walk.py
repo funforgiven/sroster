@@ -34,14 +34,17 @@ class Obstacle:
     scale: XYZ
     bounds: tuple[XYZ, XYZ]
 
-    def overlaps(self, box):
+    def footprint(self, padding=0):
         lower, upper = self.bounds
         cosine, sine = math.cos(self.yaw), math.sin(self.yaw)
         sx, sy, _ = self.scale
         ox, oy, _ = self.position
-        points = tuple((ox + x * sx * cosine - y * sy * sine, oy + x * sx * sine + y * sy * cosine)
-                       for x in (lower[0], upper[0]) for y in (lower[1], upper[1]))
-        xs, ys = zip(*points)
+        return tuple((ox + x * cosine - y * sine, oy + x * sine + y * cosine)
+                     for x in (lower[0] * sx - padding, upper[0] * sx + padding)
+                     for y in (lower[1] * sy - padding, upper[1] * sy + padding))
+
+    def overlaps(self, box):
+        xs, ys = zip(*self.footprint())
         left, bottom, right, top = box
         return left <= max(xs) and right >= min(xs) and bottom <= max(ys) and top >= min(ys)
 
@@ -121,6 +124,7 @@ def room_portals(index, obj, neighbor, destination):
 class WalkingDungeon:
     def __init__(self, dungeon, catalog):
         self.dungeon = dungeon
+        self.region = dungeon.region
         self.objects = {}
         self.xy_bounds = {}
         obstacles = []

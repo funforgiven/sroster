@@ -540,6 +540,8 @@ The walking probe resolves room resources to native collision triangles using th
 
 Cave props flagged for collision are placed relative to the dungeon’s origin. The probe reads the authored BSR collision bounds and applies the prop’s placement, yaw and scale. Segments that intersect a prop’s volume at walking height are marked unavailable until the dynamic collision state is confirmed. Where the authored bounds or transform are unavailable, the containing room is excluded. This retains height-qualified paths on other floors and beyond the prop’s bounds. [Native BSR collision bounds](https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVRES)
 
+The private worker’s `--cave` mode searches a single enabled dungeon through ordered stops. It converts each phBot XY to native tenths using the region’s 128/128 origin convention, keeps the actual connected surface at automatic-height stops, and checks obstacle bounds along walk legs and doorways. The preview writes an explicit unsigned region on every phBot walk line. It returns no path when the known graph is exhausted, or unavailable when unresolved geometry could affect the result. The waypoints HTTP contract currently exposes the outdoor policies. [phBot cave coordinate convention](https://github.com/JellyBitz/phBot-xPlugins/blob/master/xAvatarTester.py#L61-L74) · [phBot regional walk syntax](https://guide.phbot.org/phbot/script-commands#walk)
+
 ## Recurring gameplay schedules
 
 Each occurrence checks current gameplay access, report freshness and the capability for its exact action. An all-owned schedule skips individually ineligible reporters. The schedule’s last count records how many commands it queued.

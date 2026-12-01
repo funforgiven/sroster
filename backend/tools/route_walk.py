@@ -189,6 +189,7 @@ def inline_portals(index, obj):
 class WalkingSection:
     def __init__(self, section, catalog):
         self.section = section
+        self.region = section.region
         self.objects = {}
         self.unavailable = set()
         for index, placement in enumerate(section.objects):

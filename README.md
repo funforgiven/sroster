@@ -111,6 +111,12 @@ With the room assets exported at their original paths, use the cave walking prob
 python backend/tools/route_cave_walk.py /path/to/exported-Data 0x8001 --start 900 -340 0 --end 1000 -340 0
 ```
 
+For a one-cave itinerary preview, pass `--cave` to the route worker with the matching server and exact region. These start, stop and destination arguments use the **phBot coordinates** shown in the map. Include the height when choosing a particular floor. A missing height lets the route choose a reachable surface.
+
+```sh
+python backend/tools/plan_job_route.py --client-assets /path/to/exported-Data --server Legion --cave 0x8001 --start -24294 -34 0 --stop -24289 -34 --end -24284 -34 0
+```
+
 ## Configure native item art
 
 With Pillow installed, import locally exported client textures using the matching phBot `Data` catalog and exact roster server name. Point `--source` to the texture directory relative to the catalog’s `items.icon` paths.

@@ -1,4 +1,4 @@
-"""Find outdoor walking and directed ferry itineraries over the client mesh."""
+"""Find ordered walking and directed teleport itineraries over the client mesh."""
 
 from collections import defaultdict
 from dataclasses import dataclass
@@ -8,6 +8,7 @@ from itertools import chain, count
 import math
 import time
 
+from route_dungeon import CAVE_BIT, cave_region
 from route_terrain import TILE_WIDTH, WIDTH, shared_connections
 from route_walk import ICE_PLANE, Face, MAX_STEP_HEIGHT, Portal, WalkingSection, ice_height, interpolate
 
@@ -25,7 +26,13 @@ MAX_EXPANSIONS = 120_000
 
 
 def region_origin(region):
-    return ((region & 255) - 135) * SECTION_WIDTH, ((region >> 8) - 92) * SECTION_WIDTH
+    x_origin, y_origin = (128, 128) if region >= CAVE_BIT else (135, 92)
+    return ((region & 255) - x_origin) * SECTION_WIDTH, ((region >> 8) - y_origin) * SECTION_WIDTH
+
+
+def valid_world(x, y, z):
+    return all(type(value) in (int, float) and math.isfinite(value) and abs(value) <= 1_000_000
+               for value in (x, y) + ((z,) if z is not None else ()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,13 +42,20 @@ class WorldPoint:
 
     @classmethod
     def from_world(cls, x, y, z=None):
-        if not all(type(value) in (int, float) and math.isfinite(value)
-                   and abs(value) <= 1_000_000 for value in (x, y) + ((z,) if z is not None else ())):
+        if not valid_world(x, y, z):
             raise ValueError("Use finite outdoor world coordinates")
         column, row = math.floor(x / SECTION_WIDTH) + 135, math.floor(y / SECTION_WIDTH) + 92
         if not 0 <= column <= 255 or not 0 <= row <= 127 or (row, column) == (0, 0):
             raise ValueError("Coordinates are outside the outdoor section grid")
         region = row * 256 + column
+        ox, oy = region_origin(region)
+        return cls(region, ((x - ox) * 10, (y - oy) * 10, None if z is None else z * 10))
+
+    @classmethod
+    def from_cave(cls, region, x, y, z=None):
+        if not valid_world(x, y, z):
+            raise ValueError("Use finite phBot cave coordinates")
+        region = cave_region(region)
         ox, oy = region_origin(region)
         return cls(region, ((x - ox) * 10, (y - oy) * 10, None if z is None else z * 10))
 
@@ -107,12 +121,12 @@ def face_center(walking, face):
 
 def site_at(walking, face, point):
     if (face.placement is None and walking.ground_face(point) != face
-            or not all(0 <= coord < WIDTH for coord in point)):
+            or walking.region < CAVE_BIT and not all(0 <= coord < WIDTH for coord in point)):
         return None
     height = walking.height_on(face, point)
     if height is None:
         return None
-    return Site(face, WorldPoint(walking.section.region, (*point, height)))
+    return Site(face, WorldPoint(walking.region, (*point, height)))
 
 
 def inset_site(walking, face, seam, edge, beside=None):
@@ -315,56 +329,10 @@ def in_section(point, region):
     return x + (first_x - other_x) * 10, y + (first_y - other_y) * 10, z
 
 
-class RouteSearch:
-    def __init__(self, read_native_section, catalog, teleports):
-        self.read_native_section = read_native_section
-        self.catalog = catalog
+class ItinerarySearch:
+    def __init__(self, teleports):
         self.teleports = tuple(teleports)
         self.incomplete = False
-
-    @lru_cache(maxsize=64)
-    def section(self, region):
-        try:
-            return WalkingSection(self.read_native_section(region), self.catalog)
-        except FileNotFoundError:
-            return None
-        except (OSError, ValueError):
-            self.incomplete = True
-            return None
-
-    @lru_cache(maxsize=64)
-    def portals_by_face(self, region):
-        walking = self.section(region)
-        local = defaultdict(list)
-        boundary = defaultdict(set)
-        for portal in chain(walking.terrain_portals(), walking.object_portals(), ice_portals(walking, walking)):
-            local[portal.source].append(portal)
-        for edge in walking.section.global_edges:
-            target = edge.regions[1]
-            if 0 < target < 0x8000 and edge.cells[0] < walking.section.open_cells:
-                boundary[Face(edge.cells[0])].add(target)
-        # Closed terrain cells can carry an ice plane, and object triangles
-        # may extend into a neighboring copy of the same native placement.
-        for i, cell in enumerate(walking.section.cells):
-            boundary[Face(i)].update(neighbor_ids(region, cell.bounds))
-        for index, obj in walking.objects.items():
-            for cell, triangle in enumerate(obj.mesh.triangles):
-                if triangle.flags == 0:
-                    face = Face(cell, index)
-                    boundary[face].update(neighbor_ids(region, face_bounds(walking, face)))
-        return local, boundary
-
-    @lru_cache(maxsize=96)
-    def cross_portals(self, first, second):
-        result = defaultdict(list)
-        source = self.section(first)
-        target = self.section(second)
-        if target is not None:
-            for portal in boundary_portals(source, target):
-                result[portal.source].append(portal)
-        elif any(edge.regions[1] == second for edge in source.section.global_edges):
-            self.incomplete = True
-        return result
 
     def locate(self, point):
         walking = self.section(point.region)
@@ -381,40 +349,10 @@ class RouteSearch:
         candidates = [Site(p.face, WorldPoint(point.region, p.position)) for p in on_surface]
         return tuple(site for site in candidates if self.walk_status(walking, site, site) == "walkable")
 
-    @lru_cache(maxsize=8192)
-    def connections(self, region, face):
-        walking = self.section(region)
-        local, boundary = self.portals_by_face(region)
-        hops = defaultdict(list)
-
-        def add(portals, target):
-            for portal in portals:
-                for depart, arrive in portal_sites(walking, target, portal):
-                    if (self.walk_status(walking, depart, depart) == "walkable"
-                            and self.walk_status(target, arrive, arrive) == "walkable"
-                            and self.handoff_status(walking, target, depart, arrive)):
-                        hops[depart].append(arrive)
-
-        add(local.get(face, ()), walking)
-        for neighbor in sorted(boundary.get(face, ())):
-            matches = self.cross_portals(region, neighbor).get(face)
-            if matches:
-                add(matches, self.section(neighbor))
-        return hops, tuple(detour_sites(walking, face))
-
     def walk_status(self, walking, source, destination):
         status = walking.direct_leg(source.face, source.point.position[:2], destination.point.position[:2])
         self.incomplete |= status == "unavailable"
         return status
-
-    def handoff_status(self, walking, target, depart, arrive):
-        region = depart.point.region
-        statuses = [walking.handoff_leg(depart.face.placement, depart.point.position, in_section(arrive.point, region))]
-        if walking is not target:
-            other = arrive.point.region
-            statuses.append(target.handoff_leg(None, in_section(depart.point, other), arrive.point.position))
-        self.incomplete |= "unavailable" in statuses
-        return all(status == "walkable" for status in statuses)
 
     def find(self, start, end, *, stops=(), timeout=30.0, max_expansions=MAX_EXPANSIONS):
         deadline = time.monotonic() + timeout
@@ -499,6 +437,87 @@ class RouteSearch:
                 cost = spent + (TELEPORT_TIME if teleport else walk_seconds(site.point, destination.point))
                 visit(destination, stage, cost, state, teleport)
         return Itinerary("unavailable" if self.incomplete else "no_path")
+
+
+class RouteSearch(ItinerarySearch):
+    def __init__(self, read_native_section, catalog, teleports):
+        super().__init__(teleports)
+        self.read_native_section = read_native_section
+        self.catalog = catalog
+
+    @lru_cache(maxsize=64)
+    def section(self, region):
+        try:
+            return WalkingSection(self.read_native_section(region), self.catalog)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            self.incomplete = True
+            return None
+
+    @lru_cache(maxsize=64)
+    def portals_by_face(self, region):
+        walking = self.section(region)
+        local = defaultdict(list)
+        boundary = defaultdict(set)
+        for portal in chain(walking.terrain_portals(), walking.object_portals(), ice_portals(walking, walking)):
+            local[portal.source].append(portal)
+        for edge in walking.section.global_edges:
+            target = edge.regions[1]
+            if 0 < target < 0x8000 and edge.cells[0] < walking.section.open_cells:
+                boundary[Face(edge.cells[0])].add(target)
+        # Closed terrain cells can carry an ice plane, and object triangles
+        # may extend into a neighboring copy of the same native placement.
+        for i, cell in enumerate(walking.section.cells):
+            boundary[Face(i)].update(neighbor_ids(region, cell.bounds))
+        for index, obj in walking.objects.items():
+            for cell, triangle in enumerate(obj.mesh.triangles):
+                if triangle.flags == 0:
+                    face = Face(cell, index)
+                    boundary[face].update(neighbor_ids(region, face_bounds(walking, face)))
+        return local, boundary
+
+    @lru_cache(maxsize=96)
+    def cross_portals(self, first, second):
+        result = defaultdict(list)
+        source = self.section(first)
+        target = self.section(second)
+        if target is not None:
+            for portal in boundary_portals(source, target):
+                result[portal.source].append(portal)
+        elif any(edge.regions[1] == second for edge in source.section.global_edges):
+            self.incomplete = True
+        return result
+
+    @lru_cache(maxsize=8192)
+    def connections(self, region, face):
+        walking = self.section(region)
+        local, boundary = self.portals_by_face(region)
+        hops = defaultdict(list)
+
+        def add(portals, target):
+            for portal in portals:
+                for depart, arrive in portal_sites(walking, target, portal):
+                    if (self.walk_status(walking, depart, depart) == "walkable"
+                            and self.walk_status(target, arrive, arrive) == "walkable"
+                            and self.handoff_status(walking, target, depart, arrive)):
+                        hops[depart].append(arrive)
+
+        add(local.get(face, ()), walking)
+        for neighbor in sorted(boundary.get(face, ())):
+            matches = self.cross_portals(region, neighbor).get(face)
+            if matches:
+                add(matches, self.section(neighbor))
+        return hops, tuple(detour_sites(walking, face))
+
+    def handoff_status(self, walking, target, depart, arrive):
+        region = depart.point.region
+        statuses = [walking.handoff_leg(depart.face.placement, depart.point.position, in_section(arrive.point, region))]
+        if walking is not target:
+            other = arrive.point.region
+            statuses.append(target.handoff_leg(None, in_section(depart.point, other), arrive.point.position))
+        self.incomplete |= "unavailable" in statuses
+        return all(status == "walkable" for status in statuses)
 
 
 def reconstruct(state, parents):

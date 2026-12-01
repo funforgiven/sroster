@@ -6,6 +6,9 @@ from pathlib import Path
 
 from import_job_ferries import FERRY_CODE, MAX_NATIVE_ID, native_id
 from import_outdoor_teleports import GATE_CODE
+from route_cave_search import CaveRouteSearch
+from route_cave_walk import WalkingDungeon
+from route_dungeon import CAVE_BIT, read_dungeon
 from route_objects import ObjectCatalog
 from route_search import TELEPORT_WAIT_MS, RouteSearch, Teleport, WorldPoint
 from route_terrain import read_section
@@ -88,7 +91,9 @@ def link_allowed(link, level, without_transport):
 
 
 def walk_line(site):
-    return "walk," + ",".join(f"{value:.4f}" for value in site.point.world())
+    point = site.point
+    prefix = f"walk,{point.region}," if point.region >= CAVE_BIT else "walk,"
+    return prefix + ",".join(f"{value:.4f}" for value in point.world())
 
 
 def preview(route):
@@ -119,6 +124,7 @@ def main():
     topology = parser.add_mutually_exclusive_group()
     topology.add_argument("--ferries", type=Path, help="Private output from import_job_ferries.py")
     topology.add_argument("--teleports", type=Path, help="Private output from import_outdoor_teleports.py")
+    topology.add_argument("--cave", type=lambda value: int(value, 0), help="Exact native cave region")
     parser.add_argument("--walking-only", action="store_true", help="Exclude teleport crossings")
     parser.add_argument("--level", type=int)
     parser.add_argument("--without-job-transport", action="store_true")
@@ -127,8 +133,9 @@ def main():
                         help="An ordered intermediate point with X Y and optional Z")
     parser.add_argument("--end", required=True, type=float, nargs="+", metavar="COORD", help="Destination X Y and optional Z")
     args = parser.parse_args()
-    if not (args.walking_only or args.ferries or args.teleports) or args.walking_only and args.teleports:
-        parser.error("Choose walking, ferries or outdoor teleports")
+    if (not (args.walking_only or args.ferries or args.teleports or args.cave is not None)
+            or args.walking_only and (args.teleports or args.cave is not None)):
+        parser.error("Choose walking, ferries, outdoor teleports or a cave region")
     if len(args.stop) > 30 or any(len(p) not in (2, 3) for p in (args.start, *args.stop, args.end)):
         parser.error("Use X Y and an optional height for the start, destination and up to 30 ordered stops")
     if args.level is not None and not 1 <= args.level <= 65535:
@@ -145,11 +152,17 @@ def main():
                       if args.teleports else ferry_network(parsed, args.server))
             if not args.walking_only:
                 links = loaded
-        navmesh = args.client_assets / "navmesh"
-        catalog = ObjectCatalog(args.client_assets, navmesh / "object.ifo")
-        search = RouteSearch(lambda region: read_section(navmesh, region), catalog, links)
-        start, end = (WorldPoint.from_world(*point) for point in (args.start, args.end))
-        stops = tuple(WorldPoint.from_world(*point) for point in args.stop)
+        if args.cave is None:
+            navmesh = args.client_assets / "navmesh"
+            catalog = ObjectCatalog(args.client_assets, navmesh / "object.ifo")
+            search = RouteSearch(lambda region: read_section(navmesh, region), catalog, links)
+            start, end, *stops = (WorldPoint.from_world(*point) for point in (args.start, args.end, *args.stop))
+        else:
+            catalog = ObjectCatalog(args.client_assets)
+            dungeon = read_dungeon(catalog, args.cave)
+            search = CaveRouteSearch(WalkingDungeon(dungeon, catalog))
+            start, end, *stops = (WorldPoint.from_cave(dungeon.region, *point)
+                                  for point in (args.start, args.end, *args.stop))
         result = preview(search.find(start, end, stops=stops))
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")

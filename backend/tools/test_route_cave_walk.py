@@ -2,9 +2,12 @@ from math import pi
 from pathlib import PurePosixPath
 import unittest
 
+from plan_job_route import preview
+from route_cave_search import CaveRouteSearch
 from route_cave_walk import Obstacle, WalkingDungeon
 from route_dungeon import Block, CollisionObject, Dungeon
 from route_objects import NO_CELL, ObjectEdge, ObjectMesh, OutlineGrid, Triangle
+from route_search import WorldPoint
 from route_terrain import BLOCK_SOURCE_TO_TARGET, GLOBAL
 from route_walk import Face
 
@@ -61,3 +64,20 @@ class CaveWalkTests(unittest.TestCase):
         door = Obstacle((90, 20, 50), pi / 2, (1, 1, 1), ((0, -10, -50), (0, 10, 25)))
         self.assertTrue(door.intersects((90, 5, 0), (90, 35, 0)))
         self.assertFalse(door.intersects((105, 5, 0), (105, 35, 0)))
+
+    def test_ordered_stops_keep_the_connected_floor_and_export_regional_coordinates(self):
+        cave = WalkingDungeon(dungeon(), Catalog())
+        start = WorldPoint.from_cave(-32767, -24378, 2, 0)
+        stop = WorldPoint.from_cave(32769, -24377, 2)
+        end = WorldPoint.from_cave(32769, -24368, 2, 0)
+        route = CaveRouteSearch(cave).find(start, end, stops=(stop,))
+        self.assertEqual(start.position, (60, 20, 0))
+        self.assertEqual(route.status, "ready")
+        lines = preview(route)["script"].splitlines()
+        self.assertEqual(lines[0], "walk,32769,-24378.0000,2.0000,0.0000")
+        self.assertIn("walk,32769,-24377.0000,2.0000,0.0000", lines)
+        self.assertEqual(lines[-1], "walk,32769,-24368.0000,2.0000,0.0000")
+        self.assertTrue(all(line.startswith("walk,32769,") for line in lines))
+        self.assertEqual(CaveRouteSearch(cave).find(end, start).status, "no_path")
+        upstairs = WorldPoint.from_cave(32769, -24377, 2, 14)
+        self.assertEqual(CaveRouteSearch(cave).find(start, end, stops=(upstairs,)).status, "no_path")
