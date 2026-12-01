@@ -96,6 +96,10 @@ struct FareEstimate {
 }
 
 impl TeleportFare {
+    pub(super) fn catalog(gold: u32, source: &str, destination: &str, reverse_gold: Option<u32>) -> Self {
+        Self { gold, source_name: Some(source.into()), destination_name: Some(destination.into()), reverse_gold }
+    }
+
     fn valid(&self) -> bool {
         [&self.source_name, &self.destination_name]
             .into_iter().flatten().all(|name| crate::telemetry::label(name, 120))
@@ -125,6 +129,18 @@ impl Preview {
     pub(super) fn is_native_route(&self, allows_teleports: bool) -> bool {
         !self.legs.is_empty() && self.skipped_lines.is_empty()
             && (allows_teleports || self.teleports == 0)
+    }
+
+    pub(super) fn teleport_pairs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.teleport_steps.iter().map(|step| (step.source.as_str(), step.destination.as_str()))
+    }
+
+    pub(super) fn matches_outdoor_endpoints(&self, start: [f64; 3], end: [f64; 2]) -> bool {
+        let Some(first) = self.legs.first().and_then(|leg| leg.first()) else { return false };
+        let Some(last) = self.legs.last().and_then(|leg| leg.last()) else { return false };
+        let matches = |p: &Point, x: f64, y: f64| (p.x - x).abs() <= 0.001 && (p.y - y).abs() <= 0.001;
+        matches(first, start[0], start[1]) && matches(last, end[0], end[1])
+            && self.legs.iter().flatten().all(|p| p.region.is_none() && super::coordinates::outdoor_region(p.x, p.y).is_some())
     }
 
     pub(super) fn apply_teleport_fares(&mut self, fares: &[Option<TeleportFare>]) -> bool {

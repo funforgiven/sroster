@@ -11,22 +11,29 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+pub(crate) mod job;
+
 #[cfg(test)]
 mod tests;
 
 const REQUEST_LIFETIME: i64 = 45;
 const RESULT_LIFETIME: i64 = 15 * 60;
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Mode {
     Walking,
     AllowTeleports,
+    JobFerries,
 }
 
 impl Mode {
     fn label(self) -> &'static str {
-        match self { Self::Walking => "walking", Self::AllowTeleports => "allow_teleports" }
+        match self {
+            Self::Walking => "walking",
+            Self::AllowTeleports => "allow_teleports",
+            Self::JobFerries => job::MODE,
+        }
     }
 }
 
@@ -36,7 +43,7 @@ struct Destination {
     region: u16,
     x: f64,
     y: f64,
-    z: f64,
+    z: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -51,17 +58,18 @@ struct Scope {
     installation: i64,
     account: Option<i64>,
     age: i64,
+    server: String,
     report: Value,
 }
 
 fn scope(db: &Connection, actor: i64, character: i64) -> Result<Option<Scope>> {
     Ok(db.query_row(
-        &format!("SELECT c.installation_id,c.account_id,unixepoch()-unixepoch(c.received_at),c.latest
+        &format!("SELECT c.installation_id,c.account_id,unixepoch()-unixepoch(c.received_at),c.latest,c.server
           FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
           WHERE {VISIBLE} AND c.id=?2 AND i.revoked_at IS NULL"),
         params![actor,character], |r| {
             let raw: String = r.get(3)?;
-            Ok(Scope { installation:r.get(0)?,account:r.get(1)?,age:r.get(2)?,
+            Ok(Scope { installation:r.get(0)?,account:r.get(1)?,age:r.get(2)?,server:r.get(4)?,
                 report:serde_json::from_str(&raw)
                     .map_err(|e|rusqlite::Error::FromSqlConversionFailure(3,rusqlite::types::Type::Text,Box::new(e)))? })
         },
@@ -90,6 +98,18 @@ fn unavailable() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Route calculation unavailable.")
 }
 
+pub async fn capabilities(
+    State(app): State<App>, Path(character): Path<i64>, headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let actor = auth::user(&app, &headers).await?.id;
+    let planner = app.job_routes.clone();
+    app.db(move |db| {
+        let scope = scope(db, actor, character)?.ok_or_else(unavailable)?;
+        let available = planner.as_ref().is_some_and(|planner| planner.available(&scope));
+        Ok(Json(json!({"job_ferries": available})))
+    }).await
+}
+
 pub async fn queue(
     State(app): State<App>,
     Path(character): Path<i64>,
@@ -97,10 +117,14 @@ pub async fn queue(
     Json(input): Json<Calculate>,
 ) -> Result<(StatusCode,Json<Value>)> {
     let actor = auth::csrf_user(&app,&headers).await?.id;
-    if [input.destination.x,input.destination.y,input.destination.z].iter().any(|n| !n.is_finite() || n.abs()>1_000_000.) {
+    if [Some(input.destination.x), Some(input.destination.y), input.destination.z]
+        .into_iter().flatten().any(|n| !n.is_finite() || n.abs() > 1_000_000.)
+        || input.mode != Mode::JobFerries && input.destination.z.is_none()
+    {
         return Err(ApiError(StatusCode::BAD_REQUEST,"Use finite destination coordinates within one million units."));
     }
     let request = input.request_id.to_string();
+    let planner = app.job_routes.clone();
     let receipt = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let scope = scope(&tx,actor,character)?.ok_or_else(unavailable)?;
@@ -118,7 +142,11 @@ pub async fn queue(
             }
             return Err(ApiError(StatusCode::CONFLICT,"Request ID already used."));
         }
-        if !scope.supports(mode, &input.destination) {
+        if mode == job::MODE {
+            if !planner.is_some_and(|planner| planner.supports(&scope, &input.destination)) {
+                return Err(ApiError(StatusCode::CONFLICT, "Job routing is unavailable for this live character or destination."));
+            }
+        } else if !scope.supports(mode, &input.destination) {
             return Err(ApiError(StatusCode::CONFLICT,"This live publisher does not offer that route mode in the requested region."));
         }
         if tx.query_row(
@@ -193,7 +221,8 @@ pub async fn next(
         let now = Utc::now().timestamp();
         let request = tx.query_row(
             "SELECT id,actor,account,mode,destination,expires FROM native_route_requests
-             WHERE character=?1 AND installation=?2 AND status='queued' AND expires>?3 ORDER BY created,id LIMIT 1",
+             WHERE character=?1 AND installation=?2 AND status='queued' AND expires>?3 AND mode<>'job_ferries'
+             ORDER BY created,id LIMIT 1",
             params![character,installation,now], |r| {
                 Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,Option<i64>>(2)?,r.get::<_,String>(3)?,
                     r.get::<_,String>(4)?,r.get::<_,i64>(5)?))
@@ -247,7 +276,7 @@ pub async fn finish(
         let id = request.to_string();
         let (actor,account,mode,old,old_script,expires,old_fares):(i64,Option<i64>,String,String,Option<String>,i64,Option<String>) =
             tx.query_row("SELECT actor,account,mode,status,script,expires,teleport_fares FROM native_route_requests
-                WHERE id=?1 AND character=?2 AND installation=?3",
+                WHERE id=?1 AND character=?2 AND installation=?3 AND mode<>'job_ferries'",
                 params![id,character,installation], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
             ).optional()?.ok_or_else(unavailable)?;
         if expires<=Utc::now().timestamp() || !scope(&tx,actor,character)?.is_some_and(|s| s.account == account && s.installation == installation) {

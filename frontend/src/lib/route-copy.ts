@@ -33,6 +33,8 @@ export const routeCopy = {
   mode: ["Route mode", "Rota modu", "Routenmodus", "Modo de ruta", "Modo da rota"],
   walking: ["Walking only", "Yalnızca yürüme", "Nur zu Fuß", "Solo a pie", "Somente a pé"],
   allowTeleports: ["Allow teleports", "Işınlanmaya izin ver", "Teleports zulassen", "Permitir teletransportes", "Permitir teleportes"],
+  jobFerries: ["Job (ferries, no town gates)", "Meslek (feribot var, şehir kapısı yok)", "Job (Fähren, keine Stadttore)", "Oficio (ferris, sin puertas de ciudad)", "Profissão (barcas, sem portais de cidade)"],
+  automaticHeight: ["Automatic", "Otomatik", "Automatisch", "Automática", "Automática"],
   destinationRegion: ["Destination region", "Hedef bölge", "Zielregion", "Región de destino", "Região de destino"],
   destinationAxis: ["Destination {axis}", "Hedef {axis}", "Ziel {axis}", "Destino {axis}", "Destino {axis}"],
   waypointHeight: ["Script waypoint height", "Betikteki rota noktası yüksekliği", "Wegpunkthöhe im Skript", "Altura del punto de ruta del script", "Altura do ponto da rota no script"],
@@ -80,6 +82,10 @@ export const routeCopy = {
 } satisfies Record<string, Translation>;
 
 export const routeStatusCopy = {
+  job_queued: ["Waiting to calculate the Job route.", "Meslek rotası hesaplanmak için bekliyor.", "Die Jobroute wartet auf die Berechnung.", "La ruta de oficio está en espera.", "A rota de profissão está na fila."],
+  job_running: ["Calculating the Job route.", "Meslek rotası hesaplanıyor.", "Die Jobroute wird berechnet.", "Calculando la ruta de oficio.", "Calculando a rota de profissão."],
+  job_no_path: ["No Job route found.", "Meslek rotası bulunamadı.", "Keine Jobroute gefunden.", "No se encontró una ruta de oficio.", "Nenhuma rota de profissão encontrada."],
+  job_unavailable: ["The Job route could not be calculated.", "Meslek rotası hesaplanamadı.", "Die Jobroute konnte nicht berechnet werden.", "No se pudo calcular la ruta de oficio.", "Não foi possível calcular a rota de profissão."],
   queued: ["Waiting for phBot to pick up the calculation.", "phBot'un hesaplamayı alması bekleniyor.", "Warte darauf, dass phBot die Berechnung übernimmt.", "Esperando a que phBot tome el cálculo.", "Aguardando o phBot receber o cálculo."],
   running: ["phBot is calculating the route.", "phBot rotayı hesaplıyor.", "phBot berechnet die Route.", "phBot está calculando la ruta.", "O phBot está calculando a rota."],
   ready: ["Route ready.", "Rota hazır.", "Route bereit.", "Ruta lista.", "Rota pronta."],

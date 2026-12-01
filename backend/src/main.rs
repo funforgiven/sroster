@@ -95,11 +95,15 @@ async fn main() -> anyhow::Result<()> {
     }
     state.feedback = feedback::Config::configured()?;
     state.terrain = map::terrain::Terrain::configured()?;
+    state.job_routes = map::native::job::Planner::configured()?;
     state.item_art = item_cards::art::Art::configured()?;
     if state.feedback.notices_enabled() {
         tokio::spawn(feedback::run(state.clone()));
     }
     tokio::spawn(clock(state.clone()));
+    if state.job_routes.is_some() {
+        tokio::spawn(map::native::job::run(state.clone()));
+    }
     let app = router(state.clone());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     if let Ok(address) = std::env::var("SROSTER_PUBLISHER_BIND") {
@@ -475,6 +479,7 @@ fn router(state: db::App) -> Router {
             "/api/characters/{id}/routes/calculate",
             post(map::native::queue),
         )
+        .route("/api/characters/{id}/routes/capabilities", get(map::native::capabilities))
         .route(
             "/api/characters/{id}/routes/calculations/{request}",
             get(map::native::status),

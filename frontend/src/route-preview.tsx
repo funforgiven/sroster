@@ -139,7 +139,7 @@ export function RouteScript({
         onUse={(text, next) => useGenerated(text, next, waypoints.editor.current)} />}
       {native && (
         <NativeRoute
-          key={`${native.origin.region}/${native.walking}/${native.worldWalking}/${native.teleports}`}
+          key={`${character}/${native.origin.region}`}
           {...native}
           character={character}
           previewBusy={busy}

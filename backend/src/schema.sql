@@ -1077,7 +1077,7 @@ CREATE TABLE IF NOT EXISTS native_route_requests (
     installation INTEGER NOT NULL REFERENCES sroster_installation(id),
     account INTEGER REFERENCES sroster_gameaccount(id),
     destination TEXT NOT NULL CHECK (json_valid(destination)),
-    mode TEXT NOT NULL CHECK (mode IN ('walking','allow_teleports')),
+    mode TEXT NOT NULL CHECK (mode IN ('walking','allow_teleports','job_ferries')),
     status TEXT NOT NULL CHECK (status IN ('queued','running','ready','no_path','unavailable','cancelled')),
     created INTEGER NOT NULL,
     expires INTEGER NOT NULL,
@@ -1087,6 +1087,8 @@ CREATE TABLE IF NOT EXISTS native_route_requests (
 );
 CREATE INDEX IF NOT EXISTS native_routes_by_target ON native_route_requests(character,created);
 CREATE INDEX IF NOT EXISTS native_routes_by_expiry ON native_route_requests(expires);
+CREATE INDEX IF NOT EXISTS native_routes_job_queue ON native_route_requests(created,id)
+    WHERE mode='job_ferries' AND status='queued';
 
 CREATE TABLE IF NOT EXISTS gold_samples (
     character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,

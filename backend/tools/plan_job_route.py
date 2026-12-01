@@ -13,6 +13,8 @@ from route_terrain import read_section
 def manifest_point(raw):
     if not isinstance(raw, dict) or set(raw) != {"region", "x", "y", "z"}:
         raise ValueError("Invalid ferry position")
+    if raw["z"] is None:
+        raise ValueError("Ferry positions require native heights")
     point = WorldPoint.from_world(raw["x"], raw["y"], raw["z"])
     if type(raw["region"]) is not int or point.region != raw["region"]:
         raise ValueError("Ferry position is outside its native region")
@@ -86,8 +88,10 @@ def main():
     parser.add_argument("--server", required=True, help="Exact server name in the ferry manifest")
     parser.add_argument("--ferries", required=True, type=Path, help="Private output from import_job_ferries.py")
     parser.add_argument("--start", required=True, type=float, nargs=3, metavar=("X", "Y", "Z"))
-    parser.add_argument("--end", required=True, type=float, nargs=3, metavar=("X", "Y", "Z"))
+    parser.add_argument("--end", required=True, type=float, nargs="+", metavar="COORD", help="Destination X Y and optional Z")
     args = parser.parse_args()
+    if len(args.end) not in (2, 3):
+        parser.error("Use destination X Y and an optional height")
     try:
         with args.ferries.open("rb") as stream:
             raw = stream.read(1024 * 1024 + 1)

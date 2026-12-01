@@ -132,9 +132,21 @@ function Scene({
     world: (x: number, y: number) => Coordinates; x: number; y: number } | null>(null);
   const moved = useRef(false);
   const session = useSession();
+  const canInspectJob =
+    focus.online && !!session.data?.user && !session.data.user.locked &&
+    outdoorRegion(focus.x, focus.y) === focus.region && typeof focus.z === "number";
+  const routeCapabilities = useQuery({
+    queryKey: ["route-capabilities", focus.id, focus.server, focus.region],
+    enabled: canInspectJob,
+    queryFn: () => api<{ job_ferries: boolean }>(`/api/characters/${focus.id}/routes/capabilities`),
+    meta: { characterAccess: true },
+    staleTime: 30_000,
+    retry: false,
+  });
+  const jobFerries = canInspectJob && routeCapabilities.data?.job_ferries === true && !routeCapabilities.isError;
   const canCalculate =
     focus.online && !!session.data?.user &&
-    (focus.route_walk === true || focus.route_teleports === true);
+    (focus.route_walk === true || focus.route_teleports === true || jobFerries);
   const [hidden, setHidden] = useState<number[]>([]);
   const cache = useQueryClient();
   const { preferences, paused, isActive } = viewer;
@@ -795,6 +807,7 @@ function Scene({
                 walking: focus.route_walk === true,
                 worldWalking: focus.route_walk_world === true,
                 teleports: focus.route_teleports === true,
+                jobFerries,
                 destination,
                 setDestination,
               }

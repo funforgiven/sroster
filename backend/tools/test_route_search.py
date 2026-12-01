@@ -111,6 +111,16 @@ class OutdoorRouteSearchTests(unittest.TestCase):
             self.assertEqual(step.face.placement, 0)
             self.assertAlmostEqual(step.point.position[2], 200)
 
+    def test_automatic_height_selects_a_reachable_elevated_surface(self):
+        deck = mesh(((1820, 550, 200), (1910, 550, 200), (1820, 640, 200)))
+        native = section([placement(88)])
+        route = planner({WEST: native}, catalog=Catalog({88: deck})).find(
+            point(WEST, 1830, 560, 200), point(WEST, 1840, 570, None),
+        )
+        self.assertEqual(route.status, "ready")
+        self.assertEqual(route.steps[-1][0].face.placement, 0)
+        self.assertAlmostEqual(route.steps[-1][0].point.position[2], 200)
+
     def test_walks_across_closed_terrain_cells_only_when_ice_is_present(self):
         terrain = replace(section(), cells=(Cell((0, 0, 20, 1920), ()), Cell((20, 0, 1920, 1920), ())),
                           open_cells=0, tiles=tuple((int(x != 0), 1, None) for _ in range(96) for x in range(96)))

@@ -214,9 +214,11 @@ class WalkingSection:
         surfaces = []
         for face in faces:
             height = self.height_on(face, point)
-            if height is not None and abs(height - observed_height) <= STANDING_HEIGHT:
+            if height is not None and (observed_height is None or abs(height - observed_height) <= STANDING_HEIGHT):
                 surfaces.append(SurfacePoint(face, (x, y, height)))
-        return tuple(sorted(surfaces, key=lambda p: abs(p.position[2] - observed_height)))
+        if observed_height is not None:
+            surfaces.sort(key=lambda p: abs(p.position[2] - observed_height))
+        return tuple(surfaces)
 
     def direct_leg(self, face, start, end):
         """Check a segment within one known surface, including other objects' walls."""

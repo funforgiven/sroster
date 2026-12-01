@@ -63,11 +63,29 @@ Use the walking probe to inspect two positions inside one exported section. The 
 python backend/tools/route_walk.py /path/to/exported-Data 61a8 --start 920 1360 0 --end 960 1400 0
 ```
 
-Calculate a Job preview with the matching ferry manifest and two phBot world positions, including their heights. The result is JSON with phBot script text and directed fares when a route is available.
+Calculate a Job preview with the matching ferry manifest and two phBot world positions. The start includes its observed height. Omit the destination height to let the solver choose a reachable surface. The result is JSON with phBot script text and directed fares when a route is available.
 
 ```sh
 python backend/tools/plan_job_route.py --client-assets /path/to/exported-Data --ferries .local/routes/Legion-ferries.json --server Legion --start 6432 1097 0 --end 5182 1671 16
 ```
+
+To enable Job mode in the local API and map, save a private configuration file with absolute paths. Point `python` to a Python 3.10 or newer interpreter and keep the route worker beside its helper modules in `backend/tools`.
+
+```json
+{
+  "python": "/usr/bin/python3",
+  "planner": "/path/to/sroster/backend/tools/plan_job_route.py",
+  "datasets": [
+    {
+      "server": "Legion",
+      "client_assets": "/path/to/exported-Data",
+      "ferries": "/path/to/sroster/.local/routes/Legion-ferries.json"
+    }
+  ]
+}
+```
+
+Set `SROSTER_JOB_ROUTE_CONFIG` to the configuration file when starting the API. Restart the API after updating the configuration or ferry catalog. The route selector offers **Job (ferries, no town gates)** for a fresh outdoor character backed by a matching dataset. [Job route API](docs/api.md#outdoor-job-route-search)
 
 ## Configure native item art
 

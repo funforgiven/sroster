@@ -9,7 +9,7 @@ import math
 import time
 
 from route_terrain import TILE_WIDTH, WIDTH, shared_connections
-from route_walk import ICE_PLANE, Face, MAX_STEP_HEIGHT, Portal, WalkingSection, XYZ, ice_height, interpolate
+from route_walk import ICE_PLANE, Face, MAX_STEP_HEIGHT, Portal, WalkingSection, ice_height, interpolate
 
 
 SECTION_WIDTH = WIDTH / 10
@@ -31,24 +31,24 @@ def region_origin(region):
 @dataclass(frozen=True, slots=True)
 class WorldPoint:
     region: int
-    position: XYZ
+    position: tuple[float, float, float | None]
 
     @classmethod
-    def from_world(cls, x, y, z):
+    def from_world(cls, x, y, z=None):
         if not all(type(value) in (int, float) and math.isfinite(value)
-                   and abs(value) <= 1_000_000 for value in (x, y, z)):
+                   and abs(value) <= 1_000_000 for value in (x, y) + ((z,) if z is not None else ())):
             raise ValueError("Use finite outdoor world coordinates")
         column, row = math.floor(x / SECTION_WIDTH) + 135, math.floor(y / SECTION_WIDTH) + 92
         if not 0 <= column <= 255 or not 0 <= row <= 127 or (row, column) == (0, 0):
             raise ValueError("Coordinates are outside the outdoor section grid")
         region = row * 256 + column
         ox, oy = region_origin(region)
-        return cls(region, ((x - ox) * 10, (y - oy) * 10, z * 10))
+        return cls(region, ((x - ox) * 10, (y - oy) * 10, None if z is None else z * 10))
 
     def world(self):
         ox, oy = region_origin(self.region)
         x, y, z = self.position
-        return ox + x / 10, oy + y / 10, z / 10
+        return ox + x / 10, oy + y / 10, None if z is None else z / 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -375,9 +375,10 @@ class RouteSearch:
         on_surface = walking.surfaces_at((x, y), height)
         if not on_surface:
             return ()
-        difference = abs(on_surface[0].position[2] - height)
-        candidates = [Site(p.face, WorldPoint(point.region, p.position)) for p in on_surface
-                      if abs(p.position[2] - height) <= difference + HEIGHT_MATCH]
+        if height is not None:
+            nearest = abs(on_surface[0].position[2] - height)
+            on_surface = tuple(p for p in on_surface if abs(p.position[2] - height) <= nearest + HEIGHT_MATCH)
+        candidates = [Site(p.face, WorldPoint(point.region, p.position)) for p in on_surface]
         return tuple(site for site in candidates if self.walk_status(walking, site, site) == "walkable")
 
     @lru_cache(maxsize=8192)

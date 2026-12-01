@@ -1,0 +1,131 @@
+use super::*;
+use crate::{auth, router, tests::fixture};
+use axum::{Router, body::{Body, to_bytes}, http::{Request, StatusCode}};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+fn configured(root: &Path) -> Arc<Planner> {
+    let nav = root.join("navmesh");
+    std::fs::create_dir(&nav).unwrap();
+    for name in ["object.ifo", "nv_61a8.nvm", "nv_61a9.nvm"] {
+        std::fs::write(nav.join(name), b"").unwrap();
+    }
+    let ferries = root.join("ferries.json");
+    std::fs::write(&ferries, json!({
+        "version":1,"locale":"vSRO","server":"Legion",
+        "stations":[
+            {"id":1,"code":"GATE_NPC_A_FERRY","name":"Boat Seller"},
+            {"id":2,"code":"GATE_NPC_B_FERRY2","name":"Harbor Master"}
+        ],
+        "links":[{"source":1,"destination":2,"gold":500},{"source":2,"destination":1,"gold":700}]
+    }).to_string()).unwrap();
+    // The HTTP tests exercise claiming and validate a supplied worker result.
+    // No external interpreter is needed for this fixture.
+    Arc::new(Planner::from_settings(Settings {
+        python: ferries.clone(), planner: ferries.clone(),
+        datasets: vec![DatasetSettings { server: "Legion".into(), client_assets: root.into(), ferries }],
+    }).unwrap())
+}
+
+async fn request(api: &Router, session: Option<&str>, path: &str, input: Option<Value>, csrf: bool) -> (StatusCode, Value) {
+    let mut req = if input.is_some() { Request::post(path) } else { Request::get(path) };
+    if let Some(session) = session {
+        req = req.header("cookie", format!("sroster_session={session}"));
+    }
+    if csrf {
+        req = req.header("x-csrf-token", "fixture-csrf");
+    }
+    let body = input.map_or_else(Body::empty, |body| Body::from(body.to_string()));
+    let reply = api.clone().oneshot(req.header("content-type", "application/json").body(body).unwrap()).await.unwrap();
+    let status = reply.status();
+    let bytes = to_bytes(reply.into_body(), 128 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn publisher(api: &Router, credential: &str, path: &str, input: Value) -> (StatusCode, Value) {
+    let reply = api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {credential}")).header("content-type", "application/json")
+        .body(Body::from(input.to_string())).unwrap()).await.unwrap();
+    let status = reply.status();
+    let bytes = to_bytes(reply.into_body(), 8192).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+fn calculation(id: Uuid, region: u16, x: f64) -> Value {
+    json!({"request_id":id,"mode":"job_ferries","destination":{"region":region,"x":x,"y":1095.0,"z":null}})
+}
+
+#[tokio::test]
+async fn routes_job_previews_to_the_server_worker_and_preserves_the_scoped_quote() {
+    let (root, mut app, viewer) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&credential);
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET latest=?1 WHERE id=1", [
+            json!({"region":25000,"x":6461.0,"y":1095.0,"z":0.0,"game_session":"current"}).to_string(),
+        ])?;
+        Ok(())
+    }).await.unwrap();
+    let modes = "/api/characters/1/routes/capabilities";
+    let calculate = "/api/characters/1/routes/calculate";
+    assert_eq!(request(&router(app.clone()), Some(&viewer), modes, None, false).await.1["job_ferries"], false);
+    let planner = configured(root.path());
+    app.job_routes = Some(planner.clone());
+    let api = router(app.clone());
+    assert_eq!(request(&api, None, modes, None, false).await.0, 401);
+    assert_eq!(request(&api, Some(&viewer), modes, None, false).await.1["job_ferries"], true);
+    let id = Uuid::new_v4();
+    let valid = calculation(id, 25001, 6600.0);
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(valid.clone()), false).await.0, 403);
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(calculation(id, 25001, 6461.0)), true).await.0, 409);
+    for _ in 0..2 {
+        assert_eq!(request(&api, Some(&viewer), calculate, Some(valid.clone()), true).await.0, 202);
+    }
+    let target = json!({"server":"Legion","name":"Blade"});
+    assert!(publisher(&api, &credential, "/v1/routes/next", target).await.1["route"].is_null());
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    assert_eq!(claimed.start, [6461.0,1095.0,0.0]);
+    assert_eq!(claimed.destination.z, None);
+    let forged = publisher(&api, &credential, &format!("/v1/routes/{id}/result"),
+        json!({"server":"Legion","name":"Blade","status":"no_path","script":null})).await;
+    assert_eq!(forged.0, 404);
+    let not_ferry = planner.outcome(&claimed, Some(WorkerReply { status: Outcome::Ready,
+        script: Some("walk,6461,1095,0\nteleport,GATE_CH,GATE_WC\nwalk,6600,1095,0".into()) }));
+    assert_eq!(not_ferry.state, "unavailable");
+    let script = "walk,6461,1095,0\nwait,5000\nteleport,GATE_NPC_A_FERRY,GATE_NPC_B_FERRY2\nwait,5000\nwalk,6600,1095,0";
+    let output = planner.outcome(&claimed, Some(WorkerReply { status: Outcome::Ready, script: Some(script.into()) }));
+    complete(&app, claimed, output).await.unwrap();
+    let status = format!("/api/characters/1/routes/calculations/{id}");
+    let result = request(&api, Some(&viewer), &status, None, false).await.1;
+    assert_eq!(result["status"], "ready");
+    assert_eq!(result["script"], script);
+    assert_eq!(result["preview"]["estimated_gold"], 500);
+    assert_eq!(result["preview"]["teleport_steps"][0]["fare"]["reverse_gold"], 700);
+    let saved = request(&api, Some(&viewer), "/api/characters/1/routes", Some(json!({
+        "name":"Ferry preview","script":script,"fare_source":{"calculation":id}
+    })), true).await;
+    assert_eq!(saved.0, 200);
+    let saved_path = format!("/api/characters/1/routes/{}", saved.1["id"].as_i64().unwrap());
+    let saved_route = request(&api, Some(&viewer), &saved_path, None, false).await.1;
+    assert_eq!(saved_route["preview"]["estimated_gold"], 500);
+
+    app.db(|db| {
+        db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
+        Ok(())
+    }).await.unwrap();
+    let second = Uuid::new_v4();
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(calculation(second, 25001, 6600.0)), true).await.0, 202);
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    app.db(|db| { db.execute("DELETE FROM sroster_friendgrant", [])?; Ok(()) }).await.unwrap();
+    let output = planner.outcome(&claimed, Some(WorkerReply { status: Outcome::Ready, script: Some(script.into()) }));
+    complete(&app, claimed, output).await.unwrap();
+    let second_status = format!("/api/characters/1/routes/calculations/{second}");
+    assert_eq!(request(&api, Some(&viewer), &second_status, None, false).await.0, 404);
+    let state = app.db(move |db| Ok(db.query_row(
+        "SELECT status,script FROM native_route_requests WHERE id=?1",
+        [second.to_string()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+    )?)).await.unwrap();
+    assert_eq!(state, ("cancelled".into(), None));
+}

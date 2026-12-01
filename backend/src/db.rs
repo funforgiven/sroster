@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 104;
+const SCHEMA_VERSION: i64 = 105;
 
 #[derive(Clone)]
 pub struct App {
@@ -23,6 +23,7 @@ pub struct App {
     pub(crate) push: Option<Arc<crate::alerts::push::Push>>,
     pub(crate) feedback: crate::feedback::Config,
     pub(crate) terrain: Option<Arc<crate::map::terrain::Terrain>>,
+    pub(crate) job_routes: Option<Arc<crate::map::native::job::Planner>>,
     pub(crate) item_art: Option<Arc<crate::item_cards::art::Art>>,
     pub(crate) recipient_email_key: Option<Arc<ring::hmac::Key>>,
 }
@@ -73,6 +74,13 @@ fn initialize(db: &mut Connection) -> Result<()> {
     let new_gold_samples = !tx
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
+    let old_routes = version < 105 && tx.prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='native_route_requests'",
+    )?.exists([])?;
+    if old_routes {
+        tx.execute_batch("CREATE TEMP TABLE prior_native_routes AS SELECT * FROM native_route_requests;
+            DROP TABLE native_route_requests;")?;
+    }
     tx.execute_batch(include_str!("schema.sql"))?;
     if legacy_stall_prices {
         tx.execute_batch("INSERT INTO stall_items(character,slot,name,search_name,category,quantity,unit_gold)
@@ -228,9 +236,19 @@ fn initialize(db: &mut Connection) -> Result<()> {
         tx.execute_batch("ALTER TABLE native_console_log ADD COLUMN version TEXT;
             ALTER TABLE native_console_log ADD COLUMN python_version TEXT;")?;
     }
-    if !tx.prepare("SELECT 1 FROM pragma_table_info('native_route_requests') WHERE name='teleport_fares'")?.exists([])? {
-        tx.execute_batch("ALTER TABLE native_route_requests ADD COLUMN teleport_fares TEXT
-            CHECK(teleport_fares IS NULL OR json_type(teleport_fares)='array')")?;
+    if old_routes {
+        let legacy_column = |column: &str| -> Result<String> {
+            Ok(if tx.prepare("SELECT 1 FROM pragma_table_info('prior_native_routes') WHERE name=?1")?.exists([column])? {
+                column.into()
+            } else {
+                "NULL".into()
+            })
+        };
+        let (account, fares) = (legacy_column("account")?, legacy_column("teleport_fares")?);
+        tx.execute_batch(&format!("INSERT INTO native_route_requests
+            (id,actor,character,installation,account,destination,mode,status,created,expires,dispatched,script,teleport_fares)
+            SELECT id,actor,character,installation,{account},destination,mode,status,created,expires,dispatched,script,{fares}
+            FROM prior_native_routes; DROP TABLE prior_native_routes;"))?;
     }
     if !tx.prepare("SELECT 1 FROM pragma_table_info('saved_route_scripts') WHERE name='fare_quote'")?.exists([])? {
         tx.execute_batch("ALTER TABLE saved_route_scripts ADD COLUMN fare_quote TEXT
@@ -293,6 +311,7 @@ impl App {
             push: None,
             feedback: Default::default(),
             terrain: None,
+            job_routes: None,
             item_art: None,
             recipient_email_key: std::env::var("SROSTER_OIDC_CLIENT_SECRET").ok()
                 .filter(|secret| !secret.is_empty())
@@ -326,6 +345,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_104_preserves_scoped_route_results_and_adds_job_mode() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(&include_str!("schema.sql").replace(",'job_ferries'", "")).unwrap();
+        db.execute_batch("INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO native_route_requests(id,actor,character,installation,account,destination,mode,status,created,expires,dispatched,script,teleport_fares)
+                VALUES('old',1,1,1,1,'{}','allow_teleports','ready',10,55,11,'walk,1,2,3','[null]');
+            PRAGMA user_version=104;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM native_route_requests WHERE id='old' AND account=1 AND script='walk,1,2,3'
+            AND status='ready' AND dispatched=11 AND teleport_fares='[null]'").unwrap().exists([]).unwrap());
+        db.execute("INSERT INTO native_route_requests(id,actor,character,installation,account,destination,mode,status,created,expires)
+            VALUES('new',1,1,1,1,'{}','job_ferries','queued',20,60)", []).unwrap();
+        assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
 
     #[test]
     fn version_95_preserves_legacy_stall_quotes_and_consent() {
