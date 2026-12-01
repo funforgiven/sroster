@@ -215,6 +215,14 @@ Verify the v52 upgrade with existing ignore decisions and cutoffs. Compare both 
 
 The official phBot guide confirms that a stall sale appears in the bot log. Sroster’s Sales, Alerts and Gold use native stall acknowledgments and sale packets. Verify a disposable sale against phBot’s item, buyer, quantity, exact gold amount and wallet change. [Stall sale receipts](docs/api.md#stall-sale-receipts)
 
+#### Inventory item pick rules — 2026-12-01
+
+Right-clicking the Blade’s worn Dragon Blade in Inventory opened the Pick Filter menu. It listed Pick up (character), Pick up (pet), Sell, Store in storage, Store in guild storage, Take from storage, Take from guild storage and Drop. The first pickup-pet slot exposed the same menu with the two pickup flags and personal storage visibly checked. Right-clicking a populated personal-storage row and an empty Avatar slot opened no item menu. No setting was changed. [Reference Inventory](https://sroverseer.com/c/Legion/Rooftrollen/inventory)
+
+Sroster opens a one-item editor from the carried or pickup-pet row menu or its visible Pick rules button. The same published pickup-rule catalog supplies the exact model, source, revision and supported flags. The review identifies the character and profile or shared locale before using the existing save. A changed slot, read-only grant, stale frame or missing editable profile leaves the write unavailable. [Saved rule API](docs/api.md#saved-per-item-pick-rules)
+
+In the final pass, open the shortcut by right-click, keyboard and touch. Confirm it resolves the worn Dragon Blade and one pickup-pet stack by model even with equal item names, or reports a code mismatch. Check hidden controls on other inventory tabs, unavailable flags, a replaced slot, stale revision, access lost before dispatch, personal and shared review, and observer access with only the Pick filter permission. Use the disposable Blade profile to change one rule, compare its exact phBot readback and restore it. Run `test:inventory-pick-rules` and the scoped API cases in the final suites.
+
 #### Job equipment — 2026-12-01
 
 Inventory now presents separate tabs, including Job and Job Pouch. A vSRO publisher tags the existing equipment frame when it recognizes the worn job suit or observes an empty job slot. The API projects slot 8 into Job, with the same report, account and installation binding. An older publisher can still report general Equipment, and loss of the job observation makes the Job view unavailable. Verify the Blade with a known suit, an empty slot, a carried spare and separate pouch cargo. Check Refresh, keyboard and phone tab navigation, the first report from an older publisher, a stale replay, account or installation changes, friend revocation, the private card and exactly one item-search result per slot. Qualify additional locales and Avatar equipment separately. [Container API](docs/api.md#private-inventory-containers)

@@ -1,12 +1,12 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useRef, useState, type ComponentProps } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "./components/ui/button";
 import { api, type Character, type Item } from "./lib/api";
-import type { CardTarget } from "./item-card";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { InventorySort } from "./inventory-sort";
+import { InventoryPickRuleEditor } from "./inventory-pick-rule-editor";
 import { SavedProfileSettings } from "./profile-settings";
 const InventoryTable = lazy(() => import("./item-table"));
 
@@ -26,20 +26,12 @@ export function display(value: unknown): string {
     );
   return String(value);
 }
-export function ItemTable({
-  items,
-  target,
-  showEquipmentDetails,
-}: {
-  items: Item[];
-  target?: Omit<CardTarget, "index">;
-  showEquipmentDetails?: boolean;
-}) {
+export function ItemTable(props: ComponentProps<typeof InventoryTable>) {
   const t = useCopy(inventoryCopy);
   const locale = useLocale();
   return (
     <Suspense fallback={<p role="status" lang={locale}>{t("loadingInventory")}</p>}>
-      <InventoryTable items={items} target={target} showEquipmentDetails={showEquipmentDetails} />
+      <InventoryTable {...props} />
     </Suspense>
   );
 }
@@ -138,12 +130,14 @@ function RefreshContainer({ id, kind }: { id: string; kind: Kind }) {
 }
 
 export function CharacterInventory({
-  id, character, csrf, canWrite, canEditExchange,
+  id, character, csrf, canWrite, canEditExchange, canEditPickRules,
 }: {
-  id: string; character: Character; csrf: string; canWrite: boolean; canEditExchange: boolean;
+  id: string; character: Character; csrf: string; canWrite: boolean; canEditExchange: boolean; canEditPickRules: boolean;
 }) {
   const t = useCopy(inventoryCopy);
   const [kind, setKind] = useState<Kind | "exchange">("carried");
+  const [rule, setRule] = useState<{ kind: Kind; item: Item & { model: number } } | null>(null);
+  const ruleTrigger = useRef<HTMLButtonElement>(null);
   const query = useCharacterContainers(id, kind !== "carried" && kind !== "exchange");
   const sample = kind === "exchange" ? undefined : query.data?.containers[kind];
   const { inventory: bag, received_at: receivedAt } = character;
@@ -152,6 +146,9 @@ export function CharacterInventory({
   const avatar = kind === "avatar";
   const job = kind === "job_equipment";
   const items = carried ? bag : sample?.contents?.items;
+  const ruleKind = kind === "carried" || kind === "pickup_pet" ? kind : null;
+  const ruleItemPresent = rule !== null && rule.kind === kind && !(!carried && query.isError)
+    && !!items?.some((item) => item.slot === rule.item.slot && item.model === rule.item.model && item.code === rule.item.code);
   let content;
   if (!carried && query.isError)
     content = <p role="alert">{query.error.message}</p>;
@@ -161,6 +158,10 @@ export function CharacterInventory({
         items={items}
         target={{ character: Number(id), source: kind }}
         showEquipmentDetails={!avatar}
+        onPickRules={ruleKind !== null && typeof character.pick_rules_revision === "string" ? (item, origin) => {
+          ruleTrigger.current = origin;
+          setRule({ kind: ruleKind, item });
+        } : undefined}
       />
     );
   else if (items)
@@ -192,6 +193,9 @@ export function CharacterInventory({
   return (
     <section className="panel">
       <h2>Inventory</h2>
+      <InventoryPickRuleEditor id={id} character={character} csrf={csrf} canWrite={canEditPickRules}
+        item={rule?.item ?? null} itemPresent={ruleItemPresent} onClose={() => setRule(null)}
+        returnFocus={() => ruleTrigger.current?.isConnected ? ruleTrigger.current : null} />
       <Tabs.Root value={kind} onValueChange={setKind}>
         <Tabs.List className="actions inventory-tabs" aria-label="Inventory containers">
           {inventoryKinds.map((value) => (

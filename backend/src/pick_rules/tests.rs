@@ -328,7 +328,12 @@ async fn item_rules_follow_report_revision_and_current_character_access() {
     assert_eq!(read("?selection=true").await.0, 409);
     assert_eq!(read("?q=ITEM_TEST").await.1["total"], 1);
     assert_eq!(read("?q=8").await.1["total"], 0);
-    assert_eq!(read("?q=81").await.1["total"], 1);
+    let shortcut = read("?q=81&limit=1").await.1;
+    assert_eq!(shortcut["total"], 1);
+    assert_eq!(shortcut["rows"][0]["id"], 81);
+    assert_eq!(shortcut["rows"][0]["code"], "ITEM_TEST_BLADE");
+    assert_eq!(shortcut["rows"][0]["sell"], false);
+    assert!(shortcut["edit_profile"].is_null());
     assert_eq!(read("?limit=101").await.0, 400);
     app.db(|db| {
         db.execute("UPDATE sroster_character SET received_at=datetime('now','-91 seconds') WHERE id=1", [])?;
@@ -490,6 +495,21 @@ async fn selected_item_edits_require_current_frame_access_and_observed_flags() {
     let command = claim().await;
     assert_eq!(command["action"], EDIT_ACTION);
     assert_eq!(command["parameters"], parameters(json!([11,12]), changes));
+
+    let single = parameters(json!([11]), json!({"sell":true}));
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='read',permissions='[\"use_items\"]' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert!(read().await["edit_profile"].is_null());
+    assert_eq!(queue(uuid::Uuid::new_v4(), single.clone()).await.status(), 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET permissions='[\"pick_filter\"]' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read().await["edit_profile"], "Hunt");
+    assert_eq!(queue(uuid::Uuid::new_v4(), single.clone()).await.status(), 202);
+    assert_eq!(claim().await["parameters"], single);
 }
 
 #[tokio::test]

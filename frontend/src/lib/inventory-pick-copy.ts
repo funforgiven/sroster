@@ -1,0 +1,28 @@
+import type { Translation } from "./locale";
+
+export const inventoryPickCopy = {
+  pickRules: ["Pick rules", "Toplama kuralları", "Beuteregeln", "Reglas de recogida", "Regras de coleta"],
+  openRules: ["Pick rules for {item}", "{item} için toplama kuralları", "Beuteregeln für {item}", "Reglas de recogida de {item}", "Regras de coleta de {item}"],
+  pick: ["Pick up (character)", "Topla (karakter)", "Aufheben (Charakter)", "Recoger (personaje)", "Coletar (personagem)"],
+  pet_pick: ["Pick up (pet)", "Topla (pet)", "Aufheben (Begleiter)", "Recoger (mascota)", "Coletar (pet)"],
+  sell: ["Sell", "Sat", "Verkaufen", "Vender", "Vender"],
+  store: ["Store in storage", "Depoya koy", "Im Lager ablegen", "Guardar en el almacén", "Guardar no depósito"],
+  store_guild: ["Store in guild storage", "Lonca deposuna koy", "Im Gildenlager ablegen", "Guardar en el almacén de gremio", "Guardar no depósito da guilda"],
+  take_storage: ["Take from storage", "Depodan al", "Aus dem Lager nehmen", "Retirar del almacén", "Retirar do depósito"],
+  take_guild: ["Take from guild storage", "Lonca deposundan al", "Aus dem Gildenlager nehmen", "Retirar del almacén de gremio", "Retirar do depósito da guilda"],
+  drop: ["Drop", "Yere at", "Fallen lassen", "Soltar", "Soltar"],
+  waiting: ["Waiting for phBot’s saved rules.", "phBot’un kayıtlı kuralları bekleniyor.", "Warte auf die gespeicherten Regeln von phBot.", "Esperando las reglas guardadas de phBot.", "Aguardando as regras salvas do phBot."],
+  unavailable: ["Unavailable", "Kullanılamıyor", "Nicht verfügbar", "No disponible", "Indisponível"],
+  missing: ["A matching rule is unavailable for this item.", "Bu eşya için eşleşen kural bulunamadı.", "Für diesen Gegenstand ist keine passende Regel verfügbar.", "No hay una regla correspondiente para este objeto.", "Não há uma regra correspondente para este item."],
+  moved: ["This inventory slot has changed. Reopen the rules for the current item.", "Bu envanter yuvası değişti. Mevcut eşyanın kurallarını yeniden açın.", "Dieser Inventarplatz hat sich geändert. Öffne die Regeln für den aktuellen Gegenstand erneut.", "La ranura del inventario ha cambiado. Vuelve a abrir las reglas del objeto actual.", "O espaço do inventário mudou. Reabra as regras do item atual."],
+  shared: ["Shared locale filter · {profile}. This change applies to bots using the same filter on this installation.", "Ortak dil filtresi · {profile}. Değişiklik bu kurulumda aynı filtreyi kullanan botlara uygulanır.", "Gemeinsamer Sprachfilter · {profile}. Die Änderung gilt für Bots dieser Installation mit demselben Filter.", "Filtro de idioma compartido · {profile}. El cambio afecta a los bots que usan ese filtro en esta instalación.", "Filtro de idioma compartilhado · {profile}. A alteração vale para os bots que usam o mesmo filtro nesta instalação."],
+  personal: ["{character} on {server} · {profile}", "{server} sunucusunda {character} · {profile}", "{character} auf {server} · {profile}", "{character} en {server} · {profile}", "{character} em {server} · {profile}"],
+  readOnly: ["These saved rules are read-only here.", "Bu kayıtlı kurallar burada salt okunurdur.", "Diese gespeicherten Regeln sind hier schreibgeschützt.", "Estas reglas guardadas son de solo lectura aquí.", "Estas regras salvas são somente leitura aqui."],
+  on: ["On", "Açık", "An", "Activado", "Ativado"],
+  off: ["Off", "Kapalı", "Aus", "Desactivado", "Desativado"],
+  review: ["Review changes", "Değişiklikleri incele", "Änderungen prüfen", "Revisar cambios", "Revisar alterações"],
+  save: ["Confirm save", "Kaydı onayla", "Speichern bestätigen", "Confirmar guardado", "Confirmar gravação"],
+  back: ["Back to rules", "Kurallara dön", "Zurück zu den Regeln", "Volver a las reglas", "Voltar às regras"],
+  close: ["Close", "Kapat", "Schließen", "Cerrar", "Fechar"],
+  receipt: ["Pick rule save", "Toplama kuralı kaydı", "Beuteregel gespeichert", "Guardado de reglas de recogida", "Gravação das regras de coleta"],
+} satisfies Record<string, Translation>;
