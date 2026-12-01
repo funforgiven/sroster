@@ -379,6 +379,10 @@ Schema v73 adds `edit_stall_rules`. The API and publisher gate it on the current
 
 In final verification, compare the Blade’s row count and lowest and highest IDs, check an unnamed item and a typed match, and verify a publisher without the opt-in, an observed empty table, a missing type match, large prices and stale or revoked access. Compare category membership with a populated reference and an additional game locale. Exercise the v72 upgrade, keyboard and touch selection, cross-page ranges and maximum selection size. On a disposable native table, check both sale flags, nonzero exact prices, quantity, a stale revision, an unobserved field and a failed edit that rolls back across all selected rows. Verify the installed phBot process reads the saved rules after reconnect and qualify its price and stack limits. Inventory-specific prices, live consignment state and the sale feed still need their own fixtures.
 
+#### Stall sales source — 2026-12-01
+
+A read-only scan of the six current Legion phBot logs counted 14,212 lines. Seven timestamped lines contained “stall” or “stalling”. None contained “sold”, “consignment” or a stall purchase marker. Only aggregate counts were collected. The phBot guide confirms that sales reach the log, and the plugin API’s documented `handle_event` types have no sale event. A native sale fixture still needs to establish the exact message grammar, encoding, item and price fields, and ownership attribution. Start with a disposable live sale in the final pass, then verify collection from the existing scoped log tail across duplicate delivery, log rollover, relog, and character switching. [phBot Stall guide](https://guide.phbot.org/phbot/stall) · [phBot event list](https://plugins.phbot.org/phbot-api/events)
+
 ### Initial enrollment and live connection
 
 | Entry point and behavior | Prerequisite | Reference result | Sroster acceptance check | Evidence |
