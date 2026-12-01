@@ -663,6 +663,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
         &tx, target, install, account, measurements["guild"].as_str(),
         report.measurements.get("game_session").and_then(Value::as_str),
     )?;
+    crate::market::record_native(&tx, target, install, account, &report, session)?;
     crate::activity::save(&tx, target, report.at, report.measurements.get("activity"))?;
     crate::console::native_log::record(&tx, target, owner, install, account, report.at,
         report.measurements.get("native_log"))?;

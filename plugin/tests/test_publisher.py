@@ -900,6 +900,8 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0x30B9, (456).to_bytes(4, "little") + bytes(2))
             plugin.handle_joymax(0x30B7, sold[:-1])
             self.assertFalse(plugin.event_buffer)
+            plugin.handle_joymax(0xB0BA, add)
+            plugin.handle_joymax(0xB0BA, price)
             self.assertTrue(plugin.handle_joymax(0x30B7, sold))
             plugin.handle_joymax(0x30B7, sold)
             self.assertEqual(len(plugin.event_buffer), 1)
@@ -950,13 +952,59 @@ class PublisherTests(unittest.TestCase):
         native = {4108: {"tid1": 1, "name": "Native Blade"}, 900: {"tid1": 3, "tid2": 11, "tid3": 2}}
         with patch.object(plugin.phBot, "get_item", side_effect=native.get, create=True):
             self.assertEqual(plugin.stall_listing_rows(gear + stone + b"\xff"), {
-                1: {"model": 4108, "name": "Native Blade", "quantity": 1, "total_gold": 10000},
-                2: {"model": 900, "name": None, "quantity": 1, "total_gold": 0},
+                1: {"model": 4108, "name": "Native Blade", "quantity": 1, "total_gold": 10000, "tid1": 1, "tid2": None},
+                2: {"model": 900, "name": None, "quantity": 1, "total_gold": 0, "tid1": 3, "tid2": 11},
             })
             self.assertIsNone(plugin.stall_listing_rows(gear + b"\xff\x00"))
             self.assertIsNone(plugin.stall_listing_rows(gear + gear + b"\xff"))
             self.assertIsNone(plugin.stall_listing_rows(gear[:1] + b"\x01" + gear[2:] + b"\xff"))
             self.assertIsNone(plugin.stall_listing_rows(gear[:5] + bytes(4) + gear[9:] + b"\xff"))
+
+    def test_native_stall_stock_waits_for_open_and_withdraws_unknown_or_closed_state(self):
+        plugin = self.plugin
+        config = dict(self.config, stall_stock_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        me = dict(plugin.get_character_data(), player_id=123, locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        session = (scope, plugin.game_epoch)
+        item = b"\x02" + bytes(4) + (731).to_bytes(4, "little") + b"\x03\x00"
+        item += b"\x0e\x03\x00" + (101).to_bytes(8, "little")
+        add = b"\x01\x02\x00\x00" + item + b"\xff"
+        open_for_buyers = b"\x01\x05\x01\x00\x00"
+        modifying = b"\x01\x05\x00\x00\x00"
+        closed = {"open": False, "items": []}
+        empty = {"open": True, "items": []}
+        with patch.object(plugin.phBot, "get_item", return_value={"tid1": 3, "tid2": 1, "name": "Native item"}, create=True), \
+             patch.object(plugin.phBot, "get_encoding", create=True) as encoding:
+            self.assertIsNone(plugin.stall_sales.stock())
+            plugin.handle_joymax(0xB0B1, b"\x01")  # Automatic stall before the first scheduled report.
+            self.assertEqual(plugin.stall_sales.stock(), closed)
+            plugin.handle_joymax(0xB0BA, add)
+            self.assertEqual(plugin.stall_sales.stock(), closed)
+            self.assertFalse(plugin.stall_sales.sample(session, config, me, plugin.VSRO))
+            plugin.active_game_frame = (scope, int(time.time()))
+            self.assertTrue(plugin.handle_joymax(0xB0BA, open_for_buyers))
+            self.assertEqual(plugin.stall_sales.stock(), {"open": True, "items": [
+                {"slot": 2, "model": 731, "name": "Native item", "quantity": 3,
+                 "total_gold": 101, "tid1": 3, "tid2": 1}]})
+            plugin.handle_joymax(0xB0BA, modifying)
+            self.assertEqual(plugin.stall_sales.stock(), closed)
+            plugin.handle_joymax(0xB0BA, add[:-1])
+            plugin.handle_joymax(0xB0BA, open_for_buyers)
+            self.assertIsNone(plugin.stall_sales.stock())
+            plugin.handle_joymax(0xB0BA, modifying)
+            plugin.handle_joymax(0xB0BA, add)
+            plugin.handle_joymax(0xB0BA, open_for_buyers)
+            plugin.handle_joymax(0x30B7, b"\x03\x02\x05\x00Buyer\xff")
+            self.assertEqual(plugin.stall_sales.stock(), empty)
+            self.assertFalse(plugin.event_buffer)
+            encoding.assert_not_called()
+            plugin.handle_joymax(0xB0B2, b"\x01")
+            self.assertEqual(plugin.stall_sales.stock(), closed)
+            plugin.joined_game()
+            plugin.stall_sales.sample((scope, plugin.game_epoch), config, me, plugin.VSRO)
+            self.assertIsNone(plugin.stall_sales.stock())
 
     def test_gold_log_follows_only_new_complete_native_lines_for_one_game_session(self):
         logs=self.root/"Log"

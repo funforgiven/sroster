@@ -1185,7 +1185,8 @@ CREATE TABLE IF NOT EXISTS character_stalls (
     account INTEGER REFERENCES sroster_gameaccount(id),
     at INTEGER NOT NULL,
     received INTEGER NOT NULL,
-    open INTEGER NOT NULL CHECK(open IN (0,1))
+    open INTEGER NOT NULL CHECK(open IN (0,1)),
+    native INTEGER NOT NULL DEFAULT 0 CHECK(native IN (0,1))
 );
 CREATE TABLE IF NOT EXISTS stall_items (
     character INTEGER NOT NULL REFERENCES character_stalls(character) ON DELETE CASCADE,
@@ -1194,8 +1195,11 @@ CREATE TABLE IF NOT EXISTS stall_items (
     search_name TEXT NOT NULL,
     category TEXT NOT NULL,
     quantity INTEGER NOT NULL,
-    unit_gold INTEGER NOT NULL,
-    PRIMARY KEY(character,slot)
+    unit_gold INTEGER CHECK(unit_gold BETWEEN 0 AND 9007199254740991),
+    total_gold INTEGER CHECK(total_gold >= 0),
+    model INTEGER CHECK(model BETWEEN 1 AND 4294967295),
+    PRIMARY KEY(character,slot),
+    CHECK((unit_gold IS NULL) <> (total_gold IS NULL))
 );
 CREATE TABLE IF NOT EXISTS stall_publication (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,

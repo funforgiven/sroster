@@ -100,6 +100,7 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
             .map(|value| if value { text.yes } else { text.no }.to_owned())),
         (text.rarity, rarity.map(rarity_value)),
         (text.gold_per_item, item.unit_gold.map(number)),
+        (text.total_gold, item.total_gold.as_deref().and_then(|total| total.parse::<u64>().ok()).map(number)),
         (text.drop, item.rare.map(rarity_value)),
     ];
     for (label, value) in stats {

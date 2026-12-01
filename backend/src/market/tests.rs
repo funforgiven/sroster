@@ -100,6 +100,18 @@ impl MarketTest {
         .await
         .0
     }
+    async fn native(&self, offset: i64, session: &str, stock: Value) -> StatusCode {
+        self.send(
+            Request::post("/v1/report")
+                .header("authorization", format!("Bearer {}", self.publisher))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({
+                    "server":"Legion","name":"Blade","at":self.at+offset,"version":1,"level":114,
+                    "game_account_id":17,"game_session":session,"stall_stock":stock,
+                }).to_string()))
+                .unwrap(),
+        ).await.0
+    }
     fn frame(&self, items: Value) -> Value {
         json!({ "server":"Legion", "name":"Blade", "at":self.at, "open":true, "items":items })
     }
@@ -116,6 +128,67 @@ impl MarketTest {
 
 fn item(slot: u16, name: &str, category: &str, price: i64) -> Value {
     json!({ "slot":slot,"name":name,"category":category,"quantity":7,"unit_gold":price })
+}
+
+#[tokio::test]
+async fn native_stock_preserves_exact_stack_prices_and_withdraws_without_losing_consent() {
+    let t = MarketTest::new().await;
+    let session = "a".repeat(32);
+    let native = |slot, name: &str, quantity, total_gold: i64, tid2| json!({
+        "slot":slot,"name":name,"model":731u32 + u32::from(slot),"quantity":quantity,
+        "total_gold":total_gold,"tid1":1,"tid2":tid2
+    });
+    let stock = json!({"open":true,"items":[
+        native(1u8,"Third",3,101,6), native(2,"Second",3,100,4),
+        native(3,"First",2,66,5), native(4,"Large exact price",1,9_007_199_254_740_993,2),
+    ]});
+    assert_eq!(t.native(1, &session, stock.clone()).await, 204);
+    let details = t.get(STALL, &t.friend).await.1;
+    assert_eq!(details["latest"]["open"], true);
+    assert_eq!(details["items"][0], json!({
+        "slot":1,"name":"Third","category":"weapons","model":732,"quantity":3,
+        "total_gold":"101","unit_gold":null
+    }));
+    let search = t.get("/api/items?source=stall&q=third", &t.friend).await.1;
+    assert_eq!(search["items"][0]["item"], details["items"][0]);
+    assert_eq!(t.get(MARKET, "").await.1["listings"], json!([]));
+    assert_eq!(t.consent(&t.owner, "fixture-csrf", 0, true).await, 204);
+    let sorted = t.get(MARKET, "").await.1;
+    let listings = sorted["listings"].as_array().unwrap();
+    assert_eq!(listings.iter().map(|i| i["name"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["First", "Second", "Third", "Large exact price"]);
+    assert_eq!(listings[0]["unit_gold"], 33);
+    assert_eq!(listings[1]["unit_gold"], Value::Null);
+    assert_eq!(listings[3]["total_gold"], "9007199254740993");
+    assert!(listings.iter().all(|i| i.get("model").is_none() && i.get("slot").is_none()));
+    let shields = t.get("/api/public/market?category=shields", "").await.1;
+    assert_eq!(shields["matching_count"], 1);
+    assert_eq!(shields["listings"][0]["name"], "Second");
+    let descending = t.get("/api/public/market?sort=dearest", "").await.1;
+    assert_eq!(descending["listings"][0]["name"], "Large exact price");
+    assert_eq!(descending["listings"][1]["name"], "Third");
+
+    let closed = json!({"open":false,"items":[]});
+    assert_eq!(t.native(2, &session, closed.clone()).await, 204);
+    assert_eq!(t.native(2, &session, stock.clone()).await, 204);
+    assert_eq!(t.get(STALL, &t.owner).await.1["latest"]["open"], false);
+    assert_eq!(t.get(MARKET, "").await.1["listings"], json!([]));
+    assert_eq!(t.native(3, &session, stock.clone()).await, 204);
+    assert_eq!(t.get(MARKET, "").await.1["listed_count"], 4);
+    assert_eq!(t.native(4, &"b".repeat(32), Value::Null).await, 204);
+    let unknown = t.get(STALL, &t.owner).await.1;
+    assert_eq!(unknown["latest"], Value::Null);
+    assert_eq!(unknown["items"], json!([]));
+    assert_eq!(unknown["publication"], json!({"revision":1,"enabled":true}));
+    assert_eq!(t.get(MARKET, "").await.1["listings"], json!([]));
+    assert_eq!(t.native(5, "", stock).await, 204);
+    assert_eq!(t.get(STALL, &t.owner).await.1["latest"], Value::Null);
+
+    let legacy = json!({"server":"Legion","name":"Blade","at":t.at+5,
+        "open":true,"items":[item(1,"Legacy quote","other",100)]});
+    assert_eq!(t.report(&legacy, &t.publisher).await, 204);
+    assert_eq!(t.native(6, &session, Value::Null).await, 204);
+    assert_eq!(t.get(STALL, &t.owner).await.1["items"], legacy["items"]);
 }
 
 #[tokio::test]

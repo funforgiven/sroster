@@ -23,6 +23,20 @@ pub struct Search {
 }
 
 pub(crate) const CATEGORIES: &[&str] = &["weapons", "armor", "shields", "accessories", "other"];
+pub(crate) fn equipment_category(tid1: Option<u8>, tid2: Option<u8>) -> Option<&'static str> {
+    if tid1 != Some(1) {
+        return None;
+    }
+    match tid2? {
+        6 => Some("weapons"),
+        4 => Some("shields"),
+        1..=3 | 9..=11 => Some("armor"),
+        5 | 12 => Some("accessories"),
+        7 | 13 | 14 => Some("other"),
+        _ => None,
+    }
+}
+
 const PAGE_SIZE: usize = 50;
 
 #[derive(Clone, Serialize)]
@@ -84,11 +98,11 @@ pub async fn search(
         SELECT c.id,c.server,c.name,c.source,c.at,j.value AS item FROM containers c,json_each(c.items) j
         UNION ALL
         SELECT c.id,c.server,c.name,'stall',s.at,
-               json_object('slot',i.slot,'name',i.name,'quantity',i.quantity,'category',i.category,'unit_gold',i.unit_gold)
+               {}
         FROM visible c JOIN character_stalls s ON s.character=c.id AND s.account IS c.account_id AND s.installation=c.installation_id
         JOIN stall_items i ON i.character=s.character WHERE ?2 IN ('all','stall') AND s.open=1
     ) SELECT id,server,name,source,at,item FROM slots
-      ORDER BY server,name,id,source,CAST(item->>'slot' AS INTEGER)");
+      ORDER BY server,name,id,source,CAST(item->>'slot' AS INTEGER)", crate::market::private_item());
     let results = app.db(move |db| {
         let words: Vec<_> = query.split_whitespace().collect();
         let mut stmt = db.prepare(&sql)?;

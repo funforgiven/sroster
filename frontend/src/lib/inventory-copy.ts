@@ -18,6 +18,7 @@ export const inventoryCopy = {
   cashItem: ["Cash item", "Mağaza eşyası", "Shopgegenstand", "Objeto de la tienda", "Item da loja"],
   rarity: ["Rarity", "Nadirlik", "Seltenheit", "Rareza", "Raridade"],
   goldPerItem: ["Gold per item", "Eşya başına altın", "Gold pro Gegenstand", "Oro por objeto", "Ouro por item"],
+  totalGold: ["Total gold", "Toplam altın", "Gold gesamt", "Oro total", "Ouro total"],
   yes: ["Yes", "Evet", "Ja", "Sí", "Sim"],
   no: ["No", "Hayır", "Nein", "No", "Não"],
   itemPicture: ["Item picture", "Eşya görseli", "Gegenstandsbild", "Imagen del objeto", "Imagem do item"],

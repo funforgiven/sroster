@@ -60,7 +60,7 @@ Open **Layouts** to browse published Characters and Overview layouts by screen a
 
 ## Browse and publish stalls
 
-Visit `/market` to search open stalls by server, item and category or compare unit prices. It works without signing in. To share a character’s sale items, its owner opens **Stall** on the character page and selects **Publish stall to market**. **Stop publishing stall** withdraws the listings. The market accepts stall reports through the publisher API. Native stall capture on Gorgonzola is still pending.
+Visit `/market` to search open stalls by server, item and category, compare unit prices, and see the exact stack total. It works without signing in. To share a character’s sale items, its owner opens **Stall** on the character page and selects **Publish stall to market**. **Stop publishing stall** withdraws the listings. For a vSRO server with a verified stall layout, add the telemetry-selected character’s exact `server` and `name` to `stall_stock_characters` in `Config/Sroster.json`. The collector needs to observe the owner opening a fresh stall. It updates the private Stall view even when Market publication is disabled. Native verification on Gorgonzola is pending. [Market API](docs/api.md#stalls-and-the-public-market)
 
 ## Configure sign-in
 

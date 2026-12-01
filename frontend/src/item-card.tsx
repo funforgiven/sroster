@@ -8,6 +8,7 @@ import { inventoryCopy } from "./lib/inventory-copy";
 import { pictureItemName } from "./lib/item-picture-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { stackPrice, unitPrice } from "./lib/stall-price";
 
 export type CardItem = {
   name: string;
@@ -18,7 +19,8 @@ export type CardItem = {
   model?: number | null;
   code?: string | null;
   category?: Exclude<ItemCategory, "all"> | null;
-  unit_gold?: number;
+  unit_gold?: number | null;
+  total_gold?: string | null;
   rare?: boolean | null;
   facts?: ItemFacts;
 };
@@ -60,7 +62,8 @@ export function ItemCard({
     ["maxStack", item.facts?.max_stack],
     ["cashItem", item.facts?.cash_item == null ? null : t(item.facts.cash_item ? "yes" : "no")],
     ["rarity", rarity == null ? null : t(rarity ? "rare" : "standard")],
-    ["goldPerItem", item.unit_gold],
+    ["goldPerItem", unitPrice(item, locale)],
+    ["totalGold", stackPrice(item, locale)],
     ["drop", item.rare == null ? null : t(item.rare ? "rare" : "standard")],
   ];
   return (

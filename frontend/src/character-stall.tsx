@@ -5,20 +5,25 @@ import { Button, buttonVariants } from "./components/ui/button";
 import { ItemCard } from "./item-card";
 import { api, type Character } from "./lib/api";
 import { historyCopy } from "./lib/history-copy";
+import { inventoryCopy } from "./lib/inventory-copy";
 import type { HistoryEvent } from "./lib/history-events";
 import type { ItemCategory } from "./lib/item-categories";
 import { useCopy, useLocale } from "./lib/locale";
+import { stackPrice, unitPrice } from "./lib/stall-price";
 import { SavedProfileSettings } from "./profile-settings";
 import { StallFilter } from "./stall-filter";
 import { StallInventory } from "./stall-inventory";
 
 type Stall = {
   latest: { at: number; open: boolean; fresh: boolean } | null;
-  items: { slot: number; name: string; category: Exclude<ItemCategory, "all">; quantity: number; unit_gold: number }[];
+  items: { slot: number; name: string; category: Exclude<ItemCategory, "all">; quantity: number;
+    unit_gold: number | null; total_gold?: string; model?: number }[];
   publication: { revision: number; enabled: boolean } | null;
 };
 
 function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canPublish: boolean }) {
+  const locale = useLocale();
+  const t = useCopy(inventoryCopy);
   const cache = useQueryClient();
   const path = `/api/characters/${id}/stall`;
   const key = ["character-stall", id];
@@ -45,7 +50,7 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
   return <div className="stack">
     <h2>Current stall</h2>
     {query.error ? <p role="alert">{query.error.message}</p> : !stall ? <p role="status">Loading stall…</p> : <>
-      <p>{!stall.latest ? "Waiting for a stall report." :
+      <p>{!stall.latest ? "Current stall stock is unavailable." :
         `${stall.latest.open ? "Open" : "Closed"}${stall.latest.fresh ? "" : " · stale"} · ${new Date(stall.latest.at * 1000).toLocaleString()}`}</p>
       {publication && <div className="stack">
         <p>Publishing makes this character’s name, server, sale items, quantities and prices visible to anyone while the stall is open and reporting.</p>
@@ -57,11 +62,13 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
       </div>}
       {consent.error && <p role="alert">{consent.error.message}</p>}
       {stall.items.length > 0 ? <div className="table-scroll"><table>
-        <thead><tr><th scope="col">Slot</th><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Gold per item</th></tr></thead>
+        <thead><tr><th scope="col">Slot</th><th scope="col">Item</th><th scope="col">Quantity</th>
+          <th scope="col">{t("goldPerItem")}</th><th scope="col">{t("totalGold")}</th></tr></thead>
         <tbody>{stall.items.map((item) => <tr key={item.slot}>
           <td>{item.slot}</td>
           <th scope="row"><ItemCard item={item} target={{ character: id, source: "stall", index: item.slot }} /></th>
-          <td>{item.quantity.toLocaleString()}</td><td>{item.unit_gold.toLocaleString()}</td>
+          <td>{item.quantity.toLocaleString(locale)}</td><td>{unitPrice(item, locale) ?? "—"}</td>
+          <td>{stackPrice(item, locale) ?? "—"}</td>
         </tr>)}</tbody>
       </table></div> : stall.latest?.open && <p>No items currently listed.</p>}
     </>}

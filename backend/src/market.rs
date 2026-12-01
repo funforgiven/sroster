@@ -1,16 +1,16 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    items::CATEGORIES,
+    items::{CATEGORIES, equipment_category},
     roster::VISIBLE,
-    telemetry::{ReportTarget, installation_hash, label},
+    telemetry::{Report, ReportTarget, installation_hash, label},
 };
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -22,14 +22,129 @@ struct Item {
     name: String,
     category: String,
     quantity: u32,
-    unit_gold: i64,
+    unit_gold: Option<i64>,
+    total_gold: Option<i64>,
+    model: Option<u32>,
 }
+
+#[derive(Deserialize)]
+struct Stock {
+    open: bool,
+    items: Vec<Item>,
+}
+
+impl Stock {
+    fn valid(&self) -> bool {
+        let mut slots = HashSet::new();
+        self.items.len() <= 256 && (self.open || self.items.is_empty())
+            && self.items.iter().all(|item| {
+                slots.insert(item.slot) && label(&item.name, 120)
+                    && CATEGORIES.contains(&item.category.as_str()) && item.quantity != 0
+                    && item.model != Some(0)
+                    && match (item.unit_gold, item.total_gold) {
+                        (Some(unit), None) => (0..=9_007_199_254_740_991).contains(&unit),
+                        (None, Some(total)) => total >= 0 && item.quantity <= u32::from(u16::MAX),
+                        _ => false,
+                    }
+            })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeStock {
+    open: bool,
+    items: Vec<NativeItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeItem {
+    slot: u8,
+    name: String,
+    model: u32,
+    quantity: u16,
+    total_gold: i64,
+    tid1: u8,
+    tid2: Option<u8>,
+}
+
+impl NativeStock {
+    fn checked(self) -> Option<Stock> {
+        if self.items.len() > 10 || self.items.iter().any(|item| item.slot >= 10) {
+            return None;
+        }
+        let stock = Stock {
+            open: self.open,
+            items: self.items.into_iter().map(|item| Item {
+                slot: item.slot.into(),
+                name: item.name,
+                category: equipment_category(Some(item.tid1), item.tid2).unwrap_or("other").to_owned(),
+                quantity: item.quantity.into(),
+                unit_gold: None,
+                total_gold: Some(item.total_gold),
+                model: Some(item.model),
+            }).collect(),
+        };
+        stock.valid().then_some(stock)
+    }
+}
+
+struct Scope {
+    id: i64,
+    installation: i64,
+    account: Option<i64>,
+    at: i64,
+}
+
+fn save(db: &Connection, scope: Scope, stock: Stock, native: bool) -> Result<()> {
+    let updated = db.execute(
+        "INSERT INTO character_stalls(character,installation,account,at,open,received,native)
+         SELECT ?1,?2,?3,?4,?5,unixepoch(received_at),?6 FROM sroster_character WHERE id=?1
+         ON CONFLICT(character) DO UPDATE SET installation=excluded.installation,
+             account=excluded.account,at=excluded.at,open=excluded.open,received=excluded.received,native=excluded.native
+         WHERE excluded.at>character_stalls.at",
+        params![scope.id, scope.installation, scope.account, scope.at, stock.open, native],
+    )?;
+    if updated != 0 {
+        db.execute("DELETE FROM stall_items WHERE character=?1", [scope.id])?;
+        let mut insert = db.prepare(
+            "INSERT INTO stall_items(character,slot,name,search_name,category,quantity,unit_gold,total_gold,model)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        )?;
+        for item in stock.items {
+            let name = item.name.trim();
+            insert.execute(params![scope.id, item.slot, name, name.to_lowercase(), item.category, item.quantity,
+                item.unit_gold, item.total_gold, item.model])?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn record_native(
+    db: &Connection,
+    id: i64,
+    installation: i64,
+    account: Option<i64>,
+    report: &Report,
+    session: Option<&str>,
+) -> Result<()> {
+    let stock = report.measurements.get("stall_stock").filter(|_| account.is_some() && session.is_some())
+        .and_then(|raw| NativeStock::deserialize(raw).ok()).and_then(NativeStock::checked);
+    if let Some(stock) = stock {
+        save(db, Scope { id, installation, account, at: report.at }, stock, true)
+    } else {
+        db.execute("DELETE FROM character_stalls WHERE character=?1 AND native=1", [id])?;
+        Ok(())
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Frame {
     #[serde(flatten)]
     target: ReportTarget,
-    open: bool,
-    items: Vec<Item>,
+    #[serde(flatten)]
+    stock: Stock,
 }
 pub async fn ingest(
     State(app): State<App>,
@@ -37,17 +152,7 @@ pub async fn ingest(
     Json(frame): Json<Frame>,
 ) -> Result<StatusCode> {
     let hash = installation_hash(&headers)?;
-    let mut slots = HashSet::new();
-    if frame.items.len() > 256
-        || (!frame.open && !frame.items.is_empty())
-        || frame.items.iter().any(|i| {
-            !slots.insert(i.slot)
-                || !label(&i.name, 120)
-                || !CATEGORIES.contains(&i.category.as_str())
-                || i.quantity == 0
-                || !(0..=9_007_199_254_740_991).contains(&i.unit_gold)
-        })
-    {
+    if !frame.stock.valid() {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
             "Invalid stall inventory.",
@@ -56,29 +161,24 @@ pub async fn ingest(
     app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (id, installation, account) = frame.target.resolve(&tx, &hash)?;
-        let updated = tx.execute(
-            "INSERT INTO character_stalls(character,installation,account,at,open,received)
-             SELECT ?1,?2,?3,?4,?5,unixepoch(received_at) FROM sroster_character WHERE id=?1
-             ON CONFLICT(character) DO UPDATE SET installation=excluded.installation,
-                 account=excluded.account,at=excluded.at,open=excluded.open,received=excluded.received
-             WHERE excluded.at>character_stalls.at",
-            params![id, installation, account, frame.target.at, frame.open],
-        )?;
-        if updated != 0 {
-            tx.execute("DELETE FROM stall_items WHERE character=?1", [id])?;
-            let mut insert = tx.prepare(
-                "INSERT INTO stall_items(character,slot,name,search_name,category,quantity,unit_gold)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7)",
-            )?;
-            for item in frame.items {
-                let name = item.name.trim();
-                insert.execute(params![id, item.slot, name, name.to_lowercase(), item.category, item.quantity, item.unit_gold])?;
-            }
-        }
+        save(&tx, Scope { id, installation, account, at: frame.target.at }, frame.stock, false)?;
         tx.commit()?;
         Ok(())
     }).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// Sort the whole and fractional parts separately to keep the integer
+// comparison exact even for large prices. Native fractions use u16 counts.
+const WHOLE_UNIT: &str = "coalesce(i.unit_gold,i.total_gold/i.quantity)";
+const FRACTIONAL_UNIT: &str = "coalesce(CAST(i.total_gold%i.quantity AS REAL)/i.quantity,0)";
+const UNIT_FIELD: &str = "coalesce(i.unit_gold,CASE WHEN i.total_gold%i.quantity=0
+    AND i.total_gold/i.quantity<=9007199254740991 THEN i.total_gold/i.quantity END)";
+
+pub(crate) fn private_item() -> String {
+    format!("json_patch(json_object('slot',i.slot,'name',i.name,'category',i.category,
+        'quantity',i.quantity,'unit_gold',{UNIT_FIELD}),
+        json_object('total_gold',CAST(i.total_gold AS TEXT),'model',i.model))")
 }
 
 pub async fn detail(
@@ -103,11 +203,10 @@ pub async fn detail(
              JOIN sroster_installation i ON i.id=s.installation WHERE c.id=?1",
             [id], |r| Ok(json!({"at": r.get::<_,i64>(0)?, "open": r.get::<_,bool>(1)?, "fresh": r.get::<_,bool>(2)?})),
         ).optional()?;
-        let mut query = tx.prepare("SELECT slot,name,category,quantity,unit_gold FROM stall_items WHERE character=?1 ORDER BY slot")?;
-        let items = query.query_map([id], |r| Ok(json!({
-            "slot": r.get::<_,u16>(0)?, "name": r.get::<_,String>(1)?, "category": r.get::<_,String>(2)?,
-            "quantity": r.get::<_,u32>(3)?, "unit_gold": r.get::<_,i64>(4)?,
-        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut query = tx.prepare(&format!("SELECT {} FROM stall_items i WHERE character=?1 ORDER BY slot", private_item()))?;
+        let items = query.query_map([id], |r| r.get::<_,String>(0))?.map(|row| {
+            serde_json::from_str::<Value>(&row?).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Stall data unavailable."))
+        }).collect::<Result<Vec<_>>>()?;
         Ok(Json(json!({"latest": latest, "items": items, "publication": owner.then(|| json!({"revision": revision, "enabled": enabled}))})))
     }).await
 }
@@ -168,9 +267,9 @@ pub async fn browse(State(app): State<App>, Query(filter): Query<Browse>) -> Res
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid market filter."));
     }
     let order = match filter.sort.as_deref().unwrap_or("cheapest") {
-        "cheapest" => "i.unit_gold ASC,i.search_name",
-        "dearest" => "i.unit_gold DESC,i.search_name",
-        "name" => "i.search_name,i.unit_gold ASC",
+        "cheapest" => "i.unit_whole,i.unit_fraction,i.search_name",
+        "dearest" => "i.unit_whole DESC,i.unit_fraction DESC,i.search_name",
+        "name" => "i.search_name,i.unit_whole,i.unit_fraction",
         _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Unknown market sort.")),
     };
     let offset = filter.offset.unwrap_or(0);
@@ -184,18 +283,19 @@ pub async fn browse(State(app): State<App>, Query(filter): Query<Browse>) -> Res
              ), selection AS (
                 SELECT coalesce(?1,(SELECT server FROM servers LIMIT 1)) AS server
              ), stock AS (
-                SELECT s.seller,i.character,i.slot,i.name,i.search_name,i.category,i.quantity,i.unit_gold
+                SELECT s.seller,i.character,i.slot,i.name,i.search_name,i.category,i.quantity,i.total_gold,
+                    {UNIT_FIELD} AS unit_gold,{WHOLE_UNIT} AS unit_whole,{FRACTIONAL_UNIT} AS unit_fraction
                 FROM public_stalls s JOIN stall_items i ON i.character=s.character
                 WHERE s.server=(SELECT server FROM selection)
              ), totals AS (
                 SELECT count(*) AS listed,count(*) FILTER (WHERE {MARKET_MATCH}) AS matching FROM stock i
              ), page AS (
-                SELECT i.seller,i.name,i.category,i.quantity,i.unit_gold FROM stock i WHERE {MARKET_MATCH}
+                SELECT i.seller,i.name,i.category,i.quantity,i.unit_gold,i.total_gold FROM stock i WHERE {MARKET_MATCH}
                 ORDER BY {order},i.seller COLLATE NOCASE,i.character,i.slot LIMIT 51 OFFSET ?4
              )
              SELECT (SELECT json_group_array(server) FROM servers),selection.server,totals.listed,totals.matching,
-                (SELECT json_group_array(json_object('seller',seller,'name',name,'category',category,
-                    'quantity',quantity,'unit_gold',unit_gold)) FROM page)
+                (SELECT json_group_array(json_patch(json_object('seller',seller,'name',name,'category',category,
+                    'quantity',quantity,'unit_gold',unit_gold),json_object('total_gold',CAST(total_gold AS TEXT)))) FROM page)
              FROM selection CROSS JOIN totals"),
             params![filter.server, category, search, offset],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),

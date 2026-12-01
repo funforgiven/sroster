@@ -230,17 +230,7 @@ struct DropItem {
 
 impl DropItem {
     fn category(&self) -> Option<&'static str> {
-        if self.tid1 != Some(1) {
-            return None;
-        }
-        match self.tid2? {
-            6 => Some("weapons"),
-            4 => Some("shields"),
-            1..=3 | 9..=11 => Some("armor"),
-            5 | 12 => Some("accessories"),
-            7 | 13 | 14 => Some("other"),
-            _ => None,
-        }
+        crate::items::equipment_category(self.tid1, self.tid2)
     }
 }
 

@@ -4069,6 +4069,7 @@ def stall_listing_rows(data):
             return None
         offset += 8
         kind = social_int(native.get("tid1"), 1, 3)
+        family = social_int(native.get("tid2"), 1, 255)
         if kind == 1:
             # Plus, variance, durability, then magic, socket and elixir arrays.
             offset += 13
@@ -4081,7 +4082,6 @@ def stall_listing_rows(data):
                     return None
                 offset += 1 + data[offset] * width
         elif kind == 3:
-            family = social_int(native.get("tid2"), 1, 255)
             if family is None:
                 return None
             offset += 2  # Count in the item record.
@@ -4104,7 +4104,7 @@ def stall_listing_rows(data):
         if not quantity or total >= 2**63:
             return None
         rows[slot] = {"model": model, "name": social_label(native.get("name")),
-                      "quantity": quantity, "total_gold": total}
+                      "quantity": quantity, "total_gold": total, "tid1": kind, "tid2": family}
         offset += 11
     return None
 
@@ -4115,21 +4115,36 @@ class StallSales:
 
     def reset(self):
         self.frame = None
-        self.close()
+        self.sales_enabled = self.stock_enabled = False
+        self.close(observed=False)
 
-    def close(self):
+    def close(self, observed=True):
         self.owned = False
+        self.open = False if observed else None
         self.listings = None
         self.sold = set()
 
     def sample(self, session, config, me, locale):
+        sales = matches(config.get("stall_sale_characters"), me)
+        stock = matches(config.get("stall_stock_characters"), me)
         player = social_int(me.get("player_id"), 1, 2**32 - 1)
         frame = ((session, player) if player and session[0][2] is not None and locale == VSRO
-                 and matches(config.get("stall_sale_characters"), me) else None)
+                 and (sales or stock) else None)
         if frame != self.frame:
-            self.close()
+            self.close(observed=False)
             self.frame = frame
-        return frame is not None
+        self.sales_enabled = sales and frame is not None
+        self.stock_enabled = stock and frame is not None
+        return self.sales_enabled
+
+    def stock(self):
+        if not self.stock_enabled or self.open is None:
+            return None
+        if not self.open:
+            return {"open": False, "items": []}
+        if self.listings is None or any(item["name"] is None for item in self.listings.values()):
+            return None
+        return {"open": True, "items": [{"slot": slot, **item} for slot, item in sorted(self.listings.items())]}
 
     def capture(self, session, opcode, data):
         if not self.frame or self.frame[0] != session or not isinstance(data, (bytes, bytearray)):
@@ -4151,7 +4166,9 @@ class StallSales:
                 listing = self.listings.get(data[2]) if len(data) == 15 else None
                 if listing is None or not self.update_price(data[3:13], listing):
                     self.listings = None
-        elif self.owned and opcode == 0x30B7 and len(data) >= 6 and data[0] == 3:
+            elif kind == 5:
+                self.open = bool(data[2]) if len(data) == 5 and data[2] in (0, 1) else None
+        elif self.owned and opcode == 0x30B7 and data[:1] == b"\x03":
             return self.receipt(data)
 
     @staticmethod
@@ -4164,9 +4181,23 @@ class StallSales:
         return True
 
     def receipt(self, data):
+        if len(data) < 6:
+            self.listings = None
+            return None
         slot = data[1]
         end = 4 + int.from_bytes(data[2:4], "little")
-        if slot >= STALL_SLOTS or slot in self.sold or not 4 < end < len(data) or data[-1] != 0xFF:
+        if slot >= STALL_SLOTS or not 4 < end < len(data) or data[-1] != 0xFF:
+            self.listings = None
+            return None
+        if slot in self.sold:
+            return None
+        previous = (self.listings or {}).get(slot)
+        self.listings = stall_listing_rows(data[end:])
+        if self.listings is not None and slot in self.listings:
+            self.listings = None
+            return None
+        self.sold.add(slot)
+        if not self.sales_enabled:
             return None
         try:
             encoding = optional_read("get_encoding")
@@ -4175,29 +4206,48 @@ class StallSales:
             return None
         if buyer is None:
             return None
-        previous = (self.listings or {}).get(slot)
-        self.listings = stall_listing_rows(data[end:])
-        if self.listings is not None and slot in self.listings:
-            self.listings = None
-            return None
-        self.sold.add(slot)
-        return {"slot": slot, "buyer": buyer, "listing": previous if self.listings is not None else None}
+        listing = ({key: previous[key] for key in ("model", "name", "quantity", "total_gold")}
+                   if previous is not None and self.listings is not None else None)
+        return {"slot": slot, "buyer": buyer, "listing": listing}
 
 
 stall_sales = StallSales()
 
 
 def handle_joymax(opcode, data):
-    if not game_loading and (frame := active_game_frame) is not None:
-        session = (frame[0], game_epoch)
-        if opcode == 0xB034:
-            gold_storage_moves.capture(session, data)
-        elif opcode in STALL_OPCODES:
-            receipt = stall_sales.capture(session, opcode, data)
-            if receipt is not None:
-                buffer_event(frame[0], {**connection_event("stall_sale"), "stall_sale": receipt,
-                                       "sale_session": game_session_id(session[1]), "balance_from_at": frame[1]})
+    if game_loading:
+        return True
+    frame = active_game_frame
+    if opcode == 0xB034 and frame is not None:
+        gold_storage_moves.capture((frame[0], game_epoch), data)
+    elif opcode in STALL_OPCODES:
+        session = stall_packet_session(opcode, data, frame)
+        if session is not None and (receipt := stall_sales.capture(session, opcode, data)) is not None:
+            buffer_event(session[0], {**connection_event("stall_sale"), "stall_sale": receipt,
+                                      "sale_session": game_session_id(session[1]),
+                                      "balance_from_at": frame[1] if frame is not None else None})
     return True
+
+
+def stall_packet_session(opcode, data, frame):
+    if frame is not None:
+        return frame[0], game_epoch
+    observed = stall_sales.frame
+    if observed is not None and observed[0][1] == game_epoch:
+        return observed[0]
+    if opcode != 0xB0B1 or data != b"\x01":
+        return None
+    # Automatic stalling can begin after joining and before the first report.
+    try:
+        config = read_config()
+        me = get_character_data() or {}
+        if config and me.get("server") and valid_label(me.get("name")) and selected(config, me):
+            scope = event_scope(config, me["server"], me["name"], me.get("account_id"))
+            session = (scope, game_epoch)
+            stall_sales.sample(session, config, me, native_pick_locale(me))
+            return session
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
 
 
 def message_arrivals_enabled(config, me):
@@ -6848,6 +6898,9 @@ def event_loop():
                     if type(locale) is not int:
                         locale = optional_read("get_locale")
                     payload["stall_sale_observation"] = stall_sales.sample(session, active_config, me, locale)
+                    stock = stall_sales.stock()
+                    if stock is not None:
+                        payload["stall_stock"] = stock
                     if payload["stall_sale_observation"]:
                         sales = sample_stall_sales(session[0], payload)
                         if sales:

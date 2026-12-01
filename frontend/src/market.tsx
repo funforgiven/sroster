@@ -7,8 +7,10 @@ import { Button } from "./components/ui/button";
 import { ItemCard } from "./item-card";
 import { PageTour } from "./guided-tours";
 import { historyItemCopy } from "./lib/history-copy";
+import { inventoryCopy } from "./lib/inventory-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { marketCopy, marketEmptyState } from "./lib/market-copy";
+import { stackPrice, unitPrice } from "./lib/stall-price";
 
 import {
   itemCategories as groups,
@@ -21,7 +23,8 @@ type Item = {
   name: string;
   category: Exclude<Category, "all">;
   quantity: number;
-  unit_gold: number;
+  unit_gold: number | null;
+  total_gold?: string;
 };
 type Listing = Item & { seller: string };
 type Catalog = {
@@ -36,6 +39,7 @@ type Catalog = {
 export default function Market() {
   const t = useCopy(marketCopy);
   const categoryName = useCopy(historyItemCopy);
+  const inventory = useCopy(inventoryCopy);
   const locale = useLocale();
   const session = useSession();
   const ownServers = useParty();
@@ -136,6 +140,7 @@ export default function Market() {
                 <th scope="col">{t("seller")}</th>
                 <th scope="col">{t("quantity")}</th>
                 <th scope="col">{t("price")}</th>
+                <th scope="col">{inventory("totalGold")}</th>
               </tr>
             </thead>
             <tbody>
@@ -147,7 +152,8 @@ export default function Market() {
                   <td>{categoryName(item.category)}</td>
                   <td>{item.seller}</td>
                   <td>{item.quantity.toLocaleString(locale)}</td>
-                  <td>{item.unit_gold.toLocaleString(locale)}</td>
+                  <td>{unitPrice(item, locale) ?? "—"}</td>
+                  <td>{stackPrice(item, locale) ?? "—"}</td>
                 </tr>
               ))}
             </tbody>

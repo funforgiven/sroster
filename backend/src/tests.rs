@@ -921,8 +921,8 @@ async fn item_search_filters_current_visibility_unicode_names_sources_and_pages(
         )?;
         db.execute("INSERT INTO inventory_containers(character,kind,installation,account,at,contents) VALUES(1,'pickup_pet',1,NULL,unixepoch(),?1)",
             [json!({"size":4,"items":[{"slot":0,"name":"HP Recovery Potion","quantity":11}]}).to_string()])?;
-        db.execute_batch("INSERT INTO character_stalls VALUES(1,1,NULL,unixepoch(),unixepoch(),1);
-            INSERT INTO stall_items VALUES(1,7,'HP Recovery Potion','hp recovery potion','other',3,9);
+        db.execute_batch("INSERT INTO character_stalls(character,installation,account,at,received,open) VALUES(1,1,NULL,unixepoch(),unixepoch(),1);
+            INSERT INTO stall_items(character,slot,name,search_name,category,quantity,unit_gold) VALUES(1,7,'HP Recovery Potion','hp recovery potion','other',3,9);
             INSERT INTO inventory_containers(character,kind,installation,account,at,contents) VALUES(1,'equipment',1,NULL,unixepoch(),
                 '{\"items\":[{\"slot\":0,\"name\":\"Antique Ring\"}]}');")?;
         Ok(())

@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 95;
+const SCHEMA_VERSION: i64 = 96;
 
 #[derive(Clone)]
 pub struct App {
@@ -64,10 +64,24 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     let staged = commands::stage(&tx, version)?;
     let staged_grants = grants::stage(&tx, version)?;
+    let legacy_stall_prices = tx.prepare(
+        "SELECT 1 FROM pragma_table_info('stall_items') WHERE name='unit_gold' AND \"notnull\"=1",
+    )?.exists([])?;
+    if legacy_stall_prices {
+        tx.execute_batch("ALTER TABLE stall_items RENAME TO stall_items_legacy")?;
+    }
     let new_gold_samples = !tx
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gold_samples'")?
         .exists([])?;
     tx.execute_batch(include_str!("schema.sql"))?;
+    if legacy_stall_prices {
+        tx.execute_batch("INSERT INTO stall_items(character,slot,name,search_name,category,quantity,unit_gold)
+            SELECT character,slot,name,search_name,category,quantity,unit_gold FROM stall_items_legacy;
+            DROP TABLE stall_items_legacy;")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('character_stalls') WHERE name='native'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE character_stalls ADD COLUMN native INTEGER NOT NULL DEFAULT 0 CHECK(native IN (0,1))")?;
+    }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('sroster_friendgrant') WHERE name='permissions'")?
         .exists([])?
@@ -309,6 +323,32 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_95_preserves_legacy_stall_quotes_and_consent() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("DROP TABLE stall_items;
+            CREATE TABLE stall_items (
+                character INTEGER NOT NULL REFERENCES character_stalls(character) ON DELETE CASCADE,
+                slot INTEGER NOT NULL,name TEXT NOT NULL,search_name TEXT NOT NULL,category TEXT NOT NULL,
+                quantity INTEGER NOT NULL,unit_gold INTEGER NOT NULL,PRIMARY KEY(character,slot));
+            ALTER TABLE character_stalls DROP COLUMN native;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO character_stalls VALUES(1,1,NULL,12,12,1);
+            INSERT INTO stall_items VALUES(1,7,'Fixture item','fixture item','other',3,9);
+            INSERT INTO stall_publication VALUES(1,6,1);
+            PRAGMA user_version=95;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM character_stalls s JOIN stall_items i ON i.character=s.character
+            JOIN stall_publication p ON p.character=s.character
+            WHERE s.native=0 AND i.slot=7 AND i.quantity=3 AND i.unit_gold=9 AND i.total_gold IS NULL
+              AND i.model IS NULL AND p.revision=6 AND p.enabled=1").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_89_preserves_existing_friend_access_when_adding_permissions() {

@@ -34,6 +34,8 @@ struct Item {
     durability: Option<u64>,
     category: Option<String>,
     unit_gold: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    total_gold: Option<String>,
     rare: Option<bool>,
     #[serde(default, deserialize_with = "crate::items::Facts::deserialize", skip_serializing_if = "Option::is_none")]
     facts: Option<crate::items::Facts>,
@@ -88,9 +90,9 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
             params![id,index,viewer==owner,account],|r|r.get(0),
         )?,
         "stall" => db.query_row(
-            "SELECT json_object('name',i.name,'quantity',i.quantity,'unit_gold',i.unit_gold,'category',i.category)
-             FROM character_stalls s JOIN stall_items i ON i.character=s.character
+            &format!("SELECT {} FROM character_stalls s JOIN stall_items i ON i.character=s.character
              WHERE s.character=?1 AND i.slot=?2 AND s.installation=?3 AND s.account IS ?4 AND s.open=1",
+                crate::market::private_item()),
             params![id,index,installation,account],|r|r.get(0),
         )?,
         kind if containers::is_kind(kind) => db.query_row(
