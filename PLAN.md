@@ -2433,6 +2433,12 @@ Advanced mode on Characters and Overview now previews neighboring cards moving a
 
 In the final pass, compare a chained collision on both editors, then resize into an occupied row and beyond the last row with a mouse and a touch device. Verify that crossing a cell updates the preview, that crossing back restores the original arrangement and that releasing saves the same rectangles shown by the preview. Verify Escape, lost capture, a device switch, delayed and out-of-order results, a second session’s edited revision, PIN lock, gallery adoption and keyboard placement. Compare the phone board, hidden cards and publication before and after a cancelled gesture. The direct API case covers both surfaces, authorization, invalid and stale requests, unchanged saved state after preview and the matching final write.
 
+#### Inline nearby-player gear details — 2026-12-02
+
+In the signed-in reference, selecting two player names expanded separate equipment rows immediately beneath those players. Both observed rows reported an empty gear list and displayed **Nothing worn.** The reference tab returned to Inventory after the check. Sroster now gives each visible row an independent disclosure with its scoped position and native gear list. The empty and unavailable readings remain distinct. Item names and reported model, level, degree and enhancement fields come from the private social frame. [Nearby players API](docs/api.md#nearby-players) · [phBot Players source](https://plugins.phbot.org/phbot-api/players)
+
+In the final pass, open a populated row beside an empty row and keep both expanded using keyboard and touch. Match a native name, two instances of the same model, measured zero and missing advancement values. Verify that an unavailable snapshot shows its own message, Clear closes all expanded rows, and fresh data for a despawned player removes the details. Switch reporter, revoke a friend while details are open, and check narrow-screen scrolling with long native names. The API fixture preserves empty, unavailable and populated gear in the same frame.
+
 ## Implementation milestones and dependencies
 
 The operator requested a code-first implementation pass on 2026-11-30. Continue writing features and regression tests. The final verification pass will run the suites, exercise browser and native flows, and fix failures before parity and deployment are assessed. Earlier dated test results remain evidence for the revisions they covered.

@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
+import { ChevronRight } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { useLocale } from "./lib/locale";
@@ -84,18 +85,17 @@ function SocialStatus({ result }: { result: ReturnType<typeof useSocial> }) {
   </p>;
 }
 
-function RosterTable<Row extends Member>({ rows, columns, nameLabel = "Name", nameCell, rowKey, onRowContextMenu }: {
+function RosterTable<Row extends Member>({ rows, columns, nameLabel = "Name", nameCell, onRowContextMenu }: {
   rows: Row[];
   columns: { label: string; value: (row: Row) => ReactNode }[];
   nameLabel?: string;
   nameCell?: (row: Row) => ReactNode;
-  rowKey?: (row: Row, index: number) => string;
   onRowContextMenu?: (event: MouseEvent<HTMLTableRowElement>, row: Row) => void;
 }) {
   return <div className="table-scroll">
     <table>
       <thead><tr><th scope="col">{nameLabel}</th>{columns.map((col) => <th key={col.label} scope="col">{col.label}</th>)}</tr></thead>
-      <tbody>{rows.map((row, index) => <tr key={rowKey ? rowKey(row, index) : row.name}
+      <tbody>{rows.map((row) => <tr key={row.name}
         onContextMenu={onRowContextMenu ? (event) => onRowContextMenu(event, row) : undefined}>
         <th scope="row">{nameCell ? nameCell(row) : row.name}</th>
         {columns.map((col) => <td key={col.label}>{col.value(row)}</td>)}
@@ -104,16 +104,55 @@ function RosterTable<Row extends Member>({ rows, columns, nameLabel = "Name", na
   </div>;
 }
 
+function NearbyPlayerRow({ player }: { player: NearbyPlayer }) {
+  const detailId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const { gear, position } = player;
+
+  return <>
+    <tr>
+      <th scope="row">
+        <button type="button" className="item-name nearby-player-toggle" aria-expanded={expanded}
+          aria-controls={expanded ? detailId : undefined} onClick={() => setExpanded((open) => !open)}>
+          <ChevronRight size={14} aria-hidden="true" />{player.name}
+        </button>
+      </th>
+      <td>{display(player.level)}</td>
+      <td>{display(player.guild)}</td>
+      <td>{gear === null ? "Unavailable" : gear.length}</td>
+    </tr>
+    {expanded && <tr className="nearby-player-details">
+      <td colSpan={4}>
+        <section id={detailId} aria-label={`Observed player ${player.name}`}>
+          {position && <p>{position.region == null ? "" : `Region ${position.region} · `}
+            X {display(position.x)} · Y {display(position.y)}
+            {position.estimated && " · Estimated position"}</p>}
+          {gear === null ? <p>Gear observation unavailable.</p>
+            : gear.length === 0 ? <p>Nothing worn.</p>
+            : <ul className="divided-list nearby-player-gear" aria-label="Observed gear">
+              {gear.map((item, index) => {
+                const facts = [item.model == null ? null : `Model ${item.model}`,
+                  item.level == null ? null : `Item level ${item.level}`,
+                  item.degree == null ? null : `Degree ${item.degree}`].filter(Boolean).join(" · ");
+                return <li key={`${item.name}:${index}`} className="row">
+                  <span>{item.name}{item.plus != null && <strong> +{item.plus}</strong>}</span>
+                  {facts && <span className="muted">{facts}</span>}
+                </li>;
+              })}
+            </ul>}
+        </section>
+      </td>
+    </tr>}
+  </>;
+}
+
 export function PlayersRoster({ id }: { id: string }) {
   const result = useSocial(id);
   const frame = result.data;
   const players = frame?.observations?.players;
-  const detailId = useId();
-  const [selected, setSelected] = useState<string | null>(null);
   const [clearedAt, setClearedAt] = useState<number | null>(null);
   const cleared = clearedAt !== null && clearedAt === frame?.at;
   const rows = !result.error && !cleared ? players?.rows : undefined;
-  const details = rows?.find((row) => row.name === selected);
 
   return <section className="panel">
     <div className="row">
@@ -124,7 +163,6 @@ export function PlayersRoster({ id }: { id: string }) {
           void result.refetch();
         }}>Refresh</Button>
         <Button variant="outline" disabled={!rows?.length} onClick={() => {
-          setSelected(null);
           setClearedAt(frame?.at ?? null);
         }}>Clear</Button>
       </div>
@@ -138,34 +176,14 @@ export function PlayersRoster({ id }: { id: string }) {
         : players.source === "party" ? "No nearby party members reported." : "No nearby players reported."}</p>
       : <>
         <p className="muted">{rows.length} {rows.length === 1 ? "player" : "players"}</p>
-        <RosterTable rows={rows} nameLabel="Player"
-          nameCell={(row) => <button type="button" className="item-name"
-            aria-expanded={selected === row.name} aria-controls={selected === row.name ? detailId : undefined}
-            onClick={() => setSelected((current) => current === row.name ? null : row.name)}>
-            {row.name}
-          </button>}
-          columns={[
-            { label: "Level", value: (row) => display(row.level) },
-            { label: "Guild", value: (row) => display(row.guild) },
-            { label: "Gear", value: (row) => row.gear === null ? "Unavailable" : String(row.gear.length) },
-          ]}
-        />
+        <div className="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Player</th><th scope="col">Level</th><th scope="col">Guild</th><th scope="col">Gear</th></tr></thead>
+            <tbody>{rows.map((player) => <NearbyPlayerRow key={player.name} player={player} />)}</tbody>
+          </table>
+        </div>
       </>
     )}
-    {details && <section id={detailId} aria-label={`Observed player ${details.name}`}>
-      <h3>{details.name}</h3>
-      {details.position && <p>{details.position.region == null ? "" : `Region ${details.position.region} · `}
-        X {display(details.position.x)} · Y {display(details.position.y)}
-        {details.position.estimated && " · Estimated position"}</p>}
-      {details.gear == null ? <p>Gear observation unavailable.</p>
-        : details.gear.length === 0 ? <p>No gear reported for this player.</p>
-        : <RosterTable rows={details.gear} nameLabel="Item" rowKey={(item, index) => item.name + ":" + index} columns={[
-          { label: "Model", value: (item) => display(item.model) },
-          { label: "Item level", value: (item) => display(item.level) },
-          { label: "Degree", value: (item) => display(item.degree) },
-          { label: "Enhancement", value: (item) => item.plus == null ? "—" : `+${item.plus}` },
-        ]} />}
-    </section>}
   </section>;
 }
 

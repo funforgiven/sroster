@@ -1603,6 +1603,14 @@ body:has(.stream-page) {
 .item-icon[data-seal] { box-shadow: 0 0 0 1px var(--gold), 0 0 .45rem color-mix(in srgb, var(--gold) 55%, transparent); }
 .item-name[data-rare], .item-card[data-rare] h2 { color: var(--gold); }
 .item-name:hover, .item-name:focus-visible { color: var(--mint); }
+.nearby-player-toggle { display: inline-flex; align-items: center; gap: .3rem; }
+.nearby-player-toggle svg { flex: none; }
+.nearby-player-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+@media (pointer: coarse) { .nearby-player-toggle { min-height: 2.75rem; } }
+.nearby-player-details > td { padding-inline-start: 1.6rem; background: var(--surface); }
+.nearby-player-details p { margin-block: .35rem; }
+.nearby-player-gear { margin-block: .5rem; overflow-wrap: anywhere; }
+.nearby-player-gear > li { gap: .35rem .8rem; }
 .item-card-position { z-index: var(--z-popover, 30); }
 .item-card { width: min(21rem, var(--available-width)); max-height: var(--available-height); overflow: auto; border: 1px solid var(--line); border-radius: var(--panel-radius); padding: .9rem 1rem; color: var(--text); background: var(--panel); overflow-wrap: anywhere; }
 .item-card-heading { display: flex; align-items: center; gap: .65rem; font-size: 1rem; margin: 0; }
