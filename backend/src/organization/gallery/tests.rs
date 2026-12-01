@@ -124,6 +124,81 @@ async fn overview_publication_follows_the_author_without_exposing_other_settings
 }
 
 #[tokio::test]
+async fn older_overview_publications_keep_tile_order_and_follow_one_devices_source() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = owner_session(&app).await;
+    let preset = call(&app, "GET", OVERVIEW, Some(&owner), Value::Null).await.1;
+    let source = Uuid::new_v4();
+    let mut devices = preset["preset"]["devices"].clone();
+    let now = devices["computer"][0]["tiles"].as_array_mut().unwrap();
+    now.retain(|tile| !matches!(tile["kind"].as_str(), Some("hp_vitals" | "mp_vitals" | "xp_percent" | "gold" | "job")));
+    now.reverse();
+    now[0]["visible"] = json!(true);
+    let old_now = now.clone();
+    let pace = devices["computer"][2]["tiles"].as_array_mut().unwrap();
+    pace.retain(|tile| !matches!(tile["kind"].as_str(), Some("xp_percent_per_hour" | "level_eta_seconds"
+        | "botting_seconds" | "session_deaths" | "gold_today")));
+    pace.rotate_right(1);
+    pace[0]["visible"] = json!(true);
+    let old_pace = pace.clone();
+    let legacy = json!({"blocks":devices["computer"]});
+    let (status, saved) = call(&app, "PUT", OVERVIEW, Some(&owner), json!({
+        "revision":0, "layouts":[{"id":source,"name":"Private board","devices":devices}],
+        "defaults":{"computer":source,"phone":source}, "overrides":[],
+    })).await;
+    assert_eq!(status, 200);
+    let canonical = json!({"blocks":saved["settings"]["layouts"][0]["devices"]["computer"]});
+    let now = canonical["blocks"][0]["tiles"].as_array().unwrap();
+    let pace = canonical["blocks"][2]["tiles"].as_array().unwrap();
+    assert_eq!(&now[..old_now.len()], old_now.as_slice());
+    assert_eq!(&pace[..old_pace.len()], old_pace.as_slice());
+    assert!(now[old_now.len()..].iter().chain(&pace[old_pace.len()..]).all(|tile| tile["visible"] == false));
+
+    let publish = |device: &str| json!({"source":source,"surface":"overview","device":device,
+        "title":"Shared Overview","author":"Peer","visibility":"public"});
+    let (status, computer) = call(&app, "POST", GALLERY, Some(&owner), publish("computer")).await;
+    assert_eq!(status, 201);
+    let (status, phone) = call(&app, "POST", GALLERY, Some(&owner), publish("phone")).await;
+    assert_eq!(status, 201);
+    let id = computer["id"].as_str().unwrap().to_owned();
+    let detail = format!("{GALLERY}/{id}");
+    let phone_detail = format!("{GALLERY}/{}", phone["id"].as_str().unwrap());
+    app.db(move |db| {
+        db.execute("UPDATE layout_gallery SET board=?1 WHERE id=?2", [legacy.to_string(), id])?;
+        Ok(())
+    }).await.unwrap();
+
+    let browse = call(&app, "GET", &format!("{GALLERY}?device=computer"), None, Value::Null).await;
+    assert_eq!(browse.0, 200);
+    assert_eq!(browse.1["entries"][0]["board"], canonical);
+    let guest = call(&app, "GET", &detail, None, Value::Null).await.1;
+    assert_eq!(guest["board"], canonical);
+    assert_eq!(guest["revision"], computer["revision"]);
+    let use_path = format!("{detail}/use");
+    assert_eq!(call(&app, "PUT", &use_path, Some(&friend), Value::Null).await.0, 200);
+    let adopted = call(&app, "GET", OVERVIEW, Some(&friend), Value::Null).await.1;
+    assert_eq!(adopted["adoptions"]["computer"]["board"], canonical);
+    assert!(adopted["adoptions"]["phone"].is_null());
+
+    let (status, unchanged) = call(&app, "PUT", OVERVIEW, Some(&owner), saved["settings"].clone()).await;
+    assert_eq!(status, 200);
+    assert_eq!(call(&app, "GET", &detail, None, Value::Null).await.1["revision"], computer["revision"]);
+    let mut edited = unchanged["settings"].clone();
+    let blocks = &mut edited["layouts"][0]["devices"]["computer"];
+    blocks[0]["tiles"].as_array_mut().unwrap().swap(0, 1);
+    blocks[2]["tiles"][0]["visible"] = json!(false);
+    let revised_board = json!({"blocks":blocks});
+    assert_eq!(call(&app, "PUT", OVERVIEW, Some(&owner), edited).await.0, 200);
+    let revised = call(&app, "GET", OVERVIEW, Some(&friend), Value::Null).await.1;
+    assert_eq!(revised["adoptions"]["computer"]["board"], revised_board);
+    assert_eq!(revised["adoptions"]["computer"]["revision"], json!(computer["revision"].as_i64().unwrap() + 1));
+    assert_eq!(revised["settings"], adopted["settings"]);
+    let phone_preview = call(&app, "GET", &phone_detail, None, Value::Null).await.1;
+    assert_eq!(phone_preview["revision"], phone["revision"]);
+    assert_eq!(phone_preview["board"], phone["board"]);
+}
+
+#[tokio::test]
 async fn publishing_and_selecting_a_roster_phone_board_has_independent_scope() {
     let (_tmp, app, friend) = fixture().await;
     let owner = owner_session(&app).await;

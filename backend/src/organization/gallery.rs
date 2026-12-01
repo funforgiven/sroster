@@ -110,10 +110,19 @@ fn public_labels<'a>(title: &'a str, author: &'a str) -> Result<(&'a str, &'a st
     Ok((title, author))
 }
 
-fn json_column(row: &Row<'_>, name: &str) -> rusqlite::Result<Value> {
-    let raw: String = row.get(name)?;
-    serde_json::from_str(&raw).map_err(|e| rusqlite::Error::FromSqlConversionFailure(
-        row.as_ref().column_index(name).unwrap_or_default(), rusqlite::types::Type::Text, Box::new(e),
+fn decode_board(raw: &str, surface: Surface, device: Device) -> Option<Value> {
+    match surface {
+        Surface::Overview => overviews::normalize_publication_board(raw, device).ok(),
+        Surface::Roster => serde_json::from_str(raw).ok(),
+    }
+}
+
+fn board_column(row: &Row<'_>, surface: Surface, device: Device) -> rusqlite::Result<Value> {
+    let index = row.as_ref().column_index("board")?;
+    let raw: String = row.get(index)?;
+    decode_board(&raw, surface, device).ok_or_else(|| rusqlite::Error::FromSqlConversionFailure(
+        index, rusqlite::types::Type::Text,
+        Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid published layout board")),
     ))
 }
 
@@ -127,11 +136,14 @@ const CARDS: &str = "SELECT g.id,g.surface,g.device,g.title,g.author,g.visibilit
     FROM layout_gallery g";
 
 fn card(row: &Row<'_>) -> rusqlite::Result<Value> {
+    let surface: String = row.get("surface")?;
+    let device: String = row.get("device")?;
+    let board = board_column(row, Surface::stored(&surface), Device::stored(&device))?;
     Ok(json!({
-        "id":row.get::<_,String>("id")?, "surface":row.get::<_,String>("surface")?,
-        "device":row.get::<_,String>("device")?, "title":row.get::<_,String>("title")?,
+        "id":row.get::<_,String>("id")?, "surface":surface,
+        "device":device, "title":row.get::<_,String>("title")?,
         "author":row.get::<_,String>("author")?, "visibility":row.get::<_,String>("visibility")?,
-        "board":json_column(row,"board")?, "revision":row.get::<_,i64>("revision")?, "created":row.get::<_,i64>("created")?,
+        "board":board, "revision":row.get::<_,i64>("revision")?, "created":row.get::<_,i64>("created")?,
         "likes":row.get::<_,i64>("likes")?, "uses":row.get::<_,i64>("uses")?, "mine":row.get::<_,bool>("mine")?,
         "liked":row.get::<_,bool>("liked")?, "in_use":row.get::<_,bool>("in_use")?,
     }))
@@ -285,7 +297,7 @@ pub(super) fn adoptions(db: &Connection, viewer: i64, surface: Surface) -> Resul
     while let Some(row) = rows.next()? {
         let device: String = row.get("device")?;
         result[device.as_str()] = json!({"id":row.get::<_,String>("id")?,"title":row.get::<_,String>("title")?,
-            "board":json_column(row,"board")?,"revision":row.get::<_,i64>("revision")?});
+            "board":board_column(row,surface,Device::stored(&device))?,"revision":row.get::<_,i64>("revision")?});
     }
     Ok(result)
 }
@@ -294,13 +306,19 @@ pub(super) fn adoptions(db: &Connection, viewer: i64, surface: Surface) -> Resul
 pub(super) fn refresh_sources(db: &Connection, owner: i64, surface: Surface,
     board: impl Fn(Uuid, Device) -> Option<Value>,
 ) -> Result<()> {
-    let mut query = db.prepare("SELECT id,source,device FROM layout_gallery WHERE owner=?1 AND surface=?2")?;
+    let mut query = db.prepare("SELECT id,source,device,board FROM layout_gallery WHERE owner=?1 AND surface=?2")?;
     let publications = query.query_map(params![owner,surface.key()], |row| Ok((
-        row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,
+        row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,
     )))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    for (id, source, device) in publications {
-        if let Some(value) = Uuid::parse_str(&source).ok().and_then(|uuid| board(uuid, Device::stored(&device))) {
-            db.execute("UPDATE layout_gallery SET board=?2,revision=revision+1 WHERE id=?1 AND board!=?2", params![id,value.to_string()])?;
+    for (id, source, device, stored) in publications {
+        let device = Device::stored(&device);
+        if let Some(value) = Uuid::parse_str(&source).ok().and_then(|uuid| board(uuid, device)) {
+            let serialized = value.to_string();
+            if stored != serialized {
+                let revision_change = if decode_board(&stored, surface, device).as_ref() == Some(&value) { 0 } else { 1 };
+                db.execute("UPDATE layout_gallery SET board=?2,revision=revision+?3 WHERE id=?1",
+                    params![id,serialized,revision_change])?;
+            }
         } else {
             db.execute("DELETE FROM layout_gallery WHERE id=?1", [id])?;
         }

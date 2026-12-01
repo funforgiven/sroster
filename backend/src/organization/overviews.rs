@@ -68,6 +68,10 @@ struct Block {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct PublishedBoard { blocks: Vec<Block> }
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Layout { id: Uuid, name: String, devices: Devices<Vec<Block>> }
 
 #[derive(Deserialize, Serialize)]
@@ -228,6 +232,12 @@ fn store(db: &Connection, viewer: i64, settings: &Settings) -> Result<()> {
 
 pub(super) fn publication_board(db: &Connection, viewer: i64, source: Uuid, device: Device) -> Result<Option<Value>> {
     Ok(load(db, viewer)?.publication_board(source, device))
+}
+
+pub(super) fn normalize_publication_board(raw: &str, device: Device) -> Result<Value> {
+    let mut board: PublishedBoard = serde_json::from_str(raw).map_err(|_| invalid())?;
+    normalize_board(&mut board.blocks, device)?;
+    Ok(json!(board))
 }
 
 pub(super) fn clear_default(db: &Connection, viewer: i64, device: Device) -> Result<()> {
