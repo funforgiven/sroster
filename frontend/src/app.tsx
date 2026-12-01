@@ -54,9 +54,7 @@ function DashboardLayout() {
   const galleryPage = pathname === "/layouts" || pathname.startsWith("/layouts/");
   const feedbackReviewPage = pathname === "/feedback/review" || pathname.startsWith("/feedback/review/");
   const publicPage = pathname.replace(/\/$/, "") === "/shared";
-  const localizedPage = ["/notes", "/notifications", "/account", "/history"].includes(pathname.replace(/\/$/, ""));
   const standalonePage = marketPage || galleryPage || feedbackReviewPage || publicPage;
-  const englishPage = standalonePage || (!!user && !localizedPage);
   const { online, views } = useLiveRoster(user && !publicPage ? session.data?.cache_scope ?? null : null);
   const measurements = useLiveMeasurements(user && !publicPage ? session.data?.cache_scope ?? null : null);
   const appearance = useAppearance(!!user);
@@ -110,7 +108,6 @@ function DashboardLayout() {
       <ThemeToggle control={theme} />
     </div>
   </footer>;
-  const contentLanguage = englishPage ? "en" : undefined;
   return (
     <LiveMeasurementsContext.Provider value={measurements}>
     <LiveRosterContext.Provider value={online}>
@@ -118,13 +115,13 @@ function DashboardLayout() {
     <LocaleContext.Provider value={language.locale}>
       {user && !publicPage ? (
         <DashboardShell key={session.data?.cache_scope} user={user} csrf={session.data?.csrf_token ?? ""} online={online}
-          iconStyle={appearance.data?.icon_style ?? "standard"} contentLanguage={contentLanguage}
+          iconStyle={appearance.data?.icon_style ?? "standard"}
           signOut={signOut} footer={footer}>
           {content}
         </DashboardShell>
       ) : <>
         <header className="public-header"><div className="bar"><Brand /><InstallApp pathname={pathname} /></div></header>
-        <main tabIndex={-1} lang={contentLanguage}>{content}</main>
+        <main tabIndex={-1}>{content}</main>
         {footer}
       </>}
     </LocaleContext.Provider>

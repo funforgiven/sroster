@@ -81,6 +81,7 @@ async fn native_drop_art_follows_the_current_preview_or_public_card() {
     let source = response(public(&app, "/api/public/stream", drops).await).await;
     assert_eq!(source["drops"][3]["icon"], key);
     assert_eq!(source["drops"][3]["name"], "Character 1");
+    assert_eq!(source["drops"][3]["alias_number"], 1);
     assert!(source["drops"][3].get("model").is_none());
     let published = public(&app, &public_icon, drops).await;
     assert_eq!(published.status(), 200);
@@ -342,20 +343,22 @@ async fn public_sources_have_independent_scopes_and_revocation() {
     assert_eq!(samples["panels"].as_array().unwrap().len(), 3);
     assert_eq!(samples["drops"].as_array().unwrap().len(), 3);
     assert_eq!(samples["panels"][1]["name"], "Sample character 1");
+    assert_eq!(samples["panels"][1]["alias_number"], 1);
+    assert_eq!(samples["panels"][1]["sample_slot"], 1);
     assert!(samples["panels"][1].get("hp").is_none());
     assert!(
         samples["drops"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|d| d["attributes"].is_array())
+            .any(|d| d["sample_kind"] == "blue_drop" && d["attributes"].is_array())
     );
     assert_eq!(preview(&friend).await["panels"], json!([]));
     let data = response(api.clone().oneshot(get(panel)).await.unwrap()).await;
     assert_eq!(data["panels"].as_array().unwrap().len(), 1);
     assert_eq!(
         data["panels"][0],
-        json!({"name":"Character 1","level":114,"xp":123,"job_level":4,"job_xp":15,
+        json!({"name":"Character 1","alias_number":1,"level":114,"xp":123,"job_level":4,"job_xp":15,
             "session":{"deaths":0,"drops":1,"carried_gold_change":null,"adjusted_gold_change":null,"xp_change":null,"kills":null}})
     );
     assert_eq!(data["drops"], json!([]));

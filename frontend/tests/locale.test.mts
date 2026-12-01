@@ -27,6 +27,7 @@ import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.t
 import { copyFor, localeNames, relativeAge, type Locale } from "../src/lib/locale.ts";
 import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../src/lib/map-copy.ts";
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
+import { overlayCopy } from "../src/lib/overlay-copy.ts";
 import { preferenceCopy } from "../src/lib/preference-copy.ts";
 import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy, publicSectionHelp } from "../src/lib/public-character-copy.ts";
 import { routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
@@ -82,6 +83,20 @@ test("inventory and item search localize containers, results, accessibility and 
   }), "1.028 Gegenstände an 1 Fundstelle");
   assert.equal(copyFor(equipmentSlotCopy, "es")("emptySlot", { slot: "Espacio 0" }), "Espacio 0: vacío");
   assert.equal(copyFor(inventorySortCopy, "tr")("failed"), "phBot düzenlemeyi reddetti.");
+});
+
+test("overlay settings and OBS output translate complete labels with matching placeholders", () => {
+  for (const [key, entries] of Object.entries(overlayCopy)) {
+    assert.equal(entries.length, Object.keys(localeNames).length, key);
+    for (const text of entries) {
+      assert.ok(text.trim(), key);
+      assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+    }
+  }
+  const t = copyFor(overlayCopy, "pt-BR");
+  assert.equal(t("characterAlias", { count: "2" }), "Personagem 2");
+  assert.equal(t("gold", { count: "−1.000" }), "Ouro −1.000");
+  assert.equal(copyFor(overlayCopy, "de")("sampleStrength"), "Stärke +3");
 });
 
 test("each account translation keeps the same placeholders and confirmation word", () => {

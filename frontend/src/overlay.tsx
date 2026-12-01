@@ -4,8 +4,10 @@ import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 import { equipmentStatCopy, formattedEquipmentInstance, type EquipmentRanges, type EquipmentRolls } from "./lib/equipment-stats";
 import { inventoryCopy } from "./lib/inventory-copy";
-import { copyFor, useCopy, useLocale, type Translation } from "./lib/locale";
+import { LocaleContext, useBrowserLocale, useCopy, useLocale } from "./lib/locale";
+import { overlayCopy } from "./lib/overlay-copy";
 import { publicOptions, publicRead, usePublicToken } from "./lib/public";
+import { shellCopy } from "./lib/shell-copy";
 
 interface Settings {
   characters: number[];
@@ -35,9 +37,15 @@ interface SourceLinks {
   panel: string;
   drops: string | null;
 }
+type Change =
+  | { kind: "save"; settings: Settings }
+  | { kind: "links" | "revoke" | "session" };
+
 interface Panel {
   name: string;
   sample?: boolean;
+  alias_number?: number;
+  sample_slot?: 1 | 2;
   level?: number;
   xp?: number;
   max_xp?: number;
@@ -65,12 +73,14 @@ interface Frame {
   panels: Panel[];
   drops: {
     name: string;
+    alias_number?: number;
     item: string | null;
     at: number;
     rare: boolean;
     icon?: string;
     blue_options?: number;
     sample?: boolean;
+    sample_kind?: "rare_drop" | "blue_drop";
     attributes?: string[];
     stat_rolls?: EquipmentRolls;
     stat_values?: EquipmentRanges;
@@ -86,55 +96,31 @@ function refreshAfter(frame: Frame | undefined, interval: number) {
   );
   return Math.max(250, Math.min(interval, expiry * 1000 - Date.now()));
 }
-const corners: Record<string, string> = {
-  top_left: "Top left",
-  top_right: "Top right",
-  bottom_left: "Bottom left",
-  bottom_right: "Bottom right",
-};
-const fields = {
-  hide_names: "Hide character names",
-  panels: "Character panels",
-  level_xp: "Level and EXP",
-  hp_mp: "HP and MP",
-  job: "Job level, EXP and nickname",
-  session_totals: "Session totals",
-  drops: "Drop cards",
-  split: "Separate drop-card source",
-};
-const blueDropCopy = {
-  count: [
-    "Blue attributes {count}", "Mavi özellikler {count}", "Blaue Attribute {count}",
-    "Atributos azules {count}", "Atributos azuis {count}",
-  ],
-  availability: [
-    "Live blue cards require pickup observation on the character’s publisher.",
-    "Canlı mavi kartlar için karakterin yayıncısında eşya toplama takibi gerekir.",
-    "Für blaue Live-Karten muss beim Sender des Charakters die Beuteerfassung aktiv sein.",
-    "Las tarjetas azules en directo requieren que el emisor del personaje registre las recogidas.",
-    "Os cartões azuis ao vivo exigem que o publicador do personagem observe as coletas.",
-  ],
-} satisfies Record<string, Translation>;
+const corners = ["top_left", "top_right", "bottom_left", "bottom_right"] as const;
+const fields = ["hide_names", "panels", "level_xp", "hp_mp", "job", "session_totals", "drops", "split"] as const;
 
 function Meter({
-  label,
+  kind,
   value,
   max,
 }: {
-  label: string;
+  kind: "hp" | "mp" | "exp" | "jobExp";
   value?: number;
   max?: number;
 }) {
+  const locale = useLocale();
+  const t = useCopy(overlayCopy);
   if (value == null) return null;
+  const label = t(kind);
   return (
-    <div className={"stream-meter " + label.toLowerCase()}>
+    <div className={`stream-meter ${kind}`}>
       <span>{label}</span>
       {max != null && max > 0 && (
         <progress aria-label={label} value={value} max={max} />
       )}
       <span>
-        {value.toLocaleString()}
-        {max != null && " / " + max.toLocaleString()}
+        {value.toLocaleString(locale)}
+        {max != null && " / " + max.toLocaleString(locale)}
       </span>
     </div>
   );
@@ -170,87 +156,99 @@ function DropIcon({ icon, token }: { icon: string; token?: string }) {
 
 function Output({ frame, token }: { frame: Frame; token?: string }) {
   const locale = useLocale();
-  const t = copyFor(blueDropCopy, locale);
-  const stat = copyFor(equipmentStatCopy, locale);
-  const itemText = copyFor(inventoryCopy, locale);
+  const t = useCopy(overlayCopy);
+  const stat = useCopy(equipmentStatCopy);
+  const itemText = useCopy(inventoryCopy);
+  const count = (value: number) => ({ count: value.toLocaleString(locale) });
+  const signed = (value: number) => ({ count: value.toLocaleString(locale, { signDisplay: "exceptZero" }) });
+  function panelName(panel: Panel) {
+    if (panel.alias_number != null) return t(panel.sample ? "sampleAlias" : "characterAlias", count(panel.alias_number));
+    if (panel.sample_slot != null) return t(panel.sample_slot === 1 ? "sampleBlade" : "sampleBard");
+    return panel.name;
+  }
   return (
     <div
       className={`stream-stage ${frame.corner} ${frame.theme}`}
       style={{ zoom: frame.scale / 100 }}
-      aria-label="Stream content"
+      aria-label={t("content")}
     >
-      {frame.panels.map((c, i) => (
-        <article className="stream-card" key={i}>
-          <div className="stream-title">
-            <strong>{c.name}</strong>
-            {c.level !== undefined && <span>Lv. {c.level}</span>}
-          </div>
-          <Meter label="HP" value={c.hp} max={c.hp_max} />
-          <Meter label="MP" value={c.mp} max={c.mp_max} />
-          <Meter label="EXP" value={c.xp} max={c.max_xp} />
-          {(c.job_level != null || c.job_name) && (
-            <p>
-              {c.job_name ?? "Job"}
-              {c.job_level != null && ` · Lv. ${c.job_level}`}
-            </p>
-          )}
-          <Meter label="Job EXP" value={c.job_xp} max={c.job_max_xp} />
-          {c.session && (
-            <div className="stream-totals">
-              {c.session.xp_change != null && (
-                <span>
-                  {c.session.xp_change.toLocaleString(undefined, {
-                    signDisplay: "exceptZero",
-                  })}{" "}
-                  EXP
-                </span>
+      {frame.panels.map((c, i) => {
+        const gold = c.session?.adjusted_gold_change ?? c.session?.carried_gold_change;
+        return (
+          <article className="stream-card" key={i}>
+            <div className="stream-title">
+              <strong>{panelName(c)}</strong>
+              {c.level !== undefined && <span>{t("lv", count(c.level))}</span>}
+            </div>
+            <Meter kind="hp" value={c.hp} max={c.hp_max} />
+            <Meter kind="mp" value={c.mp} max={c.mp_max} />
+            <Meter kind="exp" value={c.xp} max={c.max_xp} />
+            {(c.job_level != null || c.job_name) && (
+              <p>
+                {c.job_name ? c.sample ? t("sampleTrader") : c.job_name : t("profession")}
+                {c.job_level != null && <> · {t("lv", count(c.job_level))}</>}
+              </p>
+            )}
+            <Meter kind="jobExp" value={c.job_xp} max={c.job_max_xp} />
+            {c.session && (
+              <div className="stream-totals">
+                {c.session.xp_change != null && (
+                  <span>{t("experience", signed(c.session.xp_change))}</span>
+                )}
+                {c.session.kills != null && <span>{t(c.session.kills === 1 ? "kill" : "kills", count(c.session.kills))}</span>}
+                <span>{t(c.session.drops === 1 ? "drop" : "dropCount", count(c.session.drops))}</span>
+                <span>{t(c.session.deaths === 1 ? "death" : "deaths", count(c.session.deaths))}</span>
+                {gold != null && <span>{t("gold", signed(gold))}</span>}
+              </div>
+            )}
+          </article>
+        );
+      })}
+      {frame.drops.map((d, i) => {
+        const sample = d.sample ? d.sample_kind : undefined;
+        const item = sample ? t(sample === "rare_drop" ? "sampleRareItem" : "sampleBlueItem")
+          : d.item ?? t(d.rare ? "rareDrop" : "itemDrop");
+        const name = sample ? t("sampleCharacter") : d.alias_number != null ? t("characterAlias", count(d.alias_number)) : d.name;
+        const attributes = sample === "blue_drop" ? [t("sampleStrength"), t("sampleIntelligence")] : d.attributes;
+        return (
+          <article
+            className={"stream-card stream-drop" + (d.rare ? " rare" : "")}
+            key={i}
+          >
+            <div className="stream-drop-detail">
+              <div className="stream-drop-item">
+                {d.icon && <DropIcon icon={d.icon} token={token} />}
+                <strong>{item}</strong>
+              </div>
+              {d.seal_grade && <div className="stream-drop-options">{d.seal_grade}</div>}
+              {d.stat_rolls && <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0" aria-label={itemText(d.stat_values ? "equipmentValues" : "rolledStats")}>
+                {formattedEquipmentInstance(d.stat_rolls, d.stat_values, locale).map(({ key, value }) =>
+                  <li key={key}>{stat(key)} · {value}</li>)}
+              </ul>}
+              {d.blue_options != null && d.blue_options > 0 && (
+                <div className="stream-drop-options">{t("blueCount", count(d.blue_options))}</div>
               )}
-              {c.session.kills != null && <span>{c.session.kills} kills</span>}
-              <span>{c.session.drops} drops</span>
-              <span>{c.session.deaths} deaths</span>
-              {(c.session.adjusted_gold_change ?? c.session.carried_gold_change) != null && (
-                <span>
-                  Gold{" "}
-                  {(
-                    c.session.adjusted_gold_change ?? c.session.carried_gold_change
-                  )?.toLocaleString(undefined, { signDisplay: "exceptZero" })}
-                </span>
+              {!!attributes?.length && (
+                <ul className="item-blue-attributes">
+                  {attributes.map((attribute, index) => <li key={index}>{attribute}</li>)}
+                </ul>
               )}
             </div>
-          )}
-        </article>
-      ))}
-      {frame.drops.map((d, i) => (
-        <article
-          className={"stream-card stream-drop" + (d.rare ? " rare" : "")}
-          key={i}
-        >
-          <div className="stream-drop-detail">
-            <div className="stream-drop-item">
-              {d.icon && <DropIcon icon={d.icon} token={token} />}
-              <strong>{d.item ?? (d.rare ? "Rare drop" : "Item drop")}</strong>
-            </div>
-            {d.seal_grade && <div className="stream-drop-options">{d.seal_grade}</div>}
-            {d.stat_rolls && <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0" aria-label={itemText(d.stat_values ? "equipmentValues" : "rolledStats")}>
-              {formattedEquipmentInstance(d.stat_rolls, d.stat_values, locale).map(({ key, value }) =>
-                <li key={key}>{stat(key)} · {value}</li>)}
-            </ul>}
-            {d.blue_options != null && d.blue_options > 0 && (
-              <div className="stream-drop-options">{t("count", { count: d.blue_options.toLocaleString(locale) })}</div>
-            )}
-            {!!d.attributes?.length && (
-              <ul className="item-blue-attributes">
-                {d.attributes.map((attribute, index) => <li key={index}>{attribute}</li>)}
-              </ul>
-            )}
-          </div>
-          <span>{d.name}</span>
-        </article>
-      ))}
+            <span>{name}</span>
+          </article>
+        );
+      })}
     </div>
   );
 }
 export function StreamSource() {
+  const locale = useBrowserLocale();
+  return <LocaleContext.Provider value={locale}><StreamContent /></LocaleContext.Provider>;
+}
+
+function StreamContent() {
+  const locale = useLocale();
+  const t = useCopy(overlayCopy);
   const token = usePublicToken();
   const result = useQuery({
     queryKey: ["public-stream", token],
@@ -262,16 +260,16 @@ export function StreamSource() {
     queryFn: () => publicRead<Frame>("/api/public/stream", token),
   });
   return (
-    <div className="stream-page">
+    <div className="stream-page" lang={locale}>
       {!token || result.isError ? (
         <p className="sr-only" role="status">
-          This overlay is unavailable.
+          {t("unavailable")}
         </p>
       ) : result.data ? (
         <Output frame={result.data} token={token} />
       ) : (
         <p className="sr-only" role="status">
-          Loading overlay…
+          {t("loading")}
         </p>
       )}
     </div>
@@ -287,7 +285,9 @@ function SettingsForm({
   pending: boolean;
 }) {
   const [d, set] = useState(state.settings);
-  const t = useCopy(blueDropCopy);
+  const t = useCopy(overlayCopy);
+  const shell = useCopy(shellCopy);
+  const locale = useLocale();
   return (
     <form
       className="panel overlay-form"
@@ -297,7 +297,7 @@ function SettingsForm({
       }}
     >
       <fieldset>
-        <legend>Characters</legend>
+        <legend>{t("characters")}</legend>
         {state.characters.length ? (
           state.characters.map((c) => (
             <label key={c.id}>
@@ -317,55 +317,55 @@ function SettingsForm({
             </label>
           ))
         ) : (
-          <p>No owned characters yet.</p>
+          <p>{t("noCharacters")}</p>
         )}
       </fieldset>
       <fieldset>
-        <legend>Display</legend>
-        {Object.entries(fields).map(([key, label]) => (
+        <legend>{t("display")}</legend>
+        {fields.map((key) => (
           <label key={key}>
             <input
               type="checkbox"
-              checked={d[key as keyof typeof fields]}
+              checked={d[key]}
               onChange={(e) => set({ ...d, [key]: e.target.checked })}
             />
-            {label}
+            {t(key)}
           </label>
         ))}
         <label>
-          Corner{" "}
+          {t("corner")}{" "}
           <select
             value={d.corner}
             onChange={(e) => set({ ...d, corner: e.target.value })}
           >
-            {Object.entries(corners).map(([id, name]) => (
+            {corners.map((id) => (
               <option key={id} value={id}>
-                {name}
+                {t(id)}
               </option>
             ))}
           </select>
         </label>
         <label>
-          Theme
+          {shell("theme")}
           <select
             value={d.theme}
             onChange={(e) =>
               set({ ...d, theme: e.target.value as Settings["theme"] })
             }
           >
-            <option value="dark">Dark</option>
-            <option value="light">Light</option>
+            <option value="dark">{shell("dark")}</option>
+            <option value="light">{shell("light")}</option>
           </select>
         </label>
         <label>
-          Size
+          {t("size")}
           <select
             value={d.scale}
             onChange={(e) => set({ ...d, scale: Number(e.target.value) })}
           >
             {[75, 100, 125, 150].map((n) => (
               <option key={n} value={n}>
-                {n}%
+                {(n / 100).toLocaleString(locale, { style: "percent" })}
               </option>
             ))}
           </select>
@@ -373,34 +373,34 @@ function SettingsForm({
         {d.drops && (
           <>
             <label>
-              Which drops to show
+              {t("whichDrops")}
               <select
                 value={d.drop_filter}
                 onChange={(e) => set({ ...d, drop_filter: e.target.value as Settings["drop_filter"] })}
               >
-                <option value="all">Every drop</option>
-                <option value="rare">Rares only</option>
-                <option value="rare_and_blue">Rares and blues</option>
+                <option value="all">{t("all")}</option>
+                <option value="rare">{t("rare")}</option>
+                <option value="rare_and_blue">{t("rare_and_blue")}</option>
               </select>
             </label>
             {d.drop_filter === "rare_and_blue" && (
-              <p className="muted">{t("availability")}</p>
+              <p className="muted">{t("blueAvailability")}</p>
             )}
             <label>
-              Drop display
+              {t("dropDisplay")}
               <select
                 value={d.keep_drops ? "keep" : "timed"}
                 onChange={(e) =>
                   set({ ...d, keep_drops: e.target.value === "keep" })
                 }
               >
-                <option value="timed">Show temporarily</option>
-                <option value="keep">Keep latest drops</option>
+                <option value="timed">{t("timed")}</option>
+                <option value="keep">{t("keep")}</option>
               </select>
             </label>
             {!d.keep_drops && (
               <label>
-                Drop duration
+                {t("duration")}
                 <select
                   value={d.drop_seconds}
                   onChange={(e) =>
@@ -409,7 +409,7 @@ function SettingsForm({
                 >
                   {[5, 8, 12, 15, 20].map((n) => (
                     <option key={n} value={n}>
-                      {n} seconds
+                      {t("seconds", { count: n.toLocaleString(locale) })}
                     </option>
                   ))}
                 </select>
@@ -419,12 +419,13 @@ function SettingsForm({
         )}
       </fieldset>
       <Button type="submit" disabled={pending}>
-        Save overlay
+        {t("saveOverlay")}
       </Button>
     </form>
   );
 }
-function Address({ name, address }: { name: string; address: string }) {
+function Address({ kind, address }: { kind: "panel" | "drops"; address: string }) {
+  const t = useCopy(overlayCopy);
   const [copied, setCopied] = useState(false);
   const [fallback, setFallback] = useState(false);
   async function copy() {
@@ -438,15 +439,15 @@ function Address({ name, address }: { name: string; address: string }) {
   return (
     <div className="overlay-address">
       <a href={address} target="_blank" rel="noreferrer">
-        Open {name.toLowerCase()} source
+        {t(kind === "panel" ? "openPanel" : "openDrops")}
       </a>
       <Button variant="outline" onClick={copy}>
-        Copy {name.toLowerCase()} address
+        {t(kind === "panel" ? "copyPanel" : "copyDrops")}
       </Button>
-      {copied && <span role="status">Copied</span>}
+      {copied && <span role="status">{t("copied")}</span>}
       {fallback && (
         <input
-          aria-label={name + " source address"}
+          aria-label={t(kind === "panel" ? "panelAddress" : "dropsAddress")}
           value={address}
           readOnly
           onFocus={(e) => e.currentTarget.select()}
@@ -456,8 +457,9 @@ function Address({ name, address }: { name: string; address: string }) {
   );
 }
 export function Overlay({ csrf }: { csrf: string }) {
+  const t = useCopy(overlayCopy);
   const [links, showLinks] = useState<SourceLinks | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<Change["kind"]>();
   const client = useQueryClient();
   const state = useQuery({
     queryKey: ["overlay"],
@@ -474,9 +476,6 @@ export function Overlay({ csrf }: { csrf: string }) {
     onSuccess: () =>
       client.invalidateQueries({ queryKey: ["overlay-preview"] }),
   });
-  type Change =
-    | { kind: "save"; settings: Settings }
-    | { kind: "links" | "revoke" | "session" };
   const change = useMutation({
     mutationFn: async (action: Change) => {
       const revision = state.data!.revision;
@@ -499,12 +498,7 @@ export function Overlay({ csrf }: { csrf: string }) {
         await post("/api/overlay/" + action.kind, csrf, { revision });
         if (action.kind === "revoke") showLinks(null);
       }
-      return {
-        save: "Overlay saved.",
-        links: "New source addresses issued.",
-        revoke: "Source addresses revoked.",
-        session: "Session counters reset.",
-      }[action.kind];
+      return action.kind;
     },
     onSuccess: async (msg) => {
       setNotice(msg);
@@ -516,14 +510,14 @@ export function Overlay({ csrf }: { csrf: string }) {
     onError: () => client.invalidateQueries({ queryKey: ["overlay"] }),
   });
   if (state.isError) return <p role="alert">{state.error.message}</p>;
-  if (!state.data) return <p role="status">Loading overlay settings…</p>;
+  if (!state.data) return <p role="status">{t("loadingSettings")}</p>;
   const s = state.data;
   return (
     <>
       <div className="page-header">
         <div>
-          <h1>Stream overlay</h1>
-          <p>Configure OBS browser sources for live character vitals and drop cards.</p>
+          <h1>{t("title")}</h1>
+          <p>{t("intro")}</p>
         </div>
       </div>
       <div className="overlay-columns">
@@ -535,7 +529,7 @@ export function Overlay({ csrf }: { csrf: string }) {
         />
         <div className="stack">
           <section className="panel overlay-preview">
-            <h2>Preview</h2>
+            <h2>{t("preview")}</h2>
             <div className="actions">
               <Button
                 variant="outline"
@@ -543,7 +537,7 @@ export function Overlay({ csrf }: { csrf: string }) {
                 disabled={sample.isPending}
                 onClick={() => sample.mutate("characters")}
               >
-                Sample characters (20 s)
+                {t("sampleCharacters")}
               </Button>
               <Button
                 variant="outline"
@@ -551,7 +545,7 @@ export function Overlay({ csrf }: { csrf: string }) {
                 disabled={sample.isPending}
                 onClick={() => sample.mutate("rare_drop")}
               >
-                Test rare drop
+                {t("testRare")}
               </Button>
               <Button
                 variant="outline"
@@ -559,7 +553,7 @@ export function Overlay({ csrf }: { csrf: string }) {
                 disabled={sample.isPending || s.settings.drop_filter === "rare"}
                 onClick={() => sample.mutate("blue_drop")}
               >
-                Test drop with blues
+                {t("testBlue")}
               </Button>
             </div>
             {sample.error && <p role="alert">{sample.error.message}</p>}
@@ -568,26 +562,23 @@ export function Overlay({ csrf }: { csrf: string }) {
             ) : preview.data ? (
               <div className="preview-surface">
                 {!preview.data.panels.length && !preview.data.drops.length && (
-                  <p>Waiting for selected characters or drops.</p>
+                  <p>{t("waiting")}</p>
                 )}
                 <Output frame={preview.data} />
               </div>
             ) : (
-              <p>Loading preview…</p>
+              <p>{t("loadingPreview")}</p>
             )}
           </section>
           <section className="panel">
-            <h2>OBS sources</h2>
-            <p>
-              Add the address to an OBS Browser Source. Use a width of 460 pixels
-              and a height of 900 pixels, or more for multiple characters.
-            </p>
+            <h2>{t("sources")}</h2>
+            <p>{t("sourceHelp")}</p>
             <div className="actions">
               <Button
                 disabled={!s.settings.characters.length || change.isPending}
                 onClick={() => change.mutate({ kind: "links" })}
               >
-                {s.active ? "Rotate addresses" : "Issue addresses"}
+                {t(s.active ? "rotate" : "issue")}
               </Button>
               {s.active && (
                 <Button
@@ -595,7 +586,7 @@ export function Overlay({ csrf }: { csrf: string }) {
                   disabled={change.isPending}
                   onClick={() => change.mutate({ kind: "revoke" })}
                 >
-                  Revoke addresses
+                  {t("revokeAddresses")}
                 </Button>
               )}
               {s.revision > 0 && (
@@ -604,17 +595,17 @@ export function Overlay({ csrf }: { csrf: string }) {
                   disabled={change.isPending}
                   onClick={() => change.mutate({ kind: "session" })}
                 >
-                  Reset session totals
+                  {t("resetTotals")}
                 </Button>
               )}
             </div>
             {s.active && links && (
               <div key={links.panel}>
-                <Address name="Panel" address={links.panel} />
-                {links.drops && <Address name="Drops" address={links.drops} />}
+                <Address kind="panel" address={links.panel} />
+                {links.drops && <Address kind="drops" address={links.drops} />}
               </div>
             )}
-            {notice && <p role="status">{notice}</p>}
+            {notice && <p role="status">{t(notice)}</p>}
             {change.error && <p role="alert">{change.error.message}</p>}
           </section>
         </div>

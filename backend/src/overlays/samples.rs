@@ -86,6 +86,10 @@ pub(super) fn include(
                     &stats,
                 );
                 p["sample"] = json!(true);
+                p["sample_slot"] = json!(i + 1);
+                if settings.hide_names {
+                    p["alias_number"] = json!(i + 1);
+                }
                 if settings.session_totals {
                     p["session"] = json!({"deaths":0,"drops":2,"carried_gold_change":7800,
                         "adjusted_gold_change":7800,"xp_change":12500,"kills":24});
@@ -96,7 +100,7 @@ pub(super) fn include(
                     .push(p);
             }
         } else {
-            let mut card = json!({"name":"Sample character","sample":true,"at":start,"rare":rare,
+            let mut card = json!({"name":"Sample character","sample":true,"sample_kind":kind,"at":start,"rare":rare,
                 "item":if rare {"Seal of Star blade"} else {"Sword with blue attributes"}});
             if blue {
                 card["attributes"] = json!(["Strength +3", "Intelligence +2"]);

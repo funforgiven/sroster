@@ -244,14 +244,13 @@ function AccountMenu({ user, desktop, signOut }: {
   </Menu.Root>;
 }
 
-export function DashboardShell({ children, footer, user, csrf, online, iconStyle, contentLanguage, signOut }: {
+export function DashboardShell({ children, footer, user, csrf, online, iconStyle, signOut }: {
   children: ReactNode;
   footer: ReactNode;
   user: NonNullable<Session["user"]>;
   csrf: string;
   online: boolean;
   iconStyle: NavigationIconStyle;
-  contentLanguage?: string;
   signOut: () => Promise<void>;
 }) {
   const t = useCopy(shellCopy);
@@ -310,7 +309,7 @@ export function DashboardShell({ children, footer, user, csrf, online, iconStyle
           </div>
         </div>
       </header>
-      <main id={contentId} ref={main} tabIndex={-1} lang={contentLanguage}>{children}</main>
+      <main id={contentId} ref={main} tabIndex={-1}>{children}</main>
       {footer}
     </div>
     {!desktop && <MobileNavigation current={current} pathname={pathname} members={roster.data?.members ?? []}

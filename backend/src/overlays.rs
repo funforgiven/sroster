@@ -323,6 +323,9 @@ fn data(
         if view != View::DropSource && settings.panels {
             let stats: Value = serde_json::from_str(&raw).map_err(|_| missing())?;
             let mut panel = panel(settings, &display, &stats);
+            if settings.hide_names {
+                panel["alias_number"] = json!(ordinal + 1);
+            }
             if settings.session_totals {
                 let (deaths, items, gold, storage): (i64, i64, Option<i64>, i64) = db.query_row(
                     &format!("SELECT count(*) FILTER (WHERE kind='death'),
@@ -366,6 +369,9 @@ fn data(
                 let at: i64 = r.get(1)?;
                 let item: Option<String> = r.get(3)?;
                 let mut card = json!({"name":display,"at":at,"rare":r.get::<_,bool>(2)?,"item":item});
+                if settings.hide_names {
+                    card["alias_number"] = json!(ordinal + 1);
+                }
                 if let Some(grade) = r.get::<_, Option<String>>(9)?.filter(|grade| crate::telemetry::label(grade, 48)) {
                     card["seal_grade"] = json!(grade.trim());
                 }
