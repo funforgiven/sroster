@@ -7963,6 +7963,9 @@ class RadarPublisher:
 radar_publisher = RadarPublisher()
 
 
+LIVE_PARTY_LIMIT = 16
+
+
 class LiveMeasurementPublisher:
     def __init__(self):
         self.worker = None
@@ -7973,6 +7976,7 @@ class LiveMeasurementPublisher:
         self.detail_scope = None
         self.next_detail = 0
         self.details = {}
+        self.party = None
         self.inventory = None
         self.inventory_worker = None
         self.last_inventory = None
@@ -7980,9 +7984,8 @@ class LiveMeasurementPublisher:
         self.inventory_retry = 0
         self.inventory_sequence = 0
 
-    def read_details(self, name, bag):
+    def read_details(self, name, bag, party):
         details = {}
-        party = optional_read("get_party")
         if isinstance(party, dict):
             details["party_size"] = len(party_member_names(party) | {name})
         skills = optional_read("get_active_skills")
@@ -8006,16 +8009,24 @@ class LiveMeasurementPublisher:
         if target != scope[:4] or not reports_character(config, me, "live_measurement_characters"):
             return
         session = game_session_id(game_epoch)
-        if self.detail_scope != (confirmed, session) or now >= self.next_detail:
-            self.detail_scope = confirmed, session
+        position = native_position()
+        region = position[0] if position is not None else social_region(me.get("region"))
+        detail_scope = confirmed, session, gold_location_epoch, region
+        if self.detail_scope != detail_scope or now >= self.next_detail:
+            self.detail_scope = detail_scope
             self.next_detail = now + 1
             bag = optional_read("get_inventory")
-            self.details = self.read_details(me["name"], bag)
+            party = optional_read("get_party")
+            self.details = self.read_details(me["name"], bag, party)
+            observer = me if position is None else dict(me, region=region, x=position[1], y=position[2])
+            markers = map_actor_layers(observer, party, None)["party"] if region else None
+            self.party = None if markers is None else sorted(
+                (marker for marker in markers if marker["region"]), key=lambda marker: marker["name"].casefold(),
+            )[:LIVE_PARTY_LIMIT]
             self.inventory = live_inventory_snapshot(config, target[0], bag)
         self.publish_inventory(config, confirmed, session, now)
         if now < self.retry_after or (self.worker and self.worker.is_alive()):
             return
-        position = native_position()
         values = native_stat_measurements(me)
         for field in ("level", "job_level"):
             if (value := social_int(me.get(field), 1, 255)) is not None:
@@ -8029,9 +8040,9 @@ class LiveMeasurementPublisher:
         values.update(self.details)
         if session_event_scope == scope and "started_at" in session_events:
             values["session_events"] = session_events.copy()
-        if position is None and not values:
+        if position is None and not values and self.party is None:
             return
-        identity = confirmed, session, gold_location_epoch, position, values
+        identity = confirmed, session, gold_location_epoch, position, values, self.party
         if identity == self.last and now < self.next_refresh:
             return
         self.last = identity
@@ -8041,6 +8052,8 @@ class LiveMeasurementPublisher:
                 "sequence": self.sequence, "teleport": gold_location_epoch, "values": values}
         if position is not None:
             body["position"] = dict(zip(("region", "x", "y", "z"), position))
+        if self.party is not None:
+            body["party"] = self.party
         self.worker = threading.Thread(target=self.send, args=(config, body, scope[-1]), daemon=True)
         self.worker.start()
 

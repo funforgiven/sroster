@@ -13,6 +13,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
     let sample = |sequence, received| Sample {
         reporter: reporter(), at: 25, sequence, teleport: 0, received,
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
+        party: Some(Vec::new()),
         values: values(json!({"hp":38}).as_object().unwrap().clone()),
     };
     measurements.record(1, sample(2, Instant::now() - MAX_AGE));
@@ -26,6 +27,7 @@ fn expired_measurements_keep_the_sequence_watermark_until_the_report_expires() {
         assert_eq!(latest[&1].sequence, 2);
         assert!(!latest[&1].current(&reporter(), 25));
         assert!(latest[&1].point.is_none() && latest[&1].values.is_empty());
+        assert!(latest[&1].party.is_none());
     }
     measurements.record(1, sample(3, Instant::now()));
     assert!(changes.has_changed().unwrap());
@@ -59,23 +61,37 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     };
     let mut point = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
         "sequence":2,"teleport":3,"position":{"region":25000,"x":6428.2,"y":1086.7,"z":11.0},
+        "party":[{"name":"Scout","region":25001,"x":6529.0,"y":1086.7}],
         "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"botting":false,"gold_per_loop":-200,
             "native_sp":{"per_hour":15,"private_metadata":"omit"},"potions":{"hp":0,"mp":9},"private_metadata":"omit"}});
     assert_eq!(push(json!({})).await, StatusCode::UNPROCESSABLE_ENTITY);
     let mut invalid = point.clone();
     invalid["game_session"] = json!("b".repeat(32));
     assert_eq!(push(invalid).await, StatusCode::CONFLICT);
+    for rejected in [
+        json!([{"name":"Blade","region":25000,"x":1,"y":2}]),
+        json!([{"name":"Scout","region":0,"x":1,"y":2}]),
+        json!([{"name":"Scout","region":25000,"x":1,"y":2,"estimated":true}]),
+        json!([{"name":"Scout","region":25000,"x":1,"y":2},{"name":"scout","region":25000,"x":3,"y":4}]),
+    ] {
+        let mut invalid = point.clone();
+        invalid["party"] = rejected;
+        assert_eq!(push(invalid).await, StatusCode::BAD_REQUEST);
+    }
     assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await, json!([{"id":1,"position":{"motion":format!("{session}:3"),
         "region":25000,"x":6428.2,"y":1086.7,"z":11.0},
+        "party":[{"name":"Scout","region":25001,"x":6529.0,"y":1086.7}],
         "values":{"hp":0,"dead":true,"mp":200,"xp":20,"max_xp":100,"xp_percent":20.0,"botting":false,
             "gold_per_loop":-200,"native_sp":{"per_hour":15},"potions":{"hp":0,"mp":9}}}]));
     assert_eq!(read("Other").await, json!([]));
     let mut replay = point.clone();
     replay["sequence"] = json!(1);
     replay["position"]["x"] = json!(100.0);
+    replay["party"] = json!([]);
     assert_eq!(push(replay).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await[0]["position"]["x"], 6428.2);
+    assert_eq!(read("Legion").await[0]["party"][0]["name"], "Scout");
 
     let terrain = api.clone().oneshot(Request::get("/api/characters/1/map/terrain?left=6300&bottom=1000&right=6500&top=1200")
         .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
@@ -111,9 +127,11 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     next["sequence"] = json!(1);
     next["game_session"] = json!("d".repeat(32));
     next["position"] = Value::Null;
+    next.as_object_mut().unwrap().remove("party");
     assert_eq!(push(next).await, StatusCode::NO_CONTENT);
     let without_position = read("Legion").await;
     assert!(without_position[0]["position"].is_null());
+    assert!(without_position[0].get("party").is_none());
     assert_eq!(without_position[0]["values"]["hp"], 0);
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
@@ -146,16 +164,23 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
         serde_json::from_str(message.to_text().unwrap()).unwrap()
     }
     assert_eq!(frame(&mut socket, 1000).await, json!([]));
-    app.live_measurements.record(1, Sample {
-        reporter: Reporter { installation: 1, account: None, session, credential: "test".into() },
-        at, sequence: 1, teleport: 0, received: Instant::now(),
+    let sample = |sequence, party| Sample {
+        reporter: Reporter { installation: 1, account: None, session: session.clone(), credential: "test".into() },
+        at, sequence, teleport: 0, received: Instant::now(),
         point: Some(Point { region: 25000, x: 8.0, y: 9.0, z: 0.0 }),
+        party: Some(serde_json::from_value(party).unwrap()),
         values: values(json!({"hp":38,"xp":15,"max_xp":100}).as_object().unwrap().clone()),
-    });
+    };
+    app.live_measurements.record(1, sample(1, json!([{"name":"Scout","region":25000,"x":2.0,"y":3.0}])));
     let updated = frame(&mut socket, 650).await;
     assert_eq!(updated[0]["position"]["x"], 8.0);
     assert_eq!(updated[0]["values"]["hp"], 38);
     assert_eq!(updated[0]["values"]["xp_percent"], 15.0);
+    assert_eq!(updated[0]["party"][0]["x"], 2.0);
+    app.live_measurements.record(1, sample(2, json!([{"name":"Scout","region":25000,"x":3.0,"y":3.0}])));
+    assert_eq!(frame(&mut socket, 650).await[0]["party"][0]["x"], 3.0);
+    app.live_measurements.record(1, sample(3, json!([])));
+    assert_eq!(frame(&mut socket, 650).await[0]["party"], json!([]));
     app.db(|db| { db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?; Ok(()) }).await.unwrap();
     app.notify();
     assert_eq!(frame(&mut socket, 1500).await, json!([]));

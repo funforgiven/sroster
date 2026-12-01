@@ -512,6 +512,7 @@ function Scene({
       (_, i) => (Math.ceil(start / tick) + i) * tick,
     ).filter((v) => v <= end);
   const plotLayers = focus.online && !frame.isError ? frame.data?.layers : null;
+  const liveParty = focus.online ? positions.party(focus.id) : undefined;
   const radarSnapshot = group && !groupRadar.isError &&
     groupRadar.data?.server === focus.server && groupRadar.data.region === focus.region
     ? groupRadar.data : null;
@@ -526,7 +527,8 @@ function Scene({
       const markers = layers[kind];
       return markers ? [markers.map((marker) => ({ ...marker, reporter: name }))] : [];
     }) : null;
-    const markers = reports ? (reports.length ? reports.flat() : null) : plotLayers?.[kind];
+    const focused = kind === "party" ? liveParty ?? plotLayers?.party : plotLayers?.[kind];
+    const markers = reports ? (reports.length ? reports.flat() : null) : focused;
     return markers?.filter((marker) => inMapArea(focus, marker) &&
       ((kind !== "players" && kind !== "party") || !rosterNames.has(marker.name.toLowerCase())));
   }

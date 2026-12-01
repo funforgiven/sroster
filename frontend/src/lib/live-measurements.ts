@@ -11,6 +11,7 @@ export type LivePosition = {
 export type LiveFrame = {
   id: number;
   position: LivePosition | null;
+  party?: { name: string; region: number; x: number; y: number }[];
   values: Partial<Pick<Character, "level" | "hp" | "hp_max" | "native_sp" | "session_events">>
     & Record<string, Measurement | undefined>;
 };

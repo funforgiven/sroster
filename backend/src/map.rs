@@ -23,7 +23,7 @@ use rusqlite::{TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 pub(crate) struct Marker {
     pub(crate) name: String,
     pub(crate) region: u16,
@@ -38,7 +38,7 @@ impl Marker {
         label(&self.name, 120) && self.x.abs() <= 1_000_000.0 && self.y.abs() <= 1_000_000.0
     }
 
-    fn valid_observation(&self) -> bool {
+    pub(crate) fn valid_observation(&self) -> bool {
         self.estimated.is_none() && self.valid()
     }
 

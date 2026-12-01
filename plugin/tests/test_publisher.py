@@ -94,7 +94,7 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual({key: value for key, value in upload.items() if key != "values"}, {
                 "server": "Legion", "name": "Blade", "at": 50,
                 "game_session": plugin.game_session_id(plugin.game_epoch),
-                "sequence": 1, "teleport": 0, "position": native,
+                "sequence": 1, "teleport": 0, "position": native, "party": [],
             })
             self.assertEqual(upload["values"]["hp"], 100)
             self.assertEqual(upload["values"]["xp"], 20)
@@ -138,6 +138,41 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 9)
             self.assertEqual(thread.call_count, current_calls + 1)
             self.assertEqual(thread.call_args.kwargs["args"][1]["at"], 51)
+
+    def test_live_party_positions_use_spawned_native_members_and_clear_the_last_marker(self):
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        scope = plugin.event_scope(self.config, "Legion", "Blade", me["account_id"])
+        plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
+        publisher = plugin.LiveMeasurementPublisher()
+        observer = {"region": 25000, "x": 6527.9, "y": 1095, "z": 10}
+        scout = {"name": "Scout", "player_id": 22, "x": 6528, "y": 1095}
+        members = {
+            1: {"name": "Blade", "player_id": 11, "x": 6527.9, "y": 1095},
+            2: scout,
+            3: {"name": "Unspawned", "player_id": 0, "x": 6529, "y": 1095},
+            4: {"name": "Unplaced", "player_id": 44, "region": 0, "x": 6530, "y": 1095},
+        }
+        plugin.get_party.return_value = members
+        with patch.object(plugin.phBot, "get_position", create=True, return_value=observer), \
+             patch.object(publisher, "publish_inventory"), \
+             patch.object(plugin.threading, "Thread") as thread:
+            thread.return_value.is_alive.return_value = False
+            publisher.tick(self.config, 1)
+            body = thread.call_args.kwargs["args"][1]
+            self.assertEqual(body["party"], [{"name": "Scout", "region": 25001, "x": 6528, "y": 1095}])
+            self.assertEqual(body["values"]["party_size"], 4)
+            scout["x"] += 2
+            publisher.tick(self.config, 1.5)
+            thread.assert_called_once()
+            publisher.tick(self.config, 2)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["party"][0]["x"], 6530)
+            scout["player_id"] = 0
+            publisher.tick(self.config, 3)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["party"], [])
+            plugin.get_party.return_value = None
+            publisher.tick(self.config, 4)
+            self.assertNotIn("party", thread.call_args.kwargs["args"][1])
 
     def test_live_inventory_sends_complete_native_changes_while_vitals_retries(self):
         plugin = self.plugin

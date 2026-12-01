@@ -1,6 +1,7 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    map::Marker,
     roster::{ONLINE_SECONDS, VISIBLE},
     social::valid_session,
     telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
@@ -18,13 +19,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::Mutex,
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
 
 const MAX_AGE: Duration = Duration::from_secs(6);
+const PARTY_LIMIT: usize = 16;
 // An accepted report timestamp can be ahead of the receiver's clock on upload.
 const SEQUENCE_AGE: Duration = Duration::from_secs((2 * REPORT_CLOCK_SKEW + 1) as u64);
 
@@ -42,6 +44,7 @@ pub struct Upload {
     sequence: u64,
     teleport: u64,
     position: Option<Point>,
+    party: Option<Vec<Marker>>,
     #[serde(default)]
     values: Map<String, Value>,
 }
@@ -69,6 +72,7 @@ struct Sample {
     teleport: u64,
     received: Instant,
     point: Option<Point>,
+    party: Option<Vec<Marker>>,
     values: Map<String, Value>,
 }
 
@@ -81,6 +85,7 @@ impl Sample {
         let age = self.received.elapsed();
         if age >= MAX_AGE {
             self.point = None;
+            self.party = None;
             self.values.clear();
         }
         age < SEQUENCE_AGE
@@ -98,6 +103,8 @@ struct Position {
 struct Frame {
     id: i64,
     position: Option<Position>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    party: Option<Vec<Marker>>,
     values: Map<String, Value>,
 }
 
@@ -136,6 +143,7 @@ impl Measurements {
             !previous.current(&sample.reporter, sample.at)
                 || previous.teleport != sample.teleport
                 || previous.point != sample.point
+                || previous.party != sample.party
                 || previous.values != sample.values
         });
         latest.insert(id, sample);
@@ -163,7 +171,7 @@ impl Measurements {
         Ok(rows.into_iter().filter_map(|(id, reporter, at)| {
             let sample = latest.get(&id)?;
             sample.current(&reporter, at).then(|| Frame {
-                id, values: sample.values.clone(),
+                id, values: sample.values.clone(), party: sample.party.clone(),
                 position: sample.point.map(|point| Position {
                     point, motion: format!("{}:{}", reporter.session, sample.teleport),
                 }),
@@ -196,6 +204,15 @@ fn values(mut values: Map<String, Value>) -> Map<String, Value> {
     values
 }
 
+fn valid_party(markers: &[Marker], reporter: &str) -> bool {
+    let reporter = reporter.to_lowercase();
+    let mut names = HashSet::new();
+    markers.len() <= PARTY_LIMIT && markers.iter().all(|marker| {
+        let name = marker.name.to_lowercase();
+        marker.valid_observation() && marker.region != 0 && name != reporter && names.insert(name)
+    })
+}
+
 pub async fn ingest(
     State(app): State<App>,
     headers: HeaderMap,
@@ -204,8 +221,9 @@ pub async fn ingest(
     let hash = installation_hash(&headers)?;
     let point = upload.position;
     let values = values(upload.values);
-    if !valid_session(&upload.game_session) || (point.is_none() && values.is_empty())
+    if !valid_session(&upload.game_session) || (point.is_none() && values.is_empty() && upload.party.is_none())
         || point.is_some_and(|p| p.region == 0 || [p.x, p.y, p.z].into_iter().any(|n| n.abs() > 1_000_000.0))
+        || upload.party.as_deref().is_some_and(|party| !valid_party(party, &upload.target.name))
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
@@ -221,7 +239,7 @@ pub async fn ingest(
         measurements.record(id, Sample {
             reporter: Reporter { installation, account, session: upload.game_session, credential: hash },
             at: upload.target.at, sequence: upload.sequence, teleport: upload.teleport,
-            received: Instant::now(), point, values,
+            received: Instant::now(), point, party: upload.party, values,
         });
         Ok(())
     }).await?;

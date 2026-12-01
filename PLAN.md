@@ -379,6 +379,12 @@ The phBot publisher reuses its once-a-second native `get_inventory()` read for b
 
 Acceptance cases are written for exact native slot projections, an incomplete source, rollover and sequence replay, expiry, empty bags, stale reports and access revocation. In the final pass, start an isolated schema 112 upgrade and restore, then compare the Blade’s bag and equipment with a disposable inventory change. Record the delay from the native change to the open Inventory screen and compare the resulting search, item card and Stall Inventory read. Recheck the original slot contents and verify that PartyStats, command validation and public link payloads continue to follow the regular report. Reopen the reference for an equivalent inventory change when there is a safe fixture.
 
+#### Focused live party markers — 2026-12-02
+
+The scoped telemetry stream now carries the focused reporter’s observed party positions from the same native `get_party()` read as party size. The publisher samples about once a second and uses the existing region rules. The focused map uses the fresh marker list, including an empty one, and falls back to the regular nearby frame when no fresh list is available. Saved-group radar keeps its per-reporter source and demand cadence. [phBot party source and live contract](docs/api.md#live-measurements)
+
+Adapter and API regressions cover spawned and unspawned members, an outdoor section boundary, absent sources, invalid and replayed observations, a party-only WebSocket update, clearing the last marker, and grant loss. In the final pass, watch a party member without a Sroster publisher move and leave range between full reports, measure the visible interval in both dashboards, and verify the Party toggle, roster duplicate suppression, cave transitions, group radar and grant revocation while the map remains open.
+
 #### Map controls and events in the saved language — 2026-12-01
 
 The World map, character map and roster Live panel now use the saved language for focus, layers, pan and zoom, marker labels, waypoints, event filters, report ages and draft recovery. The World map guide also follows the saved language. Character, zone, player, monster and item names retain their native text. Coordinate readouts label the axes and use local decimal formatting. Map and event requests continue to use exact native region IDs and the existing numerics. [Map API](docs/api.md#private-2d-map)

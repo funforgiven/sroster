@@ -63,6 +63,7 @@ export function useMapPositions(server: string, scope: string | null, enabled: b
   const animation = display.key === key ? display.positions : empty;
   return {
     targets,
+    party: (id: number) => key ? frames.get(id)?.party : undefined,
     visual(id: number) {
       const target = targets.get(id);
       const point = animation.get(id);
