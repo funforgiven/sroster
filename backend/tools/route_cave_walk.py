@@ -23,6 +23,7 @@ from route_walk import (
     inline_portals,
     interpolate,
     same_edge,
+    touches_gate_rim,
     triangle_height,
 )
 
@@ -139,6 +140,7 @@ class WalkingDungeon:
             self.xy_bounds[index] = min(xs), min(ys), max(xs), max(ys)
         self.obstacles = {room: tuple(box for box in obstacles if box.overlaps(bounds))
                           for room, bounds in self.xy_bounds.items()}
+        self.gate_rim = tuple(edge for room in self.objects.values() for edge in room.gate_rim)
 
     @property
     def incomplete(self):
@@ -178,6 +180,8 @@ class WalkingDungeon:
             return "unavailable"
         if any(box.intersects(start, end) for room in rooms for box in self.obstacles[room]):
             return "unavailable"
+        if touches_gate_rim(self.gate_rim, start[:2], end[:2], lambda at: interpolate(start, end, at)[2]):
+            return "blocked"
         return "walkable"
 
     @lru_cache(maxsize=256)

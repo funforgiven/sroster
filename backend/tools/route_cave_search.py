@@ -34,7 +34,7 @@ class CaveRouteSearch(ItinerarySearch):
                 status = walking.handoff(rooms, depart.point.position, arrive.point.position)
                 if status == "walkable":
                     hops[depart].append(arrive)
-                else:
+                elif status == "unavailable":
                     self.incomplete = True
         detours = tuple(site for obstacle in walking.obstacles[face.placement]
                        for point in obstacle.footprint(CORNER_CLEARANCE)

@@ -562,6 +562,8 @@ The private worker’s `--cave` mode searches a single enabled dungeon through o
 
 An event rim must form a closed loop with usable native triangles on opposite sides. The importer keeps only directions that enter the loop and that the native edge flags permit. It projects an approach and trigger point using the owning outdoor object or registered cave room. The output uses exact phBot region and height. An outdoor occurrence uses its owner section’s placement when available, or consistent observations from its neighboring copies. Independent qualifying placements for the same event stay available. Undefined geometry, ambiguous neighboring copies, and the absence of a known entry direction leave an occurrence unavailable.
 
+Outdoor and cave walking checks keep tagged inline `GATE_` entry edges out of the ordinary walk graph. The collision mesh supplies the native event name and edge. The walk check treats it as a possible transition in either direction because the geometry alone cannot establish which teleport the server will apply. It checks direct segments and surface handoffs, including a waypoint on the rim, within the normal walk step height. The name prefix alone never supplies a destination. This protection also applies when the private Media teleport catalog is absent.
+
 The private v1 catalog supplies event crossing geometry. A complete route edge still needs the matching directed teleport record, fare, restrictions, arrival and confirmed phBot traversal behavior. Ordinary teleporter boarding and walk-on events have distinct native sources. [phBot script commands](https://guide.phbot.org/phbot/script-commands) · [phBot route generation](https://plugins.phbot.org/phbot-api/paths)
 
 ### Native cave teleport catalog

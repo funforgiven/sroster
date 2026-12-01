@@ -1,11 +1,12 @@
 """Probe outdoor walking surfaces and directed seams from local client data."""
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import json
 import math
 from pathlib import Path
 
+from route_events import gate_entry_index
 from route_objects import NO_CELL, ObjectCatalog, ObjectMesh
 from route_terrain import (
     BLOCK_SOURCE_TO_TARGET,
@@ -58,6 +59,12 @@ class Portal:
 class ProjectedObject:
     vertices: tuple[XYZ, ...]
     mesh: ObjectMesh
+    gate_rim: tuple[tuple[XYZ, XYZ], ...] = field(init=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, "gate_rim", tuple(
+            self.segment(edge) for edge in self.mesh.inline if gate_entry_index(self.mesh, edge) is not None
+        ))
 
     def triangle(self, index):
         return tuple(self.vertices[i] for i in self.mesh.triangles[index].vertices)
@@ -149,6 +156,45 @@ def segment_crossing(start, end, a, b):
     return (ratio, edge_ratio, from_side) if 0 <= edge_ratio <= 1 else None
 
 
+def on_segment_ratio(point, start, end):
+    axis = 0 if abs(end[0] - start[0]) > abs(end[1] - start[1]) else 1
+    delta = end[axis] - start[axis]
+    if abs(delta) <= EPSILON:
+        return 0.0 if math.dist(point[:2], start[:2]) <= EPSILON else None
+    ratio = (point[axis] - start[axis]) / delta
+    if 0 <= ratio <= 1 and math.dist(point[:2], interpolate(start[:2], end[:2], ratio)) <= EPSILON:
+        return ratio
+    return None
+
+
+def rim_contacts(start, end, a, b):
+    if crossing := segment_crossing(start, end, a, b):
+        yield crossing[:2]
+        return
+    # Reject waypoints on the boundary and collinear traversal as well as
+    # transverse crossings. Splitting a segment at the rim cannot bypass it.
+    for at, point in ((0.0, start), (1.0, end)):
+        if (edge_at := on_segment_ratio(point, a, b)) is not None:
+            yield at, edge_at
+    for edge_at, point in ((0.0, a), (1.0, b)):
+        if (at := on_segment_ratio(point, start, end)) is not None:
+            yield at, edge_at
+
+
+def touches_gate_rim(rim, start, end, height_at):
+    for a, b in rim:
+        low, high = math.inf, -math.inf
+        for at, edge_at in rim_contacts(start, end, a, b):
+            foot = height_at(at)
+            if foot is None:
+                continue
+            gap = interpolate(a, b, edge_at)[2] - foot
+            low, high = min(low, gap), max(high, gap)
+            if low <= MAX_STEP_HEIGHT and high >= -MAX_STEP_HEIGHT:
+                return True
+    return False
+
+
 def edge_leaves_triangle(edge, triangle, side):
     a, b = edge
     interior = max((cross(a, b, point) for point in triangle), key=abs)
@@ -178,6 +224,8 @@ def inline_portals(index, obj):
         if target == NO_CELL or source == target or edge.flags & UNDERPASS:
             continue
         if not all(obj.uses_edge(cell, edge) for cell in (source, target)):
+            continue
+        if gate_entry_index(obj.mesh, edge) is not None:
             continue
         segment = obj.segment(edge)
         if edge_permits(edge.flags, leaving=True):
@@ -279,6 +327,8 @@ class WalkingSection:
         return "walkable"
 
     def wall_crossed(self, obj, standing_on, start, end, height_at):
+        if touches_gate_rim(obj.gate_rim, start, end, height_at):
+            return True
         for edges, outline in ((obj.mesh.outline, True), (obj.mesh.inline, False)):
             for edge in edges:
                 flags = edge.flags

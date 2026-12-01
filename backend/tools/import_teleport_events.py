@@ -13,17 +13,14 @@ from client_textures import atomic_write
 from import_job_ferries import native_rows
 from route_cave_walk import center
 from route_dungeon import MAX_DUNGEON_BYTES, decode_dungeon, dungeon_paths
+from route_events import GATE_CODE, gate_entry_index
 from route_objects import NO_CELL, ObjectCatalog, bounded_read
 from route_search import WorldPoint
-from route_terrain import LOCAL, read_section
+from route_terrain import read_section
 from route_walk import EPSILON, ProjectedObject, cross, edge_permits, interpolate
 
 
-GATE_CODE = re.compile(r"GATE_[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*")
 SECTION_FILE = re.compile(r"nv_([0-9a-f]{4})\.nvm")
-EVENT_INDEX = 0x3F
-ON_ENTER = 0x40
-EVENT_FLAGS = 0xC0
 ENTRY_INSET = 2.0
 
 
@@ -115,11 +112,8 @@ def event_crossings(mesh, zones):
     names = tuple(zones.get(name.casefold()) for name in mesh.events)
     by_event = defaultdict(list)
     for edge in mesh.inline:
-        tag = edge.event
-        if tag is None or tag & EVENT_FLAGS != ON_ENTER or not edge.flags & LOCAL:
-            continue
-        index = tag & EVENT_INDEX
-        if index < len(names) and names[index] is not None:
+        index = gate_entry_index(mesh, edge)
+        if index is not None and names[index] is not None:
             by_event[index].append(edge)
     obj = ProjectedObject(mesh.vertices, mesh)
     for index, edges in by_event.items():

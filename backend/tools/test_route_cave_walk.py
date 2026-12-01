@@ -1,3 +1,4 @@
+from dataclasses import replace
 from math import pi
 from pathlib import PurePosixPath
 import unittest
@@ -9,7 +10,7 @@ from route_dungeon import Block, CollisionObject, Dungeon
 from route_objects import NO_CELL, ObjectEdge, ObjectMesh, OutlineGrid, Triangle
 from route_regions import RegionalRouteSearch
 from route_search import RouteSearch, WorldPoint
-from route_terrain import BLOCK_SOURCE_TO_TARGET, GLOBAL
+from route_terrain import BLOCK_SOURCE_TO_TARGET, GLOBAL, LOCAL
 from route_walk import Face
 from test_route_walk import section
 
@@ -61,6 +62,23 @@ class CaveWalkTests(unittest.TestCase):
         self.assertEqual(cave.direct_leg(Face(0, 0), (80, 20), (95, 20)), "unavailable")
         self.assertEqual(cave.direct_leg(Face(0, 0), (80, 50), (95, 50)), "walkable")
         self.assertEqual(cave.direct_leg(Face(0, 2), (80, 20), (95, 20)), "walkable")
+
+    def test_cave_walk_avoids_a_gate_rim_at_its_own_height(self):
+        catalog = Catalog()
+        vertices = ((0, 0, 0), (100, 0, 0), (100, 100, 0), (0, 100, 0))
+        gate = replace(catalog.meshes["a.bsr"], vertices=vertices,
+                       triangles=(Triangle((0, 1, 2), 0, None), Triangle((0, 2, 3), 0, None)),
+                       inline=(ObjectEdge((0, 2), (0, 1), LOCAL, 0x40),), events=("gate_cave",))
+        catalog.meshes["a.bsr"] = gate
+        # An independent floor at the same XY has no event rim.
+        catalog.meshes["upper.bsr"] = replace(gate, inline=())
+        native = dungeon()
+        upper = replace(native.blocks[2], asset=PurePosixPath("upper.bsr"))
+        cave = WalkingDungeon(replace(native, blocks=(*native.blocks[:2], upper)), catalog)
+        self.assertEqual(len(cave.portals(0)[0]), 1)
+        self.assertEqual(cave.handoff((0,), (60, 30, 0), (30, 60, 0)), "blocked")
+        self.assertEqual(cave.direct_leg(Face(0, 0), (60, 30), (50, 50)), "blocked")
+        self.assertEqual(cave.handoff((2,), (60, 30, 140), (30, 60, 140)), "walkable")
 
     def test_rotates_a_door_box_and_leaves_adjacent_motion_clear(self):
         door = Obstacle((90, 20, 50), pi / 2, (1, 1, 1), ((0, -10, -50), (0, 10, 25)))

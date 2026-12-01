@@ -2,7 +2,7 @@ from dataclasses import replace
 import unittest
 
 from route_objects import NO_CELL, ObjectEdge, ObjectMesh, OutlineGrid, Triangle
-from route_terrain import Cell, Placement, Section
+from route_terrain import LOCAL, Cell, Placement, Section
 from route_walk import Face, WalkingSection, grid_intervals, terrain_height
 
 
@@ -104,3 +104,24 @@ class OutdoorWalkingTests(unittest.TestCase):
                       triangles=((0, 1, 2), (1, 3, 2)), inline=[edge])
         walking = WalkingSection(section([placement(8)]), Catalog({8: stairs}))
         self.assertEqual([(p.source, p.destination) for p in walking.object_portals()], [(Face(1, 0), Face(0, 0))])
+
+    def test_gate_entry_seam_cannot_be_used_as_an_ordinary_walk(self):
+        edge = ObjectEdge((1, 2), (0, 1), LOCAL, 0x40)
+        native = section([placement(5)])
+        floor = mesh(((10, 10, 0), (40, 10, 0), (10, 40, 0), (40, 40, 0)),
+                     triangles=((0, 1, 2), (1, 3, 2)), inline=[edge])
+        gate = replace(floor, events=("gate_dungeon_sample",))
+        walking = WalkingSection(native, Catalog({5: gate}))
+        self.assertEqual(list(walking.object_portals()), [])
+        self.assertEqual(walking.direct_leg(Face(0), (20, 20), (30, 30)), "blocked")
+        self.assertEqual(walking.direct_leg(Face(0), (25, 25), (25, 25)), "blocked")
+        self.assertEqual(walking.direct_leg(Face(0), (20, 30), (30, 20)), "blocked")
+        self.assertEqual(walking.direct_leg(Face(0), (20, 20), (23, 23)), "walkable")
+        self.assertEqual(walking.handoff_leg(0, (20, 20, 0), (30, 30, 0)), "blocked")
+        self.assertEqual(walking.handoff_leg(0, (20, 20, 40), (30, 30, 40)), "walkable")
+        for unqualified in (replace(gate, events=("OTHER_EVENT",)),
+                            replace(gate, inline=(replace(edge, event=0x80),)),
+                            replace(gate, inline=(replace(edge, event=0x41),))):
+            other = WalkingSection(native, Catalog({5: unqualified}))
+            self.assertEqual(len(list(other.object_portals())), 2)
+            self.assertEqual(other.direct_leg(Face(0), (20, 20), (30, 30)), "walkable")

@@ -12,8 +12,9 @@ import sqlite3
 from client_textures import atomic_write
 from import_job_ferries import native_rows
 from import_outdoor_teleports import catalog_stations, client_buildings, client_destinations, outdoor_point, qualified_links
-from import_teleport_events import ENTRY_INSET, GATE_CODE
+from import_teleport_events import ENTRY_INSET
 from route_dungeon import CAVE_BIT
+from route_events import GATE_CODE
 from route_objects import bounded_read
 from route_search import WorldPoint, manifest_point
 

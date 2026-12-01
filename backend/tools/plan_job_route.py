@@ -8,10 +8,10 @@ from pathlib import Path
 from import_cave_teleports import KIND as CAVE_TELEPORTS, read_crossing
 from import_job_ferries import FERRY_CODE, MAX_NATIVE_ID, native_id
 from import_outdoor_teleports import GATE_CODE
-from import_teleport_events import GATE_CODE as REGIONAL_GATE_CODE
 from route_cave_search import CaveRouteSearch
 from route_cave_walk import WalkingDungeon
 from route_dungeon import CAVE_BIT, read_dungeon
+from route_events import GATE_CODE as REGIONAL_GATE_CODE
 from route_objects import ObjectCatalog
 from route_regions import RegionalRouteSearch
 from route_search import TELEPORT_WAIT_MS, RouteSearch, Teleport, WorldPoint, manifest_point

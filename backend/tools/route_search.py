@@ -198,6 +198,8 @@ def detour_sites(walking, face):
     points = set()
     for index in nearby:
         if (obj := walking.objects.get(index)) is not None:
+            points.update(p[:2] for edge in obj.gate_rim for p in edge
+                          if left <= p[0] <= right and bottom <= p[1] <= top)
             for edge in chain(obj.mesh.outline, obj.mesh.inline):
                 if edge.flags & 0xF3:
                     points.update(p[:2] for p in obj.segment(edge)
