@@ -136,7 +136,7 @@ async fn stall_privacy_consent_and_scope_follow_the_current_character() {
     assert_eq!(t.get(STALL, "").await.0, 401);
     assert_eq!(
         t.get(MARKET, "").await.1,
-        json!({"servers":[],"server":null,"listings":[],"next":null})
+        json!({"servers":[],"server":null,"listings":[],"next":null,"listed_count":0,"matching_count":0})
     );
     assert_eq!(t.consent(&t.friend, "fixture-csrf", 0, true).await, 404);
     t.sql("UPDATE sroster_friendgrant SET access='play'").await;
@@ -148,13 +148,17 @@ async fn stall_privacy_consent_and_scope_follow_the_current_character() {
     assert_eq!(status, 200);
     assert_eq!(
         result,
-        json!({"server":"Legion","servers":["Legion"],"next":null,"listings":[{
+        json!({"server":"Legion","servers":["Legion"],"next":null,"listed_count":1,"matching_count":1,"listings":[{
         "name":"Épée","category":"weapons","quantity":7,"unit_gold":75,"seller":"Blade"}]})
     );
     t.sql("DELETE FROM sroster_friendgrant").await;
     assert_eq!(t.get(STALL, &t.friend).await.0, 404);
     assert_eq!(t.consent(&t.owner, "fixture-csrf", 1, false).await, 204);
-    assert_eq!(t.get(MARKET, "").await.1["listings"], json!([]));
+    let withdrawn = t.get("/api/public/market?server=Legion&q=%C3%A9P%C3%89", "").await.1;
+    assert_eq!(withdrawn["server"], "Legion");
+    assert_eq!(withdrawn["listings"], json!([]));
+    assert_eq!(withdrawn["listed_count"], 0);
+    assert_eq!(withdrawn["matching_count"], 0);
     assert_eq!(t.consent(&t.owner, "fixture-csrf", 2, true).await, 204);
     t.sql(
         "INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES(1,'Legion',777,1);
@@ -235,11 +239,15 @@ async fn anonymous_market_sorts_filters_and_paginates() {
     assert_eq!(status, 200);
     assert_eq!(page["listings"].as_array().unwrap().len(), 50);
     assert_eq!(page["next"], 50);
+    assert_eq!(page["listed_count"], 54);
+    assert_eq!(page["matching_count"], 52);
     assert_eq!(page["listings"][0]["name"], "Item 51");
     assert_eq!(page["listings"][49]["name"], "Item 02");
     let last = browse("category=other&offset=50").await.1;
     assert_eq!(last["listings"].as_array().unwrap().len(), 2);
     assert_eq!(last["next"], Value::Null);
+    assert_eq!(last["listed_count"], 54);
+    assert_eq!(last["matching_count"], 52);
     assert_eq!(
         browse("category=other&sort=dearest").await.1["listings"][0]["name"],
         "Item 00"
@@ -255,8 +263,18 @@ async fn anonymous_market_sorts_filters_and_paginates() {
             .len(),
         1
     );
-    assert_eq!(browse("server=Other").await.1["listings"], json!([]));
-    assert_eq!(browse("category=weapons").await.1["listings"], json!([]));
+    for (query, listed, matching) in [
+        ("server=Other&q=Item", 0, 0),
+        ("category=weapons", 54, 0),
+        ("q=%20nonexistent%20", 54, 0),
+        ("category=other&offset=100", 54, 52),
+    ] {
+        let (status, result) = browse(query).await;
+        assert_eq!(status, 200);
+        assert_eq!(result["listings"], json!([]));
+        assert_eq!(result["listed_count"], listed);
+        assert_eq!(result["matching_count"], matching);
+    }
     assert_eq!(browse("category=invalid").await.0, 400);
     assert_eq!(browse("sort=invalid").await.0, 400);
 }

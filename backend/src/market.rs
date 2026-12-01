@@ -154,6 +154,9 @@ pub struct Browse {
     sort: Option<String>,
     offset: Option<u32>,
 }
+
+const MARKET_MATCH: &str = "(?2='all' OR i.category=?2) AND instr(i.search_name,?3)>0";
+
 pub async fn browse(State(app): State<App>, Query(filter): Query<Browse>) -> Result<Json<Value>> {
     let search = filter.q.unwrap_or_default();
     let category = filter.category.unwrap_or_else(|| "all".into());
@@ -172,22 +175,38 @@ pub async fn browse(State(app): State<App>, Query(filter): Query<Browse>) -> Res
     };
     let offset = filter.offset.unwrap_or(0);
     app.db(move |db| {
-        let tx = db.transaction()?;
-        let servers = tx.prepare("SELECT DISTINCT server FROM public_stalls ORDER BY server COLLATE NOCASE,server")?
-            .query_map([], |r| r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let server = filter.server.or_else(|| servers.first().cloned());
-        let mut stmt = tx.prepare(&format!(
-            "SELECT s.seller,i.name,i.category,i.quantity,i.unit_gold FROM public_stalls s
-             JOIN stall_items i ON i.character=s.character WHERE s.server=?1 AND (?2='all' OR i.category=?2)
-             AND instr(i.search_name,?3)>0 ORDER BY {order},s.seller COLLATE NOCASE,s.character,i.slot LIMIT 51 OFFSET ?4"
-        ))?;
-        let mut listings = stmt.query_map(params![server, category, search.trim().to_lowercase(), offset], |r| Ok(json!({
-            "seller": r.get::<_,String>(0)?, "name": r.get::<_,String>(1)?, "category": r.get::<_,String>(2)?,
-            "quantity": r.get::<_,u32>(3)?, "unit_gold": r.get::<_,i64>(4)?,
-        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let search = search.trim().to_lowercase();
+        // The view checks freshness using unixepoch(). Keep the counts and page in
+        // the same statement so a stall cannot age out between the observations.
+        let (servers, server, listed_count, matching_count, page): (String, Option<String>, u64, u64, String) = db.query_row(
+            &format!("WITH servers AS (
+                SELECT DISTINCT server FROM public_stalls ORDER BY server COLLATE NOCASE,server
+             ), selection AS (
+                SELECT coalesce(?1,(SELECT server FROM servers LIMIT 1)) AS server
+             ), stock AS (
+                SELECT s.seller,i.character,i.slot,i.name,i.search_name,i.category,i.quantity,i.unit_gold
+                FROM public_stalls s JOIN stall_items i ON i.character=s.character
+                WHERE s.server=(SELECT server FROM selection)
+             ), totals AS (
+                SELECT count(*) AS listed,count(*) FILTER (WHERE {MARKET_MATCH}) AS matching FROM stock i
+             ), page AS (
+                SELECT i.seller,i.name,i.category,i.quantity,i.unit_gold FROM stock i WHERE {MARKET_MATCH}
+                ORDER BY {order},i.seller COLLATE NOCASE,i.character,i.slot LIMIT 51 OFFSET ?4
+             )
+             SELECT (SELECT json_group_array(server) FROM servers),selection.server,totals.listed,totals.matching,
+                (SELECT json_group_array(json_object('seller',seller,'name',name,'category',category,
+                    'quantity',quantity,'unit_gold',unit_gold)) FROM page)
+             FROM selection CROSS JOIN totals"),
+            params![filter.server, category, search, offset],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
+        let unavailable = |_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Market listings unavailable.");
+        let servers: Vec<String> = serde_json::from_str(&servers).map_err(unavailable)?;
+        let mut listings: Vec<Value> = serde_json::from_str(&page).map_err(unavailable)?;
         let next = (listings.len() > 50).then(|| u64::from(offset) + 50);
         listings.truncate(50);
-        Ok(Json(json!({"servers": servers, "server": server, "listings": listings, "next": next})))
+        Ok(Json(json!({"servers": servers, "server": server, "listings": listings, "next": next,
+            "listed_count": listed_count, "matching_count": matching_count})))
     }).await
 }
 

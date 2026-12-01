@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./lib/api";
 import { useParty } from "./lib/party";
@@ -6,12 +6,17 @@ import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
 import { ItemCard } from "./item-card";
 import { PageTour } from "./guided-tours";
+import { historyItemCopy } from "./lib/history-copy";
+import { useCopy, useLocale } from "./lib/locale";
+import { marketCopy, marketEmptyState } from "./lib/market-copy";
 
 import {
   itemCategories as groups,
   type ItemCategory as Category,
 } from "./lib/item-categories";
 
+const sorts = ["cheapest", "dearest", "name"] as const;
+type Sort = (typeof sorts)[number];
 type Item = {
   name: string;
   category: Exclude<Category, "all">;
@@ -24,41 +29,53 @@ type Catalog = {
   servers: string[];
   listings: Listing[];
   next: number | null;
+  listed_count?: number;
+  matching_count?: number;
 };
 
 export default function Market() {
+  const t = useCopy(marketCopy);
+  const categoryName = useCopy(historyItemCopy);
+  const locale = useLocale();
   const session = useSession();
+  const ownServers = useParty();
   const [server, setServer] = useState("");
   const [category, setCategory] = useState<Category>("all");
-  const [sort, setSort] = useState("cheapest");
+  const [sort, setSort] = useState<Sort>("cheapest");
   const [text, setText] = useState("");
   const [term, setTerm] = useState("");
   const [offset, setOffset] = useState(0);
+  const roster = session.data?.user && !ownServers.isError ? ownServers.data?.members ?? [] : [];
+  const home = roster.find((member) => member.access === "owner")?.server ?? roster[0]?.server;
+  const requestedServer = server || home;
   const params = new URLSearchParams({
     category,
     sort,
     q: term,
     offset: String(offset),
   });
-  if (server) params.set("server", server);
+  if (requestedServer) params.set("server", requestedServer);
   const query = useQuery({
-    queryKey: ["public-market", server, category, sort, term, offset],
-    queryFn: () =>
-      api<Catalog>("/api/public/market?" + params, { credentials: "omit" }),
+    queryKey: ["public-market", requestedServer ?? "", category, sort, term, offset],
+    queryFn: ({ signal }) =>
+      api<Catalog>("/api/public/market?" + params, { credentials: "omit", signal }),
     refetchInterval: 5000,
   });
-  const ownServers = useParty();
+  const listed = requestedServer || query.data?.server || "";
+  const defaultsReady = session.isFetched && (!session.data?.user || !ownServers.isPending);
+  useEffect(() => {
+    if (defaultsReady && !server && listed) setServer(listed);
+  }, [defaultsReady, listed, server]);
+
   const options = [
     ...new Set([
       ...(query.data?.servers ?? []),
-      ...(session.data?.user
-        ? (ownServers.data?.members.map((c) => c.server) ?? [])
-        : []),
-      ...(server ? [server] : []),
+      ...roster.map((character) => character.server),
+      ...(listed ? [listed] : []),
     ]),
   ].sort();
-  // An empty market may still have an authenticated player's home server.
-  const listed = query.data?.server ?? server;
+  const empty = marketEmptyState(query.data?.listed_count, query.data?.matching_count, offset,
+    Boolean(term) || category !== "all");
   function search(e: FormEvent) {
     e.preventDefault();
     setTerm(text.trim());
@@ -66,79 +83,59 @@ export default function Market() {
   }
   return (
     <>
-      <h1>Market</h1>
+      <h1>{t("title")}</h1>
       <PageTour tour="market" />
-      <p>Items for sale in open stalls their owners have shared.</p>
-      <form className="panel actions" onSubmit={search}>
-        <label>
-          Server{" "}
-          <select
-            value={listed ?? ""}
-            onChange={(e) => {
-              setServer(e.target.value);
+      <p>{t("help")}</p>
+      <form className="panel stack" onSubmit={search}>
+        <div className="actions">
+          <label>{t("server")}{" "}
+            <select value={listed} onChange={(event) => {
+              setServer(event.target.value);
               setOffset(0);
-            }}
-          >
-            {!listed && <option value="">Choose a server</option>}
-            {options.map((s) => (
-              <option key={s}>{s}</option>
+            }}>
+              {!listed && <option value="">{t("chooseServer")}</option>}
+              {options.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>
+          <label>{t("item")}{" "}
+            <input type="search" maxLength={120} value={text} onChange={(event) => setText(event.target.value)} />
+          </label>
+          <Button type="submit">{t("search")}</Button>
+        </div>
+        <div className="actions">
+          <div className="actions" role="group" aria-label={t("category")}>
+            {(Object.keys(groups) as Category[]).map((value) => (
+              <Button key={value} type="button" variant={category === value ? "default" : "outline"}
+                aria-pressed={category === value} onClick={() => {
+                  setCategory(value);
+                  setOffset(0);
+                }}>{categoryName(value)}</Button>
             ))}
-          </select>
-        </label>
-        <label>
-          Item{" "}
-          <input
-            type="search"
-            maxLength={120}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-        </label>
-        <Button type="submit">Search</Button>
-        <label>
-          Sort{" "}
-          <select
-            value={sort}
-            onChange={(e) => {
-              setSort(e.target.value);
+          </div>
+          <label>{t("sort")}{" "}
+            <select value={sort} onChange={(event) => {
+              setSort(event.target.value as Sort);
               setOffset(0);
-            }}
-          >
-            <option value="cheapest">Cheapest</option>
-            <option value="dearest">Dearest</option>
-            <option value="name">By name</option>
-          </select>
-        </label>
+            }}>
+              {sorts.map((value) => <option key={value} value={value}>{t(value)}</option>)}
+            </select>
+          </label>
+        </div>
       </form>
-      <div className="actions" role="group" aria-label="Item category">
-        {(Object.keys(groups) as Category[]).map((c) => (
-          <Button
-            key={c}
-            variant={category === c ? "default" : "outline"}
-            aria-pressed={category === c}
-            onClick={() => {
-              setCategory(c);
-              setOffset(0);
-            }}
-          >
-            {groups[c]}
-          </Button>
-        ))}
-      </div>
       {query.error ? (
-        <p role="alert">{query.error.message}</p>
+        <p role="alert" lang="en">{query.error.message}</p>
       ) : !query.data ? (
-        <p role="status">Loading market…</p>
+        <p role="status">{t("loading")}</p>
       ) : query.data.listings.length ? (
         <div className="panel table-scroll">
           <table>
             <thead>
               <tr>
-                <th>Item</th>
-                <th>Category</th>
-                <th>Seller</th>
-                <th>Quantity</th>
-                <th>Gold per item</th>
+                <th scope="col">{t("item")}</th>
+                <th scope="col">{t("category")}</th>
+                <th scope="col">{t("seller")}</th>
+                <th scope="col">{t("quantity")}</th>
+                <th scope="col">{t("price")}</th>
               </tr>
             </thead>
             <tbody>
@@ -147,37 +144,36 @@ export default function Market() {
                   <td>
                     <ItemCard item={item} />
                   </td>
-                  <td>{groups[item.category]}</td>
+                  <td>{categoryName(item.category)}</td>
                   <td>{item.seller}</td>
-                  <td>{item.quantity.toLocaleString()}</td>
-                  <td>{item.unit_gold.toLocaleString()}</td>
+                  <td>{item.quantity.toLocaleString(locale)}</td>
+                  <td>{item.unit_gold.toLocaleString(locale)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ) : (
-        <p>
-          {term || category !== "all"
-            ? "No matching items."
-            : "No open stall listings" + (listed ? " on " + listed : "") + "."}
+        <p role="status">
+          {empty === "page" ? t("pageChanged") : empty === "filter" ? t("noMatches")
+            : listed ? t("noServerListings", { server: listed }) : t("noListings")}
         </p>
       )}
       {(offset > 0 || query.data?.next != null) && (
-        <nav className="actions" aria-label="Market pages">
+        <nav className="actions" aria-label={t("pages")}>
           <Button
             variant="outline"
             disabled={!offset}
             onClick={() => setOffset(Math.max(0, offset - 50))}
           >
-            Previous
+            {t("previous")}
           </Button>
           <Button
             variant="outline"
             disabled={query.data?.next == null}
             onClick={() => setOffset(query.data!.next!)}
           >
-            Next
+            {t("next")}
           </Button>
         </nav>
       )}

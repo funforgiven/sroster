@@ -18,6 +18,7 @@ import { dailyCopy, goldHistoryCopy, guildStorageCopy } from "../src/lib/history
 import { inventoryCopy } from "../src/lib/inventory-copy.ts";
 import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.ts";
 import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
+import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
 import { statisticsCopy } from "../src/lib/statistics-copy.ts";
 import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-format.ts";
 
@@ -54,7 +55,7 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
     chatCopy, chatCategoryCopy, chatReceiptCopy, itemPictureCopy,
     alertCopy, alertGroupCopy, alertGuideCopy, alertKindCopy, quietHoursCopy,
     deliveryCopy, deliveryStateCopy, discordCopy, pushCopy, expiryWarningCopy,
-    goldComponentHelp, goldPreferencesCopy]) {
+    goldComponentHelp, goldPreferencesCopy, marketCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {
@@ -157,6 +158,18 @@ test("Gold preferences preserve native names in the character picker label", () 
   assert.equal(t("selected", { count: "2" }), "2 Charaktere");
   assert.equal(t("chooseExclusions", { selection: "Bard $& {selection} · Legion" }),
     "Wähle auszuschließende Charaktere. Aktuelle Auswahl ist Bard $& {selection} · Legion.");
+});
+
+test("Market distinguishes an empty server, excluded matches and an emptied page", () => {
+  assert.equal(marketEmptyState(0, 0, 0, true), "server");
+  assert.equal(marketEmptyState(12, 0, 0, true), "filter");
+  assert.equal(marketEmptyState(12, 0, 50, true), "filter");
+  assert.equal(marketEmptyState(12, 2, 50, true), "page");
+  assert.equal(marketEmptyState(undefined, undefined, 0, false), "server");
+  assert.equal(marketEmptyState(undefined, undefined, 0, true), "filter");
+  const t = copyFor(marketCopy, "tr");
+  assert.equal(t("noServerListings", { server: "Realm $& {server}" }),
+    "Realm $& {server} sunucusunda açık tezgâh ilanı yok.");
 });
 
 test("Statistics format preserves the API percentage unit, observed zero, and missing values", () => {
