@@ -108,8 +108,10 @@ Preserve the native paths and use the export for the exact server. The inspector
 To enable **Walking** in the cave waypoint editor, import the matching cave catalog and add its absolute path as `caves` in the server’s route dataset. Keep its `client_assets` pointed at the same export. A cave-only dataset can omit the outdoor object index and ferry catalog. [Cave waypoint API](docs/api.md#cave-waypoint-calculations)
 
 ```sh
-python backend/tools/import_cave_routes.py --server Legion --source /path/to/exported-Data --destination .local/routes/Legion-caves.json
+python backend/tools/import_cave_routes.py --server Legion --source /path/to/exported-Data --catalog /path/to/Legion.db3 --destination .local/routes/Legion-caves.json
 ```
+
+The optional `--catalog` reads area names from the matching server’s phBot Data database. Reimport to add names to an existing geometry manifest. Regions with unavailable names display their numeric ID in the waypoint picker.
 
 With the room assets exported at their original paths, use the cave walking probe to inspect height-qualified point candidates and direct legs. Supply the dungeon’s local X, Y and height in native tenths, before applying the phBot region offset. The result reports rooms with unresolved geometry or links.
 
@@ -135,7 +137,7 @@ Join the cave and walk-on event catalogs with the matching phBot database to pre
 python backend/tools/import_cave_teleports.py --server Legion --catalog /path/to/Legion.db3 --source /path/to/exported-textdata --caves .local/routes/Legion-caves.json --events .local/routes/Legion-teleport-events.json --destination .local/routes/Legion-cave-teleports.json
 ```
 
-Add the result’s absolute path as `cave_teleports` beside `caves` and restart the API. Choose **Allow teleports** in the waypoint editor to select the area for each point. Use the phBot coordinates for that area and enter the height when choosing a specific floor. The editor offers cave regions from the available named links. [Regional waypoint API](docs/api.md#regional-waypoint-calculations)
+Add the result’s absolute path as `cave_teleports` beside `caves` and restart the API. Choose **Allow teleports** in the waypoint editor to select the area for each point. Use the phBot coordinates for that area and enter the height when choosing a specific floor. The editor offers the current area and the cave regions represented in the available named links. [Regional waypoint API](docs/api.md#regional-waypoint-calculations)
 
 Pass that file as `--regional` to the route worker for an offline itinerary across named gates. Each `--start`, `--stop` and `--end` takes a decimal region followed by `X Y [Z]`, using the phBot coordinates for that region. Add `--outdoor-network` with the outdoor teleport catalog to include its eligible links. The existing level and transport options apply to both catalogs. [Regional route worker](docs/api.md#private-regional-route-worker)
 

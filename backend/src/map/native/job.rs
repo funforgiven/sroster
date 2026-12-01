@@ -51,6 +51,15 @@ struct CaveManifest {
     server: String,
     locale: String,
     regions: Vec<u16>,
+    #[serde(default)]
+    labels: Vec<CaveLabel>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaveLabel {
+    region: u16,
+    name: String,
 }
 
 #[derive(Default, Serialize)]
@@ -145,7 +154,6 @@ struct TeleportQuote {
 struct TeleportCatalog {
     path: PathBuf,
     quotes: BTreeMap<String, BTreeMap<String, TeleportQuote>>,
-    named_caves: BTreeMap<u16, BTreeSet<String>>,
 }
 
 struct Dataset {
@@ -153,7 +161,7 @@ struct Dataset {
     outdoor: bool,
     ferries: Option<TeleportCatalog>,
     teleports: Option<TeleportCatalog>,
-    caves: BTreeSet<u16>,
+    caves: BTreeMap<u16, Option<String>>,
     cave_teleports: Option<TeleportCatalog>,
 }
 
@@ -204,7 +212,7 @@ impl Dataset {
     }
 
     fn supports_region(&self, region: u16) -> bool {
-        if region >= 0x8000 { self.caves.contains(&region) } else { self.has_section(region) }
+        if region >= 0x8000 { self.caves.contains_key(&region) } else { self.has_section(region) }
     }
 
     fn regional_catalog(&self) -> Option<&TeleportCatalog> {
@@ -248,15 +256,21 @@ impl Dataset {
 }
 
 impl CaveManifest {
-    fn load(path: &Path, server: &str) -> anyhow::Result<BTreeSet<u16>> {
+    fn load(path: &Path, server: &str) -> anyhow::Result<BTreeMap<u16, Option<String>>> {
         ensure!(path.is_absolute(), "Use an absolute path for the cave manifest");
         let manifest: Self = read_json(path)?;
         ensure!(manifest.version == 1 && manifest.locale == "vSRO" && manifest.server == server,
             "The cave manifest must match its configured server");
         let count = manifest.regions.len();
-        let regions = manifest.regions.into_iter().collect::<BTreeSet<_>>();
-        ensure!(count > 0 && regions.len() == count && regions.iter().all(|&region| region >= 0x8000),
+        let mut regions = manifest.regions.into_iter().map(|region| (region, None)).collect::<BTreeMap<_, _>>();
+        ensure!(count > 0 && regions.len() == count && regions.keys().all(|&region| region >= 0x8000),
             "Invalid or duplicate cave region");
+        for entry in manifest.labels {
+            let name = regions.get_mut(&entry.region).context("Cave label needs qualified geometry")?;
+            ensure!(name.is_none() && entry.name.trim() == entry.name && label(&entry.name, 120),
+                "Invalid or duplicate cave label");
+            *name = Some(entry.name);
+        }
         Ok(regions)
     }
 }
@@ -292,7 +306,6 @@ impl TeleportCatalog {
         }
         let mut seen = BTreeSet::new();
         let mut quotes = BTreeMap::new();
-        let mut named_caves: BTreeMap<u16, BTreeSet<String>> = BTreeMap::new();
         for link in manifest.links {
             ensure!(link.source != link.destination && ids.contains_key(&link.source) && ids.contains_key(&link.destination)
                 && seen.insert((link.source, link.destination))
@@ -310,13 +323,6 @@ impl TeleportCatalog {
                     || source.boarding.as_ref().and_then(Destination::cave_region).is_some()
                     || source.crossings.iter().any(|event| event.approach.cave_region().is_some()),
                     "Cave teleport has no cave endpoint");
-                if let Some(boarding) = &source.boarding {
-                    for (point, name) in [(boarding, &source.name), (arrival, &target.name)] {
-                        if let Some(region) = point.cave_region() {
-                            named_caves.entry(region).or_default().insert(name.as_str().to_owned());
-                        }
-                    }
-                }
             }
             quotes.entry(source.code.clone()).or_insert_with(BTreeMap::new).insert(
                 target.code.clone(), TeleportQuote {
@@ -327,7 +333,7 @@ impl TeleportCatalog {
                 },
             );
         }
-        Ok(Self { path, quotes, named_caves })
+        Ok(Self { path, quotes })
     }
 
     fn link(&self, source: &str, target: &str, player: &TravelState) -> Option<&TeleportQuote> {
@@ -378,18 +384,19 @@ impl Planner {
         let Some(dataset) = self.datasets.get(&scope.server) else { return Capabilities::default() };
         let outdoor = start.cave_region().is_none() && dataset.has_section(start.region);
         let regional = dataset.regional_catalog().filter(|_| dataset.supports_region(start.region));
-        let connected: BTreeSet<_> = regional.into_iter().flat_map(|catalog| dataset.regional_links(catalog))
+        let mut connected: BTreeSet<_> = regional.into_iter().flat_map(|catalog| dataset.regional_links(catalog))
             .flatten().filter_map(Destination::cave_region).collect();
-        let cave_regions = regional.into_iter().flat_map(|catalog| &catalog.named_caves)
-            .filter(|entry| connected.contains(entry.0))
-            .map(|(&region, names)| CaveChoice { region,
-                name: names.iter().next().filter(|_| names.len() == 1).cloned() })
-            .collect();
+        if let Some(region) = start.cave_region().filter(|_| regional.is_some()) {
+            connected.insert(region);
+        }
+        let cave_regions = connected.into_iter().filter_map(|region| {
+            Some(CaveChoice { region, name: dataset.caves.get(&region)?.clone() })
+        }).collect();
         Capabilities {
             job_ferries: outdoor && dataset.ferries.is_some(),
             outdoor_walking: outdoor,
             outdoor_teleports: outdoor && dataset.teleports.is_some(),
-            cave_walking: dataset.caves.contains(&start.region),
+            cave_walking: dataset.caves.contains_key(&start.region),
             regional_teleports: regional.is_some(),
             cave_regions,
         }
@@ -406,7 +413,7 @@ impl Planner {
             });
         }
         if let Some(region) = start.cave_region() {
-            return mode == "walking" && itinerary.is_some() && dataset.caves.contains(&region)
+            return mode == "walking" && itinerary.is_some() && dataset.caves.contains_key(&region)
                 && points.all(|point| point.region == region);
         }
         let allowed = match mode {

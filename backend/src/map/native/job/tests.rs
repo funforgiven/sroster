@@ -338,7 +338,9 @@ async fn regional_routes_verify_gate_positions_and_cancel_a_changed_travel_state
         std::fs::write(nav.join(name), b"").unwrap();
     }
     let caves = root.path().join("caves.json");
-    std::fs::write(&caves, json!({"version":1,"server":"Legion","locale":"vSRO","regions":[32769,32770]}).to_string()).unwrap();
+    std::fs::write(&caves, json!({"version":1,"server":"Legion","locale":"vSRO","regions":[32769,32770],
+        "labels":[{"region":32769,"name":"Native cave area"},{"region":32770,"name":"Current cave area"}]
+    }).to_string()).unwrap();
     let regionals = root.path().join("regional.json");
     let outdoor = json!({"region":25000,"x":6470,"y":1095,"z":0});
     let interior = json!({"region":32769,"x":-24378,"y":2,"z":0});
@@ -375,7 +377,7 @@ async fn regional_routes_verify_gate_positions_and_cancel_a_changed_travel_state
     let api = router(app.clone());
     let caps = request(&api, Some(&viewer), "/api/characters/1/routes/capabilities", None, false).await.1;
     assert_eq!(caps["regional_teleports"], true);
-    assert_eq!(caps["cave_regions"], json!([{"region":32769,"name":"Native cave gate"}]));
+    assert_eq!(caps["cave_regions"], json!([{"region":32769,"name":"Native cave area"}]));
 
     let id = Uuid::new_v4();
     let input = json!({"request_id":id,"mode":"allow_teleports",
@@ -408,6 +410,7 @@ async fn regional_routes_verify_gate_positions_and_cancel_a_changed_travel_state
     let result = request(&api, Some(&viewer), &path, None, false).await.1;
     assert_eq!(result["script"], script);
     assert_eq!(result["preview"]["estimated_gold"], 500);
+    assert_eq!(result["preview"]["teleport_steps"][0]["fare"]["destination_name"], "Native cave gate");
     assert!(result["preview"]["teleport_steps"][0]["fare"].get("reverse_gold").is_none());
 
     app.db(|db| {
@@ -427,4 +430,13 @@ async fn regional_routes_verify_gate_positions_and_cancel_a_changed_travel_state
     complete(&app, claimed, stored).await.unwrap();
     let path = format!("/api/characters/1/routes/calculations/{new_id}");
     assert_eq!(request(&api, Some(&viewer), &path, None, false).await.1["status"], "cancelled");
+
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.region',32770,'$.x',-24184,'$.y',2) WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let caps = request(&api, Some(&viewer), "/api/characters/1/routes/capabilities", None, false).await.1;
+    assert_eq!(caps["cave_regions"], json!([
+        {"region":32769,"name":"Native cave area"},{"region":32770,"name":"Current cave area"},
+    ]));
 }

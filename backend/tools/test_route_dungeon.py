@@ -1,10 +1,12 @@
+from contextlib import closing
 import json
 from pathlib import Path, PurePosixPath
+import sqlite3
 from struct import pack
 from tempfile import TemporaryDirectory
 import unittest
 
-from import_cave_routes import import_cave_routes
+from import_cave_routes import cave_labels, import_cave_routes
 from route_dungeon import decode_dungeon, read_dungeon
 from route_objects import ObjectCatalog
 from test_route_objects import mesh_bytes, reference
@@ -93,4 +95,26 @@ class DungeonTests(unittest.TestCase):
             self.assertEqual(import_cave_routes("Legion", root, manifest), (1, 2))
             self.assertEqual(json.loads(manifest.read_text()), {
                 "version": 1, "server": "Legion", "locale": "vSRO", "regions": [32769],
+            })
+
+            catalog = root / "phbot.db3"
+            with closing(sqlite3.connect(catalog)) as db:
+                self.assertEqual(cave_labels(catalog, {32769}), [])
+                db.execute("CREATE TABLE zones (id, location, name)")
+                db.executemany("INSERT INTO zones VALUES (?, ?, ?)", [
+                    (32769, "Cave code", "Stone Cave "),
+                    (-32767, "Other cave code", "Stone Cave"),
+                    (32770, "Cave code", "Name for missing geometry"),
+                    (-32766, "Cave code", "Conflicting floor name"),
+                    (32771, "Cave code", ""),
+                    (32772, "Cave code", "Bad\nlabel"),
+                    ("CAVE_ROOM_01", "Cave room code", "Room name"),
+                    (92769, "Floor display ID", "Room floor name"),
+                ])
+                db.commit()
+            expected = [{"region": 32769, "name": "Stone Cave"}]
+            self.assertEqual(cave_labels(catalog, {32769, 32770, 32771, 32772}), expected)
+            self.assertEqual(import_cave_routes("Legion", root, manifest, phbot_catalog=catalog), (1, 2))
+            self.assertEqual(json.loads(manifest.read_text()), {
+                "version": 1, "server": "Legion", "locale": "vSRO", "regions": [32769], "labels": expected,
             })
