@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
+import { panOffset, screenToSvg, wheelDeltaY, wheelZoom } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
 
 type Position = { region: number; x: number; y: number; z?: number | null };
@@ -38,13 +39,61 @@ function PreviewMap({ preview, source, terrain }: {
   terrain?: { id: number; server: string; profile: string };
 }) {
   const [scale, setScale] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [panning, setPanning] = useState(false);
   const [hovered, setHovered] = useState<string>();
   const [focused, setFocused] = useState<string>();
   const [selected, setSelected] = useState<string>();
+  const svgRef = useRef<SVGSVGElement>(null);
+  const panDrag = useRef<{
+    pointer: number;
+    x: number;
+    y: number;
+    startSvg: { x: number; y: number };
+    startOffset: { x: number; y: number };
+    factor: number;
+    project: (x: number, y: number) => { x: number; y: number };
+    captured: boolean;
+  } | null>(null);
   const { area, center, live, live_on_map, radius, pick_radius: pickup, monsters } = preview;
-  if (!center) return <p role="status">This area has no saved map position.</p>;
-  const reported = (live_on_map ?? (live?.region === center.region)) ? live : null;
+  const reported = center && (live_on_map ?? (live?.region === center.region)) ? live : null;
   const sightings = monsters?.sightings ?? [];
+  const farthest = center
+    ? Math.max(35, radius ?? 0, pickup ?? 0, ...[...sightings, ...(reported ? [reported] : [])]
+      .map((point) => Math.hypot(point.x - center.x, point.y - center.y)))
+    : 35;
+  const baseFactor = 145 / farthest;
+  const wheelState = useRef({ scale, offset, baseFactor });
+  wheelState.current = { scale, offset, baseFactor };
+  const hasCenter = center !== null;
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      if (panDrag.current) return;
+      const project = screenToSvg(svg);
+      if (!project) return;
+      const cursor = project(event.clientX, event.clientY);
+      const current = wheelState.current;
+      const next = wheelZoom(
+        { scale: current.scale, offset: current.offset },
+        wheelDeltaY(event.deltaY, event.deltaMode),
+        cursor,
+        { x: 300, y: 170 },
+        current.baseFactor,
+        { min: 0.5, max: 8 },
+      );
+      if (next.scale !== current.scale || next.offset.x !== current.offset.x || next.offset.y !== current.offset.y) {
+        wheelState.current = { ...current, scale: next.scale, offset: next.offset };
+        setScale(next.scale);
+        setOffset(next.offset);
+      }
+    };
+    svg.addEventListener("wheel", onWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onWheel);
+  }, [hasCenter]);
+  if (!center) return <p role="status">This area has no saved map position.</p>;
   const unknownFloor = monsters?.unknown_floor ?? 0;
   const floorLabel = source === "spawns" ? "spawn location" : "sighting";
   const species = monsters?.species ?? [];
@@ -61,11 +110,53 @@ function PreviewMap({ preview, source, terrain }: {
     const label = monsterLabel(monster);
     return monster.model != null && repeatedLabels.has(label) ? `${label} · #${monster.model}` : label;
   }
-  const farthest = Math.max(35, radius ?? 0, pickup ?? 0, ...[...sightings, ...(reported ? [reported] : [])]
-    .map((point) => Math.hypot(point.x - center.x, point.y - center.y)));
-  const factor = (145 / farthest) * scale;
-  const projectX = (x: number) => 300 + (x - center.x) * factor;
-  const projectY = (y: number) => 170 - (y - center.y) * factor;
+  const factor = baseFactor * scale;
+  const cx = center.x + offset.x;
+  const cy = center.y + offset.y;
+  const projectX = (x: number) => 300 + (x - cx) * factor;
+  const projectY = (y: number) => 170 - (y - cy) * factor;
+  const centerPx = projectX(center.x);
+  const centerPy = projectY(center.y);
+
+  function startPan(event: PointerEvent<SVGSVGElement>) {
+    if (!event.isPrimary || event.button !== 0) return;
+    const project = screenToSvg(event.currentTarget);
+    if (!project) return;
+    panDrag.current = {
+      pointer: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      startSvg: project(event.clientX, event.clientY),
+      startOffset: offset,
+      factor,
+      project,
+      captured: false,
+    };
+  }
+
+  function movePan(event: PointerEvent<SVGSVGElement>) {
+    const active = panDrag.current;
+    if (active?.pointer !== event.pointerId) return;
+    if (event.pointerType === "mouse" && (event.buttons & 1) === 0) {
+      panDrag.current = null;
+      setPanning(false);
+      return;
+    }
+    if (!active.captured) {
+      if (Math.hypot(active.x - event.clientX, active.y - event.clientY) < 4) return;
+      active.captured = true;
+      setPanning(true);
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    const point = active.project(event.clientX, event.clientY);
+    setOffset(panOffset(active.startOffset, point.x - active.startSvg.x, point.y - active.startSvg.y, active.factor));
+  }
+
+  function endPan(event: PointerEvent<SVGSVGElement>) {
+    if (panDrag.current?.pointer !== event.pointerId) return;
+    panDrag.current = null;
+    setPanning(false);
+  }
 
   return <div className="training-area-map">
     <div className="stack">
@@ -75,23 +166,31 @@ function PreviewMap({ preview, source, terrain }: {
           onClick={() => setScale((last) => Math.min(8, last * 1.5))}>Zoom in</Button>
         <Button type="button" size="sm" variant="outline" disabled={scale <= 0.5}
           onClick={() => setScale((last) => Math.max(0.5, last / 1.5))}>Zoom out</Button>
-        <Button type="button" size="sm" variant="outline" disabled={scale === 1}
-          onClick={() => setScale(1)}>Fit area</Button>
+        <Button type="button" size="sm" variant="outline" disabled={scale === 1 && offset.x === 0 && offset.y === 0}
+          onClick={() => { setScale(1); setOffset({ x: 0, y: 0 }); }}>Fit area</Button>
       </div>
       <div className="map-canvas">
-        <svg viewBox="0 0 600 340" role="img" aria-label={source === "spawns" ? `Server spawn locations for ${area}`
-          : source === "sightings" ? `Observed positions near ${area}` : `Saved geometry and live sightings around ${area}`}>
+        <svg ref={svgRef} viewBox="0 0 600 340" role="img"
+          className={panning ? "map-panning" : "map-interactive"}
+          onPointerDown={startPan}
+          onPointerMove={movePan}
+          onPointerUp={endPan}
+          onPointerCancel={() => { panDrag.current = null; setPanning(false); }}
+          onPointerLeave={(event) => { if (panDrag.current?.pointer === event.pointerId && !panDrag.current.captured) panDrag.current = null; }}
+          onLostPointerCapture={() => { panDrag.current = null; setPanning(false); }}
+          aria-label={source === "spawns" ? `Server spawn locations for ${area}`
+            : source === "sightings" ? `Observed positions near ${area}` : `Saved geometry and live sightings around ${area}`}>
           {terrain && <MapTerrain focus={{ id: terrain.id, server: terrain.server, ...center }}
             source={{ kind: "training", profile: terrain.profile, area }} size={[600, 340]}
-            centerX={center.x} centerY={center.y} factor={factor} projectX={projectX} projectY={projectY} />}
-          <path d="M 0 170 H 600 M 300 0 V 340" className="training-map-grid" aria-hidden="true" />
-          {radius !== null && <circle className="map-ring" cx={300} cy={170} r={radius * factor}>
+            centerX={cx} centerY={cy} factor={factor} projectX={projectX} projectY={projectY} />}
+          <path d={`M 0 ${centerPy} H 600 M ${centerPx} 0 V 340`} className="training-map-grid" aria-hidden="true" />
+          {radius !== null && <circle className="map-ring" cx={centerPx} cy={centerPy} r={radius * factor}>
             <title>Attack radius {radius}</title>
           </circle>}
-          {pickup !== null && pickup > 0 && <circle className="training-map-pickup" cx={300} cy={170} r={pickup * factor}>
+          {pickup !== null && pickup > 0 && <circle className="training-map-pickup" cx={centerPx} cy={centerPy} r={pickup * factor}>
             <title>Pickup radius {pickup}</title>
           </circle>}
-          <path className="training-map-center" d="M 296 170 H 304 M 300 166 V 174">
+          <path className="training-map-center" d={`M ${centerPx - 4} ${centerPy} H ${centerPx + 4} M ${centerPx} ${centerPy - 4} V ${centerPy + 4}`}>
             <title>{terrain ? "Saved area center" : "Selected location"}</title>
           </path>
           {sightings.map((marker, index) => {

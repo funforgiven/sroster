@@ -14,7 +14,8 @@ import { coordinates, maxStops, orderedPoints, useWaypointPlan, type CaveChoice,
   type WaypointDraft, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { canPerform } from "./lib/grant-permissions";
-import { inMapArea, itineraryArea, outdoorRegion, routePointArea, routeTerrainAnchor, screenToSvg } from "./lib/map-coordinates";
+import { inMapArea, itineraryArea, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, screenToSvg,
+  wheelDeltaY, wheelZoom } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
@@ -157,6 +158,10 @@ function Scene({
   const [dragPoint, setDragPoint] = useState<Coordinates | null>(null);
   const drag = useRef<{ pointer: number; before?: string; point?: WaypointDraft;
     world: (x: number, y: number) => Coordinates; x: number; y: number } | null>(null);
+  const panDrag = useRef<{ pointer: number; x: number; y: number; startSvg: Point;
+    startOffset: Point; factor: number; project: (x: number, y: number) => Point; captured: boolean } | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [panning, setPanning] = useState(false);
   const moved = useRef(false);
   const session = useSession();
   const canInspectRoutes =
@@ -338,11 +343,40 @@ function Scene({
   const cx = (left + right) / 2 + offset.x,
     cy = (top + bottom) / 2 + offset.y;
   // One uniform scale preserves game distances and the circular training radius.
-  const factor =
-    Math.min(
-      680 / Math.max(160, right - left),
-      320 / Math.max(80, top - bottom),
-    ) * scale;
+  const baseFactor = Math.min(
+    680 / Math.max(160, right - left),
+    320 / Math.max(80, top - bottom),
+  );
+  const factor = baseFactor * scale;
+  const wheelState = useRef({ scale, offset, baseFactor });
+  wheelState.current = { scale, offset, baseFactor };
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      if (drag.current || panDrag.current) return;
+      const project = screenToSvg(svg);
+      if (!project) return;
+      const cursor = project(event.clientX, event.clientY);
+      const current = wheelState.current;
+      const next = wheelZoom(
+        { scale: current.scale, offset: current.offset },
+        wheelDeltaY(event.deltaY, event.deltaMode),
+        cursor,
+        { x: 400, y: 200 },
+        current.baseFactor,
+        { min: 0.125, max: 16 },
+      );
+      if (next.scale !== current.scale || next.offset.x !== current.offset.x || next.offset.y !== current.offset.y) {
+        wheelState.current = { ...current, scale: next.scale, offset: next.offset };
+        setScale(next.scale);
+        setOffset(next.offset);
+      }
+    };
+    svg.addEventListener("wheel", onWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onWheel);
+  }, []);
   const projectX = (x: number) => 400 + (x - cx) * factor,
     projectY = (y: number) => 200 - (y - cy) * factor;
   const hasDestination =
@@ -386,23 +420,64 @@ function Scene({
     svg.setPointerCapture(event.pointerId);
     setContext(null);
   }
+  function startPan(event: PointerEvent<SVGSVGElement>) {
+    moved.current = false;
+    if (!event.isPrimary || event.button !== 0 || drag.current) return;
+    const project = screenToSvg(event.currentTarget);
+    if (!project) return;
+    panDrag.current = {
+      pointer: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      startSvg: project(event.clientX, event.clientY),
+      startOffset: offset,
+      factor,
+      project,
+      captured: false,
+    };
+  }
   function moveDrag(event: PointerEvent<SVGSVGElement>) {
     const active = drag.current;
-    if (active?.pointer !== event.pointerId) return;
-    moved.current ||= Math.hypot(active.x - event.clientX, active.y - event.clientY) >= 4;
-    if (moved.current) setDragPoint(active.world(event.clientX, event.clientY));
+    if (active?.pointer === event.pointerId) {
+      moved.current ||= Math.hypot(active.x - event.clientX, active.y - event.clientY) >= 4;
+      if (moved.current) setDragPoint(active.world(event.clientX, event.clientY));
+      return;
+    }
+    const activePan = panDrag.current;
+    if (activePan?.pointer !== event.pointerId) return;
+    if (event.pointerType === "mouse" && (event.buttons & 1) === 0) {
+      panDrag.current = null;
+      setPanning(false);
+      return;
+    }
+    if (!activePan.captured) {
+      if (Math.hypot(activePan.x - event.clientX, activePan.y - event.clientY) < 4) return;
+      activePan.captured = true;
+      moved.current = true;
+      setPanning(true);
+      setContext(null);
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    const point = activePan.project(event.clientX, event.clientY);
+    setOffset(panOffset(activePan.startOffset, point.x - activePan.startSvg.x, point.y - activePan.startSvg.y, activePan.factor));
   }
   function endDrag(event: PointerEvent<SVGSVGElement>) {
     const active = drag.current;
-    if (active?.pointer !== event.pointerId) return;
-    if (moved.current) {
-      const point = active.world(event.clientX, event.clientY);
-      if (active.point) editor.update({ ...active.point, x: String(point.x), y: String(point.y) });
-      else placeWaypoint("stop", point, active.before);
-      setPicking(null);
+    if (active?.pointer === event.pointerId) {
+      if (moved.current) {
+        const point = active.world(event.clientX, event.clientY);
+        if (active.point) editor.update({ ...active.point, x: String(point.x), y: String(point.y) });
+        else placeWaypoint("stop", point, active.before);
+        setPicking(null);
+      }
+      drag.current = null;
+      setDragPoint(null);
+      return;
     }
-    drag.current = null;
-    setDragPoint(null);
+    if (panDrag.current?.pointer === event.pointerId) {
+      panDrag.current = null;
+      setPanning(false);
+    }
   }
   function pickFromMenu(event: MouseEvent<SVGSVGElement>) {
     if (!showLive || !planning) return;
@@ -526,7 +601,7 @@ function Scene({
           >
             −
           </Button>
-          <output aria-label={t("zoom")}>{scale.toLocaleString(locale)}×</output>
+          <output aria-label={t("zoom")}>{scale.toLocaleString(locale, { maximumFractionDigits: 2 })}×</output>
           <Button
             variant="outline"
             aria-label={t("zoomIn")}
@@ -578,17 +653,20 @@ function Scene({
       <div className={showLive ? "map-grid" : "map-grid map-grid-full"}>
         <div className="map-canvas">
           <svg
+            ref={svgRef}
             viewBox="0 0 800 400"
             role="img"
             className={
-              picking ? "map-picking-destination" : undefined
+              panning ? "map-panning" : picking ? "map-picking-destination" : "map-interactive"
             }
             onClick={choosePoint}
             onContextMenu={pickFromMenu}
-            onPointerDown={() => { moved.current = false; }}
+            onPointerDown={startPan}
             onPointerMove={moveDrag}
             onPointerUp={endDrag}
-            onLostPointerCapture={() => { drag.current = null; setDragPoint(null); }}
+            onPointerCancel={() => { drag.current = null; setDragPoint(null); panDrag.current = null; setPanning(false); }}
+            onPointerLeave={(event) => { if (panDrag.current?.pointer === event.pointerId && !panDrag.current.captured) panDrag.current = null; }}
+            onLostPointerCapture={() => { drag.current = null; setDragPoint(null); panDrag.current = null; setPanning(false); }}
             aria-label={!showLive && inspectedArea !== null ? routeAreaLabel(inspectedArea)
               : t("mapLabel", { region: String(focus.region), name: focus.name })}
           >

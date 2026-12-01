@@ -82,7 +82,7 @@ export function FlowerMap({ origin, live, slots, picking, onPlace }: {
     <div className="map-canvas flower-position-plot">
       <svg ref={svg} viewBox={`${center.x - width / 2} ${-center.y - height / 2} ${width} ${height}`}
         role="img" aria-label={`Flower positions in region ${origin.region}`}
-        className={picking !== undefined ? "map-picking-destination" : undefined}
+        className={picking !== undefined ? "map-picking-destination" : "map-interactive"}
         onPointerDown={start} onPointerMove={move} onPointerUp={finish}
         onLostPointerCapture={() => { pointer.current = null; setPreview(undefined); }}>
         <rect x={center.x - width / 2} y={-center.y - height / 2} width={width} height={height} fill="var(--map-background)" />

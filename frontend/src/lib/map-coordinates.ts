@@ -9,6 +9,46 @@ export function screenToSvg(svg: SVGSVGElement) {
   };
 }
 
+export function panOffset(
+  startOffset: { x: number; y: number },
+  deltaSvgX: number,
+  deltaSvgY: number,
+  factor: number,
+) {
+  return {
+    x: startOffset.x - deltaSvgX / factor,
+    y: startOffset.y + deltaSvgY / factor,
+  };
+}
+
+export function wheelDeltaY(deltaY: number, deltaMode = 0) {
+  if (deltaMode === 1) return deltaY * 32;
+  if (deltaMode === 2) return deltaY * 240;
+  return deltaY;
+}
+
+export function wheelZoom(
+  state: { scale: number; offset: { x: number; y: number } },
+  deltaY: number,
+  cursorSvg: { x: number; y: number },
+  viewportCenter: { x: number; y: number },
+  baseFactor: number,
+  limits: { min: number; max: number },
+) {
+  if (!Number.isFinite(deltaY) || deltaY === 0 || baseFactor <= 0) return state;
+  const step = Math.max(0.5, Math.min(2, Math.exp(-deltaY * 0.0018)));
+  const scale = Math.max(limits.min, Math.min(limits.max, state.scale * step));
+  if (scale === state.scale) return state;
+  const invDelta = 1 / (baseFactor * state.scale) - 1 / (baseFactor * scale);
+  return {
+    scale,
+    offset: {
+      x: state.offset.x + (cursorSvg.x - viewportCenter.x) * invDelta,
+      y: state.offset.y + (viewportCenter.y - cursorSvg.y) * invDelta,
+    },
+  };
+}
+
 export type RegionPosition = { region: number; x: number; y: number };
 
 // World coordinates use the same phBot section grid as the script parser.

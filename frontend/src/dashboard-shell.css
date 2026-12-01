@@ -4,7 +4,7 @@
 
 .dashboard-shell {
   --rail-width: 15rem;
-  --dashboard-gutter: clamp(1rem, 3vw, 2.5rem);
+  --dashboard-gutter: clamp(1rem, 2vw, 1.75rem);
   --bottom-nav-height: 4.5rem;
   min-height: 100dvh;
 }
@@ -19,9 +19,10 @@
 }
 .dashboard-shell main {
   width: 100%;
+  max-width: none;
   min-width: 0;
   container-type: inline-size;
-  padding: clamp(1.1rem, 2.2vw, 1.75rem) var(--dashboard-gutter) 3rem;
+  padding: clamp(1.1rem, 2vw, 1.65rem) var(--dashboard-gutter) 3rem;
   scroll-margin-block-start: 6rem;
 }
 .dashboard-display-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
@@ -171,7 +172,8 @@
   align-items: center;
   gap: clamp(.3rem, 1vw, .75rem);
   padding: .4rem var(--dashboard-gutter);
-  max-width: 78rem;
+  width: 100%;
+  max-width: none;
   min-height: 3.6rem;
   margin-inline: auto;
 }

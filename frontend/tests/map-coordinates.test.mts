@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, routePointArea, routeTerrainAnchor,
-  walkingDestinationRegion } from "../src/lib/map-coordinates.ts";
+import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor,
+  walkingDestinationRegion, wheelDeltaY, wheelZoom } from "../src/lib/map-coordinates.ts";
 
 test("the native outdoor grid includes a matching adjacent section at its boundary", () => {
   const focus = { region: 25000, x: 6527.9, y: 1095 };
@@ -72,4 +72,33 @@ test("route terrain uses a stored leg entry and keeps its exact native height", 
   assert.deepEqual(routeTerrainAnchor(legs, 32769), { leg: 2, position: lower });
   assert.deepEqual(routeTerrainAnchor(legs, 0), { leg: 0, position: { ...outdoors, region: 25001 } });
   assert.equal(routeTerrainAnchor(legs, 32771), null);
+});
+
+test("mouse pan moves the map center opposite the drag in world coordinates", () => {
+  const next = panOffset({ x: 10, y: -20 }, 100, 50, 2);
+  assert.deepEqual(next, { x: -40, y: 5 });
+});
+
+test("mouse wheel zoom keeps the world point under the cursor stationary and respects bounds", () => {
+  const baseFactor = 2;
+  const center = { x: 400, y: 200 };
+  const cursor = { x: 560, y: 120 };
+  const before = { scale: 1, offset: { x: 12, y: -8 } };
+  const worldBefore = {
+    x: before.offset.x + (cursor.x - center.x) / (baseFactor * before.scale),
+    y: before.offset.y + (center.y - cursor.y) / (baseFactor * before.scale),
+  };
+  const after = wheelZoom(before, -120, cursor, center, baseFactor, { min: 0.125, max: 16 });
+  assert.ok(after.scale > before.scale);
+  const worldAfter = {
+    x: after.offset.x + (cursor.x - center.x) / (baseFactor * after.scale),
+    y: after.offset.y + (center.y - cursor.y) / (baseFactor * after.scale),
+  };
+  assert.ok(Math.abs(worldAfter.x - worldBefore.x) < 1e-9);
+  assert.ok(Math.abs(worldAfter.y - worldBefore.y) < 1e-9);
+  const clamped = wheelZoom({ scale: 16, offset: { x: 0, y: 0 } }, -200, cursor, center, baseFactor, { min: 0.125, max: 16 });
+  assert.equal(clamped.scale, 16);
+  assert.equal(wheelDeltaY(120, 0), 120);
+  assert.equal(wheelDeltaY(3, 1), 96);
+  assert.equal(wheelDeltaY(-1, 2), -240);
 });
