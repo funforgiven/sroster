@@ -57,13 +57,24 @@ async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_fu
     let card = "/api/characters/1/cards/carried/13";
     let search = "/api/items?source=carried";
     let stall = "/api/characters/1/stall-inventory";
+    let pet_card = "/api/characters/1/cards/pickup_pet/1";
+    let pet_item = json!({"slot":1,"name":"Pet's shield","model":51,"quantity":1,"plus":2});
 
     assert_eq!(send("/v1/report", report(at)).await, StatusCode::NO_CONTENT);
     assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at,
         "containers":{"storage":{"size":16,"items":[]}}})).await, StatusCode::NO_CONTENT);
     assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at,
-        "containers":{"equipment":{"size":13,"items":[rolls(armor.clone(), 1, 31)]}}})).await, StatusCode::NO_CONTENT);
+        "containers":{"equipment":{"size":13,"items":[rolls(armor.clone(), 1, 31)]},
+            "pickup_pet":{"size":3,"items":[rolls(pet_item.clone(), 4, 31 << 15)]},
+            "transport":{"size":3,"items":[rolls(pet_item.clone(), 4, 31 << 15)]}}})).await, StatusCode::NO_CONTENT);
     assert_eq!(read(containers).await.1["containers"]["equipment"]["contents"]["items"][0]["stat_rolls"]["durability_capacity"], 100);
+    let (status, pet) = read(pet_card).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(pet["item"]["stat_rolls"]["block_rate"], 100);
+    assert!(pet["item"].get("roll_source").is_none());
+    let (_, search_pet) = read("/api/items?source=pickup_pet").await;
+    assert_eq!(search_pet["items"][0]["item"]["stat_rolls"]["block_rate"], 100);
+    assert_eq!(read("/api/items?source=transport").await.1["items"][0]["item"], pet_item);
     let mut wrong_session = frame(at, 1, json!([live_input]));
     wrong_session["game_session"] = json!("b".repeat(32));
     assert_eq!(send(upload, wrong_session).await, StatusCode::CONFLICT);
@@ -141,6 +152,7 @@ async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_fu
     }).await.unwrap();
     assert_eq!(read(containers).await.0, StatusCode::NOT_FOUND);
     assert_eq!(read(card).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read(pet_card).await.0, StatusCode::NOT_FOUND);
     assert_eq!(read(search).await.1["items"], json!([]));
     assert_eq!(read(stall).await.0, StatusCode::NOT_FOUND);
 }

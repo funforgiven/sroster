@@ -2889,6 +2889,96 @@ class PublisherTests(unittest.TestCase):
             plugin.disconnected()
             self.assertEqual(variances(), {})
 
+    def test_pickup_pet_rolls_follow_owned_pet_inventory_and_exact_transfers(self):
+        plugin = self.plugin
+        config = {**self.config, "avatar_characters": [], "item_watch_characters": []}
+        plugin.CONFIG.write_text(json.dumps(config))
+        me = {**plugin.get_character_data(), "model": 1907, "player_id": 1908, "locale": plugin.VSRO}
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        gear = {"model": 731, "name": "Native weapon", "quantity": 1, "plus": 7}
+        bag = [None] * 16
+        plugin.get_inventory.return_value = {"items": bag, "size": len(bag)}
+        pet_slots = [{}, gear, gear]
+        pets = {}
+        native = plugin.character_inventory
+
+        def item(variance):
+            return struct.pack("<IIBQI", 0, gear["model"], gear["plus"], variance, 92) + b"\0\x01\0\x02\0"
+
+        def pet_data(uid=57, owner=me["player_id"]):
+            prefix = struct.pack("<IIIIIH", uid, 7493, 0, 0, 0, 3) + b"Pet"
+            return prefix + b"\x03\x02\x01" + item(5) + b"\x02" + item(9) + struct.pack("<IB", owner, 15)
+
+        def move(operation, source, destination, *, uid=57, valid=True, tail=b""):
+            packet = struct.pack("<BBIBB", int(valid), operation, uid, source, destination) + tail
+            self.assertTrue(plugin.handle_joymax(0xB034, packet))
+
+        def roll_views():
+            state = native.roll_state
+            rows = plugin.carried_items(bag, len(bag))
+            pet = plugin.collect_containers(me, bag, {}, pets, None, None)["pickup_pet"]
+            native.project_rolls(config, me, scope, plugin.VSRO, state.player if state else None, rows, complete=True)
+            native.project_pickup_pet_rolls(scope, state.pet if state else None, pets, pet)
+
+            def variances(items):
+                return {row["slot"]: row["roll_source"]["variance"] for row in items if "roll_source" in row}
+
+            return variances(rows), variances(pet["items"] if pet else ())
+
+        catalog = {731: {**gear, "tid1": 1, "tid2": 6, "max_stack": 1}}
+        with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True), \
+             patch.object(plugin.phBot, "get_pets", return_value=pets, create=True), \
+             patch.object(plugin.phBot, "get_item", side_effect=catalog.get, create=True):
+            plugin.joined_game()
+            login = bytes(4) + struct.pack("<I", me["model"]) + bytes(52) + b"\x10\x00\x05\x00\x00"
+            plugin.handle_joymax(plugin.CHARACTER_DATA_BEGIN, b"")
+            plugin.handle_joymax(plugin.CHARACTER_DATA_PART, login)
+            plugin.handle_joymax(plugin.CHARACTER_DATA_END, b"")
+            # Native summons may arrive before phBot inserts the current pet in get_pets().
+            plugin.handle_joymax(plugin.PET_DATA, pet_data())
+            pets[57] = {"type": "pick", "model": 7493, "items": pet_slots}
+            pets[58] = {"type": "transport", "model": 7493, "items": [gear]}
+            self.assertEqual(roll_views(), ({}, {1: 5, 2: 9}))
+
+            move(plugin.PET_TO_PLAYER, 2, 13, valid=False)
+            self.assertEqual(roll_views(), ({}, {1: 5, 2: 9}))
+            move(plugin.PET_TO_PLAYER, 2, 13)
+            bag[13], pet_slots[2] = gear, None
+            self.assertEqual(roll_views(), ({13: 9}, {1: 5}))
+            move(plugin.PLAYER_TO_PET, 13, 0)
+            pet_slots[0], bag[13] = gear, None
+            self.assertEqual(roll_views(), ({}, {0: 9, 1: 5}))
+            move(plugin.PET_SLOT_MOVE, 0, 1, tail=struct.pack("<H", 1))
+            self.assertEqual(roll_views(), ({}, {0: 5, 1: 9}))
+            plugin.handle_joymax(0xB034, struct.pack("<BBIB", 1, plugin.PICKUP_TO_PET, 57, 2) + item(31))
+            pet_slots[2] = gear
+            self.assertEqual(roll_views(), ({}, {0: 5, 1: 9, 2: 31}))
+            move(plugin.PET_TO_PLAYER, 2, 13, uid=58)
+            bag[13] = gear
+            self.assertEqual(roll_views(), ({}, {0: 5, 1: 9, 2: 31}))
+            move(plugin.PET_TO_PLAYER, 2, 13, tail=b"\xff")
+            self.assertEqual(roll_views(), ({}, {}))
+
+            plugin.handle_joymax(plugin.PET_UPDATE, struct.pack("<IBBBB", 57, 2, 3, 1, 2) + item(8))
+            self.assertEqual(roll_views(), ({}, {2: 8}))
+            plugin.handle_joymax(plugin.PET_UPDATE, struct.pack("<IB", 57, 1))
+            self.assertEqual(roll_views(), ({}, {}))
+            plugin.handle_joymax(plugin.PET_DATA, pet_data(owner=1))
+            self.assertEqual(roll_views(), ({}, {}))
+            plugin.handle_joymax(plugin.PET_DATA, pet_data())
+            self.assertEqual(roll_views(), ({}, {1: 5, 2: 9}))
+            pets[57]["model"] = 7494
+            self.assertEqual(roll_views(), ({}, {}))
+            pets[57]["model"] = 7493
+            self.assertEqual(roll_views(), ({}, {}))
+            plugin.handle_joymax(plugin.PET_DATA, pet_data())
+            plugin.handle_joymax(plugin.ENTITY_DESPAWN, struct.pack("<I", 57))
+            self.assertEqual(roll_views(), ({}, {}))
+            plugin.handle_joymax(plugin.PET_DATA, pet_data())
+            plugin.disconnected()
+            self.assertEqual(roll_views(), ({}, {}))
+
     def test_party_loot_selects_one_witness_and_resolves_native_recipient_and_item(self):
         plugin = self.plugin
         blade = {"server": "Legion", "name": "Blade"}

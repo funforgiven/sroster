@@ -3556,6 +3556,7 @@ def town_shops(npcs, me, goods):
 
 
 UNREAD_AREA = object()
+UNREAD_PETS = object()
 
 
 def nearby_snapshot(me, party, players, monsters, npcs):
@@ -3613,7 +3614,8 @@ def carried_supplies(slots, capacity):
     return {"free_slots": max(0, capacity - BAG_START - occupied), "durability": durability, "potions": potions}
 
 
-def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social=None, publisher_config=None):
+def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, native_pets=UNREAD_PETS,
+            social=None, publisher_config=None):
     bag = get_inventory() or {}
     slots = bag.get("items") or []
     catalog = read_item_catalog(publisher_config, me.get("server"))
@@ -3719,7 +3721,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     if storage.get("size") and storage.get("items"):
         data["bank_gold"] = storage.get("gold")
     if containers is not None:
-        pets = optional_read("get_pets")
+        pets = optional_read("get_pets") if native_pets is UNREAD_PETS else native_pets
         job_pouch = optional_read("get_job_pouch")
         containers.update(collect_containers(me, slots, storage, pets, job_pouch, catalog))
         goods = {source: count for source, count in (
@@ -4736,6 +4738,11 @@ AVATAR_SLOTS = 5
 AVATAR_ITEM_FAMILIES = (13, 14)
 ROLL_ITEM_FAMILIES = frozenset((1, 2, 3, 4, 5, 6, 9, 10, 11, 12))
 RolledItem = namedtuple("RolledItem", "model plus family variance")
+InventoryRolls = namedtuple("InventoryRolls", "player pet")
+PetInventoryRolls = namedtuple("PetInventoryRolls", "uid model slots")
+PET_DATA, PET_UPDATE = 0x30C8, 0x30C9
+PET_SLOT_MOVE, PET_DROP, PET_BUY, PET_SELL, PET_DELETE = 0x10, 0x12, 0x13, 0x14, 0x16
+PET_TO_PLAYER, PLAYER_TO_PET = 0x1A, 0x1B
 
 
 def rolled_item(item):
@@ -4743,14 +4750,17 @@ def rolled_item(item):
         return RolledItem(item["model"], item["plus"], item["tid2"], item["variance"])
 
 
-def vsro_character_inventory(data):
-    # vSRO 1.188's fixed character header precedes the variable-length bag.
-    offset = 60
-    if len(data) < offset + 2:
+def active_pickup_pet(pets, uid):
+    pet = pets.get(uid) if isinstance(pets, dict) else None
+    if isinstance(pet, dict) and pet.get("type") == "pick":
+        return pet
+
+
+def read_inventory_rolls(data, offset, minimum_size=0):
+    if offset + 2 > len(data):
         return None
-    model = int.from_bytes(data[4:8], "little")
     size, count = data[offset:offset + 2]
-    if not model or size < BAG_START or count > size:
+    if size < minimum_size or count > size:
         return None
     offset += 2
     seen = set()
@@ -4766,6 +4776,15 @@ def vsro_character_inventory(data):
         offset, item = row
         if (roll := rolled_item(item)) is not None:
             rolls[slot] = roll
+    return offset, rolls
+
+
+def vsro_character_inventory(data):
+    # vSRO 1.188's fixed character header precedes the variable-length bag.
+    parsed = read_inventory_rolls(data, 60, BAG_START)
+    if parsed is None or not (model := int.from_bytes(data[4:8], "little")):
+        return None
+    offset, rolls = parsed
     if offset + 2 > len(data) or data[offset] != AVATAR_SLOTS or data[offset + 1] > AVATAR_SLOTS:
         return None
     count = data[offset + 1]
@@ -4797,7 +4816,7 @@ class CharacterInventory:
         self.scope = None
         self.slots = None
         self.pending_equip = None
-        self.rolls = None
+        self.roll_state = None
         self.roll_publisher = None
         self.roll_scope = None
 
@@ -4823,7 +4842,7 @@ class CharacterInventory:
                 if decoded is not None:
                     self.model, self.slots, rolls = decoded
                     if self.roll_publisher is not None:
-                        self.rolls = rolls
+                        self.roll_state = InventoryRolls(rolls, None)
             self.login = None
 
     @staticmethod
@@ -4889,32 +4908,113 @@ class CharacterInventory:
         return {"size": AVATAR_SLOTS, "items": list(self.slots.values())}
 
 
+    @property
+    def rolls(self):
+        state = self.roll_state
+        return state.player if state is not None else None
+
     def project_rolls(self, config, me, scope, locale, observed, *groups, complete=False):
         if self.rolls is None or self.epoch != game_epoch:
             return
         if (me.get("model") != self.model or scope[2] is None or locale != VSRO
                 or self.roll_publisher != scope[3:] or (self.roll_scope is not None and self.roll_scope != scope)
                 or not reports_character(config, me, "equipment_roll_characters")):
-            self.rolls = None
+            self.roll_state = None
             return
         self.roll_scope = scope
-        if observed is not self.rolls or not observed:
+        state = self.roll_state
+        if state is None or observed is not state.player or not observed:
             return
-        updates, mismatches = [], set(observed) if complete else set()
+        updates, kept = self.match_rolls(observed, groups, complete)
+        if self.roll_state is state:
+            if kept != observed:
+                self.roll_state = state._replace(player=kept)
+            self.add_roll_sources(updates)
+
+    @staticmethod
+    def match_rolls(observed, groups, complete):
+        updates = []
+        kept = {} if complete else observed.copy()
         for rows in groups:
             for row in rows:
-                if (roll := observed.get(row["slot"])) is None:
+                slot = row["slot"]
+                if (roll := observed.get(slot)) is None:
                     continue
-                if self.matches_roll_item(row, roll):
+                if CharacterInventory.matches_roll_item(row, roll):
+                    kept[slot] = roll
                     updates.append((row, roll))
-                    mismatches.discard(row["slot"])
                 else:
-                    mismatches.add(row["slot"])
-        if self.rolls is observed:
-            if mismatches:
-                self.rolls = {slot: roll for slot, roll in observed.items() if slot not in mismatches}
-            for row, roll in updates:
-                row["roll_source"] = {"family": roll.family, "variance": roll.variance}
+                    kept.pop(slot, None)
+        return updates, kept
+
+    @staticmethod
+    def add_roll_sources(updates):
+        for row, roll in updates:
+            row["roll_source"] = {"family": roll.family, "variance": roll.variance}
+
+    def project_pickup_pet_rolls(self, scope, observed, pets, contents):
+        state = self.roll_state
+        if (state is None or self.epoch != game_epoch or self.roll_scope != scope
+                or observed is None or state.pet is not observed or not isinstance(pets, dict)):
+            return
+        pet = active_pickup_pet(pets, observed.uid)
+        if pet is None or pet.get("model") != observed.model:
+            if self.roll_state is state:
+                self.roll_state = state._replace(pet=None)
+            return
+        # The ordinary Pet container selects one pickup pet. Project only when
+        # the native reporter has a single such source and identifies its bag.
+        if contents is None or sum(active_pickup_pet(pets, uid) is not None for uid in pets) != 1:
+            return
+        slots = pet.get("items")
+        complete = isinstance(slots, list) and len(slots) == contents["size"]
+        updates, kept = self.match_rolls(observed.slots, (contents["items"],), complete)
+        if self.roll_state is state:
+            if kept != observed.slots:
+                self.roll_state = state._replace(pet=observed._replace(slots=kept))
+            self.add_roll_sources(updates)
+
+    def capture_pet_roll_frame(self, opcode, data):
+        state = self.roll_state
+        if (state is None or self.epoch != game_epoch or not isinstance(data, (bytes, bytearray))
+                or not 4 <= len(data) <= 65536):
+            return
+        uid = int.from_bytes(data[:4], "little")
+        prior = state.pet
+        matching = prior is not None and prior.uid == uid
+        pet = prior
+        if opcode == PET_DATA:
+            if matching:
+                pet = None
+            # UID, model, HP, max HP, settings and a length-prefixed name.
+            offset = skip_vsro_string(data, 20)
+            me = optional_read("get_character_data") or {}
+            owner = social_int(me.get("player_id"), 1, 2**32 - 1)
+            if uid and offset is not None and owner is not None and me.get("model") == self.model:
+                pets = optional_read("get_pets")
+                native = pets.get(uid) if isinstance(pets, dict) else None
+                parsed = read_inventory_rolls(data, offset) if native is None or active_pickup_pet(pets, uid) else None
+                if parsed is not None:
+                    end, slots = parsed
+                    model = int.from_bytes(data[4:8], "little")
+                    if model and end + 5 == len(data) and int.from_bytes(data[end:end + 4], "little") == owner:
+                        pet = PetInventoryRolls(uid, model, slots)
+        elif opcode == PET_UPDATE:
+            action = data[4] if len(data) > 4 else None
+            if action == 2:
+                native = active_pickup_pet(optional_read("get_pets"), uid)
+                model = social_int(native.get("model"), 1, 2**32 - 1) if native is not None else None
+                parsed = read_inventory_rolls(data, 5) if model is not None else None
+                if parsed is not None and parsed[0] == len(data):
+                    pet = PetInventoryRolls(uid, model, parsed[1])
+                elif matching:
+                    pet = None
+            elif matching and action != 5:  # A name change leaves the inventory intact.
+                pet = None
+        elif matching and opcode == ENTITY_DESPAWN and len(data) == 4:
+            pet = None
+        if self.roll_state is state and pet is not prior:
+            self.roll_state = state._replace(pet=pet)
 
     @staticmethod
     def matches_roll_item(item, roll):
@@ -4929,38 +5029,92 @@ class CharacterInventory:
             return
         for offset in (2, 8) if len(data) == 12 else (2,):
             source, destination, amount = struct.unpack_from("<BBH", data, offset)
-            if source == destination:
-                continue
-            original, replaced = rolls.pop(source, None), rolls.pop(destination, None)
-            distinct = original and replaced and original.model != replaced.model
-            # Identical stackable items can merge. Carry same-model evidence only for
-            # a whole unit of native single-stack equipment.
-            single = original or replaced
-            single_stack = single and item_model(single.model).get("facts", {}).get("max_stack") == 1
-            empty_side = False
-            if amount == 0 and single_stack and not (original and replaced):
-                bag = inventory_slots()
-                if max(source, destination) < len(bag):
-                    left, right = bag[source], bag[destination]
-                    matches = CharacterInventory.matches_roll_item
-                    empty_side = (left is None and matches(right, single)) or (right is None and matches(left, single))
-            if (amount <= 1 and distinct) or (single_stack and (amount == 1 or empty_side)):
-                if original is not None:
-                    rolls[destination] = original
-                if replaced is not None:
-                    rolls[source] = replaced
+            CharacterInventory.move_slot_rolls(rolls, source, destination, amount, inventory_slots)
 
-    def capture_rolls(self, opcode, data, pickup=None):
-        prior = self.rolls
-        if prior is None or self.epoch != game_epoch or not isinstance(data, (bytes, bytearray)):
+    @staticmethod
+    def move_slot_rolls(rolls, source, destination, amount, read_slots):
+        if source == destination:
             return
-        rolls = prior.copy()
+        original, replaced = rolls.pop(source, None), rolls.pop(destination, None)
+        distinct = original and replaced and original.model != replaced.model
+        # Identical stackable items can merge. Carry same-model evidence only for a whole
+        # unit of native single-stack equipment.
+        single = original or replaced
+        single_stack = single and item_model(single.model).get("facts", {}).get("max_stack") == 1
+        empty_side = False
+        if amount == 0 and single_stack and not (original and replaced):
+            slots = read_slots()
+            if isinstance(slots, list) and max(source, destination) < len(slots):
+                left, right = slots[source], slots[destination]
+                matches = CharacterInventory.matches_roll_item
+                empty_side = ((empty_inventory_slot(left) and matches(right, single))
+                              or (empty_inventory_slot(right) and matches(left, single)))
+        if (amount <= 1 and distinct) or (single_stack and (amount == 1 or empty_side)):
+            if original is not None:
+                rolls[destination] = original
+            if replaced is not None:
+                rolls[source] = replaced
+
+    def pet_inventory_move(self, data, player, prior, pickup, pick_pet):
+        operation = data[1]
+        pet_to_player = operation == PET_TO_PLAYER
+        transfer = pet_to_player or operation == PLAYER_TO_PET
+        if len(data) < 6:
+            if transfer:
+                player.clear()
+            return None
+        uid = int.from_bytes(data[2:6], "little")
+        known = prior is not None and uid == prior.uid
+        if transfer and len(data) != 8:
+            player_offset = 7 if pet_to_player else 6
+            if len(data) > player_offset:
+                player.pop(data[player_offset], None)
+            else:
+                player.clear()
+            return None if known else prior
+        if operation != PICKUP_TO_PET:
+            pick_pet = active_pickup_pet(optional_read("get_pets"), uid)
+        model = social_int(pick_pet.get("model"), 1, 2**32 - 1) if uid and pick_pet is not None else None
+        slots = prior.slots.copy() if known and model == prior.model else {}
+        if transfer:
+            player_slot, pet_slot = (data[7], data[6]) if pet_to_player else (data[6], data[7])
+            player_roll = player.pop(player_slot, None)
+            pet_roll = slots.pop(pet_slot, None)
+            if model is not None and BAG_START <= player_slot < 0xFE and pet_slot < 0xFE:
+                if pet_to_player and pet_roll is not None:
+                    player[player_slot] = pet_roll
+                elif not pet_to_player and player_roll is not None:
+                    slots[pet_slot] = player_roll
+        elif operation == PICKUP_TO_PET and len(data) > 6:
+            slot = data[6]
+            slots.pop(slot, None)
+            if (roll := rolled_item(pickup)) is not None:
+                slots[slot] = roll
+        elif operation == PET_SLOT_MOVE and len(data) == 10 and known:
+            source, destination, amount = struct.unpack_from("<BBH", data, 6)
+            if model is not None:
+                self.move_slot_rolls(slots, source, destination, amount, lambda: pick_pet.get("items"))
+        elif operation in (PET_DROP, PET_SELL, PET_DELETE) and len(data) > 6:
+            slots.pop(data[6], None)
+        else:
+            slots.clear()
+        if model is not None and (slots or known):
+            return PetInventoryRolls(uid, model, slots)
+        return None if known else prior
+
+    def capture_rolls(self, opcode, data, pickup=None, pick_pet=None):
+        state = self.roll_state
+        if state is None or self.epoch != game_epoch or not isinstance(data, (bytes, bytearray)):
+            return
+        rolls, pet = state.player.copy(), state.pet
         if opcode == 0xB034:
             if len(data) < 2 or data[0] != 1:
                 return
             operation = data[1]
             if operation == 0:
                 self.move_rolls(rolls, data)
+            elif operation in PET_INVENTORY_OPERATIONS:
+                pet = self.pet_inventory_move(data, rolls, pet, pickup, pick_pet)
             elif operation in (PICKUP_TO_BAG, PARTY_PICKUP_TO_BAG):
                 offset = 2 if operation == PICKUP_TO_BAG else 6
                 if len(data) <= offset:
@@ -4999,6 +5153,7 @@ class CharacterInventory:
                     rolls.pop(data[offset], None)
             elif operation not in NON_PLAYER_INVENTORY_MOVES:
                 rolls.clear()
+                pet = None
         elif opcode == 0x3040 and len(data) == 3:
             rolls.pop(data[0], None)  # Slot and remaining quantity.
         elif opcode == 0xB04C and len(data) >= 2 and data[0] == 1:
@@ -5013,22 +5168,25 @@ class CharacterInventory:
             rolls = {slot: roll for slot, roll in rolls.items() if slot < BAG_START}
         else:
             return
-        if self.rolls is prior and rolls != prior:
-            self.rolls = rolls
+        if self.roll_state is state:
+            if rolls == state.player:
+                rolls = state.player
+            if pet == state.pet:
+                pet = state.pet
+            if rolls is not state.player or pet is not state.pet:
+                self.roll_state = InventoryRolls(rolls, pet)
 
 
 # Successful vSRO 0xB034 operations with exactly one affected player slot.
 INVENTORY_ROLL_MOVE_OFFSETS = {
     0x02: 2, 0x03: 3,  # Personal chest deposit/withdraw.
     0x07: 2, 0x09: 2, 0x0E: 2, 0x0F: 2,  # Drop, NPC sale, server add/delete.
-    0x1A: 7, 0x1B: 6,  # Pickup-pet to/from player, after the pet ID.
     0x1E: 2, 0x1F: 3,  # Guild chest deposit/withdraw.
     0x2F: 2, 0x30: 3,  # Player to/from Job equipment.
 }
 # Own and other inventories can change independently. These operations affect
 # only gold or the chest, pet, specialty bag or Job transport.
-NON_PLAYER_INVENTORY_MOVES = frozenset((0x01, 0x0A, 0x0B, 0x0C, 0x0D, 0x10, 0x11, 0x12,
-                                        0x13, 0x14, 0x16, 0x1D, 0x20, 0x21, 0x2C, 0x2E, 0x33))
+NON_PLAYER_INVENTORY_MOVES = frozenset((0x01, 0x0A, 0x0B, 0x0C, 0x0D, 0x1D, 0x20, 0x21, 0x2C, 0x2E, 0x33))
 # Exchange, stall purchase, consignment and alchemy can replace a carried
 # instance without changing the model or enhancement seen by get_inventory.
 INVENTORY_ROLL_BAG_CHANGES = frozenset((0x3087, 0xB0B4, 0xB150, 0xB151, 0xB152, 0xB508, 0xB509, 0xB50A))
@@ -5589,6 +5747,9 @@ PICKUP_TO_BAG = 0x06
 PICKUP_TO_PET = 0x11
 PARTY_PICKUP_TO_BAG = 0x1C
 PICKUP_OPERATIONS = {PICKUP_TO_BAG, PICKUP_TO_PET, PARTY_PICKUP_TO_BAG}
+PET_INVENTORY_OPERATIONS = {
+    PET_SLOT_MOVE, PICKUP_TO_PET, PET_DROP, PET_BUY, PET_SELL, PET_DELETE, PET_TO_PLAYER, PLAYER_TO_PET,
+}
 NPC_BUY = 0x08
 NPC_BUYBACK = 0x22
 NPC_TOKEN_BUY = 0x2B
@@ -5605,7 +5766,7 @@ def item_watch_enabled(config, me, locale):
             and reports_character(config, me, "item_watch_characters"))
 
 
-def inventory_pickup(data):
+def inventory_pickup(data, pick_pet=None):
     operation = data[1]
     offset = 2 if operation == PICKUP_TO_BAG else 6
     if len(data) <= offset:
@@ -5622,11 +5783,8 @@ def inventory_pickup(data):
     end, item = read
     if end != len(data) or item["tid1"] not in (1, 2, 3):
         return None
-    if operation == PICKUP_TO_PET:
-        pets = optional_read("get_pets")
-        pet = pets.get(picker) if isinstance(pets, dict) else None
-        if not isinstance(pet, dict) or pet.get("type") != "pick":
-            return None
+    if operation == PICKUP_TO_PET and pick_pet is None:
+        return None
     return item
 
 
@@ -6867,6 +7025,8 @@ def handle_joymax(opcode, data):
         shop_purchases.reset()
     if opcode in INVENTORY_ROLL_OPCODES:
         character_inventory.capture_rolls(opcode, data)
+    if opcode in (PET_DATA, PET_UPDATE, ENTITY_DESPAWN):
+        character_inventory.capture_pet_roll_frame(opcode, data)
     frame = active_game_frame
     if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
                   ENTITY_MOVE, ENTITY_STOP, ENTITY_STATE, ENTITY_SPEED, ENTITY_RIDE, ENTITY_EQUIP, ENTITY_UNEQUIP):
@@ -6876,14 +7036,17 @@ def handle_joymax(opcode, data):
             academy_notice.capture(opcode, data)
     elif opcode == 0xB034:
         character_inventory.capture_move(data)
-        pickup, context = None, None
+        pickup, context, pick_pet = None, None, None
         if (isinstance(data, (bytes, bytearray)) and len(data) >= 2
                 and data[0] == 1 and data[1] in PICKUP_OPERATIONS):
             if frame is not None:
                 context = item_watch_context(frame)
-            if context is not None or (character_inventory.rolls is not None and data[1] != PICKUP_TO_PET):
-                pickup = inventory_pickup(data)
-        character_inventory.capture_rolls(opcode, data, pickup)
+            if context is not None or character_inventory.roll_state is not None:
+                if data[1] == PICKUP_TO_PET and len(data) >= 6:
+                    pet_id = int.from_bytes(data[2:6], "little")
+                    pick_pet = active_pickup_pet(optional_read("get_pets"), pet_id)
+                pickup = inventory_pickup(data, pick_pet)
+        character_inventory.capture_rolls(opcode, data, pickup, pick_pet)
         if shop_purchases.pending or any_reporters_allowed(active_config, "item_watch_characters"):
             shop_purchases.capture(frame, data)
         if frame is not None:
@@ -10525,9 +10688,10 @@ def event_loop():
                     nearby = {}
                     social = {}
                     native_area = get_training_area()
-                    observed_rolls = character_inventory.rolls
+                    roll_state = character_inventory.roll_state
+                    pets = optional_read("get_pets")
                     payload = collect(me, containers, nearby, native_area=native_area, social=social,
-                                      publisher_config=active_config)
+                                      native_pets=pets, publisher_config=active_config)
                     observe_game_frame(active_config, payload)
                     chat_capture.advertise_send(active_config, me, payload)
                     payload["message_alerts"] = message_arrivals_enabled(active_config, me)
@@ -10552,9 +10716,13 @@ def event_loop():
                         payload["avatar"] = character_inventory.snapshot(active_config, me, session[0], locale)
                     else:
                         character_inventory.slots = None
-                    character_inventory.project_rolls(active_config, me, session[0], locale, observed_rolls,
+                    character_inventory.project_rolls(active_config, me, session[0], locale,
+                                                      roll_state.player if roll_state is not None else None,
                                                       payload.get("inventory", ()),
                                                       (containers.get("equipment") or {}).get("items", ()))
+                    if roll_state is not None:
+                        character_inventory.project_pickup_pet_rolls(session[0], roll_state.pet, pets,
+                                                                    containers.get("pickup_pet"))
                     if party_loot_enabled(active_config, me, locale):
                         payload["party_loot_observation"] = True
                     if item_watch_enabled(active_config, me, locale):

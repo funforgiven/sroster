@@ -182,7 +182,8 @@ pub async fn ingest(
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = report.target.resolve(&tx, &hash)?;
         let mut containers = report.containers;
-        let equipment_rolls = account.is_some() && containers.get("equipment").is_some_and(Option::is_some)
+        let roll_kind = |kind: &str| matches!(kind, "equipment" | "pickup_pet");
+        let has_roll_scope = account.is_some() && containers.iter().any(|(kind, value)| roll_kind(kind) && value.is_some())
             && tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account=?3")?
                 .exists(params![character, installation, account])?;
         if let Some(equipment) = containers.get_mut("equipment") {
@@ -193,7 +194,7 @@ pub async fn ingest(
         }
         for (kind, container) in containers {
             let observed_guild = kind == "guild" && container.as_ref().is_some_and(|c| c.observed || !c.items.is_empty() || c.gold.is_some_and(|g| g>0));
-            let contents = container.map(|container| container.contents(kind == "equipment" && equipment_rolls));
+            let contents = container.map(|container| container.contents(roll_kind(&kind) && has_roll_scope));
             let accepted = store(&tx, (character, installation, account), &kind, report.target.at, contents.as_deref())?;
             if accepted && observed_guild {
                 tx.execute(
