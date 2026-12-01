@@ -134,6 +134,7 @@ struct Event {
     label: Option<String>,
     amount: Option<i64>,
     drop_item: Option<DropItem>,
+    drop_pickup: Option<DropPickup>,
     alchemy_attempt: Option<AlchemyAttempt>,
     position: Option<crate::map::events::Position>,
     // Older receivers use the strict Position object and can ignore this sibling.
@@ -277,10 +278,32 @@ struct DropItem {
     facts: Option<crate::items::Facts>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DropPickup {
+    session: String,
+    blue_options: u8,
+}
+
 impl DropItem {
     fn category(&self) -> Option<&'static str> {
         crate::items::equipment_category(self.tid1, self.tid2)
     }
+}
+
+fn watches_items(
+    db: &Connection,
+    character: i64,
+    installation: i64,
+    account: Option<i64>,
+    session: &str,
+) -> Result<bool> {
+    let Some(account) = account else { return Ok(false); };
+    Ok(db.prepare(
+        "SELECT 1 FROM sroster_character c JOIN social_frames f ON f.character=c.id
+         WHERE c.id=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
+           AND json_extract(c.latest,'$.item_watch_observation')=1"
+    )?.exists(params![character, installation, account, session])?)
 }
 
 const PLUGIN_EVENTS: &[&str] = &[
@@ -376,6 +399,10 @@ pub async fn ingest(
                             .amount
                             .is_some_and(|model| (1..=i64::from(u32::MAX)).contains(&model))
                 })
+                || e.drop_pickup.as_ref().is_some_and(|pickup| {
+                    !e.drop_item.as_ref().is_some_and(|item| item.tid1 == Some(1))
+                        || !crate::social::valid_session(&pickup.session)
+                })
                 || (e.kind == "alchemy_attempt") != e.alchemy_attempt.is_some()
                 || e.position.as_ref().is_some_and(|position| !position.valid(&e.kind))
                 || e.position_zone.as_deref().is_some_and(|zone| {
@@ -434,11 +461,7 @@ pub async fn ingest(
                 continue;
             }
             if let Some(session) = e.acquisition_session.as_deref()
-                && (account.is_none() || !tx.prepare(
-                    "SELECT 1 FROM sroster_character c JOIN social_frames f ON f.character=c.id
-                     WHERE c.id=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
-                       AND json_extract(c.latest,'$.item_watch_observation')=1"
-                )?.exists(params![target, installation, account, session])?) {
+                && !watches_items(&tx, target, installation, account, session)? {
                 continue;
             }
             let private_owner: Option<i64> = if let Some(session) = e.message_session.as_deref() {
@@ -476,9 +499,15 @@ pub async fn ingest(
                     position.save(&tx, id, installation, e.position_zone.as_deref())?;
                 }
                 if let Some(item) = e.drop_item {
+                    let category = item.category();
+                    let mut facts = item.facts.map(|facts| json!(facts));
+                    if let Some(pickup) = e.drop_pickup
+                        && watches_items(&tx, target, installation, account, &pickup.session)? {
+                        facts.get_or_insert_with(|| json!({}))["blue_options"] = json!(pickup.blue_options);
+                    }
                     tx.execute(
                         "INSERT INTO drop_items(event,source,category,facts) VALUES(?1,?2,?3,?4)",
-                        params![id, item.source, item.category(), item.facts.map(|facts| json!(facts).to_string())],
+                        params![id, item.source, category, facts.map(|facts| facts.to_string())],
                     )?;
                 }
                 if let Some(attempt) = e.alchemy_attempt {

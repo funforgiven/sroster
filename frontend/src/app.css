@@ -664,6 +664,7 @@ body:has(.stream-page) {
   --stream-background: #f6faf8f2;
   --stream-foreground: #152326;
   --stream-secondary: #334a49;
+  --stream-blue: #254f88;
   --soft: #334a49;
   --mint: #236b53;
   --gold: #916417;
@@ -711,6 +712,9 @@ body:has(.stream-page) {
 }
 .stream-drop.rare {
   border-left-color: var(--gold);
+}
+.stream-drop-options {
+  color: var(--stream-blue, #a9cafa);
 }
 @media (max-width: 720px) {
   .overlay-columns {

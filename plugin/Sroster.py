@@ -4160,7 +4160,7 @@ def read_vsro_listing_item(data, offset):
         return end, {key: item[key] for key in ("model", "name", "tid1", "tid2")}
 
 
-def read_vsro_item_record(data, offset, *, character_data=False):
+def read_vsro_item_record(data, offset, *, character_data=False, pickup_options=False):
     if offset + 8 > len(data):
         return None
     rent = int.from_bytes(data[offset:offset + 4], "little")
@@ -4194,6 +4194,8 @@ def read_vsro_item_record(data, offset, *, character_data=False):
                 offset += 1
             if offset >= len(data):
                 return None
+            if pickup_options and tag is None:
+                item["blue_options"] = data[offset]
             offset += 1 + data[offset] * width
     elif kind == 3:
         if family is None:
@@ -5057,19 +5059,84 @@ def inventory_pickup(data):
     picker = int.from_bytes(data[2:6], "little") if offset == 6 else None
     if picker == 0:
         return None
-    read = read_vsro_item_record(data, offset + 1, character_data=True)
+    read = read_vsro_item_record(data, offset + 1, character_data=True, pickup_options=True)
     if read is None:
         return None
     end, item = read
-    # The native drop callbacks already cover equipment watch alerts.
-    if end != len(data) or item["tid1"] not in (2, 3) or item["name"] is None:
+    if end != len(data) or item["tid1"] not in (1, 2, 3):
         return None
     if operation == PICKUP_TO_PET:
         pets = optional_read("get_pets")
         pet = pets.get(picker) if isinstance(pets, dict) else None
         if not isinstance(pet, dict) or pet.get("type") != "pick":
             return None
-    return item["model"], item["name"]
+    return item
+
+
+DROP_PICKUP_QUIET_SECONDS = 1
+DROP_PICKUP_GROUP_LIMIT = 64
+
+
+class DropPickupGroup:
+    def __init__(self):
+        self.deadline = 0
+        self.callbacks = []
+        self.pickups = []
+        self.ambiguous = False
+
+    def publish(self, session, qualified):
+        if qualified and len(self.callbacks) == 1 and len(self.pickups) == 1:
+            self.callbacks[0]["drop_pickup"] = {
+                "session": game_session_id(session[1]), "blue_options": self.pickups[0],
+            }
+        for event in self.callbacks:
+            buffer_event(session[0], event)
+        self.callbacks.clear()
+
+
+class DropPickups:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.groups = {}
+
+    def observe(self, session, model, *, event=None, blue_options=None):
+        # The callback carries a model only. Repeated observations of that
+        # model in a burst cannot bind the item instance to a callback.
+        key = (session, model)
+        with self.lock:
+            now = time.monotonic()
+            group = self.groups.get(key)
+            if group is not None and group.deadline <= now:
+                group.publish(session, qualified=not group.ambiguous)
+                group = None
+            if group is None:
+                if key not in self.groups and len(self.groups) >= DROP_PICKUP_GROUP_LIMIT:
+                    oldest = min(self.groups, key=lambda candidate: self.groups[candidate].deadline)
+                    self.groups.pop(oldest).publish(oldest[0], qualified=False)
+                group = self.groups[key] = DropPickupGroup()
+            group.deadline = now + DROP_PICKUP_QUIET_SECONDS
+            if group.ambiguous:
+                if event is not None:
+                    buffer_event(session[0], event)
+                return
+            if event is not None:
+                group.callbacks.append(event)
+            else:
+                group.pickups.append(blue_options)
+            if len(group.callbacks) > 1 or len(group.pickups) > 1:
+                group.ambiguous = True
+                group.publish(session, qualified=False)
+
+    def flush(self, session):
+        with self.lock:
+            now = time.monotonic()
+            for key, group in tuple(self.groups.items()):
+                if key[0] != session or group.deadline <= now:
+                    del self.groups[key]
+                    group.publish(key[0], qualified=key[0] == session and not group.ambiguous)
+
+
+drop_pickups = DropPickups()
 
 
 def shop_purchase_slots(data):
@@ -6188,7 +6255,10 @@ def handle_joymax(opcode, data):
                     and data[0] == 1 and data[1] in PICKUP_OPERATIONS):
                 session = item_watch_session(frame)
                 if session is not None and (item := inventory_pickup(data)) is not None:
-                    record_item_acquisition(session, "item_pickup", *item)
+                    if item["tid1"] == 1:
+                        drop_pickups.observe(session, item["model"], blue_options=item["blue_options"])
+                    elif item["name"] is not None:
+                        record_item_acquisition(session, "item_pickup", item["model"], item["name"])
     elif opcode == GUILD_DONATE_RESULT:
         guild_donation.result(data)
     elif opcode == GUILD_INVITE_RESULT:
@@ -6359,6 +6429,7 @@ def disconnected():
                              kwargs={"expected_credential": scope[-1]}, daemon=True).start()
     game_epoch += 1
     game_loading = True
+    drop_pickups.flush(None)
     shop_purchases.reset()
     chat_capture.reset()
     avatar_inventory.reset()
@@ -6382,6 +6453,7 @@ def connected():
     disconnect_request = None
     game_epoch += 1
     game_loading = True
+    drop_pickups.flush(None)
     shop_purchases.reset()
     chat_capture.reset()
     avatar_inventory.reset()
@@ -6400,6 +6472,7 @@ def joined_game():
     global disconnect_request
     disconnect_request = None
     game_epoch += 1
+    drop_pickups.flush(None)
     shop_purchases.reset()
     chat_capture.reset()
     avatar_inventory.reset()
@@ -6421,6 +6494,7 @@ def teleported():
     gold_location_epoch += 1
     stall_sales.close()
     stall_purchases.reset()
+    drop_pickups.flush(None)
     shop_purchases.reset()
     exchange_acquisitions.reset()
     nearby_spawns.reset()
@@ -6495,6 +6569,11 @@ def handle_event(t, data):
                 counts["drops"] += 1
                 if kind == "rare_drop":
                     counts["rare_drops"] += 1
+        frame = active_game_frame
+        if (kind in ("drop", "rare_drop") and drop.get("tid1") == 1 and frame is not None
+                and frame[0] == scope and item_watch_enabled(config, me, native_pick_locale(me))):
+            drop_pickups.observe((scope, game_epoch), model, event=event)
+            return
         buffer_event(scope, event)
     except (OSError, ValueError, TypeError, KeyError):
         return
@@ -9222,6 +9301,8 @@ def event_loop():
         disconnect_request = None
     check_native_transitions()
     guild_invite.tick()
+    frame = active_game_frame
+    drop_pickups.flush((frame[0], game_epoch) if frame is not None else None)
     shop_purchases.flush()
     try:
         if profile_writer.tick():

@@ -2012,6 +2012,59 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + stack)
             self.assertEqual(len(plugin.event_buffer), 3)
 
+    def test_equipment_pickup_options_require_one_matching_drop_callback(self):
+        plugin = self.plugin
+        plugin.get_character_data.return_value = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        config = dict(self.config, item_watch_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        plugin.active_config = config
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        plugin.active_game_frame = (scope, int(time.time()))
+        session = (scope, plugin.game_epoch)
+
+        def gear(model, options):
+            # A socket is present even when there are zero magic options.
+            return (struct.pack("<II", 0, model) + bytes(13) + bytes((options,))
+                    + struct.pack("<II", 321, 5) * options + b"\x01\x01" + bytes(9) + b"\x02\x00")
+
+        catalog = {model: {"name": f"Native gear {model}", "tid1": 1, "tid2": 6}
+                   for model in range(731, 737)}
+        with patch.object(plugin.phBot, "get_item", side_effect=catalog.get, create=True), \
+             patch.object(plugin.phBot, "get_pets", return_value={57: {"type": "pick"}}, create=True), \
+             patch.object(plugin.time, "monotonic", return_value=10) as clock:
+            plugin.handle_event(6, "731")
+            plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + gear(731, 2))
+            plugin.handle_joymax(0xB034, b"\x01\x11" + struct.pack("<IB", 57, 0) + gear(732, 0))
+            plugin.handle_event(5, "732")
+            self.assertFalse(plugin.event_buffer)
+            clock.return_value += plugin.DROP_PICKUP_QUIET_SECONDS
+            plugin.drop_pickups.flush(session)
+            self.assertEqual([(event["kind"], event["amount"], event["drop_pickup"])
+                              for _, event, _ in plugin.event_buffer], [
+                ("drop", 731, {"session": plugin.game_session_id(session[1]), "blue_options": 2}),
+                ("rare_drop", 732, {"session": plugin.game_session_id(session[1]), "blue_options": 0}),
+            ])
+            plugin.event_buffer.clear()
+
+            plugin.handle_event(6, "733")
+            plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + gear(733, 1))
+            plugin.handle_event(5, "733")
+            plugin.handle_event(6, "734")
+            plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + gear(734, 1))
+            plugin.handle_joymax(0xB034, b"\x01\x06\x0e" + gear(734, 2))
+            plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + gear(735, 2))
+            clock.return_value += plugin.DROP_PICKUP_QUIET_SECONDS
+            plugin.handle_event(6, "735")  # The earlier pickup has expired.
+            plugin.handle_event(6, "736")
+            plugin.handle_joymax(0xB034, b"\x01\x1c" + struct.pack("<IB", 99, 13) + gear(736, 1))
+            plugin.joined_game()  # Discard native evidence across a relog.
+            self.assertEqual([(event["kind"], event["amount"]) for _, event, _ in plugin.event_buffer], [
+                ("drop", 733), ("rare_drop", 733), ("drop", 734), ("drop", 735), ("drop", 736),
+            ])
+            self.assertTrue(all("drop_pickup" not in event for _, event, _ in plugin.event_buffer))
+            self.assertEqual(plugin.session_events["drops"], 7)
+            self.assertEqual(plugin.session_events["rare_drops"], 2)
+
     def test_watched_trade_receipts_follow_only_a_completed_native_partner_offer(self):
         plugin = self.plugin
         me = dict(plugin.get_character_data(), locale=plugin.VSRO)

@@ -337,19 +337,27 @@ fn data(
         }
         if with_drops {
             let include_unclassified = settings.drop_filter.includes(false, false);
+            let include_blue = settings.drop_filter.includes(false, true);
             let mut q = db.prepare(
-                "SELECT id,at,rare,label FROM (
+                "SELECT id,at,rare,label,blue_options FROM (
                     SELECT e.id,e.at,e.label,
-                        e.kind='rare_drop' OR coalesce(json_type(d.facts,'$.rare')='true',0) AS rare
+                        e.kind='rare_drop' OR coalesce(json_type(d.facts,'$.rare')='true',0) AS rare,
+                        json_extract(d.facts,'$.blue_options') AS blue_options
                     FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
                     WHERE e.character=?1 AND e.account IS ?2 AND e.at>=?3
                       AND e.id>?4 AND e.kind IN ('drop','rare_drop')
-                ) WHERE ?5 OR rare ORDER BY at DESC,id DESC LIMIT 8",
+                ) WHERE ?5 OR rare OR (?6 AND blue_options>0) ORDER BY at DESC,id DESC LIMIT 8",
             )?;
-            for row in q.query_map(params![id,account,since,after_event,include_unclassified],|r|{
-                let at:i64=r.get(1)?;
-                Ok((at,r.get::<_,i64>(0)?,json!({"name":display,"at":at,"rare":r.get::<_,bool>(2)?,"item":r.get::<_,Option<String>>(3)?})))
-            })? { drops.push(row?); }
+            for row in q.query_map(params![id, account, since, after_event, include_unclassified, include_blue], |r| {
+                let at: i64 = r.get(1)?;
+                let mut card = json!({"name":display,"at":at,"rare":r.get::<_,bool>(2)?,"item":r.get::<_,Option<String>>(3)?});
+                if let Some(count) = r.get::<_, Option<u8>>(4)? {
+                    card["blue_options"] = json!(count);
+                }
+                Ok((at, r.get::<_, i64>(0)?, card))
+            })? {
+                drops.push(row?);
+            }
         }
     }
     drops.sort_by_key(|(at, id, _)| std::cmp::Reverse((*at, *id)));

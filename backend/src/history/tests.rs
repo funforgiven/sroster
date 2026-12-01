@@ -156,6 +156,66 @@ async fn item_acquisitions_require_the_active_report_and_match_each_watch_list_o
 }
 
 #[tokio::test]
+async fn drop_pickup_options_follow_the_active_report_without_discarding_legacy_drops() {
+    use crate::{auth, router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::Request};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app);
+    let post = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap().status();
+    let session = "a".repeat(32);
+    let report = |time, enabled| json!({"version":1,"level":114,"server":"Legion","name":"Blade","at":time,
+        "game_account_id":17,"game_session":session,"item_watch_observation":enabled});
+    let drop = |label: &str, source: &str, count: u16| json!({
+        "id":uuid::Uuid::new_v4(),"at":at,"kind":"drop","label":label,"amount":731,
+        "drop_item":{"source":"equipment","tid1":1,"tid2":6,"facts":{"level":52,"blue_options":99}},
+        "drop_pickup":{"session":source,"blue_options":count}
+    });
+    let batch = |time, events| json!({"server":"Legion","name":"Blade","at":time,"events":events});
+
+    assert_eq!(post("/v1/report", report(at, false)).await, 204);
+    assert_eq!(post("/v1/events", batch(at, json!([drop("Disabled", &session, 3)]))).await, 204);
+    assert_eq!(post("/v1/report", report(at + 1, true)).await, 204);
+    assert_eq!(post("/v1/events", batch(at + 1, json!([drop("Malformed", &session, 256)]))).await, 422);
+    let accepted = batch(at + 1, json!([
+        drop("Stale session", &"b".repeat(32), 8),
+        drop("Ordinary", &session, 0),
+        drop("Blue", &session, 3),
+    ]));
+    assert_eq!(post("/v1/events", accepted.clone()).await, 204);
+    assert_eq!(post("/v1/events", accepted).await, 204);
+
+    let response = api.clone().oneshot(Request::get("/api/history?kind=equipment_drops")
+        .header("cookie", format!("sroster_session={friend}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 12000).await.unwrap()).unwrap();
+    let rows = body["events"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    for (row, (label, blue)) in rows.iter().zip([
+        ("Blue", Some(3)), ("Ordinary", Some(0)), ("Stale session", None), ("Disabled", None),
+    ]) {
+        assert_eq!(row["label"], label);
+        assert_eq!(row["drop_item"]["facts"]["level"], 52);
+        assert_eq!(row["drop_item"]["facts"]["blue_options"].as_u64(), blue);
+        assert!(row.get("drop_pickup").is_none());
+    }
+}
+
+#[tokio::test]
 async fn native_stall_sales_follow_game_session_and_character_grants() {
     use crate::{auth, router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::Request};

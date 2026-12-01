@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { PageTour } from "./guided-tours";
 import { api, post } from "./lib/api";
+import { copyFor, useCopy, useLocale, type Translation } from "./lib/locale";
 import { publicRead, usePublicToken } from "./lib/public";
 
 interface Settings {
@@ -66,6 +67,7 @@ interface Frame {
     item: string | null;
     at: number;
     rare: boolean;
+    blue_options?: number;
     sample?: boolean;
     attributes?: string[];
   }[];
@@ -95,6 +97,19 @@ const fields = {
   drops: "Drop cards",
   split: "Separate drop-card source",
 };
+const blueDropCopy = {
+  count: [
+    "Blue attributes {count}", "Mavi özellikler {count}", "Blaue Attribute {count}",
+    "Atributos azules {count}", "Atributos azuis {count}",
+  ],
+  availability: [
+    "Live blue cards require pickup observation on the character’s publisher.",
+    "Canlı mavi kartlar için karakterin yayıncısında eşya toplama takibi gerekir.",
+    "Für blaue Live-Karten muss beim Sender des Charakters die Beuteerfassung aktiv sein.",
+    "Las tarjetas azules en directo requieren que el emisor del personaje registre las recogidas.",
+    "Os cartões azuis ao vivo exigem que o publicador do personagem observe as coletas.",
+  ],
+} satisfies Record<string, Translation>;
 
 function Meter({
   label,
@@ -120,6 +135,8 @@ function Meter({
   );
 }
 function Output({ frame }: { frame: Frame }) {
+  const locale = useLocale();
+  const t = copyFor(blueDropCopy, locale);
   return (
     <div
       className={`stream-stage ${frame.corner} ${frame.theme}`}
@@ -176,6 +193,9 @@ function Output({ frame }: { frame: Frame }) {
           {d.attributes?.map((attribute) => (
             <span key={attribute}>{attribute}</span>
           ))}
+          {d.blue_options != null && d.blue_options > 0 && (
+            <span className="stream-drop-options">{t("count", { count: d.blue_options.toLocaleString(locale) })}</span>
+          )}
           <span>{d.name}</span>
         </article>
       ))}
@@ -219,6 +239,7 @@ function SettingsForm({
   pending: boolean;
 }) {
   const [d, set] = useState(state.settings);
+  const t = useCopy(blueDropCopy);
   return (
     <form
       className="panel overlay-form"
@@ -315,7 +336,7 @@ function SettingsForm({
               </select>
             </label>
             {d.drop_filter === "rare_and_blue" && (
-              <p className="muted">Blue attributes are available in test cards. Live collected drops currently report rarity.</p>
+              <p className="muted">{t("availability")}</p>
             )}
             <label>
               Drop display

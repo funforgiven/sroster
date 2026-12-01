@@ -90,16 +90,24 @@ async fn overlay_drop_filters_preserve_the_source_and_apply_before_the_card_limi
             db.execute("INSERT INTO drop_items(event,source,facts) VALUES(?1,'equipment',?2)",
                 rusqlite::params![db.last_insert_rowid(), json!({"rare":rare}).to_string()])?;
         }
+        db.execute("INSERT INTO character_events(character,event_key,kind,label,at)
+            VALUES(1,'blue','drop','Native blue',unixepoch())", [])?;
+        db.execute("INSERT INTO drop_items(event,source,facts) VALUES(?1,'equipment','{\"blue_options\":3}')",
+            [db.last_insert_rowid()])?;
         for number in 1..=10 {
             db.execute("INSERT INTO character_events(character,event_key,kind,label,at) VALUES(1,?1,'drop',?1,unixepoch())",
                 [format!("Ordinary {number}")])?;
         }
+        db.execute("INSERT INTO drop_items(event,source,facts) VALUES(?1,'equipment','{\"blue_options\":0}')",
+            [db.last_insert_rowid()])?;
         Ok(())
     }).await.unwrap();
     let initial = read_source().await;
     let cards = initial["drops"].as_array().unwrap();
     assert_eq!(cards.len(), 8);
     assert!(cards.iter().all(|card| card["rare"] == false));
+    assert_eq!(cards[0]["blue_options"], 0);
+    assert!(cards[1].get("blue_options").is_none());
     for kind in ["rare_drop", "blue_drop"] {
         response(call("POST", "/api/overlay/preview/samples", json!({"kind":kind})).await).await;
     }
@@ -110,10 +118,18 @@ async fn overlay_drop_filters_preserve_the_source_and_apply_before_the_card_limi
         let reread = response(call("GET", "/api/overlay", Value::Null).await).await;
         assert_eq!(reread["settings"]["drop_filter"], filter);
         let live = read_source().await;
-        assert_eq!(live["drops"].as_array().unwrap().len(), 2);
-        assert_eq!(live["drops"][0]["item"], "Callback rare");
-        assert_eq!(live["drops"][1]["item"], "Catalog rare");
-        assert!(live["drops"].as_array().unwrap().iter().all(|card| card["rare"] == true && card.get("sample").is_none()));
+        let cards = live["drops"].as_array().unwrap();
+        assert_eq!(cards.len(), 2 + blue_samples);
+        let (blue, rares) = cards.split_at(blue_samples);
+        if let Some(card) = blue.first() {
+            assert_eq!(card["item"], "Native blue");
+            assert_eq!(card["rare"], false);
+            assert_eq!(card["blue_options"], 3);
+        }
+        assert_eq!(rares[0]["item"], "Callback rare");
+        assert_eq!(rares[1]["item"], "Catalog rare");
+        assert!(rares.iter().all(|card| card["rare"] == true));
+        assert!(cards.iter().all(|card| card.get("sample").is_none() && card.get("attributes").is_none()));
         let preview = response(call("GET", "/api/overlay/preview", Value::Null).await).await;
         assert_eq!(preview["drops"].as_array().unwrap().iter().filter(|card| card["attributes"].is_array()).count(), blue_samples);
     }
