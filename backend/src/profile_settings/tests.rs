@@ -91,7 +91,8 @@ async fn attack_cast_choices_and_lure_member_edits_follow_current_publisher_capa
         .header("content-type", "application/json")
         .body(Body::from(body.to_string())).unwrap()).await.unwrap();
     let revision = "a".repeat(64);
-    let values = json!({(LURE_SKILL):"Old skill",(IMBUE_SKILL):"Old imbue",(LURE_MEMBERS):["Legacy ","Legacy "],
+    let values = json!({(LURE_SKILL):"Old skill",(IMBUE_SKILL):"Old imbue",(BAD_STATUS_SKILL):"",
+        (LURE_MEMBERS):["Legacy ","Legacy "],(NEARBY_BUFF_MEMBERS):[],"skills.ProtectPartyName":"PreviousTarget",
         "lure.CastSkill":false,"lure.LureWalkDelayEdge":5000,
         "skills.HealAllPartyMP":0,"revive.Resurrect Limit Count":0,"skills.DOT Count":0});
     let keys: Vec<_> = values.as_object().unwrap().keys().collect();
@@ -124,7 +125,12 @@ async fn attack_cast_choices_and_lure_member_edits_follow_current_publisher_capa
         {"value":"Native skill ","label":"Native skill Lv 110"}
     ]));
     assert_eq!(get(IMBUE_SKILL).await["choices_available"], true);
+    assert_eq!(get(BAD_STATUS_SKILL).await["choices"], json!([
+        {"value":"","label":"None"},
+        {"value":"Native skill ","label":"Native skill Lv 112"}
+    ]));
     assert_eq!(get(LURE_MEMBERS).await["unit"], "ordered_names");
+    assert_eq!(get(NEARBY_BUFF_MEMBERS).await["unit"], "ordered_names");
     let queue = async |changes: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
         .header("cookie", format!("sroster_session={friend}"))
         .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
@@ -134,13 +140,17 @@ async fn attack_cast_choices_and_lure_member_edits_follow_current_publisher_capa
     for unsupported in ["Unlearned book", "Basic action", "Native skill", "Unknown"] {
         assert_eq!(queue(json!({(LURE_SKILL):unsupported})).await, 409);
         assert_eq!(queue(json!({(IMBUE_SKILL):unsupported})).await, 409);
+        assert_eq!(queue(json!({(BAD_STATUS_SKILL):unsupported})).await, 409);
     }
     assert_eq!(queue(json!({(LURE_MEMBERS):["Bard","Legacy "]})).await, 409);
+    assert_eq!(queue(json!({(NEARBY_BUFF_MEMBERS):["Bard"]})).await, 409);
+    assert_eq!(queue(json!({"skills.ProtectPartyName":"Bard.*"})).await, 400);
     assert_eq!(queue(json!({"skills.DOT Count":101})).await, 400);
     assert_eq!(queue(json!({"lure.LureWalkDelayEdge":600001})).await, 400);
     assert_eq!(queue(json!({"skills.HealAllPartyMP":101})).await, 400);
     assert_eq!(queue(json!({"revive.Resurrect Limit Count":1001})).await, 400);
-    let changes = json!({(LURE_SKILL):"Native skill ",(IMBUE_SKILL):"Native skill ",
+    let changes = json!({(LURE_SKILL):"Native skill ",(IMBUE_SKILL):"Native skill ",(BAD_STATUS_SKILL):"Native skill ",
+        "skills.ProtectPartyName":"",
         "lure.CastSkill":true,"lure.LureWalkDelayEdge":0,
         "skills.HealAllPartyMP":100,"revive.Resurrect Limit Count":7,"skills.DOT Count":100});
     assert_eq!(queue(changes.clone()).await, 202);
@@ -160,16 +170,21 @@ async fn attack_cast_choices_and_lure_member_edits_follow_current_publisher_capa
     assert_eq!(get(IMBUE_SKILL).await["choices"].as_array().unwrap().len(), 2);
     assert_eq!(get(IMBUE_SKILL).await["choices_available"], false);
     assert_eq!(get(LURE_MEMBERS).await["unit"], "player_names");
+    assert_eq!(get(NEARBY_BUFF_MEMBERS).await["unit"], "ordered_names");
     assert_eq!(queue(json!({(IMBUE_SKILL):"Native skill "})).await, 409);
     assert_eq!(queue(json!({(LURE_MEMBERS):["Bard.*"]})).await, 409);
     assert_eq!(queue(json!({(LURE_MEMBERS):["Legacy ","Legacy ","Legacy "]})).await, 409);
     assert_eq!(queue(json!({(LURE_SKILL):"",(IMBUE_SKILL):"",(LURE_MEMBERS):["Bard","Legacy "]})).await, 202);
     report["at"] = json!(at + 2);
+    report["attack_nearby_buff_member_edit"] = json!(true);
     report["activity"] = json!({"mastery":{"profile":"Hunt","skill_groups_available":true,"skills":[]}});
     assert_eq!(send("/v1/report", report).await.status(), 204);
     let empty = get(IMBUE_SKILL).await;
     assert_eq!(empty["choices_available"], true);
     assert_eq!(empty["choices"].as_array().unwrap().len(), 2);
+    assert_eq!(get(NEARBY_BUFF_MEMBERS).await["unit"], "player_names");
+    assert_eq!(queue(json!({(NEARBY_BUFF_MEMBERS):["Bard","Bard"]})).await, 409);
+    assert_eq!(queue(json!({(NEARBY_BUFF_MEMBERS):["Bard"]})).await, 202);
 }
 
 #[tokio::test]

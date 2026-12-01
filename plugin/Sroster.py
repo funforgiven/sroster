@@ -369,6 +369,7 @@ ATTACK_FIELDS = {
         "SelectNearbyPKPlayers": ("toggle", None),
         "Teleport Skills": ("toggle", None),
         "Imbue": ("skill_name", None),
+        "ProtectPartyName": ("player_name", None),
         "ProtectPartyMembersList": ("player_names", None),
         "sNormal": ("ordered_names", None),
         "sChampion": ("ordered_names", None),
@@ -389,6 +390,7 @@ ATTACK_FIELDS = {
         "DisableBuffWeaponSwitch": ("toggle", None),
         "CastMirrorReflect": ("toggle", None),
         "RecastAll2ndBuffs": ("toggle", None),
+        "Bad Status": ("skill_name", None),
         "EmergencyBuffHPPercent": ("integer_percent", 100),
         "EmergencyBuffMPPercent": ("integer_percent", 100),
         "EmergencyBuffMonsters": ("count", 1000),
@@ -413,7 +415,7 @@ ATTACK_FIELDS = {
         "StartPartyBuffNearby": ("toggle", None),
         "StopPartyBuffNearby": ("toggle", None),
         "PartyBuffRadius": ("distance", 10000),
-        "StartStopPartyBuffList": ("ordered_names", None),
+        "StartStopPartyBuffList": ("player_names", None),
         "Resurrect": ("ordered_names", None),
         "HealParty": ("toggle", None),
         "HealAllParty": ("toggle", None),
@@ -929,12 +931,12 @@ def edit_attack(saved, current, changes, *, config=None, me=None):
     if not isinstance(changes, dict):
         return None
     keys = ATTACK_SKILL_GROUPS.keys() & changes.keys()
-    lure = changes.get("lure.CastSkillName")
     imbue = changes.get("skills.Imbue")
-    choose_lure = bool(lure) and lure != current.get("lure.CastSkillName")
+    cast_choices = [changes[key] for key in ("lure.CastSkillName", "skills.Bad Status")
+                    if changes.get(key) and changes[key] != current.get(key)]
     choose_imbue = bool(imbue) and imbue != current.get("skills.Imbue")
-    native = optional_read("get_skills") if keys or choose_lure or choose_imbue else None
-    if choose_lure and not known_lure_skill(lure, native):
+    native = optional_read("get_skills") if keys or cast_choices or choose_imbue else None
+    if any(not known_cast_skill(name, native) for name in cast_choices):
         return None
     kinds = {}
     if config is not None and (choose_imbue or "skills.Resurrect" in keys):
@@ -963,7 +965,7 @@ def edit_attack(saved, current, changes, *, config=None, me=None):
     return edit_profile_fields(saved, current, changes, ATTACK_SECTIONS, ATTACK_FIELDS, choices)
 
 
-def known_lure_skill(name, skills):
+def known_cast_skill(name, skills):
     return (valid_label(name) and isinstance(skills, dict) and len(skills) <= 512
             and any(social_int(skill_id, 1, 2**32 - 1) is not None and isinstance(row, dict)
                     and row.get("name") == name and social_int(row.get("mastery"), 1, 2**32 - 1) is not None
@@ -4014,6 +4016,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                 data["attack_player_list_edit"] = True
                 data["attack_skill_list_edit"] = True
                 data["attack_lure_member_edit"] = True
+                data["attack_nearby_buff_member_edit"] = True
         frames[panel] = (values, revision)
     send(config, data, scope[-1])
     if outcome != "sent":

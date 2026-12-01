@@ -100,9 +100,29 @@ static EXCHANGE: LazyLock<Vec<Field>> = LazyLock::new(|| {
 });
 const LURE_SKILL: &str = "lure.CastSkillName";
 const IMBUE_SKILL: &str = "skills.Imbue";
+const BAD_STATUS_SKILL: &str = "skills.Bad Status";
 const LURE_MEMBERS: &str = "lure.StopLurePartyMembersNotNearList";
-const CAST_SKILL_FIELDS: [(&str, Option<SkillGroup>); 2] =
-    [(LURE_SKILL, None), (IMBUE_SKILL, Some(SkillGroup::Imbue))];
+const NEARBY_BUFF_MEMBERS: &str = "skills.StartStopPartyBuffList";
+const CAST_SKILL_FIELDS: [(&str, Option<SkillGroup>); 3] =
+    [(LURE_SKILL, None), (IMBUE_SKILL, Some(SkillGroup::Imbue)), (BAD_STATUS_SKILL, None)];
+
+struct AttackMembership {
+    players: bool,
+    skills: bool,
+    lure: bool,
+    nearby_buffs: bool,
+}
+
+impl AttackMembership {
+    fn read(row: &rusqlite::Row<'_>, start: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            players: row.get(start)?,
+            skills: row.get(start + 1)?,
+            lure: row.get(start + 2)?,
+            nearby_buffs: row.get(start + 3)?,
+        })
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Panel {
@@ -379,16 +399,15 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
     let frame = db.query_row(
         &format!("SELECT f.settings,coalesce(json_extract(c.latest,'$.attack_player_list_edit'),0),
              coalesce(json_extract(c.latest,'$.attack_skill_list_edit'),0),
-             coalesce(json_extract(c.latest,'$.attack_lure_member_edit'),0)
+             coalesce(json_extract(c.latest,'$.attack_lure_member_edit'),0),
+             coalesce(json_extract(c.latest,'$.attack_nearby_buff_member_edit'),0)
          FROM {table} f JOIN sroster_character c ON c.id=f.character
          AND c.installation_id=f.installation AND c.account_id IS f.account
          WHERE c.id=?1 AND f.revision=?2 AND f.profile=?3"),
         params![character, parameters["expected_revision"].as_str(), parameters["profile"].as_str()],
-        |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, bool>(1)?, row.get::<_, bool>(2)?,
-            row.get::<_, bool>(3)?)),
+        |row| Ok((row.get::<_, Option<String>>(0)?, AttackMembership::read(row, 1)?)),
     ).optional()?;
-    let (Some((Some(settings), attack_membership, skill_membership, lure_membership)), Some(changes)) =
-        (frame, parameters["changes"].as_object()) else {
+    let (Some((Some(settings), membership)), Some(changes)) = (frame, parameters["changes"].as_object()) else {
         return Ok(false);
     };
     let settings: Map<String, Value> = serde_json::from_str(&settings).map_err(|_| {
@@ -419,14 +438,14 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
             return Ok(false);
         }
     }
-    let skill_options = if matches!(panel, Panel::Attack) && skill_membership
+    let skill_options = if matches!(panel, Panel::Attack) && membership.skills
         && changes.keys().any(|key| panel.field(key).is_some_and(|field| field.skill_group.is_some()))
     {
         crate::activity::combat_skill_options(db, character, parameters["profile"].as_str().unwrap_or_default())?
     } else { Vec::new() };
     Ok(changes.iter().any(|(key, value)| settings.get(key) != Some(value))
         && changes.iter().all(|(key, value)| settings.get(key).zip(panel.field(key)).is_some_and(|(previous, field)| {
-            match editing_unit(panel, field, attack_membership, skill_membership, lure_membership) {
+            match editing_unit(panel, field, &membership) {
                 "ordered_names" => sorted_names(previous).zip(sorted_names(value))
                     .is_some_and(|(previous, value)| previous == value),
                 "invite_rules" | "player_names" => member_list_edit(previous, value, &field.unit),
@@ -438,11 +457,15 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
         })))
 }
 
-fn editing_unit(panel: Panel, field: &Field, attack_membership: bool, skill_membership: bool, lure_membership: bool) -> &str {
-    let player_membership = if field.key == LURE_MEMBERS { lure_membership } else { attack_membership };
+fn editing_unit<'a>(panel: Panel, field: &'a Field, membership: &AttackMembership) -> &'a str {
+    let player_membership = match field.key.as_str() {
+        LURE_MEMBERS => membership.lure,
+        NEARBY_BUFF_MEMBERS => membership.nearby_buffs,
+        _ => membership.players,
+    };
     if matches!(panel, Panel::Attack) && field.unit == "player_names" && !player_membership {
         "ordered_names"
-    } else if matches!(panel, Panel::Attack) && skill_membership && field.skill_group.is_some() {
+    } else if matches!(panel, Panel::Attack) && membership.skills && field.skill_group.is_some() {
         "skill_names"
     } else {
         &field.unit
@@ -577,16 +600,17 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
             CASE WHEN p.revision=json_extract(c.latest,'$.{revision_key}') THEN p.revision END,
             {areas_column},{area_revision_column},{condition_columns},{flower_columns},coalesce(json_extract(c.latest,'$.attack_player_list_edit'),0),
             coalesce(json_extract(c.latest,'$.attack_skill_list_edit'),0),
-            coalesce(json_extract(c.latest,'$.attack_lure_member_edit'),0)
+            coalesce(json_extract(c.latest,'$.attack_lure_member_edit'),0),
+            coalesce(json_extract(c.latest,'$.attack_nearby_buff_member_edit'),0)
             FROM sroster_character c LEFT JOIN {table} p
             ON p.character=c.id AND p.installation=c.installation_id AND p.account IS c.account_id AND p.profile=json_extract(c.latest,'$.profile')
             WHERE {VISIBLE} AND c.id=?2");
         let (profile,at,settings,revision,areas,area_revision,conditions,condition_revision,flowers,flower_revision,
-             attack_membership,skill_membership,lure_membership):
+             membership):
             (Option<String>,Option<i64>,Option<String>,Option<String>,Option<String>,Option<String>,
-             Option<String>,Option<String>,Option<String>,Option<String>,bool,bool,bool)=
+             Option<String>,Option<String>,Option<String>,Option<String>,AttackMembership)=
             db.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,
-                r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?,r.get(12)?)))?;
+                r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,AttackMembership::read(r,10)?)))?;
         let values:Option<Value>=settings.map(|raw|serde_json::from_str(&raw)).transpose().map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Profile settings unavailable."))?;
         let mut skills = BTreeMap::new();
         if matches!(panel, Panel::Attack) && let Some((profile, values)) = profile.as_deref().zip(values.as_ref()) {
@@ -599,7 +623,7 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
         }
         let fields = panel.fields().iter().map(|field| {
             let mut value = json!(field);
-            value["unit"] = json!(editing_unit(panel, field, attack_membership, skill_membership, lure_membership));
+            value["unit"] = json!(editing_unit(panel, field, &membership));
             if let Some((available, choices)) = skills.get(field.key.as_str()) {
                 value["choices"] = json!(choices);
                 value["choices_available"] = json!(available);
@@ -607,7 +631,7 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
             value
         }).collect::<Vec<_>>();
         let mut result=json!({"profile":profile,"at":at,"values":values,"revision":revision,"fields":fields});
-        if matches!(panel, Panel::Attack) && skill_membership && let Some(profile) = profile.as_deref() {
+        if matches!(panel, Panel::Attack) && membership.skills && let Some(profile) = profile.as_deref() {
             result["skill_options"] = json!(crate::activity::combat_skill_options(db, id, profile)?);
         }
         if training {
