@@ -203,6 +203,12 @@ The Legion phBot Data snapshot has 398 rows in `teleport`, including 331 directe
 
 In the final pass, configure the verified exact catalog filename on the Blade. Compare a known paid route, a zero-fare leg, a direction with a different fare, and a partial estimate. Check the v81 upgrade, unchanged script export, retry, stale scope and revoked access. The native path API still needs an independently qualified source for a job-safe ferry constraint.
 
+#### Native item art — 2026-12-01
+
+The read-only Legion phBot catalog has 18,068 model rows, including 18,042 with DDJ icon paths. The three native Dragon Blade variants, models 4083–4085, share the same texture path. Their model IDs and item codes stay distinct. The importer uses the actual catalog paths and exported client textures. The API matches the report’s server and model with its exact code or native name. Item rows, detail cards and private pictures use these icons when present. Schema v87 stores any icon included in a new public picture so theme or language changes can redraw the same art. [Item art API](docs/api.md#native-item-art) · [phBot inventory guide](https://guide.phbot.org/phbot/inventory)
+
+In the final pass import an authorized Legion texture export and compare the Dragon Blade, a stack item, a natural drop, missing art and the same model on a second server. Verify the v86 upgrade with existing pictures, grant revocation, private and public art settings, loss of the asset file after issue, redraw and withdrawal, keyboard and touch cards, and downloads in both themes. White and blue item attribute details continue to need a native source. [Local configuration](README.md#configure-native-item-art)
+
 #### Native item rarity — 2026-12-01
 
 A read-only query of the Legion phBot Data snapshot found 18,068 models with a native `rare` field. The catalog reports 9,296 as standard and 8,772 as rare. The documented inventory example’s Mirage Illusion Bow (model 4188) matches the catalog’s exact code and is marked rare. The publisher now reads the configured vSRO server’s catalog and includes the flag for an exact live ID and code match in bag slots, private containers and equipment drop facts. Private cards and PNGs display it in the selected language. The phBot callback still drives drop-related counters, filters and alerts. [Item facts API](docs/api.md#private-inventory-containers) · [Native inventory example](https://plugins.phbot.org/phbot-api/inventory)

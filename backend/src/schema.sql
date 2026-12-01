@@ -1226,6 +1226,7 @@ CREATE TABLE IF NOT EXISTS item_picture_links (
     revision INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     locale TEXT NOT NULL DEFAULT 'en' CHECK(locale IN ('en','tr','de','es','pt-BR')),
+    icon_png BLOB CHECK(icon_png IS NULL OR length(icon_png) <= 65536),
     UNIQUE(owner, request_id)
 );
 CREATE INDEX IF NOT EXISTS picture_links_by_owner ON item_picture_links(owner,character,expires_at);

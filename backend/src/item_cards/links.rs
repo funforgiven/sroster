@@ -1,4 +1,4 @@
-use super::{Item, Target, Theme, current, png_response, render};
+use super::{Item, Target, Theme, current, icon, png_response, render};
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -71,13 +71,16 @@ pub async fn issue(
     }
     let locale = input.locale.unwrap_or(Locale::En);
     let item = json!(card.item).to_string();
-    let png = tokio::task::spawn_blocking(move || {
-        render::png(
+    let icon_png = icon(&app, &card, true).await;
+    let (png, icon_png) = tokio::task::spawn_blocking(move || {
+        let png = render::png(
             &card.item,
             input.show_name.then_some(card.character.as_str()),
             input.theme,
             locale,
-        )
+            icon_png.as_deref(),
+        )?;
+        Ok::<_, ApiError>((png, icon_png))
     })
     .await
     .map_err(|_| render::unavailable())??;
@@ -105,9 +108,9 @@ pub async fn issue(
             return Err(ApiError(StatusCode::CONFLICT, "You already have 100 active picture links."));
         }
         let result: (i64,i64) = tx.query_row(
-            "INSERT INTO item_picture_links(digest,owner,request_id,character,item,theme,show_name,png,revision,expires_at,locale)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,unixepoch()+?9,?10) RETURNING id,expires_at",
-            params![digest, owner, input.request_id.to_string(), target.0, item, input.theme.name(), input.show_name, png, WEEK, locale.tag()],
+            "INSERT INTO item_picture_links(digest,owner,request_id,character,item,theme,show_name,png,revision,expires_at,locale,icon_png)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,unixepoch()+?9,?10,?11) RETURNING id,expires_at",
+            params![digest, owner, input.request_id.to_string(), target.0, item, input.theme.name(), input.show_name, png, WEEK, locale.tag(), icon_png],
             |r| Ok((r.get(0)?,r.get(1)?)),
         )?;
         tx.commit()?;
@@ -156,26 +159,26 @@ pub async fn update(
     Json(input): Json<Edit>,
 ) -> Result<StatusCode> {
     let owner = auth::writer(&app, &headers).await?.id;
-    let (item, name, stored_locale): (String, String, String) = app
+    let (item, name, stored_locale, icon_png): (String, String, String, Option<Vec<u8>>) = app
         .db(move |db| {
-            let (raw, name, revision, locale): (String, String, i64, String) = db.query_row(
+            let (raw, name, revision, locale, icon_png): (String, String, i64, String, Option<Vec<u8>>) = db.query_row(
                 &format!(
-                    "SELECT l.item,c.name,l.revision,l.locale FROM item_picture_links l
+                    "SELECT l.item,c.name,l.revision,l.locale,l.icon_png FROM item_picture_links l
             JOIN sroster_character c ON c.id=l.character WHERE l.id=?1 AND l.owner=?2 AND {ACTIVE}"
                 ),
                 params![id, owner],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )?;
             if revision != input.revision {
                 return Err(conflict());
             }
-            Ok((raw, name, locale))
+            Ok((raw, name, locale, icon_png))
         })
         .await?;
     let item: Item = serde_json::from_str(&item).map_err(|_| missing())?;
     let locale = input.locale.or_else(|| Locale::parse(&stored_locale)).unwrap_or(Locale::En);
     let png = tokio::task::spawn_blocking(move || {
-        render::png(&item, input.show_name.then_some(name.as_str()), input.theme, locale)
+        render::png(&item, input.show_name.then_some(name.as_str()), input.theme, locale, icon_png.as_deref())
     })
     .await
     .map_err(|_| render::unavailable())??;
@@ -211,7 +214,7 @@ pub async fn revoke(
     let owner = auth::writer(&app, &headers).await?.id;
     app.db(move |db| {
         if db.execute(
-            "UPDATE item_picture_links SET png=NULL WHERE id=?1 AND owner=?2
+            "UPDATE item_picture_links SET png=NULL,icon_png=NULL WHERE id=?1 AND owner=?2
             AND character IN (SELECT id FROM sroster_character WHERE owner_id=?2)",
             params![id, owner],
         )? == 0

@@ -1,0 +1,144 @@
+use std::{collections::HashMap, io::Read, path::{Path as FilePath, PathBuf}, sync::Arc};
+
+use anyhow::{Context, ensure};
+use axum::{
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use rusqlite::params;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncReadExt;
+
+use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE, telemetry::label};
+
+const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_ICON_BYTES: u64 = 64 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    version: u8,
+    sets: Vec<Set>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Set {
+    server: String,
+    #[serde(default)]
+    public: bool,
+    items: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Asset {
+    model: u32,
+    code: String,
+    name: String,
+    file: String,
+}
+
+struct Catalog {
+    public: bool,
+    models: HashMap<u32, Asset>,
+}
+
+pub(crate) struct Art {
+    root: PathBuf,
+    servers: HashMap<String, Catalog>,
+}
+
+impl Art {
+    pub(crate) fn configured() -> anyhow::Result<Option<Arc<Self>>> {
+        std::env::var_os("SROSTER_ITEM_ART")
+            .map(|path| Self::load(FilePath::new(&path)).map(Arc::new)).transpose()
+    }
+
+    pub(super) fn load(root: &FilePath) -> anyhow::Result<Self> {
+        let root = root.canonicalize().context("Open Sroster item art directory")?;
+        let manifest = root.join("manifest.json");
+        ensure!(manifest.metadata()?.is_file(), "Item art manifest must be a regular file");
+        let file = std::fs::File::open(manifest).context("Open Sroster item art manifest")?;
+        let mut bytes = Vec::new();
+        file.take(MAX_MANIFEST_BYTES + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 <= MAX_MANIFEST_BYTES, "Item art manifest exceeds 32 MiB");
+        let manifest: Manifest = serde_json::from_slice(&bytes).context("Parse Sroster item art manifest")?;
+        ensure!(manifest.version == 1, "Unsupported item art manifest version");
+        let mut servers = HashMap::new();
+        for set in manifest.sets {
+            ensure!(label(&set.server, 120), "Invalid item art server");
+            let mut models = HashMap::new();
+            for asset in set.items {
+                ensure!(asset.model > 0 && label(&asset.name, 120) && label(&asset.code, 120)
+                    && asset.file.len() == 64 && asset.file.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                    "Invalid item art entry");
+                ensure!(models.insert(asset.model, asset).is_none(), "Duplicate model in item art manifest");
+            }
+            ensure!(servers.insert(set.server, Catalog { public: set.public, models }).is_none(),
+                "Duplicate server in item art manifest");
+        }
+        Ok(Self { root, servers })
+    }
+
+    pub(super) async fn lookup(
+        &self, server: &str, model: u32, code: Option<&str>, name: Option<&str>, public: bool,
+    ) -> Option<Vec<u8>> {
+        let catalog = self.servers.get(server)?;
+        if public && !catalog.public {
+            return None;
+        }
+        let asset = catalog.models.get(&model)?;
+        let matches = match code {
+            Some(code) => asset.code == code,
+            None => name.is_some_and(|name| asset.name == name.trim()),
+        };
+        if !matches {
+            return None;
+        }
+        let path = tokio::fs::canonicalize(self.root.join(format!("{}.png", asset.file))).await.ok()?;
+        if !path.starts_with(&self.root) || !tokio::fs::metadata(&path).await.ok()?.is_file() {
+            return None;
+        }
+        let file = tokio::fs::File::open(path).await.ok()?;
+        let mut bytes = Vec::new();
+        file.take(MAX_ICON_BYTES + 1).read_to_end(&mut bytes).await.ok()?;
+        let header = bytes.get(..24)?;
+        if bytes.len() as u64 > MAX_ICON_BYTES || !header.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+            || format!("{:x}", Sha256::digest(&bytes)) != asset.file
+            || !header[16..24].chunks_exact(4).all(|n| {
+                let [a,b,c,d] = n else { return false; };
+                (1..=128).contains(&u32::from_be_bytes([*a,*b,*c,*d]))
+            })
+        {
+            return None;
+        }
+        Some(bytes)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Identity {
+    code: Option<String>,
+    name: Option<String>,
+}
+
+pub async fn image(
+    State(app): State<App>, Path((character, model)): Path<(i64, u32)>, headers: HeaderMap,
+    Query(identity): Query<Identity>,
+) -> Result<Response> {
+    let user = auth::user(&app, &headers).await?;
+    let server: String = app.db(move |db| {
+        Ok(db.query_row(&format!("SELECT c.server FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
+            params![user.id,character], |r| r.get(0))?)
+    }).await?;
+    let missing = || ApiError(StatusCode::NOT_FOUND, "Item icon unavailable.");
+    let art = app.item_art.as_ref().ok_or_else(missing)?;
+    let icon = art.lookup(&server, model, identity.code.as_deref(), identity.name.as_deref(), false)
+        .await.ok_or_else(missing)?;
+    Ok(([(header::CONTENT_TYPE, "image/png"),
+        (header::HeaderName::from_static("cross-origin-resource-policy"), "same-origin")], icon).into_response())
+}

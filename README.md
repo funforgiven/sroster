@@ -39,6 +39,17 @@ SROSTER_MAP_ASSETS="$PWD/.local/terrain" cargo run --manifest-path backend/Cargo
 
 Keep the tiles in the private backend directory. The World, character and dashboard Live maps show available tiles behind their existing markers. To add indoor tiles, calibrate their bounds and any floor height ranges against phBot and add them to the manifest. The import command refreshes outdoor entries for the chosen server and preserves existing indoor entries and other servers. Restart the API after changing the manifest. [Terrain API and manifest](docs/api.md#private-2d-terrain) · [Pillow DDS support](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html#dds)
 
+## Configure native item art
+
+With Pillow installed, import locally exported client textures using the matching phBot `Data` catalog and exact roster server name. Point `--source` to the texture directory relative to the catalog’s `items.icon` paths.
+
+```sh
+python backend/tools/import_item_art.py --server Legion --catalog /path/to/Legion.db3 --source /path/to/exported-icons --destination .local/item-art
+SROSTER_ITEM_ART="$PWD/.local/item-art" cargo run --manifest-path backend/Cargo.toml
+```
+
+The API reads the prepared art on restart. Matched icons appear in private item rows, cards and downloaded pictures. Add `--public` when importing an art set authorized for public use to include its icons in newly published item pictures. The importer updates the chosen server and preserves other configured servers. [Item art API](docs/api.md#native-item-art) · [phBot inventory guide](https://guide.phbot.org/phbot/inventory)
+
 ## Browse and share layouts
 
 Open **Layouts** to browse published Characters and Overview layouts by screen and sort order. Signed-in players can like a layout or use it as the read-only default for its screen and page. **Stop using** restores the preset. To publish a personal layout, open **Share this layout** from the roster or Overview layout controls, choose a screen and public author name, then choose gallery or link-only visibility. Later edits to the board reach adopters automatically. [Gallery API](docs/api.md#layout-gallery)

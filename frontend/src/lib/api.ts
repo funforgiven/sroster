@@ -7,6 +7,7 @@ export interface Session {
   } | null;
   csrf_token: string | null;
   cache_scope?: string | null;
+  item_art?: boolean;
 }
 
 export type Measurement =

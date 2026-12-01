@@ -54,7 +54,7 @@ fn lines(text: &str, limit: usize) -> Vec<String> {
     result
 }
 
-fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale) -> (String, u32) {
+fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_icon: bool) -> (String, u32) {
     let text = labels(locale);
     let (bg, panel, ink, muted, rule, accent, gold) = match theme {
         Theme::Dark => (
@@ -66,17 +66,26 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale) -> (S
     };
     let mut body = String::new();
     let mut y = 110;
+    let (title_x, line_length) = if has_icon {
+        body.push_str(&format!(r#"<rect x="42" y="82" width="66" height="66" rx="8" fill="{bg}" stroke="{rule}"/>"#));
+        (126, 17)
+    } else {
+        (42, 21)
+    };
     let rarity = item.facts.as_ref().and_then(|facts| facts.rare);
     let title_color = if rarity == Some(true) || item.rare == Some(true) { gold } else { ink };
     let name = if item.name_known == Some(false) { text.unknown_item } else { &item.name };
-    for line in lines(name, 21) {
+    for line in lines(name, line_length) {
         body.push_str(&format!(
-            r#"<text x="42" y="{y}" fill="{title_color}" font-size="32">{}</text>"#,
+            r#"<text x="{title_x}" y="{y}" fill="{title_color}" font-size="32">{}</text>"#,
             escape(&line)
         ));
         y += 40;
     }
     y += 12;
+    if has_icon {
+        y = y.max(184);
+    }
     let number = |value| count(value, locale);
     let rarity_value = |is_rare| if is_rare { text.rare } else { text.standard }.to_owned();
     let stats = [
@@ -127,8 +136,11 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale) -> (S
     (svg, height)
 }
 
-pub(super) fn png(item: &Item, character: Option<&str>, theme: Theme, locale: Locale) -> Result<Vec<u8>> {
-    let (svg, height) = svg(item, character, theme, locale);
+pub(super) fn png(
+    item: &Item, character: Option<&str>, theme: Theme, locale: Locale, icon: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let icon = icon.and_then(|bytes| tiny_skia::Pixmap::decode_png(bytes).ok());
+    let (svg, height) = svg(item, character, theme, locale, icon.is_some());
     let options = usvg::Options {
         fontdb: fonts(),
         font_family: "Roboto".to_owned(),
@@ -137,6 +149,13 @@ pub(super) fn png(item: &Item, character: Option<&str>, theme: Theme, locale: Lo
     let tree = usvg::Tree::from_str(&svg, &options).map_err(|_| unavailable())?;
     let mut image = tiny_skia::Pixmap::new(720, height).ok_or_else(unavailable)?;
     resvg::render(&tree, tiny_skia::Transform::identity(), &mut image.as_mut());
+    if let Some(icon) = icon {
+        let scale = 56.0 / icon.width().max(icon.height()) as f32;
+        let x = 75.0 - icon.width() as f32 * scale / 2.0;
+        let y = 115.0 - icon.height() as f32 * scale / 2.0;
+        let transform = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, x, y);
+        image.draw_pixmap(0, 0, icon.as_ref(), &tiny_skia::PixmapPaint::default(), transform, None);
+    }
     image.encode_png().map_err(|_| unavailable())
 }
 
@@ -150,12 +169,12 @@ mod tests {
             "name":"Ébène & Jade", "model":12345, "quantity":12345, "plus":7, "category":"weapons",
             "facts":{"cash_item":false}, "rare":true
         }"#).unwrap();
-        let (picture, _) = svg(&item, Some("Çağ & Kılıç"), Theme::Dark, Locale::Tr);
+        let (picture, _) = svg(&item, Some("Çağ & Kılıç"), Theme::Dark, Locale::Tr, false);
         for text in ["Miktar", "12.345", "12345", "Silahlar", "Hayır", "Nadir", "Ébène &amp; Jade", "Çağ &amp; Kılıç", "+7"] {
             assert!(picture.contains(text), "Expected {text}");
         }
         item.name_known = Some(false);
-        let (picture, _) = svg(&item, None, Theme::Light, Locale::Tr);
+        let (picture, _) = svg(&item, None, Theme::Light, Locale::Tr, false);
         assert!(picture.contains("Bilinmeyen eşya"));
         assert!(!picture.contains("Ébène"));
         assert_eq!(count(1_234, Locale::Es), "1234");
@@ -168,13 +187,13 @@ mod tests {
         let item: Item = serde_json::from_str(r#"{
             "name":"Mirage Bow", "model":4188, "facts":{"rare":true}, "rare":false
         }"#).unwrap();
-        let (picture, _) = svg(&item, None, Theme::Dark, Locale::En);
+        let (picture, _) = svg(&item, None, Theme::Dark, Locale::En, false);
         for text in [r##"fill="#f0c475" font-size="32">Mirage Bow"##, ">Rarity</text>",
                      ">Rare</text>", ">Drop</text>", ">Standard</text>"] {
             assert!(picture.contains(text), "Expected {text}");
         }
         let item: Item = serde_json::from_str(r#"{"name":"Potion","facts":{"rare":1}}"#).unwrap();
-        let (picture, _) = svg(&item, None, Theme::Light, Locale::En);
+        let (picture, _) = svg(&item, None, Theme::Light, Locale::En, false);
         assert!(!picture.contains(">Rarity</text>"));
     }
 }

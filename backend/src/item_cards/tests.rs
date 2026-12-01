@@ -7,6 +7,88 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn native_item_art_is_scoped_and_only_published_with_the_asset_set_opt_in() {
+    use crate::auth;
+    use resvg::tiny_skia::{Color, Pixmap};
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    let (_tmp, mut app, friend) = fixture().await;
+    let assets = tempfile::tempdir().unwrap();
+    let mut icon = Pixmap::new(2, 2).unwrap();
+    icon.fill(Color::from_rgba8(223, 14, 97, 255));
+    let png = icon.encode_png().unwrap();
+    let file = format!("{:x}", Sha256::digest(&png));
+    let icon_path = assets.path().join(format!("{file}.png"));
+    std::fs::write(&icon_path, &png).unwrap();
+    let install = |app: &mut crate::db::App, public| {
+        let manifest = json!({"version":1,"sets":[{"server":"Legion","public":public,
+             "items":[{"model":19,"name":"Bracelet","code":"ITEM_TEST","file":file}]}]});
+        std::fs::write(assets.path().join("manifest.json"), manifest.to_string()).unwrap();
+        app.item_art = Some(super::art::Art::load(assets.path()).unwrap().into());
+    };
+    install(&mut app, false);
+    let owner = auth::random();
+    let hash = auth::digest(&owner);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'csrf',unixepoch()+600)", [hash])?;
+        db.execute(r#"UPDATE sroster_character SET latest='{"inventory":[{"slot":13,"name":"Native Bracelet","model":19,"code":"ITEM_TEST"}]}'"#, [])?;
+        db.execute_batch("INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+            VALUES(2,'Blade','Other',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+            INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2);")?;
+        Ok(())
+    }).await.unwrap();
+    let call = async |app: &crate::db::App, method: &str, path: &str, session: &str, body: Value| {
+        let response = router(app.clone()).oneshot(Request::builder()
+            .method(method).uri(path).header("cookie", format!("sroster_session={session}"))
+            .header("x-csrf-token", "csrf").header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        (response.status(), to_bytes(response.into_body(), 2_000_000).await.unwrap())
+    };
+    let icon_url = "/api/characters/1/item-icons/19?code=ITEM_TEST";
+    assert_eq!(call(&app,"GET",icon_url,"",Value::Null).await.0,401);
+    let (status, bytes) = call(&app,"GET",icon_url,&friend,Value::Null).await;
+    assert_eq!(status,200);
+    assert_eq!(bytes.as_ref(), png.as_slice());
+    assert_eq!(call(&app,"GET","/api/characters/1/item-icons/19?code=DIFFERENT&name=Bracelet",&friend,Value::Null).await.0,404);
+    assert_eq!(call(&app,"GET","/api/characters/1/item-icons/19?name=Bracelet",&friend,Value::Null).await.0,200);
+    assert_eq!(call(&app,"GET","/api/characters/1/item-icons/20?name=Bracelet",&friend,Value::Null).await.0,404);
+    assert_eq!(call(&app,"GET","/api/characters/2/item-icons/19?code=ITEM_TEST",&friend,Value::Null).await.0,404);
+    let path = "/api/characters/1/cards/carried/13";
+    let card: Value = serde_json::from_slice(&call(&app,"GET",path,&owner,Value::Null).await.1).unwrap();
+    let expected = card["fingerprint"].as_str().unwrap();
+    let picture = format!("{path}/picture?theme=dark&show_name=false&expected={expected}");
+    let has_art = |bytes: &[u8]| Pixmap::decode_png(bytes).unwrap().pixel(75,115) == icon.pixel(0,0);
+    assert!(has_art(&call(&app,"GET",&picture,&friend,Value::Null).await.1));
+    let issue = async |app: &crate::db::App| {
+        let (status, body) = call(app,"POST",&format!("{path}/links"),&owner,json!({
+            "request_id":uuid::Uuid::new_v4(),"expected":expected,"theme":"dark","show_name":false
+        })).await;
+        assert_eq!(status,201);
+        let link: Value = serde_json::from_slice(&body).unwrap();
+        (link["id"].as_i64().unwrap(), url::Url::parse(link["url"].as_str().unwrap()).unwrap())
+    };
+    let (_, text_only) = issue(&app).await;
+    assert!(!has_art(&call(&app,"GET",text_only.path(),"",Value::Null).await.1));
+    install(&mut app, true);
+    let (id, published) = issue(&app).await;
+    assert!(has_art(&call(&app,"GET",published.path(),"",Value::Null).await.1));
+    std::fs::remove_file(icon_path).unwrap();
+    assert_eq!(call(&app,"GET",icon_url,&friend,Value::Null).await.0,404);
+    let manage = format!("/api/picture-links/{id}");
+    assert_eq!(call(&app,"PUT",&manage,&owner,json!({"revision":1,"theme":"light","show_name":true})).await.0,204);
+    assert!(has_art(&call(&app,"GET",published.path(),"",Value::Null).await.1));
+    assert_eq!(call(&app,"DELETE",&manage,&owner,Value::Null).await.0,204);
+    assert_eq!(call(&app,"GET",published.path(),"",Value::Null).await.0,404);
+    app.db(move |db| {
+        let cleared: Option<Vec<u8>> = db.query_row("SELECT icon_png FROM item_picture_links WHERE id=?1", [id], |r| r.get(0))?;
+        assert!(cleared.is_none());
+        db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(call(&app,"GET",&picture,&friend,Value::Null).await.0,404);
+}
+
+#[tokio::test]
 async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_day_expiry() {
     use crate::auth;
     use serde_json::json;

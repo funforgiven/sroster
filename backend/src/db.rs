@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 86;
+const SCHEMA_VERSION: i64 = 87;
 
 #[derive(Clone)]
 pub struct App {
@@ -23,6 +23,7 @@ pub struct App {
     pub(crate) push: Option<Arc<crate::alerts::push::Push>>,
     pub(crate) feedback: crate::feedback::Config,
     pub(crate) terrain: Option<Arc<crate::map::terrain::Terrain>>,
+    pub(crate) item_art: Option<Arc<crate::item_cards::art::Art>>,
 }
 
 #[derive(Debug)]
@@ -123,6 +124,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if !tx.prepare("SELECT 1 FROM pragma_table_info('item_picture_links') WHERE name='locale'")?.exists([])? {
         tx.execute_batch("ALTER TABLE item_picture_links ADD COLUMN locale TEXT NOT NULL DEFAULT 'en'
             CHECK(locale IN ('en','tr','de','es','pt-BR'))")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('item_picture_links') WHERE name='icon_png'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE item_picture_links ADD COLUMN icon_png BLOB
+            CHECK(icon_png IS NULL OR length(icon_png) <= 65536);")?;
     }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('progress_intervals') WHERE name='job_xp_gain'")?
@@ -239,6 +244,7 @@ impl App {
             push: None,
             feedback: Default::default(),
             terrain: None,
+            item_art: None,
         };
         app.db(initialize).await?;
         Ok(app)
@@ -268,6 +274,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_86_preserves_old_picture_links_without_icon_snapshots() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE item_picture_links DROP COLUMN icon_png;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO item_picture_links(id,digest,owner,request_id,character,item,theme,show_name,png,revision,expires_at,locale)
+                VALUES(7,'picture',1,'request',1,'{}','dark',0,X'01',3,120,'tr');
+            PRAGMA user_version=86;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM item_picture_links WHERE id=7 AND digest='picture' AND
+            png=X'01' AND revision=3 AND expires_at=120 AND locale='tr' AND icon_png IS NULL")
+            .unwrap().exists([]).unwrap());
+    }
 
     #[test]
     fn version_85_adds_guild_settings_and_keeps_academy_profile_and_receipt() {

@@ -7,6 +7,7 @@ import { historyItemCopy } from "./lib/history-copy";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { pictureItemName } from "./lib/item-picture-copy";
 import { useCopy, useLocale } from "./lib/locale";
+import { useSession } from "./lib/session";
 
 export type CardItem = {
   name: string;
@@ -15,12 +16,23 @@ export type CardItem = {
   plus?: number;
   durability?: number;
   model?: number | null;
+  code?: string | null;
   category?: Exclude<ItemCategory, "all"> | null;
   unit_gold?: number;
   rare?: boolean | null;
   facts?: ItemFacts;
 };
 export type CardTarget = { character: number; source: string; index: number };
+
+function ItemIcon({ item, target }: { item: CardItem; target: CardTarget }) {
+  const session = useSession(false);
+  const [failed, setFailed] = useState<string>();
+  if (!session.data?.item_art || !item.model || (!item.code && item.name_known === false)) return null;
+  const query = new URLSearchParams(item.code ? { code: item.code } : { name: item.name });
+  const url = `/api/characters/${target.character}/item-icons/${item.model}?${query}`;
+  return failed === url ? null : <img className="item-icon" src={url} alt="" width="24" height="24"
+    loading="lazy" decoding="async" onError={() => setFailed(url)} />;
+}
 
 export function ItemCard({
   item,
@@ -64,6 +76,7 @@ export function ItemCard({
         delay={180}
         closeDelay={140}
       >
+        {target && item.model != null && <ItemIcon item={item} target={target} />}
         {label ?? name}
       </Popover.Trigger>
       <Popover.Portal>
@@ -75,7 +88,7 @@ export function ItemCard({
           collisionPadding={8}
         >
           <Popover.Popup className="item-card" lang={locale} data-rare={rare || undefined}>
-            <Popover.Title>{name}</Popover.Title>
+            <Popover.Title>{target && item.model != null && <ItemIcon item={item} target={target} />}{name}</Popover.Title>
             <dl>
               {facts
                 .filter(([, value]) => value != null)

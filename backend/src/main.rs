@@ -91,6 +91,7 @@ async fn main() -> anyhow::Result<()> {
     }
     state.feedback = feedback::Config::configured()?;
     state.terrain = map::terrain::Terrain::configured()?;
+    state.item_art = item_cards::art::Art::configured()?;
     if state.feedback.notices_enabled() {
         tokio::spawn(feedback::run(state.clone()));
     }
@@ -439,6 +440,7 @@ fn router(state: db::App) -> Router {
             "/api/characters/{id}/cards/{source}/{item}/picture",
             get(item_cards::picture),
         )
+        .route("/api/characters/{id}/item-icons/{model}", get(item_cards::art::image))
         .route(
             "/api/characters/{id}/routes",
             get(map::scripts::list)

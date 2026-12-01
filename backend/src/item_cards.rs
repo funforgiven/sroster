@@ -1,4 +1,5 @@
 pub mod links;
+pub mod art;
 mod labels;
 mod render;
 #[cfg(test)]
@@ -26,6 +27,8 @@ struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name_known: Option<bool>,
     model: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
     quantity: Option<u64>,
     plus: Option<u64>,
     durability: Option<u64>,
@@ -40,6 +43,8 @@ struct Item {
 pub struct Card {
     item: Item,
     character: String,
+    #[serde(skip)]
+    server: String,
     can_share: bool,
     fingerprint: String,
 }
@@ -64,9 +69,9 @@ type Target = (i64, String, i64);
 
 fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
     let (id, source, index) = target;
-    let (character,owner,installation,account):(String,i64,i64,Option<i64>) = db.query_row(
-        &format!("SELECT c.name,c.owner_id,c.installation_id,c.account_id FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
-        params![viewer,id], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+    let (character,owner,installation,account,server):(String,i64,i64,Option<i64>,String) = db.query_row(
+        &format!("SELECT c.name,c.owner_id,c.installation_id,c.account_id,c.server FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
+        params![viewer,id], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
     )?;
     let raw:String=match source.as_str() {
         "carried" => db.query_row(
@@ -102,9 +107,16 @@ fn current(db: &Connection, viewer: i64, target: &Target) -> Result<Card> {
     Ok(Card {
         item,
         character,
+        server,
         can_share: owner == viewer,
         fingerprint,
     })
+}
+
+async fn icon(app: &App, card: &Card, public: bool) -> Option<Vec<u8>> {
+    let art = app.item_art.as_ref()?;
+    let name = (card.item.name_known != Some(false)).then_some(card.item.name.as_str());
+    art.lookup(&card.server, card.item.model?, card.item.code.as_deref(), name, public).await
 }
 
 async fn read(app: &App, headers: &HeaderMap, target: Target) -> Result<Card> {
@@ -138,12 +150,14 @@ pub async fn picture(
         ));
     }
     let locale = options.locale.unwrap_or(Locale::En);
+    let icon = icon(&app, &card, false).await;
     let png = tokio::task::spawn_blocking(move || {
         render::png(
             &card.item,
             options.show_name.then_some(card.character.as_str()),
             options.theme,
             locale,
+            icon.as_deref(),
         )
     })
     .await

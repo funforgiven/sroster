@@ -2,18 +2,14 @@
 
 import argparse
 import hashlib
-import io
 import json
 import re
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
-from PIL import Image
+from client_textures import atomic_write, png_from_ddj
 
 
 TILE_NAME = re.compile(r"([0-9]{1,3})x([0-9]{1,3})\.ddj", re.IGNORECASE)
-DDJ_HEADER = b"JMXVDDJ 1000"
-MAX_DDJ_BYTES = 2 * 1024 * 1024
 MAX_PNG_BYTES = 512 * 1024
 
 
@@ -22,33 +18,6 @@ def tile_bounds(column, row):
     left = (column - 135) * 192
     top = (row - 91) * 192
     return {"left": left, "bottom": top - 192, "right": left + 192, "top": top}
-
-
-def png_from_ddj(source):
-    with source.open("rb") as stream:
-        raw = stream.read(MAX_DDJ_BYTES + 1)
-    if len(raw) > MAX_DDJ_BYTES or not raw.startswith(DDJ_HEADER) or raw[20:24] != b"DDS ":
-        raise ValueError(f"{source.name}: unsupported minimap texture")
-    with Image.open(io.BytesIO(raw[20:]), formats=["DDS"]) as image:
-        if image.width != image.height or not 1 <= image.width <= 1024:
-            raise ValueError(f"{source.name}: unsupported tile dimensions")
-        output = io.BytesIO()
-        image.convert("RGBA").save(output, format="PNG", optimize=True)
-        png = output.getvalue()
-    if len(png) > MAX_PNG_BYTES:
-        raise ValueError(f"{source.name}: converted tile exceeds 512 KiB")
-    return png
-
-
-def atomic_write(path, data):
-    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temp = Path(stream.name)
-        try:
-            stream.write(data)
-            stream.close()
-            temp.replace(path)
-        finally:
-            temp.unlink(missing_ok=True)
 
 
 def import_outdoor(server, source, destination):
@@ -77,7 +46,7 @@ def import_outdoor(server, source, destination):
         if (column, row) in seen:
             raise ValueError(f"{source_file.name}: duplicate outdoor section")
         seen.add((column, row))
-        png = png_from_ddj(source_file)
+        png = png_from_ddj(source_file, max_edge=1024, max_bytes=MAX_PNG_BYTES, square=True)
         digest = hashlib.sha256(png).hexdigest()[:24]
         tile_id = f"outdoor-{column}x{row}-{digest}"
         atomic_write(destination / f"{tile_id}.png", png)

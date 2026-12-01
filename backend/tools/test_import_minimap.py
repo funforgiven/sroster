@@ -6,7 +6,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from import_minimap import DDJ_HEADER, import_outdoor
+from client_textures import DDJ_HEADER
+from import_minimap import import_outdoor
 
 
 class MinimapImportTests(unittest.TestCase):
@@ -44,6 +45,6 @@ class MinimapImportTests(unittest.TestCase):
 
             before = manifest.read_bytes()
             (source / "169x97.ddj").write_bytes(b"unknown format")
-            with self.assertRaisesRegex(ValueError, "unsupported minimap texture"):
+            with self.assertRaisesRegex(ValueError, "unsupported client texture"):
                 import_outdoor("Legion", source, destination)
             self.assertEqual(manifest.read_bytes(), before)
