@@ -60,6 +60,14 @@ pub struct Report {
 }
 
 pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value> {
+    clean_with_rolls(level, input, crate::items::stored_equipment_rolls)
+}
+
+fn clean_with_rolls(
+    level: i64,
+    input: &Map<String, Value>,
+    rolls: impl Fn(&Value) -> crate::items::EquipmentRolls,
+) -> Map<String, Value> {
     let mut out = Map::new();
     out.insert("level".into(), json!(level));
     if let Some(build) = input.get("native_asset_build").and_then(Value::as_str).filter(|build| hex_revision(build)) {
@@ -485,6 +493,12 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
                 if let Some(facts) = crate::items::Facts::read(&item["facts"]) {
                     row["facts"] = json!(facts);
                 }
+                if item["quantity"].as_u64() == Some(1) && item["plus"].as_u64().is_some_and(|plus| plus <= 255) {
+                    let stat_rolls = rolls(item);
+                    if !stat_rolls.is_empty() {
+                        row["stat_rolls"] = json!(stat_rolls);
+                    }
+                }
             }
             for field in ["quantity", "plus", "durability"] {
                 if let Some(n) = item[field].as_u64().filter(|n| *n <= 1_000_000_000_000) {
@@ -652,15 +666,21 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Invalid XP history."))?,
         None => Vec::new(),
     };
-    let mut measurements = clean(report.level, &report.measurements);
+    let session = report.measurements.get("game_session").and_then(Value::as_str)
+        .filter(|session| crate::social::valid_session(session));
+    let mut measurements = clean_with_rolls(report.level, &report.measurements, |item| {
+        if account.zip(session).is_some() {
+            crate::items::reported_equipment_rolls(&item["roll_source"])
+        } else {
+            Default::default()
+        }
+    });
     if measurements.get("session_events").and_then(|events| events["started_at"].as_i64())
         .is_some_and(|start| start > report.at)
     {
         measurements.remove("session_events");
     }
     experience(&mut samples, &report, &mut measurements);
-    let session = report.measurements.get("game_session").and_then(Value::as_str)
-        .filter(|session| crate::social::valid_session(session));
     if account.zip(session).is_some()
         && measurements.get("bot_controls") == Some(&Value::Bool(true))
         && measurements.get("dead") == Some(&Value::Bool(false))

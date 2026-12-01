@@ -32,15 +32,26 @@ async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_fu
         (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
     };
     let session = "a".repeat(32);
-    let saved = json!({"slot":13,"name":"Durable bag item","model":21});
-    let live = json!({"slot":13,"name":"Live bag item","model":22,"code":"ITEM_LIVE","quantity":2});
-    let armor = json!({"slot":2,"name":"Live armor","model":31});
-    let suit = json!({"slot":8,"name":"Live suit","model":32});
+    let saved = json!({"slot":13,"name":"Durable bag item","model":21,"quantity":1,"plus":0});
+    let live = json!({"slot":13,"name":"Live bag item","model":22,"code":"ITEM_LIVE","quantity":1,"plus":0});
+    let armor = json!({"slot":2,"name":"Live armor","model":31,"quantity":1,"plus":5});
+    let suit = json!({"slot":8,"name":"Live suit","model":32,"quantity":1,"plus":0});
+    let rolls = |mut item: Value, family, variance| {
+        item["roll_source"] = json!({"family":family,"variance":variance});
+        item["stat_rolls"] = json!({"critical":99}); // Publisher-supplied percentages are ignored.
+        item
+    };
+    let with_percentages = |mut item: Value| {
+        item["stat_rolls"] = json!({"physical_absorption":100,"magical_absorption":0});
+        item
+    };
+    let live_input = rolls(live.clone(), 5, 31u64);
     let report = |anchor| json!({"version":1,"level":114,"server":"Legion","name":"Blade",
-        "at":anchor,"game_account_id":17,"game_session":session,"inventory":[saved]});
+        "at":anchor,"game_account_id":17,"game_session":session,"inventory":[rolls(saved.clone(), 12, 31)]});
     let frame = |anchor, sequence, slots: Value| json!({"server":"Legion","name":"Blade",
         "at":anchor,"game_session":session,"sequence":sequence,"carried":{"size":16,"items":slots},
-        "equipment":{"size":13,"items":[armor,suit],"job_slot_observed":true}});
+        "equipment":{"size":13,"items":[rolls(armor.clone(), 1, 1 << 25),rolls(suit.clone(), 6, 0)],
+                     "job_slot_observed":true}});
     let upload = "/v1/telemetry/inventory";
     let containers = "/api/characters/1/containers?carried_and_worn=true";
     let card = "/api/characters/1/cards/carried/13";
@@ -50,7 +61,10 @@ async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_fu
     assert_eq!(send("/v1/report", report(at)).await, StatusCode::NO_CONTENT);
     assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at,
         "containers":{"storage":{"size":16,"items":[]}}})).await, StatusCode::NO_CONTENT);
-    let mut wrong_session = frame(at, 1, json!([live]));
+    assert_eq!(send("/v1/containers", json!({"server":"Legion","name":"Blade","at":at,
+        "containers":{"equipment":{"size":13,"items":[rolls(armor.clone(), 1, 31)]}}})).await, StatusCode::NO_CONTENT);
+    assert_eq!(read(containers).await.1["containers"]["equipment"]["contents"]["items"][0]["stat_rolls"]["durability_capacity"], 100);
+    let mut wrong_session = frame(at, 1, json!([live_input]));
     wrong_session["game_session"] = json!("b".repeat(32));
     assert_eq!(send(upload, wrong_session).await, StatusCode::CONFLICT);
     assert_eq!(send(upload, frame(at, 1, json!([live,live]))).await, StatusCode::BAD_REQUEST);
@@ -59,24 +73,37 @@ async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_fu
         invalid["slot"] = json!(slot);
         assert_eq!(send(upload, frame(at, 1, json!([invalid]))).await, StatusCode::BAD_REQUEST);
     }
-    assert_eq!(read(card).await.1["item"]["name"], "Durable bag item");
-    assert_eq!(send(upload, frame(at, 2, json!([live]))).await, StatusCode::NO_CONTENT);
+    let (_, durable_card) = read(card).await;
+    assert_eq!(durable_card["item"]["name"], "Durable bag item");
+    assert_eq!(durable_card["item"]["stat_rolls"], with_percentages(saved.clone())["stat_rolls"]);
+    assert_eq!(send(upload, frame(at, 2, json!([live_input]))).await, StatusCode::NO_CONTENT);
     let (status, body) = read(containers).await;
     assert_eq!(status, StatusCode::OK);
     let actual = &body["containers"];
-    assert_eq!(actual["carried"]["contents"], json!({"size":16,"items":[live]}));
+    assert_eq!(actual["carried"]["contents"], json!({"size":16,"items":[with_percentages(live.clone())]}));
     assert_eq!(actual["carried"]["live"], true);
-    assert_eq!(actual["equipment"]["contents"]["items"], json!([armor]));
+    let mut armor_with_roll = armor.clone();
+    armor_with_roll["stat_rolls"] = json!({"durability_capacity":0,"physical_reinforcement":0,"magical_reinforcement":0,
+        "physical_defense":0,"magical_defense":0,"parry_rate":3});
+    assert_eq!(actual["equipment"]["contents"]["items"], json!([armor_with_roll]));
     assert_eq!(actual["job_equipment"]["contents"]["items"], json!([suit]));
     assert!(actual.get("storage").is_none());
-    assert_eq!(read(card).await.1["item"]["name"], "Live bag item");
-    assert_eq!(read(search).await.1["items"][0]["item"]["name"], "Live bag item");
-    assert_eq!(read(stall).await.1["rows"][0]["item"], live);
-    assert_eq!(read("/api/characters/1").await.1["character"]["inventory"], json!([saved]));
+    let (_, live_card) = read(card).await;
+    assert_eq!(live_card["item"]["name"], "Live bag item");
+    assert_eq!(live_card["item"]["stat_rolls"], with_percentages(live.clone())["stat_rolls"]);
+    assert!(live_card["item"].get("roll_source").is_none());
+    assert_ne!(live_card["fingerprint"], durable_card["fingerprint"]);
+    assert_eq!(read(search).await.1["items"][0]["item"], with_percentages(live.clone()));
+    assert_eq!(read(stall).await.1["rows"][0]["item"], with_percentages(live.clone()));
+    assert_eq!(read("/api/characters/1").await.1["character"]["inventory"], json!([with_percentages(saved.clone())]));
 
+    assert_eq!(send(upload, frame(at, 3, json!([rolls(live.clone(), 5, 31 << 5)]))).await, StatusCode::NO_CONTENT);
+    let (_, changed_roll_card) = read(card).await;
+    assert_eq!(changed_roll_card["item"]["stat_rolls"], json!({"physical_absorption":0,"magical_absorption":100}));
+    assert_ne!(changed_roll_card["fingerprint"], live_card["fingerprint"]);
     assert_eq!(send(upload, frame(at, 1, json!([]))).await, StatusCode::NO_CONTENT);
     assert_eq!(read(card).await.1["item"]["name"], "Live bag item");
-    assert_eq!(send(upload, frame(at, 3, json!([]))).await, StatusCode::NO_CONTENT);
+    assert_eq!(send(upload, frame(at, 4, json!([]))).await, StatusCode::NO_CONTENT);
     assert_eq!(read(card).await.0, StatusCode::NOT_FOUND);
     assert_eq!(read(search).await.1["items"], json!([]));
     assert_eq!(read(stall).await.1["rows"], json!([]));
@@ -85,15 +112,22 @@ async fn live_inventory_checks_scope_and_orders_changes_without_replacing_the_fu
         db.execute("UPDATE live_inventory_frames SET at=unixepoch()-7", [])?;
         Ok(())
     }).await.unwrap();
-    assert_eq!(send(upload, frame(at, 3, json!([]))).await, StatusCode::NO_CONTENT);
-    assert_eq!(read(card).await.1["item"]["name"], "Durable bag item");
     assert_eq!(send(upload, frame(at, 4, json!([]))).await, StatusCode::NO_CONTENT);
+    assert_eq!(read(card).await.1["item"]["name"], "Durable bag item");
+    assert_eq!(send(upload, frame(at, 5, json!([]))).await, StatusCode::NO_CONTENT);
     assert_eq!(read(card).await.0, StatusCode::NOT_FOUND);
     assert_eq!(send("/v1/report", report(at + 1)).await, StatusCode::NO_CONTENT);
     assert_eq!(read(card).await.1["item"]["name"], "Durable bag item");
     assert_eq!(send(upload, frame(at, 5, json!([]))).await, StatusCode::CONFLICT);
     assert_eq!(send(upload, frame(at + 1, 1, json!([live]))).await, StatusCode::NO_CONTENT);
     assert_eq!(read(card).await.1["item"]["name"], "Live bag item");
+    let mut malformed = live.clone();
+    malformed["roll_source"] = json!({"family":5,"variance":"31"});
+    assert_eq!(send(upload, frame(at + 1, 2, json!([malformed]))).await, StatusCode::NO_CONTENT);
+    assert!(read(card).await.1["item"].get("stat_rolls").is_none());
+    let invalid_variance = rolls(live, 5, 1 << 10);
+    assert_eq!(send(upload, frame(at + 1, 3, json!([invalid_variance]))).await, StatusCode::NO_CONTENT);
+    assert!(read(card).await.1["item"].get("stat_rolls").is_none());
     app.db(|db| {
         db.execute("UPDATE sroster_character SET received_at=datetime('now','-91 seconds') WHERE id=1", [])?;
         Ok(())

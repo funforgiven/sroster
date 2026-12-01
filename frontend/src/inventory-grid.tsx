@@ -319,13 +319,17 @@ export function ItemCountSummary({
 }) {
   const locale = useLocale();
   const grouped = useMemo(() => {
-    const map = new Map<string, { item: Item; total: number }>();
+    const map = new Map<string, { item: Item; total: number; slots: number }>();
     for (const item of items) {
       const key = item.model != null ? `m:${item.model}:${item.plus ?? 0}` : `n:${item.name}:${item.plus ?? 0}`;
       const qty = item.quantity ?? 1;
       const existing = map.get(key);
-      if (existing) existing.total += qty;
-      else map.set(key, { item, total: qty });
+      if (existing) {
+        existing.total += qty;
+        existing.slots += 1;
+      } else {
+        map.set(key, { item, total: qty, slots: 1 });
+      }
     }
     return [...map.values()].sort((a, b) => b.total - a.total || a.item.name.localeCompare(b.item.name));
   }, [items]);
@@ -340,12 +344,12 @@ export function ItemCountSummary({
       ) : (
         <section className="panel sro-count-card">
           <ul className="divided-list">
-            {grouped.map(({ item, total }) => {
+            {grouped.map(({ item, total, slots }) => {
               const target: CardTarget = { character: characterId, source, index: item.slot };
               return (
                 <li className="sro-count-row" key={`${item.slot}:${item.name}`}>
                   <ItemCard
-                    item={item}
+                    item={slots === 1 ? item : { ...item, stat_rolls: undefined }}
                     label={item.plus ? `${item.name} (+${item.plus})` : item.name}
                     target={target}
                     iconSize={26}

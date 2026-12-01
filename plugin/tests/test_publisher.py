@@ -2785,7 +2785,7 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0x34A6, b"")
 
         def snapshot():
-            return plugin.avatar_inventory.snapshot(config, me, scope, plugin.VSRO)
+            return plugin.character_inventory.snapshot(config, me, scope, plugin.VSRO)
 
         with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True), \
              patch.object(plugin.phBot, "get_item", side_effect=names.get, create=True):
@@ -2796,8 +2796,8 @@ class PublisherTests(unittest.TestCase):
                 {"slot": 2, "model": 92, "name": "Native dress", "quantity": 1, "plus": 4},
                 {"slot": 3, "model": 93, "name": "Native attachment", "quantity": 1, "plus": 0},
             ]})
-            self.assertIsNone(plugin.avatar_inventory.snapshot(config, {**me, "model": 1908}, scope, plugin.VSRO))
-            self.assertIsNone(plugin.avatar_inventory.snapshot(config, me, (*scope[:-1], b"different"), plugin.VSRO))
+            self.assertIsNone(plugin.character_inventory.snapshot(config, {**me, "model": 1908}, scope, plugin.VSRO))
+            self.assertIsNone(plugin.character_inventory.snapshot(config, me, (*scope[:-1], b"different"), plugin.VSRO))
             plugin.handle_joymax(0xB034, b"\x02\x34\x12")
             self.assertEqual(len(snapshot()["items"]), 2)
             plugin.handle_joymax(0xB034, bytes((1, 0x23, 2, 16, 0, 0, 1, 0x23, 3, 17, 0, 0)))
@@ -2821,6 +2821,73 @@ class PublisherTests(unittest.TestCase):
             self.assertIsNone(snapshot())
             receive_login(login)
             self.assertIsNone(snapshot())
+
+    def test_native_inventory_rolls_follow_slots_with_the_same_model_and_plus(self):
+        plugin = self.plugin
+        config = {**self.config, "avatar_characters": []}
+        plugin.CONFIG.write_text(json.dumps(config))
+        me = dict(plugin.get_character_data(), model=1907, locale=plugin.VSRO)
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        models = {731: {"name": "Native weapon", "tid1": 1, "tid2": 6, "max_stack": 1},
+                  732: {"name": "Native ring", "tid1": 1, "tid2": 5, "max_stack": 1}}
+        header = bytes(4) + struct.pack("<I", me["model"]) + bytes(52)
+        record = lambda model, variance: struct.pack("<IIBQI", 0, model, 7, variance, 92) + b"\x00\x01\x00\x02\x00"
+        login = (header + b"\x10\x03\x06" + record(731, 31) + b"\x0d" + record(731, 0)
+                 + b"\x09" + record(732, 12) + b"\x05\x00\x00")
+        slots = [None] * 16
+        weapon = {"model": 731, "name": "Native weapon", "plus": 7, "quantity": 1}
+        slots[6] = slots[13] = weapon
+        slots[9] = {"model": 732, "name": "Native ring", "plus": 7, "quantity": 1}
+        bag = {"size": len(slots), "items": slots}
+        plugin.get_inventory.return_value = bag
+        native = plugin.character_inventory
+
+        def receive_login(body):
+            plugin.handle_joymax(0x34A5, b"")
+            plugin.handle_joymax(0x3013, body[:74])
+            plugin.handle_joymax(0x3013, body[74:])
+            plugin.handle_joymax(0x34A6, b"")
+
+        def variances(*, for_scope=scope, observed="current"):
+            if observed == "current":
+                observed = native.rolls
+            snapshot = plugin.live_inventory_snapshot(config, "Legion", bag)
+            rows = snapshot["carried"]["items"] + snapshot["equipment"]["items"]
+            native.project_rolls(config, me, for_scope, plugin.VSRO, observed, rows, complete=True)
+            return {row["slot"]: row["roll_source"]["variance"] for row in rows if "roll_source" in row}
+
+        with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True), \
+             patch.object(plugin.phBot, "get_item", side_effect=models.get, create=True):
+            plugin.joined_game()
+            receive_login(login)
+            self.assertIsNone(native.snapshot(config, me, scope, plugin.VSRO))
+            self.assertEqual(variances(), {6: 31, 9: 12, 13: 0})
+            before_swap = native.rolls
+            # The public phBot inventory fields look identical before and after this swap.
+            plugin.handle_joymax(0xB034, struct.pack("<BBBBHB", 1, 0, 6, 13, 1, 0))
+            self.assertEqual(variances(observed=before_swap), {})
+            self.assertEqual(variances(), {6: 0, 9: 12, 13: 31})
+            # A confirmed whole-item move into an empty destination can use zero quantity.
+            plugin.handle_joymax(0xB034, struct.pack("<BBBBHB", 1, 0, 13, 14, 0, 0))
+            slots[14], slots[13] = slots[13], None
+            self.assertEqual(variances(), {6: 0, 9: 12, 14: 31})
+            plugin.handle_joymax(0xB034, bytes((1, 6, 13)) + record(731, 4))
+            slots[13] = weapon
+            self.assertEqual(variances(), {6: 0, 9: 12, 13: 4, 14: 31})
+            plugin.handle_joymax(plugin.STONE_RESULT, bytes((1, 2, 1, 14)) + record(731, 27))
+            self.assertEqual(variances(), {6: 0, 9: 12, 13: 4, 14: 27})
+            slots[14] = {**weapon, "plus": 8}
+            self.assertEqual(variances(), {6: 0, 9: 12, 13: 4})
+            slots[14] = weapon
+            self.assertEqual(variances(), {6: 0, 9: 12, 13: 4})
+            plugin.handle_joymax(plugin.EXCHANGE_COMPLETED, b"")
+            self.assertEqual(variances(), {6: 0, 9: 12})
+            self.assertEqual(variances(for_scope=(*scope[:2], 18, *scope[3:])), {})
+            self.assertEqual(variances(), {})
+            receive_login(login[:-1])
+            self.assertEqual(variances(), {})
+            plugin.disconnected()
+            self.assertEqual(variances(), {})
 
     def test_party_loot_selects_one_witness_and_resolves_native_recipient_and_item(self):
         plugin = self.plugin

@@ -424,7 +424,8 @@ async fn active_public_link_sections_change_independently_without_reissuing_the_
     );
     app.db(|db| {
         db.execute(r#"UPDATE sroster_character SET latest=json_set(latest,'$.inventory',json('[
-            {"slot":13,"name":"Copper Sword","model":71,"quantity":1,"facts":{"base_stats":{"physical_attack":[15,18]}}}]
+            {"slot":13,"name":"Copper Sword","model":71,"quantity":1,"stat_rolls":{"critical":31},
+            "facts":{"base_stats":{"physical_attack":[15,18]}}}]
         ')) WHERE id=1"#, [])?;
         Ok(())
     }).await.unwrap();

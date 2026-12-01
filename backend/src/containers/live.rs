@@ -67,7 +67,9 @@ pub async fn ingest(
             ("carried", Some(upload.carried)), ("equipment", Some(upload.equipment)), ("job_equipment", job_equipment),
         ] {
             write.execute(params![character, kind, installation, account, upload.game_session,
-                upload.target.at, upload.sequence, at, contents.map(Container::contents)])?;
+                upload.target.at, upload.sequence, at, contents.map(|container| {
+                    container.contents(account.is_some() && matches!(kind, "carried" | "equipment"))
+                })])?;
         }
         drop(write);
         tx.commit()?;

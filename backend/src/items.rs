@@ -101,6 +101,19 @@ pub(crate) fn equipment_rolls(family: Option<u8>, variance: u64) -> EquipmentRol
     }).collect()
 }
 
+pub(crate) fn reported_equipment_rolls(source: &Value) -> EquipmentRolls {
+    let family = source["family"].as_u64().and_then(|value| u8::try_from(value).ok());
+    source["variance"].as_u64().map(|variance| equipment_rolls(family, variance)).unwrap_or_default()
+}
+
+pub(crate) fn stored_equipment_rolls(item: &Value) -> EquipmentRolls {
+    item["stat_rolls"].as_object().into_iter().flatten().filter_map(|(key, value)| {
+        let key = serde_json::from_value(Value::String(key.clone())).ok()?;
+        let percent = value.as_u64().filter(|percent| *percent <= 100)?;
+        Some((key, percent as u8))
+    }).collect()
+}
+
 #[derive(Clone, Serialize)]
 pub(crate) struct Facts {
     #[serde(skip_serializing_if = "Option::is_none")]

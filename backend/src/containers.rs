@@ -49,6 +49,10 @@ struct Slot {
     durability: Option<u64>,
     #[serde(default, deserialize_with = "crate::items::Facts::deserialize", skip_serializing_if = "Option::is_none")]
     facts: Option<crate::items::Facts>,
+    #[serde(default, skip_serializing)]
+    roll_source: Value,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    stat_rolls: crate::items::EquipmentRolls,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -96,8 +100,15 @@ impl Container {
         })
     }
 
-    fn contents(mut self) -> String {
+    fn contents(mut self, publish_rolls: bool) -> String {
         for item in &mut self.items {
+            item.stat_rolls = if publish_rolls && item.model.is_some() && item.quantity == Some(1)
+                && item.plus.is_some_and(|plus| plus <= 255)
+            {
+                crate::items::reported_equipment_rolls(&item.roll_source)
+            } else {
+                Default::default()
+            };
             if item.model.is_none() {
                 item.facts = None;
                 item.code = None;
@@ -138,7 +149,7 @@ pub(crate) fn record_avatar(
     }
     if let Some(frame) = frame {
         let contents = Container::deserialize(frame).ok().filter(|container| container.valid(AVATAR))
-            .map(Container::contents);
+            .map(|container| container.contents(false));
         store(db, scope, AVATAR, report.at, contents.as_deref())?;
     }
     Ok(())
@@ -171,6 +182,9 @@ pub async fn ingest(
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = report.target.resolve(&tx, &hash)?;
         let mut containers = report.containers;
+        let equipment_rolls = account.is_some() && containers.get("equipment").is_some_and(Option::is_some)
+            && tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account=?3")?
+                .exists(params![character, installation, account])?;
         if let Some(equipment) = containers.get_mut("equipment") {
             // Both views advance together, including when an older publisher
             // takes over and can only send the original equipment snapshot.
@@ -179,7 +193,7 @@ pub async fn ingest(
         }
         for (kind, container) in containers {
             let observed_guild = kind == "guild" && container.as_ref().is_some_and(|c| c.observed || !c.items.is_empty() || c.gold.is_some_and(|g| g>0));
-            let contents = container.map(Container::contents);
+            let contents = container.map(|container| container.contents(kind == "equipment" && equipment_rolls));
             let accepted = store(&tx, (character, installation, account), &kind, report.target.at, contents.as_deref())?;
             if accepted && observed_guild {
                 tx.execute(
