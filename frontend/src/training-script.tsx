@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
+import { trainingScriptCopy } from "./lib/profile-workflow-copy";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, useProfileSave, useSavedProfileSettings } from "./profile-settings";
 import { useRouteLibrary } from "./route-library";
@@ -16,14 +18,18 @@ type Assignment = TrainingScriptTarget & {
   scope?: "saved";
 };
 type Request = { action: "assign_training_script"; request_id: string; parameters: Assignment };
+type Source = { kind: "remove" } | { kind: "copy" | "assign"; name: string };
+type Review = { assignment: Assignment; source: Source; character: Pick<Character, "id" | "name"> };
 
 export function TrainingScript({ id, character, csrf, canWrite, target, onClose }: {
   id: string; character: Character; csrf: string; canWrite: boolean;
   target?: TrainingScriptTarget; onClose?: () => void;
 }) {
+  const locale = useLocale();
+  const t = useCopy(trainingScriptCopy);
   const [areaName, setAreaName] = useState<string>();
   const [selected, setSelected] = useState("");
-  const [review, setReview] = useState<Assignment>();
+  const [review, setReview] = useState<Review>();
   const client = useQueryClient();
   const save = useProfileSave<Request>(id, csrf, canWrite);
   const profile = typeof character.profile === "string" ? character.profile : null;
@@ -64,80 +70,93 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
   }, [client, id, save.status]);
 
   const clear = saved && area?.has_script === true && selected === "clear";
-  const scriptId = clear || nativeChoice ? null : entry && !route.error && route.data?.training_compatible === true ? entry.id : undefined;
+  const libraryScript = entry && !route.error && route.data?.training_compatible === true ? entry : undefined;
+  const scriptId = clear || nativeChoice ? null : libraryScript?.id;
+  const source: Source | undefined = clear ? { kind: "remove" }
+    : savedArea ? { kind: "copy", name: savedArea.label }
+    : local ? { kind: "assign", name: local.label }
+    : libraryScript ? { kind: "assign", name: libraryScript.name } : undefined;
   const proposed: Assignment | undefined = eligible && scriptId !== undefined ? {
     profile, camp, expected_revision: revision, script_id: scriptId, scope: saved ? "saved" : undefined,
     local_script_id: nativeChoice?.id,
   } : undefined;
-  const current = review && proposed && proposed.profile === review.profile && proposed.camp === review.camp
-    && proposed.expected_revision === review.expected_revision && proposed.script_id === review.script_id
-    && proposed.scope === review.scope && proposed.local_script_id === review.local_script_id;
-  const confirmed = current ? review : undefined;
-  const removing = review?.script_id === null && review.local_script_id === undefined;
+  const prior = review?.assignment;
+  const current = review?.character.id === character.id && prior && proposed
+    && proposed.profile === prior.profile && proposed.camp === prior.camp
+    && proposed.expected_revision === prior.expected_revision && proposed.script_id === prior.script_id
+    && proposed.scope === prior.scope && proposed.local_script_id === prior.local_script_id;
+  const confirmed = current ? prior : undefined;
+  const [beforeMap, afterMap] = t("noScripts").split("{map}");
 
   return <section className="panel stack" aria-labelledby="training-script-heading">
-    <h2 id="training-script-heading">Training walk script</h2>
-    {eligible ? <p>{character.server} · {profileLabel(profile)} · {camp}</p>
+    <h2 id="training-script-heading">{t("title")}</h2>
+    {eligible ? <p>{t("target", { server: character.server, profile: profileLabel(profile, locale), area: camp })}</p>
       : saved && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
-      : <p>{saved && canWrite && query.isFetching ? "Loading saved areas…" : "Script changes are unavailable for this area."}</p>}
-    {canWrite && saved && !target && revision !== null && areas.length > 0 && <label>Saved area{" "}
+      : <p>{t(saved && canWrite && query.isFetching ? "loadingAreas" : "unavailable")}</p>}
+    {canWrite && saved && !target && revision !== null && areas.length > 0 && <label>{t("area")}{" "}
       <select value={area?.name ?? ""} disabled={save.blocked} onChange={(event) => {
         setAreaName(event.target.value);
         setSelected("");
         setReview(undefined);
       }}>
-        {!area && <option value="">Choose an area</option>}
+        {!area && <option value="">{t("chooseArea")}</option>}
         {areas.map((option) => <option key={option.name} value={option.name}>{option.name}</option>)}
       </select>
     </label>}
     {eligible && <>
-      {saved && <p>{area?.has_script ? "A script is assigned." : "No script is assigned."}</p>}
+      {saved && <p>{t(area?.has_script ? "assigned" : "unassigned")}</p>}
       {(area?.has_script === true || (library.data?.scripts.length ?? 0) > 0 || localChoices.length > 0
-        || savedAreaChoices.length > 0) && <label>Walk script{" "}
+        || savedAreaChoices.length > 0) && <label>{t("walkScript")}{" "}
         <select autoFocus={!!target} value={selected} disabled={save.blocked} onChange={(event) => {
           setSelected(event.target.value);
           setReview(undefined);
         }}>
-          <option value="">Choose a script</option>
-          {area?.has_script === true && <option value="clear">No script</option>}
-          {localChoices.length > 0 && <optgroup label="On the phBot PC">
+          <option value="">{t("chooseScript")}</option>
+          {area?.has_script === true && <option value="clear">{t("noScript")}</option>}
+          {localChoices.length > 0 && <optgroup label={t("localGroup")}>
             {localChoices.map((option) => <option key={option.id} value={`local:${option.id}`}>{option.label}</option>)}
           </optgroup>}
-          {savedAreaChoices.length > 0 && <optgroup label="From other saved areas">
+          {savedAreaChoices.length > 0 && <optgroup label={t("areaGroup")}>
             {savedAreaChoices.map((option) => <option key={option.id} value={`area:${option.id}`}>{option.label}</option>)}
           </optgroup>}
-          {!!library.data?.scripts.length && <optgroup label="From your library">
+          {!!library.data?.scripts.length && <optgroup label={t("libraryGroup")}>
             {library.data.scripts.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
           </optgroup>}
         </select>
       </label>}
       {library.error ? <p role="alert"><RequestErrorText error={library.error} /></p>
-        : !library.data ? <p role="status">Loading saved scripts…</p>
+        : !library.data ? <p role="status">{t("loadingScripts")}</p>
           : library.data.scripts.length === 0 && localChoices.length === 0 && savedAreaChoices.length === 0 && <p>
-            Save a walk script from the <Link to="/characters/$id" params={{ id }} search={{ panel: "map" }}>character map</Link>.
+            {beforeMap}<Link to="/characters/$id" params={{ id }} search={{ panel: "map" }}>{t("characterMap")}</Link>{afterMap}
           </p>}
       {route.error && <p role="alert"><RequestErrorText error={route.error} /></p>}
       {entry && route.data?.training_compatible === false &&
-        <p role="status">This script contains commands outside the supported walk, wait and teleport format.</p>}
-      {review && <p>
-        {removing ? "Clear the walk script for" : savedArea ? `Copy the walk script from ${savedArea.label} to`
-          : `Assign ${local?.label ?? entry?.name ?? "the selected script"} to`}
-        {" "}{review.camp} on {character.name} in {profileLabel(review.profile)}.
-        {!current && " The target changed. Review the current area again."}
-      </p>}
+        <p role="status">{t("incompatible")}</p>}
+    </>}
+    {canWrite && review && <>
+      <p>{t(review.source.kind === "remove" ? "removePrompt" : review.source.kind === "copy" ? "copyPrompt" : "assignPrompt", {
+        area: review.assignment.camp, character: review.character.name, profile: profileLabel(review.assignment.profile, locale),
+        ...(review.source.kind === "remove" ? {} : { script: review.source.name }),
+      })}</p>
+      {!current && <p role="status">{t("changed")}</p>}
     </>}
     <div className="actions">
-      {confirmed ? <>
-        <Button type="button" disabled={save.blocked} onClick={() => {
+      {canWrite && review ? <>
+        <Button type="button" disabled={!confirmed || save.blocked} onClick={() => {
+          if (!confirmed) return;
           save.submit({ action: "assign_training_script", request_id: crypto.randomUUID(), parameters: confirmed });
           setReview(undefined);
-        }}>{removing ? "Confirm removal" : "Confirm assignment"}</Button>
-        <Button type="button" variant="outline" disabled={save.blocked} onClick={() => setReview(undefined)}>Cancel review</Button>
-      </> : eligible && <Button type="button" disabled={!proposed || save.blocked} onClick={() => setReview(proposed)}>
-        {clear ? "Review removal" : "Review assignment"}
+        }}>{t(review.source.kind === "remove" ? "confirmRemoval" : "confirmAssignment")}</Button>
+        <Button type="button" variant="outline" disabled={save.blocked} onClick={() => setReview(undefined)}>{t("cancelReview")}</Button>
+      </> : eligible && <Button type="button" disabled={!proposed || !source || save.blocked} onClick={() => {
+        if (proposed && source) setReview({
+          assignment: proposed, source, character: { id: character.id, name: character.name },
+        });
+      }}>
+        {t(clear ? "reviewRemoval" : "reviewAssignment")}
       </Button>}
-      {onClose && <Button type="button" variant="outline" onClick={onClose}>Close script editor</Button>}
+      {onClose && <Button type="button" variant="outline" onClick={onClose}>{t("close")}</Button>}
     </div>
-    {canWrite && <ProfileSaveFeedback save={save} label="Walk script change" />}
+    {canWrite && <ProfileSaveFeedback save={save} label={t("feedback")} />}
   </section>;
 }

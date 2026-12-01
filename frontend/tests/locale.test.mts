@@ -39,6 +39,8 @@ import { pickFacetCopy, pickFacetLabel, pickFilterCopy } from "../src/lib/pick-f
 import { preferenceCopy } from "../src/lib/preference-copy.ts";
 import { profileEditorCopy } from "../src/lib/profile-editor-copy.ts";
 import { profileFieldCopy, profileFieldLabel } from "../src/lib/profile-field-copy.ts";
+import { formatProfileBackupDate, profileBackupCopy, trainingConditionCopy,
+  trainingScriptCopy } from "../src/lib/profile-workflow-copy.ts";
 import { questCopy } from "../src/lib/quest-copy.ts";
 import { requestErrorCopy } from "../src/lib/request-error-copy.ts";
 import { requestErrorText } from "../src/lib/request-errors.ts";
@@ -63,6 +65,37 @@ import { viewerCopy, viewerInventoryCopy } from "../src/world3d/viewer-copy.ts";
 function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
+
+test("profile workflow copy preserves native targets, script names and filename dates", () => {
+  const locales = Object.keys(localeNames) as Locale[];
+  for (const dictionary of [trainingScriptCopy, trainingConditionCopy, profileBackupCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, locales.length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  for (const locale of locales) {
+    const script = copyFor(trainingScriptCopy, locale);
+    const training = copyFor(trainingConditionCopy, locale);
+    const backup = copyFor(profileBackupCopy, locale);
+    const native = { character: "GökKılıcı", area: "İpek Yolu", profile: "Gece {area}", script: "Rota 01" };
+    for (const key of ["assignPrompt", "copyPrompt"] as const) {
+      for (const value of Object.values(native)) assert.ok(script(key, native).includes(value));
+    }
+    assert.ok(training("replacePrompt", { oldLevel: "89", oldArea: "Before", level: "90", area: native.area }).includes(native.area));
+    assert.notEqual(training("empty"), training("unavailable"));
+    assert.equal(formatProfileBackupDate("2024-02-29", locale), new Intl.DateTimeFormat(locale, {
+      dateStyle: "medium", timeZone: "UTC",
+    }).format(new Date(Date.UTC(2024, 1, 29))));
+    assert.equal(formatProfileBackupDate("2023-02-29", locale), "2023-02-29");
+    assert.notEqual(backup("empty"), backup("unavailable"));
+    assert.ok(backup("prompt", { date: "2024-02-29", source: native.profile, destination: "Default",
+      character: native.character, server: "Legion" }).includes(native.profile));
+  }
+});
 
 test("Social action reviews and receipts keep native targets and show every status in each language", () => {
   const locales = Object.keys(localeNames) as Locale[];
