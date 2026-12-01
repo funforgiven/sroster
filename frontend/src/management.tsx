@@ -1,5 +1,5 @@
 import { publicRead, usePublicToken } from "./lib/public";
-import { lazy, Suspense, useState, type FormEvent } from "react";
+import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
 const Admissions = lazy(() => import("./admissions"));
 const ReceivedGrants = lazy(() => import("./received-grants"));
 const PictureLinks = lazy(() =>
@@ -10,11 +10,13 @@ const PictureLinks = lazy(() =>
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog } from "@base-ui/react/dialog";
 import { Button } from "./components/ui/button";
-import { api, post, type Item } from "./lib/api";
+import { api, ApiError, post, type Item } from "./lib/api";
 import {
-  grantAccessLabel, grantPermissionSummary, grantPresets, permissionChoices, permissionLabels,
+  grantAccessLabel, grantPermissionSummary, grantPresets, permissionChoices, permissionCopy, presetChoices, presetCopy,
   type GrantPermission, type GrantPreset,
 } from "./lib/grant-permissions";
+import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { durationCopy, grantDurations, presetHelp, sharingCopy } from "./lib/sharing-copy";
 import { useParty } from "./lib/party";
 import { Link } from "@tanstack/react-router";
 import { display, Inventory } from "./measurements";
@@ -440,10 +442,12 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
   );
 }
 
-function targetName(target: Target) {
-  return `${target.server} · ${target.name ?? (target.characters?.join(", ") || "No current characters")}`;
+function targetName(target: Target, locale: Locale) {
+  const name = target.name ?? (target.characters?.join(", ")
+    || copyFor(sharingCopy, locale)("emptyAccount", { id: String(target.id) }));
+  return `${target.server} · ${name}`;
 }
-const allAccountsLabel = "All current and future Silkroad accounts";
+
 type GrantPayload = {
   scope: Grant["scope"];
   access: Grant["access"];
@@ -466,17 +470,28 @@ export function GrantForm({
   csrf: string;
   fromRoster?: boolean;
 }) {
+  const t = useCopy(sharingCopy);
+  const permissionLabel = useCopy(permissionCopy);
+  const presetLabel = useCopy(presetCopy);
+  const presetDescription = useCopy(presetHelp);
+  const durationLabel = useCopy(durationCopy);
+  const locale = useLocale();
+  const session = useSession();
+  const canShare = !!csrf && !session.data?.user?.locked;
   const save = useWrite<void>("/api/grants", csrf, ["grants"]);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<"saved" | "unavailableReview" | "chooseTargets" | null>(null);
+  const [address, setAddress] = useState("");
+  const reviewButton = useRef<HTMLButtonElement>(null);
   const [preset, setPreset] = useState<GrantPreset>("read");
   const [custom, setCustom] = useState<GrantPermission[]>([]);
-  const permissions = preset === "custom" ? custom : grantPresets[preset].permissions;
+  const permissions = preset === "custom" ? custom : grantPresets[preset];
   const allAccounts = scope === "all_accounts";
   const [review, setReview] = useState<{
     recipient: string;
     payload: GrantPayload;
     form: HTMLFormElement;
-    duration: string;
+    duration: (typeof grantDurations)[number];
+    preset: GrantPreset;
     targets: Target[];
   } | null>(null);
   const lookup = useMutation({
@@ -488,97 +503,93 @@ export function GrantForm({
     save.mutate(payload, {
       onSuccess: () => {
         form.reset();
+        setAddress("");
         setPreset("read");
         setCustom([]);
         setReview(null);
-        setMessage("Access saved.");
+        setMessage("saved");
       },
     });
   }
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const recipientInput = address.trim();
+    if (!canShare || !recipientInput || lookup.isPending || save.isPending
+      || (preset === "custom" && permissions.length === 0)) return;
     const form = e.currentTarget;
     const fields = new FormData(form);
-    const duration = String(fields.get("duration"));
-    const address = String(fields.get("recipient")).trim();
-    const byEmail = address.includes("@");
-    setMessage("");
+    const duration = grantDurations.find((value) => value === fields.get("duration")) ?? "keep";
+    const byEmail = recipientInput.includes("@");
+    setMessage(null);
     save.reset();
+    lookup.reset();
+    const selected = new Set(fields.getAll("targets").map(Number));
+    const reviewedTargets = allAccounts ? [] : targets.filter((target) => fromRoster || selected.has(target.id));
+    if (!allAccounts && (reviewedTargets.length === 0 || reviewedTargets.length > 100)) {
+      setMessage("chooseTargets");
+      return;
+    }
     const payload: GrantPayload = {
       scope,
       access: preset === "play" ? "play" : "read",
       permissions,
-      targets: fromRoster
-        ? targets.map((t) => t.id)
-        : fields.getAll("targets").map(Number),
-      ...(byEmail ? {} : { friend_code: address }),
+      targets: reviewedTargets.map((target) => target.id),
+      ...(byEmail ? {} : { friend_code: recipientInput }),
       ...(duration === "keep"
         ? {}
         : { duration_seconds: duration ? Number(duration) : null }),
     };
-    if (allAccounts || byEmail) {
-      const durationLabel =
-        form.querySelector<HTMLSelectElement>('select[name="duration"]')
-          ?.selectedOptions[0]?.text ?? "";
-      const reviewedTargets = targets.filter((target) => payload.targets.includes(target.id));
-      lookup.mutate(byEmail ? { email: address } : { friend_code: address }, {
-        onSuccess: ({ recipient, recipient_review }) => {
-          if (byEmail && !recipient_review) {
-            setMessage("Email recipient review is unavailable.");
-            return;
-          }
-          setReview({
-            recipient, form, duration: durationLabel, targets: reviewedTargets,
-            payload: byEmail ? { ...payload, recipient_review } : payload,
-          });
-        },
-      });
-    } else {
-      saveAccess(payload, form);
-    }
+    lookup.mutate(byEmail ? { email: recipientInput } : { friend_code: recipientInput }, {
+      onSuccess: ({ recipient, recipient_review }) => {
+        if (byEmail && !recipient_review) {
+          setMessage("unavailableReview");
+          return;
+        }
+        setReview({
+          recipient, form, duration, preset, targets: reviewedTargets,
+          payload: byEmail ? { ...payload, recipient_review } : payload,
+        });
+      },
+    });
   }
+  const heading = allAccounts ? t("shareAll") : scope === "account" ? t("shareAccounts")
+    : fromRoster && targets.length === 1 && targets[0].name
+      ? t("shareWith", { name: targets[0].name })
+      : t("shareCharacters");
+  const fixedSelectionChanged = review && fromRoster
+    && (targets.length !== review.targets.length || targets.some((target) => !review.payload.targets.includes(target.id)));
+  const reviewOutdated = save.error instanceof ApiError && [404, 409].includes(save.error.status);
   return (
     <section className="panel">
-      <h2>
-        {allAccounts
-          ? "Share all current and future accounts"
-          : scope === "account"
-            ? "Share whole accounts"
-            : "Share selected characters"}
-      </h2>
-      {scope === "account" && (
-        <p>Access includes future characters on the same Silkroad account.</p>
-      )}
-      {allAccounts && (
-        <p>
-          Includes characters on every Silkroad account you connect now or
-          later.
-        </p>
-      )}
+      <h2>{heading}</h2>
+      {scope === "account" && <p>{t("accountHelp")}</p>}
+      {allAccounts && <p>{t("allAccountsHelp")}</p>}
       <form className="stack" onSubmit={submit}>
         {allAccounts ? null : fromRoster ? (
-          <ul aria-label="Selected characters">
-            {targets.map((t) => (
-              <li key={t.id}>{targetName(t)}</li>
+          <ul aria-label={t("selectedCharacters")}>
+            {targets.map((target) => (
+              <li key={target.id}>{targetName(target, locale)}</li>
             ))}
           </ul>
         ) : (
           <fieldset>
-            <legend>{scope === "account" ? "Accounts" : "Characters"}</legend>
-            {targets.map((t) => (
-              <label key={t.id}>
-                <input type="checkbox" name="targets" value={t.id} />{" "}
-                {targetName(t)}
+            <legend>{t(scope === "account" ? "accounts" : "characters")}</legend>
+            {targets.map((target) => (
+              <label key={target.id}>
+                <input type="checkbox" name="targets" value={target.id} />{" "}
+                {targetName(target, locale)}
               </label>
             ))}
           </fieldset>
         )}
         <label>
-          Recipient’s email or friend code{" "}
+          {t("recipient")}{" "}
           <input
             type="text"
             name="recipient"
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
             autoComplete="off"
             spellCheck={false}
             required
@@ -586,78 +597,77 @@ export function GrantForm({
           />
         </label>
         <label>
-          Access{" "}
+          {t("access")}{" "}
           <select name="access" value={preset} onChange={(event) => setPreset(event.target.value as GrantPreset)}>
-            {Object.entries(grantPresets).map(([key, choice]) => <option key={key} value={key}>{choice.label}</option>)}
+            {presetChoices.map((key) => <option key={key} value={key}>{presetLabel(key)}</option>)}
           </select>
         </label>
+        <p className="muted">{presetDescription(preset)}</p>
         {preset === "custom" ? <fieldset>
-          <legend>Gameplay permissions</legend>
+          <legend>{t("permissions")}</legend>
           {permissionChoices.map((key) => <label key={key} className="checkbox-option">
             <input type="checkbox" checked={custom.includes(key)} onChange={(event) => {
               const checked = event.target.checked;
               setCustom((previous) => checked ? [...previous, key] : previous.filter((permission) => permission !== key));
             }} />
-            {permissionLabels[key]}
+            {permissionLabel(key)}
           </label>)}
-        </fieldset> : permissions.length > 0 && <p className="muted">{grantPermissionSummary(permissions)}</p>}
+        </fieldset> : permissions.length > 0 && <p className="muted">{grantPermissionSummary(locale, permissions)}</p>}
         <label>
-          Duration
+          {t("duration")}
           <select name="duration" defaultValue="keep">
-            <option value="keep">
-              Keep existing expiry (new grants stay active)
-            </option>
-            <option value="">Until revoked</option>
-            <option value="3600">1 hour</option>
-            <option value="86400">1 day</option>
-            <option value="604800">7 days</option>
-            <option value="2592000">30 days</option>
+            {grantDurations.map((value) => <option key={value} value={value}>{durationLabel(value)}</option>)}
           </select>
         </label>
         <Button
+          ref={reviewButton}
           type="submit"
-          disabled={!csrf || save.isPending || lookup.isPending || (preset === "custom" && permissions.length === 0)}
+          disabled={!canShare || !address.trim() || save.isPending || lookup.isPending || (preset === "custom" && permissions.length === 0)}
         >
-          {allAccounts ? "Review all-accounts access" : "Share access"}
+          {t(allAccounts ? "reviewAll" : "review")}
         </Button>
       </form>
-      {lookup.error && <p role="alert">{lookup.error.message}</p>}
-      {!review && save.error && <p role="alert">{save.error.message}</p>}
-      {message && <p role="status">{message}</p>}
+      {lookup.error && <p role="alert">{lookup.error instanceof ApiError && lookup.error.status === 404
+        ? t("recipientUnavailable") : lookup.error.message}</p>}
+      {message && <p role={message === "saved" ? "status" : "alert"}>{t(message)}</p>}
       <Dialog.Root
         open={!!review}
         onOpenChange={(open) => {
-          if (!open && !save.isPending) setReview(null);
+          if (!open && !save.isPending) {
+            setReview(null);
+            save.reset();
+          }
         }}
       >
         <Dialog.Portal>
           <Dialog.Backdrop className="pin-backdrop" />
-          <Dialog.Popup className="panel pin-dialog">
-            <Dialog.Title>{allAccounts ? "Confirm sharing across every account" : "Confirm friend access"}</Dialog.Title>
+          <Dialog.Popup className="panel pin-dialog" finalFocus={reviewButton}>
+            <Dialog.Title>{t(allAccounts ? "confirmAllTitle" : "confirmTitle")}</Dialog.Title>
             {review && (
               <>
                 <Dialog.Description>
-                  {review.recipient} will receive access {allAccounts
-                    ? "to characters on all your current and future Silkroad accounts."
-                    : scope === "account" ? "to the selected Silkroad accounts and their future characters."
-                    : "to the selected characters."}
+                  {t(allAccounts ? "reviewAllAccounts" : scope === "account" ? "reviewAccount" : "reviewCharacter",
+                    { recipient: review.recipient })}
                 </Dialog.Description>
-                {!!review.targets.length && <ul>{review.targets.map((target) => <li key={target.id}>{targetName(target)}</li>)}</ul>}
-                <p>{grantAccessLabel(review.payload.access, review.payload.permissions)} · {review.duration}</p>
-                {!!review.payload.permissions?.length && <p>{grantPermissionSummary(review.payload.permissions)}</p>}
-                {save.error && <p role="alert">{save.error.message}</p>}
+                {!!review.targets.length && <ul>{review.targets.map((target) => <li key={target.id}>{targetName(target, locale)}</li>)}</ul>}
+                <p>{grantAccessLabel(locale, review.payload.access, review.payload.permissions)} · {durationLabel(review.duration)}</p>
+                <p>{review.payload.permissions?.length
+                  ? grantPermissionSummary(locale, review.payload.permissions)
+                  : presetDescription(review.preset)}</p>
+                {fixedSelectionChanged && <p role="alert">{t("selectionChanged")}</p>}
+                {save.error && <p role="alert">{reviewOutdated ? t("reviewAgain") : save.error.message}</p>}
                 <div className="actions">
                   <Dialog.Close render={<Button variant="outline" disabled={save.isPending} />}>
-                    Cancel
+                    {t("cancel")}
                   </Dialog.Close>
                   <Button
-                    disabled={save.isPending}
+                    disabled={!canShare || save.isPending || !!fixedSelectionChanged || reviewOutdated}
                     onClick={() => saveAccess(
                       allAccounts ? { ...review.payload, confirm_all_accounts: true } : review.payload,
                       review.form,
                     )}
                   >
-                    {allAccounts ? "Confirm all-accounts access" : "Confirm access"}
+                    {t(allAccounts ? "confirmAll" : "confirm")}
                   </Button>
                 </div>
               </>
@@ -676,13 +686,15 @@ export function Friends({
   csrf: string;
   friendCode: string;
 }) {
+  const t = useCopy(sharingCopy);
+  const locale = useLocale();
   const client = useQueryClient();
   const session = useSession();
-  const [copyStatus, setCopyStatus] = useState("");
+  const [copyStatus, setCopyStatus] = useState<"codeCopied" | "copyManually" | null>(null);
   const replaceCode = useMutation({
     mutationFn: (expected: string) =>
       post<void>("/api/account/friend-code", csrf, { expected }),
-    onMutate: () => setCopyStatus(""),
+    onMutate: () => setCopyStatus(null),
     onSettled: () => client.invalidateQueries({ queryKey: ["session"] }),
   });
   const query = useQuery({
@@ -705,16 +717,14 @@ export function Friends({
     <>
       <div className="page-header">
         <div>
-          <h1>Friend access</h1>
-          <p>Share characters or accounts with friends and review access shared with you.</p>
+          <h1>{t("title")}</h1>
+          <p>{t("intro")}</p>
         </div>
       </div>
       <div className="columns">
         <section className="panel">
-          <h2>Your friend code</h2>
-          <p>
-            Give this code to a player who wants to share characters with you.
-          </p>
+          <h2>{t("friendCode")}</h2>
+          <p>{t("codeHelp")}</p>
           <code className="secret">{friendCode}</code>
           <div className="actions">
             <Button
@@ -722,13 +732,13 @@ export function Friends({
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(friendCode);
-                  setCopyStatus("Friend code copied.");
+                  setCopyStatus("codeCopied");
                 } catch {
-                  setCopyStatus("Select the code above to copy it.");
+                  setCopyStatus("copyManually");
                 }
               }}
             >
-              Copy code
+              {t("copyCode")}
             </Button>
             <Button
               variant="outline"
@@ -737,25 +747,22 @@ export function Friends({
               }
               onClick={() => replaceCode.mutate(friendCode)}
             >
-              Generate new code
+              {t("newCode")}
             </Button>
           </div>
-          <p>
-            A new code replaces the one used for invitations. Your existing grants
-            stay active.
-          </p>
-          {copyStatus && <p role="status">{copyStatus}</p>}
-          {replaceCode.isSuccess && <p role="status">New friend code ready.</p>}
+          <p>{t("rotateHelp")}</p>
+          {copyStatus && <p role="status">{t(copyStatus)}</p>}
+          {replaceCode.isSuccess && <p role="status">{t("newCodeReady")}</p>}
           {replaceCode.error && <p role="alert">{replaceCode.error.message}</p>}
         </section>
-        <Suspense fallback={<p role="status">Loading shared characters…</p>}>
+        <Suspense fallback={<p role="status">{t("loadingReceived")}</p>}>
           <ReceivedGrants />
         </Suspense>
       </div>
       {query.error && <p role="alert">{query.error.message}</p>}
       {!!settings?.grants.length && (
         <section className="panel">
-          <h2>Granted access</h2>
+          <h2>{t("granted")}</h2>
           <div className="divided-list">
             {settings.grants.map((g) => {
               const target = (
@@ -765,18 +772,17 @@ export function Friends({
                 <div className="row" key={g.id}>
                   <p>
                     <strong>{g.recipient}</strong> ·{" "}
-                    {grantAccessLabel(g.access, g.permissions)}
-                    {!!g.permissions?.length && <><br /><small>{grantPermissionSummary(g.permissions)}</small></>}
+                    {grantAccessLabel(locale, g.access, g.permissions)}
+                    {!!g.permissions?.length && <><br /><small>{grantPermissionSummary(locale, g.permissions)}</small></>}
                     <br />
                     {g.scope === "all_accounts"
-                      ? allAccountsLabel
-                      : target && targetName(target)}
+                      ? t("allAccounts")
+                      : target && targetName(target, locale)}
                     {g.expires_at != null && (
                       <>
                         <br />
                         <small>
-                          {g.expired ? "Expired" : "Expires"}{" "}
-                          {new Date(g.expires_at * 1000).toLocaleString()}
+                          {t(g.expired ? "expired" : "expires", { time: new Date(g.expires_at * 1000).toLocaleString(locale) })}
                         </small>
                       </>
                     )}
@@ -785,7 +791,7 @@ export function Friends({
                     path={`/api/grants/${g.id}/revoke`}
                     csrf={csrf}
                     refresh={["grants"]}
-                    label="Revoke access"
+                    label={t("revoke")}
                   />
                 </div>
               );

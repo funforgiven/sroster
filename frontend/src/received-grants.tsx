@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api } from "./lib/api";
 import { grantAccessLabel, grantPermissionSummary, type GrantPermission } from "./lib/grant-permissions";
+import { useCopy, useLocale } from "./lib/locale";
+import { sharingCopy } from "./lib/sharing-copy";
 
 type Grant = {
   id: number;
@@ -14,6 +16,8 @@ type Grant = {
   characters: { id: number; name: string; server?: string }[];
 };
 export default function ReceivedGrants() {
+  const t = useCopy(sharingCopy);
+  const locale = useLocale();
   const query = useQuery({
     queryKey: ["received-grants"],
     meta: { characterAccess: true },
@@ -29,33 +33,28 @@ export default function ReceivedGrants() {
     },
   });
   return (
-    <section className="panel" aria-label="Shared with you">
-      <h2>Shared with you</h2>
+    <section className="panel" aria-label={t("received")}>
+      <h2>{t("received")}</h2>
       {query.isPending ? (
-        <p role="status">Loading shared characters…</p>
+        <p role="status">{t("loadingReceived")}</p>
       ) : query.error ? (
         <p role="alert">{query.error.message}</p>
       ) : query.data.grants.length === 0 ? (
-        <p>No one is sharing characters with you.</p>
+        <p>{t("noReceived")}</p>
       ) : (
         <ul>
           {query.data.grants.map((grant) => (
             <li key={grant.id}>
               <strong>{grant.owner}</strong> ·{" "}
-              {grantAccessLabel(grant.access, grant.permissions)}
-              {!!grant.permissions?.length && <><br /><small>{grantPermissionSummary(grant.permissions)}</small></>}
+              {grantAccessLabel(locale, grant.access, grant.permissions)}
+              {!!grant.permissions?.length && <><br /><small>{grantPermissionSummary(locale, grant.permissions)}</small></>}
               {grant.server && <> · {grant.server}</>}
               <p>
-                {grant.scope === "all_accounts"
-                  ? "All current and future Silkroad accounts"
-                  : grant.scope === "account"
-                    ? "Whole account, including future characters"
-                    : "Selected character"}
+                {t(grant.scope === "all_accounts" ? "allAccounts" : grant.scope === "account" ? "oneAccount" : "selectedCharacter")}
                 {grant.expires_at !== null && (
                   <>
-                    {" "}
-                    · Expires{" "}
-                    {new Date(grant.expires_at * 1000).toLocaleString()}
+                    {" · "}
+                    {t("expires", { time: new Date(grant.expires_at * 1000).toLocaleString(locale) })}
                   </>
                 )}
               </p>
@@ -71,7 +70,7 @@ export default function ReceivedGrants() {
                   ))}
                 </ul>
               ) : (
-                <p>No current characters.</p>
+                <p>{t("noCharacters")}</p>
               )}
             </li>
           ))}

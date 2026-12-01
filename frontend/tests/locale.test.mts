@@ -11,6 +11,7 @@ import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories
 import { consoleMessage, type ConsoleEntry } from "../src/lib/console-events.ts";
 import { eventDetailCopy, eventFilterCopy, eventKindCopy, historyCopy, historyItemCopy } from "../src/lib/history-copy.ts";
 import { expiryWarningCopy } from "../src/lib/expiry-warning-copy.ts";
+import { grantAccessLabel, grantPermissionSummary, grantPresets, permissionCopy, presetCopy } from "../src/lib/grant-permissions.ts";
 import { goldComponentHelp, goldPreferencesCopy } from "../src/lib/gold-preferences-copy.ts";
 import { formatHistoryDay, historyDayParam, localDay, offsetHistoryDay } from "../src/lib/history-day.ts";
 import { describe, eventKindLabel, eventKinds, levelDuration, type HistoryEvent } from "../src/lib/history-events.ts";
@@ -21,6 +22,7 @@ import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
 import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../src/lib/map-copy.ts";
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
 import { routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
+import { durationCopy, grantDurations, presetHelp, sharingCopy } from "../src/lib/sharing-copy.ts";
 import { statisticsCopy } from "../src/lib/statistics-copy.ts";
 import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-format.ts";
 
@@ -47,6 +49,29 @@ test("interpolating a character label preserves native names and supports transl
     translate("openCharacter", { name: "Scout $& {server}", server: "Legion $1" }),
     "Legion $1 sunucusundaki Scout $& {server} karakterini aç",
   );
+});
+
+test("friend access review localizes scope and expiry while preserving reported and profile names", () => {
+  for (const dictionary of [sharingCopy, durationCopy, permissionCopy, presetCopy, presetHelp]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, Object.keys(localeNames).length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  const t = copyFor(sharingCopy, "tr");
+  assert.equal(t("shareWith", { name: "Rooftrollen $& {name}" }), "Rooftrollen $& {name} karakterini bir arkadaşınla paylaş");
+  assert.equal(t("reviewAllAccounts", { recipient: "Player {recipient}" }),
+    "Player {recipient}, mevcut ve gelecekteki tüm Silkroad hesaplarındaki karakterlere erişim kazanacak.");
+  assert.deepEqual(grantDurations, ["keep", "", "3600", "86400", "604800", "2592000"]);
+  assert.equal(copyFor(durationCopy, "pt-BR")("2592000"), "30 dias");
+  assert.equal(grantAccessLabel("de", "read", grantPresets.training), "Nur Trainingsgebiet");
+  assert.equal(grantAccessLabel("tr", "play"), "Tam oyun erişimi");
+  assert.equal(grantAccessLabel("es", "read", ["social"]), "Personalizado");
+  assert.equal(grantPermissionSummary("de", ["training_area", "run_bot"]), "Bot steuern und Trainingsgebiet");
+  assert.deepEqual(grantPresets.settings, Object.keys(permissionCopy).filter((key) => key !== "use_items"));
 });
 
 test("History, Statistics, Console, and Alerts copy keep their placeholders in every supported language", () => {

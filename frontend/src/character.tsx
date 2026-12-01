@@ -25,6 +25,7 @@ import { OverviewLayout } from "./overview-layouts";
 import { describe, type HistoryEvent } from "./lib/history-events";
 import { GuildDonation } from "./guild-donation";
 import { GuildInvite } from "./guild-invite";
+import { useLocale } from "./lib/locale";
 
 const CharacterMap = lazy(() => import("./map").then((m) => ({ default: m.CharacterMap })));
 const CharacterStall = lazy(() => import("./character-stall"));
@@ -200,6 +201,7 @@ function CharacterNavigation({ id, active, style, iconStyle, owner }: {
 export function CharacterView({ id, panel }: { id: string; panel?: CharacterPanel }) {
   const session = useSession();
   const appearance = useAppearance();
+  const locale = useLocale();
   const [mapDraft, setMapDraft] = useState("");
   const result = useQuery({
     meta: { characterAccess: true },
@@ -323,10 +325,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "academy": return <CharacterAcademy key={`${id}:${canWrite("social")}`} {...gameplay("social")} />;
       case "guild-storage": return <GuildStorage character={id} />;
       case "sharing": return <>
-        {unlocked && <section className="panel">
-          <h2>Share with a friend</h2>
-          <GrantForm scope="character" targets={[character]} csrf={csrf} fromRoster />
-        </section>}
+        {unlocked && <GrantForm scope="character" targets={[character]} csrf={csrf} fromRoster />}
         <fieldset className="character-link-controls" disabled={!unlocked}>
           <CharacterLinks id={id} csrf={csrf} />
         </fieldset>
@@ -355,8 +354,8 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
               <span className="badge" data-tone={character.online ? "ok" : "warn"} data-dot>
                 {character.online ? "Online" : "Stale"}
               </span>
-              {access === "read" && <span className="badge" title={grantPermissionSummary(character.permissions)}>
-                {grantAccessLabel(access, character.permissions)}
+              {access === "read" && <span className="badge" title={grantPermissionSummary(locale, character.permissions)}>
+                {grantAccessLabel(locale, access, character.permissions)}
               </span>}
             </div>
             <p className="character-meta">

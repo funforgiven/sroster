@@ -1,45 +1,60 @@
-export const permissionLabels = {
-  run_bot: "Run the bot",
-  training_area: "Training area",
-  attack: "Attack",
-  protection: "Protection",
-  town: "Town",
-  pick_filter: "Pick filter",
-  conditions: "Conditions",
-  notifications: "phBot notifications",
-  social: "Party, union, guild and academy",
-  economy_settings: "Stall, trade, masteries and quests",
-  other_settings: "Other phBot settings",
-  use_items: "Use items",
-};
+import { copyFor, type Locale, type Translation } from "./locale.ts";
 
-export type GrantPermission = keyof typeof permissionLabels;
-export const permissionChoices = Object.keys(permissionLabels) as GrantPermission[];
+export const permissionCopy = {
+  run_bot: ["Run the bot", "Botu çalıştır", "Bot steuern", "Controlar el bot", "Controlar o bot"],
+  training_area: ["Training area", "Antrenman alanı", "Trainingsgebiet", "Zona de entrenamiento", "Área de treino"],
+  attack: ["Attack", "Saldırı", "Angriff", "Ataque", "Ataque"],
+  protection: ["Protection", "Koruma", "Schutz", "Protección", "Proteção"],
+  town: ["Town", "Şehir", "Stadt", "Ciudad", "Cidade"],
+  pick_filter: ["Pick filter", "Toplama filtresi", "Aufhebefilter", "Filtro de recogida", "Filtro de coleta"],
+  conditions: ["Conditions", "Koşullar", "Bedingungen", "Condiciones", "Condições"],
+  notifications: ["phBot notifications", "phBot bildirimleri", "phBot-Benachrichtigungen", "Notificaciones de phBot", "Notificações do phBot"],
+  social: ["Party, union, guild and academy", "Grup, birlik, lonca ve akademi", "Gruppe, Union, Gilde und Akademie", "Grupo, unión, gremio y academia", "Grupo, união, guilda e academia"],
+  economy_settings: ["Stall, trade, masteries and quests", "Tezgâh, ticaret, ustalıklar ve görevler", "Stand, Handel, Meisterschaften und Quests", "Puesto, comercio, maestrías y misiones", "Banca, comércio, maestrias e missões"],
+  other_settings: ["Other phBot settings", "Diğer phBot ayarları", "Weitere phBot-Einstellungen", "Otros ajustes de phBot", "Outras configurações do phBot"],
+  use_items: ["Use items", "Eşya kullan", "Items verwenden", "Usar objetos", "Usar itens"],
+} satisfies Record<string, Translation>;
+
+export type GrantPermission = keyof typeof permissionCopy;
+export const permissionChoices = Object.keys(permissionCopy) as GrantPermission[];
 
 export const grantPresets = {
-  read: { label: "Read only", permissions: [] },
-  operator: { label: "Operator", permissions: ["run_bot", "training_area"] },
-  settings: { label: "Settings", permissions: permissionChoices.filter((key) => key !== "use_items") },
-  play: { label: "Full gameplay", permissions: [] },
-  custom: { label: "Custom", permissions: [] },
-  training: { label: "Training area only", permissions: ["training_area"] },
-} satisfies Record<string, { label: string; permissions: GrantPermission[] }>;
+  read: [],
+  operator: ["run_bot", "training_area"],
+  settings: permissionChoices.filter((key) => key !== "use_items"),
+  play: [],
+  custom: [],
+  training: ["training_area"],
+} satisfies Record<string, GrantPermission[]>;
 
 export type GrantPreset = keyof typeof grantPresets;
+export const presetChoices = Object.keys(grantPresets) as GrantPreset[];
 
-export function grantAccessLabel(access: "read" | "play", permissions: readonly GrantPermission[] = []) {
-  if (access === "play") return grantPresets.play.label;
+export const presetCopy = {
+  read: ["Read only", "Salt okunur", "Nur lesen", "Solo lectura", "Somente leitura"],
+  operator: ["Operator", "Operatör", "Bot-Steuerung", "Operador", "Operador"],
+  settings: ["Settings", "Ayarlar", "Einstellungen", "Ajustes", "Configurações"],
+  play: ["Full gameplay", "Tam oyun erişimi", "Voller Spielzugriff", "Control de juego completo", "Controle de jogo completo"],
+  custom: ["Custom", "Özel", "Benutzerdefiniert", "Personalizado", "Personalizado"],
+  training: ["Training area only", "Yalnızca antrenman alanı", "Nur Trainingsgebiet", "Solo zona de entrenamiento", "Apenas área de treino"],
+} satisfies Record<GrantPreset, Translation>;
+
+export function grantAccessLabel(locale: Locale, access: "read" | "play", permissions: readonly GrantPermission[] = []) {
+  const label = copyFor(presetCopy, locale);
+  if (access === "play") return label("play");
   for (const preset of ["read", "training", "operator", "settings"] as const) {
-    const choice: { label: string; permissions: readonly GrantPermission[] } = grantPresets[preset];
-    if (permissions.length === choice.permissions.length && choice.permissions.every((key) => permissions.includes(key))) {
-      return choice.label;
+    const choice: readonly GrantPermission[] = grantPresets[preset];
+    if (permissions.length === choice.length && choice.every((key) => permissions.includes(key))) {
+      return label(preset);
     }
   }
-  return grantPresets.custom.label;
+  return label("custom");
 }
 
-export function grantPermissionSummary(permissions: readonly GrantPermission[] = []) {
-  return permissionChoices.filter((key) => permissions.includes(key)).map((key) => permissionLabels[key]).join(", ");
+export function grantPermissionSummary(locale: Locale, permissions: readonly GrantPermission[] = []) {
+  const label = copyFor(permissionCopy, locale);
+  const selected = permissionChoices.filter((key) => permissions.includes(key)).map((key) => label(key));
+  return new Intl.ListFormat(locale).format(selected);
 }
 
 export function canPerform(

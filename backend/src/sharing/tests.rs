@@ -7,6 +7,52 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn reviewing_a_friend_code_does_not_save_and_rotation_invalidates_pending_confirmation() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let owner_digest = auth::digest(&owner);
+    let code = uuid::Uuid::new_v4().simple().to_string();
+    let stored_code = code.clone();
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute("UPDATE sroster_player SET friend_code=?1 WHERE id=2", [stored_code])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let post = async |path: &str, session: &str, body: Value| {
+        let response = api.clone().oneshot(Request::post(path)
+            .header("cookie", format!("sroster_session={session}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or_default())
+    };
+    let lookup = "/api/grants/recipient";
+    let (status, review) = post(lookup, &owner, json!({"friend_code": &code})).await;
+    assert_eq!(status, 200);
+    assert_eq!(review, json!({"recipient": "Friend"}));
+    let access = async || app.db(|db| {
+        Ok(db.query_row("SELECT access FROM sroster_friendgrant WHERE character_id=1 AND grantee_id=2",
+            [], |row| row.get::<_, String>(0))?)
+    }).await.unwrap();
+    assert_eq!(access().await, "read");
+
+    assert_eq!(post("/api/account/friend-code", &friend, json!({"expected": &code})).await.0, 204);
+    let grant = |code: &str| json!({"friend_code": code, "scope":"character","targets":[1],"access":"play"});
+    assert_eq!(post("/api/grants", &owner, grant(&code)).await.0, 404);
+    assert_eq!(access().await, "read");
+
+    let new_code = app.db(|db| {
+        Ok(db.query_row("SELECT friend_code FROM sroster_player WHERE id=2", [], |row| row.get::<_, String>(0))?)
+    }).await.unwrap();
+    assert_eq!(post(lookup, &owner, json!({"friend_code": &new_code})).await.1, review);
+    assert_eq!(post("/api/grants", &owner, grant(&new_code)).await.0, 204);
+    assert_eq!(access().await, "play");
+}
+
+#[tokio::test]
 async fn email_grants_bind_the_review_to_one_current_recipient_and_browser_session() {
     use super::recipients::{email_digest, email_key, save_verified_email};
 
