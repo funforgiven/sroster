@@ -37,7 +37,15 @@ python backend/tools/import_minimap.py --server Legion --source /path/to/Media/m
 SROSTER_MAP_ASSETS="$PWD/.local/terrain" cargo run --manifest-path backend/Cargo.toml
 ```
 
-Keep the tiles in the private backend directory. The World, character and dashboard Live maps show available tiles behind their existing markers. To add indoor tiles, calibrate their bounds and any floor height ranges against phBot and add them to the manifest. The import command refreshes outdoor entries for the chosen server and preserves existing indoor entries and other servers. Restart the API after changing the manifest. [Terrain API and manifest](docs/api.md#private-2d-terrain) · [Pillow DDS support](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html#dds)
+To add cave tiles, also export `Media/minimap_d`, `server_dep/silkroad/textdata/regioninfo.txt`, and the matching Data dungeon definitions and room collision resources.
+
+```sh
+python backend/tools/import_cave_minimap.py --server Legion --source /path/to/Media/minimap_d \
+  --client-assets /path/to/exported-Data --region-info /path/to/exported-textdata/regioninfo.txt \
+  --destination .local/terrain
+```
+
+Keep the tiles in the private backend directory. The World, character and dashboard Live maps show available terrain behind their markers. Each importer refreshes its matched terrain for that server. Cave regions without a verified native mapping can still be added as calibrated manifest entries. Restart the API after changing the manifest. [Terrain API and manifest](docs/api.md#private-2d-terrain) · [Pillow DDS support](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html#dds)
 
 ## Prepare the Job route ferry catalog
 
