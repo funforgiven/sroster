@@ -2967,6 +2967,43 @@ class PublisherTests(unittest.TestCase):
             self.assertFalse(run("place", target="Hotan"))
             self.assertEqual(native.call_count, 4)
 
+    def test_reverse_scroll_count_uses_native_codes_and_only_configured_verified_variants(self):
+        regular = self.plugin.REVERSE_SCROLL
+        event = "ITEM_EVENT_REVERSE_RETURN_SCROLL"
+        rental = "ITEM_EVENT_RENT_REVERSE_RETURN_SCROLL"
+        certificate = "ITEM_QNO_WC_FERRY2_1_01"
+        native = {code: {"servername": code, "tid1": 3, "tid2": 3, "tid3": 3}
+                  for code in [regular, event, rental, certificate]}
+        models = {1: native[regular], 2: native[event]}
+        bag = self.plugin.get_inventory.return_value
+        bag["items"] = [
+            {"model": 1, "name": "Localized standard", "quantity": 2},
+            {"model": 2, "name": "Localized event", "quantity": 3},
+            {"servername": rental, "name": "Reverse Return Scroll", "quantity": 4},
+            {"servername": certificate, "name": "Reverse Return Scroll", "quantity": 20},
+            {"servername": "ITEM_ETC_SCROLL_RETURN_02", "name": "Reverse Return Scroll", "quantity": 20},
+            None,
+        ]
+        with patch.object(self.plugin.phBot, "get_item", side_effect=models.get, create=True), \
+             patch.object(self.plugin.phBot, "get_item_string", side_effect=native.get, create=True):
+            self.assertEqual(self.plugin.reverse_scroll_count({}), 2)
+            entry = {"reverse_scroll_codes": [event, rental, regular, event]}
+            self.assertEqual(self.plugin.reverse_scroll_count(entry), 9)
+            native[event] = {**native[event], "tid3": 2}
+            self.assertIsNone(self.plugin.reverse_scroll_count(entry))
+            self.assertEqual(self.plugin.reverse_scroll_count({}), 2)
+            self.assertIsNone(self.plugin.reverse_scroll_count({"reverse_scroll_codes": ["Unknown"]}))
+            self.assertIsNone(self.plugin.reverse_scroll_count({"reverse_scroll_codes": "invalid"}))
+            bag["items"][0]["quantity"] = True
+            self.assertIsNone(self.plugin.reverse_scroll_count({}))
+            bag["items"][0]["quantity"] = 2**32 - 1
+            bag["items"].append({"servername": regular, "quantity": 1})
+            self.assertIsNone(self.plugin.reverse_scroll_count({}))
+            bag["items"] = [{"model": 50, "name": "Reverse Return Scroll", "quantity": 1}]
+            self.assertIsNone(self.plugin.reverse_scroll_count({}))
+            bag["items"] = []
+            self.assertEqual(self.plugin.reverse_scroll_count({}), 0)
+
     def test_reverse_places_join_native_id_and_zone_and_recheck_eligibility_at_dispatch(self):
         config_dir = self.root / "Config"
         config_dir.mkdir()

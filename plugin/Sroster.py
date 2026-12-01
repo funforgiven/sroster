@@ -7592,6 +7592,7 @@ def action_enabled(config, me, action):
 # phBot's reverse API takes these native modes and exact party or place names.
 REVERSE_MODES = {"last_return": 0, "last_death": 1, "party_member": 2, "place": 3}
 REVERSE_SCROLL = "ITEM_MALL_REVERSE_RETURN_SCROLL"
+REVERSE_SCROLL_TYPE = (3, 3, 3)
 REVERSE_WAIT = 90
 
 
@@ -7671,21 +7672,52 @@ def native_reverse_places(config, me):
     return places[:128] if matched or not rows else None
 
 
+def reverse_scroll_count(entry):
+    bag = optional_read("get_inventory")
+    if not isinstance(bag, dict) or not isinstance(bag.get("items"), list):
+        return None
+
+    extra_codes = entry.get("reverse_scroll_codes", [])
+    if not isinstance(extra_codes, list) or not all(
+        valid_label(code, 128) and code == code.strip() for code in extra_codes
+    ):
+        return None
+    codes = {REVERSE_SCROLL}
+    for code in set(extra_codes) - codes:
+        # The publisher config records phBot acceptance separately. The type
+        # triplet is a catalog consistency check shared by other consumables.
+        native = optional_read("get_item_string", code)
+        if (not isinstance(native, dict) or native.get("servername") != code
+                or tuple(social_int(native.get(field), 0, 255) for field in ("tid1", "tid2", "tid3")) != REVERSE_SCROLL_TYPE):
+            return None
+        codes.add(code)
+
+    count = 0
+    for item in bag["items"]:
+        if item is None:
+            continue
+        if not isinstance(item, dict):
+            return None
+        code = item.get("servername")
+        if not valid_label(code, 128) and (model := social_int(item.get("model"), 1, 2**32 - 1)) is not None:
+            code = item_model(model).get("code")
+        if not valid_label(code, 128):
+            return None
+        if code not in codes:
+            continue
+        quantity = social_int(item.get("quantity"), 1, 2**32 - 1)
+        if quantity is None:
+            return None
+        count += quantity
+    return social_int(count, 0, 2**32 - 1)
+
+
 def reverse_options(config, me):
     entry = action_entry(config, me, "reverse_return")
     if entry is None:
         return {}
-    bag = optional_read("get_inventory")
-    if not isinstance(bag, dict) or not isinstance(bag.get("items"), list):
-        return {}
-    count = 0
-    for item in bag["items"]:
-        if isinstance(item, dict) and item.get("servername") == REVERSE_SCROLL:
-            quantity = item.get("quantity")
-            if type(quantity) is not int or quantity <= 0:
-                return {}
-            count += quantity
-    if count > 2**32 - 1:
+    count = reverse_scroll_count(entry)
+    if count is None:
         return {}
     result = {"reverse_scrolls": count, "reverse_busy": time.monotonic() < next_reverse}
     if "reverse_places" in entry:
