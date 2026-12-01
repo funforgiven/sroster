@@ -79,9 +79,17 @@ struct Sighting {
 #[derive(Serialize)]
 struct Species {
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<u32>,
     level: Option<u8>,
     nearby: usize,
     in_radius: Option<usize>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum SpeciesIdentity {
+    Model(u32),
+    Name(String),
 }
 
 #[derive(Serialize)]
@@ -107,7 +115,7 @@ pub(crate) struct AreaMap {
 }
 
 fn summarize(at: i64, markers: Vec<MonsterMarker>, center: Position, radius: Option<f64>, floor: &CaveFloor<'_>) -> Monsters {
-    let mut counts = BTreeMap::<_, (usize, usize)>::new();
+    let mut species = BTreeMap::<_, Species>::new();
     let mut inside = 0;
     let mut unknown_floor = 0;
     let sightings: Vec<_> = markers.into_iter().filter(|marker| marker.position.region == center.region).filter_map(|marker| {
@@ -120,17 +128,23 @@ fn summarize(at: i64, markers: Vec<MonsterMarker>, center: Position, radius: Opt
             }
         }
         let in_radius = radius.map(|radius| (marker.position.x - center.x).hypot(marker.position.y - center.y) <= radius);
-        let counts = counts.entry((marker.position.name.clone(), marker.level)).or_default();
-        counts.0 += 1;
+        let identity = marker.model.map(SpeciesIdentity::Model)
+            .unwrap_or_else(|| SpeciesIdentity::Name(marker.position.name.clone()));
+        let row = species.entry((identity, marker.level)).or_insert_with(|| Species {
+            name: marker.position.name.clone(),
+            model: marker.model,
+            level: marker.level,
+            nearby: 0,
+            in_radius: radius.map(|_| 0),
+        });
+        row.nearby += 1;
         if in_radius == Some(true) {
-            counts.1 += 1;
+            row.in_radius = row.in_radius.map(|count| count + 1);
             inside += 1;
         }
         Some(Sighting { marker, in_radius })
     }).collect();
-    let mut species: Vec<_> = counts.into_iter().map(|((name, level), (nearby, inside))| {
-        Species { name, level, nearby, in_radius: radius.map(|_| inside) }
-    }).collect();
+    let mut species: Vec<_> = species.into_values().collect();
     species.sort_by_key(|row| (std::cmp::Reverse(row.in_radius), std::cmp::Reverse(row.nearby)));
     Monsters { at, nearby: sightings.len(), in_radius: radius.map(|_| inside), unknown_floor, species, sightings }
 }

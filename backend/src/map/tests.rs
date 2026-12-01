@@ -67,7 +67,22 @@ async fn saved_training_map_counts_only_fresh_same_region_monsters_from_the_scop
     assert_eq!(read("Hunt", "Missing").await.0, 404);
     assert_eq!(publish("/v1/report", report(at + 1)).await, 204);
     assert!(read("Hunt", "Circle").await.1["monsters"].is_null());
-    assert_eq!(publish("/v1/map", json!({"server":"Legion","name":"Blade","at":at+1,"layers":{"monsters":[]}})).await, 204);
+    let close_species = json!({"monsters":[
+        {"name":"Wolf","model":30,"level":31,"region":32775,"x":3,"y":4},
+        {"name":"Renamed Wolf","model":30,"level":31,"region":32775,"x":12,"y":12},
+        {"name":"Wolf","model":45,"level":31,"region":32775,"x":0,"y":0},
+        {"name":"Wolf","level":31,"region":32775,"x":0,"y":0}
+    ]});
+    assert_eq!(publish("/v1/map", json!({"server":"Legion","name":"Blade","at":at+1,"layers":close_species})).await, 204);
+    let next = read("Hunt", "Circle").await.1;
+    let species = next["monsters"]["species"].as_array().unwrap();
+    assert_eq!(species.len(), 3);
+    assert_eq!(species[0], json!({"name":"Wolf","model":30,"level":31,"nearby":2,"in_radius":1}));
+    assert!(species.contains(&json!({"name":"Wolf","model":45,"level":31,"nearby":1,"in_radius":1})));
+    assert!(species.contains(&json!({"name":"Wolf","level":31,"nearby":1,"in_radius":1})));
+    assert_eq!(next["monsters"]["sightings"][1]["name"], "Renamed Wolf");
+    assert_eq!(publish("/v1/report", report(at + 2)).await, 204);
+    assert_eq!(publish("/v1/map", json!({"server":"Legion","name":"Blade","at":at+2,"layers":{"monsters":[]}})).await, 204);
     assert_eq!(read("Hunt", "Circle").await.1["monsters"]["nearby"], 0);
     app.db(|db| {
         db.execute("UPDATE sroster_character SET received_at=datetime('now','-91 seconds') WHERE id=1", [])?;

@@ -5,7 +5,7 @@ import { api, type Character } from "./lib/api";
 import { MapTerrain } from "./map-terrain";
 
 type Position = { region: number; x: number; y: number; z?: number | null };
-type Monster = { name: string; level?: number | null };
+type Monster = { name: string; model?: number | null; level?: number | null };
 type Sighting = Monster & Position & { in_radius: boolean | null };
 type Species = Monster & { nearby: number; in_radius: number | null };
 type Preview = {
@@ -18,8 +18,8 @@ type Preview = {
   monsters: { nearby: number; in_radius: number | null; unknown_floor?: number; species: Species[]; sightings: Sighting[] } | null;
 };
 
-function identity(monster: Monster) {
-  return JSON.stringify([monster.name, monster.level ?? null]);
+function identity(monster: Monster, useModel = true) {
+  return JSON.stringify([(useModel ? monster.model : null) ?? monster.name, monster.level ?? null]);
 }
 
 function monsterLabel(monster: Monster) {
@@ -35,12 +35,25 @@ function PreviewMap({ preview, observed = false, terrain }: {
   const [hovered, setHovered] = useState<string>();
   const [focused, setFocused] = useState<string>();
   const [selected, setSelected] = useState<string>();
-  const highlight = hovered ?? focused ?? selected;
   const { area, center, live, live_on_map, radius, pick_radius: pickup, monsters } = preview;
   if (!center) return <p role="status">This area has no saved map position.</p>;
   const reported = (live_on_map ?? (live?.region === center.region)) ? live : null;
   const sightings = monsters?.sightings ?? [];
   const unknownFloor = monsters?.unknown_floor ?? 0;
+  const species = monsters?.species ?? [];
+  const hasModelGroups = species.some((row) => row.model != null);
+  const highlight = [hovered, focused, selected].find((key) => key && species.some((row) => identity(row) === key));
+  const labels = new Set<string>();
+  const repeatedLabels = new Set<string>();
+  for (const row of species) {
+    const label = monsterLabel(row);
+    if (labels.has(label)) repeatedLabels.add(label);
+    labels.add(label);
+  }
+  function displayName(monster: Monster) {
+    const label = monsterLabel(monster);
+    return monster.model != null && repeatedLabels.has(label) ? `${label} · #${monster.model}` : label;
+  }
   const farthest = Math.max(35, radius ?? 0, pickup ?? 0, ...[...sightings, ...(reported ? [reported] : [])]
     .map((point) => Math.hypot(point.x - center.x, point.y - center.y)));
   const factor = (145 / farthest) * scale;
@@ -74,11 +87,11 @@ function PreviewMap({ preview, observed = false, terrain }: {
             <title>{observed ? "Selected location" : "Saved area center"}</title>
           </path>
           {sightings.map((marker, index) => {
-            const active = !highlight || identity(marker) === highlight;
+            const active = !highlight || identity(marker, hasModelGroups) === highlight;
             return <circle key={index} cx={projectX(marker.x)} cy={projectY(marker.y)}
               r={highlight && active ? 5 : 3} opacity={active ? 1 : 0.25}
               className={marker.in_radius ? "training-map-inside" : "training-map-sighting"}>
-              <title>{monsterLabel(marker)}</title>
+              <title>{displayName(marker)}</title>
             </circle>;
           })}
           {reported && <circle cx={projectX(reported.x)} cy={projectY(reported.y)} r={5} className="training-map-live">
@@ -95,14 +108,14 @@ function PreviewMap({ preview, observed = false, terrain }: {
         <p>{monsters.in_radius !== null && `${monsters.in_radius} in attack radius · `}
           {monsters.nearby} {observed ? "observed locations in this region on this page" : "reported nearby"}</p>
         {unknownFloor > 0 && <p>{unknownFloor} {unknownFloor === 1 ? "sighting has" : "sightings have"} an unknown floor.</p>}
-        {monsters.species.length > 0 && <ul className="training-map-species">
-          {monsters.species.map((row) => {
+        {species.length > 0 && <ul className="training-map-species">
+          {species.map((row) => {
             const key = identity(row);
             return <li key={key}><Button type="button" size="sm" variant="outline" aria-pressed={selected === key}
               onPointerEnter={() => setHovered(key)} onPointerLeave={() => setHovered(undefined)}
               onFocus={() => setFocused(key)} onBlur={() => setFocused(undefined)}
               onClick={() => setSelected(selected === key ? undefined : key)}>
-              {monsterLabel(row)} · {row.nearby}{row.in_radius !== null && ` (${row.in_radius} inside)`}
+              {displayName(row)} · {row.nearby}{row.in_radius !== null && ` (${row.in_radius} inside)`}
             </Button></li>;
           })}
         </ul>}
