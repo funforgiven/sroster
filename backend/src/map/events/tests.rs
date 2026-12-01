@@ -87,6 +87,45 @@ async fn event_positions_keep_the_original_point_and_current_viewer_scope() {
 }
 
 #[tokio::test]
+async fn event_markers_cross_only_verified_outdoor_boundaries() {
+    let (_tmp, app, friend) = fixture().await;
+    let now = chrono::Utc::now().timestamp();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_character SET latest=json_object('region',25000,'x',6527.9,'y',1095) WHERE id=1", [])?;
+        for (key, region, x, y) in [
+            ("same", 25000, 6527.9, 1095.0),
+            ("adjacent", 25001, 6528.0, 1095.0),
+            ("wrong column", 25001, 6527.9, 1095.0),
+            ("wrong row", 25001, 6528.0, 1152.0),
+            ("distant", 25002, 6720.0, 1095.0),
+            ("cave", 32775, 6528.0, 1095.0),
+        ] {
+            db.execute("INSERT INTO character_events(character,event_key,at,kind,label) VALUES(1,?1,?2,'death',?1)",
+                params![key,now])?;
+            db.execute("INSERT INTO map_event_positions VALUES(?1,1,?2,?3,?4)",
+                params![db.last_insert_rowid(),region,x,y])?;
+        }
+        Ok(())
+    }).await.unwrap();
+    let (status, result) = read(&app, &friend, MARKERS).await;
+    assert_eq!(status, 200);
+    assert_eq!(result["region"], 25000);
+    let markers = result["markers"].as_array().unwrap();
+    assert_eq!(markers.len(), 2);
+    assert_eq!(markers[0]["label"], "adjacent");
+    assert_eq!(markers[1]["label"], "same");
+
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_object('region',25000) WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let (_, result) = read(&app, &friend, MARKERS).await;
+    let markers = result["markers"].as_array().unwrap();
+    assert_eq!(markers.len(), 1);
+    assert_eq!(markers[0]["label"], "same");
+}
+
+#[tokio::test]
 async fn event_filters_are_personal_and_independent() {
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();

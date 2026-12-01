@@ -1,4 +1,4 @@
-use super::super::{Layers, validate_layers};
+use super::super::{Layers, coordinates::area_filter, validate_layers};
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -25,16 +25,18 @@ pub struct Selection {
 }
 
 fn targets(db: &Connection, actor: i64, focus: i64, group: Option<&str>) -> Result<Vec<i64>> {
-    let super::Scope { server, region, members } = super::scope(db, actor, focus, group)?;
+    let super::Scope { server, area, members } = super::scope(db, actor, focus, group)?;
+    let Some(area) = area else { return Ok(Vec::new()); };
+    let position = area_filter("c.latest->>'region'", "c.latest->>'x'", "c.latest->>'y'");
     let mut query = db.prepare(&format!(
         "SELECT c.id FROM sroster_character c
          JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
-         WHERE {VISIBLE} AND c.server=?2 AND c.latest->>'region'=?3 AND c.latest->>'radar_sampling'=1
+         WHERE {VISIBLE} AND c.server=?2 AND {position} AND c.latest->>'radar_sampling'=1
            AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
-           AND c.id IN (SELECT value FROM json_each(?4) WHERE type='integer')
-         ORDER BY c.reported_at DESC,c.id LIMIT ?5",
+           AND c.id IN (SELECT value FROM json_each(?5) WHERE type='integer')
+         ORDER BY c.reported_at DESC,c.id LIMIT ?6",
     ))?;
-    let rows = query.query_map(params![actor,server,region,members,super::MAX_REPORTERS], |row| row.get(0))?
+    let rows = query.query_map(params![actor,server,area.region,json!(area.regions()).to_string(),members,super::MAX_REPORTERS], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }

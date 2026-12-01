@@ -11,8 +11,9 @@ async fn radar_demand_requires_csrf_and_keeps_one_fresh_sample_for_the_claim() {
     let at = chrono::Utc::now().timestamp();
     app.db(move |db| {
         db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
-        db.execute("UPDATE sroster_character SET reported_at=?1,latest='{"region":25000,"radar_sampling":true}' WHERE id=1", [at])?;
-        db.execute("INSERT INTO map_frames VALUES(1,?1,'{"npcs":[]}')", [at])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1,latest=?2 WHERE id=1",
+            rusqlite::params![at,json!({"region":25000,"radar_sampling":true}).to_string()])?;
+        db.execute("INSERT INTO map_frames VALUES(1,?1,?2)", rusqlite::params![at,json!({"npcs":[]}).to_string()])?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());

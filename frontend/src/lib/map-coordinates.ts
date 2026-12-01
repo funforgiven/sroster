@@ -8,3 +8,23 @@ export function screenToSvg(svg: SVGSVGElement) {
     return point.matrixTransform(matrix);
   };
 }
+
+type RegionPosition = { region: number; x: number; y: number };
+
+// World coordinates use the same phBot section grid as the script parser.
+export function outdoorRegion(x: number, y: number): number | null {
+  const column = Math.floor(x / 192) + 135;
+  const row = Math.floor(y / 192) + 92;
+  if (!Number.isFinite(column) || !Number.isFinite(row) || column < 0 || column > 255 || row < 0 || row > 127) {
+    return null;
+  }
+  return ((row << 8) | column) || null;
+}
+
+export function inMapArea(focus: RegionPosition, point: RegionPosition): boolean {
+  if (focus.region === point.region) return true;
+  return outdoorRegion(focus.x, focus.y) === focus.region
+    && outdoorRegion(point.x, point.y) === point.region
+    && Math.abs((focus.region & 255) - (point.region & 255)) <= 1
+    && Math.abs((focus.region >> 8) - (point.region >> 8)) <= 1;
+}

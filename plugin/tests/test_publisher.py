@@ -388,6 +388,24 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(self.plugin.map_actor_layers(dict(me, region=None), {}, {}),
                          {"party": None, "players": None})
 
+    def test_map_places_spawned_actors_across_verified_outdoor_sections(self):
+        me = dict(self.plugin.get_character_data(), region=25000, x=6527.9, y=1095)
+        party = {
+            1: {"name": "Scout", "player_id": 2, "x": 6528, "y": 1095},
+            2: {"name": "Unspawned", "player_id": 0, "x": 6529, "y": 1095},
+        }
+        players = {
+            2: {"name": "Scout", "x": 6528, "y": 1095},
+            3: {"name": "Visitor", "x": 6529, "y": 1095},
+            4: {"name": "Native region", "region": -17, "x": 6529, "y": 1095},
+        }
+        layers = self.plugin.map_actor_layers(me, party, players)
+        self.assertEqual(layers["party"], [{"name": "Scout", "region": 25001, "x": 6528, "y": 1095}])
+        self.assertEqual(layers["players"], [
+            {"name": "Visitor", "region": 25001, "x": 6529, "y": 1095},
+            {"name": "Native region", "region": 65519, "x": 6529, "y": 1095},
+        ])
+
     def test_taxi_projection_uses_passenger_names_and_keeps_optional_states(self):
         native = {
             "Guest": {"remaining": 0, "party": True, "exchanging": False, "level": 50,

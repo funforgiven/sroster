@@ -2942,9 +2942,20 @@ def native_monster_level(_epoch, model):
     return social_int(native.get("level"), 1, 255) if isinstance(native, dict) else None
 
 
+def outdoor_map_region(x, y):
+    if not all(type(value) in (float, int) and abs(value) <= 1_000_000 for value in (x, y)):
+        return None
+    column = math.floor(x / 192) + 135
+    row = math.floor(y / 192) + 92
+    if 0 <= column <= 255 and 0 <= row <= 127:
+        return ((row << 8) | column) or None
+    return None
+
+
 def map_markers(objects, me, *, fallback_region=None, monsters=False, drops=False):
     if not isinstance(objects, dict):
         return None
+    outdoors = fallback_region is not None and outdoor_map_region(me.get("x"), me.get("y")) == fallback_region
     markers = []
     for entry in objects.values():
         if not isinstance(entry, dict):
@@ -2953,7 +2964,10 @@ def map_markers(objects, me, *, fallback_region=None, monsters=False, drops=Fals
         x, y = entry.get("x"), entry.get("y")
         if not isinstance(name, str) or not name.strip() or len(name) > 120 or not name.isprintable():
             continue
-        region = fallback_region if region is None else social_region(region)
+        if region is None:
+            region = (outdoor_map_region(x, y) if outdoors else None) or fallback_region
+        else:
+            region = social_region(region)
         if region is None:
             continue
         if not all(type(n) in (float, int) and abs(n) <= 1_000_000 for n in (x, y)):

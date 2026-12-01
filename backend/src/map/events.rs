@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::coordinates::{MapArea, area_filter};
 use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE};
 
 const WINDOW_HOURS: &[u8] = &[1, 6, 12, 24];
@@ -70,17 +71,20 @@ pub async fn list(
     let now = chrono::Utc::now().timestamp();
     app.db(move |db| {
         let tx = db.transaction()?;
-        let (server, region): (String, Option<u16>) = tx.query_row(&format!(
-            "SELECT c.server,json_extract(c.latest,'$.region') FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
-            params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?)))?;
+        let (server, region, x, y): (String, Option<u16>, Option<f64>, Option<f64>) = tx.query_row(&format!(
+            "SELECT c.server,c.latest->>'region',c.latest->>'x',c.latest->>'y'
+             FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
+            params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?;
+        let regions = region.map(|region| MapArea::new(region,x,y).regions()).unwrap_or_default();
+        let position = area_filter("p.region", "p.x", "p.y");
         let mut statement = tx.prepare(&format!(
             "SELECT e.id,c.id,c.name,e.kind,e.label,e.at,p.x,p.y
              FROM character_events e JOIN sroster_character c ON c.id=e.character AND c.account_id IS e.account
              JOIN map_event_positions p ON p.event=e.id AND p.installation=c.installation_id
-             WHERE {VISIBLE} AND c.server=?2 AND p.region=?3 AND e.at BETWEEN ?4 AND ?5
-               AND ((?6 AND e.kind='death') OR (?7 AND e.kind='rare_drop') OR (?8 AND e.kind='drop'))
-             ORDER BY e.at DESC,e.id DESC LIMIT ?9"))?;
-        let mut markers = statement.query_map(params![viewer,server,region,now-i64::from(filter.hours)*3600,now,
+             WHERE {VISIBLE} AND c.server=?2 AND {position} AND e.at BETWEEN ?5 AND ?6
+               AND ((?7 AND e.kind='death') OR (?8 AND e.kind='rare_drop') OR (?9 AND e.kind='drop'))
+             ORDER BY e.at DESC,e.id DESC LIMIT ?10"))?;
+        let mut markers = statement.query_map(params![viewer,server,region,json!(regions).to_string(),now-i64::from(filter.hours)*3600,now,
             filter.deaths,filter.rares,filter.equipment,MAX_MARKERS+1], |row| Ok(json!({
                 "id":row.get::<_,i64>(0)?, "character_id":row.get::<_,i64>(1)?, "character":row.get::<_,String>(2)?,
                 "kind":row.get::<_,String>(3)?, "label":row.get::<_,Option<String>>(4)?, "at":row.get::<_,i64>(5)?,

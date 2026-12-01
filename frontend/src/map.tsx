@@ -11,7 +11,7 @@ import { Gameplay } from "./gameplay";
 import type { DestinationDraft } from "./native-route";
 import { coordinates, maxStops, orderedPoints, useWaypointPlan, type Coordinates, type Placement, type WaypointDraft, type WaypointPlan } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
-import { screenToSvg } from "./lib/map-coordinates";
+import { inMapArea, outdoorRegion, screenToSvg } from "./lib/map-coordinates";
 import { useCopy } from "./lib/locale";
 import type { Organization } from "./roster-organization";
 import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
@@ -72,15 +72,16 @@ function located(c: Character): c is Located {
   );
 }
 
-function camp(c: Located) {
+function camp(c: Located, focus: Located) {
   if (
-    c.camp_region !== c.region ||
+    typeof c.camp_region !== "number" ||
     typeof c.camp_x !== "number" ||
     typeof c.camp_y !== "number" ||
     typeof c.radius !== "number" ||
     c.radius <= 0
   )
     return null;
+  if (!inMapArea(focus, { region: c.camp_region, x: c.camp_x, y: c.camp_y })) return null;
   return { x: c.camp_x, y: c.camp_y, r: c.radius };
 }
 
@@ -225,10 +226,12 @@ function Scene({
   });
   const visible = members.filter((m) => !hidden.includes(m.id));
   const areas = visible.flatMap((m) => {
-    const a = camp(m);
+    const a = camp(m, focus);
     return a ? [{ ...a, id: m.id, name: m.name }] : [];
   });
-  const plottedLegs = route?.legs.filter((leg) => leg[0]?.region == null || leg[0].region === focus.region) ?? [];
+  const plottedLegs = route?.legs.filter(([start]) =>
+    start && (start.region == null || inMapArea(focus, { x: start.x, y: start.y, region: start.region }))
+  ) ?? [];
   const points = planning ? orderedPoints(editor.current).flatMap((point) => {
     const position = coordinates(point);
     return position ? [{ ...position, draft: point }] : [];
@@ -272,11 +275,11 @@ function Scene({
   const hasDestination =
     canCalculate &&
     destination.region !== "" &&
-    Number(destination.region) === focus.region &&
     destination.x !== "" &&
     destination.y !== "" &&
     Number.isFinite(Number(destination.x)) &&
-    Number.isFinite(Number(destination.y));
+    Number.isFinite(Number(destination.y)) &&
+    inMapArea(focus, { region: Number(destination.region), x: Number(destination.x), y: Number(destination.y) });
   function mapper(svg: SVGSVGElement) {
     const project = screenToSvg(svg);
     if (!project) return null;
@@ -292,7 +295,9 @@ function Scene({
     const point = world(event.clientX, event.clientY);
     if (picking === "native") {
       if (!canCalculate) return;
-      setDestination({ region: String(focus.region), x: String(point.x), y: String(point.y) });
+      const region = outdoorRegion(focus.x, focus.y) === focus.region
+        ? outdoorRegion(point.x, point.y) ?? focus.region : focus.region;
+      setDestination({ region: String(region), x: String(point.x), y: String(point.y) });
     } else if (planning) editor.place(picking, point);
     setPicking(null);
     setContext(null);
@@ -362,7 +367,7 @@ function Scene({
       return markers ? [markers.map((marker) => ({ ...marker, reporter: name }))] : [];
     }) : null;
     const markers = reports ? (reports.length ? reports.flat() : null) : plotLayers?.[kind];
-    return markers?.filter((marker) => marker.region === focus.region &&
+    return markers?.filter((marker) => inMapArea(focus, marker) &&
       ((kind !== "players" && kind !== "party") || !rosterNames.has(marker.name.toLowerCase())));
   }
   function markerTitle(kind: Layer, marker: Marker) {
@@ -805,7 +810,7 @@ function Scene({
           </thead>
           <tbody>
             {members.map((c) => {
-              const a = camp(c);
+              const a = camp(c, focus);
               return (
                 <tr key={c.id}>
                   <td>
@@ -838,7 +843,7 @@ export function CharacterMap({ member, draft, onDraft }: {
   const roster = useParty({ enabled: !viewer.paused, refetchInterval: 10000 });
   if (!located(member)) return <p>This character has no available map position.</p>;
   const members = (roster.data?.members ?? []).filter(located).filter((candidate) =>
-    candidate.id !== member.id && candidate.server === member.server && candidate.region === member.region,
+    candidate.id !== member.id && candidate.server === member.server && inMapArea(member, candidate),
   );
   return (
     <div className="panel" {...viewer.activity}>
@@ -955,7 +960,7 @@ function FleetMap({
                 setWorkspace((previous) => ({ ...previous, drafts: { ...previous.drafts, [focus.id]: value } }))
               }
               members={positions.filter(
-                (c) => c.server === focus.server && c.region === focus.region,
+                (c) => c.server === focus.server && inMapArea(focus, c),
               )}
               at={roster.data.now}
               worldEvents={!embedded}
