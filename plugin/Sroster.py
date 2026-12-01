@@ -2159,7 +2159,9 @@ def spawn_npc_layouts(db):
     layouts = {}
     rows = db.execute(
         "SELECT id,servername,tid2,tid3 FROM monsters WHERE tid1=2"
-        " AND ((tid2=1 AND tid3 IN (1,2,3,4,5)) OR (tid2=2 AND tid3 IN (0,1))) LIMIT 65537"
+        " AND ((tid2=1 AND tid3 BETWEEN 1 AND 5) OR (tid2=2 AND tid3 IN (0,1))"
+        " OR (tid2=3 AND tid3 BETWEEN 1 AND 8) OR (tid2=4 AND tid3 BETWEEN 1 AND 4)"
+        " OR (tid2=5 AND tid3 BETWEEN 1 AND 6)) LIMIT 65537"
     )
     for index, (model, code, kind, subtype) in enumerate(rows):
         if index == 65536:
@@ -5023,6 +5025,7 @@ ENTITY_SPAWN, ENTITY_DESPAWN = 0x3015, 0x3016
 ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA = 0x3017, 0x3018, 0x3019
 ENTITY_MOVE, ENTITY_STOP = 0xB021, 0xB023
 ENTITY_GAIT, ENTITY_SPEED, ENTITY_RIDE = 0x30BF, 0x30D0, 0xB0CB
+SPAWN_SKILL_ZONE = 0xFFFFFFFF
 PLAYER_MODELS = ("CHAR_CH_MAN_", "CHAR_CH_WOMAN_", "CHAR_EU_MAN_", "CHAR_EU_WOMAN_")
 MAX_ENTITY_GROUP_BYTES, MAX_ENTITY_GROUP_ROWS, MAX_SPAWN_ACTORS = 262144, 1024, 512
 SpawnPoint = namedtuple("SpawnPoint", "region x y")
@@ -5198,13 +5201,10 @@ def read_spawn_move(data):
         return None
 
 
-def skip_npc_spawn(reader, now, buff_uses_creator, layout):
-    kind, subtype = layout
-    uid, _ = spawn_motion(reader, now, buff_uses_creator)
+def skip_spawn_flags(reader, allowed):
     flags, = reader.unpack("B")
-    # Monsters use the qualified 0/2 interaction forms before their rarity byte.
-    if flags & ~(2 if kind == 1 else 7):
-        raise ValueError("Unsupported NPC spawn flags")
+    if flags & ~allowed:
+        raise ValueError("Unsupported actor spawn flags")
     if flags & 1:
         reader.text()
     if flags & 2:
@@ -5212,13 +5212,66 @@ def skip_npc_spawn(reader, now, buff_uses_creator, layout):
         reader.take(count)
     if flags & 4:
         reader.take(5)
+
+
+def read_cos_spawn(reader, now, buff_uses_creator, subtype):
+    uid, motion = spawn_motion(reader, now, buff_uses_creator)
+    skip_spawn_flags(reader, 3)
+    if subtype in (3, 4):
+        reader.text()  # Pet name.
+    if 2 <= subtype <= 6:
+        reader.text()  # Owner name.
+    if 2 <= subtype <= 5:
+        reader.take(1)  # Owner job.
+    if subtype in (2, 3, 5):
+        reader.take(1)  # Owner PvP state.
+    if subtype == 5:
+        reader.take(4)  # Guild ID.
+    if subtype != 1:
+        reader.take(4)  # Owner UID.
+    return uid, motion
+
+
+def read_npc_spawn(reader, now, buff_uses_creator, layout):
+    kind, subtype = layout
+    if kind == 3:
+        uid, motion = read_cos_spawn(reader, now, buff_uses_creator, subtype)
+        return uid, motion if subtype in (1, 2) else None
+    if kind == 5:
+        reader.take(10)  # Fortress structure HP, event structure ID and state.
+    uid, _ = spawn_motion(reader, now, buff_uses_creator)
+    skip_spawn_flags(reader, 7 if kind == 2 else 2)
     if kind == 1:
         reader.take(2 if subtype in (2, 3) else 1)  # Rarity and optional job appearance.
+    elif kind == 4:
+        reader.take(4)  # Fortress COS guild ID.
+        reader.text()
+    return uid, None
+
+
+def static_spawn_id(reader):
+    uid, region, x, height, y, _ = reader.unpack("IHfffH")
+    if not uid or not region or not all(map(math.isfinite, (x, height, y))):
+        raise ValueError("Invalid static spawn position")
     return uid
 
 
-def skip_drop_spawn(reader, model):
-    item = spawn_catalog(game_epoch, "get_item", model)
+def skip_portal_spawn(reader):
+    uid = static_spawn_id(reader)
+    _, store, _, kind = reader.unpack("BBBB")
+    if kind == 1:
+        reader.take(8)  # Regular gate's two native words.
+    elif kind == 6:
+        reader.text()  # Dimensional portal owner.
+        reader.take(4)
+    elif kind != 0:
+        raise ValueError("Unknown portal spawn kind")
+    if store == 1:
+        reader.take(5)  # Event store suffix.
+    return uid
+
+
+def skip_drop_spawn(reader, item):
     kind = social_int(item.get("tid1"), 1, 3) if isinstance(item, dict) else None
     if kind is None or not valid_label(item.get("servername"), 128):
         raise ValueError("Unknown drop model")
@@ -5233,9 +5286,10 @@ def skip_drop_spawn(reader, model):
             reader.take(4)  # Gold amount.
         elif family in (8, 9):
             reader.text()  # Trade or quest owner's name.
-    uid, region, x, height, y, _, has_owner = reader.unpack("IHfffHB")
-    if not uid or not region or has_owner not in (0, 1) or not all(map(math.isfinite, (x, height, y))):
-        raise ValueError("Invalid drop spawn header")
+    uid = static_spawn_id(reader)
+    has_owner, = reader.unpack("B")
+    if has_owner not in (0, 1):
+        raise ValueError("Invalid drop spawn owner flag")
     if has_owner:
         reader.take(4)  # Owner's native join ID.
     reader.take(1)  # Rarity.
@@ -5248,35 +5302,35 @@ def read_spawn_record(data, offset, now, observer, *, group=False):
         model, = reader.unpack("I")
         if not model:
             return None
+        if model == SPAWN_SKILL_ZONE:
+            if not group:
+                return None
+            reader.take(6)  # Native zone descriptor and skill reference ID.
+            uid = static_spawn_id(reader)
+            return reader.offset, uid, None, None
         native = spawn_catalog(game_epoch, "get_monster", model)
         if native is None and group:
+            item = spawn_catalog(game_epoch, "get_item", model)
             if observer.is_portal_model(model):
-                return None  # A native portal model can also resolve as an item.
-            uid = skip_drop_spawn(reader, model)
+                if item is not None:
+                    return None  # Both widths are plausible for an overlapping native model ID.
+                uid = skip_portal_spawn(reader)
+            else:
+                uid = skip_drop_spawn(reader, item)
             return reader.offset, uid, None, None
         code = native.get("servername") if isinstance(native, dict) else None
         if not isinstance(code, str):
             return None
         if code.startswith(("COS_C_", "COS_T_")):
-            uid, motion = spawn_motion(reader, now, observer.buff_uses_creator)
-            flags, = reader.unpack("B")
-            if flags & ~3:
-                return None  # The qualified ride and transport forms use two tail flags.
-            if flags & 1:
-                reader.text()
-            if flags & 2:
-                count, = reader.unpack("B")
-                reader.take(count)
-            if code.startswith("COS_T_"):
-                reader.text()   # Owner name.
-                reader.take(6)  # Owner job and PvP state, then owner UID.
+            subtype = 2 if code.startswith("COS_T_") else 1
+            uid, motion = read_cos_spawn(reader, now, observer.buff_uses_creator, subtype)
             return reader.offset, uid, None, motion
         if not code.startswith(PLAYER_MODELS):
             layout = observer.npc_layout(model, code) if group else None
             if layout is None:
                 return None
-            uid = skip_npc_spawn(reader, now, observer.buff_uses_creator, layout)
-            return reader.offset, uid, None, None
+            uid, motion = read_npc_spawn(reader, now, observer.buff_uses_creator, layout)
+            return reader.offset, uid, None, motion
         reader.take(4)  # Scale, title, cape and automatic EXP investment.
         gear, in_job = reader.gear()
         avatars, _ = reader.gear(avatars=True)

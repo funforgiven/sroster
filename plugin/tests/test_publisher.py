@@ -556,7 +556,7 @@ class PublisherTests(unittest.TestCase):
                 INSERT INTO monsters VALUES(9001, 'NPC_SKILLED_FIXTURE', 2, 2, 0),
                     (9002, 'MOB_FIELD_FIXTURE', 2, 1, 1), (9003, 'MOB_JOB_FIXTURE', 2, 1, 3),
                     (9004, 'STRUCTURE_GATE_PULLEY_FIXTURE', 2, 2, 1),
-                    (9005, 'NPC_UNSUPPORTED_FIXTURE', 2, 3, 7), (9006, 'NPC_WRONG_CODE', 2, 2, 0);
+                    (9005, 'NPC_UNSUPPORTED_FIXTURE', 2, 3, 9), (9006, 'NPC_WRONG_CODE', 2, 2, 0);
                 CREATE TABLE teleport(model INTEGER);
                 INSERT INTO teleport VALUES(1005);
             """)
@@ -632,6 +632,97 @@ class PublisherTests(unittest.TestCase):
             group(town, player(45, "Unqualified NPC"))
             group(potion, player(46, "Item classification only"))
             assert_visible(names | {"Known prefix", "Item classification only"})
+
+    def test_nearby_spawn_groups_continue_past_portals_skill_zones_pets_and_fortifications(self):
+        plugin = self.plugin
+        region = (93 << 8) | 135
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, region=region, x=0, y=192)
+        plugin.get_character_data.return_value = me
+        plugin.get_party.return_value = {}
+        config = {**self.config, "nearby_spawn_characters": [{"server": "Legion", "name": "Blade"}],
+                  "mastery_catalogs": {"Legion": "Legion.db3"}}
+        config_dir, data_dir = self.root / "Config", self.root / "Data"
+        config_dir.mkdir()
+        data_dir.mkdir()
+        types = [(9001, "NPC_FERRY_FIXTURE", 2, 0), (9103, "COS_P_FELLOW_FIXTURE", 3, 3),
+                 (9104, "COS_P_PICK_FIXTURE", 3, 4), (9105, "COS_GUILD_FIXTURE", 3, 5),
+                 (9106, "MOB_QT_CAPTURED_FIXTURE", 3, 6), (9107, "NPC_CH_QT_MOON_FIXTURE", 3, 7),
+                 (9108, "NPC_CH_QT_FLAME_FIXTURE", 3, 8), (9204, "COS_GUARD_FIXTURE", 4, 4),
+                 (9303, "STRUCTURE_GATE_FIXTURE", 5, 3)]
+        with closing(sqlite3.connect(data_dir / "Legion.db3")) as db:
+            db.executescript("""
+                CREATE TABLE monsters(id INTEGER PRIMARY KEY, servername TEXT, tid1 INTEGER, tid2 INTEGER, tid3 INTEGER);
+                CREATE TABLE teleport(id INTEGER, model INTEGER);
+                INSERT INTO teleport VALUES(1, 2094), (1, 2094), (6, 3100), (8, 3101), (9, 9001), (10, 3102);
+            """)
+            db.executemany("INSERT INTO monsters VALUES(?, ?, 2, ?, ?)", types)
+            db.commit()
+
+        def text(value):
+            encoded = value.encode("ascii")
+            return struct.pack("<H", len(encoded)) + encoded
+
+        def position(uid):
+            return struct.pack("<IHfffH", uid, region, 100, 0, 180, 0)
+
+        def motion(uid):
+            return position(uid) + struct.pack("<BBBHIfffB", 0, 1, 0, 0, 1, 40, 60, 100, 0)
+
+        def npc(model, uid, tail, before_motion=b""):
+            return struct.pack("<I", model) + before_motion + motion(uid) + tail
+
+        def player(uid, name):
+            return (struct.pack("<I", 960001) + bytes((0, 0, 0, 0, 90, 0, 5, 0, 0))
+                    + motion(uid) + text(name) + bytes(8 + 2 + 4 + 2 + 14 + 2))
+
+        def portal(model, uid, flags, tail=b""):
+            return struct.pack("<I", model) + position(uid) + flags + tail
+
+        def group(*records):
+            plugin.handle_joymax(0x3017, struct.pack("<BH", 1, len(records)))
+            data = b"".join(records)
+            plugin.handle_joymax(0x3019, data[:37])
+            plugin.handle_joymax(0x3019, data[37:])
+            plugin.handle_joymax(0x3018, b"")
+
+        def assert_visible(names):
+            social, layers = {}, {}
+            plugin.collect(me, nearby=layers, social=social, publisher_config=config)
+            self.assertEqual(social["players"]["source"], "spawns")
+            self.assertEqual({row["name"] for row in social["players"]["rows"]}, names)
+            self.assertEqual({pin["name"] for pin in layers["players"]}, names)
+            self.assertFalse(plugin.nearby_spawns.vehicle_motion)
+
+        bodies = {model: {"servername": code} for model, code, _, _ in types}
+        bodies[960001] = {"servername": "CHAR_CH_MAN_FIXTURE"}
+        items = {3102: {"servername": "ITEM_QS_FIXTURE", "tid1": 3, "tid2": 9, "tid3": 0}}
+        owner = struct.pack("<I", 77)
+        with patch.object(plugin, "CONFIG", config_dir / "Sroster.json"), \
+             patch.object(plugin.phBot, "get_monster", side_effect=bodies.get, create=True), \
+             patch.object(plugin.phBot, "get_item", side_effect=items.get, create=True):
+            plugin.CONFIG.write_text(json.dumps(config))
+            gate = portal(2094, 200, b"\x00\x00\x00\x01", bytes(8))
+            dimension = portal(3100, 201, b"\x00\x00\x00\x06", text("Portal owner") + owner)
+            store = portal(3101, 202, b"\x02\x01\x04\x00", bytes(5))
+            ferry = npc(9001, 203, b"\x00")
+            zone = struct.pack("<IHI", 0xFFFFFFFF, 2, 11784) + position(204)
+            fellow = npc(9103, 205, b"\x00" + text("Fellow") + text("Owner") + b"\x03\x01" + owner)
+            pick = npc(9104, 206, b"\x03" + text("Alias") + b"\x01\x11" + text("Pick") + text("Owner")
+                       + b"\x04" + owner)
+            soldier = npc(9105, 207, b"\x00" + text("Owner") + b"\x03\x00" + struct.pack("<I", 4) + owner)
+            captured = npc(9106, 208, b"\x00" + text("Owner") + owner)
+            moon, flame = (npc(model, uid, b"\x00" + owner) for model, uid in ((9107, 209), (9108, 210)))
+            guard = npc(9204, 211, b"\x02\x01\x11" + struct.pack("<I", 4) + text("Guild"))
+            wall = npc(9303, 212, b"\x00", struct.pack("<IIH", 1200, 303, 1))
+            group(gate, dimension, store, ferry, zone, player(41, "At the gate"), fellow, pick, soldier, captured,
+                  moon, flame, guard, wall, player(42, "After the siege line"))
+            names = {"At the gate", "After the siege line"}
+            assert_visible(names)
+
+            for row in (portal(2094, 213, b"\x00\x00\x00\x09"), portal(3102, 214, b"\x00\x00\x00\x00"),
+                        npc(9104, 215, b"\x04"), struct.pack("<I", 0xFFFFFFFE) + position(216)):
+                group(player(43, "Known player"), row, player(44, "Unknown boundary"))
+            assert_visible(names | {"Known player"})
 
     def test_academy_notice_follows_the_current_camp_and_exact_native_text(self):
         plugin = self.plugin
