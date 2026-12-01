@@ -165,7 +165,7 @@ CREATE TABLE IF NOT EXISTS gameplay_commands (
     actor INTEGER NOT NULL REFERENCES sroster_player(id),
     target INTEGER NOT NULL REFERENCES sroster_character(id),
     installation INTEGER NOT NULL REFERENCES sroster_installation(id),
-    action TEXT NOT NULL CHECK (action IN ('start_bot','stop_bot','set_training_radius','return_to_town','disconnect','sort_inventory','set_profile','set_training_area','start_trace','stop_trace','reverse_return','leave_party','job_suit_on','job_suit_off','start_trade','stop_trade','add_alchemy_plus','start_alchemy','stop_alchemy','clear_alchemy_queue','set_auto_mastery','set_protection','set_attack','set_town','set_party','set_training','edit_training_area','assign_training_script','set_trace','set_auto_configure','set_bot_notifications','set_pick_filter','edit_training_condition','edit_pick_rules','restore_profile_backup','edit_town_buy','edit_training_flowers','set_pet','set_quest_options','edit_quest_rules','set_trade_options','edit_trade_items','set_stall_options','edit_stall_rules','set_exchange','set_academy','set_guild','donate_guild_gp','invite_guild_member')),
+    action TEXT NOT NULL CHECK (action IN ('start_bot','stop_bot','set_training_radius','return_to_town','disconnect','sort_inventory','set_profile','set_training_area','start_trace','stop_trace','reverse_return','leave_party','job_suit_on','job_suit_off','start_trade','stop_trade','add_alchemy_plus','start_alchemy','stop_alchemy','clear_alchemy_queue','set_auto_mastery','set_protection','set_attack','set_town','set_party','set_training','edit_training_area','assign_training_script','set_trace','set_auto_configure','set_bot_notifications','set_pick_filter','edit_training_condition','edit_pick_rules','restore_profile_backup','edit_town_buy','edit_training_flowers','set_pet','set_quest_options','edit_quest_rules','set_trade_options','edit_trade_items','set_stall_options','edit_stall_rules','set_exchange','set_academy','set_guild','donate_guild_gp','invite_guild_member','walk_to','use_teleport')),
     parameters TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(parameters) AND json_type(parameters)='object'),
     status TEXT NOT NULL CHECK (status IN ('queued','dispatched','done','failed','cancelled')),
     created INTEGER NOT NULL,
@@ -1376,3 +1376,43 @@ WHEN OLD.owner_id != NEW.owner_id OR OLD.account_id IS NOT NEW.account_id OR OLD
 BEGIN
     DELETE FROM item_picture_links WHERE character=NEW.id;
 END;
+
+CREATE TABLE IF NOT EXISTS viewer3d_preferences (
+    player INTEGER PRIMARY KEY REFERENCES sroster_player(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL DEFAULT 1,
+    settings TEXT NOT NULL CHECK(json_valid(settings) AND json_type(settings)='object')
+);
+
+CREATE TABLE IF NOT EXISTS viewer3d_scene_consents (
+    player INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    server TEXT NOT NULL,
+    region INTEGER NOT NULL CHECK(region BETWEEN 0 AND 65535),
+    granted_at INTEGER NOT NULL,
+    PRIMARY KEY(player,server,region)
+);
+
+CREATE TABLE IF NOT EXISTS world3d_frames (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    installation INTEGER NOT NULL REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    account INTEGER REFERENCES sroster_gameaccount(id) ON DELETE SET NULL,
+    report_at INTEGER NOT NULL,
+    claim INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    scene TEXT NOT NULL CHECK(json_valid(scene) AND json_type(scene)='object')
+);
+CREATE TRIGGER IF NOT EXISTS reset_world3d_scope AFTER UPDATE OF owner_id,account_id,installation_id ON sroster_character
+WHEN OLD.owner_id != NEW.owner_id OR OLD.account_id IS NOT NEW.account_id OR OLD.installation_id != NEW.installation_id
+BEGIN
+    DELETE FROM world3d_frames WHERE character=NEW.id;
+END;
+
+CREATE TABLE IF NOT EXISTS world3d_live_demands (
+    character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
+    actor INTEGER NOT NULL REFERENCES sroster_player(id) ON DELETE CASCADE,
+    requested INTEGER NOT NULL,
+    expires INTEGER NOT NULL,
+    claimed_at INTEGER,
+    claimed_report_at INTEGER,
+    claimed_installation INTEGER REFERENCES sroster_installation(id) ON DELETE CASCADE,
+    claimed_account INTEGER REFERENCES sroster_gameaccount(id) ON DELETE SET NULL
+);

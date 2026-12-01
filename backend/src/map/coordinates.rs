@@ -25,7 +25,7 @@ pub(crate) fn outdoor_region(x: f64, y: f64) -> Option<u16> {
     (region != 0).then_some(region)
 }
 
-pub(super) struct MapArea {
+pub(crate) struct MapArea {
     pub region: u16,
     outdoor: bool,
 }
@@ -59,7 +59,7 @@ impl MapArea {
 
 /// The query binds the exact region at ?3 and the nearby region IDs at ?4.
 /// Column expressions are internal SQL literals.
-pub(super) fn area_filter(region: &str, x: &str, y: &str) -> String {
+pub(crate) fn area_filter(region: &str, x: &str, y: &str) -> String {
     let left = format!("((({region}) & 255)-{X_ORIGIN})*{SECTION_WIDTH}");
     let bottom = format!("((({region}) >> 8)-{Y_ORIGIN})*{SECTION_WIDTH}");
     format!("({region}=?3 OR (({region}) IN (SELECT value FROM json_each(?4))

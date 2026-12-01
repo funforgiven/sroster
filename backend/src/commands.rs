@@ -70,7 +70,7 @@ fn required_permissions(action: &str, parameters: &Value) -> &'static [&'static 
     use permissions::*;
     match action {
         "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "set_profile"
-        | "start_trace" | "stop_trace" | "reverse_return" => &[RUN_BOT],
+        | "start_trace" | "stop_trace" | "reverse_return" | "walk_to" | "use_teleport" => &[RUN_BOT],
         "set_training_radius" | "set_training_area" | crate::profile_settings::training::EDIT_ACTION
         | crate::profile_settings::conditions::EDIT_ACTION | crate::profile_settings::flowers::EDIT_ACTION => &[TRAINING],
         training_script::ACTION if parameters["scope"] == "lure" => &[ATTACK],
@@ -225,6 +225,16 @@ fn matches_saved_frame(db: &Connection, action: &str, actor: i64, character: i64
     }
     if action == "set_auto_mastery" {
         return mastery::matches_saved_edit(db, character, parameters);
+    }
+    if action == "use_teleport" {
+        let tp = actions::UseTeleport::parse(parameters.clone())?;
+        return crate::world3d::scene::teleport_allowed(
+            db,
+            character,
+            tp.expected_region,
+            tp.source_id,
+            tp.destination_id,
+        );
     }
     crate::profile_settings::matches_saved_frame(db, action, character, parameters)
 }

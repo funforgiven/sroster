@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{containers::live::FRESH_SECONDS, roster::ONLINE_SECONDS};
 
-const SCHEMA_VERSION: i64 = 115;
+const SCHEMA_VERSION: i64 = 116;
 
 #[derive(Clone)]
 pub struct App {
@@ -33,6 +33,7 @@ pub struct App {
     pub(crate) native_assets: Option<Arc<crate::native_assets::Assets>>,
     pub(crate) live_measurements: Arc<crate::live_measurements::Measurements>,
     pub(crate) matching_passwords: Arc<crate::commands::matching_password::Secrets>,
+    pub(crate) world3d: Arc<crate::world3d::World3d>,
     pub(crate) recipient_email_key: Option<Arc<ring::hmac::Key>>,
 }
 
@@ -389,6 +390,7 @@ impl App {
             native_assets: None,
             live_measurements: Arc::new(crate::live_measurements::Measurements::default()),
             matching_passwords: Arc::new(crate::commands::matching_password::Secrets::new()),
+            world3d: Arc::new(crate::world3d::World3d::empty()),
             recipient_email_key: std::env::var("SROSTER_OIDC_CLIENT_SECRET").ok()
                 .filter(|secret| !secret.is_empty())
                 .map(|secret| Arc::new(crate::sharing::recipients::email_key(&secret))),
@@ -856,6 +858,51 @@ mod tests {
         assert!(db.prepare("SELECT 1 FROM training_frames f JOIN training_script_catalogs c ON c.character=f.character
             WHERE f.area_revision='native-revision' AND c.saved_area_choices IS NULL
                 AND json_extract(c.choices,'$[0].label')='Configured route'").unwrap().exists([]).unwrap());
+    }
+
+    #[test]
+    fn version_115_adds_world3d_tables_and_commands_while_preserving_receipts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let old = include_str!("schema.sql").replace(",'walk_to','use_teleport'", "");
+        db.execute_batch(&old).unwrap();
+        db.execute_batch(
+            "DROP TABLE viewer3d_preferences;
+             DROP TABLE viewer3d_scene_consents;
+             DROP TRIGGER IF EXISTS reset_world3d_scope;
+             DROP TABLE world3d_frames;
+             DROP TABLE world3d_live_demands;
+             INSERT INTO sroster_player VALUES(1,'issuer','owner','Owner','code');
+             INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+             INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+             INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                 VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+             INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires,arrival_observed)
+                 VALUES(110,'prior-rev','req-rev',1,1,1,'reverse_return','done',1,60,1);
+             PRAGMA user_version=115;",
+        )
+        .unwrap();
+        initialize(&mut db).unwrap();
+        assert!(
+            db.prepare(
+                "SELECT 1 FROM gameplay_commands g JOIN command_accounts a ON a.command=g.id
+                 WHERE g.id='prior-rev' AND g.rowid=110 AND g.arrival_observed=1 AND a.account=1"
+            )
+            .unwrap()
+            .exists([])
+            .unwrap()
+        );
+        db.execute(
+            "INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+             VALUES('walk-cmd','req-walk',1,1,1,'walk_to','queued',2,60),
+                   ('tp-cmd','req-tp',1,1,1,'use_teleport','queued',3,60)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
     }
 
     #[test]

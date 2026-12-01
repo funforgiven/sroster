@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 // Work under the initialization transaction with foreign keys disabled. Child
 // tables keep their original IDs while the two action constraints are rebuilt.
 pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
-    if version >= 103 {
+    if version >= 116 {
         return Ok((false, false));
     }
     let commands = tx
@@ -27,6 +27,14 @@ pub(super) fn stage(tx: &Transaction, version: i64) -> Result<(bool, bool)> {
                 "ALTER TABLE prior_commands ADD COLUMN parameters TEXT NOT NULL DEFAULT '{}';",
             )?;
         }
+        if !tx
+            .prepare("SELECT 1 FROM pragma_table_info('prior_commands') WHERE name='arrival_observed'")?
+            .exists([])?
+        {
+            tx.execute_batch(
+                "ALTER TABLE prior_commands ADD COLUMN arrival_observed INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
     }
     if schedules {
         tx.execute_batch(
@@ -46,8 +54,8 @@ pub(super) fn restore(tx: &Transaction, staged: (bool, bool)) -> Result<()> {
             |r| r.get(0),
         )?;
         tx.execute_batch("DROP TRIGGER capture_command_account;
-            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,parameters,status,created,expires,completed)
-            SELECT position,id,request_id,actor,target,installation,action,parameters,status,created,expires,completed FROM prior_commands;
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,parameters,status,created,expires,completed,arrival_observed)
+            SELECT position,id,request_id,actor,target,installation,action,parameters,status,created,expires,completed,arrival_observed FROM prior_commands;
             DROP TABLE prior_commands;")?;
         tx.execute_batch(&trigger)?;
     }

@@ -12,7 +12,7 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 TOOLS = ("client_textures", "import_cave_minimap", "import_minimap", "nav_binary", "route_dungeon",
-         "route_events", "route_objects", "route_search", "route_terrain", "route_walk")
+         "route_events", "route_objects", "route_search", "route_terrain", "route_walk", "silkroad_3d")
 
 
 def package(destination, windows_python=None, wheelhouse=None):

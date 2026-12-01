@@ -43,6 +43,7 @@ mod schedules;
 mod sharing;
 mod social;
 mod telemetry;
+mod world3d;
 use axum::{
     Json, Router,
     body::Body,
@@ -98,6 +99,7 @@ async fn main() -> anyhow::Result<()> {
     state.job_routes = map::native::job::Planner::configured()?;
     state.item_art = item_cards::art::Art::configured()?;
     state.native_assets = native_assets::Assets::configured()?;
+    state.world3d = world3d::World3d::configured()?;
     if state.feedback.notices_enabled() {
         tokio::spawn(feedback::run(state.clone()));
     }
@@ -162,6 +164,7 @@ async fn clock(app: db::App) {
                     chat::prune(db, now)?;
                     chat::outgoing::prune(db, now)?;
                     console::native_log::prune(db, now)?;
+                    world3d::scene::prune(db, now)?;
                     Ok(())
                 })
                 .await
@@ -356,6 +359,8 @@ fn router(state: db::App) -> Router {
             get(appearance::get).put(appearance::save),
         )
         .route("/api/preferences/expiry-warnings", get(expiry_warnings::get).put(expiry_warnings::save))
+        .route("/api/preferences/viewer3d", get(world3d::preferences::get).put(world3d::preferences::save))
+        .route("/api/preferences/viewer3d/reset", post(world3d::preferences::reset))
         .route("/api/preferences/next-steps", get(onboarding::get))
         .route("/api/preferences/next-steps/dismiss", post(onboarding::dismiss))
         .route(
@@ -444,6 +449,13 @@ fn router(state: db::App) -> Router {
             axum::routing::put(map::preferences::set),
         )
         .route("/api/characters/{id}/nearby", get(map::nearby))
+        .route("/api/characters/{id}/3d/consent", get(world3d::consent::status).post(world3d::consent::grant))
+        .route("/api/characters/{id}/3d/scene", get(world3d::scene::get))
+        .route("/api/characters/{id}/3d/live", post(world3d::scene::heartbeat))
+        .route("/api/characters/{id}/3d/assets/status", get(world3d::assets::status))
+        .route("/api/characters/{id}/3d/assets/want", post(world3d::assets::want))
+        .route("/api/characters/{id}/3d/assets/region/{region}", get(world3d::assets::region))
+        .route("/api/characters/{id}/3d/assets/blob/{kind}/{*key}", get(world3d::assets::blob))
         .route("/api/characters/{id}/social", get(social::get))
         .route("/api/characters/{id}/activity", get(activity::get))
         .route("/api/characters/{id}/quest-catalog", get(quest_catalog::get))
@@ -451,8 +463,7 @@ fn router(state: db::App) -> Router {
         .route(
             "/api/characters/{id}/cards/{source}/{item}",
             get(item_cards::get),
-        )
-        .route(
+        )    .route(
             "/api/characters/{id}/cards/{source}/{item}/picture",
             get(item_cards::picture),
         )
@@ -556,6 +567,12 @@ fn publisher_routes() -> Router<db::App> {
         .route("/v1/report", post(telemetry::ingest))
         .route("/v1/native-assets/next", post(native_assets::next))
         .route("/v1/native-assets/result", post(native_assets::finish)
+            .layer(axum::extract::DefaultBodyLimit::max(6 * 1024 * 1024)))
+        .route("/v1/3d/live/next", post(world3d::scene::publisher_next))
+        .route("/v1/3d/frame", post(world3d::scene::publisher_frame)
+            .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)))
+        .route("/v1/3d/assets/next", post(world3d::assets::publisher_next))
+        .route("/v1/3d/assets/result", post(world3d::assets::publisher_result)
             .layer(axum::extract::DefaultBodyLimit::max(6 * 1024 * 1024)))
         .route("/v1/chat/binding", post(chat::publisher_binding))
         .route("/v1/chat/messages", post(chat::ingest))

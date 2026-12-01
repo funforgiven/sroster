@@ -8459,22 +8459,37 @@ class NativeAssetSupply:
         source, runtime, script = local
         try:
             jobs = post(config, envelope, "native-assets/next", installation)
-            if not jobs:
-                return
-            payload = payload_bytes({"source": source, "jobs": jobs})
-            command = subprocess.run([str(runtime), str(script)], input=payload, stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, timeout=70, check=True,
-                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            for result in json.loads(command.stdout):
-                current = self.confirmed
-                if not current or current[0] != session or current[4][0]["build"] != source["build"]:
-                    break
-                try:
-                    post(current[1], dict(current[2], **result), "native-assets/result", current[3])
-                except error.HTTPError as exc:
-                    exc.close()
-                    if exc.code != 409:
+            if jobs:
+                payload = payload_bytes({"source": source, "jobs": jobs})
+                command = subprocess.run([str(runtime), str(script)], input=payload, stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL, timeout=70, check=True,
+                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                for result in json.loads(command.stdout):
+                    current = self.confirmed
+                    if not current or current[0] != session or current[4][0]["build"] != source["build"]:
                         break
+                    try:
+                        post(current[1], dict(current[2], **result), "native-assets/result", current[3])
+                    except error.HTTPError as exc:
+                        exc.close()
+                        if exc.code != 409:
+                            break
+            jobs3d = post(config, envelope, "3d/assets/next", installation)
+            if jobs3d:
+                payload3d = payload_bytes({"mode": "world3d", "source": source, "jobs": jobs3d})
+                command3d = subprocess.run([str(runtime), str(script)], input=payload3d, stdout=subprocess.PIPE,
+                                           stderr=subprocess.DEVNULL, timeout=70, check=True,
+                                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                for result in json.loads(command3d.stdout):
+                    current = self.confirmed
+                    if not current or current[0] != session or current[4][0]["build"] != source["build"]:
+                        break
+                    try:
+                        post(current[1], dict(current[2], **result), "3d/assets/result", current[3])
+                    except error.HTTPError as exc:
+                        exc.close()
+                        if exc.code != 409:
+                            break
         except (OSError, ValueError, subprocess.SubprocessError):
             # Archive paths and transport errors can contain private data. The
             # API leases expire and another report can pick up remaining work.
@@ -9244,6 +9259,205 @@ def command_enabled(config, me):
     return gameplay_writes_enabled(config, me) and reports_character(config, me, "command_characters")
 
 
+def world3d_snapshot(config, me):
+    """Build a bounded live 3D actor, buff, pet and usable-teleport frame from phBot readers."""
+    pos = optional_read("get_position") or {}
+    region = pos.get("region", me.get("region"))
+    if isinstance(region, int) and -32768 <= region < 0:
+        region = region & 0xFFFF
+    scene = {
+        "x": pos.get("x", me.get("x")),
+        "y": pos.get("y", me.get("y")),
+        "z": pos.get("z", me.get("z")),
+        "region": region if isinstance(region, int) and 0 <= region <= 65535 else None,
+        "model": me.get("model") if isinstance(me.get("model"), int) and me["model"] > 0 else None,
+        "buffs": [],
+        "party": [],
+        "players": [],
+        "monsters": [],
+        "npcs": [],
+        "pets": [],
+        "teleports": [],
+    }
+    raw_buffs = optional_read("get_active_skills") or {}
+    if isinstance(raw_buffs, dict):
+        for sid, info in list(raw_buffs.items())[:64]:
+            if isinstance(info, dict) and isinstance(info.get("name"), str) and info["name"].strip():
+                entry = {"name": info["name"].strip()[:120]}
+                if isinstance(sid, int) and sid > 0:
+                    entry["id"] = sid
+                scene["buffs"].append(entry)
+    players_raw, _ = nearby_player_source(config, me)
+    layers = nearby_snapshot(me, optional_read("get_party"), players_raw,
+                             optional_read("get_monsters"), optional_read("get_npcs"))
+    for key in ("party", "players", "monsters", "npcs"):
+        for item in (layers.get(key) or [])[:128]:
+            entry = {
+                "name": item["name"],
+                "region": item["region"],
+                "x": item["x"],
+                "y": item["y"],
+            }
+            for opt in ("z", "level", "model", "estimated"):
+                if opt in item and item[opt] is not None:
+                    entry[opt] = item[opt]
+            scene[key].append(entry)
+    raw_npcs = optional_read("get_npcs") or {}
+    if isinstance(raw_npcs, dict) and callable(getattr(phBot, "get_teleport_data", None)):
+        for uid, npc in list(raw_npcs.items())[:64]:
+            if not isinstance(npc, dict):
+                continue
+            model = npc.get("model")
+            name = npc.get("name")
+            if not (isinstance(model, int) and model > 0 and isinstance(name, str) and name.strip()):
+                continue
+            servername = str(npc.get("servername") or "")
+            if "GATE" not in servername.upper() and "TELEPORT" not in servername.upper() and "PORTAL" not in servername.upper():
+                continue
+            nx, ny = npc.get("x"), npc.get("y")
+            nreg = npc.get("region", scene["region"])
+            if isinstance(nreg, int) and -32768 <= nreg < 0:
+                nreg = nreg & 0xFFFF
+            if isinstance(nx, (int, float)) and isinstance(ny, (int, float)) and isinstance(nreg, int):
+                scene["teleports"].append({
+                    "source_id": int(uid) if isinstance(uid, int) and uid > 0 else model,
+                    "name": name.strip()[:120],
+                    "region": nreg,
+                    "x": float(nx),
+                    "y": float(ny),
+                    "z": float(npc["z"]) if isinstance(npc.get("z"), (int, float)) else None,
+                    "destinations": [],
+                })
+    raw_pets = optional_read("get_pets") or {}
+    if isinstance(raw_pets, dict):
+        for uid, pet in list(raw_pets.items())[:16]:
+            if isinstance(pet, dict) and isinstance(pet.get("name"), str) and pet["name"].strip():
+                px = pet.get("x", scene["x"])
+                py = pet.get("y", scene["y"])
+                if isinstance(px, (int, float)) and isinstance(py, (int, float)) and scene["region"] is not None:
+                    scene["pets"].append({
+                        "uid": int(uid) if isinstance(uid, int) and uid > 0 else None,
+                        "name": pet["name"].strip()[:120],
+                        "kind": str(pet.get("type") or "pick")[:40],
+                        "region": scene["region"],
+                        "x": float(px),
+                        "y": float(py),
+                        "hp": float(pet["hp"]) if isinstance(pet.get("hp"), (int, float)) else None,
+                        "hp_max": float(pet["hp_max"]) if isinstance(pet.get("hp_max"), (int, float)) else None,
+                    })
+    return scene
+
+
+class World3dLivePublisher:
+    def __init__(self):
+        self.next_poll = 0
+        self.worker = None
+        self.pending = queue.Queue(maxsize=1)
+
+    def poll(self, config, target, session):
+        try:
+            response = post(config, target, "3d/live/next", expected_credential=session[0][-1])
+            claim = response.get("claim")
+            if type(claim) is int and claim > 0:
+                self.pending.put_nowait((config, target, session, claim))
+        except error.HTTPError as exc:
+            exc.close()
+        except (OSError, ValueError, AttributeError, queue.Full):
+            pass
+
+    def send(self, config, body, credential):
+        try:
+            post(config, body, "3d/frame", expected_credential=credential)
+        except error.HTTPError as exc:
+            exc.close()
+        except (OSError, ValueError):
+            pass
+
+    def tick(self, config, now):
+        if (game_loading or (self.worker and self.worker.is_alive())
+                or (self.pending.empty() and now < self.next_poll)):
+            return
+        try:
+            job = self.pending.get_nowait()
+        except queue.Empty:
+            job = None
+        self.next_poll = now + 2
+        me = get_character_data() or {}
+        if not selected(config, me):
+            return
+        scope = event_scope(config, me["server"], me["name"], me.get("account_id"))
+        confirmed = last_confirmed_game_frame
+        if not confirmed or confirmed[0] != scope or active_game_frame != confirmed:
+            return
+        target = {"server": me["server"], "name": me["name"], "at": confirmed[1]}
+        session = (scope, game_epoch)
+        if job is None:
+            self.worker = threading.Thread(target=self.poll, args=(config, target, session), daemon=True)
+        else:
+            proposed_config, proposed_target, proposed_session, claim = job
+            if (config, target, session) != (proposed_config, proposed_target, proposed_session) or read_config() != config:
+                return
+            body = dict(target, claim=claim, scene=world3d_snapshot(config, me))
+            self.worker = threading.Thread(target=self.send, args=(config, body, session[0][-1]), daemon=True)
+        self.worker.start()
+
+
+world3d_publisher = World3dLivePublisher()
+
+
+def execute_walk_to(cfg, me, cmd):
+    if not action_enabled(cfg, me, "walk_to"):
+        return False
+    params = cmd.get("parameters")
+    if not isinstance(params, dict):
+        return False
+    scope = event_scope(cfg, me["server"], me["name"], me.get("account_id"))
+    if not active_game_frame or active_game_frame[0] != scope or cmd.get("_local_session") != (scope, game_epoch):
+        return False
+    # Click-to-walk is strictly permitted only while the bot is stopped and alive.
+    if callable(getattr(phBot, "get_status", None)) and phBot.get_status() == "botting":
+        return False
+    if me.get("dead") is True or (isinstance(me.get("hp"), (int, float)) and me["hp"] <= 0):
+        return False
+    x, y = params.get("x"), params.get("y")
+    z = params.get("z", me.get("z", 0.0))
+    expected_region = params.get("expected_region")
+    if not (isinstance(x, (int, float)) and isinstance(y, (int, float)) and isinstance(expected_region, int)):
+        return False
+    if not (math.isfinite(x) and math.isfinite(y) and (z is None or (isinstance(z, (int, float)) and math.isfinite(z)))):
+        return False
+    pos = optional_read("get_position") or me
+    cur_x, cur_y = pos.get("x"), pos.get("y")
+    if isinstance(cur_x, (int, float)) and isinstance(cur_y, (int, float)) and math.hypot(x - cur_x, y - cur_y) > 500.0:
+        return False
+    cur_reg = pos.get("region", me.get("region"))
+    if isinstance(cur_reg, int) and -32768 <= cur_reg < 0:
+        cur_reg = cur_reg & 0xFFFF
+    if cur_reg is not None and (cur_reg >= 0x8000 or expected_region >= 0x8000) and cur_reg != expected_region:
+        return False
+    phBot.move_to(float(x), float(y), float(z or 0.0))
+    return True
+
+
+def execute_use_teleport(cfg, me, cmd):
+    if not action_enabled(cfg, me, "use_teleport"):
+        return False
+    params = cmd.get("parameters")
+    if not isinstance(params, dict):
+        return False
+    scope = event_scope(cfg, me["server"], me["name"], me.get("account_id"))
+    if not active_game_frame or active_game_frame[0] != scope or cmd.get("_local_session") != (scope, game_epoch):
+        return False
+    if me.get("dead") is True or (isinstance(me.get("hp"), (int, float)) and me["hp"] <= 0):
+        return False
+    source_id = params.get("source_id")
+    destination_id = params.get("destination_id")
+    if not (type(source_id) is int and source_id > 0 and type(destination_id) is int and destination_id > 0):
+        return False
+    result = phBot.use_teleport(source_id, destination_id)
+    return result is not False
+
+
 def setting_enabled(config, me, setting, native):
     if not callable(getattr(phBot, native, None)) or not command_enabled(config, me):
         return False
@@ -9278,6 +9492,8 @@ OPTIONAL_ACTIONS = {
     "job_suit_off": "inject_joymax",
     "donate_guild_gp": "inject_joymax",
     "invite_guild_member": "inject_joymax",
+    "walk_to": "move_to",
+    "use_teleport": "use_teleport",
 }
 
 
@@ -11298,6 +11514,10 @@ def handle_command():
                 success = start_native_transition(cfg, target, me, cmd)
                 if success is None:
                     return
+            elif cmd.get("action") == "walk_to":
+                success = execute_walk_to(cfg, me, cmd)
+            elif cmd.get("action") == "use_teleport":
+                success = execute_use_teleport(cfg, me, cmd)
             elif cmd.get("parameters", {}) == {}:
                 if action:
                     success = bool(action())
@@ -11325,7 +11545,7 @@ def handle_command():
     ack_options = {}
     if cmd.get("action") in (*PROFILE_WRITES, "edit_pick_rules", "edit_town_buy", "edit_trade_items", "edit_stall_rules", "edit_quest_rules",
                              "reverse_return", "start_trade", "stop_trade", "donate_guild_gp", "invite_guild_member",
-                             *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
+                             "walk_to", "use_teleport", *TRANSITION_ACTIONS, *ALCHEMY_ACTIONS) and cmd.get("_local_session"):
         ack_options["expected_credential"] = cmd["_local_session"][0][-1]
     threading.Thread(target=acknowledge, args=(config, target, command_id, success),
                      kwargs=ack_options, daemon=True).start()
@@ -11389,6 +11609,8 @@ def event_loop():
                     payload["stop_trace_controls"] = action_enabled(active_config, me, "stop_trace")
                     payload["start_trade_controls"] = action_enabled(active_config, me, "start_trade")
                     payload["stop_trade_controls"] = action_enabled(active_config, me, "stop_trade")
+                    payload["walk_controls"] = action_enabled(active_config, me, "walk_to")
+                    payload["teleport_controls"] = action_enabled(active_config, me, "use_teleport")
                     if action_enabled(active_config, me, "start_trace"):
                         choices, source = trace_targets(active_config, me)
                         if choices is not None:
@@ -11519,6 +11741,10 @@ def event_loop():
         return
     try:
         radar_publisher.tick(active_config, now)
+    except (OSError, ValueError, TypeError, RuntimeError):
+        pass
+    try:
+        world3d_publisher.tick(active_config, now)
     except (OSError, ValueError, TypeError, RuntimeError):
         pass
     # Native reads stay on the phBot thread. Live uploads use their own worker.

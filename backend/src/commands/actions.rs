@@ -229,6 +229,89 @@ impl TradeStart {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WalkTo {
+    pub(super) expected_region: u16,
+    pub(super) x: f64,
+    pub(super) y: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) z: Option<f64>,
+}
+
+impl WalkTo {
+    fn parse(parameters: Value) -> Result<Self> {
+        let invalid = || ApiError(StatusCode::BAD_REQUEST, "Choose valid walkable coordinates.");
+        let walk: Self = serde_json::from_value(parameters).map_err(|_| invalid())?;
+        if !walk.x.is_finite()
+            || !walk.y.is_finite()
+            || walk.x.abs() > 1_000_000.0
+            || walk.y.abs() > 1_000_000.0
+            || walk.z.is_some_and(|z| !z.is_finite() || z.abs() > 1_000_000.0)
+        {
+            return Err(invalid());
+        }
+        Ok(walk)
+    }
+
+    fn matches(&self, report: &Value) -> bool {
+        if report["walk_controls"] != true || report["botting"] != false || report["dead"] == true {
+            return false;
+        }
+        let Some(region) = report["region"].as_u64().and_then(|r| u16::try_from(r).ok()) else {
+            return false;
+        };
+        let (Some(cx), Some(cy)) = (report["x"].as_f64(), report["y"].as_f64()) else {
+            return false;
+        };
+        let same_area = if region >= 0x8000 || self.expected_region >= 0x8000 {
+            region == self.expected_region
+        } else {
+            crate::map::coordinates::MapArea::new(region, Some(cx), Some(cy))
+                .contains(self.expected_region, self.x, self.y)
+        };
+        let distance = (self.x - cx).hypot(self.y - cy);
+        same_area && distance.is_finite() && distance <= 500.0
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UseTeleport {
+    pub(super) expected_region: u16,
+    pub(super) source_id: u32,
+    pub(super) destination_id: u32,
+    pub(super) label: String,
+}
+
+impl UseTeleport {
+    pub(super) fn parse(parameters: Value) -> Result<Self> {
+        let invalid = || ApiError(StatusCode::BAD_REQUEST, "Choose a valid usable teleport destination.");
+        let tp: Self = serde_json::from_value(parameters).map_err(|_| invalid())?;
+        if tp.source_id == 0
+            || tp.destination_id == 0
+            || !crate::telemetry::label(&tp.label, 120)
+        {
+            return Err(invalid());
+        }
+        Ok(tp)
+    }
+
+    fn matches(&self, report: &Value) -> bool {
+        if report["teleport_controls"] != true || report["dead"] == true {
+            return false;
+        }
+        let Some(region) = report["region"].as_u64().and_then(|r| u16::try_from(r).ok()) else {
+            return false;
+        };
+        if region >= 0x8000 || self.expected_region >= 0x8000 {
+            region == self.expected_region
+        } else {
+            true
+        }
+    }
+}
+
 fn transition_field(action: &str) -> Option<&'static str> {
     match action {
         "leave_party" => Some("leave_party_revision"),
@@ -269,6 +352,8 @@ pub(super) fn parameters(action: &str, value: Value) -> Result<Value> {
         "set_profile" => Ok(serde_json::json!(ProfileChange::parse(value)?)),
         "start_trace" => Ok(serde_json::json!(Trace::parse(value)?)),
         "start_trade" => Ok(serde_json::json!(TradeStart::parse(value)?)),
+        "walk_to" => Ok(serde_json::json!(WalkTo::parse(value)?)),
+        "use_teleport" => Ok(serde_json::json!(UseTeleport::parse(value)?)),
         super::guild_donation::ACTION => super::guild_donation::parameters(value),
         super::guild_invite::ACTION => super::guild_invite::parameters(value),
         "reverse_return" => Ok(serde_json::json!(ReverseReturn::parse(value)?)),
@@ -346,6 +431,8 @@ pub(super) fn enabled(action: &str, parameters: &Value, report: &Value) -> bool 
                 report["profile"].as_str() == Some(start.expected_profile.as_str())
             }),
         "stop_trade" => report["stop_trade_controls"] == true && report["trading"] != false,
+        "walk_to" => WalkTo::parse(parameters.clone()).is_ok_and(|walk| walk.matches(report)),
+        "use_teleport" => UseTeleport::parse(parameters.clone()).is_ok_and(|tp| tp.matches(report)),
         super::guild_donation::ACTION => super::guild_donation::enabled(parameters, report),
         super::guild_invite::ACTION => super::guild_invite::enabled(parameters, report),
         "reverse_return" => ReverseReturn::parse(parameters.clone()).is_ok_and(|command| command.matches(report)),

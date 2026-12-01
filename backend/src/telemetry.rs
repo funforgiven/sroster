@@ -244,6 +244,8 @@ fn clean_with_instances(
         "route_walk",
         "route_walk_world",
         "route_teleports",
+        "walk_controls",
+        "teleport_controls",
         "radar_sampling",
         "message_alerts",
         "stall_sale_observation",

@@ -85,6 +85,14 @@ def discover(root, server, locale, client_path):
             data = archive(directory, "Data.pk2")
         except FileNotFoundError:
             data = None
+        try:
+            map_pk2 = archive(directory, "Map.pk2")
+        except FileNotFoundError:
+            map_pk2 = None
+        try:
+            particles_pk2 = archive(directory, "Particles.pk2")
+        except FileNotFoundError:
+            particles_pk2 = None
         data_root = (root / "Data").resolve(strict=True)
         candidates = []
         for candidate in sorted(data_root.glob("*.db3"))[:64]:
@@ -97,9 +105,13 @@ def discover(root, server, locale, client_path):
             except (OSError, sqlite3.Error):
                 continue
         inputs = [signature(value) if value is not None else None for value in (media, data)]
+        if map_pk2 is not None or particles_pk2 is not None:
+            inputs.extend(signature(value) if value is not None else None for value in (map_pk2, particles_pk2))
         inputs.extend(signature(path) for _, path in candidates)
         asset_build = hashlib.sha256(json.dumps([server, locale, profile["version"], inputs]).encode()).hexdigest()
         return {"build": asset_build, "media": str(media), "data": str(data) if data else None,
+                "map": str(map_pk2) if map_pk2 else None,
+                "particles": str(particles_pk2) if particles_pk2 else None,
                 "catalogs": [(version, str(path)) for version, path in candidates], "inputs": inputs}
     except (OSError, ValueError, TypeError, RuntimeError, sqlite3.Error):
         return None
@@ -221,7 +233,10 @@ def extract(source, jobs):
     from pk2api import Pk2Stream
 
     def current_inputs():
-        paths = [source["media"], source["data"], *[path for _, path in source["catalogs"]]]
+        paths = [source["media"], source["data"]]
+        if source.get("map") is not None or source.get("particles") is not None:
+            paths.extend([source.get("map"), source.get("particles")])
+        paths.extend(path for _, path in source["catalogs"])
         return [list(signature(Path(path))) if path else None for path in paths]
 
     if current_inputs() != source["inputs"]:
@@ -285,12 +300,206 @@ def extract(source, jobs):
     return result
 
 
+def extract_world3d(source, jobs):
+    """Extract requested 3D regions, meshes, skeletons, animations, textures or effects from PK2 archives."""
+    from pk2api import Pk2Stream
+    from route_dungeon import MAX_DUNGEON_BYTES, decode_dungeon, dungeon_paths
+    from route_objects import MAX_ASSET_BYTES, client_path, read_index
+    from route_terrain import decode_section
+    from silkroad_3d import (
+        build_cave_region_bundle,
+        build_outdoor_region_bundle,
+        decode_ban,
+        decode_bms_render,
+        decode_bmt,
+        decode_bsk,
+        decode_bsr_render,
+        decode_efp,
+        decode_map_m,
+        decode_map_o2,
+        decode_map_t,
+        decode_tile2d_ifo,
+        encode_ddj_to_png_base64,
+    )
+
+    def current_inputs():
+        paths = [source["media"], source["data"]]
+        if source.get("map") is not None or source.get("particles") is not None:
+            paths.extend([source.get("map"), source.get("particles")])
+        paths.extend(path for _, path in source["catalogs"])
+        return [list(signature(Path(path))) if path else None for path in paths]
+
+    if current_inputs() != source["inputs"]:
+        raise ValueError("Native client changed")
+
+    result = []
+    with ExitStack() as stack:
+        media = stack.enter_context(Pk2Stream(source["media"], DEFAULT_PK2_KEY, read_only=True))
+        native = (
+            stack.enter_context(Pk2Stream(source["data"], DEFAULT_PK2_KEY, read_only=True))
+            if source.get("data")
+            else None
+        )
+        map_pk2 = (
+            stack.enter_context(Pk2Stream(source["map"], DEFAULT_PK2_KEY, read_only=True))
+            if source.get("map")
+            else None
+        )
+        particles = (
+            stack.enter_context(Pk2Stream(source["particles"], DEFAULT_PK2_KEY, read_only=True))
+            if source.get("particles")
+            else None
+        )
+        work_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="sroster-3d-")))
+
+        tile_catalog = None
+        object_index = None
+
+        def get_tile_catalog():
+            nonlocal tile_catalog
+            if tile_catalog is None:
+                tile_catalog = {}
+                if map_pk2 is not None:
+                    try:
+                        tile_catalog = decode_tile2d_ifo(archive_bytes(map_pk2, PurePosixPath("tile2d.ifo"), 2 * 1024 * 1024))
+                    except (FileNotFoundError, ValueError):
+                        pass
+            return tile_catalog
+
+        def get_object_index():
+            nonlocal object_index
+            if object_index is None:
+                object_index = {}
+                for arch, rel in ((map_pk2, PurePosixPath("object.ifo")), (native, PurePosixPath("navmesh/object.ifo"))):
+                    if arch is None:
+                        continue
+                    try:
+                        tmp = work_dir / "object.ifo"
+                        tmp.write_bytes(archive_bytes(arch, rel, 4 * 1024 * 1024))
+                        object_index = read_index(tmp)
+                        break
+                    except (FileNotFoundError, ValueError):
+                        continue
+            return object_index
+
+        def encode_json(data):
+            return base64.b64encode(json.dumps(data, separators=(",", ":")).encode("utf-8")).decode("ascii")
+
+        for job in jobs:
+            if source["build"] != job.get("build"):
+                continue
+            kind = job.get("kind")
+            key = job.get("key")
+            encoded = None
+            try:
+                if kind == "region" and isinstance(key, str) and key.startswith("region-0x"):
+                    reg = int(key.split("region-", 1)[1], 16)
+                    if reg >= 0x8000 and native is not None:
+                        table_path = work_dir / "dungeoninfo.txt"
+                        if not table_path.is_file():
+                            table_path.write_bytes(archive_bytes(native, PurePosixPath("dungeon/dungeoninfo.txt"), 128 * 1024))
+                        resource = dungeon_paths(table_path).get(reg)
+                        if resource is not None:
+                            dungeon = decode_dungeon(archive_bytes(native, resource, MAX_DUNGEON_BYTES), reg)
+                            encoded = encode_json(build_cave_region_bundle(dungeon))
+                    elif 1 <= reg < 0x8000:
+                        sx, sy = reg & 0xFF, (reg >> 8) & 0xFF
+                        map_m = None
+                        map_o2 = []
+                        lightmap_key = None
+                        if map_pk2 is not None:
+                            try:
+                                map_m = decode_map_m(archive_bytes(map_pk2, PurePosixPath(f"{sy}/{sx}.m"), 512 * 1024))
+                            except (FileNotFoundError, ValueError):
+                                map_m = None
+                            try:
+                                map_o2 = decode_map_o2(archive_bytes(map_pk2, PurePosixPath(f"{sy}/{sx}.o2"), 2 * 1024 * 1024))
+                            except (FileNotFoundError, ValueError):
+                                map_o2 = []
+                            try:
+                                map_t = decode_map_t(archive_bytes(map_pk2, PurePosixPath(f"{sy}/{sx}.t"), 1024 * 1024))
+                                if map_t["lightmap_ddj"]:
+                                    lightmap_key = f"lightmap-{sy}-{sx}"
+                            except (FileNotFoundError, ValueError):
+                                pass
+                        nav_heights = None
+                        if map_m is None and native is not None:
+                            try:
+                                sec = decode_section(reg, archive_bytes(native, PurePosixPath(f"navmesh/nv_{reg:04x}.nvm"), 2 * 1024 * 1024))
+                                nav_heights = list(sec.heights)
+                            except (FileNotFoundError, ValueError):
+                                pass
+                        if map_m is not None or nav_heights is not None:
+                            bundle = build_outdoor_region_bundle(
+                                reg,
+                                map_m=map_m,
+                                map_o2=map_o2,
+                                tile_catalog=get_tile_catalog(),
+                                object_index=get_object_index(),
+                                lightmap_key=lightmap_key,
+                                navmesh_heights=nav_heights,
+                            )
+                            encoded = encode_json(bundle)
+                elif kind == "mesh" and isinstance(key, str) and native is not None:
+                    ref = client_path(key)
+                    raw = archive_bytes(native, ref, MAX_ASSET_BYTES)
+                    if ref.suffix == ".bms":
+                        encoded = encode_json(decode_bms_render(raw))
+                    elif ref.suffix == ".bsr":
+                        encoded = encode_json(decode_bsr_render(raw))
+                    elif ref.suffix == ".bmt":
+                        encoded = encode_json(decode_bmt(raw))
+                elif kind == "skeleton" and isinstance(key, str) and native is not None:
+                    ref = client_path(key)
+                    if ref.suffix == ".bsk":
+                        encoded = encode_json(decode_bsk(archive_bytes(native, ref, 2 * 1024 * 1024)))
+                elif kind == "animation" and isinstance(key, str) and native is not None:
+                    ref = client_path(key)
+                    if ref.suffix == ".ban":
+                        encoded = encode_json(decode_ban(archive_bytes(native, ref, 2 * 1024 * 1024)))
+                elif kind == "effect" and isinstance(key, str) and particles is not None:
+                    ref = client_path(key)
+                    if ref.suffix == ".efp":
+                        encoded = encode_json(decode_efp(archive_bytes(particles, ref, 2 * 1024 * 1024)))
+                elif kind == "texture" and isinstance(key, str):
+                    if key.startswith("lightmap-") and map_pk2 is not None:
+                        parts = key.split("-")
+                        if len(parts) == 3 and parts[1].isdecimal() and parts[2].isdecimal():
+                            map_t = decode_map_t(archive_bytes(map_pk2, PurePosixPath(f"{int(parts[1])}/{int(parts[2])}.t"), 1024 * 1024))
+                            if map_t["lightmap_ddj"]:
+                                encoded = encode_ddj_to_png_base64(map_t["lightmap_ddj"], max_edge=512, max_bytes=512 * 1024)
+                    else:
+                        ref = client_path(key)
+                        for arch in (map_pk2, native, particles, media):
+                            if arch is None:
+                                continue
+                            try:
+                                raw = archive_bytes(arch, ref, 4 * 1024 * 1024)
+                                encoded = encode_ddj_to_png_base64(raw, max_edge=1024, max_bytes=1024 * 1024)
+                                break
+                            except (FileNotFoundError, ValueError):
+                                continue
+            except (FileNotFoundError, ValueError):
+                encoded = None
+            except (OSError, sqlite3.Error):
+                continue
+            result.append({"id": job["id"], "data_base64": encoded})
+
+    if current_inputs() != source["inputs"]:
+        raise ValueError("Native client changed")
+    return result
+
+
 if __name__ == "__main__":
     bundle = Path(__file__).resolve().parent
     sys.path[:0] = [str(bundle / "dependencies"), str(bundle / "tools")]
     try:
         arguments = json.loads(sys.stdin.buffer.read(64 * 1024))
-        print(json.dumps(extract(arguments["source"], arguments["jobs"]), separators=(",", ":")))
+        mode = arguments.get("mode", "2d")
+        if mode == "world3d":
+            print(json.dumps(extract_world3d(arguments["source"], arguments["jobs"]), separators=(",", ":")))
+        else:
+            print(json.dumps(extract(arguments["source"], arguments["jobs"]), separators=(",", ":")))
     except Exception:
         # Filesystem addresses and archive errors stay local to the asset worker.
         raise SystemExit(1)
