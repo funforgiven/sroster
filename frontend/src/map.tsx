@@ -14,7 +14,7 @@ import { coordinates, maxStops, orderedPoints, useWaypointPlan, type CaveChoice,
   type WaypointDraft, type WaypointPlan, type WaypointStyle } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
 import { canPerform } from "./lib/grant-permissions";
-import { inMapArea, itineraryArea, outdoorRegion, routePointArea, screenToSvg } from "./lib/map-coordinates";
+import { inMapArea, itineraryArea, outdoorRegion, routePointArea, routeTerrainAnchor, screenToSvg } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
 import { useCopy, useLocale } from "./lib/locale";
 import { mapCopy, mapPointFormatter, mapWaypointLabel } from "./lib/map-copy";
@@ -293,6 +293,13 @@ function Scene({
   });
   const inRouteArea = (point: Point & { region?: number }) => routePointArea(point) === (inspectedArea ?? liveArea);
   const plottedLegs = route?.legs.filter(([start]) => start && inRouteArea(start)) ?? [];
+  const terrainSource = !showLive ? route?.terrain_source : undefined;
+  const terrainAnchor = terrainSource && route && inspectedArea !== null
+    ? routeTerrainAnchor(route.legs, inspectedArea) : null;
+  const routeTerrain = terrainSource && terrainAnchor
+    ? { focus: { id: focus.id, server: focus.server, ...terrainAnchor.position },
+      route: { ...terrainSource, leg: terrainAnchor.leg, waypoint: 0 } }
+    : null;
   const plottedTriggers = route?.teleport_steps?.flatMap(({ line, source, fare, walk_on_trigger: point }) =>
     point && inRouteArea(point) ? [{ line, point, name: fare?.source_name ?? source }] : []
   ) ?? [];
@@ -587,6 +594,8 @@ function Scene({
           >
             <rect width="800" height="400" fill="var(--map-background)" />
             {!paused && showLive && <MapTerrain focus={focus} centerX={cx} centerY={cy} factor={factor}
+              projectX={projectX} projectY={projectY} />}
+            {!paused && routeTerrain && <MapTerrain {...routeTerrain} centerX={cx} centerY={cy} factor={factor}
               projectX={projectX} projectY={projectY} />}
             {ticks(cx - 400 / factor, cx + 400 / factor).map((x) => (
               <g key={x} className="map-gridline">

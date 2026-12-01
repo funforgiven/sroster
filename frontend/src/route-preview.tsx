@@ -31,6 +31,7 @@ export type RoutePreview = {
   skipped_lines: number[];
   training?: { x: number; y: number; radius: number | null };
   preview_only?: boolean;
+  terrain_source?: { request: string; expires_at: number };
 };
 
 export function RouteScript({

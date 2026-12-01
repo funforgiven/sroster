@@ -540,7 +540,7 @@ Send `mode: "allow_teleports"` with an explicit `itinerary` on the same calculat
 
 A ready route using a walk-on portal has `script: null` and `preview.preview_only: true`. Each walk-on entry in `preview.teleport_steps` includes a `walk_on_trigger` point. Its walking legs break at the approach and resume at the arrival, including jumps within the same cave. The fare and station names come from the validated catalog. The duration estimates 25 seconds per crossing. The explicit wait total counts only the established waits for named gates. A route using only walking and named gates returns the existing executable script. Walk-on script output requires live phBot replay evidence.
 
-The map’s area selector uses the leg and trigger points already returned by the preview. Outdoor sections form one view and each native cave region has its own view. The browser displays off-area legs, triggers and training radius on a coordinate grid. The route terrain endpoints can supply a background for a stored calculation. Live markers and point placement stay scoped to the current reporter’s area.
+The map’s area selector uses the leg and trigger points already returned by the preview. Outdoor sections form one view and each native cave region has its own view. Off-area reviews show the legs, triggers and training radius and use terrain from the first waypoint of the first leg in that area while its calculation receipt is valid. The coordinate grid stays available when those tiles are missing or the receipt expires. Live markers and point placement stay scoped to the current reporter’s area.
 
 ### Native outdoor teleport catalog
 

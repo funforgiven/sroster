@@ -51,3 +51,16 @@ export function routePointArea(point: { region?: number; x: number; y: number })
   const region = outdoorRegion(point.x, point.y);
   return region !== null && (point.region === undefined || point.region === region) ? 0 : null;
 }
+
+type RoutePoint = { region?: number; x: number; y: number; z: number };
+
+export function routeTerrainAnchor(legs: readonly (readonly RoutePoint[])[], area: number) {
+  for (const [leg, [point]] of legs.entries()) {
+    if (!point || routePointArea(point) !== area || !Number.isFinite(point.z)) continue;
+    const region = point.region ?? outdoorRegion(point.x, point.y);
+    if (region !== null && (point.region === undefined || point.region >= 0x8000)) {
+      return { leg, position: { ...point, region } };
+    }
+  }
+  return null;
+}

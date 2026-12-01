@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, routePointArea, walkingDestinationRegion } from "../src/lib/map-coordinates.ts";
+import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, routePointArea, routeTerrainAnchor,
+  walkingDestinationRegion } from "../src/lib/map-coordinates.ts";
 
 test("the native outdoor grid includes a matching adjacent section at its boundary", () => {
   const focus = { region: 25000, x: 6527.9, y: 1095 };
@@ -59,4 +60,16 @@ test("route review groups outdoor sections and retains the exact native cave are
   assert.equal(routePointArea({ x: -24378, y: 2, region: 32770 }), 32770);
   assert.equal(routePointArea({ x: -24378, y: 2, region: 65536 }), null);
   assert.equal(routePointArea({ x: Infinity, y: 2, region: 32769 }), null);
+});
+
+test("route terrain uses a stored leg entry and keeps its exact native height", () => {
+  const outdoors = { x: 6528, y: 1095, z: 8 };
+  const lower = { x: -24378, y: 2, z: 10, region: 32769 };
+  const upper = { ...lower, z: 40 };
+  const other = { ...lower, z: 55, region: 32770 };
+  const legs = [[outdoors], [], [lower, upper], [upper], [other]];
+  assert.deepEqual(routeTerrainAnchor(legs, 32770), { leg: 4, position: other });
+  assert.deepEqual(routeTerrainAnchor(legs, 32769), { leg: 2, position: lower });
+  assert.deepEqual(routeTerrainAnchor(legs, 0), { leg: 0, position: { ...outdoors, region: 25001 } });
+  assert.equal(routeTerrainAnchor(legs, 32771), null);
 });
