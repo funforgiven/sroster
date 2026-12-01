@@ -124,7 +124,8 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("notes", "SELECT id,title,body,done,todos,revision,updated FROM notes WHERE owner=?1 ORDER BY id", &["todos"]),
     ("note_characters", "SELECT n.note,n.character FROM note_characters n JOIN notes p ON p.id=n.note
         WHERE p.owner=?1 AND n.character IN (SELECT id FROM owned) ORDER BY n.note,n.character", &[]),
-    ("reminders", "SELECT r.note,r.id,r.kind,c.id AS character,r.threshold,r.armed,r.fired,r.read_at FROM note_reminders r
+    ("reminders", "SELECT r.note,r.id,r.kind,c.id AS character,r.threshold,r.armed,r.fired,r.read_at,
+        CASE WHEN c.id IS NOT NULL THEN r.cause END AS cause FROM note_reminders r
         JOIN notes n ON n.id=r.note LEFT JOIN owned c ON c.id=r.character WHERE n.owner=?1 ORDER BY r.note,r.id", &[]),
     ("history_marks", "SELECT id,name,at FROM history_marks WHERE author=?1 ORDER BY id", &[]),
     ("marked_characters", "SELECT t.mark,t.character,t.last_report FROM history_mark_targets t JOIN history_marks m ON m.id=t.mark

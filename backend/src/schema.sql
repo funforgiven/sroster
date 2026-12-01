@@ -204,6 +204,8 @@ CREATE TABLE IF NOT EXISTS note_reminders (
     armed INTEGER NOT NULL DEFAULT 0,
     fired INTEGER,
     read_at INTEGER,
+    armed_after INTEGER,
+    cause TEXT CHECK(cause IS NULL OR (kind='offline' AND cause IN ('game_disconnect','report_timeout'))),
     PRIMARY KEY(note,id)
 );
 CREATE INDEX IF NOT EXISTS reminders_by_character ON note_reminders(character,kind) WHERE fired IS NULL;

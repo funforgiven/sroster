@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 87;
+const SCHEMA_VERSION: i64 = 88;
 
 #[derive(Clone)]
 pub struct App {
@@ -206,6 +206,19 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if !tx.prepare("SELECT 1 FROM pragma_table_info('native_route_requests') WHERE name='teleport_fares'")?.exists([])? {
         tx.execute_batch("ALTER TABLE native_route_requests ADD COLUMN teleport_fares TEXT
             CHECK(teleport_fares IS NULL OR json_type(teleport_fares)='array')")?;
+    }
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('note_reminders') WHERE name='armed_after'")?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE note_reminders ADD COLUMN armed_after INTEGER")?;
+    }
+    if !tx
+        .prepare("SELECT 1 FROM pragma_table_info('note_reminders') WHERE name='cause'")?
+        .exists([])?
+    {
+        tx.execute_batch("ALTER TABLE note_reminders ADD COLUMN cause TEXT
+            CHECK(cause IS NULL OR (kind='offline' AND cause IN ('game_disconnect','report_timeout')))")?;
     }
     if new_gold_samples {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;

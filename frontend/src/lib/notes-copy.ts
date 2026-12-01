@@ -52,6 +52,8 @@ export const notesCopy = {
   gold: ["Gold above", "Altın şu değerin üzerindeyse", "Gold über", "Oro por encima de", "Ouro acima de"],
   death: ["Dies", "Ölünce", "Stirbt", "Muere", "Morre"],
   offline: ["Goes offline", "Çevrimdışı olunca", "Geht offline", "Se desconecta", "Fica offline"],
+  game_disconnect: ["Disconnected from the game", "Oyun bağlantısı koptu", "Verbindung zum Spiel getrennt", "Se desconectó del juego", "Desconectou-se do jogo"],
+  report_timeout: ["Character reports stopped", "Karakter raporları durdu", "Charakterberichte ausgeblieben", "Dejó de enviar informes del personaje", "Os relatórios do personagem pararam"],
   bot_stop: ["Bot stops", "Bot durunca", "Bot hält an", "El bot se detiene", "O bot para"],
   unlinked: ["Unlinked character", "Bağlantısız karakter", "Nicht verknüpfter Charakter", "Personaje sin vincular", "Personagem sem vínculo"],
   delivered: ["Delivered", "İletildi", "Zugestellt", "Entregado", "Entregue"],

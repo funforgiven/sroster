@@ -1,14 +1,14 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
-    roster::VISIBLE,
+    roster::{ONLINE_SECONDS, VISIBLE},
 };
 use axum::{
     Json,
     extract::State,
     http::{HeaderMap, StatusCode},
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -24,7 +24,7 @@ pub struct Definition {
 
 pub fn projection() -> String {
     format!("(SELECT json_group_array(json_object('id',r.id,'kind',r.kind,'character',r.character,
-        'threshold',r.threshold,'fired',r.fired)) FROM note_reminders r
+        'threshold',r.threshold,'fired',r.fired,'cause',r.cause)) FROM note_reminders r
         WHERE r.note=n.id AND (r.character IS NULL OR EXISTS(SELECT 1 FROM sroster_character c WHERE c.id=r.character AND {VISIBLE})))")
 }
 
@@ -65,13 +65,26 @@ pub fn sync(
                 "Invalid reminder or linked character.",
             ));
         }
+        // Estimate the publisher's clock so a buffered event from before this reminder cannot deliver it.
+        let online_at: Option<i64> = db
+            .query_row(
+                "SELECT c.reported_at+max(0,unixepoch()-unixepoch(c.received_at))
+                 FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
+                 WHERE c.id=?1 AND i.revoked_at IS NULL AND unixepoch(c.received_at)>=unixepoch()-?2",
+                params![def.character, ONLINE_SECONDS],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let armed_after = online_at.filter(|_| def.kind == "offline");
         // Edits with an unchanged definition preserve a prior one-shot delivery.
-        db.execute("INSERT INTO note_reminders(note,id,kind,character,threshold,armed) VALUES (?1,?2,?3,?4,?5,
-            EXISTS(SELECT 1 FROM sroster_character WHERE id=?4 AND unixepoch(received_at)>=unixepoch()-90))
+        db.execute("INSERT INTO note_reminders(note,id,kind,character,threshold,armed,armed_after)
+            VALUES (?1,?2,?3,?4,?5,?6,?7)
             ON CONFLICT(note,id) DO UPDATE SET kind=excluded.kind,character=excluded.character,
-            threshold=excluded.threshold,armed=excluded.armed,fired=NULL,read_at=NULL
+            threshold=excluded.threshold,armed=excluded.armed,armed_after=excluded.armed_after,
+            fired=NULL,read_at=NULL,cause=NULL
             WHERE note_reminders.kind!=excluded.kind OR note_reminders.character IS NOT excluded.character
-            OR note_reminders.threshold IS NOT excluded.threshold",params![note,def.id.to_string(),def.kind,def.character,def.threshold])?;
+            OR note_reminders.threshold IS NOT excluded.threshold",
+            params![note,def.id.to_string(),def.kind,def.character,def.threshold,online_at.is_some(),armed_after])?;
     }
     let mut query = db.prepare("SELECT id FROM note_reminders WHERE note=?1")?;
     let stored = query
@@ -89,9 +102,14 @@ pub fn sync(
 }
 
 // At delivery time the note author must still be able to read the linked character.
-fn deliver(db: &Connection, condition: &str, parameters: impl rusqlite::Params) -> Result<usize> {
+fn deliver(
+    db: &Connection,
+    condition: &str,
+    cause: &str,
+    parameters: impl rusqlite::Params,
+) -> Result<usize> {
     let visible = VISIBLE.replace("?1", "n.owner");
-    let sql=format!("UPDATE note_reminders AS r SET fired=?1 WHERE r.fired IS NULL AND ({condition})
+    let sql=format!("UPDATE note_reminders AS r SET fired=?1,cause={cause} WHERE r.fired IS NULL AND ({condition})
         AND (r.character IS NULL OR EXISTS(SELECT 1 FROM notes n JOIN sroster_character c ON c.id=r.character
           JOIN note_characters nc ON nc.note=n.id AND nc.character=c.id WHERE n.id=r.note AND {visible}))");
     Ok(db.execute(&sql, parameters)?)
@@ -104,25 +122,49 @@ pub fn report(
     was_alive: bool,
     was_botting: bool,
 ) -> Result<()> {
-    db.execute("UPDATE note_reminders SET armed=1 WHERE character=?1 AND kind='offline' AND armed=0 AND fired IS NULL",[target])?;
+    db.execute(
+        "UPDATE note_reminders SET armed=1,armed_after=(SELECT reported_at FROM sroster_character WHERE id=?1)
+         WHERE character=?1 AND kind='offline' AND (armed=0 OR armed_after IS NULL) AND fired IS NULL",
+        [target],
+    )?;
     let died = was_alive && values["dead"].as_bool() == Some(true);
     let stopped = was_botting && values["botting"].as_bool() == Some(false);
-    deliver(db,"r.character=?2 AND ((r.kind='level' AND ?3>=r.threshold) OR (r.kind='gold' AND ?4>r.threshold)
-        OR (r.kind='death' AND ?5) OR (r.kind='bot_stop' AND ?6))",
-        params![now,target,values["level"].as_i64(),values["gold"].as_i64(),died,stopped])?;
+    deliver(
+        db,
+        "r.character=?2 AND ((r.kind='level' AND ?3>=r.threshold) OR (r.kind='gold' AND ?4>r.threshold)
+         OR (r.kind='death' AND ?5) OR (r.kind='bot_stop' AND ?6))",
+        "NULL",
+        params![now, target, values["level"].as_i64(), values["gold"].as_i64(), died, stopped],
+    )?;
     Ok(())
 }
 pub fn bot_stopped(db: &Connection, target: i64, now: i64) -> Result<()> {
     deliver(
         db,
         "r.character=?2 AND r.kind='bot_stop'",
+        "NULL",
         params![now, target],
     )?;
     Ok(())
 }
+pub fn game_disconnected(db: &Connection, target: i64, event_at: i64, now: i64) -> Result<()> {
+    deliver(
+        db,
+        "r.character=?2 AND r.kind='offline' AND r.armed=1 AND r.armed_after<=?3",
+        "'game_disconnect'",
+        params![now, target, event_at],
+    )?;
+    Ok(())
+}
 pub fn tick(db: &Connection, now: i64) -> Result<usize> {
-    deliver(db,"(r.kind='time' AND r.threshold<=?1) OR (r.kind='offline' AND r.armed=1 AND EXISTS
-        (SELECT 1 FROM sroster_character c WHERE c.id=r.character AND unixepoch(c.received_at)<?1-90))",[now])
+    deliver(
+        db,
+        "(r.kind='time' AND r.threshold<=?1) OR (r.kind='offline' AND r.armed=1 AND EXISTS
+         (SELECT 1 FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
+          WHERE c.id=r.character AND i.revoked_at IS NULL AND unixepoch(c.received_at)<?1-?2))",
+        "CASE WHEN r.kind='offline' THEN 'report_timeout' END",
+        params![now, ONLINE_SECONDS],
+    )
 }
 pub async fn notifications(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::user(&app, &headers).await?;
@@ -131,12 +173,12 @@ pub async fn notifications(State(app): State<App>, headers: HeaderMap) -> Result
         let from="FROM note_reminders r JOIN notes n ON n.id=r.note LEFT JOIN sroster_character c ON c.id=r.character";
         let tx=db.transaction()?;
         let unread:i64=tx.query_row(&format!("SELECT count(*) {from} WHERE {predicate} AND r.read_at IS NULL"),[user.id],|r|r.get(0))?;
-        let mut stmt=tx.prepare(&format!("SELECT n.id,n.title,r.id,r.kind,r.threshold,r.fired,r.read_at,c.name,c.server
+        let mut stmt=tx.prepare(&format!("SELECT n.id,n.title,r.id,r.kind,r.threshold,r.fired,r.read_at,c.name,c.server,r.cause
             {from} WHERE {predicate} ORDER BY r.fired DESC,r.id LIMIT 100"))?;
         let rows=stmt.query_map([user.id],|r|Ok(json!({"note":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,
             "id":r.get::<_,String>(2)?,"kind":r.get::<_,String>(3)?,"threshold":r.get::<_,Option<i64>>(4)?,
             "fired":r.get::<_,i64>(5)?,"read":r.get::<_,Option<i64>>(6)?.is_some(),"character":r.get::<_,Option<String>>(7)?,
-            "server":r.get::<_,Option<String>>(8)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            "server":r.get::<_,Option<String>>(8)?,"cause":r.get::<_,Option<String>>(9)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"unread":unread,"notifications":rows}))
     }).await?;
     Ok(Json(result))

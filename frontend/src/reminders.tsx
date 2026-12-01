@@ -10,12 +10,14 @@ import { useSession } from "./lib/session";
 
 const kinds = ["time", "level", "gold", "death", "offline", "bot_stop"] as const;
 type Kind = typeof kinds[number];
+type OfflineCause = "game_disconnect" | "report_timeout";
 export interface Reminder {
   id: string;
   kind: Kind;
   character: number | null;
   threshold: number | null;
   fired?: number | null;
+  cause?: OfflineCause | null;
 }
 type Character = { id: number; name: string; server: string };
 function description(kind: Kind, value: number | null, label: string, locale: Locale) {
@@ -81,7 +83,7 @@ export function ReminderFields({
       {value.map((r) => (
         <div className="row" key={r.id}>
           <span>
-            {description(r.kind, r.threshold, t(r.kind), locale)}
+            {description(r.kind, r.threshold, t(r.cause ?? r.kind), locale)}
             {r.character != null &&
               " · " +
                 (characters.find((c) => c.id === r.character)?.name ??
@@ -171,6 +173,7 @@ interface Notification {
   note: string;
   title: string;
   kind: Kind;
+  cause: OfflineCause | null;
   character: string | null;
   server: string | null;
   threshold: number | null;
@@ -217,7 +220,7 @@ export function Notifications({ csrf }: { csrf: string }) {
             <div>
               <h2>{n.title}</h2>
               <p>
-                {description(n.kind, n.threshold, t(n.kind), locale)}
+                {description(n.kind, n.threshold, t(n.cause ?? n.kind), locale)}
                 {n.character && ` · ${n.server} · ${n.character}`}
               </p>
               <small>{new Date(n.fired * 1000).toLocaleString(locale)}</small>

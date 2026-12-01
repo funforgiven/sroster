@@ -1325,6 +1325,9 @@ async fn reminders_fire_once_at_boundaries_survive_restart_and_respect_revocatio
         reminders::bot_stopped(db, 1, now + 25)?;
         reminders::bot_stopped(db, 1, now + 26)?;
         assert_eq!(reminders::tick(db, now + 90)?, 0);
+        db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
+        assert_eq!(reminders::tick(db, now + 91)?, 0);
+        db.execute("UPDATE sroster_installation SET revoked_at=NULL WHERE id=1", [])?;
         assert_eq!(reminders::tick(db, now + 91)?, 1);
         assert_eq!(count(db)?, 6);
         Ok(())
@@ -1356,10 +1359,18 @@ async fn reminders_fire_once_at_boundaries_survive_restart_and_respect_revocatio
             .body(Body::from(json!({"note":note,"id":id}).to_string()))
             .unwrap()
     };
-    assert_eq!(
-        as_json(router(app.clone()).oneshot(notifications()).await.unwrap()).await["unread"],
-        6
-    );
+    let delivered = as_json(router(app.clone()).oneshot(notifications()).await.unwrap()).await;
+    assert_eq!(delivered["unread"], 6);
+    let delivered = delivered["notifications"].as_array().unwrap();
+    let offline = delivered
+        .iter()
+        .find(|entry| entry["kind"] == "offline")
+        .unwrap();
+    assert_eq!(offline["cause"], "report_timeout");
+    assert!(delivered
+        .iter()
+        .filter(|entry| entry["kind"] != "offline")
+        .all(|entry| entry["cause"].is_null()));
     assert_eq!(
         router(app.clone())
             .oneshot(read(&definitions[0]["id"]))
@@ -1389,6 +1400,106 @@ async fn reminders_fire_once_at_boundaries_survive_restart_and_respect_revocatio
             .status(),
         404
     );
+}
+
+#[tokio::test]
+async fn native_disconnect_delivers_armed_notes_once_for_the_matching_report() {
+    use serde_json::json;
+    use uuid::Uuid;
+
+    let (_tmp, app, friend) = fixture().await;
+    let credential = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&credential);
+    let reported = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute(
+            "UPDATE sroster_character SET reported_at=?1,received_at=datetime(?1,'unixepoch')",
+            [reported],
+        )?;
+        Ok(())
+    }).await.unwrap();
+
+    let api = router(app.clone());
+    let create = async |note: Uuid| {
+        let body = json!({"revision":0,"title":"Connection check","characters":[1],"reminders":[
+            {"id":Uuid::new_v4(),"kind":"offline","character":1,"threshold":null}
+        ]});
+        let response = api.clone().oneshot(Request::put(format!("/api/notes/{note}"))
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 201);
+    };
+    let disconnect = async |report_at: i64, event_at: i64, id: Uuid| {
+        let body = json!({"server":"Legion","name":"Blade","at":report_at,"events":[
+            {"id":id,"kind":"game_disconnect","at":event_at}
+        ]});
+        api.clone().oneshot(Request::post("/v1/events")
+            .header("authorization", format!("Bearer {credential}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+    };
+    let notifications = async || {
+        let response = api.clone().oneshot(Request::get("/api/notifications")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let body = to_bytes(response.into_body(), 10000).await.unwrap();
+        serde_json::from_slice::<Value>(&body).unwrap()
+    };
+
+    let first = Uuid::new_v4();
+    create(first).await;
+    let armed_at: i64 = app.db(move |db| {
+        Ok(db.query_row("SELECT armed_after FROM note_reminders WHERE note=?1", [first.to_string()], |r| r.get(0))?)
+    }).await.unwrap();
+    assert!(armed_at > reported);
+    assert_eq!(disconnect(reported - 1, armed_at, Uuid::new_v4()).await, 409);
+    assert_eq!(disconnect(reported, armed_at - 1, Uuid::new_v4()).await, 204);
+    assert_eq!(notifications().await["unread"], 0);
+    let event = Uuid::new_v4();
+    for _ in 0..2 {
+        assert_eq!(disconnect(reported, armed_at, event).await, 204);
+    }
+    let delivered = notifications().await;
+    assert_eq!(delivered["unread"], 1);
+    assert_eq!(delivered["notifications"][0]["note"], first.to_string());
+    assert_eq!(delivered["notifications"][0]["cause"], "game_disconnect");
+
+    app.db(move |db| {
+        assert_eq!(super::reminders::tick(db, reported + 91)?, 0);
+        db.execute("UPDATE sroster_character SET received_at=datetime('now','-100 seconds')", [])?;
+        Ok(())
+    }).await.unwrap();
+    let second = Uuid::new_v4();
+    create(second).await;
+    assert_eq!(disconnect(reported, armed_at + 1, Uuid::new_v4()).await, 204);
+    assert_eq!(notifications().await["unread"], 1);
+
+    let next_report = armed_at + 2;
+    let report = json!({"version":1,"at":next_report,"server":"Legion","name":"Blade","level":114});
+    assert_eq!(api.clone().oneshot(Request::post("/v1/report")
+        .header("authorization", format!("Bearer {credential}"))
+        .header("content-type", "application/json")
+        .body(Body::from(report.to_string())).unwrap()).await.unwrap().status(), 204);
+    assert_eq!(disconnect(next_report, next_report, Uuid::new_v4()).await, 204);
+    assert_eq!(notifications().await["unread"], 2);
+
+    let third = Uuid::new_v4();
+    create(third).await;
+    app.db(|db| {
+        db.execute("DELETE FROM sroster_friendgrant", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(disconnect(next_report, next_report + 5, Uuid::new_v4()).await, 204);
+    assert_eq!(notifications().await["unread"], 0);
+    app.db(move |db| {
+        let fired: Option<i64> = db.query_row("SELECT fired FROM note_reminders WHERE note=?1", [third.to_string()], |r| r.get(0))?;
+        assert_eq!(fired, None);
+        Ok(())
+    }).await.unwrap();
 }
 
 #[tokio::test]
