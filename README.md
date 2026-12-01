@@ -55,6 +55,8 @@ To inspect the underlying walking data, export the matching client's `Data.pk2/n
 python backend/tools/route_terrain.py /path/to/exported-navmesh 61a8 61a1 64a1
 ```
 
+Add `--client-assets /path/to/exported-Data` to inspect the placed collision meshes. Keep `object.ifo` in the navmesh directory and preserve the export’s `res`, `compound` and `prim` paths under the supplied asset root. The inspection reports missing or unsupported assets separately from objects whose native collision reference is empty.
+
 ## Configure native item art
 
 With Pillow installed, import locally exported client textures using the matching phBot `Data` catalog and exact roster server name. Point `--source` to the texture directory relative to the catalog’s `items.icon` paths.

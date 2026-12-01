@@ -8,6 +8,9 @@ import math
 from pathlib import Path
 from struct import Struct
 
+from nav_binary import Cursor
+from route_objects import ObjectCatalog
+
 
 SIGNATURE = b"JMXVNVM 1000"
 LIMIT = 2 * 1024 * 1024
@@ -34,26 +37,6 @@ HEIGHT = Struct("<f")
 PLANE_COUNT = 36
 
 
-class Cursor:
-    def __init__(self, raw):
-        self.raw = memoryview(raw)
-        self.offset = 0
-
-    def take(self, length):
-        end = self.offset + length
-        if end > len(self.raw):
-            raise ValueError("truncated native terrain data")
-        data = self.raw[self.offset:end]
-        self.offset = end
-        return data
-
-    def read(self, layout):
-        return layout.unpack(self.take(layout.size))
-
-    def array(self, layout, count):
-        return layout.iter_unpack(self.take(layout.size * count))
-
-
 @dataclass(frozen=True, slots=True)
 class Placement:
     asset: int
@@ -65,6 +48,15 @@ class Placement:
     large: bool
     structure: bool
     links: tuple[tuple[int, int, int], ...]
+
+    def project(self, vertices):
+        """Project object-local XYZ into the containing mesh section."""
+        # The NVM stores the pose relative to the file's section. The object
+        # owner region is part of its identity even when another file lists it.
+        x, y, z = self.position
+        cosine, sine = math.cos(self.yaw), math.sin(self.yaw)
+        return tuple((x + ox * cosine - oy * sine, y + ox * sine + oy * cosine, z + oz)
+                     for ox, oy, oz in vertices)
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,7 +250,7 @@ def shared_connections(section, neighbor):
             yield source, target, edge.segment
 
 
-def inspect(root, regions):
+def inspect(root, regions, *, catalog=None):
     @lru_cache(maxsize=32)
     def load(region):
         try:
@@ -274,22 +266,49 @@ def inspect(root, regions):
         for target in sorted({edge.regions[1] for edge in section.global_edges if 1 <= edge.regions[1] < 0x8000}):
             neighbor = load(target)
             neighbors[f"{target:04x}"] = None if neighbor is None else sum(1 for _ in shared_connections(section, neighbor))
-        yield {
+        result = {
             "region": f"{region:04x}", "cells": len(section.cells), "open_cells": section.open_cells,
             "object_placements": len(section.objects), "object_link_records": sum(len(obj.links) for obj in section.objects),
             "open_cells_with_objects": sum(bool(cell.objects) for cell in section.cells[:section.open_cells]),
             "has_tile_textures": section.tiles[0][2] is not None, "has_surface_planes": section.surfaces is not None,
             "local_connections": sum(1 for _ in local_connections(section)), "neighbor_connections": neighbors,
         }
+        if catalog is not None:
+            result["collision"] = inspect_collision(section, catalog)
+        yield result
+
+
+def inspect_collision(section, catalog):
+    resolved = empty = outside_section = 0
+    unavailable = set()
+    for placement in section.objects:
+        try:
+            mesh = catalog.mesh(placement.asset)
+        except (OSError, ValueError):
+            unavailable.add(placement.asset)
+            continue
+        if mesh is None or not mesh.vertices:
+            empty += 1
+            continue
+        resolved += 1
+        vertices = placement.project(mesh.vertices)
+        xs, ys, _ = zip(*vertices)
+        outside_section += max(xs) < 0 or min(xs) > WIDTH or max(ys) < 0 or min(ys) > WIDTH
+    return {
+        "placed_meshes": resolved, "placements_explicitly_without_mesh": empty,
+        "meshes_outside_section": outside_section, "unavailable_asset_ids": sorted(unavailable),
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Authorized export of Data.pk2/navmesh")
     parser.add_argument("regions", nargs="+", help="Hex outdoor region IDs, for example 61a8")
+    parser.add_argument("--client-assets", type=Path, help="Matching Data.pk2 export root for placed collision meshes")
     args = parser.parse_args()
     try:
-        result = list(inspect(args.source, (int(region, 16) for region in args.regions)))
+        catalog = ObjectCatalog(args.client_assets, args.source / "object.ifo") if args.client_assets else None
+        result = list(inspect(args.source, (int(region, 16) for region in args.regions), catalog=catalog))
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, indent=2))
