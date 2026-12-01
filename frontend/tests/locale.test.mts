@@ -21,6 +21,7 @@ import { itemPictureCopy, pictureItemName } from "../src/lib/item-picture-copy.t
 import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
 import { mapCopy, mapEventCopy, mapPointFormatter, mapWaypointLabel } from "../src/lib/map-copy.ts";
 import { marketCopy, marketEmptyState } from "../src/lib/market-copy.ts";
+import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy, publicSectionHelp } from "../src/lib/public-character-copy.ts";
 import { routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "../src/lib/sharing-copy.ts";
 import { statisticsCopy } from "../src/lib/statistics-copy.ts";
@@ -72,6 +73,32 @@ test("friend access review localizes scope and expiry while preserving reported 
   assert.equal(grantAccessLabel("es", "read", ["social"]), "Personalizado");
   assert.equal(grantPermissionSummary("de", ["training_area", "run_bot"]), "Bot steuern und Trainingsgebiet");
   assert.deepEqual(grantPresets.settings, Object.keys(permissionCopy).filter((key) => key !== "use_items"));
+});
+
+test("public character copy describes just the public fields and preserves native values", () => {
+  for (const dictionary of [publicLinkCopy, publicSectionCopy, publicSectionHelp, publicFactCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, Object.keys(localeNames).length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  const source = readFileSync(new URL("../../backend/src/sharing.rs", import.meta.url), "utf8");
+  const ids = source.match(/const SECTIONS: [^=]+= \[([^\]]+)\]/)?.[1];
+  assert.ok(ids);
+  assert.deepEqual(Object.keys(publicSectionCopy), [...ids.matchAll(/"([a-z]+)"/g)].map((match) => match[1]));
+  assert.deepEqual(Object.values(publicFacts).flat().sort(), Object.keys(publicFactCopy).sort());
+  assert.ok(!isPublicSection("chat") && !isPublicSection("constructor"));
+  assert.equal(publicFactValue("zone", "洞窟 $& {zone}", "tr"), "洞窟 $& {zone}");
+  assert.equal(publicFactValue("x", 1234.25, "de"), "1.234,3");
+  assert.equal(publicFactValue("xp_rate", 0, "es"), "0");
+  assert.equal(publicFactValue("xp_rate", null, "es"), null);
+  assert.equal(publicFactValue("online", false, "pt-BR"), "Relatório desatualizado");
+  assert.equal(publicFactValue("mobs", [], "de"), "Keine gemeldet");
+  assert.equal(publicFactValue("mobs", ["Mangyang"], "de"), "Mangyang");
+  assert.equal(publicFactValue("mobs", [{ name: "Mangyang" }], "de"), null);
 });
 
 test("History, Statistics, Console, and Alerts copy keep their placeholders in every supported language", () => {

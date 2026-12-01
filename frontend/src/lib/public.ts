@@ -20,6 +20,6 @@ export function publicOptions(token: string): RequestInit {
   };
 }
 
-export function publicRead<T>(path: string, token: string) {
-  return api<T>(path, publicOptions(token));
+export function publicRead<T>(path: string, token: string, signal?: AbortSignal) {
+  return api<T>(path, { ...publicOptions(token), signal });
 }

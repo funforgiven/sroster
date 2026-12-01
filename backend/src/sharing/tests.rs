@@ -280,6 +280,75 @@ async fn independent_grants_combine_capabilities_and_recheck_every_field_at_clai
 }
 
 #[tokio::test]
+async fn issued_public_character_links_project_independent_sections_and_hide_saved_addresses() {
+    let (_tmp, app, friend) = fixture().await;
+    let owner = auth::random();
+    let owner_hash = auth::digest(&owner);
+    app.db(move |db| {
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_hash])?;
+        db.execute("UPDATE sroster_character SET received_at=datetime('now','-100 seconds'),latest=?1 WHERE id=1",
+            [json!({"level":114,"role":"Blade","zone":"Donwhang","x":0,"y":1234.25,
+                "weapon":"Dragon Blade","xp_rate":0,"mobs":[],
+                "game_session":"private-native-frame","gold":500}).to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app);
+    let request = async |method: &str, path: &str, session: &str, token: &str, body: Value| {
+        let reply = service.clone().oneshot(Request::builder()
+            .method(method).uri(path)
+            .header("cookie", format!("sroster_session={session}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = reply.status();
+        assert_eq!(reply.headers().get("cache-control").and_then(|value| value.to_str().ok()), Some("no-store"));
+        let bytes = to_bytes(reply.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or_default())
+    };
+    let links = "/api/characters/1/links";
+    let profile = "/api/public/profile";
+    let base = json!({"label":"Basic guest"});
+    assert_eq!(request("POST", links, &friend, "", base.clone()).await.0, 404);
+    let (status, basic) = request("POST", links, &owner, "", base).await;
+    assert_eq!(status, 201);
+    let (status, map) = request("POST", links, &owner, "", json!({
+        "label":"Map guest", "sections":["location","activity"]
+    })).await;
+    assert_eq!(status, 201);
+    let address = |link: &Value| link["url"].as_str().unwrap().to_owned();
+    let basic_address = address(&basic);
+    let map_address = address(&map);
+    let token = |url: &str| url.strip_prefix("http://localhost:8000/shared/#").unwrap().to_owned();
+    let basic_token = token(&basic_address);
+    let map_token = token(&map_address);
+    assert_ne!(basic_token, map_token);
+    assert_eq!(request("GET", profile, &owner, "", Value::Null).await.0, 404);
+
+    let (status, saved) = request("GET", links, &owner, "", Value::Null).await;
+    assert_eq!(status, 200);
+    let entries = saved["links"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        assert_eq!(entry.as_object().unwrap().len(), 4);
+        for key in ["id", "label", "sections", "revoked_at"] {
+            assert!(entry.get(key).is_some());
+        }
+    }
+
+    let character = json!({"name":"Blade","server":"Legion","level":114,"role":"Blade"});
+    assert_eq!(request("GET", profile, "", &basic_token, Value::Null).await.1,
+        json!({"character":&character, "sections":{}}));
+    assert_eq!(request("GET", profile, "", &map_token, Value::Null).await.1, json!({"character":&character,
+        "sections":{"location":{"zone":"Donwhang","x":0,"y":1234.25},
+            "activity":{"online":false,"xp_rate":0,"mobs":[]}}}));
+    let revoke = format!("/api/links/{}/revoke", map["id"].as_i64().unwrap());
+    assert_eq!(request("POST", &revoke, &owner, "", json!({})).await.0, 204);
+    assert_eq!(request("GET", profile, "", &map_token, Value::Null).await.0, 404);
+    assert_eq!(request("GET", profile, "", &basic_token, Value::Null).await.0, 200);
+}
+
+#[tokio::test]
 async fn active_public_link_sections_change_independently_without_reissuing_the_link() {
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();

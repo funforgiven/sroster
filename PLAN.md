@@ -2451,6 +2451,12 @@ The signed-in reference's selected-character and account forms show access, dura
 
 In the final pass, cancel and reopen reviews using both recipient methods in the character form, a roster selection, a whole account and the all-accounts form. Verify each preset, a custom permission set, default and explicit expiry, a roster selection change while lookup is pending, and a locked session. Rotate the code from the recipient browser before confirming and verify the original access stays effective. Check that a successful review renders the same role and expiry on both users' lists after changing language. The direct API regression and locale tests are written and await execution.
 
+#### Public character link copy and guest readings — 2026-12-02
+
+The owner's link form describes the basic profile and each optional section. Each successful issue shows the address with Copy, Open profile and Hide link. If clipboard access fails, Copy focuses and selects the address for manual copying. The existing API returns the address once and stores a digest. Saved links still support independent section changes and revocation. The guest page labels the public API's exact fields, retains native names and displays zero and observed-empty values distinctly from missing data. Signed-out copy follows the browser language. [Public profile fields](docs/api.md#sharing)
+
+In the final pass issue a basic link and a second link with Location and Activity. Exercise Copy and its manual fallback, open from an independent signed-out browser, check locale and report freshness, and revoke one link while both are open. Verify that only the revoked view loses access and that toggling one section removes it on the next refresh. Compare inventory absent, empty and populated. The API projection and locale regressions are written and await execution.
+
 ## Implementation milestones and dependencies
 
 The operator requested a code-first implementation pass on 2026-11-30. Continue writing features and regression tests. The final verification pass will run the suites, exercise browser and native flows, and fix failures before parity and deployment are assessed. Earlier dated test results remain evidence for the revisions they covered.

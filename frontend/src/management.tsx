@@ -1,5 +1,4 @@
-import { publicRead, usePublicToken } from "./lib/public";
-import { lazy, Suspense, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useRef, useState, type ComponentProps, type FormEvent } from "react";
 const Admissions = lazy(() => import("./admissions"));
 const ReceivedGrants = lazy(() => import("./received-grants"));
 const PictureLinks = lazy(() =>
@@ -10,17 +9,18 @@ const PictureLinks = lazy(() =>
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog } from "@base-ui/react/dialog";
 import { Button } from "./components/ui/button";
-import { api, ApiError, post, type Item } from "./lib/api";
+import { api, ApiError, post } from "./lib/api";
 import {
   grantAccessLabel, grantPermissionSummary, grantPresets, permissionChoices, permissionCopy, presetChoices, presetCopy,
   type GrantPermission, type GrantPreset,
 } from "./lib/grant-permissions";
 import { copyFor, useCopy, useLocale, type Locale } from "./lib/locale";
+import { isPublicSection, publicLinkCopy, publicSectionCopy, publicSectionHelp, type PublicSection } from "./lib/public-character-copy";
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "./lib/sharing-copy";
 import { useParty } from "./lib/party";
 import { Link } from "@tanstack/react-router";
-import { display, Inventory } from "./measurements";
 import { useSession } from "./lib/session";
+export { SharedCharacter } from "./shared-character";
 
 type Installation = {
   id: number;
@@ -69,18 +69,20 @@ function Revoke({
   csrf,
   refresh,
   label,
+  disabled,
 }: {
   path: string;
   csrf: string;
   refresh: readonly unknown[];
   label: string;
+  disabled?: boolean;
 }) {
   const mutation = useWrite<void>(path, csrf, refresh);
   return (
     <div>
       <Button
         variant="outline"
-        disabled={mutation.isPending}
+        disabled={disabled || mutation.isPending}
         onClick={() => mutation.mutate({})}
       >
         {label}
@@ -299,6 +301,17 @@ export function Installations({ csrf }: { csrf: string }) {
   );
 }
 
+function PublicSectionChoice({ section, ...input }: { section: PublicSection } & ComponentProps<"input">) {
+  const label = useCopy(publicSectionCopy);
+  const help = useCopy(publicSectionHelp);
+  return (
+    <label className="checkbox-option">
+      <input {...input} type="checkbox" />
+      <span>{label(section)}<small className="block muted">{help(section)}</small></span>
+    </label>
+  );
+}
+
 function LinkSections({
   link,
   sections,
@@ -306,10 +319,11 @@ function LinkSections({
   refresh,
 }: {
   link: PublicLink;
-  sections: string[];
+  sections: PublicSection[];
   csrf: string;
   refresh: string[];
 }) {
+  const t = useCopy(publicLinkCopy);
   const client = useQueryClient();
   const session = useSession();
   const update = useMutation({
@@ -317,7 +331,7 @@ function LinkSections({
       section,
       included,
     }: {
-      section: string;
+      section: PublicSection;
       included: boolean;
     }) =>
       api<void>(`/api/links/${link.id}/sections/${section}`, {
@@ -329,30 +343,71 @@ function LinkSections({
   });
   return (
     <details>
-      <summary>Edit public sections</summary>
+      <summary>{t("edit")}</summary>
       <fieldset
         disabled={update.isPending || !csrf || !!session.data?.user?.locked}
       >
-        <legend>Visible through {link.label}</legend>
+        <legend>{t("visibleThrough", { label: link.label })}</legend>
         {sections.map((section) => (
-          <label key={section}>
-            <input
-              type="checkbox"
-              checked={link.sections.includes(section)}
-              onChange={(e) =>
-                update.mutate({ section, included: e.target.checked })
-              }
-            />{" "}
-            {section}
-          </label>
+          <PublicSectionChoice
+            key={section}
+            section={section}
+            checked={link.sections.includes(section)}
+            onChange={(event) => update.mutate({ section, included: event.target.checked })}
+          />
         ))}
       </fieldset>
-      {update.error && <p role="alert">{update.error.message}</p>}
+      {update.error && <p role="alert" lang="en">{update.error.message}</p>}
     </details>
   );
 }
 
+function IssuedCharacterLink({ url, hide }: { url: string; hide: () => void }) {
+  const t = useCopy(publicLinkCopy);
+  const address = useRef<HTMLInputElement>(null);
+  const [message, setMessage] = useState<"copySuccess" | "copyManually" | null>(null);
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setMessage("copySuccess");
+    } catch {
+      address.current?.focus();
+      address.current?.select();
+      setMessage("copyManually");
+    }
+  }
+
+  return (
+    <div className="stack">
+      <p>{t("created")}</p>
+      <input
+        ref={address}
+        aria-label={t("address")}
+        className="secret"
+        value={url}
+        readOnly
+        autoComplete="off"
+        spellCheck={false}
+        onFocus={(event) => event.currentTarget.select()}
+      />
+      <div className="actions">
+        <Button type="button" variant="outline" onClick={copyLink}>{t("copy")}</Button>
+        <a target="_blank" rel="noreferrer" href={url}>{t("open")}</a>
+        <Button type="button" variant="outline" onClick={hide}>{t("hide")}</Button>
+      </div>
+      {message && <p role="status">{t(message)}</p>}
+    </div>
+  );
+}
+
 export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
+  const locale = useLocale();
+  const t = useCopy(publicLinkCopy);
+  const sectionLabel = useCopy(publicSectionCopy);
+  const session = useSession();
+  const client = useQueryClient();
+  const canWrite = !!csrf && !session.data?.user?.locked;
   const key = ["links", id];
   const path = `/api/characters/${encodeURIComponent(id)}/links`;
   const list = useQuery({
@@ -361,35 +416,46 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
     queryFn: () =>
       api<{ links: PublicLink[]; available_sections: string[] }>(path),
   });
-  const issue = useWrite<{ url: string }>(path, csrf, key);
+  const available = list.data?.available_sections.filter(isPublicSection) ?? [];
+  const issue = useMutation({
+    gcTime: 0,
+    mutationFn: (body: { label: string; sections: PublicSection[] }) =>
+      post<{ id: number; url: string }>(path, csrf, body),
+    onSuccess: () => client.invalidateQueries({ queryKey: key }),
+  });
   function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!canWrite || issue.isPending || !list.data || list.isError) return;
     const form = e.currentTarget;
     const data = new FormData(form);
+    const selected = data.getAll("sections");
     issue.mutate(
-      { label: data.get("label"), sections: data.getAll("sections") },
+      { label: String(data.get("label") ?? ""), sections: available.filter((section) => selected.includes(section)) },
       { onSuccess: () => form.reset() },
     );
   }
+  const issued = canWrite && issue.data
+    && !list.data?.links.some((link) => link.id === issue.data?.id && link.revoked_at !== null)
+    ? issue.data : null;
   return (
-    <section className="panel">
-      <h2>Public links</h2>
+    <section className="panel" lang={locale}>
+      <h2>{t("title")}</h2>
       <Suspense fallback={null}>
         <PictureLinks character={id} csrf={csrf} />
       </Suspense>
-      {list.error && <p role="alert">{list.error.message}</p>}
+      {list.error && <p role="alert" lang="en">{list.error.message}</p>}
       {list.data?.links.map((l) => (
         <div key={l.id} className="row">
           <p>
-            <strong>{l.label}</strong> · Basic profile
-            {l.sections.map((s) => ", " + s).join("")}
-            {l.revoked_at && " · Revoked"}
+            <strong>{l.label}</strong>{" · "}
+            {new Intl.ListFormat(locale).format([t("profile"), ...l.sections.filter(isPublicSection).map((section) => sectionLabel(section))])}
+            {l.revoked_at !== null && ` · ${t("revoked")}`}
           </p>
           {!l.revoked_at && (
             <>
               <LinkSections
                 link={l}
-                sections={list.data?.available_sections ?? []}
+                sections={available}
                 csrf={csrf}
                 refresh={key}
               />
@@ -397,7 +463,8 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
                 path={`/api/links/${l.id}/revoke`}
                 csrf={csrf}
                 refresh={key}
-                label="Revoke link"
+                label={t("revoke")}
+                disabled={!canWrite}
               />
             </>
           )}
@@ -405,39 +472,21 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
       ))}
       <form onSubmit={create} className="stack">
         <label>
-          Link name <input name="label" type="text" required maxLength={80} />
+          {t("label")} <input name="label" type="text" required maxLength={80} />
         </label>
         <fieldset>
-          <legend>Include with basic profile</legend>
-          {list.data?.available_sections.map((s) => (
-            <label key={s}>
-              <input name="sections" value={s} type="checkbox" /> {s}
-            </label>
+          <legend>{t("include")}</legend>
+          <p>{t("profileHelp")}</p>
+          {available.map((section) => (
+            <PublicSectionChoice key={section} section={section} name="sections" value={section} />
           ))}
         </fieldset>
-        <Button type="submit" disabled={issue.isPending}>
-          Create read-only link
+        <Button type="submit" disabled={!canWrite || issue.isPending || !list.data || list.isError}>
+          {t("create")}
         </Button>
       </form>
-      {issue.error && <p role="alert">{issue.error.message}</p>}
-      {issue.data && (
-        <div>
-          <p>
-            Copy this link now. Anyone with it can read the selected sections.
-          </p>
-          <a
-            className="secret"
-            target="_blank"
-            rel="noreferrer"
-            href={issue.data.url}
-          >
-            {issue.data.url}
-          </a>
-          <Button variant="outline" onClick={() => issue.reset()}>
-            Hide link
-          </Button>
-        </div>
-      )}
+      {issue.error && <p role="alert" lang="en">{issue.error.message}</p>}
+      {issued && <IssuedCharacterLink key={issued.id} url={issued.url} hide={issue.reset} />}
     </section>
   );
 }
@@ -818,65 +867,6 @@ export function Friends({
           <GrantForm scope="all_accounts" targets={[]} csrf={csrf} />
         </div>
       )}
-    </>
-  );
-}
-
-interface PublicProfile {
-  character: { name: string; server: string; level: number; role?: string };
-  sections: {
-    equipment?: Record<string, unknown>;
-    location?: Record<string, unknown>;
-    activity?: Record<string, unknown>;
-    inventory?: Item[] | null;
-  };
-}
-export function SharedCharacter() {
-  const token = usePublicToken();
-  const valid = !!token;
-  const q = useQuery({
-    queryKey: ["public-profile", token],
-    enabled: valid,
-    gcTime: 0,
-    retry: false,
-    refetchInterval: 10000,
-    queryFn: () => publicRead<PublicProfile>("/api/public/profile", token),
-  });
-  if (!valid || q.isError)
-    return <p role="status">This sharing link is unavailable.</p>;
-  if (!q.data) return <p role="status">Opening shared character…</p>;
-  const { character: m, sections } = q.data;
-  return (
-    <>
-      <p className="eyebrow">Shared character</p>
-      <h1>{m.name}</h1>
-      <p>
-        {m.server} · Level {m.level}
-        {m.role && ` · ${m.role}`}
-      </p>
-      <div className="columns">
-        {(["equipment", "location", "activity"] as const).map(
-          (section) =>
-            sections[section] && (
-              <section className="panel" key={section}>
-                <h2>{section[0].toUpperCase() + section.slice(1)}</h2>
-                <dl>
-                  {Object.entries(sections[section]).map(([k, v]) => (
-                    <div key={k}>
-                      <dt>
-                        {k === "xp_rate"
-                          ? "XP/min"
-                          : k[0].toUpperCase() + k.slice(1)}
-                      </dt>
-                      <dd>{display(v)}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-            ),
-        )}
-      </div>
-      {"inventory" in sections && <Inventory items={sections.inventory} />}
     </>
   );
 }

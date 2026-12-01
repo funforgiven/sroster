@@ -1,6 +1,7 @@
 use crate::{
     auth,
     db::{ApiError, App, Result},
+    roster::ONLINE_SECONDS,
     telemetry::label,
 };
 use axum::{
@@ -156,7 +157,7 @@ pub async fn public_profile(State(app): State<App>, headers: HeaderMap) -> Resul
             sections[&section]=match section.as_str(){
                 "equipment"=>fields(&source,&["weapon","shield","durability"]),
                 "location"=>fields(&source,&["zone","x","y"]),
-                "activity"=>{let mut s=fields(&source,&["xp_rate","mobs"]);s["online"]=json!(age<=90);s},
+                "activity"=>{let mut s=fields(&source,&["xp_rate","mobs"]);s["online"]=json!(age<=ONLINE_SECONDS);s},
                 "inventory"=>source["inventory"].as_array().map(|items|json!(items.iter().map(|i|
                     fields(i,&["slot","name","quantity","plus","durability"])).collect::<Vec<_>>())).unwrap_or(Value::Null),
                 _=>continue,

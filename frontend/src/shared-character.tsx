@@ -1,0 +1,74 @@
+import { useQuery } from "@tanstack/react-query";
+import type { Item } from "./lib/api";
+import { useCopy, useLocale } from "./lib/locale";
+import { publicRead, usePublicToken } from "./lib/public";
+import {
+  publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy,
+} from "./lib/public-character-copy";
+import { Inventory } from "./measurements";
+
+type PublicProfile = {
+  character: { name: string; server: string; level: number | null; role?: string | null };
+  sections: Partial<Record<keyof typeof publicFacts, Record<string, unknown>>> & {
+    inventory?: Item[] | null;
+  };
+};
+
+export function SharedCharacter() {
+  const token = usePublicToken();
+  const locale = useLocale();
+  const t = useCopy(publicLinkCopy);
+  const sectionLabel = useCopy(publicSectionCopy);
+  const factLabel = useCopy(publicFactCopy);
+  const query = useQuery({
+    queryKey: ["public-profile", token],
+    enabled: !!token,
+    gcTime: 0,
+    retry: false,
+    refetchInterval: 10000,
+    queryFn: ({ signal }) => publicRead<PublicProfile>("/api/public/profile", token, signal),
+  });
+  if (!token || query.isError) return <p role="status" lang={locale}>{t("unavailable")}</p>;
+  if (!query.data) return <p role="status" lang={locale}>{t("loading")}</p>;
+  const { character, sections } = query.data;
+  const sharedFacts = (Object.keys(publicFacts) as (keyof typeof publicFacts)[])
+    .filter((section) => sections[section] != null);
+  return (
+    <div className="stack" lang={locale}>
+      <div>
+        <p className="eyebrow">{t("shared")}</p>
+        <h1>{character.name}</h1>
+        <p>
+          {character.server}
+          {character.level != null && <> · {t("level", { level: character.level.toLocaleString(locale) })}</>}
+          {character.role && ` · ${character.role}`}
+        </p>
+      </div>
+      {!!sharedFacts.length && <div className="columns">
+        {sharedFacts.map((section) => {
+          const report = sections[section];
+          const facts = publicFacts[section].flatMap((key) => {
+            const value = publicFactValue(key, report?.[key], locale);
+            return value === null ? [] : [{ key, value }];
+          });
+          return (
+            <section className="panel" key={section}>
+              <h2>{sectionLabel(section)}</h2>
+              {facts.length ? (
+                <dl>
+                  {facts.map(({ key, value }) => (
+                    <div key={key}>
+                      <dt>{factLabel(key)}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : <p>{t("emptySection")}</p>}
+            </section>
+          );
+        })}
+      </div>}
+      {"inventory" in sections && <Inventory items={sections.inventory} />}
+    </div>
+  );
+}
