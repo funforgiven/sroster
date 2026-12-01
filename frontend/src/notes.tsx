@@ -158,10 +158,10 @@ export function Notes({ csrf }: { csrf: string }) {
   const filtered = !!search || activeCharacter !== "" || status !== "false";
   return (
     <div className="notes-page">
-      <header>
+      <div className="page-header">
         <h1>{shell("notes")}</h1>
         <p>{t("introduction")}</p>
-      </header>
+      </div>
       <PageTour tour="notes" />
       <section className="panel stack">
         <form className="notes-composer" onSubmit={submitNote}>

@@ -103,7 +103,7 @@ export function QuietHours({ label }: { label: (kind: string) => string }) {
             />
             {t("enable")}
           </label>
-          <fieldset disabled={disabled || !current.enabled}>
+          <fieldset className="quiet-window-fields" disabled={disabled || !current.enabled}>
             <legend>{t("window")}</legend>
             <label>
               {t("start")}

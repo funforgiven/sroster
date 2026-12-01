@@ -84,10 +84,12 @@ export function TodayPanel() {
   const data = result.data;
   return (
     <section className="panel" lang={locale} aria-label={t("today")}>
-      <h2>{t("today")}</h2>
-      <div className="actions">
-        <Link to="/preferences" search={{ section: "features" }}>{t("goldChoices")}</Link>
-        <Link to="/history" search={{ view: "summary", date: today }}>{t("daySummary")}</Link>
+      <div className="row">
+        <h2>{t("today")}</h2>
+        <div className="actions">
+          <Link to="/preferences" search={{ section: "features" }}>{t("goldChoices")}</Link>
+          <Link to="/history" search={{ view: "summary", date: today }}>{t("daySummary")}</Link>
+        </div>
       </div>
       {result.error ? (
         <p role="alert" lang="en">{result.error.message}</p>

@@ -98,10 +98,10 @@ export function OwnedCharacters() {
                 </Button>
               </>}
             </div>
-            <ul className="stack">
+            <ul className="divided-list">
               {rows.map((character) => (
                 <li className="row" key={character.id}>
-                  <label>
+                  <label className="checkbox-option">
                     <input type="checkbox" checked={selected.has(character.id)} onChange={(event) => {
                       const checked = event.currentTarget.checked;
                       setSelected((current) => {
@@ -113,11 +113,13 @@ export function OwnedCharacters() {
                     }} />
                     {character.server} · {character.name}
                   </label>
-                  <Link to="/characters/$id" params={{ id: String(character.id) }}
-                    aria-label={t("openCharacter", { name: character.name, server: character.server })}>{t("open")}</Link>
-                  <Button type="button" variant="outline"
-                    aria-label={t("deleteCharacter", { name: character.name, server: character.server })}
-                    onClick={() => confirm([character], "delete")}>{t("delete")}</Button>
+                  <div className="actions">
+                    <Link to="/characters/$id" params={{ id: String(character.id) }}
+                      aria-label={t("openCharacter", { name: character.name, server: character.server })}>{t("open")}</Link>
+                    <Button type="button" variant="outline"
+                      aria-label={t("deleteCharacter", { name: character.name, server: character.server })}
+                      onClick={() => confirm([character], "delete")}>{t("delete")}</Button>
+                  </div>
                 </li>
               ))}
             </ul>

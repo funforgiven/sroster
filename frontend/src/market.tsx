@@ -131,7 +131,7 @@ export default function Market() {
       ) : !query.data ? (
         <p role="status">{t("loading")}</p>
       ) : query.data.listings.length ? (
-        <div className="panel table-scroll">
+        <div className="table-scroll">
           <table>
             <thead>
               <tr>

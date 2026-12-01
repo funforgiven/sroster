@@ -105,7 +105,7 @@ export function ItemSearch() {
       ) : query.isPending ? (
         <p role="status">Searching inventory…</p>
       ) : results && results.items.length > 0 ? (
-        <div className="panel table-scroll">
+        <section className="panel">
           {results.quantity_total != null && (
             <p role="status">
               {BigInt(results.quantity_total).toLocaleString()}{" "}
@@ -117,56 +117,58 @@ export function ItemSearch() {
                 ` · Quantity unavailable in ${results.unknown_quantity_places} ${results.unknown_quantity_places === 1 ? "place" : "places"}`}
             </p>
           )}
-          <table>
-            <thead>
-              <tr>
-                {[
-                  "Item",
-                  "Quantity",
-                  "Character",
-                  "Container",
-                  "Slot",
-                  "Last reported",
-                ].map((h) => (
-                  <th key={h}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {results.items.map(
-                ({ character_id, character, server, source, at, item }) => (
-                  <tr key={`${character_id}-${source}-${item.slot}`}>
-                    <td>
-                      <ItemCard
-                        item={item}
-                        target={{
-                          character: character_id,
-                          source,
-                          index: item.slot,
-                        }}
-                        label={item.name + (item.plus ? ` +${item.plus}` : "")}
-                      />
-                    </td>
-                    <td>{display(item.quantity)}</td>
-                    <td>
-                      <Link
-                        to="/characters/$id"
-                        params={{ id: String(character_id) }}
-                      >
-                        {character}
-                      </Link>
-                      <br />
-                      <small>{server}</small>
-                    </td>
-                    <td>{sourceNames[source]}</td>
-                    <td>{item.slot}</td>
-                    <td>{new Date(at * 1000).toLocaleString()}</td>
-                  </tr>
-                ),
-              )}
-            </tbody>
-          </table>
-        </div>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  {[
+                    "Item",
+                    "Quantity",
+                    "Character",
+                    "Container",
+                    "Slot",
+                    "Last reported",
+                  ].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {results.items.map(
+                  ({ character_id, character, server, source, at, item }) => (
+                    <tr key={`${character_id}-${source}-${item.slot}`}>
+                      <td>
+                        <ItemCard
+                          item={item}
+                          target={{
+                            character: character_id,
+                            source,
+                            index: item.slot,
+                          }}
+                          label={item.name + (item.plus ? ` +${item.plus}` : "")}
+                        />
+                      </td>
+                      <td>{display(item.quantity)}</td>
+                      <td>
+                        <Link
+                          to="/characters/$id"
+                          params={{ id: String(character_id) }}
+                        >
+                          {character}
+                        </Link>
+                        <br />
+                        <small>{server}</small>
+                      </td>
+                      <td>{sourceNames[source]}</td>
+                      <td>{item.slot}</td>
+                      <td>{new Date(at * 1000).toLocaleString()}</td>
+                    </tr>
+                  ),
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
       ) : (
         <p>No matching items.</p>
       )}

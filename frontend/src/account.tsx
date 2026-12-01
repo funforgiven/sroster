@@ -53,7 +53,7 @@ export function Account() {
         <h2>{t("nickname")}</h2>
         {profile.data && (
           <form
-            className="stack"
+            className="stack form-narrow"
             onSubmit={(e) => {
               e.preventDefault();
               if (draft && !disabled) save.mutate(draft);
@@ -106,22 +106,24 @@ export function Account() {
         {save.error && <p role="alert" lang="en">{save.error.message}</p>}
       </section>
       <BrowserSessions />
-      <section className="panel">
-        <h2>{t("yourData")}</h2>
-        <p>{t("exportHelp")}</p>
-        {session.data?.user && !session.data.user.locked ? (
-          <a
-            className={buttonVariants({ variant: "outline" })}
-            href="/api/account/export"
-            download="sroster-account.json"
-          >
-            {t("downloadData")}
-          </a>
-        ) : (
-          <p>{t("unlockDownload")}</p>
-        )}
-      </section>
-      <AccountDeletion />
+      <div className="columns">
+        <section className="panel">
+          <h2>{t("yourData")}</h2>
+          <p>{t("exportHelp")}</p>
+          {session.data?.user && !session.data.user.locked ? (
+            <a
+              className={buttonVariants({ variant: "outline" })}
+              href="/api/account/export"
+              download="sroster-account.json"
+            >
+              {t("downloadData")}
+            </a>
+          ) : (
+            <p>{t("unlockDownload")}</p>
+          )}
+        </section>
+        <AccountDeletion />
+      </div>
       <OwnedCharacters key={session.data?.cache_scope} />
     </>
   );

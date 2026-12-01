@@ -24,16 +24,19 @@ export function PartyView({ csrf }: { csrf: string }) {
   const { online, members, mean_rate, now } = roster.data;
   return (
     <>
-      <h1>Party roster</h1>
+      <div className="page-header">
+        <h1>Party roster</h1>
+        {members.length > 0 && (
+          <p className="summary">
+            {online} of {members.length} online
+            {mean_rate != null && (
+              <> · Average {display(Math.round(mean_rate))} XP/min</>
+            )}
+          </p>
+        )}
+      </div>
       <PageTour tour="roster" />
-      {members.length ? (
-        <p className="summary">
-          {online} of {members.length} online
-          {mean_rate != null && (
-            <> · Average {display(Math.round(mean_rate))} XP/min</>
-          )}
-        </p>
-      ) : (
+      {!members.length && (
         <section className="panel empty">
           <h2>Waiting for character reports</h2>
           <p>

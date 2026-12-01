@@ -1031,59 +1031,61 @@ function FleetMap({
       </>}
       <div className="panel" {...viewer.activity}>
         <MapViewerSettings viewer={viewer} />
-        <div hidden={viewer.paused}>
-          <label>
-            {t(embedded ? "liveCharacter" : "focusCharacter")}{" "}
-            <select
-              value={focus?.id ?? ""}
-              onChange={(event) => {
-                const value = event.target.value;
-                setPlanningFor(undefined);
-                setWorkspace((previous) => ({ ...previous, selected: value ? Number(value) : undefined }));
-              }}
-            >
-              {!focus && <option value="">{t("chooseCharacter")}</option>}
-              {positions.map((c) => (
-                <option value={c.id} key={c.id}>
-                  {c.server} · {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {routeReporters.length > 0 && <Menu.Root>
-            <Menu.Trigger render={<Button variant="outline" />}>{t("planRoute")}</Menu.Trigger>
-            <Menu.Portal>
-              <Menu.Positioner sideOffset={6} className="theme-positioner">
-                <Menu.Popup className="theme-menu" aria-label={t("planRoute")}>
-                  {routeReporters.map(({ id, name, server }) => <Menu.Item key={id} className="theme-menu-item"
-                    onClick={() => {
-                      setPlanningFor(id);
-                      setWorkspace((previous) => ({ ...previous, selected: id }));
-                    }}>{server} · {name}</Menu.Item>)}
-                </Menu.Popup>
-              </Menu.Positioner>
-            </Menu.Portal>
-          </Menu.Root>}
-          {embedded && focus && (
-            <>
-              <Link to="/characters/$id" params={{ id: String(focus.id) }}>
-                {t("openCharacter", { name: focus.name })}
-              </Link>
-              {canPerform(focus, "run_bot") &&
-                focus.bot_controls === true &&
-                session.data?.csrf_token &&
-                !session.data.user?.locked && (
-                  <Gameplay
-                    key={focus.id}
-                    id={String(focus.id)}
-                    character={focus}
-                    csrf={session.data.csrf_token}
-                    canWrite
-                    variant="compact"
-                  />
-                )}
-            </>
-          )}
+        <div hidden={viewer.paused} className="stack">
+          <div className="actions">
+            <label>
+              {t(embedded ? "liveCharacter" : "focusCharacter")}{" "}
+              <select
+                value={focus?.id ?? ""}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setPlanningFor(undefined);
+                  setWorkspace((previous) => ({ ...previous, selected: value ? Number(value) : undefined }));
+                }}
+              >
+                {!focus && <option value="">{t("chooseCharacter")}</option>}
+                {positions.map((c) => (
+                  <option value={c.id} key={c.id}>
+                    {c.server} · {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {routeReporters.length > 0 && <Menu.Root>
+              <Menu.Trigger render={<Button variant="outline" />}>{t("planRoute")}</Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Positioner sideOffset={6} className="theme-positioner">
+                  <Menu.Popup className="theme-menu" aria-label={t("planRoute")}>
+                    {routeReporters.map(({ id, name, server }) => <Menu.Item key={id} className="theme-menu-item"
+                      onClick={() => {
+                        setPlanningFor(id);
+                        setWorkspace((previous) => ({ ...previous, selected: id }));
+                      }}>{server} · {name}</Menu.Item>)}
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>}
+            {embedded && focus && (
+              <>
+                <Link to="/characters/$id" params={{ id: String(focus.id) }}>
+                  {t("openCharacter", { name: focus.name })}
+                </Link>
+                {canPerform(focus, "run_bot") &&
+                  focus.bot_controls === true &&
+                  session.data?.csrf_token &&
+                  !session.data.user?.locked && (
+                    <Gameplay
+                      key={focus.id}
+                      id={String(focus.id)}
+                      character={focus}
+                      csrf={session.data.csrf_token}
+                      canWrite
+                      variant="compact"
+                    />
+                  )}
+              </>
+            )}
+          </div>
           {focus ? (
             <Scene
               key={`${focus.id}/${focus.server}/${focus.region}`}

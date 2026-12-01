@@ -202,21 +202,23 @@ export function Installations({ csrf }: { csrf: string }) {
               <br />
               <small>{i.revoked_at ? "Revoked" : "Credential active"}</small>
             </div>
-            {!i.revoked_at && <Rotation installation={i} csrf={csrf} />}
             {!i.revoked_at && (
-              <Revoke
-                path={`/api/installations/${i.id}/revoke`}
-                csrf={csrf}
-                refresh={key}
-                label="Revoke credential"
-              />
+              <div className="actions">
+                <Rotation installation={i} csrf={csrf} />
+                <Revoke
+                  path={`/api/installations/${i.id}/revoke`}
+                  csrf={csrf}
+                  refresh={key}
+                  label="Revoke credential"
+                />
+              </div>
             )}
           </section>
         ))
       )}
       <section className="panel">
         <h2>Connect a PC</h2>
-        <form className="stack" onSubmit={create}>
+        <form className="stack form-narrow" onSubmit={create}>
           <label>
             PC name <input type="text" name="name" required maxLength={100} />
           </label>
@@ -564,7 +566,7 @@ export function GrantForm({
         </label>
         {preset === "custom" ? <fieldset>
           <legend>Gameplay permissions</legend>
-          {permissionChoices.map((key) => <label key={key} className="row">
+          {permissionChoices.map((key) => <label key={key} className="checkbox-option">
             <input type="checkbox" checked={custom.includes(key)} onChange={(event) => {
               const checked = event.target.checked;
               setCustom((previous) => checked ? [...previous, key] : previous.filter((permission) => permission !== key));
@@ -721,39 +723,41 @@ export function Friends({
       {!!settings?.grants.length && (
         <section className="panel">
           <h2>Granted access</h2>
-          {settings.grants.map((g) => {
-            const target = (
-              g.scope === "account" ? settings.accounts : settings.characters
-            ).find((t) => t.id === g.target);
-            return (
-              <div className="row" key={g.id}>
-                <p>
-                  <strong>{g.recipient}</strong> ·{" "}
-                  {grantAccessLabel(g.access, g.permissions)}
-                  {!!g.permissions?.length && <><br /><small>{grantPermissionSummary(g.permissions)}</small></>}
-                  <br />
-                  {g.scope === "all_accounts"
-                    ? allAccountsLabel
-                    : target && targetName(target)}
-                  {g.expires_at != null && (
-                    <>
-                      <br />
-                      <small>
-                        {g.expired ? "Expired" : "Expires"}{" "}
-                        {new Date(g.expires_at * 1000).toLocaleString()}
-                      </small>
-                    </>
-                  )}
-                </p>
-                <Revoke
-                  path={`/api/grants/${g.id}/revoke`}
-                  csrf={csrf}
-                  refresh={["grants"]}
-                  label="Revoke access"
-                />
-              </div>
-            );
-          })}
+          <div className="divided-list">
+            {settings.grants.map((g) => {
+              const target = (
+                g.scope === "account" ? settings.accounts : settings.characters
+              ).find((t) => t.id === g.target);
+              return (
+                <div className="row" key={g.id}>
+                  <p>
+                    <strong>{g.recipient}</strong> ·{" "}
+                    {grantAccessLabel(g.access, g.permissions)}
+                    {!!g.permissions?.length && <><br /><small>{grantPermissionSummary(g.permissions)}</small></>}
+                    <br />
+                    {g.scope === "all_accounts"
+                      ? allAccountsLabel
+                      : target && targetName(target)}
+                    {g.expires_at != null && (
+                      <>
+                        <br />
+                        <small>
+                          {g.expired ? "Expired" : "Expires"}{" "}
+                          {new Date(g.expires_at * 1000).toLocaleString()}
+                        </small>
+                      </>
+                    )}
+                  </p>
+                  <Revoke
+                    path={`/api/grants/${g.id}/revoke`}
+                    csrf={csrf}
+                    refresh={["grants"]}
+                    label="Revoke access"
+                  />
+                </div>
+              );
+            })}
+          </div>
         </section>
       )}
       {settings && (

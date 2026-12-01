@@ -420,7 +420,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
       ) : history.isPending ? (
         <p role="status" lang={locale}>{t("loadingHistory")}</p>
       ) : history.data.events.length ? (
-        <div className="panel table-scroll" lang={locale}>
+        <div className="table-scroll" lang={locale}>
           <table>
             <thead>
               <tr>

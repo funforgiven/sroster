@@ -78,14 +78,14 @@ export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
   const recent = query.data?.alerts.slice(0, 10) ?? [];
   const now = Math.floor(Date.now() / 1000);
   return <Popover.Root open={open} onOpenChange={setOpen} modal="trap-focus">
-    <Popover.Trigger className={buttonVariants({ variant: "outline", size: "lg" })}
+    <Popover.Trigger className={buttonVariants({ variant: "outline", className: "dashboard-tool-bell" })}
       aria-label={unread === undefined ? copy("notifications")
         : copy("unreadNotifications", { count: unread.toLocaleString(locale) })}>
       <Bell aria-hidden="true" />
       {!!unread && <span aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Positioner className="alert-bell-position" side="bottom" align="start" sideOffset={8} collisionPadding={8}>
+      <Popover.Positioner className="alert-bell-position" side="bottom" align="end" sideOffset={8} collisionPadding={8}>
         <Popover.Popup className="alert-bell-popup" lang={locale}>
           <Popover.Title>{t("notifications")}</Popover.Title>
           <Button variant="outline" disabled={disabled || !unread} onClick={() => read.mutate("all")}>
