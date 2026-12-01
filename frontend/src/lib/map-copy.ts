@@ -50,6 +50,8 @@ export const mapCopy = {
   trainingDestinationRadius: ["Training radius at destination · {radius}", "Hedefteki antrenman yarıçapı · {radius}", "Trainingsradius am Ziel · {radius}", "Radio de entrenamiento en el destino · {radius}", "Raio de treinamento no destino · {radius}"],
   destinationPoint: ["Route destination", "Rota hedefi", "Routenziel", "Destino de la ruta", "Destino da rota"],
   routeLeg: ["Route leg from line {line}", "{line}. satırdan başlayan rota bölümü", "Routenabschnitt ab Zeile {line}", "Tramo de ruta desde la línea {line}", "Trecho da rota a partir da linha {line}"],
+  plannedLeg: ["Route leg {number}", "Rota bölümü {number}", "Routenabschnitt {number}", "Tramo de ruta {number}", "Trecho da rota {number}"],
+  walkOnPortal: ["Walk-on portal", "Üzerine yürüyerek girilen geçit", "Portal zum Durchlaufen", "Portal a pie", "Portal a pé"],
   scriptLine: ["Line {line}", "Satır {line}", "Zeile {line}", "Línea {line}", "Linha {line}"],
   start: ["Start", "Başlangıç", "Start", "Inicio", "Início"],
   destination: ["Destination", "Hedef", "Ziel", "Destino", "Destino"],

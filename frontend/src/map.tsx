@@ -272,8 +272,11 @@ function Scene({
     const a = camp(m, focus);
     return a ? [{ ...a, id: m.id, name: m.name }] : [];
   });
-  const plottedLegs = route?.legs.filter(([start]) =>
-    start && (start.region == null ? focus.region < 0x8000 : inMapArea(focus, { x: start.x, y: start.y, region: start.region }))
+  const inRouteArea = (point: Point & { region?: number }) =>
+    point.region == null ? focus.region < 0x8000 : inMapArea(focus, { ...point, region: point.region });
+  const plottedLegs = route?.legs.filter(([start]) => start && inRouteArea(start)) ?? [];
+  const plottedTriggers = route?.teleport_steps?.flatMap(({ line, source, fare, walk_on_trigger: point }) =>
+    point && inRouteArea(point) ? [{ line, point, name: fare?.source_name ?? source }] : []
   ) ?? [];
   const points = planning ? orderedPoints(editor.current).flatMap((point, index) => {
     if (itineraryArea(focus.region, point.area) !== itineraryArea(focus.region)) return [];
@@ -282,7 +285,7 @@ function Scene({
   }) : [];
   const anchors: Point[] =
     fit === "route" && plottedLegs.length
-      ? plottedLegs.flat()
+      ? [...plottedLegs.flat(), ...plottedTriggers.map(({ point }) => point)]
       : (fit === "waypoints" || fit === "route") && points.length
         ? [...points]
       : fit === "party" && visible.length
@@ -576,11 +579,13 @@ function Scene({
                   </title>
                 </circle>
               ))}
-            {plottedLegs.map((leg) => (
+            {plottedLegs.map((leg, index) => (
               <g
                 key={leg[0].line}
                 className="map-route"
-                aria-label={t("routeLeg", { line: leg[0].line.toLocaleString(locale) })}
+                aria-label={route?.preview_only
+                  ? t("plannedLeg", { number: (index + 1).toLocaleString(locale) })
+                  : t("routeLeg", { line: leg[0].line.toLocaleString(locale) })}
               >
                 <polyline
                   points={leg
@@ -595,11 +600,18 @@ function Scene({
                     r="3"
                   >
                     <title>
-                      {t("scriptLine", { line: p.line.toLocaleString(locale) })} · {coordinatesLabel(p)}
+                      {!route?.preview_only && `${t("scriptLine", { line: p.line.toLocaleString(locale) })} · `}
+                      {coordinatesLabel(p)}
                     </title>
                   </circle>
                 ))}
               </g>
+            ))}
+            {plottedTriggers.map(({ line, point, name }) => (
+              <path key={line} className="map-route-trigger" d="M 0 -6 L 6 0 L 0 6 L -6 0 Z"
+                transform={`translate(${projectX(point.x)} ${projectY(point.y)})`}>
+                <title>{t("walkOnPortal")} · {name} · {coordinatesLabel(point)}</title>
+              </path>
             ))}
             {circle && circle.radius != null && circle.radius > 0 && <circle className="map-training-target"
               cx={projectX(circle.x)} cy={projectY(circle.y)} r={circle.radius * factor}>

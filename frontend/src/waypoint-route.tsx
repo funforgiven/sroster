@@ -18,7 +18,7 @@ export function WaypointRoute({
   onClear: () => void; onFit: () => void;
   busy: boolean; walking: boolean; allowTeleports: boolean; caveChoices: CaveChoice[] | null; jobFerries: boolean;
   style: WaypointStyle; setStyle: (style: WaypointStyle) => void;
-  onUse: (script: string, preview: RoutePreview) => void;
+  onUse: (script: string | null, preview: RoutePreview) => void;
 }) {
   const locale = useLocale();
   const t = useCopy(routeCopy);
@@ -119,9 +119,9 @@ export function WaypointRoute({
           calculation.create.mutate({ request_id: id, mode: style, ...routed });
         }
       }}>{t(style === "manual" ? "buildScript" : "calculate")}</Button>
-      {result?.script && result.preview && <Button variant="outline" disabled={busy} onClick={() => {
-        if (result.script && result.preview) onUse(result.script, result.preview);
-      }}>{t("useWaypoints")}</Button>}
+      {result?.preview && <Button variant="outline" disabled={busy} onClick={() => {
+        if (result.preview) onUse(result.script, result.preview);
+      }}>{t(result.script === null ? "showPlannedRoute" : "useWaypoints")}</Button>}
     </div>
     {style === "manual" && compile.isPending && <p role="status">{t("building")}</p>}
     {style === "manual" && compile.error && <p role="alert" lang="en">{compile.error.message}</p>}

@@ -82,6 +82,8 @@ test("route text localizes calculation and library feedback while preserving ser
   assert.equal(route("waypointAxis", { point: mapWaypointLabel("stop-id", 1, "tr"), axis: "X" }), "Ara durak 1 · X");
   assert.equal(copyFor(routeCopy, "de")("gold", { amount: "0" }), "0 Gold");
   assert.notEqual(copyFor(routeCopy, "de")("unknown"), "0 Gold");
+  assert.equal(route("portalArrival", { area: "Mağara 32769", point: "X 0 · Y 2 · Z 0" }),
+    "Varış · Mağara 32769 · X 0 · Y 2 · Z 0");
   assert.equal(copyFor(routeStatusCopy, "pt-BR")("running"), "O phBot está calculando a rota.");
 });
 

@@ -17,6 +17,7 @@ type TeleportStep = {
   source: string;
   destination: string;
   fare: { gold: number; source_name?: string; destination_name?: string } | null;
+  walk_on_trigger?: Waypoint;
 };
 export type RoutePreview = {
   legs: Waypoint[][];
@@ -29,6 +30,7 @@ export type RoutePreview = {
   fare_estimate?: { at: number; source: FareSource };
   skipped_lines: number[];
   training?: { x: number; y: number; radius: number | null };
+  preview_only?: boolean;
 };
 
 export function RouteScript({
@@ -81,8 +83,9 @@ export function RouteScript({
       post<{ script: string; preview: RoutePreview }>(`${url}/reverse`, session.data?.csrf_token ?? "", input),
   });
   const busy = preview.isPending || reverse.isPending;
-  function publishPreview(text: string, next: RoutePreview, source?: WaypointPlan) {
-    setScript(text);
+  const exportable = !!route && route.preview_only !== true && !!script.trim();
+  function publishPreview(text: string | null, next: RoutePreview, source?: WaypointPlan) {
+    if (text !== null) setScript(text);
     onPreview(next, source);
   }
   function show(source: string | number) {
@@ -112,7 +115,7 @@ export function RouteScript({
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  function useGenerated(text: string, next: RoutePreview, source?: WaypointPlan) {
+  function useGenerated(text: string | null, next: RoutePreview, source?: WaypointPlan) {
     preview.reset();
     reverse.reset();
     setCopyStatus(null);
@@ -120,7 +123,7 @@ export function RouteScript({
     publishPreview(text, next, source);
   }
   function reverseRoute() {
-    if (!route) return;
+    if (!route || !exportable) return;
     reverse.mutate({ script, fare_source: route.fare_estimate?.source }, {
       onSuccess: (next) => {
         setCopyStatus(null);
@@ -189,11 +192,12 @@ export function RouteScript({
       {(reverse.error || preview.error) && <p role="alert" lang="en">{(reverse.error ?? preview.error)?.message}</p>}
       {route && (
         <>
+          {route.preview_only && <p role="status">{t("walkOnPreview")}</p>}
           <p role="status">
             {t("distance", { number: Math.round(route.distance).toLocaleString(locale) })}
             {" · "}{t("duration", { number: Math.round(route.estimated_seconds).toLocaleString(locale) })}
             {" · "}{t(route.teleports === 1 ? "teleport" : "teleports", { number: route.teleports.toLocaleString(locale) })}
-            {" · "}{t("waiting", { number: (route.wait_ms / 1000).toLocaleString(locale) })}
+            {(!route.preview_only || route.wait_ms > 0) && ` · ${t("waiting", { number: (route.wait_ms / 1000).toLocaleString(locale) })}`}
             {" · "}{route.estimated_gold != null || route.teleports === 0
               ? t("estimate", { amount: (route.estimated_gold ?? 0).toLocaleString(locale) })
               : t("unknownTotal")}
@@ -204,12 +208,18 @@ export function RouteScript({
               {route.fare_estimate && <p>{t("observed", {
                 date: new Date(route.fare_estimate.at * 1000).toLocaleString(locale),
               })}</p>}
-              <ol>{route.teleport_steps.map(({ line, source, destination, fare }) => (
-                <li key={line}>
+              <ol>{route.teleport_steps.map(({ line, source, destination, fare, walk_on_trigger }, index) => {
+                const arrival = walk_on_trigger ? route.legs[index + 1]?.[0] : undefined;
+                return <li key={line}>
                   {fare?.source_name ?? source} → {fare?.destination_name ?? destination}
                   {" · "}{fare ? t("gold", { amount: fare.gold.toLocaleString(locale) }) : t("unknown")}
-                </li>
-              ))}</ol>
+                  {walk_on_trigger && ` · ${t("walkOnPortal")}`}
+                  {arrival && <div>{t("portalArrival", {
+                    area: arrival.region == null ? t("outdoors") : t("caveRegion", { number: String(arrival.region) }),
+                    point: `${mapPointFormatter(locale)(arrival)} · Z ${arrival.z.toLocaleString(locale, { maximumFractionDigits: 1 })}`,
+                  })}</div>}
+                </li>;
+              })}</ol>
             </details>
           )}
           {route.training && <p>{route.training.radius == null ? t("radiusUnknown")
@@ -226,7 +236,7 @@ export function RouteScript({
             <Button variant="outline" onClick={onFit}>
               {t("fit")}
             </Button>
-            {!fromWaypoints && route.skipped_lines.length === 0 && route.legs.flat().length >= 2 && (
+            {exportable && !fromWaypoints && route.skipped_lines.length === 0 && route.legs.flat().length >= 2 && (
               <Button variant="outline" onClick={reverseRoute} disabled={busy || !session.data?.csrf_token}>
                 {t("reverse")}
               </Button>
@@ -234,22 +244,24 @@ export function RouteScript({
             {beforeReverse && <Button variant="outline" onClick={undoReverse} disabled={busy}>
               {t("undoReverse")}
             </Button>}
-            <Button
-              variant="outline"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(script);
-                  setCopyStatus("copied");
-                } catch {
-                  setCopyStatus("copyUnavailable");
-                }
-              }}
-            >
-              {t("copyScript")}
-            </Button>
-            <Button variant="outline" onClick={download}>
-              {t("downloadScript")}
-            </Button>
+            {exportable && <>
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(script);
+                    setCopyStatus("copied");
+                  } catch {
+                    setCopyStatus("copyUnavailable");
+                  }
+                }}
+              >
+                {t("copyScript")}
+              </Button>
+              <Button variant="outline" onClick={download}>
+                {t("downloadScript")}
+              </Button>
+            </>}
           </div>
           {copyStatus && <p role="status">{t(copyStatus)}</p>}
         </>
@@ -258,7 +270,7 @@ export function RouteScript({
         character={character}
         script={script}
         fareSource={route?.fare_estimate?.source}
-        canSave={!!route}
+        canSave={exportable}
         busy={busy}
         onLoad={show}
       />
