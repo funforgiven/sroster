@@ -318,6 +318,14 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 For native rarity and base equipment ranges in vSRO item cards and pictures, the publisher discovers the server’s phBot Data file and joins each record by exact model ID and game code. Use `item_catalogs` to specify a verified alternate file. For observed gear pickups, the same catalog supplies native blue-attribute lines in History, item pictures and Stream Overlay. [Item card API](docs/api.md#private-inventory-containers) · [Drop metadata](docs/api.md#equipment-drop-journal)
 
+To include blue-option quality percentages, use the installed vSRO client’s `Media.pk2` and the matching phBot Data file. Run the importer with Python 3.11 or later and the pinned `pk2api` dependency from `plugin/asset-worker-requirements.txt`.
+
+```sh
+python backend/tools/import_item_quality.py --media /path/to/Media.pk2 --catalog /path/to/Legion.db3
+```
+
+Keep the generated `Legion.item-quality.json` beside `Legion.db3` in phBot’s `Data` directory. Regenerate it after a catalog update. The publisher keeps using the attribute magnitude if this file is missing or built for a different catalog. [Native range and version checks](docs/api.md#native-blue-attribute-quality)
+
 **Economy → Pet → Attack pet and Fellow** also show saved behavior from the active phBot profile, including summoning, revival and fellow skill options. Add `"pet"` to the character's `command_characters` entry under `settings` to enable reviewed saves. [Pet settings API](docs/api.md#saved-pet-settings)
 
 **Economy → Masteries** shows live levels, learned skills and the active profile's saved auto-leveling settings. Unlearned books and series come from the server’s discovered Data catalog. Use `mastery_catalogs` for a verified alternate filename. A reviewed save briefly selects a temporary profile, retains a backup, restores the original selection and rereads its settings. [Masteries API](docs/api.md#masteries-and-skills)

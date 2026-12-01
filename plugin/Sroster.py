@@ -2138,8 +2138,10 @@ def native_catalog_path(config, key, server):
     return path if path.parent == root and path.is_file() else None
 
 
-ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options combat")
+ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options combat quality", defaults=(None,))
+ItemQuality = namedtuple("ItemQuality", "degrees options ranges")
 MAX_ITEM_ATTRIBUTES = 32
+MAX_ITEM_QUALITY_BYTES = 4 * 1024 * 1024
 
 # Zero-based positions in the 43-field vSRO items.combat column. Attack
 # and weapon reinforcement use the outer bounds of two native pairs.
@@ -2194,6 +2196,53 @@ def read_magic_options(db):
     return options
 
 
+def item_quality_file(path):
+    try:
+        source = path.with_suffix(".item-quality.json").resolve(strict=True)
+        details = source.stat()
+        if source.parent == path.parent and stat.S_ISREG(details.st_mode) and details.st_size <= MAX_ITEM_QUALITY_BYTES:
+            return source, details.st_ino, details.st_mtime_ns, details.st_size
+    except (OSError, RuntimeError):
+        pass
+
+
+def read_item_quality(source, catalog_path, rarities):
+    if source is None:
+        return None
+    try:
+        with source[0].open("rb") as stream:
+            raw = stream.read(MAX_ITEM_QUALITY_BYTES + 1)
+        manifest = json.loads(raw) if len(raw) <= MAX_ITEM_QUALITY_BYTES else None
+        if not isinstance(manifest, dict) or manifest.get("version") != 1:
+            return None
+        digest = hashlib.sha256()
+        with catalog_path.open("rb") as stream:
+            for part in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(part)
+        if digest.hexdigest() != manifest.get("catalog_sha256"):
+            return None
+        degrees, options, ranges = {}, {}, {}
+        for model, code, degree in manifest["items"]:
+            if ((model, code) in rarities and social_int(model, 1, 2**32 - 1) is not None
+                    and social_int(degree, 1, 30) is not None):
+                if (model, code) in degrees:
+                    return None
+                degrees[(model, code)] = degree
+        for option, name, degree, low, high in manifest["options"]:
+            if (social_int(option, 1, 2**32 - 1) is None or not valid_label(name, 96)
+                    or social_int(degree, 1, 30) is None or social_int(low, 1, 65535) is None
+                    or social_int(high, low, 65535) is None or option in options):
+                return None
+            bounds = (low, high)
+            options[option] = (name, degree, bounds)
+            key = (name, degree)
+            if ranges.setdefault(key, bounds) != bounds:
+                ranges[key] = None
+        return ItemQuality(degrees, options, ranges)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return None
+
+
 def read_item_catalog(config, server):
     global item_catalog_cache
     if optional_read("get_locale") != VSRO:
@@ -2207,7 +2256,8 @@ def read_item_catalog(config, server):
         if path is None:
             return None
         before = path.stat()
-        signature = (server, path, before.st_ino, before.st_mtime_ns, before.st_size)
+        quality_source = item_quality_file(path)
+        signature = (server, path, before.st_ino, before.st_mtime_ns, before.st_size, quality_source)
         if item_catalog_cache is not None and item_catalog_cache[0] == signature:
             return item_catalog_cache[1]
         db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
@@ -2236,10 +2286,11 @@ def read_item_catalog(config, server):
                 magic_options = {}
         finally:
             db.close()
+        quality = read_item_quality(quality_source, path, rarities)
         after = path.stat()
-        if (after.st_ino, after.st_mtime_ns, after.st_size) != signature[2:]:
+        if (after.st_ino, after.st_mtime_ns, after.st_size, item_quality_file(path)) != signature[2:]:
             return None
-        catalog = ItemCatalog(rarities, magic_options, combat)
+        catalog = ItemCatalog(rarities, magic_options, combat, quality)
         item_catalog_cache = signature, catalog
         return catalog
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
@@ -2261,14 +2312,29 @@ def native_magic_attributes(catalog, model, code, records):
         if option is not None:
             display, template = option
             if template is not None:
-                # The packet carries the rolled magnitude. The native %2
-                # quality annotation needs a separate, verified calculation.
-                template = template.replace(" (+%2%)", "")
+                percent = blue_quality(catalog.quality, (model, code), option_id, value) if "%2" in template else None
+                if percent is None:
+                    template = template.replace(" (+%2%)", "")
+                else:
+                    template = re.sub(r"%2(?!\d)", str(percent), template)
                 rendered = re.sub(r"%1(?!\d)", str(value), template)
                 if valid_label(rendered) and not re.search(r"%\d", rendered):
                     display = rendered
             attributes.append({"id": option_id, "label": display})
     return attributes
+
+
+def blue_quality(quality, model_key, option_id, value):
+    if quality is None or model_key not in quality.degrees or option_id not in quality.options:
+        return None
+    degree = quality.degrees[model_key]
+    name, source_degree, bounds = quality.options[option_id]
+    if source_degree != degree:
+        bounds = quality.ranges.get((name, degree))
+    if bounds is not None:
+        low, high = bounds
+        if low <= value <= high:
+            return 0 if low == high else (value - low) * 100 // (high - low)
 
 
 def equipment_instance_source(item, catalog):

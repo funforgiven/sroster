@@ -2446,6 +2446,53 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + stack)
             self.assertEqual(len(plugin.event_buffer), 3)
 
+    def test_blue_quality_uses_the_native_class_and_matching_catalog_revision(self):
+        plugin = self.plugin
+        catalog_path = self.root / "Legion.db3"
+        code = "ITEM_EU_M_CLOTHES_12_CA_C"
+        with closing(sqlite3.connect(catalog_path)) as db:
+            db.executescript("""
+                CREATE TABLE items(id INTEGER PRIMARY KEY, servername TEXT, rare INTEGER);
+                CREATE TABLE magicoption(id INTEGER, display TEXT, line TEXT);
+                INSERT INTO magicoption VALUES (73,'Str','Str %1 Increase (+%2%)'),
+                    (91,'Durability','Durability %1% Increase (+%2%)');
+            """)
+            db.execute("INSERT INTO items VALUES (731,?,1)", [code])
+            db.commit()
+        quality = {
+            "version": 1, "catalog_sha256": hashlib.sha256(catalog_path.read_bytes()).hexdigest(),
+            "items": [[731, code, 10]],
+            "options": [[73, "MATTR_STR", 14, 1, 10], [70, "MATTR_STR", 10, 1, 6],
+                        [91, "MATTR_DUR", 10, 25, 25]],
+        }
+        manifest = catalog_path.with_suffix(".item-quality.json")
+
+        def save():
+            temp = manifest.with_suffix(".tmp")
+            temp.write_text(json.dumps(quality))
+            temp.replace(manifest)
+
+        def label(option, value):
+            catalog = plugin.read_item_catalog(self.config, "Legion")
+            return plugin.native_magic_attributes(catalog, 731, code, [(option, value)])[0]["label"]
+
+        with patch.object(plugin.phBot, "get_locale", create=True, return_value=plugin.VSRO), \
+             patch.object(plugin, "native_catalog_path", return_value=catalog_path):
+            self.assertEqual(label(73, 4), "Str 4 Increase")
+            save()
+            self.assertEqual(label(73, 1), "Str 1 Increase (+0%)")
+            self.assertEqual(label(73, 4), "Str 4 Increase (+60%)")
+            self.assertEqual(label(73, 6), "Str 6 Increase (+100%)")
+            self.assertEqual(label(73, 7), "Str 7 Increase")
+            self.assertEqual(label(91, 25), "Durability 25% Increase (+0%)")
+            quality["options"].append([74, "MATTR_STR", 10, 1, 8])
+            save()
+            self.assertEqual(label(73, 4), "Str 4 Increase")
+            quality["options"].pop()
+            quality["catalog_sha256"] = "0" * 64
+            save()
+            self.assertEqual(label(73, 4), "Str 4 Increase")
+
     def test_equipment_pickup_options_require_one_matching_drop_callback(self):
         plugin = self.plugin
         plugin.get_character_data.return_value = dict(plugin.get_character_data(), locale=plugin.VSRO)

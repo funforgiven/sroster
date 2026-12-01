@@ -635,7 +635,13 @@ In the final pass, compare first unopened, empty and populated chests; move two 
 
 The publisher now retains native option counts and values from the same exact slot records used for white rolls. It resolves option labels and magnitudes through the server's phBot catalog. Supported elixir and stone replies replace the affected slot's observation, including a failed fuse that returns a complete equipment record. Inventory, private search and item cards retain resolved attributes and their observed count. The qualified trade transport layout supplies cargo quantities and model IDs. Its record has no equipment variance or magic-option array. phBot's Transport projection remains the source for that cargo. [Blue attribute contract](docs/api.md#blue-attributes-on-carried-and-stored-gear) · [Transport source](docs/api.md#trade-transport-cargo)
 
-In the final pass, compare a worn item, two carried items of the same model, and a transferred pet or storage item with the game. Check the zero count, a missing catalog row, a partial label set, a blue-only reroll, a failed fuse, an older publisher and the card and picture after revocation. Exercise the report limits with translated labels. Native blue quality percentages and enhanced absolute white values remain separate checks.
+In the final pass, compare a worn item, two carried items of the same model, and a transferred pet or storage item with the game. Check the zero count, a missing catalog row, a partial label set, a blue-only reroll, a failed fuse, an older publisher and the card and picture after revocation. Exercise the report limits with translated labels. Enhanced absolute white values remain a separate check.
+
+#### Native blue-option quality — 2026-12-02
+
+The local Legion client and matching phBot catalog both report version 787. A read-only comparison found 344 of 345 quality templates had the same range endpoints in phBot’s normalized catalog and the native packed records. Native `ItemClass` also differs from the degree-looking code segment on real equipment. For example, `ITEM_EU_M_CLOTHES_12_CA_C` has degree 10 in the client table. Sroster reads class and range data from `Media.pk2`, binds the result to the matching catalog digest, and renders quality only when the exact item and option range resolve. [Native quality API and source](docs/api.md#native-blue-attribute-quality)
+
+In the final pass, generate the data beside a copy of the Blade’s catalog and compare native tooltips against carried, stored and collected gear, including an item whose code degree differs, a fixed range, and a lower-degree source option. Compare in-game labels with the private card, PNG and opt-in drop overlay. Replace the catalog without regenerating the companion file and confirm that all magnitudes remain visible. Verify missing, ambiguous and out-of-range inputs and their report-size behavior.
 
 #### Native Avatar equipment details — 2026-12-02
 
