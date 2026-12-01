@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 pub(crate) const EVENT_PRIVACY: &str = "(e.private_owner IS NULL OR (
     e.private_owner=?1 AND c.owner_id=?1 AND e.account IS c.account_id))";
-pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('stall_sale','entitlement_ending','party_loot') OR e.account IS c.account_id)";
+pub(crate) const EVENT_ACCOUNT: &str = "(e.kind NOT IN ('stall_sale','entitlement_ending','party_loot','item_trade') OR e.account IS c.account_id)";
 
 fn message_arrival(kind: &str) -> bool {
     matches!(kind, "private_message" | "gm_message")
@@ -139,6 +139,7 @@ struct Event {
     stall_sale: Option<StallSale>,
     party_loot_session: Option<String>,
     party_loot: Option<PartyLoot>,
+    acquisition_session: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -296,6 +297,7 @@ const PLUGIN_EVENTS: &[&str] = &[
     "gm_message",
     "stall_sale",
     "party_loot",
+    "item_trade",
 ];
 const SERVER_EVENTS: &[&str] = &[
     "offline",
@@ -354,6 +356,11 @@ pub async fn ingest(
                         || !e.amount.is_some_and(|model| (1..=i64::from(u32::MAX)).contains(&model))
                 })
                 || e.party_loot.as_ref().is_some_and(|loot| !loot.valid())
+                || (e.kind == "item_trade") != e.acquisition_session.is_some()
+                || e.acquisition_session.as_deref().is_some_and(|session| {
+                    !crate::social::valid_session(session) || e.label.is_none()
+                        || !e.amount.is_some_and(|model| (1..=i64::from(u32::MAX)).contains(&model))
+                })
                 || (matches!(e.kind.as_str(), "game_disconnect" | "back_in_game")
                     && (e.label.is_some() || e.amount.is_some()))
                 || e.drop_item.as_ref().is_some_and(|item| {
@@ -417,6 +424,14 @@ pub async fn ingest(
                     "SELECT 1 FROM sroster_character c JOIN social_frames f ON f.character=c.id
                      WHERE c.id=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
                        AND json_extract(c.latest,'$.party_loot_observation')=1"
+                )?.exists(params![target, installation, account, session])?) {
+                continue;
+            }
+            if let Some(session) = e.acquisition_session.as_deref()
+                && (account.is_none() || !tx.prepare(
+                    "SELECT 1 FROM sroster_character c JOIN social_frames f ON f.character=c.id
+                     WHERE c.id=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
+                       AND json_extract(c.latest,'$.item_watch_observation')=1"
                 )?.exists(params![target, installation, account, session])?) {
                 continue;
             }

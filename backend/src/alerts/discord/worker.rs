@@ -2,7 +2,7 @@ use super::{
     Discord,
     queue::{self, Delivery, Outcome},
 };
-use super::super::delivery::{Content, label};
+use super::super::{ITEM_WATCH, delivery::{Content, label}};
 use crate::db::App;
 use chrono::Utc;
 use openidconnect::reqwest::{StatusCode, header::HeaderMap};
@@ -40,6 +40,8 @@ pub(super) fn payload(content: &Content, origin: &str) -> Value {
                     format!("{item} × {} · {} gold", listing.quantity, listing.total_gold)
                 });
                 format!("{title}\n{detail} · Buyer {buyer}\n<{origin}/alerts>")
+            } else if kind == ITEM_WATCH {
+                format!("{title}\n<{origin}/alerts>")
             } else {
                 format!("{title}\n<{origin}/characters/{character}>")
             }

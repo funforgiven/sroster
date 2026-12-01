@@ -124,6 +124,10 @@ For a vSRO server whose packet layout has been verified, add the telemetry-selec
 
 For a vSRO server with a verified loot notice, put the party’s telemetry-selected witnesses in the ordered `party_loot_characters` array in `Config/Sroster.json`. Use each witness’s exact `server` and `name`, and keep the same order on every participating publisher. Configure at least two witnesses to cover loot assigned to the first one. **History → Drops → Party distribution** shows the item, its recipient, and the character whose publisher observed the notice. The witness’s character access controls who can read its receipts. [Party loot contract](docs/api.md#party-distribution-journal)
 
+### Enable watched items from player exchanges
+
+For a vSRO server with a verified exchange layout, add each telemetry-selected character’s exact `server` and `name` to `item_watch_characters` in `Config/Sroster.json`. **Alerts → Items on my list** matches the item names received in completed player trades. **History → Events** has an **Items received in trades** filter for current character access. [Player exchange contract](docs/api.md#items-received-in-player-exchanges)
+
 ### Enable avatar inventory
 
 For a vSRO server with a verified character-data layout, add each telemetry-selected character’s exact `server` and `name` to `avatar_characters` in `Config/Sroster.json`. **Character → Inventory → Avatar** shows the native slots after the publisher observes the character entering the game. The same private items are available in search and item cards. A plugin loaded after login shows unavailable until it sees a fresh login. [Avatar inventory contract](docs/api.md#avatar-inventory)

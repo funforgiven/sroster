@@ -113,7 +113,7 @@ pub(super) fn label(kind: &str) -> &str {
         "drop_armor" => "Armor drop",
         "drop_shields" => "Shield drop",
         "drop_accessories" => "Accessory drop",
-        ITEM_WATCH => "Watched item drop",
+        ITEM_WATCH => "Watched item acquired",
         _ => "Gameplay alert",
     }
 }

@@ -68,6 +68,75 @@ async fn party_loot_has_one_retry_safe_receipt_and_uses_the_witness_grant() {
 }
 
 #[tokio::test]
+async fn acquired_trade_items_require_the_active_report_and_match_each_watch_list_once() {
+    use crate::{auth, router, tests::fixture};
+    use axum::{body::{Body, to_bytes}, http::Request};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let (_temp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 10;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        db.execute_batch("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds,watch_terms)
+            VALUES(2,1,1,1,'[]','[\"native\",\"elixir\"]');
+            INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(2,1,1,X'00');
+            INSERT INTO push_devices(id,player,endpoint_digest,browser_digest,session,subscription,vapid_public,name,created)
+            VALUES('trade-phone',2,'trade-endpoint','trade-browser','session',X'01','vapid','Phone',unixepoch());")?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let post = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap().status();
+    let read = async |path: &str| {
+        let response = api.clone().oneshot(Request::get(path)
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 12000).await.unwrap()).unwrap()
+    };
+    let session = "a".repeat(32);
+    let report = |time, account, enabled| json!({"version":1,"level":114,"server":"Legion","name":"Blade","at":time,
+        "game_account_id":account,"game_session":session,"item_watch_observation":enabled});
+    let receipt = |source: &str, name: &str, model| json!({"id":uuid::Uuid::new_v4(),"at":at,"kind":"item_trade",
+        "acquisition_session":source,"label":name,"amount":model});
+    let batch = |time, events| json!({"server":"Legion","name":"Blade","at":time,"events":events});
+    let item = receipt(&session, "Native elixir", 731);
+
+    assert_eq!(post("/v1/report", report(at, 17, false)).await, 204);
+    assert_eq!(post("/v1/events", batch(at, json!([item.clone()]))).await, 204);
+    assert_eq!(read("/api/history?kind=item_trade").await["events"], json!([]));
+    assert_eq!(post("/v1/report", report(at + 1, 17, true)).await, 204);
+    assert_eq!(post("/v1/events", batch(at + 1, json!([receipt(&session, "Native elixir", 0)]))).await, 400);
+    let accepted = batch(at + 1, json!([item, receipt(&session, "Potion", 739), receipt(&"b".repeat(32), "Native elixir", 731)]));
+    assert_eq!(post("/v1/events", accepted.clone()).await, 204);
+    assert_eq!(post("/v1/events", accepted).await, 204);
+    let history = read("/api/history?kind=item_trade").await;
+    assert_eq!(history["events"].as_array().unwrap().len(), 2);
+    let rows = read("/api/alerts").await;
+    let alerts: Vec<_> = rows["alerts"].as_array().unwrap().iter().filter(|row| row["kind"] == "item_watch").collect();
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0]["label"], "Native elixir");
+    app.db(|db| {
+        for table in ["discord_alert_deliveries", "push_alert_deliveries"] {
+            let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table} WHERE kind='item_watch'"), [], |r| r.get(0))?;
+            assert_eq!(count, 1);
+        }
+        Ok(())
+    }).await.unwrap();
+    let anonymous = api.clone().oneshot(Request::get("/api/history?kind=item_trade").body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+    assert_eq!(post("/v1/report", report(at + 2, 18, true)).await, 204);
+    assert_eq!(read("/api/history?kind=item_trade").await["events"], json!([]));
+    assert!(read("/api/alerts").await["alerts"].as_array().unwrap().iter().all(|r| r["kind"] != "item_watch"));
+}
+
+#[tokio::test]
 async fn native_stall_sales_follow_game_session_and_character_grants() {
     use crate::{auth, router, tests::fixture};
     use axum::{body::{Body, to_bytes}, http::Request};

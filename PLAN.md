@@ -2110,6 +2110,12 @@ A read-only check of Gorgonzola’s owned profiles mapped the three remaining sw
 
 Two disposable browser sessions checked an older character outside the 24-hour roster. A friend linked it to a personal note and began an unsaved edit. The character owner saw an empty note list. Revoking the read grant removed the character from the open friend editor. The friend saved and reopened the edited text with the character absent. A real WebSocket integration test also verified the access-change signal when the roster itself was already empty.
 
+#### Watched items from completed player exchanges — 2026-12-01
+
+The vSRO exchange observer uses the current partner ID, that partner’s latest valid offer and the native completion event. It resolves item names through phBot and stores one event per distinct named model received. Private History and the watch list use the same scoped event. The request and receipt use the existing character, linked account and session boundaries. Push and Discord use the existing delivery rules and link to Alerts.
+
+During final verification, opt in only the Blade with a disposable trading partner. Compare successful incoming gear and stackable trades, empty and gold-only trades, an outgoing-only trade, cancellation, an offer replacement, duplicate completion and a relog. Exercise both sides of the accept handshake and a supported and unsupported item record. Confirm deduplication per model and character grant loss, two terms matching one event, removal before outbound dispatch, and no activity on an anonymous profile. Verify the existing equipment drop counts stay correct. NPC and stall purchases and explicit inventory pickups still need their own acquisition evidence. [Exchange API and native sources](docs/api.md#items-received-in-player-exchanges)
+
 ## Implementation milestones and dependencies
 
 The operator requested a code-first implementation pass on 2026-11-30. Continue writing features and regression tests. The final verification pass will run the suites, exercise browser and native flows, and fix failures before parity and deployment are assessed. Earlier dated test results remain evidence for the revisions they covered.

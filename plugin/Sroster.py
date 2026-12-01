@@ -4950,6 +4950,73 @@ class ConsignmentObserver:
 consignment = ConsignmentObserver()
 
 
+EXCHANGE_ACCEPTED = 0xB081
+EXCHANGE_STARTED = 0x3085
+EXCHANGE_OFFER = 0x308C
+EXCHANGE_COMPLETED = 0x3087
+EXCHANGE_OPCODES = {EXCHANGE_ACCEPTED, EXCHANGE_STARTED, EXCHANGE_OFFER, EXCHANGE_COMPLETED, 0x3088, 0xB084}
+EXCHANGE_SLOTS = 12
+
+
+def item_watch_enabled(config, me, locale):
+    return (locale == VSRO and social_int(me.get("account_id"), 1, 2**63 - 1) is not None
+            and matches(config.get("item_watch_characters"), me))
+
+
+class ExchangeAcquisitions:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.session = None
+        self.partner = None
+        self.offer = ()
+
+    def capture(self, session, opcode, data):
+        if session != self.session or opcode in (EXCHANGE_ACCEPTED, EXCHANGE_STARTED):
+            self.reset()
+        if not isinstance(data, (bytes, bytearray)):
+            self.reset()
+            return ()
+        if ((opcode == EXCHANGE_ACCEPTED and len(data) == 5 and data[0] == 1)
+                or (opcode == EXCHANGE_STARTED and len(data) == 4)):
+            partner = int.from_bytes(data[-4:], "little")
+            if partner:
+                self.session, self.partner = session, partner
+        elif self.session is not None and opcode == EXCHANGE_OFFER:
+            if len(data) < 4:
+                self.offer = ()
+            elif int.from_bytes(data[:4], "little") == self.partner:
+                self.offer = self.read_offer(data)
+        elif opcode in (EXCHANGE_COMPLETED, 0x3088, 0xB084):
+            items = self.offer if opcode == EXCHANGE_COMPLETED and not data else ()
+            self.reset()
+            return items
+        return ()
+
+    @staticmethod
+    def read_offer(data):
+        if len(data) < 5 or data[4] > EXCHANGE_SLOTS:
+            return ()
+        offset = 5
+        slots = set()
+        items = {}
+        for _ in range(data[4]):
+            if offset >= len(data) or data[offset] >= EXCHANGE_SLOTS or data[offset] in slots:
+                return ()
+            slots.add(data[offset])
+            read = read_vsro_item_record(data, offset + 1)
+            if read is None:
+                return ()
+            offset, item = read
+            if item["name"] is not None:
+                items[item["model"]] = item["name"]
+        return tuple(items.items()) if offset == len(data) else ()
+
+
+exchange_acquisitions = ExchangeAcquisitions()
+
+
 PREMIUM_OPCODE = 0x3206
 
 
@@ -5905,6 +5972,8 @@ def handle_joymax(opcode, data):
         session = consignment_packet_session(opcode, data, frame)
         if session is not None:
             consignment.capture(session, opcode, data)
+    elif opcode in EXCHANGE_OPCODES:
+        observe_exchange_acquisitions(opcode, data, frame)
     elif opcode == PREMIUM_OPCODE and isinstance(data, (bytes, bytearray)) and data[:2] == b"\x03\x01":
         session = premium_packet_session(frame)
         if session is not None:
@@ -5949,6 +6018,19 @@ def consignment_packet_session(opcode, data, frame):
             session, config, me = native
             if consignment.sample(session, config, me, native_pick_locale(me)):
                 return session
+
+
+def observe_exchange_acquisitions(opcode, data, frame):
+    native = (native_economy_session()
+              if frame is not None and active_config and active_config.get("item_watch_characters") else None)
+    if native is not None:
+        session, config, me = native
+        if session[0] == frame[0] and item_watch_enabled(config, me, native_pick_locale(me)):
+            for model, name in exchange_acquisitions.capture(session, opcode, data):
+                buffer_event(session[0], {**connection_event("item_trade"), "amount": model, "label": name,
+                                          "acquisition_session": game_session_id(session[1])})
+            return
+    exchange_acquisitions.reset()
 
 
 def premium_packet_session(frame):
@@ -6082,6 +6164,7 @@ def teleported():
     global gold_location_epoch
     gold_location_epoch += 1
     stall_sales.close()
+    exchange_acquisitions.reset()
     nearby_spawns.reset()
 
 
@@ -8934,6 +9017,10 @@ def event_loop():
                         avatar_inventory.reset()
                     if party_loot_enabled(active_config, me, locale):
                         payload["party_loot_observation"] = True
+                    if item_watch_enabled(active_config, me, locale):
+                        payload["item_watch_observation"] = True
+                    else:
+                        exchange_acquisitions.reset()
                     premium_timer = premium.sample(session, active_config, me, locale)
                     if premium_timer is not None:
                         payload["premium"] = premium_timer

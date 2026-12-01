@@ -4,7 +4,7 @@ use super::{
     scope, subscription,
     wire,
 };
-use super::super::delivery::{Content, label};
+use super::super::{ITEM_WATCH, delivery::{Content, label}};
 use crate::db::App;
 use chrono::Utc;
 use openidconnect::reqwest::{StatusCode, header::HeaderMap};
@@ -19,7 +19,9 @@ fn payload(content: &Content) -> Value {
         Content::Event { character, kind, .. } => json!({
             "title":"Sroster alert",
             "body":label(kind),
-            "path":if kind == "stall_sale" { "/alerts".to_owned() } else { format!("/characters/{character}") },
+            "path":if matches!(kind.as_str(), "stall_sale" | ITEM_WATCH) {
+                "/alerts".to_owned()
+            } else { format!("/characters/{character}") },
         }),
     }
 }

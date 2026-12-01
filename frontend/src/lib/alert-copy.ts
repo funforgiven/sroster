@@ -30,7 +30,7 @@ export const alertKindCopy = {
   drop_armor: ["Armor drop", "Zırh düştü", "Rüstung erbeutet", "Se obtuvo una armadura", "Armadura obtida"],
   drop_shields: ["Shield drop", "Kalkan düştü", "Schild erbeutet", "Se obtuvo un escudo", "Escudo obtido"],
   drop_accessories: ["Accessory drop", "Aksesuar düştü", "Schmuck erbeutet", "Se obtuvo un accesorio", "Acessório obtido"],
-  item_watch: ["Watched item drop", "Listedeki eşya düştü", "Beobachteter Gegenstand erbeutet", "Se obtuvo un objeto de tu lista", "Item da sua lista obtido"],
+  item_watch: ["Watched item acquired", "Listedeki eşya edinildi", "Beobachteter Gegenstand erhalten", "Se obtuvo un objeto de tu lista", "Item da sua lista obtido"],
   test: ["Test alert", "Test uyarısı", "Testwarnung", "Alerta de prueba", "Alerta de teste"],
 } satisfies Record<string, Translation>;
 
@@ -65,7 +65,7 @@ export const alertCopy = {
   after: ["No progress after", "İlerleme yoksa uyar", "Warnen ohne Fortschritt nach", "Avisar si no hay progreso tras", "Avisar sem progresso após"],
   minutes: ["{count} minutes", "{count} dakika", "{count} Minuten", "{count} minutos", "{count} minutos"],
   watch: ["Items on my list", "Listemdeki eşyalar", "Gegenstände auf meiner Liste", "Objetos de mi lista", "Itens da minha lista"],
-  watchHelp: ["Match a term against the name of a recorded drop.", "Kaydedilen düşen eşyaların adında bir terim ara.", "Einen Begriff im Namen erfasster Beute suchen.", "Busca un término en el nombre del botín registrado.", "Procure um termo no nome dos espólios registrados."],
+  watchHelp: ["Match terms against item names from recorded drops and completed player trades.", "Terimler, kaydedilen ganimetlerin ve tamamlanan oyuncu takaslarından alınan eşyaların adlarıyla eşleştirilir.", "Die Suche erfasst Gegenstandsnamen aus aufgezeichneter Beute und aus abgeschlossenen Tauschgeschäften zwischen Spielern.", "Busca términos en los nombres de objetos del botín registrado y de intercambios completados entre jugadores.", "Compare os termos com nomes de itens de espólios registrados e de trocas concluídas entre jogadores."],
   watchInput: ["Item name or words", "Eşya adı veya sözcükler", "Gegenstandsname oder Wörter", "Nombre del objeto o palabras", "Nome do item ou palavras"],
   removeTerm: ["Remove {term}", "{term} terimini kaldır", "{term} entfernen", "Quitar {term}", "Remover {term}"],
   shared: ["Include characters shared with me", "Benimle paylaşılan karakterleri dahil et", "Für mich freigegebene Charaktere einbeziehen", "Incluir personajes compartidos conmigo", "Incluir personagens compartilhados comigo"],

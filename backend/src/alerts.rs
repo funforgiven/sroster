@@ -186,11 +186,13 @@ pub async fn save(
 
 /// Run inside the transaction that first accepted the source event.
 pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
-    if !KINDS.contains(&kind) {
+    if kind != "item_trade" && !KINDS.contains(&kind) {
         return Ok(());
     }
-    deliver(db, event, kind, None)?;
-    if matches!(kind, "drop" | "rare_drop") {
+    if kind != "item_trade" {
+        deliver(db, event, kind, None)?;
+    }
+    if matches!(kind, "drop" | "rare_drop" | "item_trade") {
         let (category, name): (Option<String>, Option<String>) = db.query_row(
             "SELECT d.category,e.label FROM character_events e
              LEFT JOIN drop_items d ON d.event=e.id AND d.source='equipment' WHERE e.id=?1",
@@ -225,7 +227,7 @@ pub fn event(db: &Connection, event: i64, kind: &str) -> Result<()> {
 const EVENT_RECIPIENTS: &str = "WITH source AS (
         SELECT e.id,e.at,e.account,e.kind,e.private_owner,c.id AS character,c.owner_id,c.account_id FROM character_events e
         JOIN sroster_character c ON c.id=e.character WHERE e.id=?1
-        AND (e.kind NOT IN ('stall_sale','entitlement_ending') OR e.account IS c.account_id)
+        AND (e.kind NOT IN ('stall_sale','entitlement_ending','item_trade') OR e.account IS c.account_id)
     ), recipients AS (
         SELECT s.owner_id AS recipient FROM source s WHERE s.kind!='no_progress'
           AND (s.private_owner IS NULL OR (s.private_owner=s.owner_id AND s.account IS s.account_id))

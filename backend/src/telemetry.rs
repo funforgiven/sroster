@@ -238,6 +238,7 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
         "message_alerts",
         "stall_sale_observation",
         "party_loot_observation",
+        "item_watch_observation",
         "guild_can_invite",
         "consignment_observation",
         "botting",

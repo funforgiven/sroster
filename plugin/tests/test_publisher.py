@@ -1789,6 +1789,68 @@ class PublisherTests(unittest.TestCase):
         plugin.handle_joymax(0xB50E, b"\x01\x01" + full_row)
         self.assertEqual(fields(9), (8, "777"))
 
+    def test_watched_trade_receipts_follow_only_a_completed_native_partner_offer(self):
+        plugin = self.plugin
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO)
+        plugin.get_character_data.return_value = me
+        config = dict(self.config, item_watch_characters=self.config["characters"])
+        plugin.CONFIG.write_text(json.dumps(config))
+        plugin.active_config = config
+        scope = plugin.event_scope(config, "Legion", "Blade", 17)
+        plugin.active_game_frame = (scope, int(time.time()))
+        accepted = b"\x01" + struct.pack("<I", 450)
+        incoming = struct.pack("<I", 450)
+
+        def offer(owner, *models):
+            return struct.pack("<IB", owner, len(models)) + b"".join(
+                struct.pack("<BIIH", index, 0, model, 3) for index, model in enumerate(models)
+            )
+
+        catalog = {
+            731: {"name": "Native elixir", "tid1": 3, "tid2": 3},
+            739: {"name": "Other item", "tid1": 3, "tid2": 3},
+        }
+        with patch.object(plugin.phBot, "get_item", side_effect=catalog.get, create=True):
+            plugin.handle_joymax(0x308C, offer(450, 731))
+            plugin.handle_joymax(0x3087, b"")
+            self.assertFalse(plugin.event_buffer)
+
+            plugin.handle_joymax(0xB081, accepted)
+            plugin.handle_joymax(0x308C, offer(450, 739))
+            plugin.handle_joymax(0x308C, offer(450, 731, 731))
+            plugin.handle_joymax(0x308C, offer(999, 739))
+            self.assertFalse(plugin.event_buffer)
+            self.assertTrue(plugin.handle_joymax(0x3087, b""))
+            plugin.handle_joymax(0x3087, b"")
+            self.assertEqual(len(plugin.event_buffer), 1)
+            target, event, _ = plugin.event_buffer[0]
+            self.assertEqual(target, scope)
+            self.assertEqual(event["acquisition_session"], plugin.game_session_id(plugin.game_epoch))
+            self.assertEqual((event["kind"], event["label"], event["amount"]), ("item_trade", "Native elixir", 731))
+            plugin.event_buffer.clear()
+
+            for event_after_offer in ((0x3088, b"\x2c\x18"), (0xB084, b"\x01"), (0x3087, b"\x01"),
+                                      (0x308C, offer(450, 731)[:-1]), (0x308C, offer(450))):
+                with self.subTest(opcode=event_after_offer[0], data=event_after_offer[1]):
+                    plugin.handle_joymax(0x3085, incoming)
+                    plugin.handle_joymax(0x308C, offer(450, 731))
+                    plugin.handle_joymax(*event_after_offer)
+                    plugin.handle_joymax(0x3087, b"")
+                    self.assertFalse(plugin.event_buffer)
+
+            plugin.handle_joymax(0x3085, incoming)
+            plugin.handle_joymax(0x308C, offer(450, 731))
+            plugin.joined_game()
+            plugin.active_game_frame = (scope, int(time.time()))
+            plugin.handle_joymax(0x3087, b"")
+            self.assertFalse(plugin.event_buffer)
+
+            plugin.handle_joymax(0x3085, incoming)
+            plugin.handle_joymax(0x308C, offer(450, 731))
+            plugin.CONFIG.write_text(json.dumps(self.config))
+            plugin.handle_joymax(0x3087, b"")
+            self.assertFalse(plugin.event_buffer)
+
     def test_guild_invite_checks_native_authority_and_confirms_the_exact_new_member(self):
         plugin = self.plugin
         target = {"server": "Legion", "name": "Blade"}
