@@ -49,6 +49,12 @@ python backend/tools/import_job_ferries.py --server Legion --catalog /path/to/Le
 
 Keep the generated manifest in local storage and regenerate it from matching inputs after a native catalog change. The manifest supplies the ferry edges for the Job planner. Walking between their endpoints still needs a routing source before the Job option can be enabled. [Ferry catalog schema](docs/api.md#job-route-ferry-source)
 
+To inspect the underlying walking data, export the matching client's `Data.pk2/navmesh` to a private directory and pass hexadecimal section IDs to the terrain reader. It reports open cells, object references, and directed connections inside and between sections. A missing neighbor is reported as `null`, and a present neighbor with no usable connection is reported as zero.
+
+```sh
+python backend/tools/route_terrain.py /path/to/exported-navmesh 61a8 61a1 64a1
+```
+
 ## Configure native item art
 
 With Pillow installed, import locally exported client textures using the matching phBot `Data` catalog and exact roster server name. Point `--source` to the texture directory relative to the catalog’s `items.icon` paths.

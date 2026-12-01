@@ -484,6 +484,12 @@ Use UTF-16 tab-separated client `server_dep/silkroad/textdata/teleportdata.txt` 
 
 The importer compares station ID, model, code, region, arrival XY and NPC position with the matching phBot `teleport` and `npcpos` tables. It converts the section-local X, height and Y fields to world coordinates and compares independently recorded XY within 0.01 world units. Arrival height comes from the client table and boarding height from `npcpos.z`. Each directed fare must match `teleport.gold` with `teleport.level=0`. A conflicting record, unsupported layout or no qualified links fails the import before replacing the previous file. Unsupported locales still need independent evidence. The route API will need a walking solver that accepts arbitrary starts before it can search these edges. [phBot Paths API](https://plugins.phbot.org/phbot-api/paths) · [phBot script command format](https://guide.phbot.org/phbot/script-commands)
 
+### Outdoor walking terrain source
+
+The route preparation tool reads the private client export `Data.pk2/navmesh/nv_<region>.nvm` with the `JMXVNVM 1000` signature. It preserves section-local coordinates in tenths, the navigable cell prefix, each cell’s object indices, the 96×96 tile assignments and flags, the 97×97 heights and the 6×6 plane types and heights. The compact Legion variant uses 16-bit tile cell indices and flags. Texture indices and absent plane maps remain unknown. Placed objects keep their original region, resource ID, local UID, pose and object-edge references for the later collision model. The file reader checks record bounds, object and tile indices and finite coordinates.
+
+A candidate connection crosses its source and destination cell boundaries and obeys the directed native flags. A connection into a neighboring region also needs an exact reciprocal record with the region and cell IDs swapped and the segment expressed in that neighbor’s coordinate space. The supported side order is +Y, +X, −Y, −X. Underpasses, entrance flags, siege edges and unknown flags stay out of the plain terrain connections. The tool reports candidate connections before collision and walk-height evaluation. No browser or public endpoint exposes this source. [Native terrain layout](https://github.com/JellyBitz/srodevs-docs/blob/master/file-formats/jmxvnvm.md)
+
 ## Recurring gameplay schedules
 
 Each occurrence checks current gameplay access, report freshness and the capability for its exact action. An all-owned schedule skips individually ineligible reporters. The schedule’s last count records how many commands it queued.
