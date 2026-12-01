@@ -1,4 +1,4 @@
-"""Prepare private blue-option quality data from a matching vSRO Media.pk2 and phBot catalog."""
+"""Prepare private equipment quality and seal data from matching vSRO Media.pk2 and phBot files."""
 
 import argparse
 import hashlib
@@ -14,6 +14,10 @@ from client_textures import atomic_write
 TEXTDATA = "server_dep/silkroad/textdata/"
 ITEMDATA_FILE = re.compile(r"itemdata_[a-z0-9_]+\.txt", re.ASCII)
 QUALITY_FAMILIES = (1, 2, 3, 4, 5, 6, 9, 10, 11, 12)
+LEGACY_SEAL_SYMBOLS = ("PARAM_RARE_FIRST", "PARAM_RARE_SECOND", "PARAM_RARE_THIRD")
+AWAKENED_GRADE_SYMBOLS = ("UIIT_CTL_WARENETWORK_DETAIL_MAGIC", "UIIT_CTL_WARENETWORK_DETAIL_RARE")
+NOVA_SYMBOL = "PARAM_RARE_FIRST2"
+AWAKENED_CODE = re.compile(r"_(?P<degree>1[2-5])_(?:[A-Z]{2}_)?(?P<tier>[ABC])_RARE$", re.ASCII)
 
 
 def client_version(archive):
@@ -44,8 +48,40 @@ def keep_observation(records, key, value):
         records[key] = None
 
 
-def item_degrees(archive, items):
-    degrees, hit_rates = {}, {}
+def seal_labels(archive):
+    try:
+        lines = archive_text(archive, "textuisystem.txt")
+    except ValueError:
+        return {}
+    symbols = {*LEGACY_SEAL_SYMBOLS, *AWAKENED_GRADE_SYMBOLS, NOVA_SYMBOL}
+    labels = {}
+    for line in lines:
+        fields = line.split("\t")
+        if len(fields) <= 9 or fields[0] != "1" or fields[1] not in symbols:
+            continue
+        label = fields[9].strip()
+        if 1 <= len(label) <= 48 and label.isprintable() and label not in ("0", "xxx"):
+            keep_observation(labels, fields[1], label)
+    return labels
+
+
+def seal_grade(code, item_class, rarity, labels):
+    if rarity != "2":
+        return None
+    tier = (item_class - 1) % 3
+    if item_class <= 30:
+        return labels.get(LEGACY_SEAL_SYMBOLS[tier])
+    if item_class == 31:
+        return labels.get(NOVA_SYMBOL)
+    if ((match := AWAKENED_CODE.search(code)) is not None
+            and (item_class + 2) // 3 == int(match["degree"]) and match["tier"] == "ABC"[tier]):
+        # The signed-in reference shows the native C grade as Legend for the class-36 Legion equipment.
+        return "Legend" if tier == 2 else labels.get(AWAKENED_GRADE_SYMBOLS[tier])
+
+
+def native_items(archive, items):
+    labels = seal_labels(archive)
+    degrees, hit_rates, seals = {}, {}, {}
     for filename in archive_text(archive, "itemdata.txt"):
         filename = filename.strip().lower()
         if not ITEMDATA_FILE.fullmatch(filename):
@@ -62,6 +98,8 @@ def item_degrees(archive, items):
             item_class = int(fields[61])
             if 1 <= item_class <= 90:
                 keep_observation(degrees, model, (code, (item_class + 2) // 3))
+                if native[2] == 1:
+                    keep_observation(seals, model, seal_grade(code, item_class, fields[14], labels))
                 if native[1] == 6 and len(fields) > 115:
                     try:
                         increment = float(fields[115])  # Weapon HRInc, absent from phBot items.combat.
@@ -70,7 +108,9 @@ def item_degrees(archive, items):
                     keep_observation(hit_rates, model, increment if increment is not None and 0 <= increment <= 10**9 else None)
     return ([[model, *row] for model, row in sorted(degrees.items()) if row is not None],
             [[model, degrees[model][0], increment] for model, increment in sorted(hit_rates.items())
-             if increment is not None and degrees.get(model) is not None])
+             if increment is not None and degrees.get(model) is not None],
+            [[model, degrees[model][0], grade] for model, grade in sorted(seals.items())
+             if grade is not None and degrees.get(model) is not None])
 
 
 def option_bounds(words):
@@ -116,18 +156,18 @@ def prepare(archive, catalog):
         if int(versions[0][0]) != client_version(archive):
             raise ValueError("Media.pk2 and the phBot catalog have different versions")
         placeholders = ",".join("?" for _ in QUALITY_FAMILIES)
-        items = {model: (code, family) for model, code, family in db.execute(
-            f"SELECT id,servername,tid2 FROM items WHERE tid1=1 AND tid2 IN ({placeholders})", QUALITY_FAMILIES
+        items = {model: (code, family, rare) for model, code, family, rare in db.execute(
+            f"SELECT id,servername,tid2,rare FROM items WHERE tid1=1 AND tid2 IN ({placeholders})", QUALITY_FAMILIES
         )}
         options = {option: (name, degree) for option, name, degree in db.execute(
             "SELECT id,name,degree FROM magicoption WHERE inc_dec=1"
         )}
-    item_rows, hit_rates = item_degrees(archive, items)
+    item_rows, hit_rates, seals = native_items(archive, items)
     option_rows = magic_ranges(archive, options)
     if not item_rows or not option_rows:
         raise ValueError("No matched item classes or magic options in these files")
     return {"version": 1, "catalog_sha256": signature, "items": item_rows, "options": option_rows,
-            "hit_rate_increments": hit_rates}
+            "hit_rate_increments": hit_rates, "seal_grades": seals}
 
 
 def main():

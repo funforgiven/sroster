@@ -190,7 +190,7 @@ async fn overlay_drop_filters_preserve_the_source_and_apply_before_the_card_limi
             db.execute("INSERT INTO character_events(character,event_key,kind,label,at) VALUES(1,?1,?2,?1,unixepoch())",
                 rusqlite::params![label, kind])?;
             db.execute("INSERT INTO drop_items(event,source,facts) VALUES(?1,'equipment',?2)",
-                rusqlite::params![db.last_insert_rowid(), json!({"rare":rare}).to_string()])?;
+                rusqlite::params![db.last_insert_rowid(), json!({"rare":rare,"seal_grade":"Seal of Moon"}).to_string()])?;
         }
         db.execute("INSERT INTO character_events(character,event_key,kind,label,at)
             VALUES(1,'blue','drop','Native blue',unixepoch())", [])?;
@@ -236,6 +236,8 @@ async fn overlay_drop_filters_preserve_the_source_and_apply_before_the_card_limi
         }
         assert_eq!(rares[0]["item"], "Callback rare");
         assert_eq!(rares[1]["item"], "Catalog rare");
+        assert!(rares[0].get("seal_grade").is_none());
+        assert_eq!(rares[1]["seal_grade"], "Seal of Moon");
         assert!(rares.iter().all(|card| card["rare"] == true));
         assert!(cards.iter().all(|card| card.get("sample").is_none()));
         assert!(rares.iter().all(|card| card.get("attributes").is_none()));

@@ -181,6 +181,8 @@ pub(crate) struct Facts {
     pub cash_item: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rare: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seal_grade: Option<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub base_stats: EquipmentRanges,
 }
@@ -192,9 +194,11 @@ impl Facts {
             .and_then(std::num::NonZeroU32::new);
         let cash_item = value["cash_item"].as_bool();
         let rare = value["rare"].as_bool();
+        let seal_grade = value["seal_grade"].as_str().filter(|grade| rare == Some(true)
+            && crate::telemetry::label(grade, 48)).map(|grade| grade.trim().to_owned());
         let base_stats = equipment_ranges(&value["base_stats"]);
         (level.is_some() || max_stack.is_some() || cash_item.is_some() || rare.is_some() || !base_stats.is_empty())
-            .then_some(Self { level, max_stack, cash_item, rare, base_stats })
+            .then_some(Self { level, max_stack, cash_item, rare, seal_grade, base_stats })
     }
 
     pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Self>, D::Error> {

@@ -59,7 +59,7 @@ export interface Item {
   blue_options?: number;
   blue_attributes?: BlueAttribute[];
 }
-export type ItemFacts = { level?: number; max_stack?: number; cash_item?: boolean; rare?: boolean; base_stats?: BaseEquipmentStats };
+export type ItemFacts = { level?: number; max_stack?: number; cash_item?: boolean; rare?: boolean; seal_grade?: string; base_stats?: BaseEquipmentStats };
 export type BlueAttribute = { id: number; label: string };
 export type PickRuleSource = "personal" | "unconfirmed" | "locale_shared";
 export type SessionEvents = {

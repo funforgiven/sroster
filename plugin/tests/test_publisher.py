@@ -455,6 +455,21 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(sent["inventory"], [dict(row, facts={"rare": True, "level": 114}) for row in report["inventory"]])
         self.assertIn("base_stats", report["inventory"][0]["facts"])
 
+    def test_report_size_keeps_generic_rarity_when_seal_grades_do_not_fit(self):
+        report = self.plugin.collect(self.plugin.get_character_data())
+        facts = {"rare": True, "seal_grade": "星" * 48}
+        report["inventory"] = [dict(slot=slot, name="N" * 110, quantity=1, model=4085, facts=facts)
+                               for slot in range(13, 256)]
+        self.assertGreater(len(self.plugin.payload_bytes(report)), 65536)
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.status = 204
+        with patch.object(self.plugin.request, "build_opener", return_value=opener):
+            self.plugin.post(self.config, report)
+        body = opener.open.call_args.args[0].data
+        self.assertLessEqual(len(body), 65536)
+        self.assertEqual(json.loads(body)["inventory"], [dict(row, facts={"rare": True}) for row in report["inventory"]])
+        self.assertIn("seal_grade", report["inventory"][0]["facts"])
+
     def test_large_inventory_transmissions_preserve_blue_counts_when_labels_do_not_fit(self):
         labels = [{"id": i, "label": "増" * 120} for i in range(1, 33)]
         source = {"family": 6, "variance": 31, "blue_options": 32, "blue_attributes": labels}
@@ -2591,6 +2606,7 @@ class PublisherTests(unittest.TestCase):
             "items": [[731, code, 10]],
             "options": [[73, "MATTR_STR", 14, 1, 10], [70, "MATTR_STR", 10, 1, 6],
                         [91, "MATTR_DUR", 10, 25, 25]],
+            "seal_grades": [[731, code, "Seal of Moon"], [731, "WRONG", "Legend"]],
         }
         manifest = catalog_path.with_suffix(".item-quality.json")
 
@@ -2607,6 +2623,9 @@ class PublisherTests(unittest.TestCase):
              patch.object(plugin, "native_catalog_path", return_value=catalog_path):
             self.assertEqual(label(73, 4), "Str 4 Increase")
             save()
+            catalog = plugin.read_item_catalog(self.config, "Legion")
+            self.assertEqual(plugin.item_facts(731, {}, code, catalog), {"rare": True, "seal_grade": "Seal of Moon"})
+            self.assertEqual(plugin.item_facts(731, {}, "WRONG", catalog), {})
             self.assertEqual(label(73, 1), "Str 1 Increase (+0%)")
             self.assertEqual(label(73, 4), "Str 4 Increase (+60%)")
             self.assertEqual(label(73, 6), "Str 6 Increase (+100%)")
@@ -2619,6 +2638,7 @@ class PublisherTests(unittest.TestCase):
             quality["catalog_sha256"] = "0" * 64
             save()
             self.assertEqual(label(73, 4), "Str 4 Increase")
+            self.assertEqual(plugin.item_facts(731, {}, code, plugin.read_item_catalog(self.config, "Legion")), {"rare": True})
 
     def test_equipment_pickup_options_require_one_matching_drop_callback(self):
         plugin = self.plugin

@@ -1645,6 +1645,8 @@ def item_facts(model, native_model, native_code, catalog):
     rarity = catalog.rarities.get(key)
     if rarity is not None:
         facts["rare"] = rarity
+    if rarity is True and catalog.quality is not None and (grade := (catalog.quality.seal_grades or {}).get(key)):
+        facts["seal_grade"] = grade
     combat = catalog.combat.get(key)
     if combat is not None and (stats := base_equipment_stats(*combat)):
         facts["base_stats"] = stats
@@ -2149,7 +2151,7 @@ def native_catalog_path(config, key, server):
 
 
 ItemCatalog = namedtuple("ItemCatalog", "rarities magic_options combat quality magic_modifiers", defaults=(None, None))
-ItemQuality = namedtuple("ItemQuality", "degrees options ranges hit_rate_increments")
+ItemQuality = namedtuple("ItemQuality", "degrees options ranges hit_rate_increments seal_grades", defaults=(None,))
 MAX_ITEM_ATTRIBUTES = 32
 MAX_ITEM_QUALITY_BYTES = 4 * 1024 * 1024
 
@@ -2296,7 +2298,14 @@ def read_item_quality(source, catalog_path, rarities):
                 if (model, code) in hit_rate_increments:
                     return None
                 hit_rate_increments[(model, code)] = increment
-        return ItemQuality(degrees, options, ranges, hit_rate_increments)
+        seal_grades = {}
+        for model, code, grade in manifest.get("seal_grades", []):
+            key = (model, code)
+            if key in degrees and rarities.get(key) is True and valid_label(grade, 48):
+                if key in seal_grades:
+                    return None
+                seal_grades[key] = grade
+        return ItemQuality(degrees, options, ranges, hit_rate_increments, seal_grades)
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return None
 
@@ -4200,6 +4209,11 @@ def post(config, data, route="report", expected_credential=None):
     if route == "report" and len(body) > 65536 and any("base_stats" in row.get("facts", {}) for row in data.get("inventory", [])):
         inventory = [dict(row, facts={key: value for key, value in row["facts"].items() if key != "base_stats"})
                      if "base_stats" in row.get("facts", {}) else row for row in data["inventory"]]
+        data = {**data, "inventory": inventory}
+        body = payload_bytes(data)
+    if route == "report" and len(body) > 65536 and any("seal_grade" in row.get("facts", {}) for row in data.get("inventory", [])):
+        inventory = [dict(row, facts={key: value for key, value in row["facts"].items() if key != "seal_grade"})
+                     if "seal_grade" in row.get("facts", {}) else row for row in data["inventory"]]
         data = {**data, "inventory": inventory}
         body = payload_bytes(data)
     if route == "report" and len(body) > 65536 and any("roll_source" in row for row in data.get("inventory", [])):

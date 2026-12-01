@@ -211,7 +211,7 @@ export function ItemCard({
                 {enhancedName}
               </Popover.Title>
             </div>
-            {rare && <div className="item-tip-rare">{t("rare")}</div>}
+            {rare && <div className="item-tip-rare">{item.facts?.seal_grade ?? t("rare")}</div>}
             <TipLines rows={metaRows} className="item-tip-meta" />
             <TipLines rows={statRows} className="item-tip-stats" />
             {!!rollRows.length && <div className="item-tip-stats">

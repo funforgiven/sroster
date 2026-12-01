@@ -426,7 +426,7 @@ async fn active_public_link_sections_change_independently_without_reissuing_the_
         db.execute(r#"UPDATE sroster_character SET latest=json_set(latest,'$.inventory',json('[
             {"slot":13,"name":"Copper Sword","model":71,"quantity":1,"stat_rolls":{"critical":31},
             "blue_options":1,"blue_attributes":[{"id":321,"label":"Strength 4 Increase"}],
-            "facts":{"base_stats":{"physical_attack":[15,18]}}}]
+            "facts":{"rare":true,"seal_grade":"Seal of Star","base_stats":{"physical_attack":[15,18]}}}]
         ')) WHERE id=1"#, [])?;
         Ok(())
     }).await.unwrap();

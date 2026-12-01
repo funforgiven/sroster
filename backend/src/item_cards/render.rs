@@ -109,6 +109,8 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
     }
     let number = |value| count(value, locale);
     let rarity_value = |is_rare| if is_rare { text.rare } else { text.standard }.to_owned();
+    let model_rarity = item.facts.as_ref().and_then(|facts| facts.seal_grade.clone())
+        .or_else(|| rarity.map(rarity_value));
     let stats = [
         (text.kind, item.category.as_deref().map(|value| text.category(value).to_owned())),
         (text.model, item.model.map(|value| value.to_string())),
@@ -119,7 +121,7 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale, has_i
         (text.max_stack, item.facts.as_ref().and_then(|facts| facts.max_stack).map(|value| number(u64::from(value.get())))),
         (text.cash_item, item.facts.as_ref().and_then(|facts| facts.cash_item)
             .map(|value| if value { text.yes } else { text.no }.to_owned())),
-        (text.rarity, rarity.map(rarity_value)),
+        (text.rarity, model_rarity),
         (text.blue_options, item.blue_options.map(|value| number(u64::from(value)))),
         (text.gold_per_item, item.unit_gold.map(number)),
         (text.total_gold, item.total_gold.as_deref().and_then(|total| total.parse::<u64>().ok()).map(number)),
@@ -247,6 +249,21 @@ mod tests {
         let item: Item = serde_json::from_str(r#"{"name":"Potion","facts":{"rare":1}}"#).unwrap();
         let (picture, _) = svg(&item, None, Theme::Light, Locale::En, false);
         assert!(!picture.contains(">Rarity</text>"));
+    }
+
+    #[test]
+    fn pictures_show_the_seal_when_the_model_has_confirmed_rarity() {
+        let item: Item = serde_json::from_str(r#"{"name":"Dragon Blade","facts":{"rare":true,"seal_grade":"Legend & Special"}}"#).unwrap();
+        let (picture, _) = svg(&item, None, Theme::Dark, Locale::En, false);
+        assert!(picture.contains(">Legend &amp; Special</text>"));
+        for raw in [
+            r#"{"name":"Blade","facts":{"rare":false,"seal_grade":"Wrong seal"}}"#,
+            r#"{"name":"Blade","rare":true,"facts":{"seal_grade":"Wrong seal"}}"#,
+        ] {
+            let item: Item = serde_json::from_str(raw).unwrap();
+            let (picture, _) = svg(&item, None, Theme::Light, Locale::En, false);
+            assert!(!picture.contains("Wrong seal"));
+        }
     }
 
     #[test]

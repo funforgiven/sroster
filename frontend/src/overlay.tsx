@@ -74,6 +74,7 @@ interface Frame {
     attributes?: string[];
     stat_rolls?: EquipmentRolls;
     stat_values?: EquipmentRanges;
+    seal_grade?: string;
   }[];
   sample_expires_at?: number | null;
   drop_expires_at?: number | null;
@@ -229,6 +230,7 @@ function Output({ frame, token }: { frame: Frame; token?: string }) {
               {d.icon && <DropIcon icon={d.icon} token={token} />}
               <strong>{d.item ?? (d.rare ? "Rare drop" : "Item drop")}</strong>
             </div>
+            {d.seal_grade && <div className="stream-drop-options">{d.seal_grade}</div>}
             {d.stat_rolls && <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0" aria-label={itemText(d.stat_values ? "equipmentValues" : "rolledStats")}>
               {formattedEquipmentInstance(d.stat_rolls, d.stat_values, locale).map(({ key, value }) =>
                 <li key={key}>{stat(key)} · {value}</li>)}

@@ -348,13 +348,15 @@ fn data(
             let include_unclassified = settings.drop_filter.includes(false, false);
             let include_blue = settings.drop_filter.includes(false, true);
             let mut q = db.prepare(
-                "SELECT id,at,rare,label,blue_options,amount,blue_attributes,stat_rolls,stat_values FROM (
+                "SELECT id,at,rare,label,blue_options,amount,blue_attributes,stat_rolls,stat_values,seal_grade FROM (
                     SELECT e.id,e.at,e.label,e.amount,
                         e.kind='rare_drop' OR coalesce(json_type(d.facts,'$.rare')='true',0) AS rare,
                         json_extract(d.facts,'$.blue_options') AS blue_options,
                         json_extract(d.facts,'$.blue_attributes') AS blue_attributes,
                         json_extract(d.facts,'$.stat_rolls') AS stat_rolls,
-                        json_extract(d.facts,'$.stat_values') AS stat_values
+                        json_extract(d.facts,'$.stat_values') AS stat_values,
+                        CASE WHEN json_type(d.facts,'$.rare')='true' AND json_type(d.facts,'$.seal_grade')='text'
+                            THEN json_extract(d.facts,'$.seal_grade') END AS seal_grade
                     FROM character_events e LEFT JOIN drop_items d ON d.event=e.id
                     WHERE e.character=?1 AND e.account IS ?2 AND e.at>=?3
                       AND e.id>?4 AND e.kind IN ('drop','rare_drop')
@@ -364,6 +366,9 @@ fn data(
                 let at: i64 = r.get(1)?;
                 let item: Option<String> = r.get(3)?;
                 let mut card = json!({"name":display,"at":at,"rare":r.get::<_,bool>(2)?,"item":item});
+                if let Some(grade) = r.get::<_, Option<String>>(9)?.filter(|grade| crate::telemetry::label(grade, 48)) {
+                    card["seal_grade"] = json!(grade.trim());
+                }
                 if let Some(count) = r.get::<_, Option<u8>>(4)? {
                     card["blue_options"] = json!(count);
                 }
