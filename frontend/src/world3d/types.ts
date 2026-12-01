@@ -293,6 +293,14 @@ export interface WaterBlock3d {
   height: number;
 }
 
+export interface TerrainSurface3d {
+  jpeg: string;
+  edge: number;
+  tile_count: number;
+  missing_tile_count: number;
+  baked_light: boolean;
+}
+
 export interface PlacedObject3d {
   asset_id: number;
   uid: number;
@@ -351,6 +359,7 @@ export interface Region3dBundle {
   textures?: number[];
   brightness?: number[];
   tile_refs?: Record<string, string>;
+  terrain?: { texture_scales?: number[]; surface?: TerrainSurface3d };
   lightmap?: string | null;
   water?: WaterBlock3d[];
   objects?: PlacedObject3d[];

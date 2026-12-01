@@ -19,13 +19,12 @@ from route_objects import client_path, read_index, read_text, reference_cursor
 MAP_M_SIGNATURE = b"JMXVMAPM1000"
 MAP_T_SIGNATURE = b"JMXVMAPT1001"
 MAP_O2_SIGNATURE = b"JMXVMAPO1001"
-TILE2D_SIGNATURE = "JMXVTI2D1000"
+TILE2D_SIGNATURE = "JMXV2DTI1001"
 BMS_SIGNATURE = b"JMXVBMS 0110"
 BSR_SIGNATURE = b"JMXVRES 0109"
 BMT_SIGNATURE = b"JMXVBMT 0102"
 BSK_SIGNATURE = b"JMXVBSK 0101"
 BAN_SIGNATURE = b"JMXVBAN 0102"
-DDJ_SIGNATURE = b"JMXVDDJ 1000"
 
 MAP_BLOCKS_PER_AXIS = 6
 MAP_BLOCK_COUNT = MAP_BLOCKS_PER_AXIS * MAP_BLOCKS_PER_AXIS
@@ -45,7 +44,9 @@ U16 = Struct("<H")
 U32 = Struct("<I")
 F32 = Struct("<f")
 MAP_VERTEX = Struct("<fHB")
-MAP_WATER = Struct("<BBf")
+MAP_WATER = Struct("<bBf")
+MAP_T_TEXTURE = Struct("<II")
+MAP_T_TEXTURE_2D = 3
 MAP_O2_RECORD = Struct("<IfffhfHHBBH")
 BMS_HEADER = Struct("<12I")
 BMS_VERTEX = Struct("<8f")
@@ -60,7 +61,7 @@ BSK_TRANSFORM = Struct("<4f3f")
 BAN_QUAT = Struct("<4f")
 BAN_VEC3 = Struct("<3f")
 
-TILE2D_ROW = re.compile(r'\s*([0-9]+)\s+0x[0-9a-fA-F]{1,8}\s+"([^"]+)"\s+"([^"]+)"\s*')
+TILE2D_ROW = re.compile(r'\s*([0-9]+)\s+0[xX][0-9a-fA-F]{1,8}\s+"[^"]*"\s+"([^"]+)".*')
 
 
 def _finite(values) -> bool:
@@ -77,14 +78,15 @@ def decode_tile2d_ifo(raw: bytes) -> dict[int, str]:
         if not line.strip():
             continue
         match = TILE2D_ROW.fullmatch(line)
-        if not match:
-            parts = line.split('"')
-            if len(parts) >= 4 and parts[0].strip().split()[0].isdecimal():
-                idx = int(parts[0].strip().split()[0])
-                tiles[idx] = client_path(parts[3]).as_posix()
+        if not match or len(match[1]) > 5:
             continue
         idx = int(match[1])
-        tiles[idx] = client_path(match[3]).as_posix()
+        try:
+            filename = client_path(match[2])
+        except ValueError:
+            continue
+        if idx <= 0x03FF and len(filename.parts) == 1 and filename.suffix == ".ddj":
+            tiles.setdefault(idx, (PurePosixPath("tile2d") / filename).as_posix())
     return tiles
 
 
@@ -96,6 +98,7 @@ def decode_map_m(raw: bytes) -> dict:
 
     heights = [0.0] * (MAP_SECTOR_VERTS_AXIS * MAP_SECTOR_VERTS_AXIS)
     textures = [0] * (MAP_SECTOR_VERTS_AXIS * MAP_SECTOR_VERTS_AXIS)
+    texture_scales = [0] * (MAP_SECTOR_VERTS_AXIS * MAP_SECTOR_VERTS_AXIS)
     brightness = [255] * (MAP_SECTOR_VERTS_AXIS * MAP_SECTOR_VERTS_AXIS)
     water_blocks = []
 
@@ -115,9 +118,10 @@ def decode_map_m(raw: bytes) -> dict:
                     gi = gy * MAP_SECTOR_VERTS_AXIS + gx
                     heights[gi] = round(h, 3)
                     textures[gi] = tex & 0x03FF
+                    texture_scales[gi] = tex >> 10
                     brightness[gi] = lum
             water_type, wave_type, water_height = cursor.read(MAP_WATER)
-            if water_type != 0 and math.isfinite(water_height):
+            if water_type >= 0 and math.isfinite(water_height):
                 water_blocks.append({
                     "bx": bx,
                     "by": by,
@@ -133,31 +137,23 @@ def decode_map_m(raw: bytes) -> dict:
         "sector_size": MAP_SECTOR_SIZE,
         "heights": heights,
         "textures": textures,
+        "texture_scales": texture_scales,
         "brightness": brightness,
         "water": water_blocks,
     }
 
 
-def decode_map_t(raw: bytes) -> dict:
-    """Decode JMXVMAPT1001 sector lightmap texture payload and per-tile lighting bytes."""
-    if len(raw) < 28 or raw[:12] != MAP_T_SIGNATURE:
+def decode_map_t(raw: bytes) -> bytes:
+    """Read the embedded DDS following the native per-tile shadow grid."""
+    header_at = len(MAP_T_SIGNATURE) + MAP_SECTOR_TILES_AXIS ** 2
+    if len(raw) < header_at + MAP_T_TEXTURE.size or raw[:12] != MAP_T_SIGNATURE:
         raise ValueError("unsupported JMXVMAPT1001 terrain texture file")
-    # Locate embedded JMXVDDJ header if present
-    ddj_pos = raw.find(DDJ_SIGNATURE, 12)
-    lightmap_ddj = None
-    if ddj_pos != -1 and ddj_pos + 20 < len(raw):
-        size_val = U32.unpack_from(raw, ddj_pos + 12)[0]
-        if 20 <= size_val <= len(raw) - ddj_pos:
-            lightmap_ddj = raw[ddj_pos : ddj_pos + size_val]
-        else:
-            # Remaining payload until the 9216-byte trailing tile light grid
-            tail_start = max(ddj_pos + 20, len(raw) - 9216)
-            lightmap_ddj = raw[ddj_pos:tail_start]
-    return {
-        "signature": "JMXVMAPT1001",
-        "byte_length": len(raw),
-        "lightmap_ddj": lightmap_ddj,
-    }
+    length, kind = MAP_T_TEXTURE.unpack_from(raw, header_at)
+    start = header_at + MAP_T_TEXTURE.size
+    end = header_at + length
+    if kind != MAP_T_TEXTURE_2D or not start + 128 <= end <= len(raw) or raw[start:start + 4] != b"DDS ":
+        raise ValueError("invalid JMXVMAPT1001 lightmap payload")
+    return raw[start:end]
 
 
 def decode_map_o2(raw: bytes) -> list[dict]:
@@ -605,6 +601,8 @@ def build_outdoor_region_bundle(
     lightmap_key: str | None = None,
     navmesh_heights: list[float] | None = None,
     read_scenery_asset: Callable[[PurePosixPath, int], bytes] | None = None,
+    read_map_asset: Callable[[PurePosixPath, int], bytes] | None = None,
+    lightmap_dds: bytes | None = None,
 ) -> dict:
     """Assemble a compact outdoor 3D region bundle ready for Three.js consumption."""
     sx = region & 0xFF
@@ -653,7 +651,16 @@ def build_outdoor_region_bundle(
         "lightmap": lightmap_key,
         "water": water,
         "objects": objects,
+        "terrain": {},
     }
+    if map_m is not None:
+        bundle["terrain"]["texture_scales"] = map_m["texture_scales"]
+        if read_map_asset is not None and tile_refs:
+            from world3d_terrain import bake_surface
+
+            surface = bake_surface(grid_size, textures, tile_refs, read_map_asset, lightmap_dds)
+            if surface is not None:
+                bundle["terrain"]["surface"] = surface
     if read_scenery_asset is not None and map_o2 is not None:
         bundle["scenery"] = _outdoor_scenery(bundle, read_scenery_asset)
     return bundle

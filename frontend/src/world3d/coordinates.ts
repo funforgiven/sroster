@@ -1,4 +1,4 @@
-import type { PlacedObject3d, Region3dBundle } from "./types";
+import type { PlacedObject3d, Region3dBundle, WaterBlock3d } from "./types";
 
 export const SECTOR_WORLD_UNITS = 192.0;
 export const X_ORIGIN = 135.0;
@@ -56,6 +56,17 @@ export function placedObjectPosition(object: PlacedObject3d, region: number, anc
     y: origin.y + object.y * NATIVE_TO_WORLD,
     z: object.z * NATIVE_TO_WORLD,
   }, anchor);
+}
+
+export function terrainPlaneAt(bundle: Region3dBundle | null, worldX: number, worldY: number): WaterBlock3d | undefined {
+  if (bundle?.area !== "outdoor" || !bundle.water?.length) return undefined;
+  const origin = sectorOrigin(bundle.region);
+  const blockWidth = SECTOR_WORLD_UNITS / 6;
+  const x = Math.floor((worldX - origin.x) / blockWidth);
+  const y = Math.floor((worldY - origin.y) / blockWidth);
+  if (x < 0 || y < 0 || x >= 6 || y >= 6) return undefined;
+  return bundle.water.find((plane) => plane.bx === x && plane.by === y
+    && (plane.water_type === 0 || plane.water_type === 1) && Number.isFinite(plane.height));
 }
 
 export function neighborRegions(region: number, range: 1 | 2 | 3 | 4 | 5): number[] {

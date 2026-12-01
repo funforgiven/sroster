@@ -39,6 +39,7 @@ from silkroad_3d import (
     decode_map_t,
     decode_tile2d_ifo,
 )
+from world3d_terrain import bake_surface
 
 
 def _pack_text(value: str) -> bytes:
@@ -46,14 +47,26 @@ def _pack_text(value: str) -> bytes:
     return struct.pack("<I", len(raw)) + raw
 
 
+def _dds(color):
+    texture = io.BytesIO()
+    Image.new("RGBA", (8, 8), color).save(texture, format="DDS")
+    return texture.getvalue()
+
+
+def _ddj(color):
+    dds = _dds(color)
+    return DDJ_HEADER + struct.pack("<II", len(dds), 0) + dds
+
+
 def _make_map_m() -> bytes:
     buf = bytearray(MAP_M_SIGNATURE)
     for b in range(MAP_BLOCK_COUNT):
         block = bytearray(b"BLK000")
         for v in range(17 * 17):
-            block.extend(MAP_VERTEX.pack(float(b + (v % 17)), (b % 4), 200))
-        water_type = 1 if b == 0 else 0
-        block.extend(MAP_WATER.pack(water_type, 2 if water_type else 0, 12.5 if water_type else 0.0))
+            packed_tile = (b % 4) | (16 << 10 if b == 0 and v == 1 else 0)
+            block.extend(MAP_VERTEX.pack(float(b + (v % 17)), packed_tile, 200))
+        water_type = b if b < 2 else -1
+        block.extend(MAP_WATER.pack(water_type, 2, 12.5 if water_type >= 0 else 0.0))
         block.extend(bytes(MAP_BLOCK_BYTES - len(block)))
         assert len(block) == MAP_BLOCK_BYTES
         buf.extend(block)
@@ -110,8 +123,10 @@ class Silkroad3dDecoderTests(unittest.TestCase):
         decoded_m = decode_map_m(raw_m)
         self.assertEqual(decoded_m["grid_size"], MAP_SECTOR_VERTS_AXIS)
         self.assertEqual(len(decoded_m["heights"]), MAP_SECTOR_VERTS_AXIS * MAP_SECTOR_VERTS_AXIS)
-        self.assertEqual(len(decoded_m["water"]), 1)
+        self.assertEqual([plane["water_type"] for plane in decoded_m["water"]], [0, 1])
         self.assertEqual(decoded_m["water"][0]["height"], 12.5)
+        self.assertEqual(decoded_m["textures"][1], 0)
+        self.assertEqual(decoded_m["texture_scales"][1], 16)
 
         placements = decode_map_o2(_make_map_o2())
         self.assertEqual(len(placements), 2)
@@ -122,8 +137,12 @@ class Silkroad3dDecoderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_map_o2(_make_map_o2()[:-1])
 
-        tiles = decode_tile2d_ifo(b'JMXVTI2D1000\n2\n0 0x0 "grass" "tile2d/grass_01.ddj"\n1 0x0 "rock" "tile2d/rock_01.ddj"\n')
+        tiles = decode_tile2d_ifo(
+            b'JMXV2DTI1001\n3\n0 0x0 "grass" "Grass_01.DDJ" {230, 4}\n'
+            b'1 0x0 "rock" "rock_01.ddj"\n2 0x0 "escape" "../outside.ddj"\n'
+        )
         self.assertEqual(tiles[0], "tile2d/grass_01.ddj")
+        self.assertNotIn(2, tiles)
 
         bundle = build_outdoor_region_bundle(
             0x4A3A,
@@ -136,12 +155,38 @@ class Silkroad3dDecoderTests(unittest.TestCase):
         self.assertEqual(bundle["sector_x"], 0x3A)
         self.assertEqual(bundle["sector_y"], 0x4A)
         self.assertEqual(bundle["objects"][0]["resource"], "res/bldg/gate.bsr")
+        self.assertNotIn("surface", bundle["terrain"])
 
     def test_decode_map_t(self):
-        raw_t = MAP_T_SIGNATURE + b"\x00" * 16 + b"JMXVDDJ 1000" + struct.pack("<I", 28) + b"0123456789ab" + b"\x00" * 9216
-        decoded = decode_map_t(raw_t)
-        self.assertIsNotNone(decoded["lightmap_ddj"])
-        self.assertTrue(decoded["lightmap_ddj"].startswith(b"JMXVDDJ 1000"))
+        dds = _dds((100, 100, 100, 255))
+        raw_t = MAP_T_SIGNATURE + bytes(96 * 96) + struct.pack("<II", len(dds) + 8, 3) + dds
+        self.assertEqual(decode_map_t(raw_t), dds)
+        with self.assertRaises(ValueError):
+            decode_map_t(raw_t[:-1])
+
+    def test_terrain_bake_blends_native_corners_and_applies_lightmap(self):
+        files = {
+            "tile2d/red.ddj": _ddj((240, 10, 14, 255)),
+            "tile2d/blue.ddj": _ddj((6, 9, 243, 255)),
+        }
+        refs = {"0": "tile2d/red.ddj", "1": "tile2d/blue.ddj"}
+
+        def read_file(path, _limit):
+            return files[path.as_posix()]
+
+        source = (2, [0, 1, 0, 1], refs, read_file)
+        unlit = bake_surface(*source)
+        lit = bake_surface(*source, lightmap_dds=_dds((32, 32, 32, 255)))
+        self.assertEqual((lit["edge"], lit["tile_count"], lit["missing_tile_count"]), (16, 2, 0))
+        self.assertTrue(lit["baked_light"])
+        with Image.open(io.BytesIO(base64.b64decode(unlit["jpeg"]))) as image:
+            left, center, right = (image.getpixel((x, 8)) for x in (0, 8, 15))
+            self.assertGreater(left[0], right[0] + 140)
+            self.assertGreater(right[2], left[2] + 140)
+            self.assertGreater(center[0], 75)
+            self.assertGreater(center[2], 75)
+        with Image.open(io.BytesIO(base64.b64decode(lit["jpeg"]))) as image:
+            self.assertLess(image.getpixel((0, 8))[0], left[0] - 60)
 
     def test_decode_bms_render_mesh(self):
         header_end = 12 + 48
@@ -195,10 +240,20 @@ class Silkroad3dDecoderTests(unittest.TestCase):
             (map_dir / "74").mkdir(parents=True)
             (map_dir / "74" / "58.m").write_bytes(_make_map_m())
             (map_dir / "74" / "58.o2").write_bytes(_make_map_o2())
+            lightmap = _dds((90, 90, 90, 255))
+            (map_dir / "74/58.t").write_bytes(MAP_T_SIGNATURE + bytes(96 * 96) + struct.pack("<II", len(lightmap) + 8, 3) + lightmap)
+            (map_dir / "tile2d.ifo").write_bytes(b'JMXV2DTI1001\n1\n0 0x0 "grass" "GRASS.ddj"\n')
+            (map_dir / "Tile2D").mkdir()
+            (map_dir / "Tile2D" / "Grass.ddj").write_bytes(_ddj((23, 128, 42, 255)))
             dest = root / "out" / "Legion"
             summary = import_outdoor_regions(map_dir, None, dest, [0x4A3A])
             self.assertEqual(summary["outdoor_regions"], 1)
-            self.assertTrue((dest / "region" / "region-0x4a3a.json").is_file())
+            self.assertEqual(summary["lightmaps"], 1)
+            bundle = json.loads((dest / "region/region-0x4a3a.json").read_text())
+            surface = bundle["terrain"]["surface"]
+            self.assertEqual((surface["edge"], surface["tile_count"], surface["missing_tile_count"]), (1536, 1, 3))
+            self.assertTrue(surface["baked_light"])
+            self.assertTrue((dest / "texture/lightmap-74-58.png").is_file())
 
     def test_import_native_scenery_from_only_the_placed_resources(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -206,9 +261,6 @@ class Silkroad3dDecoderTests(unittest.TestCase):
             map_dir = root / "map"
             data = root / "data"
             dest = root / "out" / "Legion"
-            texture = io.BytesIO()
-            Image.new("RGBA", (8, 8), (24, 166, 42, 128)).save(texture, format="DDS")
-            dds = texture.getvalue()
             fixture = {
                 map_dir / "74/58.m": _make_map_m(),
                 map_dir / "74/58.o2": _make_map_o2(),
@@ -216,7 +268,7 @@ class Silkroad3dDecoderTests(unittest.TestCase):
                 data / "res/gate.cpd": b"JMXVCPD 0101" + struct.pack("<III", 0, 20, 1) + _pack_text("res/gate.bsr"),
                 data / "res/Gate.BSR": _make_bsr("prim/mesh/gate.bms", "prim/mesh/invalid.bms"),
                 data / "prim/mtrl/gate.bmt": _make_bmt(),
-                data / "prim/mtrl/gate.ddj": DDJ_HEADER + struct.pack("<II", len(dds), 0) + dds,
+                data / "prim/mtrl/gate.ddj": _ddj((24, 166, 42, 128)),
                 data / "prim/mesh/gate.bms": _make_static_mesh(),
                 data / "prim/mesh/invalid.bms": _make_static_mesh()[:-2] + b"\xff\xff",
             }

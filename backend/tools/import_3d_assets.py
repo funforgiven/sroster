@@ -7,7 +7,7 @@ import json
 from pathlib import Path, PurePosixPath
 import sys
 
-from client_textures import png_from_ddj_bytes
+from client_textures import png_from_dds_bytes
 from route_dungeon import decode_dungeon, dungeon_paths
 from route_objects import ObjectCatalog, bounded_read, read_index
 from route_terrain import decode_section
@@ -39,9 +39,16 @@ def import_outdoor_regions(
     regions: list[int] | None = None,
 ) -> dict:
     tile_catalog = {}
+    map_assets = ObjectCatalog(map_root)
     tile_ifo = map_root / "tile2d.ifo"
     if tile_ifo.is_file():
-        tile_catalog = decode_tile2d_ifo(tile_ifo.read_bytes())
+        try:
+            tile_catalog = decode_tile2d_ifo(bounded_read(tile_ifo, 2 * 1024 * 1024))
+        except ValueError:
+            pass
+
+    def read_map_asset(path, limit):
+        return bounded_read(map_assets.asset_path(path), limit)
 
     object_index = {}
     obj_ifo = map_root / "object.ifo"
@@ -88,18 +95,18 @@ def import_outdoor_regions(
             map_o2 = []
         t_file = m_file.with_suffix(".t")
         lightmap_key = None
+        lightmap_dds = None
         if t_file.is_file():
             try:
-                map_t = decode_map_t(t_file.read_bytes())
-                if map_t["lightmap_ddj"]:
-                    png = png_from_ddj_bytes(map_t["lightmap_ddj"], max_edge=512, max_bytes=512 * 1024, square=False)
-                    lm_key = f"lightmap-{sy}-{sx}"
-                    lm_path = dest_root / "texture" / f"{lm_key}.png"
-                    lm_path.parent.mkdir(parents=True, exist_ok=True)
-                    lm_path.write_bytes(png)
-                    lightmap_key = lm_key
-                    exported_lightmaps += 1
-            except ValueError:
+                lightmap_dds = decode_map_t(bounded_read(t_file, 1024 * 1024))
+                png = png_from_dds_bytes(lightmap_dds, max_edge=512, max_bytes=512 * 1024)
+                lm_key = f"lightmap-{sy}-{sx}"
+                lm_path = dest_root / "texture" / f"{lm_key}.png"
+                lm_path.parent.mkdir(parents=True, exist_ok=True)
+                lm_path.write_bytes(png)
+                lightmap_key = lm_key
+                exported_lightmaps += 1
+            except (OSError, ValueError):
                 pass
         bundle = build_outdoor_region_bundle(
             reg,
@@ -109,6 +116,8 @@ def import_outdoor_regions(
             object_index=object_index,
             lightmap_key=lightmap_key,
             read_scenery_asset=read_asset if assets is not None else None,
+            read_map_asset=read_map_asset,
+            lightmap_dds=lightmap_dds,
         )
         _write_json(dest_root / "region" / f"region-0x{reg:04x}.json", bundle)
         exported_regions += 1

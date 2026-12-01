@@ -6,7 +6,9 @@ import {
   proceduralGroundHeight,
   sampleRegionHeight,
   sectorOrigin,
+  terrainPlaneAt,
 } from "./coordinates";
+import { terrainSurfaceUrl } from "./terrain-surface";
 import type { Region3dBundle, Scene3dSnapshot, Viewer3dSettings } from "./types";
 
 function createGroundDetailTexture(detail: "low" | "middle" | "high"): THREE.CanvasTexture {
@@ -76,6 +78,9 @@ export class TerrainSystem {
   private groundMesh: THREE.Mesh | null = null;
   private groundMaterial: THREE.MeshStandardMaterial | null = null;
   private groundTexture: THREE.CanvasTexture | null = null;
+  private surfaceColors: ImageData | null = null;
+  private textureFiltering = true;
+  private textureAnisotropy = 1;
   private waterGroup = new THREE.Group();
   private waterUniforms = {
     uTime: { value: 0 },
@@ -99,8 +104,21 @@ export class TerrainSystem {
     if (this.activeRegion !== null && isCaveRegion(this.activeRegion)) {
       return 0;
     }
-    const worldH = sampleRegionHeight(this.activeBundle, worldX, worldY, this.anchor.z);
+    let worldH = sampleRegionHeight(this.activeBundle, worldX, worldY, this.anchor.z);
+    const plane = terrainPlaneAt(this.activeBundle, worldX, worldY);
+    if (plane?.water_type === 1) worldH = Math.max(worldH, plane.height * NATIVE_TO_WORLD);
     return worldH - this.anchor.z;
+  }
+
+  sampleSurfaceColor(worldX: number, worldY: number): [number, number, number] | null {
+    const colors = this.surfaceColors;
+    if (!colors || this.activeBundle?.area !== "outdoor") return null;
+    const origin = sectorOrigin(this.activeBundle.region);
+    const u = (worldX - origin.x) / SECTOR_WORLD_UNITS;
+    const v = (worldY - origin.y) / SECTOR_WORLD_UNITS;
+    if (u < 0 || v < 0 || u >= 1 || v >= 1) return null;
+    const at = (Math.floor(v * colors.height) * colors.width + Math.floor(u * colors.width)) * 4;
+    return [colors.data[at], colors.data[at + 1], colors.data[at + 2]];
   }
 
   sync(
@@ -163,18 +181,14 @@ export class TerrainSystem {
       const h = sampleRegionHeight(bundle, wx, wy, this.anchor.z) - this.anchor.z;
       pos.setY(i, h);
 
-      // Rich Silkroad biome vertex coloring (meadow grass, sandstone trails, highland rock)
-      const roadFactor = Math.exp(-Math.pow((Math.sin(wx * 0.015) * 14 - (wy - this.anchor.y) * 0.35) / 7, 2));
-      const slopeShade = THREE.MathUtils.clamp((h + 2.5) / 6.5, 0, 1);
-      color.setHex(0x6e8554); // lush valley grass
-      color.lerp(new THREE.Color(0x9a8966), slopeShade * 0.65); // highland earth/rock
-      color.lerp(new THREE.Color(0xb89d72), roadFactor * 0.65); // caravan sandstone road
-      if (bundle?.brightness && bundle.grid_size) {
-        const g = bundle.grid_size;
-        const gx = Math.min(g - 1, Math.max(0, Math.round(((wx - (origin?.x ?? 0)) / SECTOR_WORLD_UNITS) * (g - 1))));
-        const gy = Math.min(g - 1, Math.max(0, Math.round(((wy - (origin?.y ?? 0)) / SECTOR_WORLD_UNITS) * (g - 1))));
-        const lum = (bundle.brightness[gy * g + gx] ?? 220) / 255;
-        color.multiplyScalar(0.55 + lum * 0.55);
+      color.setHex(0x9f9f9f);
+      if (!origin) {
+        const road = Math.sin(wx * 0.015) * 14 - (wy - this.anchor.y) * 0.35;
+        const roadFactor = Math.exp(-Math.pow(road / 7, 2));
+        const slopeShade = THREE.MathUtils.clamp((h + 2.5) / 6.5, 0, 1);
+        color.setHex(0x6e8554);
+        color.lerp(new THREE.Color(0x9a8966), slopeShade * 0.65);
+        color.lerp(new THREE.Color(0xb89d72), roadFactor * 0.65);
       }
       colors[i * 3] = color.r;
       colors[i * 3 + 1] = color.g;
@@ -184,22 +198,58 @@ export class TerrainSystem {
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
-    this.groundTexture = createGroundDetailTexture(settings.texture_detail);
-    this.groundMaterial = new THREE.MeshStandardMaterial({
+    this.groundTexture = origin ? null : createGroundDetailTexture(settings.texture_detail);
+    const groundMaterial = new THREE.MeshStandardMaterial({
       map: this.groundTexture,
       vertexColors: true,
       roughness: 0.92,
       metalness: 0.02,
     });
-    this.groundMesh = new THREE.Mesh(geo, this.groundMaterial);
+    this.groundMaterial = groundMaterial;
+    this.groundMesh = new THREE.Mesh(geo, groundMaterial);
     this.groundMesh.position.set(offsetX, 0, offsetZ);
     this.groundMesh.receiveShadow = true;
     this.groundMesh.userData.pick = { kind: "ground" };
     this.group.add(this.groundMesh);
     this.walkables.push(this.groundMesh);
 
-    // Build water planes from native .m blocks or a scenic Silkroad oasis pool
-    const waterMat = new THREE.ShaderMaterial({
+    const surface = bundle?.terrain?.surface;
+    const surfaceUrl = origin && surface ? terrainSurfaceUrl(surface) : null;
+    if (surface && surfaceUrl) {
+      const image = new Image();
+      const limit = settings.texture_detail === "low" ? 384 : settings.texture_detail === "middle" ? 768 : 1536;
+      image.onload = () => {
+        if (this.groundMaterial !== groundMaterial || image.naturalWidth !== surface.edge || image.naturalHeight !== surface.edge) return;
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = Math.min(limit, surface.edge);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const texture = new THREE.CanvasTexture(canvas);
+        // The baked image's top row is local y=0. The plane's UVs already increase with world y.
+        texture.flipY = false;
+        texture.colorSpace = THREE.SRGBColorSpace;
+        this.groundTexture = texture;
+        this.applyGroundFiltering();
+        groundMaterial.map = texture;
+        groundMaterial.vertexColors = false;
+        groundMaterial.needsUpdate = true;
+
+        const sample = document.createElement("canvas");
+        sample.width = sample.height = 96;
+        const sampleCtx = sample.getContext("2d", { willReadFrequently: true });
+        if (sampleCtx) {
+          sampleCtx.drawImage(image, 0, 0, 96, 96);
+          this.surfaceColors = sampleCtx.getImageData(0, 0, 96, 96);
+        }
+      };
+      image.src = surfaceUrl;
+    }
+
+    const planes = origin ? bundle?.water?.filter((plane) =>
+      (plane.water_type === 0 || plane.water_type === 1) && Number.isFinite(plane.height)) ?? [] : [];
+    if (origin && planes.length === 0) return;
+    const waterMat = (!origin || planes.some((plane) => plane.water_type === 0)) ? new THREE.ShaderMaterial({
       transparent: true,
       uniforms: {
         uTime: this.waterUniforms.uTime,
@@ -238,21 +288,31 @@ export class TerrainSystem {
           gl_FragColor = vec4(col, 0.78);
         }
       `,
-    });
+    }) : null;
+    const iceMat = planes.some((plane) => plane.water_type === 1)
+      ? new THREE.MeshStandardMaterial({ color: 0xb3d2de, roughness: 0.38 }) : null;
 
-    if (bundle?.water && bundle.water.length > 0 && origin) {
+    if (origin) {
       const blockSize = SECTOR_WORLD_UNITS / 6;
-      for (const wb of bundle.water) {
-        const wGeo = new THREE.PlaneGeometry(blockSize, blockSize, 12, 12);
+      for (const wb of planes) {
+        const ice = wb.water_type === 1;
+        const material = ice ? iceMat : waterMat;
+        if (!material) continue;
+        const segments = ice ? 1 : 12;
+        const wGeo = new THREE.PlaneGeometry(blockSize, blockSize, segments, segments);
         wGeo.rotateX(-Math.PI / 2);
-        const mesh = new THREE.Mesh(wGeo, waterMat);
+        const mesh = new THREE.Mesh(wGeo, material);
         const wx = origin.x + (wb.bx + 0.5) * blockSize;
         const wy = origin.y + (wb.by + 0.5) * blockSize;
         mesh.position.set(wx - this.anchor.x, wb.height * NATIVE_TO_WORLD - this.anchor.z, -(wy - this.anchor.y));
         this.waterGroup.add(mesh);
+        if (ice) {
+          mesh.receiveShadow = true;
+          mesh.userData.pick = { kind: "ground" };
+          this.walkables.push(mesh);
+        }
       }
-    } else if (!isCaveRegion(region)) {
-      // Subtle scenic oasis water pond off to the flank of the valley so Water Detail / Reflection are visibly verifiable
+    } else if (waterMat && !isCaveRegion(region)) {
       const pondGeo = new THREE.CircleGeometry(14, 28);
       pondGeo.rotateX(-Math.PI / 2);
       const pond = new THREE.Mesh(pondGeo, waterMat);
@@ -349,24 +409,26 @@ export class TerrainSystem {
   }
 
   private applyTextureSettings(settings: Viewer3dSettings, maxAnisotropy: number) {
-    if (this.groundTexture) {
-      const aniso = !settings.texture_filtering
-        ? 1
-        : settings.sharper_ground_textures
-          ? Math.min(16, maxAnisotropy)
-          : Math.min(4, maxAnisotropy);
-      this.groundTexture.anisotropy = aniso;
-      this.groundTexture.minFilter = settings.texture_filtering
-        ? THREE.LinearMipmapLinearFilter
-        : THREE.NearestFilter;
-      this.groundTexture.magFilter = settings.texture_filtering
-        ? THREE.LinearFilter
-        : THREE.NearestFilter;
-      this.groundTexture.needsUpdate = true;
-    }
+    this.textureFiltering = settings.texture_filtering;
+    this.textureAnisotropy = this.textureFiltering
+      ? Math.min(settings.sharper_ground_textures ? 16 : 4, maxAnisotropy) : 1;
+    this.applyGroundFiltering();
     this.waterUniforms.uDetail.value =
       settings.water_detail === "low" ? 0.35 : settings.water_detail === "middle" ? 1.0 : 1.8;
     this.waterUniforms.uReflect.value = settings.water_reflection ? 1.0 : 0.0;
+  }
+
+  private applyGroundFiltering() {
+    const texture = this.groundTexture;
+    if (!texture) return;
+    const min = this.textureFiltering ? THREE.LinearMipmapLinearFilter : THREE.NearestFilter;
+    const mag = this.textureFiltering ? THREE.LinearFilter : THREE.NearestFilter;
+    if (texture.anisotropy !== this.textureAnisotropy || texture.minFilter !== min || texture.magFilter !== mag) {
+      texture.anisotropy = this.textureAnisotropy;
+      texture.minFilter = min;
+      texture.magFilter = mag;
+      texture.needsUpdate = true;
+    }
   }
 
   tick(dt: number, settings: Viewer3dSettings) {
@@ -377,6 +439,7 @@ export class TerrainSystem {
 
   private clearGeometry() {
     this.walkables.length = 0;
+    this.surfaceColors = null;
     if (this.groundMesh) {
       this.group.remove(this.groundMesh);
       this.groundMesh.geometry.dispose();

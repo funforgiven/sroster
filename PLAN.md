@@ -112,6 +112,14 @@ The prepared importer and publisher now use those native references to package g
 
 Written cases cover the final placement group, duplicate entries, overlapping UIDs across sectors, a CPD with multiple BSR mesh references, an out-of-range face, deduplicated geometry, texture alpha, and native WebGL placement. During final verification, rebuild the worker and compare the Blade’s authorized cold scene with the running game and SROverseer. Include sector boundaries, foliage alpha, rotation of an asymmetric structure, failed texture fallback, prepared and discovered assets from the same client, and changing regions while the viewer remains open. Compare native actor models, cave geometry, terrain textures and advanced materials separately.
 
+#### Native outdoor ground and lightmaps — 2026-12-02
+
+Read-only inspection of Legion's installed `Map.pk2` found 719 rows under `JMXV2DTI1001` and resolved the sampled terrain files through its flat `Tile2D` folder. Sectors `0x61a8`, `0x61ce` and `0x5382` used 26, 12 and 3 tile IDs. All three had 512×512 DDS lightmaps at offset 9236, each with declared span 131208 and texture type 3. The first two sectors had two water blocks each and the third was dry. The observed upper texture bits included 0, 8, 16 and 24. [Outdoor format and transport](docs/api.md#first-open-consent-and-asset-provenance)
+
+The importer and worker now bake the terrain tile blend and optional lightmap into the private region. WebGL applies the selected texture detail, filtering and anisotropy. Canvas takes its ground colors from the same image. Native water, ice and dry blocks are distinguished by their signed type. Written cases cover catalog paths, packed texture fields, missing layers, color blends, shadow composition, JPEG dimensions and water/ice boundaries.
+
+During final verification, compare both asset paths in a fixed outdoor scene at different times and settings. Sample texture orientation along the positive world axes, tile transitions, the nonzero scale values, water and dry blocks, and a real ice sector. Verify fast reopens and changed-region cleanup. Neighbor-sector loading, native wave art and calibration of texture scaling and shadow intensity remain open.
+
 #### Premium and VIP warning preferences — 2026-12-01
 
 The reference’s 3-day warning persisted across a reload while In color stayed selected. Restoring one day also persisted. Sroster’s Features tab now saves Warn and Show independently under a separate account revision. It uses the observed one-day and In color choices as defaults and displays all five languages. Schema v93 adds a private preference table and the account export includes saved values. The Premium countdown uses these settings in roster and Overview. [Preference evidence](FEATURES.md#shell-roster-and-personalization) · [Warning preference API](docs/api.md#premium-and-vip-warning-preferences)

@@ -151,7 +151,7 @@ pub(crate) struct Scope {
 
 impl Scope {
     fn cache_key(&self, spec: &AssetSpec) -> String {
-        let namespace = if spec.outdoor_region() { "world3d-outdoor-v2" } else { "world3d" };
+        let namespace = if spec.outdoor_region() { "world3d-outdoor-v3" } else { "world3d" };
         auth::digest(&format!(
             "{namespace}:{}:{}:{}:{}:{}",
             self.owner,
@@ -383,7 +383,7 @@ fn blob_ttl(kind: AssetKind, region: u16, bytes: &[u8]) -> Option<i64> {
                     && data["region"].as_u64() == Some(u64::from(region))
                     && data["area"] == if region >= 0x8000 { "cave" } else { "outdoor" }
             ));
-            let legacy = kind == AssetKind::Region && region < 0x8000 && !data["scenery"].is_object();
+            let legacy = kind == AssetKind::Region && region < 0x8000 && !data["terrain"].is_object();
             valid.then_some(if legacy { LEGACY_OUTDOOR_CACHE_SECONDS } else { i64::MAX })
         }
     }
@@ -394,17 +394,19 @@ mod cache_tests {
     use super::*;
 
     #[test]
-    fn outdoor_scenery_supersedes_the_legacy_cache_without_moving_caves() {
+    fn native_terrain_supersedes_the_scenery_only_cache_without_moving_caves() {
         let scope = Scope { owner: 1, server: "Legion".into(), build: "client-build".into() };
         let outdoor = AssetSpec::region(0x61a8);
         let cave = AssetSpec::region(0x8001);
-        assert_ne!(scope.cache_key(&outdoor), auth::digest("world3d:1:Legion:client-build:region:region-0x61a8"));
+        assert_ne!(scope.cache_key(&outdoor), auth::digest("world3d-outdoor-v2:1:Legion:client-build:region:region-0x61a8"));
         assert_eq!(scope.cache_key(&cave), auth::digest("world3d:1:Legion:client-build:region:region-0x8001"));
 
         let mut bundle = json!({"format": "sroster-world3d-region", "version": 1, "region": 25000, "area": "outdoor"});
         let ttl = |bundle: &Value| blob_ttl(AssetKind::Region, 25000, &serde_json::to_vec(bundle).unwrap());
         assert_eq!(ttl(&bundle), Some(LEGACY_OUTDOOR_CACHE_SECONDS));
         bundle["scenery"] = json!({"models": {}, "textures": {}});
+        assert_eq!(ttl(&bundle), Some(LEGACY_OUTDOOR_CACHE_SECONDS));
+        bundle["terrain"] = json!({"texture_scales": []});
         assert_eq!(ttl(&bundle), Some(i64::MAX));
         bundle["region"] = json!(25001);
         assert_eq!(ttl(&bundle), None);

@@ -15,15 +15,43 @@ import {
   sampleRegionHeight,
   sceneToGame,
   sectorOrigin,
+  terrainPlaneAt,
 } from "../src/world3d/coordinates.ts";
 import { shouldShowNameplate } from "../src/world3d/nameplates.ts";
 import { addNativeScenery, sceneryGeometry } from "../src/world3d/scenery.ts";
+import { terrainSurfaceUrl } from "../src/world3d/terrain-surface.ts";
 import {
   applyGraphicQualityPreset,
   DEFAULT_VIEWER3D_SETTINGS,
   updateVideoDetail,
 } from "../src/world3d/settings.ts";
 import type { Region3dBundle } from "../src/world3d/types.ts";
+
+test("terrain image metadata matches the bounded JPEG frame before loading", () => {
+  const jpeg = Buffer.from("ffd8ffc0000b080010001001011100ffd9", "hex").toString("base64");
+  const surface = { jpeg, edge: 16, tile_count: 2, missing_tile_count: 0, baked_light: true };
+  assert.equal(terrainSurfaceUrl(surface), `data:image/jpeg;base64,${jpeg}`);
+  assert.equal(terrainSurfaceUrl({ ...surface, edge: 1537 }), null);
+  assert.equal(terrainSurfaceUrl({ ...surface, edge: 17 }), null);
+  assert.equal(terrainSurfaceUrl({ ...surface, jpeg: jpeg.slice(0, 8) }), null);
+});
+
+test("terrain planes use the native sector block, preserve water zero, and ignore legacy dry markers", () => {
+  const region = 0x61a8;
+  const origin = sectorOrigin(region);
+  const bundle: Region3dBundle = {
+    format: "sroster-world3d-region", version: 1, area: "outdoor", region,
+    water: [
+      { bx: 1, by: 2, water_type: 0, wave_type: 2, height: 15 },
+      { bx: 2, by: 2, water_type: 1, wave_type: 0, height: 18 },
+      { bx: 0, by: 0, water_type: 255, wave_type: 0, height: 0 },
+    ],
+  };
+  assert.equal(terrainPlaneAt(bundle, origin.x + 32, origin.y + 64)?.water_type, 0);
+  assert.equal(terrainPlaneAt(bundle, origin.x + 64, origin.y + 64)?.water_type, 1);
+  assert.equal(terrainPlaneAt(bundle, origin.x, origin.y), undefined);
+  assert.equal(terrainPlaneAt(bundle, origin.x + 192, origin.y + 64), undefined);
+});
 
 function sceneryTriangle() {
   const vertexFields = [

@@ -303,6 +303,7 @@ def extract(source, jobs):
 def extract_world3d(source, jobs):
     """Extract requested 3D regions, meshes, skeletons, animations, textures or effects from PK2 archives."""
     from pk2api import Pk2Stream
+    from client_textures import png_from_dds_bytes
     from route_dungeon import MAX_DUNGEON_BYTES, decode_dungeon, dungeon_paths
     from route_objects import MAX_ASSET_BYTES, client_path, read_index
     from route_terrain import decode_section
@@ -388,6 +389,9 @@ def extract_world3d(source, jobs):
         def read_scenery_asset(path, limit):
             return archive_bytes(native, path, limit)
 
+        def read_map_asset(path, limit):
+            return archive_bytes(map_pk2, path, limit)
+
         for job in jobs:
             if source["build"] != job.get("build"):
                 continue
@@ -410,6 +414,7 @@ def extract_world3d(source, jobs):
                         map_m = None
                         map_o2 = []
                         lightmap_key = None
+                        lightmap_dds = None
                         if map_pk2 is not None:
                             try:
                                 map_m = decode_map_m(archive_bytes(map_pk2, PurePosixPath(f"{sy}/{sx}.m"), 512 * 1024))
@@ -420,9 +425,8 @@ def extract_world3d(source, jobs):
                             except (FileNotFoundError, ValueError):
                                 map_o2 = []
                             try:
-                                map_t = decode_map_t(archive_bytes(map_pk2, PurePosixPath(f"{sy}/{sx}.t"), 1024 * 1024))
-                                if map_t["lightmap_ddj"]:
-                                    lightmap_key = f"lightmap-{sy}-{sx}"
+                                lightmap_dds = decode_map_t(read_map_asset(PurePosixPath(f"{sy}/{sx}.t"), 1024 * 1024))
+                                lightmap_key = f"lightmap-{sy}-{sx}"
                             except (FileNotFoundError, ValueError):
                                 pass
                         nav_heights = None
@@ -442,6 +446,8 @@ def extract_world3d(source, jobs):
                                 lightmap_key=lightmap_key,
                                 navmesh_heights=nav_heights,
                                 read_scenery_asset=read_scenery_asset if native is not None else None,
+                                read_map_asset=read_map_asset if map_pk2 is not None else None,
+                                lightmap_dds=lightmap_dds,
                             )
                             encoded = encode_json(bundle)
                 elif kind == "mesh" and isinstance(key, str) and native is not None:
@@ -469,9 +475,10 @@ def extract_world3d(source, jobs):
                     if key.startswith("lightmap-") and map_pk2 is not None:
                         parts = key.split("-")
                         if len(parts) == 3 and parts[1].isdecimal() and parts[2].isdecimal():
-                            map_t = decode_map_t(archive_bytes(map_pk2, PurePosixPath(f"{int(parts[1])}/{int(parts[2])}.t"), 1024 * 1024))
-                            if map_t["lightmap_ddj"]:
-                                encoded = encode_ddj_to_png_base64(map_t["lightmap_ddj"], max_edge=512, max_bytes=512 * 1024)
+                            ref = PurePosixPath(f"{int(parts[1])}/{int(parts[2])}.t")
+                            lightmap_dds = decode_map_t(read_map_asset(ref, 1024 * 1024))
+                            png = png_from_dds_bytes(lightmap_dds, max_edge=512, max_bytes=512 * 1024)
+                            encoded = base64.b64encode(png).decode("ascii")
                     else:
                         ref = client_path(key)
                         for arch in (map_pk2, native, particles, media):
