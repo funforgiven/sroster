@@ -217,12 +217,22 @@ class PublisherTests(unittest.TestCase):
             me["hp"] = 0
             me["current_exp"] = 24
             me["botting"] = False
+            me["exp_ratio"] = 0
+            me["gold_per_loop"] = 0
             me["sp_hour"] = 50
             publisher.tick(self.config, 8)
             self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["hp"], 0)
             self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["xp"], 24)
             self.assertIs(thread.call_args.kwargs["args"][1]["values"]["botting"], False)
-            self.assertEqual(thread.call_args.kwargs["args"][1]["values"]["native_sp"], {"per_hour": 50})
+            latest = thread.call_args.kwargs["args"][1]["values"]
+            self.assertEqual(latest["native_sp"], {"per_hour": 50})
+            self.assertEqual(latest["exp_ratio"], 0)
+            self.assertEqual(latest["gold_per_loop"], 0)
+            del me["exp_ratio"], me["gold_per_loop"], me["sp_hour"]
+            publisher.tick(self.config, 8.25)
+            latest = thread.call_args.kwargs["args"][1]["values"]
+            for field in ("native_sp", "exp_ratio", "gold_per_loop"):
+                self.assertIsNone(latest[field])
             current_calls = thread.call_count
             plugin.active_game_frame = (scope, 51)
             publisher.tick(self.config, 8.5)

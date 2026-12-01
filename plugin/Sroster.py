@@ -9176,6 +9176,9 @@ class LiveMeasurementPublisher:
         if now < self.retry_after or (self.worker and self.worker.is_alive()):
             return
         values = native_stat_measurements(me)
+        # Explicit absence replaces the last full report's optional native readings.
+        for field in ("exp_ratio", "gold_per_loop", "native_sp"):
+            values.setdefault(field, None)
         for field in ("level", "job_level"):
             if (value := social_int(me.get(field), 1, 255)) is not None:
                 values[field] = value

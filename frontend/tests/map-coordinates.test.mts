@@ -59,6 +59,25 @@ test("live measurements update zero HP and EXP without changing report freshness
   assert.equal(withLiveMeasurements({ ...reporter, online: false }, readings).hp, 50);
 });
 
+test("current native Statistics absences clear a previous reading while older frames retain report fallback", () => {
+  const reporter = { id: 1, server: "Legion", name: "Blade", level: 114, online: true, received_at: 10,
+    gold_per_loop: 100, exp_ratio: 1, native_sp: { per_minute: 5, per_hour: 300, gained: 10 } };
+  const legacy: LiveFrame = { id: 1, position: null, values: { hp: 0 } };
+  assert.deepEqual(withLiveMeasurements(reporter, legacy).native_sp, reporter.native_sp);
+  const cleared: LiveFrame = { ...legacy, values: { hp: 0, gold_per_loop: null, exp_ratio: null, native_sp: null } };
+  const unavailable = withLiveMeasurements(reporter, cleared);
+  assert.equal(unavailable.native_sp, null);
+  assert.equal(unavailable.gold_per_loop, null);
+  assert.equal(unavailable.exp_ratio, null);
+  assert.equal(unavailable.hp, 0);
+  const measuredZero = withLiveMeasurements(reporter, { ...cleared,
+    values: { gold_per_loop: 0, exp_ratio: 0, native_sp: { per_hour: 0 } } });
+  assert.deepEqual(measuredZero.native_sp, { per_hour: 0 });
+  assert.equal(measuredZero.gold_per_loop, 0);
+  assert.equal(measuredZero.exp_ratio, 0);
+  assert.strictEqual(withLiveMeasurements(reporter, undefined), reporter);
+});
+
 test("live map movement interpolates across adjacent outdoor sections and snaps on teleports", () => {
   const start: LivePosition = { region: 25000, x: 6527, y: 1095, z: 10, motion: "current:0" };
   const walking = { ...start, region: 25001, x: 6531, y: 1097 };

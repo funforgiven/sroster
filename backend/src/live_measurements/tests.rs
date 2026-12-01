@@ -166,6 +166,16 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     assert_eq!(focused(1, "Legion").await.1[0]["nearby"], nearby);
     assert_eq!(focused(1, "Legion").await.1[0]["nearby_objects"], objects);
 
+    let mut cleared_stats = point.clone();
+    cleared_stats["sequence"] = json!(3);
+    cleared_stats["values"] = json!({"exp_ratio":null,"gold_per_loop":null,"native_sp":null,
+        "hp":0,"botting":false,"received_at":null,"private_metadata":null});
+    assert_eq!(push(cleared_stats).await, StatusCode::NO_CONTENT);
+    assert_eq!(read("Legion").await[0]["values"],
+        json!({"hp":0,"botting":false,"exp_ratio":null,"gold_per_loop":null,"native_sp":null}));
+    assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
+    assert_eq!(read("Legion").await[0]["values"].get("native_sp"), Some(&Value::Null));
+
     let terrain = api.clone().oneshot(Request::get("/api/characters/1/map/terrain?left=6300&bottom=1000&right=6500&top=1200")
         .header("cookie", format!("sroster_session={viewer}")).body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(terrain.status(), StatusCode::OK);
@@ -183,7 +193,7 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     assert_eq!(read("Legion").await, json!([]));
     assert_eq!(push(point.clone()).await, StatusCode::CONFLICT);
     point["at"] = json!(at + 1);
-    point["sequence"] = json!(3);
+    point["sequence"] = json!(4);
     assert_eq!(push(point.clone()).await, StatusCode::NO_CONTENT);
     assert_eq!(read("Legion").await[0]["values"]["hp"], 0);
 
@@ -253,16 +263,23 @@ async fn position_websocket_pushes_movement_without_a_roster_report_and_clears_r
         nearby_objects: None,
         values: values(json!({"hp":38,"xp":15,"max_xp":100}).as_object().unwrap().clone()),
     };
-    app.live_measurements.record(1, sample(1, json!([{"name":"Scout","region":25000,"x":2.0,"y":3.0}]), Some(10)));
+    let mut first = sample(1, json!([{"name":"Scout","region":25000,"x":2.0,"y":3.0}]), Some(10));
+    first.values.extend(values(json!({"native_sp":{"per_hour":0}}).as_object().unwrap().clone()));
+    app.live_measurements.record(1, first);
     let updated = frame(&mut socket, 650).await;
     assert_eq!(updated[0]["position"]["x"], 8.0);
     assert_eq!(updated[0]["values"]["hp"], 38);
     assert_eq!(updated[0]["values"]["xp_percent"], 15.0);
+    assert_eq!(updated[0]["values"]["native_sp"]["per_hour"], 0);
     assert_eq!(updated[0]["party"][0]["x"], 2.0);
     assert_eq!(updated[0]["party_members"][0]["hp"], 10);
     let marker = json!([{"name":"Scout","region":25000,"x":3.0,"y":3.0}]);
-    app.live_measurements.record(1, sample(2, marker.clone(), Some(10)));
-    assert_eq!(frame(&mut socket, 650).await[0]["party"][0]["x"], 3.0);
+    let mut moved = sample(2, marker.clone(), Some(10));
+    moved.values.extend(values(json!({"native_sp":null}).as_object().unwrap().clone()));
+    app.live_measurements.record(1, moved);
+    let updated = frame(&mut socket, 650).await;
+    assert_eq!(updated[0]["party"][0]["x"], 3.0);
+    assert_eq!(updated[0]["values"].get("native_sp"), Some(&Value::Null));
     app.live_measurements.record(1, sample(3, marker, Some(0)));
     assert_eq!(frame(&mut socket, 650).await[0]["party_members"][0]["hp"], 0);
     app.live_measurements.record(1, sample(4, json!([]), None));

@@ -83,8 +83,8 @@ export interface Character {
   camp?: string;
   role?: string;
   xp_rate?: number;
-  gold_per_loop?: number;
-  native_sp?: { per_minute?: number; per_hour?: number; gained?: number };
+  gold_per_loop?: number | null;
+  native_sp?: { per_minute?: number; per_hour?: number; gained?: number } | null;
   inventory?: Item[];
   trace_targets?: string[];
   session_events?: SessionEvents;

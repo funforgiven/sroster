@@ -291,6 +291,12 @@ fn values(mut values: Map<String, Value>) -> Map<String, Value> {
         values.extend(crate::telemetry::clean(1, &input).into_iter()
             .filter(|(key, _)| details.contains(&key.as_str())));
     }
+    // Older publishers omit fields. A current native read can explicitly clear these three.
+    for field in ["exp_ratio", "gold_per_loop", "native_sp"] {
+        if input.get(field).is_some_and(Value::is_null) {
+            values.insert(field.into(), Value::Null);
+        }
+    }
     if let (Some(xp), Some(total)) = (values.get("xp").and_then(Value::as_f64),
         values.get("max_xp").and_then(Value::as_f64)) && total > 0.0
     {
