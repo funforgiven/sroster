@@ -294,7 +294,11 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         <h2>Trace options</h2>
         <SavedProfileSettings key={id + ":" + canWrite} {...gameplay} panel="trace" section="Options" />
       </div>;
-      case "guild": return <GuildRoster id={id} name={typeof character.guild === "string" ? character.guild : undefined} />;
+      case "guild": return <div className="stack">
+        <GuildRoster key={id} id={id} name={typeof character.guild === "string" ? character.guild : undefined} />
+        <h2>Guild invitations</h2>
+        <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay} panel="guild" section="Invitations" />
+      </div>;
       case "academy": return <CharacterAcademy key={`${id}:${canWrite}`} {...gameplay} />;
       case "guild-storage": return <GuildStorage character={id} />;
       case "sharing": return <>

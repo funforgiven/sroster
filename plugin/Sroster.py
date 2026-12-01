@@ -664,6 +664,11 @@ ACADEMY_JOIN_TARGETS = (
     ("academy.Join By Name", "academy.Matching Player Name"),
     ("academy.Join By Title", "academy.Matching Join Title"),
 )
+GUILD_SECTIONS = {"guild": "Guild"}
+GUILD_FIELDS = {"guild": {
+    **{key: ("toggle", None) for key in ("Invite All", "Accept All", "Decline All")},
+    "Invite All Level": ("count", 2**31 - 1),
+}}
 
 PET_SECTIONS = {"attack": "Attack Pet", "fellow": "Fellow Pet"}
 PET_FIELDS = {
@@ -838,6 +843,10 @@ def exchange_fields(profile):
     return read_profile_fields(profile, EXCHANGE_SECTIONS, EXCHANGE_FIELDS)
 
 
+def guild_fields(profile):
+    return read_profile_fields(profile, GUILD_SECTIONS, GUILD_FIELDS)
+
+
 def native_option_modes(native, modes):
     values = {}
     for key, ((first_flag, first_value), (second_flag, second_value)) in modes.items():
@@ -936,6 +945,10 @@ def exchange_revision(session, profile, values):
 
 def academy_revision(session, profile, values):
     return mastery_revision(session, "academy:" + profile, values)
+
+
+def guild_revision(session, profile, values):
+    return mastery_revision(session, "guild:" + profile, values)
 
 
 def valid_member_list_edit(previous, desired, unit):
@@ -1091,6 +1104,10 @@ def edit_stall_options(saved, current, changes):
 
 def edit_exchange(saved, current, changes):
     return edit_profile_fields(saved, current, changes, EXCHANGE_SECTIONS, EXCHANGE_FIELDS)
+
+
+def edit_guild(saved, current, changes):
+    return edit_profile_fields(saved, current, changes, GUILD_SECTIONS, GUILD_FIELDS)
 
 
 def edit_academy(saved, current, changes):
@@ -1674,11 +1691,22 @@ def party_member(native):
     }
 
 
-def guild_member(native):
+def guild_member(native, zones):
     online = social_flag(native.get("online"))
+    raw_region = native.get("region")
+    region = social_region(raw_region) if online else None
+    zone = None
+    if region:
+        if region not in zones:
+            name = social_label(optional_read("get_zone_name", raw_region))
+            if name is None and raw_region != region:
+                name = social_label(optional_read("get_zone_name", region))
+            zones[region] = name
+        zone = zones[region]
     return {
         "level": social_int(native.get("level"), 1, 255), "online": online,
-        "region": social_region(native.get("region")) if online and native.get("region") != 0 else None,
+        "region": region or None,
+        **({"zone": zone} if zone is not None else {}),
         "donated_gp": social_int(native.get("donated_gp"), 0, 2**32 - 1),
         "authority": social_int(native.get("authority"), 0, 2**32 - 1),
     }
@@ -1780,9 +1808,10 @@ def social_snapshot(me, party, native_players=UNREAD_PLAYERS):
     joined_guild = me.get("guild") != ""
     guild = optional_read("get_guild") if joined_guild else {}
     union = optional_read("get_guild_union") if joined_guild else {}
+    zones = {}
     return {
         "party": social_rows(party, 32, party_member),
-        "guild": social_rows(guild, 256, guild_member),
+        "guild": social_rows(guild, 256, lambda row: guild_member(row, zones)),
         "guild_union": social_rows(union, 64, lambda row: {
             "level": social_int(row.get("level"), 1, 255), "count": social_int(row.get("count"), 0, 65535),
             "master": social_label(row.get("master")),
@@ -4524,6 +4553,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
                                         ("trade_options", trade_option_fields, trade_option_revision),
                                         ("stall_options", stall_option_fields, stall_option_revision),
                                         ("academy", academy_fields, academy_revision),
+                                        ("guild", guild_fields, guild_revision),
                                         ("exchange", exchange_fields, exchange_revision)):
         values = reader(profile)
         revision = None
@@ -5690,6 +5720,7 @@ PROFILE_WRITES = {
     "set_stall_options": ("stall_options", "changes"),
     "set_exchange": ("exchange", "changes"),
     "set_academy": ("academy", "changes"),
+    "set_guild": ("guild", "changes"),
     "edit_training_area": ("training_area_edit", "changes"),
     "edit_training_condition": ("training_conditions", "changes"),
     "edit_training_flowers": ("training_flowers", "changes"),
@@ -5721,6 +5752,7 @@ PROFILE_FIELD_WRITES = {
     "set_stall_options": (stall_option_fields, stall_option_revision, edit_stall_options),
     "set_exchange": (exchange_fields, exchange_revision, edit_exchange),
     "set_academy": (academy_fields, academy_revision, edit_academy),
+    "set_guild": (guild_fields, guild_revision, edit_guild),
     "edit_training_area": (editable_training_areas, training_area_edit_revision, edit_training_area),
     "edit_training_condition": (training_condition_state, training_condition_revision, edit_training_condition),
     "edit_training_flowers": (training_flower_state, training_flower_revision, edit_training_flowers),

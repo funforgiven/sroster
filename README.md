@@ -181,6 +181,8 @@ On a fresh Party roster, open **Lists** beside a member to review the exact invi
 
 **Social → Academy** has separate roster, Options and Matching views. Add `"academy"` under the exact character’s publisher `settings` to let gameplay users review and save invitation policies, graduation and matching options. Set the password and manage the invite list in phBot. Sroster displays their saved status. [Academy settings API](docs/api.md#saved-academy-settings)
 
+**Social → Guild** shows guild members, native locations and saved invitation policies. Add `"guild"` to the character’s publisher `settings` to enable reviewed changes to the automatic invitation and acceptance settings. [Guild API](docs/api.md#guild-roster-and-invitations)
+
 **Social → Players → Trace options** shows how the active phBot profile handles movement distance, monsters, buffs and pickups during a trace. Enable `"trace"` in the character’s `command_characters` entry under `settings` for reviewed edits. The live Start trace and Stop trace controls use their own permissions and target checks. [Trace settings API](docs/api.md#saved-trace-settings)
 
 The Players table shows names, levels and guilds from the current reporter’s nearby observations. Opening a name shows available coordinates and gear. On phBot builds without the general Players read, the table labels observations of nearby party members. [Players API](docs/api.md#nearby-players)

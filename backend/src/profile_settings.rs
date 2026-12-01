@@ -102,6 +102,9 @@ static EXCHANGE: LazyLock<Vec<Field>> = LazyLock::new(|| {
 static ACADEMY: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("academy-fields.json")).expect("valid academy settings catalog")
 });
+static GUILD: LazyLock<Vec<Field>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("guild-fields.json")).expect("valid guild settings catalog")
+});
 const LURE_SKILL: &str = "lure.CastSkillName";
 const IMBUE_SKILL: &str = "skills.Imbue";
 const BAD_STATUS_SKILL: &str = "skills.Bad Status";
@@ -146,6 +149,7 @@ pub(crate) enum Panel {
     StallOptions,
     Exchange,
     Academy,
+    Guild,
 }
 
 impl Panel {
@@ -166,6 +170,7 @@ impl Panel {
             Self::StallOptions => &STALL_OPTIONS,
             Self::Exchange => &EXCHANGE,
             Self::Academy => &ACADEMY,
+            Self::Guild => &GUILD,
         }
     }
 
@@ -190,6 +195,7 @@ impl Panel {
             Self::StallOptions => ("stall_option_frames", "stall_options_edit_revision", "stall_options_edit_keys"),
             Self::Exchange => ("exchange_settings_frames", "exchange_edit_revision", "exchange_edit_keys"),
             Self::Academy => ("academy_settings_frames", "academy_edit_revision", "academy_edit_keys"),
+            Self::Guild => ("guild_settings_frames", "guild_edit_revision", "guild_edit_keys"),
         }
     }
 
@@ -210,6 +216,7 @@ impl Panel {
             "set_stall_options" => Some(Self::StallOptions),
             "set_exchange" => Some(Self::Exchange),
             "set_academy" => Some(Self::Academy),
+            "set_guild" => Some(Self::Guild),
             _ => None,
         }
     }
@@ -231,6 +238,7 @@ impl Panel {
             "stall_options" => Some(Self::StallOptions),
             "exchange" => Some(Self::Exchange),
             "academy" => Some(Self::Academy),
+            "guild_settings" => Some(Self::Guild),
             _ => None,
         }
     }
@@ -787,6 +795,10 @@ pub async fn academy(State(app): State<App>, Path(id): Path<i64>, headers: Heade
     get(Panel::Academy, app, id, headers).await
 }
 
+pub async fn guild(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    get(Panel::Guild, app, id, headers).await
+}
+
 pub async fn ingest_protection(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Protection, app, headers, frame).await
 }
@@ -845,6 +857,10 @@ pub async fn ingest_exchange(State(app): State<App>, headers: HeaderMap, Json(fr
 
 pub async fn ingest_academy(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
     ingest(Panel::Academy, app, headers, frame).await
+}
+
+pub async fn ingest_guild(State(app): State<App>, headers: HeaderMap, Json(frame): Json<Frame>) -> Result<StatusCode> {
+    ingest(Panel::Guild, app, headers, frame).await
 }
 
 #[cfg(test)]

@@ -36,7 +36,9 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     }));
     let observations = json!({
         "party":[{"name":"Bard","level":51,"hp":3,"mp":10,"nearby":false}],
-        "guild":[],"guild_union":[{"name":"Fixture guild","level":5,"count":23}],"academy":null,
+        "guild":[{"name":"Bard","level":51,"online":true,"region":32769,"zone":"Donwhang Stone Cave"},
+            {"name":"Cleric","level":53,"online":false},{"name":"Mage","online":true,"region":25000}],
+        "guild_union":[{"name":"Fixture guild","level":5,"count":23}],"academy":null,
         "players":{"source":"nearby","rows":[{"name":"Visitor","guild":"Fixture","level":66,
             "position":{"region":65519,"x":14,"y":-52},"gear":[{"name":"Test ring","model":1,"level":66,"degree":8,"plus":0}]}]},
         "taxi":[{"name":"Guest","level":30,"remaining":0,"party":true,"exchanging":false},
@@ -58,6 +60,12 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     invalid["party"][0]["position"] = json!({"region":22,"x":3,"y":5});
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
     let mut invalid = observations.clone();
+    invalid["guild"][1]["zone"] = json!("Private zone");
+    assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
+    let mut invalid = observations.clone();
+    invalid["guild"][0]["region"] = json!(0);
+    assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
+    let mut invalid = observations.clone();
     invalid["players"]["source"] = json!("party");
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
     let mut invalid = observations.clone();
@@ -73,7 +81,11 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert_eq!(send(side(at,&session,json!({"party":[]}))).await.0,StatusCode::NO_CONTENT);
     let accepted = send(read(path)).await.1;
     assert_eq!(accepted["observations"]["party"][0]["hp"],3);
-    assert_eq!(accepted["observations"]["guild"],json!([]));
+    assert_eq!(accepted["observations"]["guild"][0]["region"],32769);
+    assert_eq!(accepted["observations"]["guild"][0]["zone"],"Donwhang Stone Cave");
+    assert!(accepted["observations"]["guild"][1].get("zone").is_none());
+    assert_eq!(accepted["observations"]["guild"][2]["region"],25000);
+    assert!(accepted["observations"]["guild"][2].get("zone").is_none());
     assert_eq!(accepted["observations"]["academy"],Value::Null);
     assert_eq!(accepted["observations"]["players"]["source"],"nearby");
     assert_eq!(accepted["observations"]["players"]["rows"][0]["gear"][0]["plus"],0);
@@ -98,8 +110,9 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert_eq!(send(read(path)).await.1["observations"],Value::Null);
     assert_eq!(send(side(at+2,&session,json!({"party":[]}))).await.0,StatusCode::CONFLICT);
     let next_session = "c".repeat(32);
-    let new_values = json!({"players":{"source":"party","rows":[]},"taxi":[]});
+    let new_values = json!({"guild":[],"players":{"source":"party","rows":[]},"taxi":[]});
     assert_eq!(send(side(at+3,&next_session,new_values)).await.0,StatusCode::NO_CONTENT);
+    assert_eq!(send(read(path)).await.1["observations"]["guild"],json!([]));
     assert_eq!(send(read(path)).await.1["observations"]["players"]["rows"],json!([]));
     assert_eq!(send(read(path)).await.1["observations"]["taxi"],json!([]));
     app.db(|db| {

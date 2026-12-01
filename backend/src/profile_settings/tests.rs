@@ -267,6 +267,73 @@ async fn attack_cast_choices_and_lure_member_edits_follow_current_publisher_capa
 }
 
 #[tokio::test]
+async fn guild_invitation_settings_follow_the_active_profile_and_gameplay_grant() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 1;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let revision = "b".repeat(64);
+    let settings = json!({"guild.Invite All":false,"guild.Invite All Level":0,"guild.Accept All":false,"guild.Decline All":true});
+    let keys: Vec<_> = settings.as_object().unwrap().keys().collect();
+    assert_eq!(send("/v1/report", json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":"Hunt","bot_controls":true,"guild_edit_revision":revision,"guild_edit_keys":keys})).await.status(), 204);
+    let frame = |values: Value| json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt","revision":revision,"values":values});
+    let mut unknown = settings.clone();
+    unknown["guild.Show guild invites"] = json!(true);
+    assert_eq!(send("/v1/guild", frame(unknown)).await.status(), 400);
+    assert_eq!(send("/v1/guild", frame(settings.clone())).await.status(), 204);
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/guild")
+            .header("cookie", format!("sroster_session={friend}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+    };
+    assert_eq!(read().await["values"], settings);
+
+    let queue = async |changes: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}"))
+        .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+        .body(Body::from(json!({"action":"set_guild","request_id":uuid::Uuid::new_v4(),
+            "parameters":{"profile":"Hunt","expected_revision":revision,"changes":changes}}).to_string())).unwrap())
+        .await.unwrap().status();
+    let changes = json!({"guild.Invite All":true,"guild.Invite All Level":120,"guild.Accept All":true,"guild.Decline All":false});
+    assert_eq!(queue(changes.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(json!({"guild.Invite All Level":-1})).await, 400);
+    assert_eq!(queue(json!({"guild.Invite All Level":2147483648_u64})).await, 400);
+    assert_eq!(queue(json!({"guild.Invite All":0})).await, 400);
+    assert_eq!(queue(changes.clone()).await, 202);
+    let target = json!({"server":"Legion","name":"Blade"});
+    let claimed = send("/v1/commands/next", target.clone()).await;
+    let claim: Value = serde_json::from_slice(&to_bytes(claimed.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(claim["command"]["action"], "set_guild");
+    assert_eq!(claim["command"]["parameters"]["changes"], changes);
+    assert_eq!(queue(changes).await, 202);
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.profile','Other') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert!(read().await["values"].is_null());
+    let rejected = send("/v1/commands/next", target).await;
+    let rejected: Value = serde_json::from_slice(&to_bytes(rejected.into_body(), 4096).await.unwrap()).unwrap();
+    assert!(rejected["command"].is_null());
+}
+
+#[tokio::test]
 async fn academy_settings_guard_native_modes_passwords_and_join_targets() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

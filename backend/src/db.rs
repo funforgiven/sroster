@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 85;
+const SCHEMA_VERSION: i64 = 86;
 
 #[derive(Clone)]
 pub struct App {
@@ -268,6 +268,30 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_85_adds_guild_settings_and_keeps_academy_profile_and_receipt() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(&include_str!("schema.sql").replace(",'set_guild'", "")).unwrap();
+        db.execute_batch("DROP TABLE guild_settings_frames;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_gameaccount VALUES(1,'Legion',13,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,account_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO academy_settings_frames VALUES(1,1,1,'Hunt',12,'{}','academy-revision');
+            INSERT INTO gameplay_commands(rowid,id,request_id,actor,target,installation,action,status,created,expires)
+                VALUES(85,'previous','request',1,1,1,'set_academy','done',1,60);
+            PRAGMA user_version=85;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM gameplay_commands g JOIN command_accounts a ON a.command=g.id
+            JOIN academy_settings_frames f ON f.character=g.target AND f.account=a.account
+            WHERE g.id='previous' AND g.rowid=85 AND g.status='done' AND f.revision='academy-revision'")
+            .unwrap().exists([]).unwrap());
+        assert!(!db.prepare("SELECT 1 FROM guild_settings_frames").unwrap().exists([]).unwrap());
+        db.execute("INSERT INTO gameplay_commands(id,request_id,actor,target,installation,action,status,created,expires)
+            VALUES('guild','request-guild',1,1,1,'set_guild','queued',2,60)", []).unwrap();
+    }
 
     #[test]
     fn version_84_adds_academy_settings_and_preserves_command_associations() {

@@ -11,7 +11,7 @@ type Setting = number | boolean | string | string[] | PartyBuffAssignments;
 type Draft = Exclude<Setting, number>;
 type Panel = "protection" | "attack" | "town" | "pick_filter" | "party" | "training" | "trace"
   | "auto_configure" | "bot_notifications" | "pet" | "quest_options" | "trade_options" | "stall_options" | "exchange"
-  | "academy";
+  | "academy" | "guild";
 type SkillGroup = "attack" | "buff" | "healing" | "resurrect" | "imbue";
 type SkillOption = { name: string; level: number | null; groups: SkillGroup[]; normal_only: boolean };
 
@@ -20,7 +20,7 @@ const panelTitles: Record<Panel, string> = {
   pick_filter: "Pick filter",
   training: "Training", trace: "Trace", auto_configure: "Auto configure",
   bot_notifications: "Bot notifications", pet: "Pet", quest_options: "Quest", trade_options: "Trade", stall_options: "Stall",
-  exchange: "Exchange", academy: "Academy",
+  exchange: "Exchange", academy: "Academy", guild: "Guild",
 };
 
 type Field = {
@@ -612,7 +612,7 @@ export function SavedProfileSettings({
     pick_filter: "Options",
     auto_configure: "Options",
     bot_notifications: "Events", pet: "Attack pet", quest_options: "Options", trade_options: "Options", stall_options: "Options",
-    exchange: "Exchange", academy: "Options",
+    exchange: "Exchange", academy: "Options", guild: "Invitations",
   }[panel]);
   const section = externalSection ?? localSection;
   const observe = visible && (open || externalSection !== undefined);

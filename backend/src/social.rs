@@ -31,6 +31,8 @@ struct GuildMember {
     level: Option<u8>,
     online: Option<bool>,
     region: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    zone: Option<String>,
     donated_gp: Option<u32>,
     authority: Option<u32>,
 }
@@ -128,7 +130,10 @@ impl Observations {
                 && m.hp.is_none_or(|hp| hp <= 10) && m.mp.is_none_or(|mp| mp <= 10)
                 && m.position.as_ref().is_none_or(|p| m.nearby == Some(true)
                     && p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0)
-        }) && valid_roster(&self.guild, 256, |m| m.name.as_str(), |m| m.region.is_none() || m.online == Some(true))
+        }) && valid_roster(&self.guild, 256, |m| m.name.as_str(), |m| {
+            (m.region.is_none() || m.online == Some(true))
+                && m.zone.as_deref().is_none_or(|zone| m.region.is_some_and(|region| region > 0) && label(zone, 120))
+        })
             && valid_roster(&self.guild_union, 64, |g| g.name.as_str(), |g| g.master.as_deref().is_none_or(|name| label(name,120)))
             && valid_roster(&self.academy, 64, |m| m.name.as_str(), |_| true)
             && self.players.as_ref().is_none_or(Players::valid)

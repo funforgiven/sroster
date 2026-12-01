@@ -16,7 +16,13 @@ type PartyMember = Member & {
   nearby: boolean | null;
   position: Position | null;
 };
-type GuildMember = Member & { online: boolean | null; region: number | null; donated_gp: number | null; authority: number | null };
+type GuildMember = Member & {
+  online: boolean | null;
+  region: number | null;
+  zone?: string;
+  donated_gp: number | null;
+  authority: number | null;
+};
 type UnionGuild = Member & { count: number | null; master: string | null };
 type AcademyMember = Member & { online: boolean | null; member_type: number | null };
 type PlayerGear = Member & { model: number | null; degree: number | null; plus: number | null };
@@ -201,7 +207,9 @@ export function GuildRoster({ id, name }: { id: string; name?: string }) {
       : <RosterTable rows={guild} columns={[
         { label: "Level", value: (row) => display(row.level) },
         { label: "Status", value: (row) => online(row.online) },
-        { label: "Region", value: (row) => row.region == null ? "—" : String(row.region) },
+        { label: "Location", value: (row) => row.zone
+          ? <span title={`Region ${row.region}`}>{row.zone}</span>
+          : row.region == null ? "—" : `Region ${row.region}` },
         { label: "Donated GP", value: (row) => display(row.donated_gp) },
         { label: "Authority flags", value: (row) => row.authority == null ? "—" : `0x${row.authority.toString(16)}` },
       ]} />

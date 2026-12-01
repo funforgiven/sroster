@@ -262,6 +262,30 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(observed["guild_union"][0]["master"],"Master")
         self.assertEqual(observed["academy"],[{"name":"Apprentice","level":None,"online":True,"member_type":0}])
 
+    def test_guild_locations_use_native_regions_once_and_keep_unknown_states(self):
+        me = dict(self.plugin.get_character_data(), guild="Fixture")
+        members = {
+            1: {"name": "Blade", "region": -32767, "online": 1},
+            2: {"name": "Cleric", "region": 32769, "online": True},
+            3: {"name": "Bard", "region": 25000, "online": True},
+            4: {"name": "Mage", "region": 25001, "online": False},
+            5: {"name": "Warrior", "region": 0, "online": True},
+        }
+        zone_names = {32769: "Donwhang Stone Cave"}
+        with patch.object(self.plugin.phBot, "get_guild", create=True, return_value=members), \
+             patch.object(self.plugin.phBot, "get_zone_name", side_effect=zone_names.get) as lookup:
+            observed = self.plugin.social_snapshot(me, {}, {})["guild"]
+        by_name = {row["name"]: row for row in observed}
+        self.assertEqual(by_name["Blade"]["zone"], "Donwhang Stone Cave")
+        self.assertEqual(by_name["Blade"]["region"], 32769)
+        self.assertEqual(by_name["Cleric"]["zone"], "Donwhang Stone Cave")
+        self.assertEqual(by_name["Bard"]["region"], 25000)
+        self.assertNotIn("zone", by_name["Bard"])
+        self.assertIsNone(by_name["Mage"]["region"])
+        self.assertNotIn("zone", by_name["Mage"])
+        self.assertIsNone(by_name["Warrior"]["region"])
+        self.assertEqual([call.args for call in lookup.call_args_list], [(-32767,), (32769,), (25000,)])
+
     def test_players_observation_projects_available_gear_and_distinguishes_party_fallback(self):
         me = {"name": "Blade", "x": 5, "y": -5, "region": -17}
         gear = {"name": "Fixture ring", "model": 14, "level": 32, "degree": 5, "plus": 0,
@@ -2241,6 +2265,45 @@ class PublisherTests(unittest.TestCase):
             read.return_value = None
             self.assertIsNone(self.plugin.edit_attack(native, observed, updates))
             self.assertEqual(self.plugin.edit_attack(native, observed, {"lure.CastSkillName": ""})[0]["lure.CastSkillName"], "")
+
+    def test_guild_invitation_settings_publish_and_patch_the_observed_profile(self):
+        native = {"Guild": {"Invite All": False, "Invite All Level": 0, "Accept All": False,
+                            "Decline All": True, "Another setting": "keep"},
+                  "Academy": {"Invite": False}}
+        self.plugin.get_profile.return_value = "Hunt"
+        path = self.root / "Legion_Blade.Hunt.json"
+        path.write_text(json.dumps(native))
+        config = {**self.config, "command_characters": [
+            {"server": "Legion", "name": "Blade", "settings": ["guild"]},
+        ]}
+        with patch.object(self.plugin, "post") as post, patch.object(self.plugin.phBot, "set_profile", create=True):
+            report = self.plugin.collect(self.plugin.get_character_data())
+            report["bot_controls"] = True
+            self.plugin.publish(config, report, {}, protection=(str(path), path.name))
+            frame = next(call.args[1] for call in post.call_args_list
+                         if len(call.args) >= 3 and call.args[2] == "guild")
+        values = frame["values"]
+        raw = (Path(__file__).resolve().parents[2] / "backend" / "src" / "guild-fields.json").read_text()
+        self.assertEqual({field["key"]: (field["unit"], field.get("max")) for field in json.loads(raw)},
+                         {f"guild.{key}": rule for key, rule in self.plugin.GUILD_FIELDS["guild"].items()})
+        self.assertEqual(values, {"guild.Invite All": False, "guild.Invite All Level": 0,
+                                  "guild.Accept All": False, "guild.Decline All": True})
+        self.assertEqual(report["guild_edit_keys"], sorted(values))
+        self.assertEqual(frame["revision"], report["guild_edit_revision"])
+        changes = {"guild.Invite All": True, "guild.Invite All Level": 120, "guild.Accept All": True}
+        command = {"action": "set_guild", "parameters": {
+            "profile": "Hunt", "expected_revision": frame["revision"], "changes": changes,
+        }}
+        desired, updated = self.plugin.prepare_profile_edit(config, {}, command, native)
+        self.assertEqual(desired, {**values, **changes})
+        self.assertEqual(updated["Guild"], {**native["Guild"], "Invite All": True,
+                                           "Invite All Level": 120, "Accept All": True})
+        self.assertEqual(updated["Academy"], native["Academy"])
+        self.assertIsNone(self.plugin.prepare_profile_edit(config, {}, command, updated))
+        for invalid in (-1, 2**31, True, 2.5):
+            self.assertIsNone(self.plugin.edit_guild(native, values, {"guild.Invite All Level": invalid}))
+        missing = {"Guild": {"Invite All": 0, "Decline All": False}}
+        self.assertEqual(self.plugin.guild_fields(missing), {"guild.Decline All": False})
 
     def test_academy_preserves_native_choices_and_keeps_the_password_and_list_local(self):
         native = {"Academy": {

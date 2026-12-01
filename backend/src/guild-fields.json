@@ -1,0 +1,6 @@
+[
+  {"section":"Invitations","key":"guild.Invite All","label":"Auto invite other players to the guild","unit":"toggle"},
+  {"section":"Invitations","key":"guild.Invite All Level","label":"Invite players above level","unit":"count","max":2147483647},
+  {"section":"Invitations","key":"guild.Accept All","label":"Accept all guild invites","unit":"toggle"},
+  {"section":"Invitations","key":"guild.Decline All","label":"Decline all guild invites","unit":"toggle"}
+]
