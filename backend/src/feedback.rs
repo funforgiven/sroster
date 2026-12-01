@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{auth, db::{ApiError, App, Result}};
+use crate::{auth, db::{ApiError, App, Result}, locale::Locale};
 
 pub(crate) use relay::run;
 
@@ -27,7 +27,15 @@ impl Config {
         anyhow::ensure!(reviewers.iter().all(|s| s.len() <= 255 && !s.chars().any(char::is_control)),
             "SROSTER_FEEDBACK_REVIEWERS must contain ZITADEL subjects.");
         let relay = optional_env("SROSTER_FEEDBACK_WEBHOOK")?
-            .map(|endpoint| relay::Relay::new(&endpoint).map(Arc::new)).transpose()?;
+            .map(|endpoint| {
+                let language = optional_env("SROSTER_FEEDBACK_LOCALE")?;
+                let locale = match language.as_deref() {
+                    None => Locale::En,
+                    Some(value) => Locale::parse(value)
+                        .ok_or_else(|| anyhow::anyhow!("SROSTER_FEEDBACK_LOCALE must be en, tr, de, es or pt-BR."))?,
+                };
+                relay::Relay::new(&endpoint, locale).map(Arc::new)
+            }).transpose()?;
         Ok(Self { reviewers: Arc::new(reviewers), relay })
     }
 

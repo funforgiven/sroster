@@ -3,7 +3,7 @@ use super::{
     queue::{self, Delivery, Outcome},
 };
 use super::super::{ITEM_WATCH, delivery::{Content, label}};
-use crate::db::App;
+use crate::{db::App, locale::Locale};
 use chrono::Utc;
 use openidconnect::reqwest::{StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
@@ -20,26 +20,51 @@ fn markdown_name(value: &str) -> String {
     text
 }
 
-pub(super) fn payload(content: &Content, origin: &str) -> Value {
+pub(super) fn payload(content: &Content, origin: &str, locale: Locale) -> Value {
     let message = match content {
-        Content::Test => "Sroster test alert. Discord delivery is working.".to_owned(),
-        Content::Reminder => format!("A Sroster reminder is due. <{origin}/notifications>"),
+        Content::Test => locale.text([
+            "Sroster test alert. Discord delivery is working.",
+            "Sroster deneme uyarısı. Discord bildirimi çalışıyor.",
+            "Sroster-Testwarnung. Die Zustellung an Discord funktioniert.",
+            "Alerta de prueba de Sroster. El envío a Discord funciona.",
+            "Alerta de teste do Sroster. A entrega para o Discord está funcionando.",
+        ]).to_owned(),
+        Content::Reminder => {
+            let notice = locale.text(["A Sroster reminder is due.","Bir Sroster hatırlatıcısının zamanı geldi.",
+                "Eine Sroster-Erinnerung ist fällig.","Hay un recordatorio de Sroster pendiente.","Um lembrete do Sroster está pendente."]);
+            format!("{notice} <{origin}/notifications>")
+        }
         Content::Event { character, name, server, kind, amount, stall_sale } => {
             let measured = match (kind.as_str(), amount) {
-                ("no_progress", Some(minutes)) => format!(" for at least {minutes} min"),
-                ("entitlement_ending", Some(1)) => " in under 1 day".to_owned(),
-                ("entitlement_ending", Some(days)) => format!(" in under {days} days"),
-                (_, Some(level)) => format!(" · {level}"),
+                ("no_progress", Some(minutes)) => locale.text([
+                    " for at least {count} min", " · En az {count} dk.", " seit mindestens {count} Min.",
+                    " durante al menos {count} min", " há pelo menos {count} min",
+                ]).replace("{count}", &locale.grouped_integer(*minutes)),
+                ("entitlement_ending", Some(1)) => locale.text([
+                    " in under 1 day", " · 1 günden az", " in weniger als 1 Tag",
+                    " en menos de 1 día", " em menos de 1 dia",
+                ]).to_owned(),
+                ("entitlement_ending", Some(days)) => locale.text([
+                    " in under {count} days", " · {count} günden az", " in weniger als {count} Tagen",
+                    " en menos de {count} días", " em menos de {count} dias",
+                ]).replace("{count}", &locale.grouped_integer(*days)),
+                (_, Some(level)) => format!(" · {}", locale.grouped_integer(*level)),
                 _ => String::new(),
             };
-            let title = format!("{}{measured} · {} · {}",label(kind),markdown_name(name),markdown_name(server));
+            let title = format!("{}{measured} · {} · {}",label(kind, locale),markdown_name(name),markdown_name(server));
             if let Some(sale) = stall_sale {
                 let buyer = markdown_name(&sale.buyer);
-                let detail = sale.listing.as_ref().map_or_else(|| format!("Slot {}", sale.slot), |listing| {
-                    let item = listing.name.as_deref().map(markdown_name).unwrap_or_else(|| format!("Model {}", listing.model));
-                    format!("{item} × {} · {} gold", listing.quantity, listing.total_gold)
+                let slot = locale.text(["Slot", "Yuva", "Platz", "Espacio", "Espaço"]);
+                let model = locale.text(["Model", "Model", "Modell", "Modelo", "Modelo"]);
+                let gold = locale.text(["gold", "altın", "Gold", "oro", "ouro"]);
+                let buyer_label = locale.text(["Buyer", "Alıcı", "Käufer", "Comprador", "Comprador"]);
+                let detail = sale.listing.as_ref().map_or_else(|| format!("{slot} {}", sale.slot), |listing| {
+                    let item = listing.name.as_deref().map(markdown_name).unwrap_or_else(|| format!("{model} {}", listing.model));
+                    let quantity = locale.grouped_integer(listing.quantity.into());
+                    let amount = locale.grouped_integer(listing.total_gold);
+                    format!("{item} × {quantity} · {amount} {gold}")
                 });
-                format!("{title}\n{detail} · Buyer {buyer}\n<{origin}/alerts>")
+                format!("{title}\n{detail} · {buyer_label} {buyer}\n<{origin}/alerts>")
             } else if kind == ITEM_WATCH {
                 format!("{title}\n<{origin}/alerts>")
             } else {
@@ -88,7 +113,7 @@ async fn send(discord: &Discord, delivery: &Delivery, origin: &str) -> Outcome {
     endpoint.query_pairs_mut().append_pair("wait", "true");
     let response = discord.http.post(endpoint)
         .header("content-type","application/json")
-        .body(payload(&delivery.content,origin).to_string())
+        .body(payload(&delivery.content,origin,delivery.locale).to_string())
         .send().await;
     match response {
         Ok(response) => classify(response.status(), response.headers()),
@@ -150,9 +175,9 @@ mod tests {
                     total_gold: 9_007_199_254_740_993,
                 }),
             }),
-        }, "https://local.example");
+        }, "https://local.example", Locale::PtBr);
         assert!(notification["content"].as_str().unwrap().contains(
-            "Fixture \\*item\\* × 3 · 9007199254740993 gold · Buyer @everyone"
+            "Fixture \\*item\\* × 3 · 9.007.199.254.740.993 ouro · Comprador @everyone"
         ));
         assert!(notification["content"].as_str().unwrap().ends_with("<https://local.example/alerts>"));
         assert_eq!(notification["allowed_mentions"]["parse"], json!([]));

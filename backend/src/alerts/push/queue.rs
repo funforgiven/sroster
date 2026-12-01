@@ -1,6 +1,6 @@
 use super::{missing_device, unavailable};
 use super::super::{DEFAULTS, EVENT_RECIPIENTS, EVENT_RULE_MATCH, delivery::{self, Content, Source}};
-use crate::db::{ApiError, Result};
+use crate::{db::{ApiError, Result}, locale::Locale};
 use axum::http::StatusCode;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::json;
@@ -72,6 +72,7 @@ pub(super) struct Job {
     pub player: i64,
     pub subscription: Vec<u8>,
     pub content: Content,
+    pub locale: Locale,
     created: i64,
     attempts: i64,
 }
@@ -102,13 +103,14 @@ pub(super) fn claim(db: &mut Connection, now: i64, public: &str) -> Result<Optio
             if !delivery::audible(&tx,&job.source,now)? {
                 "muted"
             } else {
+                let locale = Locale::for_player(&tx, job.source.player)?;
                 tx.execute(
                     "UPDATE push_alert_deliveries SET state='sending',attempts=attempts+1,attempted_at=?2 WHERE id=?1",
                     params![job.id,now],
                 )?;
                 tx.commit()?;
                 return Ok(Some(Job { id:job.id,device:job.device,player:job.source.player,
-                    subscription,content,created:job.created,attempts:job.attempts+1 }));
+                    subscription,content,locale,created:job.created,attempts:job.attempts+1 }));
             }
         } else {
             "cancelled"

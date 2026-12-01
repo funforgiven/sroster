@@ -1,5 +1,5 @@
 use super::{ITEM_WATCH, normalized_term, preferences, quiet};
-use crate::{db::Result, history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale}, roster::VISIBLE};
+use crate::{db::Result, history::{EVENT_ACCOUNT, EVENT_PRIVACY, StallSale}, locale::Locale, roster::VISIBLE};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub(super) struct Source {
@@ -86,34 +86,49 @@ pub(super) fn audible(db: &Connection, source: &Source, now: i64) -> Result<bool
             && quiet::permits(db,source.player,&source.kind,now)?))
 }
 
-pub(super) fn label(kind: &str) -> &str {
-    match kind {
-        "game_disconnect" => "Disconnected from the game",
-        "back_in_game" => "Back in game",
-        "hunter" => "Hunter or trader nearby",
-        "thief" => "Thief nearby",
-        "offline" => "Character offline",
-        "observed_bot_stop" => "Bot stopped on its own",
-        "no_progress" => "Stuck: no progress",
-        "level_up" => "Level up",
-        "death" => "Died",
-        "repeated_deaths" => "Three deaths in 30 minutes",
-        "transport_death" => "Pet or transport died",
-        "attack" => "Attacked by a player",
-        "gm" => "GM nearby",
-        "gm_message" => "GM message received",
-        "private_message" => "Private message received",
-        "unique" => "Unique spawned",
-        "alchemy" => "Alchemy finished",
-        "stall_sale" => "Stall sale",
-        "entitlement_ending" => "Premium or VIP ending",
-        "rare_drop" => "Rare equipment drop",
-        "drop" => "Equipment drop",
-        "drop_weapons" => "Weapon drop",
-        "drop_armor" => "Armor drop",
-        "drop_shields" => "Shield drop",
-        "drop_accessories" => "Accessory drop",
-        ITEM_WATCH => "Watched item acquired",
-        _ => "Gameplay alert",
+pub(super) fn label(kind: &str, locale: Locale) -> &'static str {
+    locale.text(match kind {
+        "game_disconnect" => ["Disconnected from the game", "Oyun bağlantısı kesildi", "Verbindung zum Spiel getrennt", "Desconectado del juego", "Desconectado do jogo"],
+        "back_in_game" => ["Back in game", "Oyuna döndü", "Zurück im Spiel", "De vuelta en el juego", "De volta ao jogo"],
+        "hunter" => ["Hunter or trader nearby", "Yakında avcı veya tüccar var", "Jäger oder Händler in der Nähe", "Cazador o comerciante cercano", "Caçador ou comerciante por perto"],
+        "thief" => ["Thief nearby", "Yakında hırsız var", "Dieb in der Nähe", "Ladrón cercano", "Ladrão por perto"],
+        "offline" => ["Character offline", "Karakter çevrimdışı", "Charakter offline", "Personaje sin conexión", "Personagem offline"],
+        "observed_bot_stop" => ["Bot stopped on its own", "Bot kendiliğinden durdu", "Bot hat von selbst gestoppt", "El bot se detuvo solo", "O bot parou sozinho"],
+        "no_progress" => ["Stuck: no progress", "Takıldı: ilerleme yok", "Festgefahren: kein Fortschritt", "Atascado: sin progreso", "Travado: sem progresso"],
+        "level_up" => ["Level up", "Seviye atladı", "Stufenaufstieg", "Subida de nivel", "Subida de nível"],
+        "death" => ["Died", "Öldü", "Gestorben", "Murió", "Morreu"],
+        "repeated_deaths" => ["Three deaths in 30 minutes", "30 dakikada üç ölüm", "Drei Tode in 30 Minuten", "Tres muertes en 30 minutos", "Três mortes em 30 minutos"],
+        "transport_death" => ["Pet or transport died", "Hayvan veya binek öldü", "Begleiter oder Transporttier gestorben", "Murió una mascota o un transporte", "Mascote ou transporte morreu"],
+        "attack" => ["Attacked by a player", "Bir oyuncu saldırdı", "Von einem Spieler angegriffen", "Atacado por un jugador", "Atacado por um jogador"],
+        "gm" => ["GM nearby", "Yakında GM var", "GM in der Nähe", "GM cerca", "GM por perto"],
+        "gm_message" => ["GM message received", "GM mesajı alındı", "GM-Nachricht erhalten", "Mensaje de GM recibido", "Mensagem de GM recebida"],
+        "private_message" => ["Private message received", "Özel mesaj alındı", "Private Nachricht erhalten", "Mensaje privado recibido", "Mensagem privada recebida"],
+        "unique" => ["Unique spawned", "Eşsiz canavar belirdi", "Ein Unique ist erschienen", "Apareció un único", "Um único apareceu"],
+        "alchemy" => ["Alchemy finished", "Simya tamamlandı", "Alchemie abgeschlossen", "Alquimia finalizada", "Alquimia concluída"],
+        "stall_sale" => ["Stall sale", "Tezgâh satışı", "Verkauf am Stand", "Venta en el puesto", "Venda na barraca"],
+        "entitlement_ending" => ["Premium or VIP ending", "Premium veya VIP bitiyor", "Premium oder VIP läuft ab", "Premium o VIP a punto de vencer", "Premium ou VIP perto de vencer"],
+        "rare_drop" => ["Rare equipment drop", "Nadir ekipman düştü", "Seltene Ausrüstung erbeutet", "Cayó equipo raro", "Equipamento raro derrubado"],
+        "drop" => ["Equipment drop", "Ekipman düştü", "Ausrüstung erbeutet", "Cayó equipo", "Equipamento derrubado"],
+        "drop_weapons" => ["Weapon drop", "Silah düştü", "Waffe erbeutet", "Cayó un arma", "Arma derrubada"],
+        "drop_armor" => ["Armor drop", "Zırh düştü", "Rüstung erbeutet", "Cayó armadura", "Armadura derrubada"],
+        "drop_shields" => ["Shield drop", "Kalkan düştü", "Schild erbeutet", "Cayó un escudo", "Escudo derrubado"],
+        "drop_accessories" => ["Accessory drop", "Aksesuar düştü", "Accessoire erbeutet", "Cayó un accesorio", "Acessório derrubado"],
+        ITEM_WATCH => ["Watched item acquired", "Takip edilen eşya alındı", "Beobachteter Gegenstand erhalten", "Se obtuvo el objeto vigilado", "Item monitorado obtido"],
+        _ => ["Gameplay alert", "Oyun uyarısı", "Spielwarnung", "Alerta de juego", "Alerta de jogo"],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn supported_event_kinds_have_specific_labels_in_every_language() {
+        for locale in [Locale::En, Locale::Tr, Locale::De, Locale::Es, Locale::PtBr] {
+            let fallback = label("unknown_kind", locale);
+            for kind in super::super::KINDS.iter().copied().chain([ITEM_WATCH]) {
+                assert_ne!(label(kind, locale), fallback, "{kind} ({})", locale.tag());
+            }
+        }
     }
 }

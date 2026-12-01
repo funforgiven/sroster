@@ -6,21 +6,22 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::{alerts::discord, db::{App, Result}};
+use crate::{alerts::discord, db::{App, Result}, locale::Locale};
 
 pub(super) struct Relay {
     http: reqwest::Client,
     endpoint: Url,
+    locale: Locale,
     pub(super) tag: String,
 }
 
 impl Relay {
-    pub(super) fn new(raw: &str) -> anyhow::Result<Self> {
+    pub(super) fn new(raw: &str, locale: Locale) -> anyhow::Result<Self> {
         let mut endpoint = discord::webhook_endpoint(raw)
             .map_err(|_| anyhow::anyhow!("SROSTER_FEEDBACK_WEBHOOK must be an HTTPS Discord webhook."))?;
         endpoint.query_pairs_mut().append_pair("wait", "true");
         let tag = crate::auth::digest(endpoint.as_str());
-        Ok(Self { http: discord::webhook_client()?, endpoint, tag })
+        Ok(Self { http: discord::webhook_client()?, endpoint, locale, tag })
     }
 }
 
@@ -40,8 +41,10 @@ fn claim(db: &mut Connection, now: i64, tag: &str) -> Result<Option<Notice>> {
     Ok(notice)
 }
 
-fn message(origin: &str, id: &str) -> Value {
-    json!({"content":format!("New Sroster feedback. <{origin}/feedback/review/{id}>"),
+fn message(origin: &str, id: &str, locale: Locale) -> Value {
+    let caption = locale.text(["New Sroster feedback.", "Sroster için yeni geri bildirim.", "Neues Sroster-Feedback.",
+        "Nuevos comentarios sobre Sroster.", "Novo feedback sobre o Sroster."]);
+    json!({"content":format!("{caption} <{origin}/feedback/review/{id}>"),
         "allowed_mentions":{"parse":[]},"flags":4})
 }
 
@@ -49,7 +52,7 @@ enum Outcome { Sent, RateLimited(i64), Failed, Unconfirmed }
 
 async fn send(relay: &Relay, origin: &str, id: &str) -> Outcome {
     let response = relay.http.post(relay.endpoint.clone()).header("content-type", "application/json")
-        .body(message(origin, id).to_string()).send().await;
+        .body(message(origin, id, relay.locale).to_string()).send().await;
     let Ok(response) = response else { return Outcome::Unconfirmed };
     let status = response.status();
     if status.is_success() {

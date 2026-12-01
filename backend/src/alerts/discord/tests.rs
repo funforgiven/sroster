@@ -91,6 +91,7 @@ async fn dispatch_preserves_in_app_preferences_and_rechecks_quiet_hours_and_shar
         let now = when.timestamp();
         let minute = when.hour()*60 + when.minute();
         db.execute("INSERT INTO alert_preferences(player,revision,in_app,shared,kinds) VALUES(2,1,0,1,'[\"death\"]')",[])?;
+        db.execute("INSERT INTO appearance_preferences(player,revision,character_page,locale) VALUES(2,1,'full','de')",[])?;
         db.execute("INSERT INTO discord_alert_settings(player,revision,enabled,webhook) VALUES(2,1,1,X'00')",[])?;
         db.execute(
             "INSERT INTO alert_quiet_hours VALUES(2,1,1,'UTC',?1,?2,'[]')",
@@ -110,15 +111,17 @@ async fn dispatch_preserves_in_app_preferences_and_rechecks_quiet_hours_and_shar
         db.execute("UPDATE alert_quiet_hours SET exceptions='[\"death\"]' WHERE player=2",[])?;
         create_death(db,"two")?;
         let job = queue::claim(db,now+1)?.expect("allowed death");
-        let payload = worker::payload(&job.content,"https://sroster.example");
+        let payload = worker::payload(&job.content,"https://sroster.example",job.locale);
         assert_eq!(payload["allowed_mentions"]["parse"],json!([]));
         let summary = payload["content"].as_str().unwrap();
-        assert!(summary.contains("Died · Blade · Legion"));
+        assert!(summary.contains("Gestorben · Blade · Legion"));
         assert!(!summary.contains("private-source"));
         queue::finish(db,&job,queue::Outcome::Throttled { seconds:4,global:false },now+1)?;
+        db.execute("UPDATE appearance_preferences SET locale='es' WHERE player=2",[])?;
         assert!(queue::claim(db,now+4)?.is_none());
         let retry = queue::claim(db,now+5)?.expect("eligible retry");
         assert_eq!(job.id,retry.id);
+        assert_eq!(retry.locale, crate::locale::Locale::Es);
         queue::finish(db,&retry,queue::Outcome::Sent { pause:0 },now+5)?;
         create_death(db,"three")?;
         db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2",[])?;
@@ -131,8 +134,8 @@ async fn dispatch_preserves_in_app_preferences_and_rechecks_quiet_hours_and_shar
         db.execute("UPDATE note_reminders SET fired=?1 WHERE note='note'",[now])?;
         let reminder = queue::claim(db,now+6)?.expect("allowed reminder");
         assert!(matches!(&reminder.content,super::super::delivery::Content::Reminder));
-        let payload = worker::payload(&reminder.content,"https://sroster.example");
-        assert_eq!(payload["content"],"A Sroster reminder is due. <https://sroster.example/notifications>");
+        let payload = worker::payload(&reminder.content,"https://sroster.example",reminder.locale);
+        assert_eq!(payload["content"],"Hay un recordatorio de Sroster pendiente. <https://sroster.example/notifications>");
         Ok(())
     }).await.unwrap();
 }

@@ -10,8 +10,8 @@ fn rate_limit_retries_and_lost_confirmations_do_not_duplicate_notices() {
             ('rotated',1,'previous','idea',NULL,'Not for the new destination.',NULL,99,'queued','previous');").unwrap();
     let notice = claim(&mut db, 100, "current").unwrap().unwrap();
     assert!(claim(&mut db, 101, "current").unwrap().is_none());
-    let payload = message("https://example.test", &notice.id);
-    assert_eq!(payload["content"], "New Sroster feedback. <https://example.test/feedback/review/notice>");
+    let payload = message("https://example.test", &notice.id, Locale::Es);
+    assert_eq!(payload["content"], "Nuevos comentarios sobre Sroster. <https://example.test/feedback/review/notice>");
     assert_eq!(payload["allowed_mentions"]["parse"], json!([]));
     assert!(!payload.to_string().contains("private feedback"));
     assert!(!payload.to_string().contains("reply@"));

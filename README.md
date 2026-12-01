@@ -512,7 +512,7 @@ Enable **Stuck: no progress** in Alerts and choose a wait of 10, 15, 20, 30 or 6
 
 ## Review feedback
 
-Signed-in players can send feedback from the footer. Set `SROSTER_FEEDBACK_REVIEWERS` to the comma-separated ZITADEL subject IDs of the people who should see **Feedback inbox**. Set `SROSTER_FEEDBACK_WEBHOOK` to an operator-managed Discord webhook when the team wants notices linking to the private inbox. Keep the webhook in the deployment secret configuration. Each notice requires the usual reviewer sign-in to read the submission. With the webhook unset, submissions are saved to the inbox. [Feedback API](docs/api.md#feedback)
+Signed-in players can send feedback from the footer. Set `SROSTER_FEEDBACK_REVIEWERS` to the comma-separated ZITADEL subject IDs of the people who should see **Feedback inbox**. Set `SROSTER_FEEDBACK_WEBHOOK` to an operator-managed Discord webhook when the team wants notices linking to the private inbox. Keep the webhook in the deployment secret configuration. Set `SROSTER_FEEDBACK_LOCALE` to `en`, `tr`, `de`, `es`, or `pt-BR` to choose the notice language for the shared channel. The default is English. Each notice requires the usual reviewer sign-in to read the submission. With the webhook unset, submissions are saved to the inbox. [Feedback API](docs/api.md#feedback)
 
 ## Back up and restore the local database
 

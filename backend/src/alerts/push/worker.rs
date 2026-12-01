@@ -5,25 +5,35 @@ use super::{
     wire,
 };
 use super::super::{ITEM_WATCH, delivery::{Content, label}};
-use crate::db::App;
+use crate::{db::App, locale::Locale};
 use chrono::Utc;
 use openidconnect::reqwest::{StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
 use std::time::Duration;
 
-fn payload(content: &Content) -> Value {
+fn payload(content: &Content, locale: Locale) -> Value {
     // Avoid character names, game data and note text in the lock-screen preview.
-    match content {
-        Content::Test => json!({"title":"Sroster test alert","body":"Device delivery is available.","path":"/alerts"}),
-        Content::Reminder => json!({"title":"Sroster reminder","body":"A reminder is due.","path":"/notifications"}),
+    let mut message = match content {
+        Content::Test => json!({
+            "title":locale.text(["Sroster test alert","Sroster deneme uyarısı","Sroster-Testwarnung","Alerta de prueba de Sroster","Alerta de teste do Sroster"]),
+            "body":locale.text(["Device delivery is available.","Cihaza bildirim gönderilebiliyor.","Zustellung an dieses Gerät verfügbar.","El envío a este dispositivo está disponible.","A entrega para este dispositivo está disponível."]),
+            "path":"/alerts",
+        }),
+        Content::Reminder => json!({
+            "title":locale.text(["Sroster reminder","Sroster hatırlatıcısı","Sroster-Erinnerung","Recordatorio de Sroster","Lembrete do Sroster"]),
+            "body":locale.text(["A reminder is due.","Bir hatırlatıcının zamanı geldi.","Eine Erinnerung ist fällig.","Hay un recordatorio pendiente.","Um lembrete está pendente."]),
+            "path":"/notifications",
+        }),
         Content::Event { character, kind, .. } => json!({
-            "title":"Sroster alert",
-            "body":label(kind),
+            "title":locale.text(["Sroster alert","Sroster uyarısı","Sroster-Warnung","Alerta de Sroster","Alerta do Sroster"]),
+            "body":label(kind, locale),
             "path":if matches!(kind.as_str(), "stall_sale" | ITEM_WATCH) {
                 "/alerts".to_owned()
             } else { format!("/characters/{character}") },
         }),
-    }
+    };
+    message["lang"] = json!(locale.tag());
+    message
 }
 
 fn classify(status: StatusCode, headers: &HeaderMap) -> Outcome {
@@ -51,7 +61,7 @@ async fn send(push: &Push, job: &Job, now: i64) -> Outcome {
         let saved: subscription::Subscription = serde_json::from_slice(&raw).ok()?;
         let endpoint = subscription::endpoint(&saved.endpoint).ok()?;
         let auth = push.vapid.authorization(&endpoint,now).ok()?;
-        let body = wire::encrypt(&saved.browser_keys().ok()?,payload(&job.content).to_string().as_bytes()).ok()?;
+        let body = wire::encrypt(&saved.browser_keys().ok()?,payload(&job.content,job.locale).to_string().as_bytes()).ok()?;
         Some((endpoint,auth,body))
     };
     let Some((endpoint, authorization, body)) = prepare() else {
@@ -101,8 +111,9 @@ mod tests {
     fn notification_summary_omits_character_identity_and_classifies_provider_responses() {
         let notification = payload(&Content::Event {
             character:19,name:"Private name".into(),server:"Private server".into(),kind:"death".into(),amount:None,stall_sale:None,
-        });
-        assert_eq!(notification["body"],"Died");
+        }, Locale::Tr);
+        assert_eq!(notification["body"],"Öldü");
+        assert_eq!(notification["lang"],"tr");
         assert_eq!(notification["path"],"/characters/19");
         assert!(!notification.to_string().contains("Private"));
         let mut headers = HeaderMap::new();

@@ -1,5 +1,5 @@
 use super::super::{DEFAULTS, EVENT_RECIPIENTS, EVENT_RULE_MATCH, delivery::{self, Content, Source}};
-use crate::db::Result;
+use crate::{db::Result, locale::Locale};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::json;
 
@@ -50,6 +50,7 @@ pub(super) struct Delivery {
     pub(super) revision: i64,
     pub(super) webhook: Vec<u8>,
     pub(super) content: Content,
+    pub(super) locale: Locale,
     created: i64,
     attempts: i64,
 }
@@ -79,6 +80,7 @@ pub(super) fn claim(db: &mut Connection, now: i64) -> Result<Option<Delivery>> {
             if !delivery::audible(&tx,&job.source,now)? {
                 "muted"
             } else {
+                let locale = Locale::for_player(&tx, job.source.player)?;
                 tx.execute(
                     "UPDATE discord_alert_deliveries SET state='sending',attempts=attempts+1,attempted_at=?2 WHERE id=?1",
                     params![job.id,now],
@@ -86,7 +88,7 @@ pub(super) fn claim(db: &mut Connection, now: i64) -> Result<Option<Delivery>> {
                 tx.commit()?;
                 return Ok(Some(Delivery {
                     id:job.id,player:job.source.player,revision:job.revision,webhook:webhook.clone(),
-                    content,created:job.created,attempts:job.attempts+1,
+                    content,locale,created:job.created,attempts:job.attempts+1,
                 }));
             }
         } else {
