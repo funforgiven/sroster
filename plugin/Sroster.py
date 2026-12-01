@@ -375,6 +375,7 @@ ATTACK_FIELDS = {
         "sEvent": ("ordered_names", None),
         "sLure": ("ordered_names", None),
         "CastBuffsWhileAttacking": ("toggle", None),
+        "CastDevilSpirit": ("toggle", None),
         "DisableBuffWeaponSwitch": ("toggle", None),
         "EmergencyBuffHPPercent": ("integer_percent", 100),
         "EmergencyBuffMPPercent": ("integer_percent", 100),
@@ -408,6 +409,7 @@ ATTACK_FIELDS = {
         "HealPartyHP": ("integer_percent", 100),
         "HealPartyMP": ("integer_percent", 100),
         "HealAllPartyHP": ("integer_percent", 100),
+        "HealAllPartyMP": ("integer_percent", 100),
         "HealSelfHP": ("integer_percent", 100),
         "Healing": ("ordered_names", None),
     },
@@ -415,6 +417,8 @@ ATTACK_FIELDS = {
         "ResurrectAllPartyMembers": ("toggle", None),
         "AutoResRadius": ("distance", 10000),
         "AutoResDelay": ("ms", 600000),
+        "Resurrect Limit": ("toggle", None),
+        "Resurrect Limit Count": ("count", 1000),
         "ResurrectList": ("player_names", None),
     },
     "town": {
@@ -424,16 +428,27 @@ ATTACK_FIELDS = {
     "lure": {
         "LureWalk": ("toggle", None),
         "CastSkill": ("toggle", None),
+        "CastSkillName": ("skill_name", None),
+        "LureCastBuffEnd": ("toggle", None),
         "StopLurePartyDead": ("toggle", None),
         "StopLurePartyLessThan": ("toggle", None),
         "LureStopMonsters": ("toggle", None),
+        "LureStopPartyGiant": ("toggle", None),
         "LureRandom": ("toggle", None),
+        "LureSpawn": ("toggle", None),
         "LureSmart": ("toggle", None),
+        "UseLureScript": ("toggle", None),
+        "LureCastBuffScript": ("toggle", None),
         "StopLurePartyMembersNotNear": ("toggle", None),
         "LureWalkAmount": ("distance", 10000),
         "StopLurePartyDeadAmount": ("count", 8),
         "StopLurePartyLessThanAmount": ("count", 8),
         "LureStopMonstersAmount": ("count", 1000),
+        "StopLurePartyGiantCount": ("count", 1000),
+        "LureMonsterAttackCount": ("count", 9999),
+        "LureWalkDelayEdge": ("ms", 600000),
+        "LureWalkDelayCenter": ("ms", 600000),
+        "LureWalkDelayHalf": ("ms", 600000),
         "StopLurePartyMembersNotNearList": ("ordered_names", None),
     },
 }
@@ -680,7 +695,7 @@ def valid_profile_value(value, unit, maximum):
         return type(value) is bool
     if unit in ("ordered_names", "invite_rules", "player_names"):
         return isinstance(value, list) and len(value) <= 48 and all(valid_label(name) for name in value)
-    if unit == "player_name":
+    if unit in ("player_name", "skill_name"):
         return value == "" or valid_label(value)
     if unit == "text":
         return value == "" or (valid_label(value, maximum) and len(value.encode("utf-16-le")) <= maximum * 2)
@@ -887,7 +902,18 @@ def edit_profile_fields(saved, current, changes, sections, catalog):
 
 
 def edit_attack(saved, current, changes):
+    if isinstance(changes, dict) and "lure.CastSkillName" in changes:
+        name = changes["lure.CastSkillName"]
+        if name and name != current.get("lure.CastSkillName") and not known_lure_skill(name, optional_read("get_skills")):
+            return None
     return edit_profile_fields(saved, current, changes, ATTACK_SECTIONS, ATTACK_FIELDS)
+
+
+def known_lure_skill(name, skills):
+    return (valid_label(name) and isinstance(skills, dict) and len(skills) <= 512
+            and any(social_int(skill_id, 1, 2**32 - 1) is not None and isinstance(row, dict)
+                    and row.get("name") == name and social_int(row.get("mastery"), 1, 2**32 - 1) is not None
+                    for skill_id, row in skills.items()))
 
 
 def edit_town(saved, current, changes):

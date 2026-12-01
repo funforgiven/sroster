@@ -95,6 +95,7 @@ static STALL_OPTIONS: LazyLock<Vec<Field>> = LazyLock::new(|| {
 static EXCHANGE: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("exchange-fields.json")).expect("valid exchange settings catalog")
 });
+const LURE_SKILL: &str = "lure.CastSkillName";
 
 #[derive(Clone, Copy)]
 pub(crate) enum Panel {
@@ -242,7 +243,7 @@ fn valid_value(field: &Field, value: &Value) -> bool {
             value.len() == 5 && chrono::NaiveTime::parse_from_str(value, "%H:%M")
                 .is_ok_and(|time| time.format("%H:%M").to_string() == value)
         }),
-        "player_name" => value.as_str().is_some_and(|name| name.is_empty() || crate::telemetry::label(name, 120)),
+        "player_name" | "skill_name" => value.as_str().is_some_and(|name| name.is_empty() || crate::telemetry::label(name, 120)),
         "text" => value.as_str().zip(field.max).is_some_and(|(text, max)| {
             text.is_empty() || (crate::telemetry::label(text, max as usize) && text.encode_utf16().count() <= max as usize)
         }),
@@ -378,6 +379,14 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
     let settings: Map<String, Value> = serde_json::from_str(&settings).map_err(|_| {
         ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Saved profile settings unavailable.")
     })?;
+    if matches!(panel, Panel::Attack)
+        && let Some(skill) = changes.get(LURE_SKILL).filter(|value| settings.get(LURE_SKILL) != Some(*value))
+            .and_then(Value::as_str).filter(|value| !value.is_empty())
+        && let Some(profile) = parameters["profile"].as_str()
+        && !crate::activity::learned_lure_skills(db, character, profile)?.contains_key(skill)
+    {
+        return Ok(false);
+    }
     if matches!(panel, Panel::Party)
         && changes.get("party.Require Password").and_then(Value::as_bool) == Some(true)
         && settings.get("party.password_status").and_then(Value::as_str) != Some("configured")
@@ -410,6 +419,19 @@ fn editing_unit(panel: Panel, field: &Field, attack_membership: bool) -> &str {
     } else {
         &field.unit
     }
+}
+
+fn lure_choices(db: &Connection, character: i64, profile: &str, saved: &str) -> Result<Vec<Choice>> {
+    let skills = crate::activity::learned_lure_skills(db, character, profile)?;
+    let mut choices = vec![Choice { value: String::new(), label: "None".into(), read_only: false }];
+    if !saved.is_empty() && !skills.contains_key(saved) {
+        choices.push(Choice { value: saved.into(), label: format!("{} (saved)", saved.trim()), read_only: true });
+    }
+    choices.extend(skills.into_iter().map(|(name, level)| Choice {
+        label: level.map_or_else(|| name.trim().to_owned(), |level| format!("{} Lv {level}", name.trim())),
+        value: name, read_only: false,
+    }));
+    Ok(choices)
 }
 
 async fn ingest(panel: Panel, app: App, headers: HeaderMap, frame: Frame) -> Result<StatusCode> {
@@ -536,9 +558,16 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
             db.query_row(&sql,params![user.id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,
                 r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?)))?;
         let values:Option<Value>=settings.map(|raw|serde_json::from_str(&raw)).transpose().map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Profile settings unavailable."))?;
+        let skills = if matches!(panel, Panel::Attack) {
+            profile.as_deref().zip(values.as_ref().and_then(|values| values[LURE_SKILL].as_str()))
+                .map(|(profile, saved)| lure_choices(db, id, profile, saved)).transpose()?
+        } else { None };
         let fields = panel.fields().iter().map(|field| {
             let mut value = json!(field);
             value["unit"] = json!(editing_unit(panel, field, attack_membership));
+            if field.key == LURE_SKILL && let Some(choices) = skills.as_ref() {
+                value["choices"] = json!(choices);
+            }
             value
         }).collect::<Vec<_>>();
         let mut result=json!({"profile":profile,"at":at,"values":values,"revision":revision,"fields":fields});

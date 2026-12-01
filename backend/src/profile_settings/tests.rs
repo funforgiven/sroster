@@ -7,6 +7,78 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn lure_skill_choices_follow_the_current_native_learned_snapshot() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let hash = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let revision = "a".repeat(64);
+    let values = json!({(LURE_SKILL):"Old skill","lure.CastSkill":false,"lure.LureWalkDelayEdge":5000,
+        "skills.HealAllPartyMP":0,"revive.Resurrect Limit Count":0});
+    let keys: Vec<_> = values.as_object().unwrap().keys().collect();
+    let mut report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":"Hunt","bot_controls":true,"attack_edit_revision":revision,"attack_edit_keys":keys});
+    report["activity"] = json!({"mastery":{"profile":"Hunt","skills":[
+        {"id":21,"name":"Native skill ","mastery":257,"level":108},
+        {"id":22,"name":"Native skill ","mastery":257,"level":112,"can_cast":false},
+        {"id":1,"name":"Basic action","level":0}
+    ],"catalog":[{"id":44,"mastery":257,"name":"Unlearned book","required_level":60}]}});
+    assert_eq!(send("/v1/report", report.clone()).await.status(), 204);
+    assert_eq!(send("/v1/attack", json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt",
+        "values":values,"revision":revision})).await.status(), 204);
+    let get = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/attack")
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        let data: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+        data["fields"].as_array().unwrap().iter().find(|field| field["key"] == LURE_SKILL).unwrap()["choices"].clone()
+    };
+    assert_eq!(get().await, json!([
+        {"value":"","label":"None"},
+        {"value":"Old skill","label":"Old skill (saved)","read_only":true},
+        {"value":"Native skill ","label":"Native skill Lv 112"}
+    ]));
+    let queue = async |changes: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}"))
+        .header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+        .body(Body::from(json!({"action":"set_attack","request_id":uuid::Uuid::new_v4(),
+            "parameters":{"profile":"Hunt","expected_revision":revision,"changes":changes}}).to_string())).unwrap())
+        .await.unwrap().status();
+    for unsupported in ["Unlearned book", "Basic action", "Native skill", "Unknown"] {
+        assert_eq!(queue(json!({(LURE_SKILL):unsupported})).await, 409);
+    }
+    assert_eq!(queue(json!({"lure.LureWalkDelayEdge":600001})).await, 400);
+    assert_eq!(queue(json!({"skills.HealAllPartyMP":101})).await, 400);
+    assert_eq!(queue(json!({"revive.Resurrect Limit Count":1001})).await, 400);
+    let changes = json!({(LURE_SKILL):"Native skill ","lure.CastSkill":true,"lure.LureWalkDelayEdge":0,
+        "skills.HealAllPartyMP":100,"revive.Resurrect Limit Count":7});
+    assert_eq!(queue(changes.clone()).await, 202);
+    let target = json!({"server":"Legion","name":"Blade"});
+    let claim = async || {
+        let response = send("/v1/commands/next", target.clone()).await;
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+    };
+    assert_eq!(claim().await["command"]["parameters"]["changes"], changes);
+    assert_eq!(queue(changes).await, 202);
+    report["at"] = json!(at + 1);
+    report.as_object_mut().unwrap().remove("activity");
+    assert_eq!(send("/v1/report", report).await.status(), 204);
+    assert!(claim().await["command"].is_null());
+    assert_eq!(get().await.as_array().unwrap().len(), 2);
+    assert_eq!(queue(json!({(LURE_SKILL):""})).await, 202);
+}
+
+#[tokio::test]
 async fn exchange_setting_requires_a_current_saved_boolean_and_gameplay_access() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

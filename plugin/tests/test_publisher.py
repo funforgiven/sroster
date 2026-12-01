@@ -1967,6 +1967,35 @@ class PublisherTests(unittest.TestCase):
                         {"trade.Repeat Trade Loop Count": False}, {"trade.Loop": []}):
             self.assertIsNone(self.plugin.edit_trade_options(native, observed, invalid))
 
+    def test_attack_lure_uses_exact_learned_skill_names_and_preserves_the_script_path(self):
+        native = {"Skills": {"HealAllPartyMP": 0, "CastDevilSpirit": False},
+                  "Auto Resurrect": {"Resurrect Limit": False, "Resurrect Limit Count": 0},
+                  "Lure": {"CastSkill": False, "CastSkillName": "Old skill", "AutoLureScript": "local-fixture",
+                           "UseLureScript": False, "LureWalkDelayEdge": 5000, "LureCastBuffScript": False}}
+        observed = self.plugin.attack_fields(native)
+        self.assertEqual(observed["lure.CastSkillName"], "Old skill")
+        self.assertNotIn("local-fixture", json.dumps(observed))
+        self.assertIsNone(self.plugin.attack_fields({"Lure": {"CastSkillName": 123}}))
+        self.assertEqual(self.plugin.attack_fields({"Lure": {"CastSkillName": ""}}), {"lure.CastSkillName": ""})
+        updates = {"lure.CastSkill": True, "lure.CastSkillName": "Native skill ", "lure.UseLureScript": True,
+                   "lure.LureWalkDelayEdge": 0, "skills.HealAllPartyMP": 100, "revive.Resurrect Limit Count": 7}
+        skills = {1: {"name": "Basic action", "mastery": 0}, 22: {"name": "Native skill ", "mastery": 257, "can_cast": False}}
+        with patch.object(self.plugin.phBot, "get_skills", create=True, return_value=skills) as read:
+            expected, edited = self.plugin.edit_attack(native, observed, updates)
+            self.assertEqual(expected, {**observed, **updates})
+            self.assertEqual(edited["Lure"]["CastSkillName"], "Native skill ")
+            self.assertTrue(edited["Lure"]["UseLureScript"])
+            self.assertEqual(edited["Lure"]["AutoLureScript"], "local-fixture")
+            self.assertFalse(edited["Auto Resurrect"]["Resurrect Limit"])
+            self.assertFalse(edited["Skills"]["CastDevilSpirit"])
+            for name in ("Native skill", "Basic action", "Unknown"):
+                self.assertIsNone(self.plugin.edit_attack(native, observed, {"lure.CastSkillName": name}))
+            self.assertIsNone(self.plugin.edit_attack(native, observed, {"lure.LureWalkDelayEdge": 600001}))
+            self.assertIsNone(self.plugin.edit_attack(native, observed, {"revive.Resurrect Limit Count": 1001}))
+            read.return_value = None
+            self.assertIsNone(self.plugin.edit_attack(native, observed, updates))
+            self.assertEqual(self.plugin.edit_attack(native, observed, {"lure.CastSkillName": ""})[0]["lure.CastSkillName"], "")
+
     def test_exchange_projects_only_the_saved_rejection_switch(self):
         fields_path = Path(__file__).resolve().parents[2] / "backend" / "src" / "exchange-fields.json"
         field, = json.loads(fields_path.read_text())

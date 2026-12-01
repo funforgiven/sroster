@@ -23,7 +23,7 @@ type Field = {
   key: string;
   label: string;
   unit: "toggle" | "percent" | "ms" | "count" | "minutes" | "seconds" | "clock" | "integer_percent" | "distance"
-    | "ordered_names" | "invite_rules" | "player_names" | "player_name" | "choice" | "text" | "level";
+    | "ordered_names" | "invite_rules" | "player_names" | "player_name" | "choice" | "skill_name" | "text" | "level";
   max?: number;
   whole_number?: boolean;
   bulk_toggle?: boolean;
@@ -70,7 +70,7 @@ export type ProfileUpdate = {
 
 const unitLabel: Record<Field["unit"], string> = {
   toggle: "", percent: "%", integer_percent: "%", count: "", minutes: "min", seconds: "s", clock: "", ms: "ms",
-  distance: "units", ordered_names: "", invite_rules: "", player_names: "", player_name: "", choice: "", text: "", level: "",
+  distance: "units", ordered_names: "", invite_rules: "", player_names: "", player_name: "", choice: "", skill_name: "", text: "", level: "",
 };
 const exactPlayerName = /^[A-Za-z0-9_]{1,64}$/;
 const clockTime = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
@@ -94,12 +94,16 @@ function minimum(field: Field) {
   return field.unit === "level" ? 1 : 0;
 }
 
+function usesChoices(field: Field) {
+  return field.unit === "choice" || field.unit === "skill_name";
+}
+
 function parseValue(field: Field, raw: Draft): Setting | undefined {
   if (field.unit === "ordered_names" || field.unit === "invite_rules" || field.unit === "player_names") {
     return Array.isArray(raw) ? raw : undefined;
   }
   if (field.unit === "toggle") return typeof raw === "boolean" ? raw : undefined;
-  if (field.unit === "choice") {
+  if (usesChoices(field)) {
     return typeof raw === "string" && field.choices?.some((choice) => choice.value === raw && !choice.read_only)
       ? raw : undefined;
   }
@@ -240,7 +244,7 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
       const previous = data.values?.[field.key];
       const raw = draft[field.key];
       const unit = unitLabel[field.unit];
-      const readOnly = field.unit === "choice" && !field.choices?.some((choice) => !choice.read_only);
+      const readOnly = usesChoices(field) && !field.choices?.some((choice) => !choice.read_only);
       const needsPassword = field.key === "party.Require Password" && previous === false
         && data.values?.["party.password_status"] !== "configured";
       const inactiveMinimum = field.key === "stall.Count"
@@ -254,8 +258,9 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
             disabled={pending || needsPassword} onChange={(event) => change(field.key, event.target.checked)} />
           {(raw ?? previous) === true ? "On" : "Off"}
         </label>
-      ) : field.unit === "choice" ? (
+      ) : usesChoices(field) ? (
         <select aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
+          aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
           disabled={pending} onChange={(event) => change(field.key, event.target.value)}>
           {field.choices?.map((choice) => (
             <option key={choice.value} value={choice.value} disabled={choice.read_only}>{choice.label}</option>

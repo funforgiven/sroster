@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroU32;
 
 use axum::{Json, extract::{Path, State}, http::{HeaderMap, StatusCode}};
@@ -197,14 +197,28 @@ pub(crate) fn save(db: &Connection, character: i64, at: i64, value: Option<&Valu
     Ok(())
 }
 
+fn current_mastery(db: &Connection, character: i64) -> Result<Option<Mastery>> {
+    let raw: Option<String> = db.query_row("SELECT f.observations FROM activity_frames f JOIN sroster_character c
+        ON c.id=f.character AND c.reported_at=f.at WHERE c.id=?1", [character], |row| row.get(0)).optional()?;
+    Ok(raw.as_deref().map(serde_json::from_str::<Observation>).transpose()
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Character activity unavailable."))?
+        .and_then(|frame| frame.mastery))
+}
+
+pub(crate) fn learned_lure_skills(db: &Connection, character: i64, profile: &str) -> Result<BTreeMap<String, Option<u8>>> {
+    let mut skills = BTreeMap::new();
+    let observed = current_mastery(db, character)?.filter(|frame| frame.profile.as_deref() == Some(profile))
+        .and_then(|frame| frame.skills).unwrap_or_default();
+    for skill in observed.into_iter().filter(|skill| skill.mastery.is_some()) {
+        skills.entry(skill.name).and_modify(|level| *level = std::cmp::max(*level, skill.level)).or_insert(skill.level);
+    }
+    Ok(skills)
+}
+
 pub(crate) fn matches_mastery_edit(db: &Connection, character: i64, profile: &str, revision: &str,
     desired: &AutoMastery,
 ) -> Result<bool> {
-    let raw: Option<String> = db.query_row("SELECT f.observations FROM activity_frames f JOIN sroster_character c
-        ON c.id=f.character AND c.reported_at=f.at WHERE c.id=?1", [character], |row| row.get(0)).optional()?;
-    let Some(snapshot) = raw.as_deref().map(serde_json::from_str::<Observation>).transpose()
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Character activity unavailable."))?
-        .and_then(|frame| frame.mastery) else { return Ok(false) };
+    let Some(snapshot) = current_mastery(db, character)? else { return Ok(false) };
     let Some(current) = snapshot.auto else { return Ok(false) };
     if snapshot.profile.as_deref() != Some(profile) || snapshot.edit_revision.as_deref() != Some(revision) || &current == desired {
         return Ok(false);
