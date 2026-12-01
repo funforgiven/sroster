@@ -26,7 +26,6 @@ SOFTWARE.
 
 import base64
 import hashlib
-import importlib.util
 import ipaddress
 import json
 import math
@@ -49,6 +48,7 @@ from datetime import date
 from functools import lru_cache, partial
 from html.parser import HTMLParser
 from http.client import HTTPSConnection
+from importlib import util
 from pathlib import Path
 from urllib import error, parse, request
 
@@ -7014,8 +7014,8 @@ gold_log = GoldLog()
 
 @lru_cache(maxsize=2)
 def asset_worker_module(script, modified):
-    spec = importlib.util.spec_from_file_location("sroster_native_asset_worker", script)
-    module = importlib.util.module_from_spec(spec)
+    spec = util.spec_from_file_location("sroster_native_asset_worker", script)
+    module = util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
