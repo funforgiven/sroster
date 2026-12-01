@@ -23,7 +23,7 @@ fn tile(server: &str, id: &str, region: Option<u16>, left: i64) -> Value {
 async fn terrain_uses_the_current_reporters_server_space_and_grant() {
     let (temp, mut app, friend) = fixture().await;
     let mut cave = tile("Legion","cave",Some(32769),6336);
-    cave["altitude"] = json!({"min":-10,"max":10});
+    cave["altitude"] = json!({"min":-7.17,"max":10});
     let mut upper_floor = tile("Legion","upper_floor",Some(32769),6336);
     upper_floor["altitude"] = json!({"min":10,"max":50});
     let manifest = json!({"version":1,"tiles":[
@@ -80,6 +80,18 @@ async fn terrain_uses_the_current_reporters_server_space_and_grant() {
     assert_eq!(read(&app, &friend, &format!("{PATH}/other_cave")).await.status(), 404);
     assert_eq!(read(&app, &friend, &format!("{PATH}/cave")).await.status(), 200);
     assert_eq!(read(&app, &friend, &format!("{PATH}/upper_floor")).await.status(), 404);
+    for (height, expected) in [(-10., 200), (-10.18, 404)] {
+        app.db(move |db| {
+            db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.z',?1) WHERE id=1", [height])?;
+            Ok(())
+        }).await.unwrap();
+        let view = read(&app, &friend, &listing).await;
+        let value: Value = serde_json::from_slice(&to_bytes(view.into_body(), 16_000).await.unwrap()).unwrap();
+        assert_eq!(value["z"], height);
+        assert_eq!(value["tiles"].as_array().unwrap().len(), usize::from(expected == 200));
+        assert_eq!(read(&app, &friend, &format!("{PATH}/cave")).await.status(), expected);
+        assert_eq!(read(&app, &friend, &format!("{PATH}/upper_floor")).await.status(), 404);
+    }
     app.db(|db| {
         db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.z',10) WHERE id=1", [])?;
         Ok(())
@@ -233,6 +245,21 @@ fn overlapping_cave_altitudes_do_not_supply_a_floor() {
     assert!(floor.compare(Some(6.)) == FloorRelation::Unknown);
     assert!(floor.compare(Some(10.)) == FloorRelation::Other);
     assert!(CaveFloor::band_at(&bands, Some(6.)).is_none());
+}
+
+#[test]
+fn live_height_margin_leaves_inter_floor_gaps_and_ambiguity_unassigned() {
+    let bands = [Altitude { min: -7.17, max: 10.75 }, Altitude { min: 11.56, max: 25.34 }];
+    let selected = |height| CaveFloor { bands: &bands, selected: CaveFloor::band_at(&bands, height) }
+        .with_live_standing_height(height);
+    assert!(selected(Some(-10.)).selected == Some(bands[0]));
+    assert_eq!(selected(Some(-10.)).discovery_height(Some(-10.)), Some(bands[0].min));
+    assert!(selected(None).selected.is_none());
+    assert!(selected(Some(11.)).selected.is_none());
+    assert!(selected(Some(26.)).selected.is_none());
+    let ambiguous = [bands[0], Altitude { min: bands[0].min, max: 5. }];
+    assert!(CaveFloor { bands: &ambiguous, selected: None }
+        .with_live_standing_height(Some(-10.)).selected.is_none());
 }
 
 #[tokio::test]

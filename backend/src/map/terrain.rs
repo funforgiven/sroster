@@ -25,6 +25,9 @@ const MAX_TILES: usize = 64;
 const MAX_IMAGE_BYTES: u64 = 512 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+// Live phBot positions in Donwhang can read -10 at the calibrated -7.17
+// lower edge while remaining on the same walkable floor.
+const LOWEST_FLOOR_STANDING_MARGIN: f64 = 3.;
 
 pub(crate) struct Terrain {
     root: PathBuf,
@@ -91,6 +94,21 @@ impl CaveFloor<'_> {
         let mut matches = bands.iter().copied().filter(|band| band.contains(height));
         let first = matches.next()?;
         matches.next().is_none().then_some(first)
+    }
+
+    fn with_live_standing_height(mut self, height: Option<f64>) -> Self {
+        if self.selected.is_none()
+            && let Some(height) = height
+            && let Some(lowest) = self.bands.iter().map(|band| band.min).min_by(f64::total_cmp)
+            && (lowest - LOWEST_FLOOR_STANDING_MARGIN..lowest).contains(&height)
+        {
+            self.selected = Self::band_at(self.bands, Some(lowest));
+        }
+        self
+    }
+
+    fn discovery_height(&self, height: Option<f64>) -> Option<f64> {
+        height.map(|height| self.selected.map_or(height, |band| height.max(band.min)))
     }
 
     pub(crate) fn compare(&self, height: Option<f64>) -> FloorRelation {
@@ -224,6 +242,7 @@ struct Scope {
     region: Option<u16>,
     outdoor: bool,
     z: Option<f64>,
+    live: bool,
 }
 
 impl Scope {
@@ -241,8 +260,9 @@ impl Scope {
     }
 
     fn cave_floor<'a>(&self, terrain: Option<&'a Terrain>) -> CaveFloor<'a> {
-        self.region.zip(terrain).map(|(region, terrain)| terrain.cave_floor(&self.server, region, self.z))
-            .unwrap_or_default()
+        let floor = self.region.zip(terrain).map(|(region, terrain)| terrain.cave_floor(&self.server, region, self.z))
+            .unwrap_or_default();
+        if self.live { floor.with_live_standing_height(self.z) } else { floor }
     }
 
     fn contains(&self, tile: &Tile, floor: &CaveFloor<'_>) -> bool {
@@ -322,10 +342,10 @@ async fn scope(app: &App, headers: &HeaderMap, id: i64) -> Result<Scope> {
         if let Some(point) = measurements.current_position(&tx, id)?
             && outdoor_region(point.x, point.y) == Some(point.region)
         {
-            return Ok(Scope { viewer, character: id, server, region: Some(point.region), outdoor: true, z: None });
+            return Ok(Scope { viewer, character: id, server, region: Some(point.region), outdoor: true, z: None, live: true });
         }
         let outdoor = x.zip(y).and_then(|(x, y)| outdoor_region(x, y)).is_some_and(|r| region == Some(r));
-        Ok(Scope { viewer, character: id, server, region, outdoor, z: if outdoor { None } else { z } })
+        Ok(Scope { viewer, character: id, server, region, outdoor, z: if outdoor { None } else { z }, live: true })
     }).await
 }
 
@@ -342,6 +362,7 @@ async fn list_tiles(app: &App, scope: &Scope, viewport: Bounds) -> Result<Json<V
     }
     let terrain = app.terrain.as_deref();
     let floor = scope.cave_floor(terrain);
+    let discovery_height = floor.discovery_height(scope.z);
     let mut tiles: Vec<_> = terrain
         .and_then(|terrain| terrain.servers.get(&scope.server))
         .into_iter().flatten()
@@ -362,7 +383,7 @@ async fn list_tiles(app: &App, scope: &Scope, viewport: Bounds) -> Result<Json<V
             for (request, found) in assets.read(&source, requests).await? {
                 let native_assets::Request::Terrain { column,row,.. } = request else { continue; };
                 match found {
-                    Some(images) if discovery_image(&images, scope.z).is_some() => {
+                    Some(images) if discovery_image(&images, discovery_height).is_some() => {
                         tiles.push((grid.id(source.build(), column, row), grid.tile(column, row)));
                     }
                     Some(_) => {},
@@ -391,6 +412,8 @@ pub async fn image(
 }
 
 async fn tile_image(app: &App, scope: &Scope, tile_id: &str) -> Result<Response> {
+    let terrain = app.terrain.as_deref();
+    let floor = scope.cave_floor(terrain);
     if tile_id.starts_with("native-") {
         let assets = app.native_assets.as_ref().ok_or_else(unavailable)?;
         let grid = scope.grid().ok_or_else(unavailable)?;
@@ -405,12 +428,11 @@ async fn tile_image(app: &App, scope: &Scope, tile_id: &str) -> Result<Response>
         }
         let (_, images) = assets.read(&source, vec![native_assets::Request::Terrain { cave: grid.cave, column, row }])
             .await?.pop().ok_or_else(unavailable)?;
-        let png = discovery_image(images.as_deref().ok_or_else(unavailable)?, scope.z)
+        let png = discovery_image(images.as_deref().ok_or_else(unavailable)?, floor.discovery_height(scope.z))
             .and_then(native_assets::Image::bytes).ok_or_else(unavailable)?;
         return Ok(crate::item_cards::art::response(png));
     }
-    let terrain = app.terrain.as_deref().ok_or_else(unavailable)?;
-    let floor = scope.cave_floor(Some(terrain));
+    let terrain = terrain.ok_or_else(unavailable)?;
     terrain.servers.get(&scope.server)
         .and_then(|tiles| tiles.get(tile_id)).filter(|tile| scope.contains(tile, &floor)).ok_or_else(unavailable)?;
     let png = terrain.png(tile_id).await?;
@@ -426,7 +448,7 @@ async fn training_scope(app: &App, headers: &HeaderMap, id: i64, selection: area
         if !outdoor && center.region < 0x8000 {
             return Err(unavailable());
         }
-        Ok(Scope { viewer, character: id, server, region: Some(center.region), outdoor, z: if outdoor { None } else { center.z } })
+        Ok(Scope { viewer, character: id, server, region: Some(center.region), outdoor, z: if outdoor { None } else { center.z }, live: false })
     }).await
 }
 
@@ -451,7 +473,7 @@ async fn route_scope(app: &App, headers: &HeaderMap, character: i64, request: Uu
     app.db(move |db| {
         let tx = db.transaction()?;
         let (server, region, z) = native::terrain_anchor(&tx, actor, character, request, leg, waypoint)?;
-        Ok(Scope { viewer: actor, character, server, region: Some(region), outdoor: region < 0x8000, z })
+        Ok(Scope { viewer: actor, character, server, region: Some(region), outdoor: region < 0x8000, z, live: false })
     }).await
 }
 
