@@ -260,12 +260,18 @@ async fn public_sources_have_independent_scopes_and_revocation() {
                 (1,78,'session-deposit-wallet',unixepoch()+60,'gold',720,1000),
                 (1,78,'session-confirmed-deposit',unixepoch()+60,'storage_deposit',300,NULL),
                 (1,78,'session-spend',unixepoch()+61,'gold',710,720),
+                (1,78,'session-withdraw-wallet',unixepoch()+62,'gold',785,710),
+                (1,78,'session-withdrawal',unixepoch()+62,'storage_withdrawal',75,NULL),
+                (1,78,'session-guild-wallet',unixepoch()+63,'gold',700,785),
+                (1,78,'session-guild-deposit',unixepoch()+63,'guild_storage_deposit',85,NULL),
+                (1,78,'session-guild-withdraw-wallet',unixepoch()+64,'gold',730,700),
+                (1,78,'session-guild-withdrawal',unixepoch()+64,'guild_storage_withdrawal',30,NULL),
                 (1,77,'other-account-deposit',unixepoch()+60,'storage_deposit',400,NULL);")?;
         Ok(())
     }).await.unwrap();
     let before_reset = response(api.clone().oneshot(get(panel)).await.unwrap()).await;
     let totals = &before_reset["panels"][0]["session"];
-    assert_eq!(totals["carried_gold_change"], -290);
+    assert_eq!(totals["carried_gold_change"], -270);
     assert_eq!(totals["adjusted_gold_change"], 10);
     assert_eq!(&preview(&owner).await["panels"][0]["session"], totals);
     assert_eq!(response(api.clone().oneshot(get(drops)).await.unwrap()).await["panels"], json!([]));
@@ -289,7 +295,7 @@ async fn public_sources_have_independent_scopes_and_revocation() {
     app.db(|db| {
         // A transfer accepted in the reset second belongs to the new session.
         db.execute_batch("INSERT INTO character_events(character,account,event_key,at,kind,amount,previous)
-            SELECT 1,78,'after-reset-wallet',session_at,'gold',590,710 FROM stream_overlays WHERE owner=1
+            SELECT 1,78,'after-reset-wallet',session_at,'gold',610,730 FROM stream_overlays WHERE owner=1
             UNION ALL
             SELECT 1,78,'after-reset-deposit',session_at,'storage_deposit',120,NULL FROM stream_overlays WHERE owner=1;")?;
         Ok(())

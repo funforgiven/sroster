@@ -550,6 +550,7 @@ pub struct Previous {
     pub level: Option<i64>,
     pub gold: Option<i64>,
     pub bank_gold: Option<i64>,
+    pub guild: Option<String>,
     pub job_level: Option<i64>,
     pub job_type: Option<String>,
     pub job_xp: Option<i64>,
@@ -587,6 +588,7 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
                 dead:latest["dead"].as_bool(),botting:latest["botting"].as_bool(),botting_since:latest["botting_since"].as_i64(),
                 tracing:latest["tracing"].as_bool(),
                 level:latest["level"].as_i64(),gold:latest["gold"].as_i64(),bank_gold:latest["bank_gold"].as_i64(),
+                guild:latest["guild"].as_str().map(str::to_owned),
                 job_level:latest["job_level"].as_i64(),job_type:latest["job_type"].as_str().map(str::to_owned),
                 job_xp:latest["job_xp"].as_i64(),job_max_xp:latest["job_max_xp"].as_i64(),
                 game_session:r.get(6)?,overview_since:latest["overview_since"].as_i64(),
@@ -681,7 +683,12 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
             crate::gold::record_pickup(&tx, target, report.at, prior, &measurements, evidence)?;
         }
     }
-    crate::gold::town::record(&tx, target, report.at, native_prior, &measurements, &report.measurements)?;
+    let storage_confirmed = if let Some((prior, evidence)) = same_run.zip(report.measurements.get("storage_movement")) {
+        crate::gold::confirm_storage_movement(&tx, target, report.at, prior, &measurements, evidence)?
+    } else {
+        false
+    };
+    crate::gold::town::record(&tx, target, report.at, native_prior, &measurements, &report.measurements, storage_confirmed)?;
     crate::progress::record(
         &tx,
         target,

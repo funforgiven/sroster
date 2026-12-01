@@ -66,7 +66,8 @@ test("History, Statistics, Console, and Alerts copy keep their placeholders in e
   }
   const t = copyFor(historyCopy, "tr");
   assert.equal(t("sinceNamedMark", { name: "Boss $& {name}" }), "Boss $& {name} işaretinden itibaren");
-  assert.deepEqual(eventKinds.slice(0, 5), ["all", "drops", "gold", "storage_deposit", "levels"]);
+  assert.deepEqual(eventKinds.slice(0, 8), ["all", "drops", "gold", "storage_deposit", "storage_withdrawal",
+    "guild_storage_deposit", "guild_storage_withdrawal", "levels"]);
   assert.equal(eventKindLabel("rare_drop", "de"), "Seltene Beute");
   assert.equal(eventKindLabel("future_native_kind", "pt-BR"), "future_native_kind");
 });

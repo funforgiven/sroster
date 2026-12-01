@@ -25,6 +25,10 @@ pub mod town;
 use preferences::{Aggregation, Components};
 
 const RETENTION: i64 = 30 * 86400;
+const MAX_TRANSFER: i64 = 10_000_000_000_000_000;
+pub(crate) const STORAGE_ADJUSTMENT: &str = "CASE kind
+    WHEN 'storage_deposit' THEN amount WHEN 'guild_storage_deposit' THEN amount
+    WHEN 'storage_withdrawal' THEN -amount WHEN 'guild_storage_withdrawal' THEN -amount END";
 
 pub fn sample(db: &Connection, id: i64, account: Option<i64>, at: i64, balance: i64) -> Result<()> {
     db.execute(
@@ -47,7 +51,7 @@ pub fn confirm_deposit(
 ) -> Result<()> {
     let Some(amount) = candidate["amount"]
         .as_i64()
-        .filter(|n| (1..=10_000_000_000_000_000).contains(n))
+        .filter(|n| (1..=MAX_TRANSFER).contains(n))
     else {
         return Ok(());
     };
@@ -57,29 +61,70 @@ pub fn confirm_deposit(
     {
         return Ok(());
     }
-    let bank_delta = values["bank_gold"]
-        .as_i64()
-        .filter(|n| *n >= 0)
-        .zip(prior.bank_gold.filter(|n| *n >= 0))
-        .map(|(after, before)| after - before);
-    let wallet_fell = values["gold"]
-        .as_i64()
-        .zip(prior.gold)
-        .is_some_and(|(after, before)| after >= 0 && after < before);
-    if bank_delta == Some(amount) && wallet_fell {
-        db.execute(
-            "INSERT INTO character_events(character,account,event_key,at,kind,amount)
-            VALUES(?1,?2,?3,?4,'storage_deposit',?5) ON CONFLICT(character,event_key) DO NOTHING",
-            params![
-                character,
-                prior.account,
-                format!("report:{at}:storage_deposit"),
-                at,
-                amount
-            ],
-        )?;
+    if balance_change(prior.bank_gold, &values["bank_gold"]) == Some(amount)
+        && balance_change(prior.gold, &values["gold"]).is_some_and(|change| change < 0)
+    {
+        storage_event(db, character, prior.account, at, "storage_deposit", amount)?;
     }
     Ok(())
+}
+
+fn balance_change(before: Option<i64>, after: &Value) -> Option<i64> {
+    let before = before.filter(|n| *n >= 0)?;
+    Some(after.as_i64().filter(|n| *n >= 0)? - before)
+}
+
+fn storage_event(db: &Connection, character: i64, account: Option<i64>, at: i64, kind: &str, amount: i64) -> Result<()> {
+    db.execute(
+        "INSERT INTO character_events(character,account,event_key,at,kind,amount)
+        VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(character,event_key) DO NOTHING",
+        params![character, account, format!("report:{at}:{kind}"), at, kind, amount],
+    )?;
+    Ok(())
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StorageKind {
+    StorageDeposit,
+    StorageWithdrawal,
+    GuildStorageDeposit,
+    GuildStorageWithdrawal,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Movement {
+    from_at: i64,
+    kinds: Vec<StorageKind>,
+    guild_change: Option<i64>,
+}
+
+/// Confirms a direction marker using the amount implied by the accepted balances.
+pub(crate) fn confirm_storage_movement(
+    db: &Connection, character: i64, at: i64, prior: &Previous, current: &Value, evidence: &Value,
+) -> Result<bool> {
+    let Ok(movement) = serde_json::from_value::<Movement>(evidence.clone()) else { return Ok(false); };
+    let [kind] = movement.kinds.as_slice() else { return Ok(false); };
+    if prior.account.is_none() || prior.at != movement.from_at || !(1..=90).contains(&(at - prior.at)) {
+        return Ok(false);
+    }
+    let Some(wallet) = balance_change(prior.gold, &current["gold"]) else { return Ok(false); };
+    let personal = balance_change(prior.bank_gold, &current["bank_gold"]);
+    let guild = movement.guild_change.filter(|change| {
+        prior.guild.as_deref().is_some_and(|name| !name.is_empty() && current["guild"].as_str() == Some(name))
+            && *change == -wallet && personal.unwrap_or(0) == 0
+    });
+    let (name, change, direction) = match kind {
+        StorageKind::StorageDeposit => ("storage_deposit", personal, 1),
+        StorageKind::StorageWithdrawal => ("storage_withdrawal", personal, -1),
+        StorageKind::GuildStorageDeposit => ("guild_storage_deposit", guild, 1),
+        StorageKind::GuildStorageWithdrawal => ("guild_storage_withdrawal", guild, -1),
+    };
+    let Some(amount) = change.and_then(|n| n.checked_mul(direction)).filter(|n| (1..=MAX_TRANSFER).contains(n))
+    else { return Ok(false); };
+    storage_event(db, character, prior.account, at, name, amount)?;
+    Ok(true)
 }
 
 /// Exact pickup amounts can accompany a falling wallet when spending happened
@@ -223,6 +268,7 @@ impl Calendar {
 struct Balance {
     carried: i64,
     deposits: i128,
+    storage_adjustment: i128,
     picked_up: i128,
     town_sales: i128,
     town_spend: i128,
@@ -239,6 +285,7 @@ struct BalanceDay {
 struct DayResult {
     change: Option<i64>,
     confirmed_deposits: Option<i64>,
+    storage_adjustment: Option<i64>,
     samples: usize,
     partial_baseline: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -282,10 +329,11 @@ fn differences(days: &[BalanceDay], measure: Measure) -> Vec<DayResult> {
             let opening = prior.or(current.first.filter(|_| current.samples > 1));
             let interval = current.last.zip(opening);
             let deposits = interval.map(|(end, start)| end.deposits - start.deposits);
+            let storage_adjustment = interval.map(|(end, start)| end.storage_adjustment - start.storage_adjustment);
             let mut components = None;
             let change = interval.and_then(|(end, start)| {
                 let wallet = i128::from(end.carried) - i128::from(start.carried);
-                let adjusted = wallet + end.deposits - start.deposits;
+                let adjusted = wallet + end.storage_adjustment - start.storage_adjustment;
                 let change = match measure.basis {
                     Basis::Carried => wallet,
                     Basis::Adjusted => adjusted,
@@ -308,6 +356,7 @@ fn differences(days: &[BalanceDay], measure: Measure) -> Vec<DayResult> {
             DayResult {
                 change,
                 confirmed_deposits: deposits.and_then(|n| i64::try_from(n).ok()),
+                storage_adjustment: storage_adjustment.and_then(|n| i64::try_from(n).ok()),
                 samples: current.samples,
                 partial_baseline: current.samples > 0 && prior.is_none(),
                 components,
@@ -342,6 +391,7 @@ struct Character {
     server: String,
     days: Vec<BalanceDay>,
     deposits: i128,
+    storage_adjustment: i128,
     picked_up: i128,
     town_sales: i128,
     town_spend: i128,
@@ -408,26 +458,27 @@ fn series(
             AND (?5 IS NULL OR c.id=?5)
             AND c.id NOT IN (SELECT value FROM json_each(?6))
          ), observed AS (
-            SELECT s.character,s.at,s.balance,NULL AS deposit,NULL AS pickup,NULL AS town FROM visible c JOIN gold_samples s ON s.character=c.id
+            SELECT s.character,s.at,s.balance,NULL AS deposit,NULL AS storage,NULL AS pickup,NULL AS town FROM visible c JOIN gold_samples s ON s.character=c.id
             AND s.account IS c.account_id AND s.at>=?2 AND s.at<?3
             UNION ALL
-            SELECT e.character,e.at,NULL,e.amount,NULL,NULL FROM visible c JOIN character_events e ON e.character=c.id
-            AND e.account IS c.account_id AND e.kind='storage_deposit' AND e.at>=?2 AND e.at<?3
+            SELECT e.character,e.at,NULL,CASE WHEN e.kind='storage_deposit' THEN e.amount END,{STORAGE_ADJUSTMENT},NULL,NULL
+            FROM visible c JOIN character_events e ON e.character=c.id AND e.account IS c.account_id
+            AND e.kind IN ('storage_deposit','storage_withdrawal','guild_storage_deposit','guild_storage_withdrawal') AND e.at>=?2 AND e.at<?3
             UNION ALL
-            SELECT p.character,p.at,p.balance,NULL,p.amount,NULL FROM visible c JOIN gold_pickups p ON p.character=c.id
+            SELECT p.character,p.at,p.balance,NULL,NULL,p.amount,NULL FROM visible c JOIN gold_pickups p ON p.character=c.id
             AND p.account IS c.account_id AND p.at>=?2 AND p.at<?3 WHERE ?7
             UNION ALL
-            SELECT t.character,t.at,t.balance,NULL,NULL,t.change FROM visible c JOIN gold_town_estimates t ON t.character=c.id
+            SELECT t.character,t.at,t.balance,NULL,NULL,NULL,t.change FROM visible c JOIN gold_town_estimates t ON t.character=c.id
             AND t.account IS c.account_id AND t.at>=?2 AND t.at<?3 WHERE ?7
             UNION ALL
-            SELECT c.id,c.reported_at,json_extract(c.latest,'$.gold'),NULL,NULL,NULL FROM visible c
+            SELECT c.id,c.reported_at,json_extract(c.latest,'$.gold'),NULL,NULL,NULL,NULL FROM visible c
             WHERE ?7 AND c.reported_at>=?2 AND c.reported_at<?3
             AND json_type(c.latest,'$.gold')='integer' AND json_extract(c.latest,'$.gold')>=0
          ), moments AS (
-            SELECT character,at,max(balance) AS balance,sum(deposit) AS deposit,max(pickup) AS pickup,max(town) AS town
+            SELECT character,at,max(balance) AS balance,sum(deposit) AS deposit,sum(storage) AS storage,max(pickup) AS pickup,max(town) AS town
             FROM observed GROUP BY character,at
          )
-         SELECT c.id,c.name,c.server,o.at,o.balance,o.deposit,o.pickup,o.town FROM visible c LEFT JOIN moments o ON o.character=c.id
+         SELECT c.id,c.name,c.server,o.at,o.balance,o.deposit,o.storage,o.pickup,o.town FROM visible c LEFT JOIN moments o ON o.character=c.id
          ORDER BY c.server,c.name,c.id,o.at"))?;
     let mut rows = stmt.query(params![
         viewer,
@@ -445,6 +496,7 @@ fn series(
             characters.push(Character {
                 id,
                 deposits: 0,
+                storage_adjustment: 0,
                 picked_up: 0,
                 town_sales: 0,
                 town_spend: 0,
@@ -459,10 +511,13 @@ fn series(
             if let Some(deposit) = row.get::<_, Option<i64>>(5)? {
                 character.deposits += i128::from(deposit);
             }
-            if let Some(picked_up) = row.get::<_, Option<i64>>(6)? {
+            if let Some(storage) = row.get::<_, Option<i64>>(6)? {
+                character.storage_adjustment += i128::from(storage);
+            }
+            if let Some(picked_up) = row.get::<_, Option<i64>>(7)? {
                 character.picked_up += i128::from(picked_up);
             }
-            if let Some(town) = row.get::<_, Option<i64>>(7)? {
+            if let Some(town) = row.get::<_, Option<i64>>(8)? {
                 character.town_sales += i128::from(town.max(0));
                 character.town_spend += i128::from(town.min(0));
             }
@@ -473,6 +528,7 @@ fn series(
             let balance = Balance {
                 carried,
                 deposits: character.deposits,
+                storage_adjustment: character.storage_adjustment,
                 picked_up: character.picked_up,
                 town_sales: character.town_sales,
                 town_spend: character.town_spend,

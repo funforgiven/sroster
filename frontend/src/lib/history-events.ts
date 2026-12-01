@@ -46,8 +46,10 @@ export function describe(e: HistoryEvent, locale: Locale = "en"): string {
       : t("model", { number: String(attempt.model) }));
     return `${item} · ${t(attempt.success ? "succeeded" : "failed")}${e.amount == null ? "" : ` · +${e.amount}`}`;
   }
-  if (e.kind === "storage_deposit" && e.amount != null)
+  if ((e.kind === "storage_deposit" || e.kind === "guild_storage_deposit") && e.amount != null)
     return t("goldDeposited", { number: e.amount.toLocaleString(locale) });
+  if ((e.kind === "storage_withdrawal" || e.kind === "guild_storage_withdrawal") && e.amount != null)
+    return t("goldWithdrawn", { number: e.amount.toLocaleString(locale) });
   if (e.kind === "gold" && e.amount != null)
     return t("gold", { number: e.previous == null ? e.amount.toLocaleString(locale)
       : `${e.previous.toLocaleString(locale)} → ${e.amount.toLocaleString(locale)}` });

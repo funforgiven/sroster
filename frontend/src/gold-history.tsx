@@ -38,7 +38,7 @@ const measures = {
     description: "carriedExplanation",
   },
   adjusted: {
-    label: "adjustDeposits",
+    label: "adjustStorage",
     title: "adjustedChange",
     description: "adjustedExplanation",
   },

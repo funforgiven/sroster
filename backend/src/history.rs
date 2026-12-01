@@ -198,6 +198,9 @@ const SERVER_EVENTS: &[&str] = &[
     "job_reset",
     "gold",
     "storage_deposit",
+    "storage_withdrawal",
+    "guild_storage_deposit",
+    "guild_storage_withdrawal",
     "bot_start",
     "bot_stop",
 ];

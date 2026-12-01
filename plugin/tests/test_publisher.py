@@ -843,6 +843,37 @@ class PublisherTests(unittest.TestCase):
             self.assertNotIn("storage_deposit",public_fields)
             self.assertNotIn("gold_pickup", public_fields)
 
+    def test_storage_acknowledgements_use_one_vSRO_report_window_and_confirmed_guild_balance(self):
+        plugin = self.plugin
+        scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
+        session = (scope, plugin.game_epoch)
+        next_session = (scope, plugin.game_epoch + 1)
+        capture = plugin.GoldStorageMoves()
+        observed = {"observed": True, "gold": 100}
+        report = {"at": 10, "guild": "Native guild"}
+        with patch.object(plugin, "gold_storage_moves", capture):
+            plugin.active_game_frame = (scope, 10)
+            self.assertIsNone(capture.sample(session, report, plugin.VSRO, observed))
+            self.assertTrue(plugin.handle_joymax(0xB035, b"\x01\x20"))
+            self.assertTrue(plugin.handle_joymax(0xB034, b"\x00\x20"))
+            self.assertTrue(plugin.handle_joymax(0xB034, b"\x01"))
+            self.assertTrue(plugin.handle_joymax(0xB034, b"\x01\x20unread"))
+            self.assertEqual(capture.sample(session, dict(report, at=30), plugin.VSRO, dict(observed, gold=130)),
+                             {"from_at": 10, "kinds": ["guild_storage_deposit"], "guild_change": 30})
+            plugin.handle_joymax(0xB034, b"\x01\x21")
+            self.assertEqual(capture.sample(session, dict(report, at=50), plugin.VSRO, {"gold": 100}),
+                             {"from_at": 30, "kinds": ["guild_storage_withdrawal"]})
+            plugin.handle_joymax(0xB034, b"\x01\x0b")
+            plugin.handle_joymax(0xB034, b"\x01\x0c")
+            self.assertEqual(capture.sample(session, dict(report, at=70), plugin.VSRO, observed),
+                             {"from_at": 50, "kinds": ["storage_deposit", "storage_withdrawal"]})
+            plugin.handle_joymax(0xB034, b"\x01\x0c")
+            self.assertIsNone(capture.sample(next_session, dict(report, at=90), plugin.VSRO, observed))
+            capture.capture(next_session, b"\x01\x0b")
+            self.assertIsNone(capture.sample(next_session, dict(report, at=185), plugin.VSRO, observed))
+            capture.capture(next_session, b"\x01\x0b")
+            self.assertIsNone(capture.sample(next_session, dict(report, at=205), 18, observed))
+
     def test_gold_log_follows_only_new_complete_native_lines_for_one_game_session(self):
         logs=self.root/"Log"
         logs.mkdir()

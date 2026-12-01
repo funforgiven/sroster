@@ -4005,6 +4005,52 @@ def handle_chat(t, player, msg):
         record_message_arrival(t, player)
 
 
+class GoldStorageMoves:
+    # Successful vSRO inventory-operation acknowledgements identify direction.
+    kinds = {0x0B: "storage_withdrawal", 0x0C: "storage_deposit",
+             0x20: "guild_storage_deposit", 0x21: "guild_storage_withdrawal"}
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.previous = None
+        self.observed = set()
+
+    def capture(self, session, data):
+        if not isinstance(data, (bytes, bytearray)) or len(data) < 2 or data[0] != 1:
+            return
+        kind = self.kinds.get(data[1])
+        if kind is not None:
+            with self.lock:
+                if self.previous is not None and self.previous[0] == session:
+                    self.observed.add(kind)
+
+    def sample(self, session, report, locale, guild):
+        identity = report.get("guild")
+        gold = social_int(guild.get("gold"), 0, 2**53 - 1) if identity and guild and guild.get("observed") is True else None
+        at = report["at"]
+        frame = (session, identity, at, gold) if locale == VSRO and session[0][2] is not None else None
+        with self.lock:
+            prior, observed = self.previous, self.observed
+            self.previous = frame
+            self.observed = set()
+        if frame is None or prior is None or prior[:2] != (session, identity) or not 0 < at - prior[2] <= 90 or not observed:
+            return None
+        evidence = {"from_at": prior[2], "kinds": sorted(observed)}
+        if identity and gold is not None and prior[3] is not None and observed.intersection(
+                ("guild_storage_deposit", "guild_storage_withdrawal")):
+            evidence["guild_change"] = gold - prior[3]
+        return evidence
+
+
+gold_storage_moves = GoldStorageMoves()
+
+
+def handle_joymax(opcode, data):
+    if opcode == 0xB034 and not game_loading and (frame := active_game_frame) is not None:
+        gold_storage_moves.capture((frame[0], game_epoch), data)
+    return True
+
+
 def message_arrivals_enabled(config, me):
     if not matches(config.get("message_alert_characters"), me):
         return False
@@ -6634,6 +6680,12 @@ def event_loop():
                         payload.update(trace_targets=choices, trace_targets_source=source)
                     payload.update(reverse_options(active_config, me))
                     session = (active_game_frame[0], game_epoch)
+                    locale = me.get("locale")
+                    if type(locale) is not int:
+                        locale = optional_read("get_locale")
+                    storage_movement = gold_storage_moves.sample(session, payload, locale, containers.get("guild"))
+                    if storage_movement is not None:
+                        payload["storage_movement"] = storage_movement
                     payload.update(remote_alchemy.report(active_config, me, session))
                     transition_fields, _ = transition_options(active_config, me, session)
                     payload.update(transition_fields)

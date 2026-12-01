@@ -179,6 +179,65 @@ async fn confirmed_deposits_correct_only_wallet_changes_between_the_actual_sampl
 }
 
 #[tokio::test]
+async fn storage_acknowledgements_adjust_both_directions_and_preserve_other_wallet_changes() {
+    let (_tmp, app, _) = fixture().await;
+    app.db(|db| {
+        let now: DateTime<Utc> = "2026-11-30T12:00:00Z".parse().unwrap();
+        let calendar = Calendar::new(now, chrono_tz::UTC, NaiveTime::MIN, 7)?;
+        let midnight = calendar.bounds[7];
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [midnight - 12])?;
+        let session = "a".repeat(32);
+        let merchant = "b".repeat(32);
+        let mut publish = |offset, wallet, bank, guild: &str, game: &str, evidence| {
+            let at = midnight + offset;
+            let mut report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":100,
+                "game_session":game,"game_account_id":17,"gold":wallet,"bank_gold":bank,"guild":guild,"gold_merchant":merchant});
+            if let Some(evidence) = evidence {
+                report["storage_movement"] = evidence;
+            }
+            if offset == 55 {
+                report["storage_deposit"] = json!({"from_at":midnight - 10,"amount":100});
+            }
+            crate::telemetry::save(db, "test".into(), serde_json::from_value(report).unwrap(), at)
+        };
+        let candidate = |from, kind: &str, guild_change: Option<i64>| {
+            json!({"from_at":midnight + from,"kinds":[kind],"guild_change":guild_change})
+        };
+        let guild = "Same guild";
+        assert!(publish(-10, 1000, 500, guild, &session, None)?);
+        assert!(publish(55, 870, 600, guild, &session, Some(candidate(-10, "storage_deposit", None)))?);
+        assert!(publish(120, 980, 550, guild, &session, Some(candidate(55, "storage_withdrawal", None)))?);
+        assert!(publish(185, 910, 550, guild, &session, Some(candidate(120, "guild_storage_deposit", Some(70))))?);
+        assert!(publish(250, 935, 550, guild, &session, Some(candidate(185, "guild_storage_withdrawal", Some(-25))))?);
+        assert!(publish(315, 960, 550, guild, &session, Some(candidate(250, "guild_storage_deposit", Some(40))))?);
+        assert!(!publish(315, 960, 550, guild, &session, Some(candidate(250, "guild_storage_deposit", Some(40))))?);
+
+        for (basis, expected) in [(Basis::Carried, -40), (Basis::Adjusted, 55), (Basis::Selected, 55)] {
+            let result = summarize(db, 2, Scope::default(), &calendar, now.timestamp(), basis)?;
+            assert_eq!(result["summary"]["today"], expected);
+            let day = &result["characters"][0]["days"][6];
+            assert_eq!(day["confirmed_deposits"], 100);
+            assert_eq!(day["storage_adjustment"], 95);
+            if matches!(basis, Basis::Selected) {
+                assert_eq!(day["components"], json!({"picked_up":0,"town_sales":60,"town_spend":-30,"other":25}));
+            }
+        }
+
+        let before = Previous{at:midnight+315,account:Some(1),gold:Some(960),bank_gold:Some(550),guild:Some(guild.into()),..Default::default()};
+        let after = json!({"gold":1000,"bank_gold":550,"guild":"Different guild"});
+        assert!(!confirm_storage_movement(db, 1, midnight+380, &before, &after, &candidate(315,"guild_storage_withdrawal",Some(-40)))?);
+        let multiple = json!({"from_at":midnight+315,"kinds":["storage_deposit","storage_withdrawal"]});
+        assert!(!confirm_storage_movement(db, 1, midnight+380, &before, &after, &multiple)?);
+        let receipts = db.prepare("SELECT kind,amount FROM character_events WHERE kind LIKE '%storage%' ORDER BY at")?
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(receipts, vec![("storage_deposit".to_owned(),100),("storage_withdrawal".to_owned(),50),
+            ("guild_storage_deposit".to_owned(),70),("guild_storage_withdrawal".to_owned(),25)]);
+        Ok(())
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn selected_gold_reconciles_exact_pickups_with_untagged_changes_and_storage() {
     let (_tmp, app, _) = fixture().await;
     app.db(|db| {
@@ -251,7 +310,7 @@ async fn town_estimates_count_only_net_residual_across_the_same_merchant() {
         let same = json!({"gold_merchant":"1".repeat(32)});
         let moved = json!({"gold_merchant":"2".repeat(32)});
         let observe = |offset, before: Option<&Previous>, values: Value, report: &Value| {
-            town::record(db, 1, start+offset, before, &values, report.as_object().unwrap())
+            town::record(db, 1, start+offset, before, &values, report.as_object().unwrap(), false)
         };
         sample(db, 1, Some(3), start-1, 1000)?;
         observe(-1, None, json!({"gold":1000,"bank_gold":500}), &same)?;

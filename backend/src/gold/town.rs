@@ -1,7 +1,7 @@
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value};
 
-use crate::{db::Result, telemetry::Previous};
+use crate::{db::Result, gold::STORAGE_ADJUSTMENT, telemetry::Previous};
 
 pub(crate) fn record(
     db: &Connection,
@@ -10,6 +10,7 @@ pub(crate) fn record(
     previous: Option<&Previous>,
     values: &Value,
     report: &Map<String, Value>,
+    storage_confirmed: bool,
 ) -> Result<()> {
     let Some(tag) = report.get("gold_merchant").and_then(Value::as_str).filter(|tag| {
         tag.len() == 32 && tag.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
@@ -24,7 +25,9 @@ pub(crate) fn record(
         let mut frame = db.prepare(
             "SELECT 1 FROM gold_merchant_frames WHERE character=?1 AND at=?2 AND tag=?3",
         )?;
-        if frame.exists(params![character, prior.at, tag])? {
+        if frame.exists(params![character, prior.at, tag])?
+            && (!report.contains_key("storage_movement") || storage_confirmed)
+        {
             estimate(db, character, at, prior, values, report)?;
         }
     }
@@ -48,23 +51,25 @@ fn estimate(
         .zip(values["gold"].as_i64().filter(|n| *n >= 0)) else {
         return Ok(());
     };
-    let (deposit, pickup): (Option<i64>, Option<i64>) = db.query_row(
-        "SELECT (SELECT amount FROM character_events WHERE character=?1 AND account IS ?2 AND event_key=?4),
-                (SELECT amount FROM gold_pickups WHERE character=?1 AND account IS ?2 AND at=?3)",
-        params![character, prior.account, at, format!("report:{at}:storage_deposit")],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+    let (personal, storage, deposit, pickup): (i64, i64, bool, Option<i64>) = db.query_row(
+        &format!("SELECT coalesce(sum({STORAGE_ADJUSTMENT}) FILTER (WHERE kind IN ('storage_deposit','storage_withdrawal')),0),
+                coalesce(sum({STORAGE_ADJUSTMENT}),0), count(*) FILTER (WHERE kind='storage_deposit')>0,
+                (SELECT amount FROM gold_pickups WHERE character=?1 AND account IS ?2 AND at=?3)
+            FROM character_events WHERE character=?1 AND account IS ?2 AND at=?3"),
+        params![character, prior.account, at],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
     let personal_storage = values["bank_gold"].as_i64().filter(|n| *n >= 0)
         .zip(prior.bank_gold.filter(|n| *n >= 0))
         .map(|(after, before)| after - before);
-    if personal_storage.is_some_and(|delta| delta != deposit.unwrap_or(0))
-        || (report.contains_key("storage_deposit") && deposit.is_none())
+    if personal_storage.is_some_and(|delta| delta != personal)
+        || (report.contains_key("storage_deposit") && !deposit)
         || (report.contains_key("gold_pickup") && pickup.is_none())
     {
         return Ok(());
     }
     let unexplained = i128::from(balance) - i128::from(before)
-        + i128::from(deposit.unwrap_or(0)) - i128::from(pickup.unwrap_or(0));
+        + i128::from(storage) - i128::from(pickup.unwrap_or(0));
     if let Some(change) = i64::try_from(unexplained).ok().filter(|delta| *delta != 0) {
         db.execute(
             "INSERT INTO gold_town_estimates(character,account,at,change,balance) VALUES(?1,?2,?3,?4,?5)
