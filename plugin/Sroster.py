@@ -2151,24 +2151,24 @@ def spawn_skill_layouts(db):
     return layouts if any(creator for _, creator in layouts.values()) else {}
 
 
-def spawn_npc_layouts(db):
+def spawn_actor_layouts(db):
     columns = list(db.execute("PRAGMA table_info(monsters)"))
     if ([column[1] for column in columns if column[5]] != ["id"]
             or not {"servername", "tid1", "tid2", "tid3"} <= {column[1] for column in columns}):
         return {}
     layouts = {}
     rows = db.execute(
-        "SELECT id,servername,tid2,tid3 FROM monsters WHERE tid1=2"
-        " AND ((tid2=1 AND tid3 BETWEEN 1 AND 5) OR (tid2=2 AND tid3 IN (0,1))"
+        "SELECT id,servername,tid1,tid2,tid3 FROM monsters WHERE (tid1=1 AND tid2=0 AND tid3=0)"
+        " OR (tid1=2 AND ((tid2=1 AND tid3 BETWEEN 1 AND 5) OR (tid2=2 AND tid3 IN (0,1))"
         " OR (tid2=3 AND tid3 BETWEEN 1 AND 8) OR (tid2=4 AND tid3 BETWEEN 1 AND 4)"
-        " OR (tid2=5 AND tid3 BETWEEN 1 AND 6)) LIMIT 65537"
+        " OR (tid2=5 AND tid3 BETWEEN 1 AND 6))) LIMIT 65537"
     )
-    for index, (model, code, kind, subtype) in enumerate(rows):
+    for index, (model, code, kind, family, subtype) in enumerate(rows):
         if index == 65536:
             return {}
         if (social_int(model, 1, 2**32 - 1) is not None and valid_label(code, 128)
-                and type(kind) is int and type(subtype) is int):
-            layouts[model] = (code, (kind, subtype))
+                and all(type(value) is int for value in (kind, family, subtype))):
+            layouts[model] = (code, (kind, family, subtype))
     return layouts
 
 
@@ -2204,7 +2204,7 @@ def read_spawn_layouts(config, server):
         db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
         try:
             db.execute("BEGIN")
-            layouts = spawn_skill_layouts(db), spawn_npc_layouts(db), spawn_portal_models(db)
+            layouts = spawn_skill_layouts(db), spawn_actor_layouts(db), spawn_portal_models(db)
         finally:
             db.close()
         after = path.stat()
@@ -5233,17 +5233,17 @@ def read_cos_spawn(reader, now, buff_uses_creator, subtype):
 
 
 def read_npc_spawn(reader, now, buff_uses_creator, layout):
-    kind, subtype = layout
-    if kind == 3:
+    _, family, subtype = layout
+    if family == 3:
         uid, motion = read_cos_spawn(reader, now, buff_uses_creator, subtype)
         return uid, motion if subtype in (1, 2) else None
-    if kind == 5:
+    if family == 5:
         reader.take(10)  # Fortress structure HP, event structure ID and state.
     uid, _ = spawn_motion(reader, now, buff_uses_creator)
-    skip_spawn_flags(reader, 7 if kind == 2 else 2)
-    if kind == 1:
+    skip_spawn_flags(reader, 7 if family == 2 else 2)
+    if family == 1:
         reader.take(2 if subtype in (2, 3) else 1)  # Rarity and optional job appearance.
-    elif kind == 4:
+    elif family == 4:
         reader.take(4)  # Fortress COS guild ID.
         reader.text()
     return uid, None
@@ -5296,6 +5296,25 @@ def skip_drop_spawn(reader, item):
     return uid
 
 
+def skip_player_mask(reader, observer):
+    flag, = reader.unpack("B")
+    if flag == 0:
+        return
+    if flag != 1:
+        raise ValueError("Unsupported player mask flag")
+    model, = reader.unpack("I")
+    native = spawn_catalog(game_epoch, "get_monster", model) if model else None
+    code = native.get("servername") if isinstance(native, dict) else None
+    if not isinstance(code, str):
+        raise ValueError("Unknown player mask model")
+    layout = observer.actor_layout(model, code)
+    if layout is None and not code.startswith(PLAYER_MODELS):
+        raise ValueError("Unknown player mask layout")
+    if layout is None or layout[0] == 1:
+        _, count = reader.unpack("BB")  # Clone scale and appearance item count.
+        reader.take(4 * count)
+
+
 def read_spawn_record(data, offset, now, observer, *, group=False):
     reader = PlayerSpawnReader(data, offset)
     try:
@@ -5326,16 +5345,18 @@ def read_spawn_record(data, offset, now, observer, *, group=False):
             uid, motion = read_cos_spawn(reader, now, observer.buff_uses_creator, subtype)
             return reader.offset, uid, None, motion
         if not code.startswith(PLAYER_MODELS):
-            layout = observer.npc_layout(model, code) if group else None
+            layout = observer.actor_layout(model, code)
             if layout is None:
                 return None
-            uid, motion = read_npc_spawn(reader, now, observer.buff_uses_creator, layout)
-            return reader.offset, uid, None, motion
+            if layout[0] == 2:
+                if not group:
+                    return None
+                uid, motion = read_npc_spawn(reader, now, observer.buff_uses_creator, layout)
+                return reader.offset, uid, None, motion
         reader.take(4)  # Scale, title, cape and automatic EXP investment.
         gear, in_job = reader.gear()
         avatars, _ = reader.gear(avatars=True)
-        if reader.unpack("B")[0]:
-            return None  # Mask-dependent bodies have a different layout.
+        skip_player_mask(reader, observer)
         uid, motion = spawn_motion(reader, now, observer.buff_uses_creator)
         name = social_label(reader.text(decode=True))
         _, _, _, riding, _ = reader.unpack("BBBBB")
@@ -5401,9 +5422,9 @@ class NearbySpawns:
             if isinstance(native, dict) and native.get("servername") == layout[0]:
                 return layout[1]
 
-    def npc_layout(self, model, code):
-        _, npcs, _ = self.native_layouts()
-        layout = npcs.get(model)
+    def actor_layout(self, model, code):
+        _, actors, _ = self.native_layouts()
+        layout = actors.get(model)
         if layout is not None and layout[0] == code:
             return layout[1]
 

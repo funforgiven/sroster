@@ -724,6 +724,81 @@ class PublisherTests(unittest.TestCase):
                 group(player(43, "Known player"), row, player(44, "Unknown boundary"))
             assert_visible(names | {"Known player"})
 
+    def test_nearby_masked_spawns_keep_the_players_own_name_gear_and_position(self):
+        plugin = self.plugin
+        region = (93 << 8) | 135
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, region=region, x=0, y=192)
+        plugin.get_character_data.return_value = me
+        plugin.get_party.return_value = {}
+        config = {**self.config, "nearby_spawn_characters": [{"server": "Legion", "name": "Blade"}],
+                  "mastery_catalogs": {"Legion": "Legion.db3"}}
+        config_dir, data_dir = self.root / "Config", self.root / "Data"
+        config_dir.mkdir()
+        data_dir.mkdir()
+        with closing(sqlite3.connect(data_dir / "Legion.db3")) as db:
+            db.executescript("""
+                CREATE TABLE monsters(id INTEGER PRIMARY KEY, servername TEXT, tid1 INTEGER, tid2 INTEGER, tid3 INTEGER);
+                INSERT INTO monsters VALUES(1947, 'MOB_CH_TIGER', 2, 1, 1), (1948, 'MOB_OTHER', 2, 1, 1),
+                    (960002, 'CUSTOM_PLAYER_BODY_FIXTURE', 1, 0, 0);
+            """)
+
+        def text(value):
+            encoded = value.encode("ascii")
+            return struct.pack("<H", len(encoded)) + encoded
+
+        def player(uid, name, mask=b"\x00", model=960001):
+            worn = struct.pack("<IBBBBBBIB", model, 0, 0, 0, 0, 90, 1, 6101, 7)
+            motion = (struct.pack("<IHfffHBBBH", uid, region, 150, 0, 200, 0, 0, 1, 0, 0)
+                      + struct.pack("<IfffB", 1, 40, 60, 100, 0))
+            return (worn + b"\x05\x00" + mask + motion + text(name) + bytes(8) + text("Native Guild")
+                    + bytes(4) + text("") + bytes(16))
+
+        def group(*records):
+            plugin.handle_joymax(0x3017, struct.pack("<BH", 1, len(records)))
+            data = b"".join(records)
+            plugin.handle_joymax(0x3019, data[:25])
+            plugin.handle_joymax(0x3019, data[25:])
+            plugin.handle_joymax(0x3018, b"")
+
+        def assert_visible(names):
+            social, layers = {}, {}
+            plugin.collect(me, nearby=layers, social=social, publisher_config=config)
+            self.assertEqual(social["players"]["source"], "spawns")
+            self.assertEqual({row["name"] for row in social["players"]["rows"]}, names)
+            self.assertEqual({pin["name"] for pin in layers["players"]}, names)
+            for row in social["players"]["rows"]:
+                self.assertEqual(row["guild"], "Native Guild")
+                self.assertEqual(row["position"], {"region": region, "x": 15.0, "y": 212.0})
+                self.assertEqual(row["gear"], [{"name": "Native Bow", "model": 6101, "level": 72,
+                                                "degree": 8, "plus": 7}])
+
+        models = {1947: "MOB_CH_TIGER", 1948: "MOB_MISMATCHED", 960001: "CHAR_CH_MAN_FIXTURE",
+                  960002: "CUSTOM_PLAYER_BODY_FIXTURE", 960003: "CHAR_EU_WOMAN_FIXTURE"}
+        bodies = {model: {"servername": code} for model, code in models.items()}
+        items = {6101: {"name": "Native Bow", "tid1": 1, "tid2": 6, "level": 72, "degree": 8}}
+        with patch.object(plugin, "CONFIG", config_dir / "Sroster.json"), \
+             patch.object(plugin.phBot, "get_monster", side_effect=bodies.get, create=True), \
+             patch.object(plugin.phBot, "get_item", side_effect=items.get, create=True):
+            plugin.CONFIG.write_text(json.dumps(config))
+            monster = struct.pack("<BI", 1, 1947)
+            clone = struct.pack("<BIBBII", 1, 960002, 10, 2, 6601, 6602)
+            group(player(41, "Masked player", monster), player(42, "Player clone", clone), player(43, "Next player"))
+            plugin.handle_joymax(0x3015, player(44, "Custom player", model=960002) + b"\x04")
+            names = {"Masked player", "Player clone", "Next player", "Custom player"}
+            assert_visible(names)
+
+            for unknown in (b"\x02", struct.pack("<BI", 1, 0), struct.pack("<BI", 1, 1948),
+                            struct.pack("<BIBB", 1, 960002, 10, 255)):
+                group(player(45, "Known prefix"), player(46, "Unknown mask", unknown), player(47, "Past unknown"))
+            assert_visible(names | {"Known prefix"})
+
+            config["mastery_catalogs"] = {}
+            assert_visible(names | {"Known prefix"})
+            native_clone = struct.pack("<BIBB", 1, 960003, 10, 0)
+            plugin.handle_joymax(0x3015, player(48, "Clone without catalog", native_clone) + b"\x04")
+            plugin.handle_joymax(0x3015, player(49, "Unqualified monster", monster) + b"\x04")
+            assert_visible(names | {"Known prefix", "Clone without catalog"})
+
     def test_academy_notice_follows_the_current_camp_and_exact_native_text(self):
         plugin = self.plugin
         me = dict(plugin.get_character_data(), locale=plugin.VSRO, guild="")
