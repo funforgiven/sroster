@@ -62,6 +62,7 @@ class DungeonTests(unittest.TestCase):
             self.assertEqual(hall.position, (20, 15, 300))
             self.assertEqual((hall.yaw, hall.room, hall.floor, hall.connected), (0.5, 3, 1, (1,)))
             self.assertEqual(stairs.connected, (0,))
+            self.assertEqual((hall.visible, stairs.visible), ((1,), (0,)))
             self.assertEqual(stairs.objects, ())
             door, = hall.objects
             self.assertEqual((door.position, door.rotation, door.scale), ((10, 30, 20), (0, 1, 0), (1, 3, 2)))

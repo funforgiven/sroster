@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { NATIVE_TO_WORLD, placedObjectPosition, sectorOrigin } from "./coordinates.ts";
 import type { Region3dBundle, StaticSceneryMesh3d } from "./types";
 
-function decodeBase64(value: string, maxBytes: number): DataView | null {
+export function decodeBase64(value: string, maxBytes: number): DataView | null {
   if (typeof value !== "string" || value.length > 4 * Math.ceil(maxBytes / 3)) return null;
   try {
     const decoded = atob(value);

@@ -28,7 +28,7 @@ const DEMAND_SECONDS: i64 = 180;
 const LEASE_SECONDS: i64 = 60;
 const STALL_SECONDS: i64 = 25;
 const EMPTY_CACHE_SECONDS: i64 = 300;
-const LEGACY_OUTDOOR_CACHE_SECONDS: i64 = 600;
+const LEGACY_REGION_CACHE_SECONDS: i64 = 600;
 const CACHE_LIMIT: i64 = 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -128,10 +128,12 @@ impl AssetSpec {
         self.kind != AssetKind::Region || *self == Self::region(region)
     }
 
-    fn outdoor_region(&self) -> bool {
-        self.kind == AssetKind::Region && self.key.strip_prefix("region-0x")
-            .and_then(|hex| u16::from_str_radix(hex, 16).ok())
-            .is_some_and(|region| region < 0x8000)
+    fn region_id(&self) -> Option<u16> {
+        if self.kind != AssetKind::Region {
+            return None;
+        }
+        let hex = self.key.strip_prefix("region-0x")?;
+        u16::from_str_radix(hex, 16).ok()
     }
 }
 
@@ -151,7 +153,11 @@ pub(crate) struct Scope {
 
 impl Scope {
     fn cache_key(&self, spec: &AssetSpec) -> String {
-        let namespace = if spec.outdoor_region() { "world3d-outdoor-v3" } else { "world3d" };
+        let namespace = match spec.region_id() {
+            Some(0..0x8000) => "world3d-outdoor-v3",
+            Some(_) => "world3d-cave-v2",
+            None => "world3d",
+        };
         auth::digest(&format!(
             "{namespace}:{}:{}:{}:{}:{}",
             self.owner,
@@ -383,8 +389,9 @@ fn blob_ttl(kind: AssetKind, region: u16, bytes: &[u8]) -> Option<i64> {
                     && data["region"].as_u64() == Some(u64::from(region))
                     && data["area"] == if region >= 0x8000 { "cave" } else { "outdoor" }
             ));
-            let legacy = kind == AssetKind::Region && region < 0x8000 && !data["terrain"].is_object();
-            valid.then_some(if legacy { LEGACY_OUTDOOR_CACHE_SECONDS } else { i64::MAX })
+            let geometry_key = if region >= 0x8000 { "walk_meshes" } else { "terrain" };
+            let legacy = kind == AssetKind::Region && !data[geometry_key].is_object();
+            valid.then_some(if legacy { LEGACY_REGION_CACHE_SECONDS } else { i64::MAX })
         }
     }
 }
@@ -394,22 +401,28 @@ mod cache_tests {
     use super::*;
 
     #[test]
-    fn native_terrain_supersedes_the_scenery_only_cache_without_moving_caves() {
+    fn native_terrain_and_cave_walk_surfaces_replace_older_region_cache_entries() {
         let scope = Scope { owner: 1, server: "Legion".into(), build: "client-build".into() };
         let outdoor = AssetSpec::region(0x61a8);
         let cave = AssetSpec::region(0x8001);
         assert_ne!(scope.cache_key(&outdoor), auth::digest("world3d-outdoor-v2:1:Legion:client-build:region:region-0x61a8"));
-        assert_eq!(scope.cache_key(&cave), auth::digest("world3d:1:Legion:client-build:region:region-0x8001"));
+        assert_ne!(scope.cache_key(&cave), auth::digest("world3d:1:Legion:client-build:region:region-0x8001"));
 
         let mut bundle = json!({"format": "sroster-world3d-region", "version": 1, "region": 25000, "area": "outdoor"});
         let ttl = |bundle: &Value| blob_ttl(AssetKind::Region, 25000, &serde_json::to_vec(bundle).unwrap());
-        assert_eq!(ttl(&bundle), Some(LEGACY_OUTDOOR_CACHE_SECONDS));
+        assert_eq!(ttl(&bundle), Some(LEGACY_REGION_CACHE_SECONDS));
         bundle["scenery"] = json!({"models": {}, "textures": {}});
-        assert_eq!(ttl(&bundle), Some(LEGACY_OUTDOOR_CACHE_SECONDS));
+        assert_eq!(ttl(&bundle), Some(LEGACY_REGION_CACHE_SECONDS));
         bundle["terrain"] = json!({"texture_scales": []});
         assert_eq!(ttl(&bundle), Some(i64::MAX));
         bundle["region"] = json!(25001);
         assert_eq!(ttl(&bundle), None);
+
+        let mut cave_bundle = json!({"format": "sroster-world3d-region", "version": 1, "region": 32769, "area": "cave"});
+        let cave_ttl = |bundle: &Value| blob_ttl(AssetKind::Region, 32769, &serde_json::to_vec(bundle).unwrap());
+        assert_eq!(cave_ttl(&cave_bundle), Some(LEGACY_REGION_CACHE_SECONDS));
+        cave_bundle["walk_meshes"] = json!({});
+        assert_eq!(cave_ttl(&cave_bundle), Some(i64::MAX));
     }
 }
 

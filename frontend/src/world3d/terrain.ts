@@ -1,7 +1,9 @@
 import * as THREE from "three";
+import { CaveFloor } from "./cave-floor";
 import {
   NATIVE_TO_WORLD,
   SECTOR_WORLD_UNITS,
+  cavePlacementToScene,
   isCaveRegion,
   proceduralGroundHeight,
   sampleRegionHeight,
@@ -88,6 +90,7 @@ export class TerrainSystem {
     uReflect: { value: 0.0 },
   };
   private caveGroup = new THREE.Group();
+  private caveFloor: CaveFloor | null = null;
   private campGroup = new THREE.Group();
   private activeRegion: number | null = null;
   private activeBundle: Region3dBundle | null = null;
@@ -101,13 +104,15 @@ export class TerrainSystem {
   }
 
   sampleSceneHeight(worldX: number, worldY: number): number {
-    if (this.activeRegion !== null && isCaveRegion(this.activeRegion)) {
-      return 0;
-    }
+    if (this.isCave) return this.caveFloor?.heightAt(worldX, worldY) ?? 0;
     let worldH = sampleRegionHeight(this.activeBundle, worldX, worldY, this.anchor.z);
     const plane = terrainPlaneAt(this.activeBundle, worldX, worldY);
     if (plane?.water_type === 1) worldH = Math.max(worldH, plane.height * NATIVE_TO_WORLD);
     return worldH - this.anchor.z;
+  }
+
+  get isCave() {
+    return this.activeRegion !== null && isCaveRegion(this.activeRegion);
   }
 
   sampleSurfaceColor(worldX: number, worldY: number): [number, number, number] | null {
@@ -141,6 +146,12 @@ export class TerrainSystem {
       this.activeBundle = bundle;
       this.activeTextureDetail = settings.texture_detail;
       this.rebuild(region, bundle, settings);
+    }
+
+    if (this.isCave) {
+      this.walkables.length = 0;
+      const { x, y, z } = snapshot.character;
+      if (this.caveFloor) this.walkables.push(...this.caveFloor.select(x, y, z));
     }
 
     this.applyTextureSettings(settings, maxAnisotropy);
@@ -325,6 +336,12 @@ export class TerrainSystem {
   }
 
   private buildCave(bundle: Region3dBundle | null, settings: Viewer3dSettings) {
+    if (bundle?.walk_meshes) {
+      this.caveFloor = new CaveFloor(bundle, this.anchor);
+      this.caveGroup.add(this.caveFloor.group);
+      return;
+    }
+
     this.groundTexture = createCaveStoneTexture(settings.texture_detail);
     this.groundMaterial = new THREE.MeshStandardMaterial({
       map: this.groundTexture,
@@ -335,9 +352,7 @@ export class TerrainSystem {
     floorGeo.rotateX(-Math.PI / 2);
     this.groundMesh = new THREE.Mesh(floorGeo, this.groundMaterial);
     this.groundMesh.receiveShadow = true;
-    this.groundMesh.userData.pick = { kind: "ground" };
     this.group.add(this.groundMesh);
-    this.walkables.push(this.groundMesh);
 
     const wallMat = new THREE.MeshStandardMaterial({
       color: 0x3b3440,
@@ -348,16 +363,12 @@ export class TerrainSystem {
 
     if (bundle?.rooms && bundle.rooms.length > 0) {
       for (const room of bundle.rooms.slice(0, 64)) {
-        const rx = room.x * NATIVE_TO_WORLD - this.anchor.x;
-        const ry = room.z * NATIVE_TO_WORLD - this.anchor.z;
-        const rz = -(room.y * NATIVE_TO_WORLD - this.anchor.y);
+        const pos = cavePlacementToScene(bundle.region, room, this.anchor);
         const slab = new THREE.Mesh(new THREE.BoxGeometry(18, 0.5, 18), this.groundMaterial);
-        slab.position.set(rx, ry - 0.25, rz);
+        slab.position.set(pos.x, pos.y - 0.25, pos.z);
         slab.rotation.y = room.yaw;
         slab.receiveShadow = true;
-        slab.userData.pick = { kind: "ground" };
         this.caveGroup.add(slab);
-        this.walkables.push(slab);
       }
     } else {
       // Stylized Silkroad dungeon chamber pillars & warm brazier torches
@@ -439,6 +450,8 @@ export class TerrainSystem {
 
   private clearGeometry() {
     this.walkables.length = 0;
+    this.caveFloor?.dispose();
+    this.caveFloor = null;
     this.surfaceColors = null;
     if (this.groundMesh) {
       this.group.remove(this.groundMesh);

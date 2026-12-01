@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 import sys
 
 from client_textures import png_from_dds_bytes
-from route_dungeon import decode_dungeon, dungeon_paths
+from route_dungeon import MAX_DUNGEON_BYTES, decode_dungeon, dungeon_paths
 from route_objects import ObjectCatalog, bounded_read, read_index
 from route_terrain import decode_section
 from silkroad_3d import (
@@ -144,19 +144,26 @@ def import_outdoor_regions(
 
 
 def import_cave_regions(data_root: Path, dest_root: Path, regions: list[int] | None = None) -> int:
-    table = data_root / "dungeon" / "dungeoninfo.txt"
-    if not table.is_file():
+    catalog = ObjectCatalog(data_root)
+    try:
+        table = catalog.asset_path(PurePosixPath("dungeon/dungeoninfo.txt"))
+    except FileNotFoundError:
         return 0
+
+    def read_asset(path, limit):
+        return bounded_read(catalog.asset_path(path), limit)
+
     active = dungeon_paths(table)
     exported = 0
     for reg, rel in active.items():
         if regions and reg not in regions:
             continue
-        dof_path = data_root.joinpath(*rel.parts)
-        if not dof_path.is_file():
+        try:
+            raw = read_asset(rel, MAX_DUNGEON_BYTES)
+        except FileNotFoundError:
             continue
-        dungeon = decode_dungeon(dof_path.read_bytes(), reg)
-        bundle = build_cave_region_bundle(dungeon)
+        dungeon = decode_dungeon(raw, reg)
+        bundle = build_cave_region_bundle(dungeon, read_asset=read_asset)
         _write_json(dest_root / "region" / f"region-0x{reg:04x}.json", bundle)
         exported += 1
     return exported

@@ -336,6 +336,7 @@ export interface CaveRoom3d {
   room: number;
   floor: number;
   connected: number[];
+  visible?: number[];
   objects: {
     asset: string;
     x: number;
@@ -344,6 +345,11 @@ export interface CaveRoom3d {
     rotation: [number, number, number];
     scale: [number, number, number];
   }[];
+}
+
+export interface CaveWalkMesh3d {
+  vertices: string;
+  indices: string;
 }
 
 export interface Region3dBundle {
@@ -366,6 +372,7 @@ export interface Region3dBundle {
   scenery?: StaticScenery3d;
   bounds?: { min: [number, number, number]; max: [number, number, number] };
   rooms?: CaveRoom3d[];
+  walk_meshes?: Record<string, CaveWalkMesh3d>;
 }
 
 export interface SelectedEntity3d {

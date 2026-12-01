@@ -83,6 +83,7 @@ export class Software3dFallback {
     const ndcY = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+    if (terrain.isCave) return raycaster.intersectObjects(terrain.walkables, false)[0]?.point ?? null;
     const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const hit = new THREE.Vector3();
     if (!raycaster.ray.intersectPlane(groundPlane, hit)) return null;

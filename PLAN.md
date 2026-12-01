@@ -120,6 +120,14 @@ The importer and worker now bake the terrain tile blend and optional lightmap in
 
 During final verification, compare both asset paths in a fixed outdoor scene at different times and settings. Sample texture orientation along the positive world axes, tile transitions, the nonzero scale values, water and dry blocks, and a real ice sector. Verify fast reopens and changed-region cleanup. Neighbor-sector loading, native wave art and calibration of texture scaling and shadow intensity remain open.
 
+#### Native cave floors and walking targets — 2026-12-02
+
+Read-only Legion archive inspection resolved a native collision mesh for all 70, 27 and 34 unique room assets in regions `0x8001`, `0x8004` and `0x8010`. Their compact unique walk surfaces use 32,250, 155,364 and 146,490 bytes before base64. For comparison, the raw position, normal, UV and index fields of the visual room meshes alone total roughly 2.75, 9.91 and 11.34 MB in those regions. The 4 MiB region response can carry the native floors. Large textured room kits need separate asset delivery. [Native dungeon records](https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVDOF)
+
+The importer and publisher now attach shared native walk surfaces and the separate visibility list to the private cave region. The viewer projects the cave positions using the phBot `128/128` origin, selects the supporting room using reported height, and restricts picking to its walk surface and direct connections. Canvas uses the same scoped pick meshes. Written cases cover overlapping floors, visibility without a walking connection, shared geometry, blocked native triangles, and older cache or pack formats. [Cave asset contract](docs/api.md#first-open-consent-and-asset-provenance)
+
+During final verification, compare Donwhang’s overlapping floors and a sloped connection against phBot and the game client. Check the Blade’s reported standing height, click projection, camera and camp placement, missing collision data, wrong-region rejection, unchanged consent boundaries, and one reversible movement receipt. Native render meshes, materials, decorations and room lighting remain open.
+
 #### Premium and VIP warning preferences — 2026-12-01
 
 The reference’s 3-day warning persisted across a reload while In color stayed selected. Restoring one day also persisted. Sroster’s Features tab now saves Warn and Show independently under a separate account revision. It uses the observed one-day and In color choices as defaults and displays all five languages. Schema v93 adds a private preference table and the account export includes saved values. The Premium countdown uses these settings in roster and Overview. [Preference evidence](FEATURES.md#shell-roster-and-personalization) · [Warning preference API](docs/api.md#premium-and-vip-warning-preferences)

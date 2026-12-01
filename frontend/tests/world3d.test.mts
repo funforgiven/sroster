@@ -4,8 +4,10 @@ import * as THREE from "three";
 import { copyFor, localeNames, type Locale } from "../src/lib/locale.ts";
 import { assetCategory, assetCopy } from "../src/world3d/asset-copy.ts";
 import { regionAssetRequest } from "../src/world3d/asset-request.ts";
+import { CaveFloor } from "../src/world3d/cave-floor.ts";
 import {
   backgroundSightDistance,
+  cavePlacementToScene,
   characterSightDistance,
   clampCameraOrbit,
   gameToScene,
@@ -25,7 +27,40 @@ import {
   DEFAULT_VIEWER3D_SETTINGS,
   updateVideoDetail,
 } from "../src/world3d/settings.ts";
-import type { Region3dBundle } from "../src/world3d/types.ts";
+import type { CaveRoom3d, Region3dBundle } from "../src/world3d/types.ts";
+
+test("cave room positions use the phBot cave origin and keep native elevation", () => {
+  const point = cavePlacementToScene(0x8102, { x: 50, y: 70, z: 25 }, { x: -24192, y: 192, z: 1 });
+  assert.deepEqual(point, { x: 5, y: 1.5, z: -7 });
+});
+
+test("cave walking selects the observed floor and its connected rooms at overlapping XY", () => {
+  const asset = "res/cave-room.bsr";
+  const room = (index: number, x: number, z: number, connected: number[]): CaveRoom3d => ({
+    index, asset, x, y: 0, z, yaw: 0, room: index, floor: index === 1 ? 1 : 0, connected, visible: index === 0 ? [3] : [], objects: [],
+  });
+  const positions = [0, 0, 0, 30, 0, 0, 0, 30, 0, 30, 30, 0];
+  const vertices = Buffer.alloc(positions.length * 4);
+  positions.forEach((value, index) => vertices.writeFloatLE(value, index * 4));
+  const indices = Buffer.from([0, 0, 1, 0, 2, 0, 1, 0, 3, 0, 2, 0]);
+  const bundle: Region3dBundle = {
+    format: "sroster-world3d-region", version: 1, area: "cave", region: 0x8001,
+    rooms: [room(0, 0, 70, [2]), room(1, 0, 170, []), room(2, 30, 72, [0]), room(3, 60, 72, [])],
+    walk_meshes: { [asset]: { vertices: vertices.toString("base64"), indices: indices.toString("base64") } },
+  };
+  const anchor = { x: -24384, y: 0, z: 7 };
+  const floor = new CaveFloor(bundle, anchor);
+  const selected = floor.select(anchor.x + 1, 1, 7);
+  assert.deepEqual(selected.map((mesh) => mesh.userData.roomIndex), [0, 2]);
+  assert.equal(floor.group.children.find((mesh) => mesh.userData.roomIndex === 1)?.visible, false);
+  assert.equal(floor.group.children.find((mesh) => mesh.userData.roomIndex === 3)?.visible, true);
+  assert.equal(selected[0].geometry, selected[1].geometry);
+  assert.ok(Math.abs(floor.heightAt(anchor.x + 4, 1)! - 0.2) < 1e-6);
+  assert.equal(floor.heightAt(anchor.x + 7, 1), undefined);
+  assert.deepEqual(floor.select(anchor.x + 1, 1, 17).map((mesh) => mesh.userData.roomIndex), [1]);
+  assert.deepEqual(floor.select(anchor.x + 1, 1, null), []);
+  floor.dispose();
+});
 
 test("terrain image metadata matches the bounded JPEG frame before loading", () => {
   const jpeg = Buffer.from("ffd8ffc0000b080010001001011100ffd9", "hex").toString("base64");

@@ -408,7 +408,7 @@ def extract_world3d(source, jobs):
                         resource = dungeon_paths(table_path).get(reg)
                         if resource is not None:
                             dungeon = decode_dungeon(archive_bytes(native, resource, MAX_DUNGEON_BYTES), reg)
-                            encoded = encode_json(build_cave_region_bundle(dungeon))
+                            encoded = encode_json(build_cave_region_bundle(dungeon, read_asset=read_scenery_asset))
                     elif 1 <= reg < 0x8000:
                         sx, sy = reg & 0xFF, (reg >> 8) & 0xFF
                         map_m = None

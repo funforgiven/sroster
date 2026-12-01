@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from PIL import Image
 
 from client_textures import DDJ_HEADER
-from import_3d_assets import import_outdoor_regions
+from import_3d_assets import import_cave_regions, import_outdoor_regions
 from silkroad_3d import (
     BAN_SIGNATURE,
     BMS_SIGNATURE,
@@ -40,6 +40,8 @@ from silkroad_3d import (
     decode_tile2d_ifo,
 )
 from world3d_terrain import bake_surface
+from test_route_dungeon import definition
+from test_route_objects import mesh_bytes, reference
 
 
 def _pack_text(value: str) -> bytes:
@@ -286,6 +288,34 @@ class Silkroad3dDecoderTests(unittest.TestCase):
             png, = bundle["scenery"]["textures"].values()
             with Image.open(io.BytesIO(base64.b64decode(png))) as image:
                 self.assertEqual(image.getpixel((0, 0)), (24, 166, 42, 128))
+
+    def test_cave_region_exports_only_native_walkable_triangles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            dest = Path(tmp) / "private"
+            nav = bytearray(mesh_bytes(flags=8))
+            first_triangle_kind = 64 + 4 + 4 * 13 + 4 + 6
+            struct.pack_into("<H", nav, first_triangle_kind, 7)
+            files = {
+                "Dungeon/DungeonInfo.txt": b'1\t1\t"Dungeon\\Main.dof"\n',
+                "Dungeon/Main.DOF": definition(0x8001),
+                "RES/Dungeon/Hall.bsr": reference(BSR_SIGNATURE, 40, "Prim\\Walk.bms"),
+                "Prim/Walk.BMS": bytes(nav),
+            }
+            for path, content in files.items():
+                file = data / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(content)
+
+            self.assertEqual(import_cave_regions(data, dest, [0x8001]), 1)
+            bundle = json.loads((dest / "region/region-0x8001.json").read_text())
+            self.assertEqual(len(bundle["rooms"]), 2)
+            self.assertEqual(list(bundle["walk_meshes"]), ["res/dungeon/hall.bsr"])
+            walk = bundle["walk_meshes"]["res/dungeon/hall.bsr"]
+            self.assertEqual(list(struct.iter_unpack("<3f", base64.b64decode(walk["vertices"]))), [
+                (20, 30, 20), (10, 40, 25), (20, 40, 25),
+            ])
+            self.assertEqual(struct.unpack("<3H", base64.b64decode(walk["indices"])), (0, 2, 1))
 
 
 if __name__ == "__main__":

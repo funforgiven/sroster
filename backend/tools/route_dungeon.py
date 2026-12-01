@@ -42,6 +42,7 @@ class Block:
     floor: int
     connected: tuple[int, ...]
     objects: tuple[CollisionObject, ...]
+    visible: tuple[int, ...] = ()
 
     def project(self, vertices):
         return project_vertices(vertices, self.position, self.yaw)
@@ -148,7 +149,7 @@ def read_block(cursor, count):
     room, = cursor.read(U32)
     floor, = cursor.read(U32)
     connected = read_indices(cursor, count)
-    read_indices(cursor, count)  # Visibility and walking have separate index lists.
+    visible = read_indices(cursor, count)
     objects = read_objects(cursor)
     points, = cursor.read(U32)
     if points > MAX_DECORATIONS:
@@ -156,7 +157,7 @@ def read_block(cursor, count):
     for _ in range(points):
         read_text(cursor)
         cursor.take(60)
-    return Block(asset, coordinates((x, z, y)), yaw, room, floor, connected, objects)
+    return Block(asset, coordinates((x, z, y)), yaw, room, floor, connected, objects, visible)
 
 
 def decode_dungeon(raw, expected_region):

@@ -13,7 +13,7 @@ from struct import Struct
 from typing import Callable
 
 from nav_binary import Cursor
-from route_objects import client_path, read_index, read_text, reference_cursor
+from route_objects import MAX_ASSET_BYTES, client_path, decode_mesh, read_index, read_reference, read_text, reference_cursor
 
 
 MAP_M_SIGNATURE = b"JMXVMAPM1000"
@@ -666,7 +666,40 @@ def build_outdoor_region_bundle(
     return bundle
 
 
-def build_cave_region_bundle(dungeon) -> dict:
+def _cave_walk_meshes(bundle: dict, read_asset: Callable[[PurePosixPath, int], bytes]) -> dict:
+    meshes = {}
+    position = Struct("<3f")
+    remaining = REGION_BUNDLE_BYTES - len(json.dumps(bundle, separators=(",", ":"))) - 128
+    references = dict.fromkeys(room["asset"] for room in bundle["rooms"])
+    for resource in references:
+        if remaining <= 0:
+            break
+        try:
+            raw = read_asset(PurePosixPath(resource), MAX_ASSET_BYTES)
+            path = read_reference(raw, BSR_SIGNATURE, 40)
+            if path is None or path.suffix != ".bms":
+                continue
+            mesh = decode_mesh(read_asset(path, MAX_ASSET_BYTES))
+        except (OSError, ValueError):
+            continue
+        if mesh is None:
+            continue
+        walkable = [triangle.vertices for triangle in mesh.triangles if triangle.flags == 0]
+        if not walkable:
+            continue
+        used = sorted({index for triangle in walkable for index in triangle})
+        compact = {index: packed for packed, index in enumerate(used)}
+        vertices = b"".join(position.pack(*mesh.vertices[index]) for index in used)
+        indices = b"".join(BMS_FACE.pack(*(compact[index] for index in triangle)) for triangle in walkable)
+        packed = {"vertices": base64.b64encode(vertices).decode("ascii"), "indices": base64.b64encode(indices).decode("ascii")}
+        size = len(json.dumps({resource: packed}, separators=(",", ":")))
+        if size <= remaining:
+            meshes[resource] = packed
+            remaining -= size
+    return meshes
+
+
+def build_cave_region_bundle(dungeon, *, read_asset: Callable[[PurePosixPath, int], bytes] | None = None) -> dict:
     """Assemble a 3D dungeon/cave region bundle from a decoded route_dungeon.Dungeon."""
     lo, hi = dungeon.bounds
     rooms = []
@@ -681,6 +714,7 @@ def build_cave_region_bundle(dungeon) -> dict:
             "room": block.room,
             "floor": block.floor,
             "connected": list(block.connected),
+            "visible": list(block.visible),
             "objects": [
                 {
                     "asset": obj.asset.as_posix(),
@@ -693,7 +727,7 @@ def build_cave_region_bundle(dungeon) -> dict:
                 for obj in block.objects
             ],
         })
-    return {
+    bundle = {
         "format": "sroster-world3d-region",
         "version": 1,
         "area": "cave",
@@ -704,6 +738,9 @@ def build_cave_region_bundle(dungeon) -> dict:
         },
         "rooms": rooms,
     }
+    if read_asset is not None:
+        bundle["walk_meshes"] = _cave_walk_meshes(bundle, read_asset)
+    return bundle
 
 
 def encode_ddj_to_png_base64(raw: bytes, max_edge: int = 1024, max_bytes: int = 1024 * 1024) -> str:

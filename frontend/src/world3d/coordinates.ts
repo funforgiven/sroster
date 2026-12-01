@@ -49,6 +49,15 @@ export function sectorOrigin(region: number): { x: number; y: number } {
   };
 }
 
+export function cavePlacementToScene(region: number, position: Vec3, anchor: Vec3): Vec3 {
+  // The 128/128 cave convention is also used by phBot route calculation.
+  return gameToScene({
+    x: ((region & 0xff) - 128) * SECTOR_WORLD_UNITS + position.x * NATIVE_TO_WORLD,
+    y: ((region >> 8) - 128) * SECTOR_WORLD_UNITS + position.y * NATIVE_TO_WORLD,
+    z: position.z * NATIVE_TO_WORLD,
+  }, anchor);
+}
+
 export function placedObjectPosition(object: PlacedObject3d, region: number, anchor: Vec3): Vec3 {
   const origin = sectorOrigin(object.region ?? region);
   return gameToScene({

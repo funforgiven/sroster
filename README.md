@@ -49,7 +49,7 @@ Keep the tiles in the private backend directory. The World, character and dashbo
 
 ## Configure private 3D world assets
 
-To serve prepared outdoor terrain, scenery and cave room data, use the extracted `Map` and `Data` directories from an authorized client. Keep `Map/tile2d.ifo`, `Map/Tile2D`, and the sector’s `.m` and `.t` files together for the ground surface. Use the server name shown on the roster.
+To serve prepared outdoor terrain, scenery and cave walk surfaces, use the extracted `Map` and `Data` directories from an authorized client. Keep `Map/tile2d.ifo`, `Map/Tile2D`, and the sector’s `.m` and `.t` files together for the ground surface. Keep the cave’s enabled `dungeoninfo.txt` entry, DOF, room BSRs and their collision meshes together. Use the server name shown on the roster.
 
 ```sh
 python backend/tools/import_3d_assets.py --server Legion \
@@ -58,7 +58,7 @@ python backend/tools/import_3d_assets.py --server Legion \
 SROSTER_3D_ASSETS="$PWD/.local/world3d" cargo run --manifest-path backend/Cargo.toml
 ```
 
-For regions absent from the prepared pack, Axum can cache on-demand bundles from phBot's local `native_asset_worker.py` in `SROSTER_3D_DISCOVERED_ASSETS` (or `SROSTER_DISCOVERED_ASSETS`). Both sources require the viewer's per-region consent. Reimport existing outdoor regions and update the packaged `SrosterAssets` worker to load native ground textures and scenery in WebGL. Without a region bundle, the viewer uses procedural terrain and continues to show live actors, teleports, effects and HUD controls. [Private 3D viewer API](docs/api.md#private-3d-viewer)
+For regions absent from the prepared pack, Axum can cache on-demand bundles from phBot's local `native_asset_worker.py` in `SROSTER_3D_DISCOVERED_ASSETS` (or `SROSTER_DISCOVERED_ASSETS`). Both sources require the viewer's per-region consent. Reimport older region packs and update the packaged `SrosterAssets` worker for native outdoor ground, scenery and cave walk surfaces. Without a region bundle, the viewer uses fallback terrain and continues to show live actors, teleports, effects and HUD controls. [Private 3D viewer API](docs/api.md#private-3d-viewer)
 
 ### Configure monster spawn locations
 
