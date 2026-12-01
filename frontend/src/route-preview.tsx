@@ -4,7 +4,7 @@ import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 import { useSession } from "./lib/session";
 import { copyFor, useLocale } from "./lib/locale";
-import { RouteLibrary } from "./route-library";
+import { RouteLibrary, type FareSource } from "./route-library";
 import { NativeRoute, type DestinationDraft } from "./native-route";
 import { WaypointRoute } from "./waypoint-route";
 import type { WaypointPlan } from "./lib/route-draft";
@@ -22,6 +22,7 @@ const fareCopy = {
   fares: ["Teleport fares", "Işınlanma ücretleri", "Teleportkosten", "Costes de teletransporte", "Custos de teleporte"],
   gold: ["{amount} gold", "{amount} altın", "{amount} Gold", "{amount} de oro", "{amount} de ouro"],
   unknown: ["Fare unknown", "Ücret bilinmiyor", "Kosten unbekannt", "Coste desconocido", "Custo desconhecido"],
+  observed: ["Estimated on {date}", "{date} tarihinde tahmin edildi", "Geschätzt am {date}", "Estimación del {date}", "Estimativa de {date}"],
 } as const;
 
 export type RoutePreview = {
@@ -32,6 +33,7 @@ export type RoutePreview = {
   teleports: number;
   teleport_steps?: TeleportStep[];
   estimated_gold?: number | null;
+  fare_estimate?: { at: number; source: FareSource };
   skipped_lines: number[];
   training?: { x: number; y: number; radius: number | null };
 };
@@ -68,10 +70,14 @@ export function RouteScript({
   const url = `/api/characters/${character}/routes`;
   const preview = useMutation({
     mutationFn: async (source: string | number) => {
-      const text =
-        typeof source === "string"
-          ? source
-          : (await api<{ script: string }>(`${url}/${source}`)).script;
+      let text: string;
+      if (typeof source === "number") {
+        const saved = await api<{ script: string; preview?: RoutePreview }>(`${url}/${source}`);
+        if (saved.preview) return { text: saved.script, route: saved.preview };
+        text = saved.script;
+      } else {
+        text = source;
+      }
       const route = await post<RoutePreview>(
         `${url}/preview`,
         session.data?.csrf_token ?? "",
@@ -181,6 +187,9 @@ export function RouteScript({
           {!!route.teleport_steps?.length && (
             <details>
               <summary>{fareText("fares")}</summary>
+              {route.fare_estimate && <p>{fareText("observed", {
+                date: new Date(route.fare_estimate.at * 1000).toLocaleString(locale),
+              })}</p>}
               <ol>{route.teleport_steps.map(({ line, source, destination, fare }) => (
                 <li key={line}>
                   {fare?.source_name ?? source} → {fare?.destination_name ?? destination}
@@ -226,6 +235,7 @@ export function RouteScript({
       <RouteLibrary
         character={character}
         script={script}
+        fareSource={route?.fare_estimate?.source}
         canSave={!!route}
         busy={preview.isPending}
         onLoad={show}

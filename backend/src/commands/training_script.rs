@@ -202,7 +202,7 @@ mod tests {
         app.db(move |db| {
             db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
             db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
-            db.execute_batch("INSERT INTO saved_route_scripts VALUES
+            db.execute_batch("INSERT INTO saved_route_scripts(id,player,server,name,script,created_at) VALUES
                 (1,2,'Legion','Walk','# fixture' || char(10) || 'WALK, 15, -8, 0' || char(10) || 'wait,300',1),
                 (2,1,'Legion','Owner route','walk,40,50,0',1),
                 (3,2,'Other','Different server','walk,1,2,3',1),
@@ -263,7 +263,7 @@ mod tests {
         app.db(move |db| {
             db.execute("UPDATE sroster_installation SET credential_digest=?1", [hash])?;
             db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
-            db.execute_batch("INSERT INTO saved_route_scripts VALUES
+            db.execute_batch("INSERT INTO saved_route_scripts(id,player,server,name,script,created_at) VALUES
                 (1,2,'Legion','Walk','walk,15,-8,0',1),
                 (2,1,'Legion','Owner route','walk,40,50,0',1);")?;
             Ok(())

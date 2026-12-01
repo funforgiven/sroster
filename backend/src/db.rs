@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 91;
+const SCHEMA_VERSION: i64 = 92;
 
 #[derive(Clone)]
 pub struct App {
@@ -214,6 +214,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if !tx.prepare("SELECT 1 FROM pragma_table_info('native_route_requests') WHERE name='teleport_fares'")?.exists([])? {
         tx.execute_batch("ALTER TABLE native_route_requests ADD COLUMN teleport_fares TEXT
             CHECK(teleport_fares IS NULL OR json_type(teleport_fares)='array')")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('saved_route_scripts') WHERE name='fare_quote'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE saved_route_scripts ADD COLUMN fare_quote TEXT
+            CHECK(fare_quote IS NULL OR json_type(fare_quote)='object')")?;
     }
     if !tx
         .prepare("SELECT 1 FROM pragma_table_info('note_reminders') WHERE name='armed_after'")?
@@ -426,6 +430,22 @@ mod tests {
         initialize(&mut db).unwrap();
         assert!(db.prepare("SELECT 1 FROM native_route_requests WHERE id='old' AND status='ready'
             AND script='walk,0,0,0' AND expires=55 AND teleport_fares IS NULL").unwrap().exists([]).unwrap());
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn version_91_preserves_saved_route_text_and_leaves_its_fare_unknown() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE saved_route_scripts DROP COLUMN fare_quote;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO saved_route_scripts(id,player,server,name,script,created_at)
+                VALUES(42,1,'Legion','Original','walk,0,0,0',10);
+            PRAGMA user_version=91;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM saved_route_scripts WHERE id=42 AND player=1 AND server='Legion'
+            AND name='Original' AND script='walk,0,0,0' AND created_at=10 AND fare_quote IS NULL")
+            .unwrap().exists([]).unwrap());
         assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
     }
 

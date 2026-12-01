@@ -1,4 +1,4 @@
-use super::routes::{parse, training_script, visible_server};
+use super::{native, routes::{FareQuote, FareSource, parse, training_script, visible_server}};
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -58,14 +58,18 @@ pub async fn load(
     app.db(move |db| {
         let tx = db.transaction()?;
         let server = visible_server(&tx, player.id, character)?;
-        let (entry, script): (Summary, String) = tx.query_row(
-            "SELECT id,name,created_at,script FROM saved_route_scripts
+        let (entry, script, quote): (Summary, String, Option<String>) = tx.query_row(
+            "SELECT id,name,created_at,script,fare_quote FROM saved_route_scripts
              WHERE player=?1 AND server=?2 AND id=?3",
             params![player.id, server, id],
-            |row| Ok((summary(row)?, row.get(3)?)),
+            |row| Ok((summary(row)?, row.get(3)?, row.get(4)?)),
         )?;
+        let mut preview = parse(&script)?;
+        if let Some(quote) = quote.and_then(|raw| serde_json::from_str(&raw).ok()) {
+            preview.apply_quote(&quote, FareSource::Library(id));
+        }
         let training_compatible = training_script(&script).is_ok();
-        Ok(Json(json!({"entry":entry,"script":script,"training_compatible":training_compatible})))
+        Ok(Json(json!({"entry":entry,"script":script,"training_compatible":training_compatible,"preview":preview})))
     })
     .await
 }
@@ -75,6 +79,7 @@ pub async fn load(
 pub struct Draft {
     name: String,
     script: String,
+    fare_source: Option<FareSource>,
 }
 
 pub async fn save(
@@ -94,7 +99,7 @@ pub async fn save(
                 "Enter a script name of 1 to 80 characters.",
             ));
         }
-        parse(&draft.script)?;
+        let mut preview = parse(&draft.script)?;
         let existing = tx
             .query_row(
                 "SELECT id,name,created_at,script=?4 FROM saved_route_scripts
@@ -123,10 +128,27 @@ pub async fn save(
                 "This server library already contains 100 scripts.",
             ));
         }
+        let quote = match draft.fare_source {
+            Some(FareSource::Calculation(request)) => {
+                native::quote_for_script(&tx, player.id, character, request, &draft.script)?
+            }
+            Some(FareSource::Library(id)) => {
+                let raw: Option<String> = tx.query_row(
+                    "SELECT fare_quote FROM saved_route_scripts
+                     WHERE player=?1 AND server=?2 AND id=?3 AND script=?4 AND fare_quote IS NOT NULL",
+                    params![player.id, server, id, draft.script], |row| row.get(0),
+                ).optional()?;
+                raw.and_then(|raw| serde_json::from_str::<FareQuote>(&raw).ok())
+            }
+            None => None,
+        };
+        let quote = draft.fare_source.zip(quote)
+            .filter(|(source, quote)| preview.apply_quote(quote, *source))
+            .map(|(_, quote)| json!(quote).to_string());
         let entry = tx.query_row(
-            "INSERT INTO saved_route_scripts(player,server,name,script,created_at)
-             VALUES(?1,?2,?3,?4,unixepoch()) RETURNING id,name,created_at",
-            params![player.id, server, name, draft.script],
+            "INSERT INTO saved_route_scripts(player,server,name,script,created_at,fare_quote)
+             VALUES(?1,?2,?3,?4,unixepoch(),?5) RETURNING id,name,created_at",
+            params![player.id, server, name, draft.script, quote],
             summary,
         )?;
         tx.commit()?;

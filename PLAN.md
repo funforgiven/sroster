@@ -253,6 +253,12 @@ The Legion phBot Data snapshot has 398 rows in `teleport`, including 331 directe
 
 In the final pass, configure the verified exact catalog filename on the Blade. Compare a known paid route, a zero-fare leg, a direction with a different fare, and a partial estimate. Check the v81 upgrade, unchanged script export, retry, stale scope and revoked access. The native path API still needs an independently qualified source for a job-safe ferry constraint.
 
+#### Saved route fare estimates — 2026-12-01
+
+Schema v92 keeps a calculation’s timestamp and ordered phBot fare estimates with the exact text of a saved route. Reloading or copying that library entry preserves known and unknown fares and the original timestamp, including after the calculation expires. The server copies an estimate only from a result that matches its requester, reporter and exact script, or from the viewer’s own library on that server. Pasted scripts without a calculation and older library entries have no stored estimate. [Route API](docs/api.md#calculate-a-route-from-the-live-position) · [phBot teleport data](https://plugins.phbot.org/phbot-api/teleport)
+
+In the final pass, check the v91 upgrade and export, save and reload native routes with a paid fare, a zero fare and an unavailable leg. Verify the exact text through copy and download, an edited script, a repeat save, a copied library entry, a second character on the same server, a different server, an expired result and a revoked grant. Compare the localized timestamp and amounts on the world, character and dashboard maps.
+
 #### Native item art — 2026-12-01
 
 The read-only Legion phBot catalog has 18,068 model rows, including 18,042 with DDJ icon paths. The three native Dragon Blade variants, models 4083–4085, share the same texture path. Their model IDs and item codes stay distinct. The importer uses the actual catalog paths and exported client textures. The API matches the report’s server and model with its exact code or native name. Item rows, detail cards and private pictures use these icons when present. Schema v87 stores any icon included in a new public picture so theme or language changes can redraw the same art. [Item art API](docs/api.md#native-item-art) · [phBot inventory guide](https://guide.phbot.org/phbot/inventory)

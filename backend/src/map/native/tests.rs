@@ -12,12 +12,20 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
     let (_tmp, app, friend) = fixture().await;
     let credential = format!("sroster_{}", auth::random());
     let digest = auth::digest(&credential);
+    let owner = auth::random();
+    let owner_digest = auth::digest(&owner);
     app.db(move |db| {
         db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
         db.execute(
             "UPDATE sroster_character SET latest=?1 WHERE id=1",
             [json!({"region":25000,"route_walk":true,"route_teleports":true}).to_string()],
         )?;
+        db.execute("INSERT INTO web_sessions VALUES(?1,1,'fixture-csrf',unixepoch()+600)", [owner_digest])?;
+        db.execute_batch("INSERT INTO sroster_character
+            (id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples) VALUES
+            (2,'Bard','Legion',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]'),
+            (3,'Mage','Other realm',1,1,CURRENT_TIMESTAMP,unixepoch(),'{}','[]');
+            INSERT INTO sroster_friendgrant(access,character_id,grantee_id) VALUES('read',2,2),('read',3,2);")?;
         Ok(())
     }).await.unwrap();
     let api = router(app.clone());
@@ -71,6 +79,9 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
     assert_eq!(ready["preview"]["distance"],5.);
     assert_eq!(ready["preview"]["estimated_gold"], 0);
 
+    let script = "walk,0,0,0\nteleport,GATE_WC,GATE_CH\nwalk,3,4,0\nteleport,GATE_CH,GATE_X\nwalk,30,40,0";
+    let library = "/api/characters/1/routes";
+    let mut priced_route = None;
     for prices in [json!([{"gold":5000,"source_name":"West","destination_name":"East"},{"gold":0}]),
                    json!([{"gold":5000},null]), Value::Null] {
         app.db(|db| {
@@ -84,7 +95,7 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
         assert_eq!(publisher("/v1/routes/next",target.clone()).await.1["route"]["id"],request.to_string());
         let result = format!("/v1/routes/{request}/result");
         let status = format!("/api/characters/1/routes/calculations/{request}");
-        let mut quoted = report("walk,0,0,0\nteleport,GATE_WC,GATE_CH\nwalk,3,4,0\nteleport,GATE_CH,GATE_X\nwalk,30,40,0");
+        let mut quoted = report(script);
         quoted["teleport_fares"] = json!([{"gold":1}]);
         assert_eq!(publisher(&result, quoted.clone()).await.0,400);
         quoted["teleport_fares"] = json!([null,{"gold":0,"destination_name":"bad\nlabel"}]);
@@ -99,9 +110,74 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
         assert_eq!(result_preview["teleport_steps"][0]["source"], "GATE_WC");
         assert_eq!(result_preview["teleport_steps"][0]["fare"], prices[0]);
         assert_eq!(result_preview["teleport_steps"][1]["fare"], prices[1]);
+
+        let draft = json!({"name":request.to_string(),"script":script,"fare_source":{"calculation":request}});
+        let (status, entry) = authenticated(library, Some(draft.clone())).await;
+        assert_eq!(status, 200);
+        assert_eq!(authenticated(library, Some(draft)).await.1, entry);
+        let saved_id = entry["id"].as_i64().unwrap();
+        let saved = authenticated(&format!("{library}/{saved_id}"), None).await.1;
+        assert_eq!(saved["script"], script);
+        assert_eq!(saved["preview"]["teleport_steps"], result_preview["teleport_steps"]);
+        assert_eq!(saved["preview"]["estimated_gold"], result_preview["estimated_gold"]);
+        if prices[0].is_object() {
+            let at = result_preview["fare_estimate"]["at"].as_i64().unwrap();
+            assert_eq!(result_preview["fare_estimate"]["source"], json!({"calculation":request}));
+            assert_eq!(saved["preview"]["fare_estimate"], json!({"at":at,"source":{"library":saved_id}}));
+            if prices[1].is_object() {
+                priced_route = Some((request, saved_id, at));
+            }
+        } else {
+            assert!(saved["preview"].get("fare_estimate").is_none());
+        }
         quoted["teleport_fares"] = json!([{"gold":9000},null]);
         assert_eq!(publisher(&result, quoted).await.0,404);
     }
+
+    let (priced_request, priced_id, quoted_at) = priced_route.unwrap();
+    let same_server = authenticated(&format!("/api/characters/2/routes/{priced_id}"), None).await;
+    assert_eq!(same_server.0, 200);
+    assert_eq!(same_server.1["preview"]["estimated_gold"], 5000);
+    assert_eq!(authenticated(&format!("/api/characters/3/routes/{priced_id}"), None).await.0, 404);
+    let guessed = json!({"name":"Other player’s calculation","script":script,"fare_source":{"calculation":priced_request}});
+    let response = api.clone().oneshot(Request::post(library)
+        .header("cookie", format!("sroster_session={owner}"))
+        .header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(guessed.to_string())).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let entry: Value = serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap();
+    let response = api.clone().oneshot(Request::get(format!("{library}/{}", entry["id"]))
+        .header("cookie", format!("sroster_session={owner}"))
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let saved: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+    assert!(saved["preview"].get("fare_estimate").is_none());
+
+    for (name, text, source) in [
+        ("Edited calculation text", format!("{script}\n"), json!({"calculation":priced_request})),
+        ("Edited library text", format!("{script}\n"), json!({"library":priced_id})),
+    ] {
+        let body = json!({"name":name,"script":text,"fare_source":source});
+        let (status, entry) = authenticated(library, Some(body)).await;
+        assert_eq!(status, 200);
+        let saved = authenticated(&format!("{library}/{}", entry["id"]), None).await.1;
+        assert_eq!(saved["script"], text);
+        assert!(saved["preview"].get("fare_estimate").is_none());
+    }
+    app.db(move |db| {
+        db.execute("UPDATE native_route_requests SET expires=unixepoch()-901 WHERE id=?1", [priced_request.to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let expired = json!({"name":"Expired estimate","script":script,"fare_source":{"calculation":priced_request}});
+    let (_, expired) = authenticated(library, Some(expired)).await;
+    let saved = authenticated(&format!("{library}/{}", expired["id"]), None).await.1;
+    assert!(saved["preview"].get("fare_estimate").is_none());
+    let renamed = json!({"name":"Copied estimate","script":script,"fare_source":{"library":priced_id}});
+    let (_, renamed) = authenticated(library, Some(renamed)).await;
+    let saved = authenticated(&format!("{library}/{}", renamed["id"]), None).await.1;
+    assert_eq!(saved["preview"]["estimated_gold"], 5000);
+    assert_eq!(saved["preview"]["fare_estimate"]["at"], quoted_at);
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant", [])?;
         Ok(())
@@ -109,4 +185,5 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
     assert_eq!(authenticated(&status,None).await.0,404);
     assert_eq!(publisher(&result,report(path)).await.0,404);
     assert_eq!(authenticated(calculate,Some(data)).await.0,404);
+    assert_eq!(authenticated(&format!("{library}/{priced_id}"), None).await.0, 404);
 }

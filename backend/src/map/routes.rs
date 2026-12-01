@@ -47,6 +47,26 @@ pub(super) struct TeleportFare {
     destination_name: Option<String>,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum FareSource {
+    Calculation(uuid::Uuid),
+    Library(i64),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FareQuote {
+    pub at: i64,
+    pub fares: Vec<Option<TeleportFare>>,
+}
+
+#[derive(Serialize)]
+struct FareEstimate {
+    at: i64,
+    source: FareSource,
+}
+
 impl TeleportFare {
     fn valid(&self) -> bool {
         [&self.source_name, &self.destination_name]
@@ -63,6 +83,8 @@ pub struct Preview {
     teleports: usize,
     teleport_steps: Vec<TeleportStep>,
     estimated_gold: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fare_estimate: Option<FareEstimate>,
     skipped_lines: Vec<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     training: Option<TrainingPreview>,
@@ -85,6 +107,14 @@ impl Preview {
             step.fare.clone_from(fare);
         }
         self.estimated_gold = fares.iter().map(|fare| fare.as_ref().map(|fare| u64::from(fare.gold))).sum();
+        true
+    }
+
+    pub(super) fn apply_quote(&mut self, quote: &FareQuote, source: FareSource) -> bool {
+        if !quote.fares.iter().any(Option::is_some) || !self.apply_teleport_fares(&quote.fares) {
+            return false;
+        }
+        self.fare_estimate = Some(FareEstimate { at: quote.at, source });
         true
     }
 }

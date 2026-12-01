@@ -1236,6 +1236,7 @@ CREATE TABLE IF NOT EXISTS saved_route_scripts (
     name TEXT NOT NULL,
     script TEXT NOT NULL,
     created_at INTEGER NOT NULL,
+    fare_quote TEXT CHECK(fare_quote IS NULL OR json_type(fare_quote)='object'),
     UNIQUE(player,server,name)
 );
 

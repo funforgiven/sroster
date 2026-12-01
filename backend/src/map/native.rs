@@ -137,21 +137,41 @@ pub async fn status(
         let tx = db.transaction()?;
         let scope = scope(&tx,actor,character)?.ok_or_else(unavailable)?;
         let now = Utc::now().timestamp();
-        let (state, script, fares):(String,Option<String>,Option<String>) = tx.query_row(
-            "SELECT CASE WHEN expires<=?6 AND status IN ('running','queued') THEN 'expired' ELSE status END,script,teleport_fares
+        let (state, script, fares, quoted_at): (String, Option<String>, Option<String>, i64) = tx.query_row(
+            "SELECT CASE WHEN expires<=?6 AND status IN ('running','queued') THEN 'expired' ELSE status END,
+                script,teleport_fares,coalesce(dispatched,created)
              FROM native_route_requests WHERE id=?1 AND actor=?2 AND character=?3 AND installation=?4 AND account IS ?5 AND expires>?6-?7",
              params![request.to_string(),actor,character,scope.installation,scope.account,now,RESULT_LIFETIME],
-             |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+             |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
         ).optional()?.ok_or_else(unavailable)?;
         let mut preview = script.as_deref().map(routes::parse).transpose()?;
         if let (Some(preview), Some(raw)) = (&mut preview, fares) {
-            let fares = serde_json::from_str::<Vec<Option<routes::TeleportFare>>>(&raw).map_err(|_| unavailable())?;
-            if !preview.apply_teleport_fares(&fares) {
+            let fares = serde_json::from_str(&raw).map_err(|_| unavailable())?;
+            let quote = routes::FareQuote { at: quoted_at, fares };
+            if !preview.apply_quote(&quote, routes::FareSource::Calculation(request)) {
                 return Err(unavailable());
             }
         }
         Ok(Json(json!({"status":state,"script":script,"preview":preview})))
     }).await
+}
+
+pub(super) fn quote_for_script(
+    db: &Connection, actor: i64, character: i64, request: Uuid, script: &str,
+) -> Result<Option<routes::FareQuote>> {
+    let Some(scope) = scope(db, actor, character)? else {
+        return Ok(None);
+    };
+    let native: Option<(i64, String)> = db.query_row(
+        "SELECT coalesce(dispatched,created),teleport_fares FROM native_route_requests
+         WHERE id=?1 AND actor=?2 AND character=?3 AND installation=?4 AND account IS ?5
+           AND script=?6 AND status='ready' AND teleport_fares IS NOT NULL AND expires>unixepoch()-?7",
+        params![request.to_string(), actor, character, scope.installation, scope.account, script, RESULT_LIFETIME],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?;
+    Ok(native.and_then(|(at, raw)| {
+        serde_json::from_str(&raw).ok().map(|fares| routes::FareQuote { at, fares })
+    }))
 }
 
 pub async fn next(

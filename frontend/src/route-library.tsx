@@ -6,6 +6,7 @@ import { useSession } from "./lib/session";
 
 type Entry = { id: number; name: string; created_at: number };
 type Library = { server: string; scripts: Entry[] };
+export type FareSource = { calculation: string } | { library: number };
 
 export function useRouteLibrary(character: number, enabled = true) {
   return useQuery({
@@ -19,12 +20,14 @@ export function useRouteLibrary(character: number, enabled = true) {
 export function RouteLibrary({
   character,
   script,
+  fareSource,
   canSave,
   onLoad,
   busy,
 }: {
   character: number;
   script: string;
+  fareSource?: FareSource;
   canSave: boolean;
   onLoad: (id: number) => void;
   busy: boolean;
@@ -43,7 +46,7 @@ export function RouteLibrary({
   const refresh = () =>
     cache.invalidateQueries({ queryKey: ["route-library"] });
   const save = useMutation({
-    mutationFn: () => post<Entry>(url, csrf, { name, script }),
+    mutationFn: () => post<Entry>(url, csrf, { name, script, fare_source: fareSource }),
     onSuccess: async (entry) => {
       setSelected(entry.id);
       setConfirm(false);
