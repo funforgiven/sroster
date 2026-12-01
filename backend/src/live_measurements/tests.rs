@@ -203,6 +203,8 @@ async fn live_positions_require_the_current_report_session_and_character_grant()
     next.as_object_mut().unwrap().remove("party");
     next.as_object_mut().unwrap().remove("party_members");
     next.as_object_mut().unwrap().remove("nearby");
+    assert_eq!(push(next.clone()).await, StatusCode::BAD_REQUEST);
+    next.as_object_mut().unwrap().remove("nearby_objects");
     assert_eq!(push(next).await, StatusCode::NO_CONTENT);
     let without_position = read("Legion").await;
     assert!(without_position[0]["position"].is_null());
