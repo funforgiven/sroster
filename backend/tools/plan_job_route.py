@@ -92,7 +92,7 @@ class RegionalStation:
     crossings: tuple[tuple[WorldPoint, WorldPoint], ...]
 
 
-def cave_network(raw, server, level, without_transport):
+def cave_network(raw, server, level, without_transport, *, inspect_walk_on=False):
     stations, links = manifest_rows(raw, server, CAVE_TELEPORTS)
     known, codes = {}, set()
     for station in stations:
@@ -106,13 +106,17 @@ def cave_network(raw, server, level, without_transport):
         if any(entry is None for entry in crossings):
             raise ValueError("Invalid cave event region")
         known[key] = RegionalStation(code, name, board, arrival, crossings)
-    fares, seen = {}, set()
+    fares, boardings, seen, event_sources = {}, {}, set(), set()
     unresolved = False
     for link in links:
         source, destination, gold = directed_link(link, known, seen)
         origin, target = known[source], known[destination]
         if target.arrival is None or (origin.boarding is None and not origin.crossings):
             raise ValueError("Cave teleport link lacks boarding or arrival evidence")
+        if origin.crossings:
+            if source in event_sources:
+                raise ValueError("A walk-on teleport needs one directed destination")
+            event_sources.add(source)
         departure_regions = [entry[0].region for entry in origin.crossings]
         if origin.boarding is not None:
             departure_regions.append(origin.boarding.region)
@@ -120,15 +124,19 @@ def cave_network(raw, server, level, without_transport):
             raise ValueError("Cave teleport needs at least one cave endpoint")
         if not link_allowed(link, level, without_transport):
             continue
-        if origin.boarding is None:
-            # Event geometry alone does not establish a playable phBot line.
+        if origin.boarding is None and not inspect_walk_on:
             unresolved = True
             continue
-        fares[source, destination] = gold
+        pair = source, destination
+        fares[pair] = gold
+        boardings[pair] = ((origin.boarding, None),) if origin.boarding is not None else origin.crossings
+    if inspect_walk_on and sum(map(len, boardings.values())) > 256:
+        raise ValueError("The regional walk-on inspection exceeds the boarding limit")
     return tuple(
-        Teleport(known[source].boarding, known[target].arrival, known[source].code, known[target].code,
-                 known[source].name, known[target].name, gold, fares.get((target, source)))
+        Teleport(board, known[target].arrival, known[source].code, known[target].code,
+                 known[source].name, known[target].name, gold, fares.get((target, source)), trigger=trigger)
         for (source, target), gold in fares.items()
+        for board, trigger in boardings[source, target]
     ), unresolved
 
 
@@ -180,6 +188,8 @@ def preview(route):
     fares = []
     for site, link in route.steps:
         if link is not None:
+            if link.trigger is not None:
+                return {"status": "unavailable", "script": None}
             lines.extend([f"wait,{TELEPORT_WAIT_MS}", f"teleport,{link.source_code},{link.destination_code}", f"wait,{TELEPORT_WAIT_MS}"])
             fare = {"gold": link.gold, "source_name": link.source_name, "destination_name": link.destination_name}
             if link.reverse_gold is not None:
@@ -194,6 +204,33 @@ def preview(route):
     return {"status": "ready", "script": script, "teleport_fares": fares}
 
 
+def point_details(point):
+    x, y, z = point.world()
+    return {"region": point.region, "x": x, "y": y, "z": z}
+
+
+def inspect_itinerary(route):
+    if route.status != "ready":
+        return {"status": route.status, "start": None, "steps": []}
+    steps = []
+    for site, link in route.steps:
+        if link is None:
+            steps.append({"kind": "walk", "point": point_details(site.point)})
+            continue
+        step = {
+            "kind": "walk_on" if link.trigger is not None else "teleport",
+            "source": {"code": link.source_code, "name": link.source_name},
+            "destination": {"code": link.destination_code, "name": link.destination_name},
+            "arrival": point_details(site.point),
+            "gold": link.gold,
+        }
+        if link.trigger is not None:
+            step["approach"] = point_details(link.departure)
+            step["trigger"] = point_details(link.trigger)
+        steps.append(step)
+    return {"status": "ready", "start": point_details(route.start.point), "steps": steps}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client-assets", required=True, type=Path, help="Authorized Data.pk2 export root")
@@ -204,6 +241,8 @@ def main():
     topology.add_argument("--cave", type=lambda value: int(value, 0), help="Exact native cave region")
     topology.add_argument("--regional", type=Path, help="Private output from import_cave_teleports.py")
     parser.add_argument("--outdoor-network", type=Path, help="Include the outdoor teleport manifest in a regional route")
+    parser.add_argument("--inspect-walk-on", action="store_true",
+                        help="Include qualified walk-on crossings and print inspection data instead of a script")
     parser.add_argument("--walking-only", action="store_true", help="Exclude teleport crossings")
     parser.add_argument("--level", type=int)
     parser.add_argument("--without-job-transport", action="store_true")
@@ -214,8 +253,8 @@ def main():
     args = parser.parse_args()
     if (not (args.walking_only or args.ferries or args.teleports or args.cave is not None or args.regional)
             or args.walking_only and (args.teleports or args.cave is not None or args.regional)
-            or args.outdoor_network and not args.regional):
-        parser.error("Choose one route policy. The additional outdoor network requires regional mode.")
+            or (args.outdoor_network or args.inspect_walk_on) and not args.regional):
+        parser.error("Choose one route policy. The additional outdoor network and walk-on inspection require regional mode.")
     points = args.start, args.end, *args.stop
     widths = (3, 4) if args.regional else (2, 3)
     if len(args.stop) > 30 or any(len(point) not in widths for point in points):
@@ -224,7 +263,8 @@ def main():
         parser.error("Use a valid character level")
     try:
         if args.regional:
-            links, unresolved = cave_network(read_catalog(args.regional), args.server, args.level, args.without_job_transport)
+            links, unresolved = cave_network(read_catalog(args.regional), args.server, args.level,
+                                             args.without_job_transport, inspect_walk_on=args.inspect_walk_on)
             if args.outdoor_network:
                 links += teleport_network(read_catalog(args.outdoor_network), args.server, args.level, args.without_job_transport)
             navmesh = args.client_assets / "navmesh"
@@ -251,7 +291,8 @@ def main():
             dungeon = read_dungeon(catalog, args.cave)
             search = CaveRouteSearch(WalkingDungeon(dungeon, catalog))
             start, end, *stops = (WorldPoint.from_cave(dungeon.region, *point) for point in points)
-        result = preview(search.find(start, end, stops=stops))
+        route = search.find(start, end, stops=stops)
+        result = inspect_itinerary(route) if args.inspect_walk_on else preview(route)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))

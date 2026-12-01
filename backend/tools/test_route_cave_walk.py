@@ -3,7 +3,7 @@ from math import pi
 from pathlib import PurePosixPath
 import unittest
 
-from plan_job_route import cave_network, preview, regional_position
+from plan_job_route import cave_network, inspect_itinerary, preview, regional_position
 from route_cave_search import CaveRouteSearch
 from route_cave_walk import Obstacle, WalkingDungeon
 from route_dungeon import Block, CollisionObject, Dungeon
@@ -12,7 +12,7 @@ from route_regions import RegionalRouteSearch
 from route_search import RouteSearch, WorldPoint
 from route_terrain import BLOCK_SOURCE_TO_TARGET, GLOBAL, LOCAL
 from route_walk import Face
-from test_route_walk import section
+from test_route_walk import Catalog as OutdoorCatalog, mesh as outdoor_mesh, placement, section
 
 
 def mesh(vertices, rim, flags=GLOBAL):
@@ -128,3 +128,57 @@ class CaveWalkTests(unittest.TestCase):
         self.assertLess(script.index(gate), script.index("walk,32769,-24377.0000,2.0000,0.0000"))
         self.assertEqual(result["teleport_fares"], [{"gold": 500, "source_name": "Outdoor gate", "destination_name": "Cave gate"}])
         self.assertEqual(cave_network(data, "Legion", 90, None), ((), False))
+
+    def test_walk_on_inspection_resolves_the_rim_and_exports_no_script(self):
+        region = 0x61A8
+        approach = {"region": region, "x": 6340.85, "y": 965, "z": 0}
+        trigger = {**approach, "x": 6341.15}
+        arrival = {"region": 32769, "x": -24378, "y": 2, "z": 0}
+        data = {"version": 1, "locale": "vSRO", "server": "Legion", "kind": "cave_teleports",
+                "stations": [{"id": 1, "name": "Entrance", "code": "GATE_SAMPLE_IN",
+                              "crossings": [{"approach": approach, "trigger": trigger}]},
+                             {"id": 2, "name": "Exit", "code": "GATE_SAMPLE_OUT", "arrival": arrival}],
+                "links": [{"source": 1, "destination": 2, "gold": 0, "without_job_transport": True,
+                           "level": {"minimum": 50, "maximum": 999}}]}
+        seam = ObjectEdge((0, 1), (0, 1), LOCAL, 0x40)
+        ground = outdoor_mesh(((50, 20, 0), (50, 80, 0), (20, 50, 0), (80, 50, 0)),
+                              triangles=((0, 1, 2), (1, 0, 3)), inline=(seam,))
+        gate = replace(ground, events=("gate_sample_in",))
+        start = WorldPoint.from_world(6340, 965, 0)
+        stop = WorldPoint.from_world(6340.5, 965, 0)
+        end = WorldPoint.from_cave(32769, -24377, 2, 0)
+        self.assertEqual(cave_network(data, "Legion", 90, True), ((), True))
+        self.assertEqual(cave_network(data, "Legion", 49, True, inspect_walk_on=True), ((), False))
+        self.assertEqual(cave_network(data, "Legion", 90, None, inspect_walk_on=True), ((), False))
+        ambiguous = {
+            **data,
+            "stations": [*data["stations"], {"id": 3, "name": "Other exit", "code": "GATE_OTHER", "arrival": arrival}],
+            "links": [*data["links"], {**data["links"][0], "destination": 3}],
+        }
+        with self.assertRaisesRegex(ValueError, "one directed destination"):
+            cave_network(ambiguous, "Legion", 90, True, inspect_walk_on=True)
+        links, pending = cave_network(data, "Legion", 90, True, inspect_walk_on=True)
+        self.assertFalse(pending)
+
+        native = section([placement(4)])
+        outdoor = RouteSearch(lambda _: native, OutdoorCatalog({4: gate}), ())
+        search = RegionalRouteSearch(outdoor, Catalog(), lambda _: dungeon(), links)
+        route = search.find(start, end, stops=(stop,))
+        report = inspect_itinerary(route)
+        self.assertEqual(report["status"], "ready")
+        steps = report["steps"]
+        portal_index = next(i for i, step in enumerate(steps) if step["kind"] == "walk_on")
+        portal = steps[portal_index]
+        self.assertTrue(any(step.get("point", {}).get("x") == 6340.5 for step in steps[:portal_index]))
+        self.assertEqual(portal["source"], {"code": "GATE_SAMPLE_IN", "name": "Entrance"})
+        self.assertEqual(portal["approach"], approach)
+        self.assertEqual(portal["trigger"], trigger)
+        self.assertEqual(portal["arrival"], arrival)
+        self.assertEqual(steps[-1]["point"]["x"], -24377)
+        self.assertEqual(preview(route), {"status": "unavailable", "script": None})
+        self.assertEqual(search.find(end, start).status, "no_path")
+
+        shifted = replace(gate, vertices=tuple((x, y, z + 180) for x, y, z in gate.vertices))
+        other_floor = RouteSearch(lambda _: native, OutdoorCatalog({4: shifted}), ())
+        self.assertEqual(RegionalRouteSearch(other_floor, Catalog(), lambda _: dungeon(), links)
+                         .find(start, end).status, "unavailable")

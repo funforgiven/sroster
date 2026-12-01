@@ -576,6 +576,8 @@ A model-zero departure uses matching named event crossings when the native sourc
 
 The `--regional` worker combines cave and outdoor walking graphs and uses the same ordered waypoint search across eligible named gates. Each point includes its explicit region. An outdoor point must agree with the outdoor coordinate grid. A cave point uses that cave's phBot origin and native floor. Use `--outdoor-network` to include a matching outdoor teleport catalog and the same level and transport eligibility.
 
+For a native traversal comparison, add `--inspect-walk-on` to `--regional`. It includes event sources with one directed destination. It resolves walkable surfaces for the approach, trigger and arrival, and checks that the first two positions cross a currently loaded gate rim at their height. The JSON lists ordered walk and crossing steps. A walk-on step includes its native codes, names, approach, trigger, arrival and fare. The trigger is a geometry observation for locating the rim in phBot. The inspection command emits no executable script, and normal script calculation continues to use named gates.
+
 Ready scripts keep regional cave walk lines, world-coordinate outdoor lines, directed phBot teleport names, timing, and fare quotes. The worker reads walk-on candidates and reports unavailable when an unresolved candidate could affect an exhausted route. Those events still need matching phBot replay evidence. [phBot script commands](https://guide.phbot.org/phbot/script-commands)
 
 ## Recurring gameplay schedules

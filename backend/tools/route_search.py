@@ -10,7 +10,7 @@ import time
 
 from route_dungeon import CAVE_BIT, cave_region
 from route_terrain import TILE_WIDTH, WIDTH, shared_connections
-from route_walk import ICE_PLANE, Face, MAX_STEP_HEIGHT, Portal, WalkingSection, ice_height, interpolate
+from route_walk import ICE_PLANE, Face, MAX_STEP_HEIGHT, Portal, WalkingSection, ice_height, interpolate, segment_crossing
 
 
 SECTION_WIDTH = WIDTH / 10
@@ -95,6 +95,7 @@ class Teleport:
     destination_name: str
     gold: int
     reverse_gold: int | None
+    trigger: WorldPoint | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,6 +371,18 @@ class ItinerarySearch:
         self.incomplete |= status == "unavailable"
         return status
 
+    def gate_crossing(self, board, trigger):
+        for region in {board.point.region, trigger.point.region}:
+            walking = self.section(region)
+            start, end = (in_section(site.point, region) for site in (board, trigger))
+            for a, b in walking.gate_rim:
+                crossing = segment_crossing(start[:2], end[:2], a, b)
+                if crossing is not None:
+                    at, edge_at, _side = crossing
+                    if abs(interpolate(start, end, at)[2] - interpolate(a, b, edge_at)[2]) <= MAX_STEP_HEIGHT:
+                        return True
+        return False
+
     def find(self, start, end, *, stops=(), timeout=30.0, max_expansions=MAX_EXPANSIONS):
         deadline = time.monotonic() + timeout
         targets = (*stops, end)
@@ -388,6 +401,9 @@ class ItinerarySearch:
         # Resolve boarding and arrival locations only once for this search.
         for link in self.teleports:
             boards, arrivals = (self.locate(point) for point in (link.departure, link.arrival))
+            if link.trigger is not None:
+                triggers = self.locate(link.trigger)
+                boards = tuple(board for board in boards if any(self.gate_crossing(board, trigger) for trigger in triggers))
             if not boards or not arrivals:
                 self.incomplete = True
                 continue

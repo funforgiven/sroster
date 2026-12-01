@@ -248,6 +248,7 @@ class WalkingSection:
                 continue
             if mesh is not None and mesh.triangles:
                 self.objects[index] = ProjectedObject(placement.project(mesh.vertices), mesh)
+        self.gate_rim = tuple(edge for obj in self.objects.values() for edge in obj.gate_rim)
 
     def height_on(self, face, point):
         if face.placement is None:
