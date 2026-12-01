@@ -113,6 +113,7 @@ MESSAGE_ARRIVAL_TYPES = {2: "private_message", 3: "gm_message"}
 session_event_scope = None
 session_events = {}
 item_models = {}
+item_rarity_cache = None
 WEAPONS = {
     "EU_SWORD": "Warrior",
     "EU_TSWORD": "Warrior",
@@ -1473,6 +1474,9 @@ def item_model(model):
         return {}
     known = {field: value for field in ("tid1", "tid2")
              if (value := social_int(native.get(field), 0, 255)) is not None}
+    code = native.get("servername")
+    if valid_label(code, 128):
+        known["code"] = code
     native_name = native.get("name")
     name = social_label(native_name.strip()[:120]) if isinstance(native_name, str) else None
     if name is not None:
@@ -1491,7 +1495,16 @@ def item_model(model):
     return known
 
 
-def slot_item(slot, item):
+def item_facts(model, native_model, native_code, rarities):
+    facts = native_model.get("facts", {})
+    if rarities is not None and isinstance(native_code, str):
+        rarity = rarities.get((model, native_code))
+        if rarity is not None:
+            return {**facts, "rare": rarity}
+    return facts
+
+
+def slot_item(slot, item, rarities=None):
     if not isinstance(item, dict):
         return None
     name = item.get("name")
@@ -1505,30 +1518,30 @@ def slot_item(slot, item):
     model = item.get("model")
     if type(model) is int and 0 < model <= 2**32 - 1:
         row["model"] = model
-        facts = item_model(model).get("facts")
-        if facts is not None:
+        facts = item_facts(model, item_model(model), item.get("servername"), rarities)
+        if facts:
             row["facts"] = facts
     return row
 
 
-def container(slots, size, *, allow_empty=False):
+def container(slots, size, *, allow_empty=False, rarities=None):
     if not isinstance(slots, list) or type(size) is not int or not 0 < size <= 2048:
         return None
     if not slots and not allow_empty:
         return None
     items = []
     for slot, item in enumerate(slots[:size]):
-        row = slot_item(slot, item)
+        row = slot_item(slot, item, rarities)
         if row is not None:
             items.append(row)
     return {"size": size, "items": items}
 
 
-def native_container(data, *, allow_empty=False):
+def native_container(data, *, allow_empty=False, rarities=None):
     if isinstance(data, dict):
         slots = data.get("items")
         if isinstance(slots, list):
-            return container(slots, data.get("size", len(slots)), allow_empty=allow_empty)
+            return container(slots, data.get("size", len(slots)), allow_empty=allow_empty, rarities=rarities)
     return None
 
 
@@ -1714,9 +1727,9 @@ def social_snapshot(me, party, native_players=UNREAD_PLAYERS):
     }
 
 
-def guild_container(me, native):
+def guild_container(me, native, rarities=None):
     global observed_guild_scope
-    contents = native_container(native)
+    contents = native_container(native, rarities=rarities)
     guild = me.get("guild")
     if contents is None or not isinstance(guild, str) or not guild.strip():
         observed_guild_scope = None
@@ -1781,8 +1794,8 @@ def transport_goods_units(pets):
     return total
 
 
-def equipment_snapshot(slots):
-    equipment = container(slots[:BAG_START], min(len(slots), BAG_START))
+def equipment_snapshot(slots, rarities=None):
+    equipment = container(slots[:BAG_START], min(len(slots), BAG_START), rarities=rarities)
     if equipment is None or len(slots) < BAG_START or optional_read("get_locale") != VSRO:
         return equipment
     worn = slots[JOB_SLOT]
@@ -1792,16 +1805,16 @@ def equipment_snapshot(slots):
     return equipment
 
 
-def collect_containers(me, slots, storage, pets, job_pouch):
+def collect_containers(me, slots, storage, pets, job_pouch, rarities):
     by_type = {p.get("type"): p for p in pets.values() if isinstance(p, dict)
                and p.get("type") in ("pick", "transport")} if isinstance(pets, dict) else {}
     return {
-        "equipment": equipment_snapshot(slots),
-        "job_pouch": native_container(job_pouch, allow_empty=True),
-        "storage": native_container(storage),
-        "guild": guild_container(me, optional_read("get_guild_storage")),
-        "pickup_pet": native_container(by_type.get("pick")),
-        "transport": native_container(by_type.get("transport")),
+        "equipment": equipment_snapshot(slots, rarities),
+        "job_pouch": native_container(job_pouch, allow_empty=True, rarities=rarities),
+        "storage": native_container(storage, rarities=rarities),
+        "guild": guild_container(me, optional_read("get_guild_storage"), rarities),
+        "pickup_pet": native_container(by_type.get("pick"), rarities=rarities),
+        "transport": native_container(by_type.get("transport"), rarities=rarities),
     }
 
 
@@ -1892,6 +1905,46 @@ def native_catalog_path(config, key, server):
     root = (CONFIG.parent.resolve().parent / "Data").resolve(strict=True)
     path = (root / filename).resolve(strict=True)
     return path if path.parent == root and path.is_file() else None
+
+
+def read_item_rarities(config, server):
+    global item_rarity_cache
+    if not config or not config.get("item_catalogs") or optional_read("get_locale") != VSRO:
+        return None
+    try:
+        import sqlite3
+    except ImportError:
+        return None
+    try:
+        path = native_catalog_path(config, "item_catalogs", server)
+        if path is None:
+            return None
+        before = path.stat()
+        signature = (server, path, before.st_ino, before.st_mtime_ns, before.st_size)
+        if item_rarity_cache is not None and item_rarity_cache[0] == signature:
+            return item_rarity_cache[1]
+        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+        try:
+            if [row[1] for row in db.execute("PRAGMA table_info(items)") if row[5]] != ["id"]:
+                return None
+            rarities = {}
+            for index, (model, code, rare) in enumerate(db.execute(
+                "SELECT id,servername,rare FROM items LIMIT 40001"
+            )):
+                if index == 40000:
+                    return None
+                if (social_int(model, 1, 2**32 - 1) is not None
+                        and valid_label(code, 128) and social_int(rare, 0, 1) is not None):
+                    rarities[(model, code)] = bool(rare)
+        finally:
+            db.close()
+        after = path.stat()
+        if (after.st_ino, after.st_mtime_ns, after.st_size) != signature[2:]:
+            return None
+        item_rarity_cache = signature, rarities
+        return rarities
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        return None
 
 
 def native_normal_attack(skill_id, row):
@@ -3058,9 +3111,10 @@ def town_shops(npcs, me, goods):
 UNREAD_AREA = object()
 
 
-def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social=None, mastery_config=None):
+def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social=None, publisher_config=None):
     bag = get_inventory() or {}
     slots = bag.get("items") or []
+    rarities = read_item_rarities(publisher_config, me.get("server"))
     weapon = slots[6] if len(slots) > 6 else None
     shield = slots[7] if len(slots) > 7 else None
     code = (weapon or {}).get("servername") or ""
@@ -3165,7 +3219,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
         capacity = bag.get("size") or len(slots)
         data["inventory"] = []
         for slot, item in enumerate(slots[BAG_START:capacity], start=BAG_START):
-            row = slot_item(slot, item)
+            row = slot_item(slot, item, rarities)
             if row is not None:
                 identity = item_identity(item)
                 if identity is not None and valid_label(identity[1]):
@@ -3199,7 +3253,7 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     if containers is not None:
         pets = optional_read("get_pets")
         job_pouch = optional_read("get_job_pouch")
-        containers.update(collect_containers(me, slots, storage, pets, job_pouch))
+        containers.update(collect_containers(me, slots, storage, pets, job_pouch, rarities))
         goods = {source: count for source, count in (
             ("pouch_units", cargo_units(job_pouch)),
             ("transport_units", transport_goods_units(pets)),
@@ -3211,8 +3265,8 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
         shops = town_shops(npcs, me, npc_goods)
         if shops is not None:
             data["activity"]["town_shops"] = shops
-        if mastery_config is not None:
-            data["activity"]["mastery"] = mastery_observation(mastery_config, me, native_masteries, optional_read("get_skills"))
+        if publisher_config is not None:
+            data["activity"]["mastery"] = mastery_observation(publisher_config, me, native_masteries, optional_read("get_skills"))
     return data
 
 
@@ -3912,7 +3966,11 @@ def handle_event(t, data):
             item = item_model(model)
             # phBot callbacks 5 and 6 identify equippable drops even when the
             # current game's item database cannot resolve the model.
-            event["drop_item"] = {"source": "equipment", **{key: value for key, value in item.items() if key != "name"}}
+            drop = {"source": "equipment", **{key: item[key] for key in ("tid1", "tid2") if key in item}}
+            facts = item_facts(model, item, item.get("code"), read_item_rarities(config, me["server"]))
+            if facts:
+                drop["facts"] = facts
+            event["drop_item"] = drop
             data = item.get("name")
         if kind in ("unique","attack","gm","hunter","thief","drop","rare_drop") and isinstance(data,str):
             name = data.strip()[:120]
@@ -6223,7 +6281,8 @@ def event_loop():
                     nearby = {}
                     social = {}
                     native_area = get_training_area()
-                    payload = collect(me, containers, nearby, native_area=native_area, social=social, mastery_config=active_config)
+                    payload = collect(me, containers, nearby, native_area=native_area, social=social,
+                                      publisher_config=active_config)
                     observe_game_frame(active_config, payload)
                     chat_capture.advertise_send(active_config, me, payload)
                     payload["message_alerts"] = message_arrivals_enabled(active_config, me)

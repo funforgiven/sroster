@@ -4228,6 +4228,57 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(self.plugin.slot_item(13, item)["facts"], {"level": 48})
             self.assertEqual(read.call_count, 2)
 
+    def test_item_rarity_joins_native_identity_in_bag_containers_and_drop_callbacks(self):
+        config_dir = self.root / "Config"
+        data_dir = self.root / "Data"
+        config_dir.mkdir()
+        data_dir.mkdir()
+        config_path = config_dir / "Sroster.json"
+        catalog_path = data_dir / "Legion.db3"
+        config = {**self.config, "item_catalogs": {"Legion": catalog_path.name}}
+        config_path.write_text(json.dumps(config))
+        (config_dir / config["token_file"]).write_text(self.token)
+        catalog = sqlite3.connect(catalog_path)
+        try:
+            catalog.executescript("""
+                CREATE TABLE items(id INTEGER PRIMARY KEY, servername TEXT, rare BOOLEAN);
+                INSERT INTO items VALUES
+                    (4108,'ITEM_CH_BLADE_10_A',1),(8,'ITEM_ETC_HP_POTION_01',0),
+                    (72,'ITEM_MISMATCH',1),(99,'ITEM_INVALID',2);
+            """)
+        finally:
+            catalog.close()
+        plugin = self.plugin
+        me = plugin.get_character_data()
+        slots = plugin.get_inventory.return_value["items"]
+        slots[14] = {"model": 72, "name": "Different item", "servername": "ITEM_mismatch"}
+        slots[15] = {"model": 99, "name": "Invalid flag", "servername": "ITEM_INVALID"}
+        with patch.object(plugin, "CONFIG", config_path), \
+             patch.object(plugin.phBot, "get_locale", create=True, return_value=plugin.VSRO) as locale, \
+             patch.object(plugin.phBot, "get_item", create=True, return_value={
+                 "name": "Dao", "servername": "ITEM_CH_BLADE_10_A", "level": 80,
+             }):
+            snapshots = {}
+            bag = plugin.collect(me, snapshots, publisher_config=config)["inventory"]
+            self.assertEqual([row["facts"] for row in bag], [
+                {"level": 80, "rare": False}, {"level": 80}, {"level": 80},
+            ])
+            self.assertEqual(snapshots["equipment"]["items"][0]["facts"], {"level": 80, "rare": True})
+            plugin.handle_event(6, "4108")
+            event = plugin.event_buffer[-1][1]
+            self.assertEqual(event["kind"], "drop")
+            self.assertEqual(event["drop_item"], {"source": "equipment", "facts": {"level": 80, "rare": True}})
+
+            self.assertIsNone(plugin.read_item_rarities(config, "Other"))
+            self.assertIsNone(plugin.read_item_rarities({"item_catalogs": {"Legion": "../Legion.db3"}}, "Legion"))
+            locale.return_value = plugin.VSRO + 1
+            self.assertIsNone(plugin.read_item_rarities(config, "Legion"))
+            locale.return_value = plugin.VSRO
+            catalog_path.unlink()
+            self.assertIsNone(plugin.read_item_rarities(config, "Legion"))
+            bag = plugin.collect(me, publisher_config=config)["inventory"]
+            self.assertTrue(all(row["facts"] == {"level": 80} for row in bag))
+
     def test_native_events_retry_without_retargeting_or_collecting_chat(self):
         with patch.object(self.plugin.phBot, "get_item", create=True, return_value={
             "name": "Test bow", "tid1": 1, "tid2": 6, "unused": "private", "level": 70, "cash_item": False,

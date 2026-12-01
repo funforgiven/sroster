@@ -16,6 +16,7 @@ export const inventoryCopy = {
   itemLevel: ["Item level", "Eşya seviyesi", "Gegenstandsstufe", "Nivel del objeto", "Nível do item"],
   maxStack: ["Max stack", "Yığın sınırı", "Maximale Stapelgröße", "Tamaño máximo de la pila", "Pilha máxima"],
   cashItem: ["Cash item", "Mağaza eşyası", "Shopgegenstand", "Objeto de la tienda", "Item da loja"],
+  rarity: ["Rarity", "Nadirlik", "Seltenheit", "Rareza", "Raridade"],
   goldPerItem: ["Gold per item", "Eşya başına altın", "Gold pro Gegenstand", "Oro por objeto", "Ouro por item"],
   yes: ["Yes", "Evet", "Ja", "Sí", "Sim"],
   no: ["No", "Hayır", "Nein", "No", "Não"],

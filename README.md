@@ -124,6 +124,8 @@ Under **Installations → New characters**, the default **Join at once** adds a 
 
 On a character’s **Economy** tab, **Quest** shows the active quest flags and available NPC names. **Pet** shows summoned companions and the reported pickup pet and transport inventories, with a summary on Overview. These private views require character access and accept observations from the existing publisher report. [Character activity API](docs/api.md#private-character-activity)
 
+For native rarity in vSRO item cards and pictures, add an `item_catalogs` mapping to `Config/Sroster.json`. Use the exact server name and its verified phBot Data filename, for example `"item_catalogs": {"Legion": "Legion.db3"}` if that is the installed filename. The publisher reads the file on the bot PC and adds rarity only to matching items. [Item card API](docs/api.md#private-inventory-containers)
+
 **Economy → Pet → Attack pet and Fellow** also show saved behavior from the active phBot profile, including summoning, revival and fellow skill options. Add `"pet"` to the character's `command_characters` entry under `settings` to enable reviewed saves. [Pet settings API](docs/api.md#saved-pet-settings)
 
 **Economy → Masteries** shows live levels, learned skills and the active profile's saved auto-leveling settings. For unlearned books and series, set `"mastery_catalogs": {"Legion": "Legion.db3"}` using the verified server-specific file name in phBot's `Data` directory. Add `"auto_mastery"` to a character's `command_characters` entry under `settings` to let its gameplay users edit the gap and ordered lists. A save briefly selects a temporary profile, retains a backup, restores the original selection and rereads its settings. [Masteries API](docs/api.md#masteries-and-skills)

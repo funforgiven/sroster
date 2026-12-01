@@ -202,7 +202,7 @@ async fn public_pictures_freeze_the_item_and_enforce_owner_revision_and_seven_da
 async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gameplay() {
     let (_tmp, app, friend) = fixture().await;
     app.db(|db| {
-        db.execute_batch(r#"UPDATE sroster_character SET latest='{"inventory":[{"slot":13,"name":"Ébène & jade","model":108,"quantity":1,"plus":7,"private":"private-tag","facts":{"level":66,"max_stack":1,"cash_item":false,"private":"private-tag"}}]}' WHERE id=1;
+        db.execute_batch(r#"UPDATE sroster_character SET latest='{"inventory":[{"slot":13,"name":"Ébène & jade","model":108,"quantity":1,"plus":7,"private":"private-tag","facts":{"level":66,"max_stack":1,"cash_item":false,"rare":true,"private":"private-tag"}}]}' WHERE id=1;
             INSERT INTO inventory_containers(character,kind,installation,at,contents)
               VALUES(1,'storage',1,10,'{"size":12,"items":[{"slot":1,"name":"Jade <ring>","plus":4}]}');
             INSERT INTO character_events(id,character,event_key,at,kind,label,amount) VALUES
@@ -234,7 +234,7 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
     let card = as_json(&body);
     assert!(!card.to_string().contains("private-tag"));
     assert_eq!(card["item"]["model"], 108);
-    assert_eq!(card["item"]["facts"], serde_json::json!({"level":66,"max_stack":1,"cash_item":false}));
+    assert_eq!(card["item"]["facts"], serde_json::json!({"level":66,"max_stack":1,"cash_item":false,"rare":true}));
     assert_eq!(card["can_share"], false);
     assert_eq!(
         as_json(&get("storage/1", &friend).await.2)["item"]["name"],
@@ -275,7 +275,7 @@ async fn pictures_use_the_current_scoped_item_and_render_both_themes_without_gam
     assert!(decode(&named).height() > decode(&dark).height());
     app.db(|db| {
         db.execute(
-            "UPDATE sroster_character SET latest=json_set(latest,'$.inventory[0].plus',8)",
+            "UPDATE sroster_character SET latest=json_remove(latest,'$.inventory[0].facts.rare')",
             [],
         )?;
         Ok(())

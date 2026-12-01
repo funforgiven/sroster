@@ -258,7 +258,7 @@ async fn publisher_identity_rotation_order_and_xp_rollover() {
         .header("content-type","application/json").body(Body::from(json!({"at":time,"level":level,"xp":xp,"max_xp":100,
         "version":1,"server":"Legion","name":"Pilot","game_account_id":991,"botting":true,"hidden":"private fixture",
         "inventory":[{"slot":13,"name":"Potion","model":8,"quantity":1,"account":"private fixture",
-        "facts":{"level":0,"max_stack":1000,"cash_item":false,"tag":"private fixture"}}]}).to_string())).unwrap()
+        "facts":{"level":0,"max_stack":1000,"cash_item":false,"rare":false,"tag":"private fixture"}}]}).to_string())).unwrap()
     };
     assert_eq!(
         services
@@ -311,7 +311,7 @@ async fn publisher_identity_rotation_order_and_xp_rollover() {
     assert_eq!(pilot["xp_percent"], 15.0);
     assert_eq!(pilot["level_eta_seconds"], 146.0);
     assert_eq!(pilot["botting_seconds"], 60);
-    assert_eq!(pilot["inventory"][0]["facts"], json!({"level":0,"max_stack":1000,"cash_item":false}));
+    assert_eq!(pilot["inventory"][0]["facts"], json!({"level":0,"max_stack":1000,"cash_item":false,"rare":false}));
     let stale = app
         .db(move |db| super::roster::snapshot(db, 2, at + 170))
         .await
@@ -359,7 +359,7 @@ async fn public_and_friend_shares_enforce_current_scope() {
         db.execute("UPDATE sroster_player SET friend_code=?1 WHERE id=2",[code])?;
         db.execute_batch(r#"DELETE FROM sroster_friendgrant;
             INSERT INTO sroster_gameaccount(id,number,server,owner_id) VALUES(3,77,'Legion',1);
-            UPDATE sroster_character SET account_id=3,latest='{"level":114,"weapon":"Shield","zone":"Town","chat":"private fixture","inventory":[{"slot":13,"name":"Potion","account":"private fixture"}]}' WHERE id=1;"#)?;
+            UPDATE sroster_character SET account_id=3,latest='{"level":114,"weapon":"Shield","zone":"Town","chat":"private fixture","inventory":[{"slot":13,"name":"Potion","model":8,"account":"private fixture","facts":{"rare":false}}]}' WHERE id=1;"#)?;
         Ok(())
     }).await.unwrap();
     let service = router(app.clone());
@@ -735,7 +735,7 @@ async fn private_containers_bind_to_the_character_report_and_current_grant() {
             .unwrap()
     };
     let snapshots = json!({"equipment":{"size":13,"items":[{"slot":6,"name":"Dao","model":4108,"plus":10,"hidden":"private",
-                       "facts":{"level":72,"max_stack":1,"cash_item":false,"hidden":"private"}},
+                       "facts":{"level":72,"max_stack":1,"cash_item":false,"rare":true,"hidden":"private"}},
                        {"slot":7,"name":"Unidentified","facts":{"level":50}}]},
                    "storage":{"size":32,"items":[]},"pickup_pet":null});
     assert_eq!(
@@ -795,7 +795,7 @@ async fn private_containers_bind_to_the_character_report_and_current_grant() {
         6
     );
     assert_eq!(result["containers"]["equipment"]["contents"]["items"][0]["facts"],
-        json!({"level":72,"max_stack":1,"cash_item":false}));
+        json!({"level":72,"max_stack":1,"cash_item":false,"rare":true}));
     assert!(result["containers"]["equipment"]["contents"]["items"][1].get("facts").is_none());
     assert_eq!(
         result["containers"]["storage"]["contents"]["items"],

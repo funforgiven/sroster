@@ -32,7 +32,7 @@ export interface Item {
   durability?: number;
   facts?: ItemFacts;
 }
-export type ItemFacts = { level?: number; max_stack?: number; cash_item?: boolean };
+export type ItemFacts = { level?: number; max_stack?: number; cash_item?: boolean; rare?: boolean };
 export type PickRuleSource = "personal" | "unconfirmed" | "locale_shared";
 export type SessionEvents = {
   started_at: number;

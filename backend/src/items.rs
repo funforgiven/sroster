@@ -33,6 +33,8 @@ pub(crate) struct Facts {
     pub max_stack: Option<std::num::NonZeroU32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cash_item: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rare: Option<bool>,
 }
 
 impl Facts {
@@ -41,8 +43,9 @@ impl Facts {
         let max_stack = value["max_stack"].as_u64().and_then(|n| u32::try_from(n).ok())
             .and_then(std::num::NonZeroU32::new);
         let cash_item = value["cash_item"].as_bool();
-        (level.is_some() || max_stack.is_some() || cash_item.is_some())
-            .then_some(Self { level, max_stack, cash_item })
+        let rare = value["rare"].as_bool();
+        (level.is_some() || max_stack.is_some() || cash_item.is_some() || rare.is_some())
+            .then_some(Self { level, max_stack, cash_item, rare })
     }
 
     pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Self>, D::Error> {

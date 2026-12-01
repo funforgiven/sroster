@@ -66,7 +66,8 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale) -> (S
     };
     let mut body = String::new();
     let mut y = 110;
-    let title_color = if item.rare == Some(true) { gold } else { ink };
+    let rarity = item.facts.as_ref().and_then(|facts| facts.rare);
+    let title_color = if rarity == Some(true) || item.rare == Some(true) { gold } else { ink };
     let name = if item.name_known == Some(false) { text.unknown_item } else { &item.name };
     for line in lines(name, 21) {
         body.push_str(&format!(
@@ -77,6 +78,7 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale) -> (S
     }
     y += 12;
     let number = |value| count(value, locale);
+    let rarity_value = |is_rare| if is_rare { text.rare } else { text.standard }.to_owned();
     let stats = [
         (text.kind, item.category.as_deref().map(|value| text.category(value).to_owned())),
         (text.model, item.model.map(|value| value.to_string())),
@@ -87,8 +89,9 @@ fn svg(item: &Item, character: Option<&str>, theme: Theme, locale: Locale) -> (S
         (text.max_stack, item.facts.as_ref().and_then(|facts| facts.max_stack).map(|value| number(u64::from(value)))),
         (text.cash_item, item.facts.as_ref().and_then(|facts| facts.cash_item)
             .map(|value| if value { text.yes } else { text.no }.to_owned())),
+        (text.rarity, rarity.map(rarity_value)),
         (text.gold_per_item, item.unit_gold.map(number)),
-        (text.drop, item.rare.map(|value| if value { text.rare } else { text.standard }.to_owned())),
+        (text.drop, item.rare.map(rarity_value)),
     ];
     for (label, value) in stats {
         if let Some(value) = value {
@@ -158,5 +161,20 @@ mod tests {
         assert_eq!(count(1_234, Locale::Es), "1234");
         assert_eq!(count(12_345, Locale::Es), "12.345");
         assert_eq!(count(0, Locale::En), "0");
+    }
+
+    #[test]
+    fn renders_model_rarity_and_drop_classification_independently() {
+        let item: Item = serde_json::from_str(r#"{
+            "name":"Mirage Bow", "model":4188, "facts":{"rare":true}, "rare":false
+        }"#).unwrap();
+        let (picture, _) = svg(&item, None, Theme::Dark, Locale::En);
+        for text in [r##"fill="#f0c475" font-size="32">Mirage Bow"##, ">Rarity</text>",
+                     ">Rare</text>", ">Drop</text>", ">Standard</text>"] {
+            assert!(picture.contains(text), "Expected {text}");
+        }
+        let item: Item = serde_json::from_str(r#"{"name":"Potion","facts":{"rare":1}}"#).unwrap();
+        let (picture, _) = svg(&item, None, Theme::Light, Locale::En);
+        assert!(!picture.contains(">Rarity</text>"));
     }
 }

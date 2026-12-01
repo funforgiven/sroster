@@ -17,7 +17,7 @@ export type CardItem = {
   model?: number | null;
   category?: Exclude<ItemCategory, "all"> | null;
   unit_gold?: number;
-  rare?: boolean;
+  rare?: boolean | null;
   facts?: ItemFacts;
 };
 export type CardTarget = { character: number; source: string; index: number };
@@ -36,6 +36,8 @@ export function ItemCard({
   const itemCategory = useCopy(historyItemCopy);
   const locale = useLocale();
   const name = pictureItemName(item, locale);
+  const rarity = item.facts?.rare;
+  const rare = rarity === true || item.rare === true;
   const facts: [keyof typeof inventoryCopy, string | number | null | undefined][] = [
     ["type", item.category && itemCategory(item.category)],
     ["model", item.model],
@@ -45,6 +47,7 @@ export function ItemCard({
     ["itemLevel", item.facts?.level],
     ["maxStack", item.facts?.max_stack],
     ["cashItem", item.facts?.cash_item == null ? null : t(item.facts.cash_item ? "yes" : "no")],
+    ["rarity", rarity == null ? null : t(rarity ? "rare" : "standard")],
     ["goldPerItem", item.unit_gold],
     ["drop", item.rare == null ? null : t(item.rare ? "rare" : "standard")],
   ];
@@ -56,6 +59,7 @@ export function ItemCard({
     >
       <Popover.Trigger
         className="item-name"
+        data-rare={rare || undefined}
         openOnHover
         delay={180}
         closeDelay={140}
@@ -70,7 +74,7 @@ export function ItemCard({
           sideOffset={6}
           collisionPadding={8}
         >
-          <Popover.Popup className="item-card" lang={locale}>
+          <Popover.Popup className="item-card" lang={locale} data-rare={rare || undefined}>
             <Popover.Title>{name}</Popover.Title>
             <dl>
               {facts
