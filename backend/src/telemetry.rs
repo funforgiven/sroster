@@ -69,6 +69,9 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
     }
     if let Some(revision) = input.get("pick_rules_revision").and_then(Value::as_str).filter(|revision| hex_revision(revision)) {
         out.insert("pick_rules_revision".into(), json!(revision));
+        if input.get("pick_rules_ez") == Some(&Value::Bool(true)) {
+            out.insert("pick_rules_ez".into(), json!(true));
+        }
     }
     if let Some(revision) = input.get("town_buy_revision").and_then(Value::as_str).filter(|revision| hex_revision(revision)) {
         out.insert("town_buy_revision".into(), json!(revision));

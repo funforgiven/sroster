@@ -4,6 +4,98 @@ use axum::{body::{Body, to_bytes}, http::Request};
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn ez_groups_preview_and_queue_the_same_revision_with_quest_storage_untouched() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 4;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let publisher = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let browser = async |path: &str, body: Option<Value>| {
+        let req = if let Some(body) = body {
+            Request::post(path).header("x-csrf-token", "fixture-csrf").header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+        } else {
+            Request::get(path).body(Body::empty())
+        }.unwrap();
+        let (mut parts, body) = req.into_parts();
+        parts.headers.insert("cookie", format!("sroster_session={friend}").parse().unwrap());
+        let response = api.clone().oneshot(Request::from_parts(parts, body)).await.unwrap();
+        let status = response.status();
+        let raw = to_bytes(response.into_body(), 65536).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&raw).unwrap_or(Value::Null))
+    };
+    let path = "/api/characters/1/pick-rules/ez";
+    let revision = "d".repeat(64);
+    let mut report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,"profile":"Hunt",
+        "bot_controls":true,"pick_rules_revision":revision,"pick_rules_edit":true,"pick_rules_ez":true});
+    let rows = json!([
+        {"id":1,"ez_group":"hp","pick":false,"pet_pick":true,"sell":true,"store":true,"store_guild":false},
+        {"id":2,"ez_group":"hp","pick":true,"pet_pick":false,"sell":false,"store":false,"store_guild":false},
+        {"id":3,"ez_group":"quest","pick":false,"pet_pick":false,"sell":false,"store":true,"store_guild":true},
+        {"id":4,"ez_group":"stones","pick":false,"pet_pick":false,"sell":false,"store_guild":false},
+        {"id":5,"name":"Unknown group","pick":true}
+    ]);
+    let parameters = |groups: Value| json!({"profile":"Hunt","expected_revision":revision,"groups":groups});
+    let staged = parameters(json!({"hp":["pick"],"quest":["pet_pick"]}));
+    let enqueue = async |p: Value| browser("/api/characters/1/commands", Some(json!({
+        "action":EDIT_ACTION,"request_id":uuid::Uuid::new_v4(),"parameters":p
+    }))).await.0;
+    assert_eq!(browser(path, None).await.1["status"], "unavailable");
+    assert_eq!(publisher("/v1/report", report.clone()).await.status(), 204);
+    assert_eq!(browser(path, None).await.1["status"], "waiting");
+    assert_eq!(publisher("/v1/pick-rules", json!({"server":"Legion","name":"Blade","at":at,
+        "revision":revision,"rows":rows})).await.status(), 204);
+    let sampled = browser(path, None).await.1;
+    assert!(sampled["edit_profile"].is_null());
+    let summary = |key: &str| sampled["groups"].as_array().unwrap().iter()
+        .find(|group| group["key"] == key).unwrap().clone();
+    assert_eq!(summary("hp")["matched"], 2);
+    assert_eq!(summary("quest")["flags"], json!(["pick","pet_pick","sell"]));
+    assert_eq!(summary("stones")["complete"], false);
+    assert_eq!(summary("weapons")["matched"], 0);
+    assert_eq!(browser(path, Some(staged.clone())).await.0, 409);
+    assert_eq!(enqueue(staged.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let (status, preview) = browser(path, Some(staged.clone())).await;
+    assert_eq!(status, 200);
+    assert_eq!(preview, json!({"changed":2,"groups":[
+        {"group":"hp","matched":2,"changed":1,"on":["pick"],"off":["pet_pick","sell","store","store_guild"]},
+        {"group":"quest","matched":1,"changed":1,"on":["pet_pick"],"off":["pick","sell"]}
+    ]}));
+    assert_eq!(browser("/api/characters/1/pick-rules?ez_group=hp", None).await.1["total"], 2);
+    for invalid in [json!({"quest":["store"]}),json!({"hp":["pick","pick"]}),json!({"hp":[]}),json!({"all":["pick"]})] {
+        assert_eq!(enqueue(parameters(invalid)).await, 400);
+    }
+    for incomplete in [json!({"stones":["pick"]}),json!({"weapons":["pick"]})] {
+        assert_eq!(enqueue(parameters(incomplete)).await, 409);
+    }
+    let claim = async || {
+        let response = publisher("/v1/commands/next", json!({"server":"Legion","name":"Blade"})).await;
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap()["command"].clone()
+    };
+    assert_eq!(enqueue(staged.clone()).await, 202);
+    assert_eq!(claim().await["parameters"], staged);
+    assert_eq!(enqueue(staged.clone()).await, 202);
+    report["at"] = json!(at + 1);
+    report["pick_rules_ez"] = json!(false);
+    assert_eq!(publisher("/v1/report", report).await.status(), 204);
+    assert!(claim().await.is_null());
+    assert_eq!(enqueue(staged).await, 409);
+    assert_eq!(browser("/api/characters/1/pick-rules?ez_group=hp", None).await.0, 409);
+}
+
+#[tokio::test]
 async fn item_rules_follow_report_revision_and_current_character_access() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

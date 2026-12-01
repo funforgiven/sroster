@@ -187,6 +187,28 @@ In the final pass, verify the v55 upgrade preserves queue order, schedule links,
 
 Gorgonzola’s read-only SQLite metadata showed a character-level `pickfilter` table with 18,068 item IDs and integer 0/1 rule columns. Eighty-two rows had no display name. The same native file also contains unrelated data, including a chat table. The implementation sends only the allowlisted item projection from opted-in reporters. Schema v57 stores a private revision-scoped frame. The browser supports name, code and exact ID search, category and enabled-rule filters, sorting and paging. Rows lacking a name use their code or ID. The signed-in reference showed separate Pick Filter and EZ Filter tabs, with five rule columns and 14 group rows in EZ Filter. A usable native reload path for saved rule edits and the exact EZ category predicates still need qualification. [API](docs/api.md#saved-per-item-pick-rules) · [phBot Pick Filter guide](https://guide.phbot.org/phbot/pick-filter)
 
+#### EZ Filter groups — 2026-12-01
+
+The signed-in Bard view described applying complete flag presets to the groups with a checked box. I checked HP → Pick, observed Apply become available, and cleared the draft without applying it. Quest exposed Pick, Pet pick and Sell. The publisher now derives disjoint group identities from native item type tuples and code families. The browser stages individual or whole-column choices, previews the exact matched and changed counts, and applies a reviewed draft against the same revision. API and publisher regressions cover stale revisions, missing flags, gameplay access, groups larger than the per-item selection limit, and preserving Quest storage and unrelated rules.
+
+| Group | Reference count | Native count with Sroster’s mapping |
+| --- | ---: | ---: |
+| Armor | 8,818 | 7,917 |
+| Weapons | 3,824 | 3,378 |
+| HP | 9 | 6 |
+| MP | 6 | 6 |
+| Vigors | 5 | 5 |
+| Universal | 8 | 6 |
+| Purification | 5 | 5 |
+| Elixirs | 265 | 233 |
+| Materials | 821 | 821 |
+| Elements | 60 | 60 |
+| Tablets | 392 | 394 |
+| Stones | 570 | 570 |
+| Quest | 631 | 722 |
+
+Counts are from the reference and read-only aggregates from the Bard’s native 18,068-row table. A matching count gives a check on group size. Exact reference item membership still needs comparison, including the differing Armor, Weapons, HP, Universal, Elixirs, Tablets and Quest counts. The final native pass must compare exact IDs, exercise a selected group and a whole-column draft on a disposable fixture, verify the active filter uses the new rules, and restore the original values. [EZ Filter API and mapping](docs/api.md#ez-filter-groups)
+
 In the final pass, verify the v56 upgrade and a full Blade-sized upload without delaying other reports. Compare present and absent names, false versus unknown flags, combined filters, paging, empty and stale states, and fresh observations after a disposable native edit. Verify opt-out, account and installation changes, read-only friend access, open-view revocation and owner-only export. Use the same disposable fixture to prove exactly when phBot reloads a committed row before qualifying selected-item and EZ bulk writes.
 
 #### Selected personal pick rule edits — 2026-12-01

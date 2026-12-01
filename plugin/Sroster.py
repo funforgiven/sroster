@@ -2129,6 +2129,46 @@ PICK_RULE_EDIT_LIMIT = 100
 PICK_RULE_COLUMNS = {
     "pick": "pick", "pet_pick": "pet", "sell": "sell", "store": "store", "store_guild": "storeguild",
 }
+PICK_RULE_EZ_GROUPS = {"armor", "weapons", "hp", "mp", "vigors", "universal", "purification",
+                       "elixirs", "materials", "elements", "tablets", "stones", "quest"}
+
+
+def pick_rule_ez_group(tid1, tid2, tid3, code):
+    # phBot's native types are broad for consumables and tablets. Use the item code family there.
+    if tid1 == 1:
+        if tid2 == 6:
+            return "weapons"
+        if tid2 in (1, 2, 3, 9, 10, 11):
+            return "armor"
+    if tid1 != 3:
+        return None
+    code = code or ""
+    if tid2 == 1 and tid3 in (1, 2, 3):
+        family, group = {
+            1: ("ITEM_ETC_HP_POTION_", "hp"),
+            2: ("ITEM_ETC_MP_POTION_", "mp"),
+            3: ("ITEM_ETC_ALL_POTION_", "vigors"),
+        }[tid3]
+        return group if code.startswith(family) else None
+    if (tid2, tid3) == (2, 6) and code.startswith("ITEM_ETC_CURE_ALL_"):
+        return "universal"
+    if (tid2, tid3) == (2, 1) and code.startswith("ITEM_ETC_CURE_RANDOM_"):
+        return "purification"
+    if (tid2, tid3) == (9, 0):
+        return "quest"
+    if tid2 == 10 and tid3 in (1, 4):
+        return "elixirs"
+    if tid2 == 11:
+        if tid3 in (1, 2, 7):
+            return "stones"
+        if tid3 == 3 and (code.startswith("ITEM_MALL_DSTAB_")
+                          or code.startswith("ITEM_ETC_ARCHEMY_") and "TABLET_" in code):
+            return "tablets"
+        if tid3 == 4:
+            return "materials"
+        if tid3 == 5 and code and not code.startswith("ITEM_MALL_DSTAB_ELEMENT_"):
+            return "elements"
+    return None
 
 
 def character_db_path(server, name):
@@ -2179,11 +2219,15 @@ def project_pick_rules(db):
         if social_int(item_id, previous + 1, 2**32 - 1) is None:
             return None
         previous = item_id
-        rows.append({"id": item_id, "name": social_label(label), "code": social_label(code),
+        row = {"id": item_id, "name": social_label(label), "code": social_label(code),
                      "level": social_int(level, 0, 255), "tid1": social_int(tid1, 0, 255),
                      "tid2": social_int(tid2, 0, 255), "tid3": social_int(tid3, 0, 255),
                      "rare": social_flag(rare), "pick": social_flag(pick), "pet_pick": social_flag(pet),
-                     "sell": social_flag(sell), "store": social_flag(store), "store_guild": social_flag(guild)})
+                     "sell": social_flag(sell), "store": social_flag(store), "store_guild": social_flag(guild)}
+        group = pick_rule_ez_group(row["tid1"], row["tid2"], row["tid3"], row["code"])
+        if group is not None:
+            row["ez_group"] = group
+        rows.append(row)
     return rows
 
 
@@ -2200,17 +2244,56 @@ def can_edit_pick_rules(config, me, saved):
             and setting_enabled(config, me, "pick_rules", "get_config_path"))
 
 
+def pick_rule_edit_groups(groups):
+    if not isinstance(groups, dict) or not groups or not groups.keys() <= PICK_RULE_EZ_GROUPS:
+        return None
+    edits = {}
+    for group, flags in groups.items():
+        columns = tuple(PICK_RULE_COLUMNS)[:3] if group == "quest" else tuple(PICK_RULE_COLUMNS)
+        if (not isinstance(flags, list) or not flags or any(flag not in columns for flag in flags)
+                or len(set(flags)) != len(flags)):
+            return None
+        edits[group] = tuple((column, column in flags) for column in columns)
+    return edits
+
+
+def pick_rule_batches(rows, params):
+    if "groups" in params:
+        groups = pick_rule_edit_groups(params["groups"])
+        if groups is None:
+            return None
+        observed = {group: [] for group in groups}
+        for row in rows:
+            group = row.get("ez_group")
+            if group in observed:
+                observed[group].append(row)
+        selected = [(observed[group], changes) for group, changes in groups.items()]
+    else:
+        ids, changes = params["item_ids"], params["changes"]
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= PICK_RULE_EDIT_LIMIT
+                or any(social_int(item, 1, 2**32 - 1) is None for item in ids) or len(set(ids)) != len(ids)
+                or not isinstance(changes, dict) or not changes or not changes.keys() <= PICK_RULE_COLUMNS.keys()
+                or any(type(value) is not bool for value in changes.values())):
+            return None
+        wanted = set(ids)
+        matching = [row for row in rows if row["id"] in wanted]
+        if len(matching) != len(ids):
+            return None
+        selected = [(matching, tuple(changes.items()))]
+    batches = []
+    for matching, changes in selected:
+        if not matching or any(row[key] is None for row in matching for key, _ in changes):
+            return None
+        ids = [row["id"] for row in matching if any(row[key] != value for key, value in changes)]
+        if ids:
+            batches.append((ids, changes))
+    return batches
+
+
 def save_pick_rules(source, session, params):
     try:
         import sqlite3
     except ImportError:
-        return False
-    ids = params["item_ids"]
-    changes = params["changes"]
-    if (not isinstance(ids, list) or not 1 <= len(ids) <= PICK_RULE_EDIT_LIMIT
-            or any(social_int(item, 1, 2**32 - 1) is None for item in ids) or len(set(ids)) != len(ids)
-            or not isinstance(changes, dict) or not changes or not changes.keys() <= PICK_RULE_COLUMNS.keys()
-            or any(type(value) is not bool for value in changes.values())):
         return False
     db = sqlite3.connect(source.as_uri() + "?mode=rw", uri=True, timeout=0.2)
     try:
@@ -2222,20 +2305,21 @@ def save_pick_rules(source, session, params):
             revision = character_rules_revision(session, "pick-rules", rows)
             if rows is None or revision is None or revision != params["expected_revision"]:
                 return False
-            wanted = set(ids)
-            selected_rows = [row for row in rows if row["id"] in wanted]
-            if (len(selected_rows) != len(ids) or any(row[key] is None for row in selected_rows for key in changes)
-                    or all(row[key] == value for row in selected_rows for key, value in changes.items())):
+            batches = pick_rule_batches(rows, params)
+            if not batches:
                 return False
-            names = [PICK_RULE_COLUMNS[key] for key in changes]
-            markers = ",".join("?" for _ in ids)
-            assignments = ",".join(name + "=?" for name in names)
-            values = tuple(int(value) for value in changes.values())
-            changed = db.execute(f"UPDATE pickfilter SET {assignments} WHERE id IN ({markers})", values + tuple(ids))
-            readback = db.execute(f"SELECT {','.join(names)} FROM pickfilter WHERE id IN ({markers})", ids)
-            if changed.rowcount != len(ids) or readback.fetchall() != [values] * len(ids):
-                db.rollback()
-                return False
+            for ids, changes in batches:
+                names = [PICK_RULE_COLUMNS[key] for key, _ in changes]
+                assignments = ",".join(name + "=?" for name in names)
+                values = tuple(int(value) for _, value in changes)
+                for start in range(0, len(ids), PICK_RULE_EDIT_LIMIT):
+                    page = tuple(ids[start:start + PICK_RULE_EDIT_LIMIT])
+                    markers = ",".join("?" for _ in page)
+                    changed = db.execute(f"UPDATE pickfilter SET {assignments} WHERE id IN ({markers})", values + page)
+                    readback = db.execute(f"SELECT {','.join(names)} FROM pickfilter WHERE id IN ({markers})", page)
+                    if changed.rowcount != len(page) or readback.fetchall() != [values] * len(page):
+                        db.rollback()
+                        return False
         return True
     finally:
         db.close()
@@ -3940,7 +4024,7 @@ gold_log = GoldLog()
 
 
 def publish(config, data, containers, nearby=None, protection=None, log_source=None, training=None, social=None,
-            script_target=None):
+            script_target=None, pick_rules_vsro=False):
     global last_containers, last_social, last_quest_catalog, last_confirmed_game_frame, outcome
     try:
         scope = event_scope(config, data["server"], data["name"], data.get("game_account_id"))
@@ -3967,6 +4051,9 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         if empty:
             data["stall_empty_item_maps"] = empty
     pick_rules.observe(config, data, scope, profile)
+    data.pop("pick_rules_ez", None)
+    if pick_rules_vsro and "pick_rules_revision" in data:
+        data["pick_rules_ez"] = True
     town_buy.observe(config, data, scope, profile)
     trade_items.observe(config, data, scope, profile)
     stall_rules.observe(config, data, scope, profile)
@@ -4953,8 +5040,13 @@ def same_game_session(config, me, cmd):
 def change_pick_rules(config, me, cmd):
     global next_report
     params = cmd.get("parameters")
-    if (not isinstance(params, dict) or params.keys() != {"profile", "expected_revision", "item_ids", "changes"}
-            or not same_game_session(config, me, cmd)):
+    if not isinstance(params, dict) or not same_game_session(config, me, cmd):
+        return False
+    if "groups" in params:
+        if (params.keys() != {"profile", "expected_revision", "groups"}
+                or not (me.get("locale") == VSRO or optional_read("get_locale") == VSRO)):
+            return False
+    elif params.keys() != {"profile", "expected_revision", "item_ids", "changes"}:
         return False
     profile = params["profile"]
     if not valid_profile_name(profile) or profile.casefold() == PROFILE_HOLD.casefold() or get_profile() != profile:
@@ -5865,7 +5957,8 @@ def event_loop():
                     log_source = (optional_read("get_log_dir"), game_epoch)
                     worker = threading.Thread(target=publish,
                                               args=(active_config, payload, containers, nearby, protection, log_source, training, social),
-                                              kwargs={"script_target": script_target},
+                                              kwargs={"script_target": script_target,
+                                                      "pick_rules_vsro": me.get("locale") == VSRO or optional_read("get_locale") == VSRO},
                                               daemon=True)
                     worker.start()
                 else:

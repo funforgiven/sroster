@@ -2660,7 +2660,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(expected[0], {
             "id": 18, "name": "Fixture blade", "code": "ITEM_FIXTURE", "level": 10,
             "tid1": 1, "tid2": 6, "tid3": 0, "rare": False, "pick": True,
-            "pet_pick": False, "sell": None, "store": True, "store_guild": False,
+            "pet_pick": False, "sell": None, "store": True, "store_guild": False, "ez_group": "weapons",
         })
         self.assertIsNone(expected[1]["pick"])
         self.assertIsNone(self.plugin.read_pick_rules("../Legion", "Blade"))
@@ -2671,8 +2671,9 @@ class PublisherTests(unittest.TestCase):
         config = {**self.config, "pick_rule_characters": [{"server": "Legion", "name": "Blade"}]}
         with patch.object(self.plugin, "post") as post, patch.object(self.plugin.time, "monotonic", return_value=10):
             data = self.plugin.collect(self.plugin.get_character_data())
-            self.plugin.publish(config, data, {})
+            self.plugin.publish(config, data, {}, pick_rules_vsro=True)
             revision = data["pick_rules_revision"]
+            self.assertTrue(data["pick_rules_ez"])
             frames = [call.args[1] for call in post.call_args_list if len(call.args) >= 3 and call.args[2] == "pick-rules"]
             self.assertEqual(frames, [{"server": "Legion", "name": "Blade", "at": data["at"],
                                        "revision": revision, "rows": expected}])
@@ -2680,6 +2681,7 @@ class PublisherTests(unittest.TestCase):
             post.reset_mock()
             self.plugin.publish(config, data, {})
             self.assertEqual(data["pick_rules_revision"], revision)
+            self.assertNotIn("pick_rules_ez", data)
             self.assertFalse(any(len(call.args) >= 3 and call.args[2] == "pick-rules" for call in post.call_args_list))
             self.plugin.publish(self.config, data, {})
             self.assertNotIn("pick_rules_revision", data)
@@ -2762,6 +2764,50 @@ class PublisherTests(unittest.TestCase):
             self.assertTrue(updated["pick_rules_edit"])
             self.assertNotEqual(updated["pick_rules_revision"], initial["pick_rules_revision"])
             self.assertFalse(dispatch({**params, "expected_revision": updated["pick_rules_revision"]}))
+
+    def test_ez_pick_rules_apply_all_matched_rows_and_keep_other_rules_and_columns(self):
+        classify = self.plugin.pick_rule_ez_group
+        self.assertEqual(classify(3, 11, 3, "ITEM_MALL_DSTAB_HP"), "tablets")
+        self.assertIsNone(classify(3, 11, 3, "ITEM_ETC_ARCHEMY_RECIPE_KEY"))
+        self.assertEqual(classify(3, 11, 5, "ITEM_ETC_UPGRADE_JOB_ELITE_ELEMENT_1"), "elements")
+        self.assertIsNone(classify(3, 11, 5, "ITEM_MALL_DSTAB_ELEMENT_1"))
+        database = self.root / "Legion_Blade.db3"
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        with sqlite3.connect(database) as connection:
+            connection.executescript("""
+                CREATE TABLE pickfilter(id INTEGER PRIMARY KEY, name TEXT, type TEXT, level INTEGER,
+                    tid1 INTEGER, tid2 INTEGER, tid3 INTEGER, rare BOOLEAN, pick BOOLEAN, pet BOOLEAN,
+                    sell BOOLEAN, store BOOLEAN, storeguild BOOLEAN, sound TEXT);
+                INSERT INTO pickfilter(id,type,tid1,tid2,tid3,pick,pet,sell,store,storeguild,sound) VALUES
+                    (110,'ITEM_ETC_HP_POTION_03',3,1,1,0,1,1,1,0,'local'),
+                    (111,'ITEM_QNO_HP_FIXTURE',3,1,1,0,1,1,1,0,NULL),
+                    (112,'ITEM_QNO_DELIVERY',3,9,0,0,1,1,1,1,NULL),
+                    (113,'ITEM_ETC_ARCHEMY_MATERIAL_FIXTURE',3,11,4,0,0,0,NULL,0,NULL);
+            """)
+            connection.executemany(
+                "INSERT INTO pickfilter(id,tid1,tid2,tid3,pick,pet,sell,store,storeguild) VALUES (?,1,11,3,1,0,0,1,0)",
+                [(item,) for item in range(1, 106)],
+            )
+        def rules():
+            return self.plugin.read_pick_rules("Legion", "Blade")
+        initial = rules()
+        self.assertEqual([row.get("ez_group") for row in initial[-4:]], ["hp", None, "quest", "materials"])
+        revision = self.plugin.character_rules_revision(session, "pick-rules", initial)
+        changes = {"profile": "Hunt", "expected_revision": revision,
+                   "groups": {"armor": ["sell"], "hp": ["pick"], "quest": ["pet_pick"]}}
+        for invalid in ({"materials": ["pick"]}, {"quest": ["store"]}, {"armor": ["sell", "sell"]}, {"armor": []},
+                        {"elements": ["pet_pick"]}, {"fixture": ["pick"]}, {"hp": ["pick"], "materials": ["pick"]}):
+            self.assertFalse(self.plugin.save_pick_rules(database, session, {**changes, "groups": invalid}))
+            self.assertEqual(rules(), initial)
+        self.assertTrue(self.plugin.save_pick_rules(database, session, changes))
+        self.assertFalse(self.plugin.save_pick_rules(database, session, changes))
+        with sqlite3.connect(database) as connection:
+            rows = connection.execute("SELECT id,pick,pet,sell,store,storeguild,sound FROM pickfilter ORDER BY id").fetchall()
+        self.assertEqual(rows[:105], [(item, 0, 0, 1, 0, 0, None) for item in range(1, 106)])
+        self.assertEqual(rows[-4:], [(110, 1, 0, 0, 0, 0, "local"), (111, 0, 1, 1, 1, 0, None),
+                                     (112, 0, 1, 0, 1, 1, None), (113, 0, 0, 0, None, 0, None)])
+        current = self.plugin.character_rules_revision(session, "pick-rules", rules())
+        self.assertFalse(self.plugin.save_pick_rules(database, session, {**changes, "expected_revision": current}))
 
     def test_quest_walk_script_choices_and_assignment_use_local_validated_files(self):
         source = self.root / "Legion_Blade.db3"

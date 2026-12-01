@@ -15,6 +15,7 @@ use crate::{
 const MAX_ROWS: usize = 40_000;
 const MAX_EDIT_ITEMS: usize = 100;
 pub(crate) const EDIT_ACTION: &str = "edit_pick_rules";
+pub(crate) mod ez;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +33,8 @@ struct Rule {
     sell: Option<bool>,
     store: Option<bool>,
     store_guild: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ez_group: Option<ez::Group>,
 }
 
 #[derive(Deserialize)]
@@ -106,6 +109,7 @@ pub struct Filter {
     q: Option<String>,
     category: Option<Category>,
     flag: Option<Flag>,
+    ez_group: Option<ez::Group>,
     sort: Option<Sort>,
     offset: Option<usize>,
     limit: Option<usize>,
@@ -139,20 +143,35 @@ impl Rule {
 pub(crate) struct Edit {
     profile: String,
     expected_revision: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     item_ids: Vec<u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     changes: BTreeMap<Flag, bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    groups: BTreeMap<ez::Group, Vec<Flag>>,
 }
 
 impl Edit {
     pub(crate) fn parse(value: Value) -> Result<Self> {
         let invalid = || ApiError(StatusCode::BAD_REQUEST, "Invalid item rules, IDs or revision.");
+        let by_group = value.get("groups").is_some();
+        if by_group && (value.get("item_ids").is_some() || value.get("changes").is_some()) {
+            return Err(invalid());
+        }
         let mut edit: Self = serde_json::from_value(value).map_err(|_| invalid())?;
         edit.item_ids.sort_unstable();
-        if !profile_name(&edit.profile) || !hex_revision(&edit.expected_revision)
-            || edit.item_ids.is_empty() || edit.item_ids.len() > MAX_EDIT_ITEMS
-            || edit.item_ids[0] == 0 || edit.item_ids.windows(2).any(|pair| pair[0] == pair[1])
-            || edit.changes.is_empty() || edit.changes.contains_key(&Flag::Configured)
-        {
+        let valid = if by_group {
+            !edit.groups.is_empty() && edit.groups.iter_mut().all(|(group, flags)| {
+                flags.sort_unstable();
+                !flags.is_empty() && flags.iter().all(|flag| group.flags().contains(flag))
+                    && flags.windows(2).all(|pair| pair[0] != pair[1])
+            })
+        } else {
+            !edit.item_ids.is_empty() && edit.item_ids.len() <= MAX_EDIT_ITEMS
+                && edit.item_ids[0] != 0 && edit.item_ids.windows(2).all(|pair| pair[0] != pair[1])
+                && !edit.changes.is_empty() && !edit.changes.contains_key(&Flag::Configured)
+        };
+        if !valid || !profile_name(&edit.profile) || !hex_revision(&edit.expected_revision) {
             return Err(invalid());
         }
         Ok(edit)
@@ -162,6 +181,7 @@ impl Edit {
         report["pick_rules_edit"] == true
             && report["pick_rules_revision"].as_str() == Some(self.expected_revision.as_str())
             && report["profile"].as_str() == Some(self.profile.as_str())
+            && (self.groups.is_empty() || report["pick_rules_ez"] == true)
     }
 }
 
@@ -176,6 +196,9 @@ pub(crate) fn matches_saved_edit(db: &Connection, character: i64, parameters: &V
     ).optional()?;
     let Some(raw) = raw else { return Ok(false) };
     let rows = decode_rows(&raw)?;
+    if !edit.groups.is_empty() {
+        return Ok(ez::plan(&rows, &edit.groups).is_some_and(|plan| plan.iter().any(|row| row.changed > 0)));
+    }
     let mut different = false;
     for id in edit.item_ids {
         let Ok(index) = rows.binary_search_by_key(&id, |row| row.id) else { return Ok(false) };
@@ -206,27 +229,31 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
     let model = term.parse::<u32>().ok();
     let term = term.to_lowercase();
     app.db(move |db| {
-        let (expected, at, raw, fresh, edit_profile): (Option<String>, Option<i64>, Option<String>, bool, Option<String>) = db.query_row(
+        let (expected, at, raw, fresh, edit_profile, grouped): (Option<String>, Option<i64>, Option<String>, bool, Option<String>, bool) = db.query_row(
             &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL
                  THEN json_extract(c.latest,'$.pick_rules_revision') END,
                  f.at,f.rules,unixepoch(c.received_at)>=unixepoch()-90,
                  CASE WHEN {play} AND json_extract(c.latest,'$.pick_rules_edit')=1
-                 THEN json_extract(c.latest,'$.profile') END
+                 THEN json_extract(c.latest,'$.profile') END,coalesce(json_extract(c.latest,'$.pick_rules_ez')=1,0)
              FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
              LEFT JOIN pick_rule_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
                  AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.pick_rules_revision')
              WHERE c.id=?2 AND {VISIBLE}", play=crate::commands::PLAY),
-            params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
+            params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)),
         )?;
         let Some(raw) = raw else {
             let status = if expected.is_some() { "waiting" } else { "unavailable" };
             return Ok(Json(json!({"status":status,"at":null,"fresh":false,"revision":expected,
                 "edit_profile":null,"total":0,"rows":[],"next_offset":null})));
         };
+        if filter.ez_group.is_some() && !grouped {
+            return Err(ApiError(StatusCode::CONFLICT, "EZ item groups are unavailable."));
+        }
         let mut rows = decode_rows(&raw)?;
         rows.retain(|row| {
             filter.category.is_none_or(|category| row.category() == category)
                 && filter.flag.is_none_or(|flag| row.flag(flag) == Some(true))
+                && filter.ez_group.is_none_or(|group| row.ez_group == Some(group))
                 && if numeric {
                     model == Some(row.id)
                 } else {
@@ -244,7 +271,12 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         }
         let total = rows.len();
         let next_offset = (offset + limit < total).then_some(offset + limit);
-        let page: Vec<_> = rows.into_iter().skip(offset).take(limit).collect();
+        let page: Vec<_> = rows.into_iter().skip(offset).take(limit).map(|mut row| {
+            if !grouped {
+                row.ez_group = None;
+            }
+            row
+        }).collect();
         Ok(Json(json!({"status":"ready","at":at,"fresh":fresh,"revision":expected,"total":total,
             "edit_profile":edit_profile.filter(|_| fresh),"rows":page,"next_offset":next_offset})))
     }).await

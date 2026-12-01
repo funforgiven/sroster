@@ -1,10 +1,12 @@
 import { useState, type ComponentProps } from "react";
 import { Button } from "./components/ui/button";
+import { EzPickFilter } from "./ez-pick-filter";
 import { PickRuleTable } from "./pick-rule-table";
 import { SavedProfileSettings } from "./profile-settings";
 
 const sections = {
   "Pick Filter": ["Items"],
+  "EZ Filter": ["Groups"],
   Options: ["Options", "Store attributes", "Sell attributes"],
   "Store Gold": ["Gold storage"],
   Dismantle: ["Dismantle", "Degrees"],
@@ -16,6 +18,7 @@ type Settings = Pick<ComponentProps<typeof SavedProfileSettings>, "id" | "charac
 export default function CharacterPickFilter(settings: Settings) {
   const [active, setActive] = useState<{ view: View; section: Section }>({ view: "Pick Filter", section: "Items" });
   const showsItems = active.view === "Pick Filter";
+  const showsEz = active.view === "EZ Filter";
   const storesGold = active.view === "Store Gold";
   const choices = sections[active.view];
 
@@ -35,8 +38,9 @@ export default function CharacterPickFilter(settings: Settings) {
       ))}
     </div>}
     {showsItems && <PickRuleTable key={`${settings.id}:${settings.canWrite}`} {...settings} />}
-    <SavedProfileSettings {...settings} panel="pick_filter" section={storesGold || showsItems ? "Options" : active.section}
-      visible={!storesGold && !showsItems} />
+    {showsEz && <EzPickFilter key={`${settings.id}:${settings.canWrite}`} {...settings} />}
+    <SavedProfileSettings {...settings} panel="pick_filter" section={storesGold || showsItems || showsEz ? "Options" : active.section}
+      visible={!storesGold && !showsItems && !showsEz} />
     <SavedProfileSettings {...settings} panel="town" section="Gold storage" visible={storesGold} />
   </div>;
 }
