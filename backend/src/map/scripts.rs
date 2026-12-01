@@ -1,4 +1,4 @@
-use super::{native, routes::{FareQuote, FareSource, parse, training_script, visible_server}};
+use super::{native, routes::{FareQuote, FareSource, parse, reverse_script, training_script, visible_server}};
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -9,7 +9,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
 };
-use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -82,6 +82,52 @@ pub struct Draft {
     fare_source: Option<FareSource>,
 }
 
+fn route_quote(db: &Connection, player: i64, character: i64, server: &str, source: FareSource, script: &str) -> Result<Option<FareQuote>> {
+    match source {
+        FareSource::Calculation(request) => native::quote_for_script(db, player, character, request, script),
+        FareSource::Library(id) => {
+            let saved: Option<(String, String)> = db.query_row(
+                "SELECT script,fare_quote FROM saved_route_scripts
+                 WHERE player=?1 AND server=?2 AND id=?3 AND fare_quote IS NOT NULL",
+                params![player, server, id], |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional()?;
+            Ok(saved.and_then(|(original, raw)| serde_json::from_str::<FareQuote>(&raw).ok()?.for_script(&original, script)))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reverse {
+    script: String,
+    fare_source: Option<FareSource>,
+}
+
+pub async fn reverse(
+    State(app): State<App>,
+    Path(character): Path<i64>,
+    headers: HeaderMap,
+    Json(input): Json<Reverse>,
+) -> Result<Json<Value>> {
+    let player = auth::csrf_user(&app, &headers).await?;
+    app.db(move |db| {
+        let tx = db.transaction()?;
+        let server = visible_server(&tx, player.id, character)?;
+        let script = reverse_script(&input.script)?;
+        let mut preview = parse(&script)?;
+        if preview.teleports > 0 {
+            let unverified = || ApiError(StatusCode::CONFLICT, "Every teleport needs a verified return link to reverse this route.");
+            let source = input.fare_source.ok_or_else(unverified)?;
+            let quote = route_quote(&tx, player.id, character, &server, source, &input.script)?
+                .and_then(FareQuote::reversed).ok_or_else(unverified)?;
+            if !preview.apply_quote(&quote, source) {
+                return Err(unverified());
+            }
+        }
+        Ok(Json(json!({"script":script,"preview":preview})))
+    }).await
+}
+
 pub async fn save(
     State(app): State<App>,
     Path(character): Path<i64>,
@@ -129,17 +175,7 @@ pub async fn save(
             ));
         }
         let quote = match draft.fare_source {
-            Some(FareSource::Calculation(request)) => {
-                native::quote_for_script(&tx, player.id, character, request, &draft.script)?
-            }
-            Some(FareSource::Library(id)) => {
-                let raw: Option<String> = tx.query_row(
-                    "SELECT fare_quote FROM saved_route_scripts
-                     WHERE player=?1 AND server=?2 AND id=?3 AND script=?4 AND fare_quote IS NOT NULL",
-                    params![player.id, server, id, draft.script], |row| row.get(0),
-                ).optional()?;
-                raw.and_then(|raw| serde_json::from_str::<FareQuote>(&raw).ok())
-            }
+            Some(source) => route_quote(&tx, player.id, character, &server, source, &draft.script)?,
             None => None,
         };
         let quote = draft.fare_source.zip(quote)

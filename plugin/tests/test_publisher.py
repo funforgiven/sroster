@@ -4396,9 +4396,10 @@ class PublisherTests(unittest.TestCase):
             db.executescript("""
                 CREATE TABLE teleport(id INTEGER, servername TEXT, name TEXT, destination INTEGER, gold INTEGER);
                 INSERT INTO teleport VALUES
-                    (1,'GATE_A','West',2,500),(1,'GATE_A','West',3,125),
+                    (1,'GATE_A','West',2,500),(1,'GATE_A','West',3,125),(1,'GATE_A','West',4,200),
                     (2,'GATE_B','East',1,0),
-                    (3,'GATE_C','xxx',1,12),(3,'GATE_C','xxx',1,34);
+                    (3,'GATE_C','xxx',1,12),(3,'GATE_C','xxx',1,34),
+                    (4,'GATE_D','South',0,0);
             """)
         finally:
             db.close()
@@ -4406,19 +4407,29 @@ class PublisherTests(unittest.TestCase):
         me = {"server": "Legion", "locale": self.plugin.VSRO}
         script = ("walk,7,8,0\nteleport,GATE_A,GATE_B\nwait,1000\n"
                   "teleport,East,GATE_A\nteleport,GATE_C,GATE_A\nteleport,GATE_A,GATE_C\n"
-                  "teleport,GATE_A,GATE_B\nwalk,30,25,0")
+                  "teleport,GATE_A,GATE_B\nteleport,GATE_A,GATE_D\nwalk,30,25,0")
         ids = {("GATE_A", "GATE_B"): (1, 2), ("East", "GATE_A"): (2, 1),
-               ("GATE_C", "GATE_A"): (3, 1), ("GATE_A", "GATE_C"): (1, 2)}
+               ("GATE_C", "GATE_A"): (3, 1), ("GATE_A", "GATE_C"): (1, 2),
+               ("GATE_B", "GATE_A"): (2, 1), ("GATE_A", "East"): (1, 2),
+               ("GATE_A", "GATE_D"): (1, 4), ("GATE_D", "GATE_A"): (4, 1)}
         with patch.object(self.plugin, "CONFIG", config / "Sroster.json"), \
              patch.object(self.plugin.phBot, "get_teleport_data", create=True,
                           side_effect=lambda a, b: ids.get((a, b))) as native:
-            self.assertEqual(self.plugin.route_teleport_fares(profile, me, script), [
-                {"gold": 500, "source_name": "West", "destination_name": "East"},
-                {"gold": 0, "source_name": "East", "destination_name": "West"},
+            fares = self.plugin.route_teleport_fares(profile, me, script)
+            self.assertEqual(fares, [
+                {"gold": 500, "source_name": "West", "destination_name": "East", "reverse_gold": 0},
+                {"gold": 0, "source_name": "East", "destination_name": "West", "reverse_gold": 500},
                 None, None,
-                {"gold": 500, "source_name": "West", "destination_name": "East"},
+                {"gold": 500, "source_name": "West", "destination_name": "East", "reverse_gold": 0},
+                {"gold": 200, "source_name": "West", "destination_name": "South"},
             ])
-            self.assertEqual(native.call_count, 4)
+            self.assertEqual(native.call_count, 8)
+            with patch.object(self.plugin, "post") as send:
+                self.plugin.send_route(profile, {"server": "Legion", "name": "Blade"}, "fixture", "request",
+                                       "ready", script, teleport_fares=fares)
+            payload = send.call_args.args[1]
+            self.assertEqual(payload["reverse_teleport_gold"], [0, 500, None, None, 0, None])
+            self.assertTrue(all("reverse_gold" not in fare for fare in payload["teleport_fares"] if fare))
             self.assertIsNone(self.plugin.route_teleport_fares(profile, {**me, "locale": 18}, script))
             self.assertIsNone(self.plugin.route_teleport_fares(profile, {**me, "server": "Other"}, script))
             self.assertIsNone(self.plugin.route_teleport_fares(profile, me, "walk,1,2,3"))

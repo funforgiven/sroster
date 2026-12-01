@@ -45,6 +45,8 @@ pub(super) struct TeleportFare {
     source_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     destination_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) reverse_gold: Option<u32>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -59,6 +61,32 @@ pub(super) enum FareSource {
 pub(super) struct FareQuote {
     pub at: i64,
     pub fares: Vec<Option<TeleportFare>>,
+}
+
+impl FareQuote {
+    pub(super) fn reversed(self) -> Option<Self> {
+        let fares = self.fares.into_iter().rev().map(|fare| {
+            let fare = fare?;
+            Some(Some(TeleportFare {
+                gold: fare.reverse_gold?,
+                source_name: fare.destination_name,
+                destination_name: fare.source_name,
+                reverse_gold: Some(fare.gold),
+            }))
+        }).collect::<Option<Vec<_>>>()?;
+        Some(Self { at: self.at, fares })
+    }
+
+    pub(super) fn for_script(self, original: &str, script: &str) -> Option<Self> {
+        if original == script {
+            return Some(self);
+        }
+        if reverse_script(original).ok()? == script {
+            self.reversed()
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -80,7 +108,7 @@ pub struct Preview {
     distance: f64,
     estimated_seconds: f64,
     wait_ms: u64,
-    teleports: usize,
+    pub(super) teleports: usize,
     teleport_steps: Vec<TeleportStep>,
     estimated_gold: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -212,6 +240,37 @@ pub(super) fn parse(script: &str) -> Result<Preview> {
 
 fn missing_teleport() -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, "A teleport needs its source and destination.")
+}
+
+pub(super) fn reverse_script(script: &str) -> Result<String> {
+    let preview = parse(script)?;
+    if !preview.skipped_lines.is_empty() || preview.legs.iter().map(Vec::len).sum::<usize>() < 2 {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Reverse needs at least two waypoints and only walk, wait or teleport commands."));
+    }
+    let (prefix, body) = script.strip_prefix('\u{feff}').map_or(("", script), |body| ("\u{feff}", body));
+    let lines: Vec<_> = body.split_inclusive('\n').map(|line| {
+        if let Some(body) = line.strip_suffix("\r\n") { (body, "\r\n") }
+        else if let Some(body) = line.strip_suffix('\n') { (body, "\n") }
+        else { (line, "") }
+    }).collect();
+    let mut reversed = String::with_capacity(script.len());
+    reversed.push_str(prefix);
+    for ((line, _), (_, ending)) in lines.iter().rev().zip(&lines) {
+        if let Some((op, args)) = line.split_once(',')
+            && op.trim().trim_start_matches('\u{feff}').eq_ignore_ascii_case("teleport")
+            && let Some((source, target)) = args.split_once(',')
+        {
+            reversed.push_str(op);
+            reversed.push(',');
+            reversed.push_str(target);
+            reversed.push(',');
+            reversed.push_str(source);
+        } else {
+            reversed.push_str(line);
+        }
+        reversed.push_str(ending);
+    }
+    Ok(reversed)
 }
 
 pub(crate) fn training_script(script: &str) -> Result<String> {

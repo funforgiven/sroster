@@ -100,6 +100,14 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
         assert_eq!(publisher(&result, quoted.clone()).await.0,400);
         quoted["teleport_fares"] = json!([null,{"gold":0,"destination_name":"bad\nlabel"}]);
         assert_eq!(publisher(&result, quoted.clone()).await.0,400);
+        quoted["teleport_fares"] = json!([{"gold":5000},null]);
+        quoted["reverse_teleport_gold"] = json!([0]);
+        assert_eq!(publisher(&result, quoted.clone()).await.0,400);
+        quoted["reverse_teleport_gold"] = json!([0, 7000]);
+        assert_eq!(publisher(&result, quoted.clone()).await.0,400);
+        if !prices[1].is_object() {
+            quoted.as_object_mut().unwrap().remove("reverse_teleport_gold");
+        }
         quoted["teleport_fares"] = prices.clone();
         for _ in 0..2 {
             assert_eq!(publisher(&result, quoted.clone()).await.0,204);
@@ -130,11 +138,48 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
         } else {
             assert!(saved["preview"].get("fare_estimate").is_none());
         }
+        quoted.as_object_mut().unwrap().remove("reverse_teleport_gold");
         quoted["teleport_fares"] = json!([{"gold":9000},null]);
         assert_eq!(publisher(&result, quoted).await.0,404);
     }
 
     let (priced_request, priced_id, quoted_at) = priced_route.unwrap();
+    let reverse_path = "/api/characters/1/routes/reverse";
+    let walking = "\u{feff}walk,32769,1,2,3\r\n# stop\nwait,250\nwalk,32769,4,5,6\r\n";
+    let (status_code, reversed_walk) = authenticated(reverse_path, Some(json!({"script":walking}))).await;
+    assert_eq!(status_code, 200);
+    assert_eq!(reversed_walk["script"], "\u{feff}walk,32769,4,5,6\r\nwait,250\n# stop\nwalk,32769,1,2,3\r\n");
+    assert_eq!(reversed_walk["preview"]["wait_ms"], 250);
+    assert_eq!(reversed_walk["preview"]["estimated_gold"], 0);
+    assert_eq!(authenticated(reverse_path, Some(json!({"script":reversed_walk["script"]}))).await.1["script"], walking);
+    assert_eq!(authenticated(reverse_path, Some(json!({"script":"walk,1,2,3\nstart_bot\nwalk,3,4,5"}))).await.0, 400);
+    assert_eq!(authenticated(reverse_path, Some(json!({"script":"walk,1,2,3"}))).await.0, 400);
+
+    let source = json!({"calculation":priced_request});
+    let (status_code, reversed) = authenticated(reverse_path, Some(json!({"script":script,"fare_source":source}))).await;
+    assert_eq!(status_code, 200);
+    let reverse_script = "walk,30,40,0\nteleport,GATE_X,GATE_CH\nwalk,3,4,0\nteleport,GATE_CH,GATE_WC\nwalk,0,0,0";
+    assert_eq!(reversed["script"], reverse_script);
+    assert_eq!(reversed["preview"]["teleport_steps"][0]["fare"]["gold"], 7000);
+    assert_eq!(reversed["preview"]["teleport_steps"][1]["fare"]["gold"], 0);
+    assert_eq!(reversed["preview"]["estimated_gold"], 7000);
+    assert_eq!(reversed["preview"]["fare_estimate"], json!({"at":quoted_at,"source":source}));
+    let (status_code, restored) = authenticated(reverse_path, Some(json!({"script":reverse_script,"fare_source":source}))).await;
+    assert_eq!(status_code, 200);
+    assert_eq!(restored["script"], script);
+    assert_eq!(restored["preview"]["estimated_gold"], 5000);
+    assert_eq!(authenticated(reverse_path, Some(json!({"script":script}))).await.0, 409);
+    assert_eq!(authenticated(reverse_path, Some(json!({"script":format!("{script}\n"),"fare_source":source}))).await.0, 409);
+
+    let (_, reversed_entry) = authenticated(library, Some(json!({
+        "name":"Return journey","script":reverse_script,"fare_source":source,
+    }))).await;
+    let reversed_id = reversed_entry["id"].as_i64().unwrap();
+    let saved_return = authenticated(&format!("{library}/{reversed_id}"), None).await.1;
+    assert_eq!(saved_return["script"], reverse_script);
+    assert_eq!(saved_return["preview"]["estimated_gold"], 7000);
+    assert_eq!(saved_return["preview"]["fare_estimate"], json!({"at":quoted_at,"source":{"library":reversed_id}}));
+
     let same_server = authenticated(&format!("/api/characters/2/routes/{priced_id}"), None).await;
     assert_eq!(same_server.0, 200);
     assert_eq!(same_server.1["preview"]["estimated_gold"], 5000);
@@ -178,6 +223,10 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
     let saved = authenticated(&format!("{library}/{}", renamed["id"]), None).await.1;
     assert_eq!(saved["preview"]["estimated_gold"], 5000);
     assert_eq!(saved["preview"]["fare_estimate"]["at"], quoted_at);
+    assert_eq!(authenticated(reverse_path, Some(json!({"script":script,"fare_source":source}))).await.0, 409);
+    let loaded_return = json!({"script":reverse_script,"fare_source":{"library":reversed_id}});
+    assert_eq!(authenticated("/api/characters/2/routes/reverse", Some(loaded_return.clone())).await.1["script"], script);
+    assert_eq!(authenticated("/api/characters/3/routes/reverse", Some(loaded_return)).await.0, 409);
 
     let at = chrono::Utc::now().timestamp() - 2;
     app.db(move |db| {
@@ -226,4 +275,5 @@ async fn native_routes_require_current_scoped_access_and_return_only_parsed_rout
     assert_eq!(publisher(&result,report(path)).await.0,404);
     assert_eq!(authenticated(calculate,Some(data)).await.0,404);
     assert_eq!(authenticated(&format!("{library}/{priced_id}"), None).await.0, 404);
+    assert_eq!(authenticated(reverse_path, Some(json!({"script":walking}))).await.0, 404);
 }

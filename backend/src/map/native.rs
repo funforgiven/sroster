@@ -170,15 +170,16 @@ pub(super) fn quote_for_script(
     let Some(scope) = scope(db, actor, character)? else {
         return Ok(None);
     };
-    let native: Option<(i64, String)> = db.query_row(
-        "SELECT coalesce(dispatched,created),teleport_fares FROM native_route_requests
+    let native: Option<(i64, String, String)> = db.query_row(
+        "SELECT coalesce(dispatched,created),teleport_fares,script FROM native_route_requests
          WHERE id=?1 AND actor=?2 AND character=?3 AND installation=?4 AND account IS ?5
-           AND script=?6 AND status='ready' AND teleport_fares IS NOT NULL AND expires>unixepoch()-?7",
-        params![request.to_string(), actor, character, scope.installation, scope.account, script, RESULT_LIFETIME],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+           AND status='ready' AND teleport_fares IS NOT NULL AND expires>unixepoch()-?6",
+        params![request.to_string(), actor, character, scope.installation, scope.account, RESULT_LIFETIME],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     ).optional()?;
-    Ok(native.and_then(|(at, raw)| {
-        serde_json::from_str(&raw).ok().map(|fares| routes::FareQuote { at, fares })
+    Ok(native.and_then(|(at, raw, original)| {
+        let fares = serde_json::from_str(&raw).ok()?;
+        routes::FareQuote { at, fares }.for_script(&original, script)
     }))
 }
 
@@ -233,6 +234,7 @@ pub struct Finish {
     status: Outcome,
     script: Option<String>,
     teleport_fares: Option<Vec<Option<routes::TeleportFare>>>,
+    reverse_teleport_gold: Option<Vec<Option<u32>>>,
 }
 
 pub async fn finish(
@@ -252,7 +254,19 @@ pub async fn finish(
             return Err(unavailable());
         }
         let invalid = || ApiError(StatusCode::BAD_REQUEST, "The publisher did not return a valid route.");
-        let state = match (&result.status, &result.script, &result.teleport_fares) {
+        let mut quotes = result.teleport_fares;
+        if quotes.iter().flatten().flatten().any(|fare| fare.reverse_gold.is_some()) {
+            return Err(invalid());
+        }
+        if let Some(reverse_gold) = result.reverse_teleport_gold {
+            let fares = quotes.as_mut().filter(|fares| fares.len() == reverse_gold.len()).ok_or_else(invalid)?;
+            for (fare, gold) in fares.iter_mut().zip(reverse_gold) {
+                if let Some(gold) = gold {
+                    fare.as_mut().ok_or_else(invalid)?.reverse_gold = Some(gold);
+                }
+            }
+        }
+        let state = match (&result.status, &result.script, &quotes) {
             (Outcome::Ready, Some(script), fares) => {
                 let mut preview = routes::parse(script)?;
                 if !preview.is_native_route(mode == "allow_teleports")
@@ -266,7 +280,7 @@ pub async fn finish(
             (Outcome::Unavailable, None, None) => "unavailable",
             _ => return Err(invalid()),
         };
-        let fares = result.teleport_fares.as_ref()
+        let fares = quotes.as_ref()
             .filter(|fares| fares.iter().any(Option::is_some))
             .map(|fares| json!(fares).to_string());
         if old != "running" {

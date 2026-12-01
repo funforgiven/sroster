@@ -4842,7 +4842,15 @@ def route_teleport_fares(config, me, script):
                 if len(rows) == 1 and (gold := social_int(rows[0][0], 0, 2**32 - 1)) is not None:
                     names = {field: label for field, value in zip(("source_name", "destination_name"), rows[0][1:])
                              if (label := social_label(value)) not in (None, "xxx")}
-                    known[(origin, destination)] = {"gold": gold, **names}
+                    fare = {"gold": gold, **names}
+                    reverse_ids = optional_read("get_teleport_data", destination, origin)
+                    if (isinstance(reverse_ids, (list, tuple)) and all(type(gate) is int for gate in reverse_ids)
+                            and tuple(reverse_ids) == (ids[1], ids[0])):
+                        reverse = db.execute("SELECT DISTINCT gold FROM teleport WHERE id=? AND destination=? LIMIT 2",
+                                             reverse_ids).fetchall()
+                        if len(reverse) == 1 and (amount := social_int(reverse[0][0], 0, 2**32 - 1)) is not None:
+                            fare["reverse_gold"] = amount
+                    known[(origin, destination)] = fare
         finally:
             db.close()
         return [known.get(pair) for pair in hops] if known else None
@@ -4855,7 +4863,11 @@ def send_route(config, target, key, job_id, status, script, *, teleport_fares=No
         try:
             body = dict(target, status=status, script=script)
             if teleport_fares is not None:
-                body["teleport_fares"] = teleport_fares
+                body["teleport_fares"] = [{key: value for key, value in fare.items() if key != "reverse_gold"}
+                                          if fare is not None else None for fare in teleport_fares]
+                reverse_gold = [fare.get("reverse_gold") if fare is not None else None for fare in teleport_fares]
+                if any(gold is not None for gold in reverse_gold):
+                    body["reverse_teleport_gold"] = reverse_gold
             post(config, body, "routes/" + job_id + "/result", expected_credential=key)
             return
         except error.HTTPError as exc:

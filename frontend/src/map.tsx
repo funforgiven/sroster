@@ -779,6 +779,7 @@ function Scene({
       </div>
       <RouteScript
         character={focus.id}
+        fromWaypoints={preview?.source != null}
         waypoints={planning ? { region: focus.region, origin, editor, onFit: () => center("waypoints"),
           onClear: () => { editor.clear(); setPicking(null); setContext(null); } } : undefined}
         native={
