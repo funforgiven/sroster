@@ -6,7 +6,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 fn scripted(script: impl Into<String>) -> WorkerReply {
-    WorkerReply { status: Outcome::Ready, script: Some(script.into()), inspection: None }
+    WorkerReply { status: Outcome::Ready, script: Some(script.into()), inspection: None, walk_on_steps: Vec::new() }
 }
 
 fn configured(root: &Path) -> Arc<Planner> {
@@ -463,16 +463,20 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     let trigger = indoor(-24379.8);
     let arrival = indoor(-24350.);
     let boarding = indoor(-24348.);
+    let crossing = json!({"approach":approach,"trigger":trigger,"rim":[
+        {"region":32769,"x":-24379.9,"y":1,"z":0},{"region":32769,"x":-24379.9,"y":3,"z":0}
+    ]});
     std::fs::write(&regionals, json!({
         "version":1,"server":"Legion","locale":"vSRO","kind":"cave_teleports",
         "stations":[
-            {"id":1,"code":"GATE_EVENT","name":"Cell entrance","crossings":[{"approach":approach,"trigger":trigger}]},
+            {"id":1,"code":"GATE_EVENT","name":"Cell entrance","crossings":[crossing]},
             {"id":2,"code":"GATE_INNER","name":"Inner room","arrival":arrival,"boarding":boarding},
             {"id":3,"code":"GATE_OUT","name":"Outdoor gate","arrival":outdoor(6470.)}
         ],
         "links":[
             {"source":1,"destination":2,"gold":100,"without_job_transport":false,
-             "level":{"minimum":80,"maximum":999}},
+             "level":{"minimum":80,"maximum":999},"replays":[{"crossing":crossing,
+                "start":approach,"enter":indoor(-24379.5),"waits":[3200,4300],"arrival":arrival}]},
             {"source":2,"destination":3,"gold":300,"without_job_transport":false}
         ]
     }).to_string()).unwrap();
@@ -539,6 +543,72 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
 
     app.db(|db| {
         db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
+        Ok(())
+    }).await.unwrap();
+    let recorded_id = Uuid::new_v4();
+    let mut replay_request = input.clone();
+    replay_request["request_id"] = json!(recorded_id);
+    assert_eq!(request(&api, Some(&viewer), calculate, Some(replay_request), true).await.0, 202);
+    let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
+    let script = concat!("walk,32769,-24390,2,0\nwalk,32769,-24385,2,0\nwalk,32769,-24380,2,0\n",
+        "walk,32769,-24379.5,2,0\nwait,3200\nwait,4300\nwalk,32769,-24350,2,0\n",
+        "walk,32769,-24348,2,0\nwait,5000\nteleport,GATE_INNER,GATE_OUT\nwait,5000\n",
+        "walk,6470,1095,0\nwalk,6475,1095,0");
+    let metadata = json!({"approach_line":3,"entry_line":4,"arrival_line":7,
+        "source":"GATE_EVENT","destination":"GATE_INNER"});
+    let recorded = |script: &str, step: Value| serde_json::from_value(json!({
+        "status":"ready","script":script,"walk_on_steps":[step]
+    })).ok();
+    let mut wrong_direction = metadata.clone();
+    wrong_direction["destination"] = json!("GATE_OUT");
+    let mut missing_arrival = metadata.clone();
+    missing_arrival["arrival_line"] = json!(8);
+    for invalid in [
+        Some(scripted(script)),
+        recorded(script, wrong_direction),
+        recorded(script, missing_arrival),
+        recorded(&script.replace("wait,4300", "wait,4301"), metadata.clone()),
+        recorded(&script.replace("-24379.5,2,0", "-24379.5,2,4"), metadata.clone()),
+    ] {
+        assert_eq!(planner.outcome(&claimed, invalid).state, "unavailable");
+    }
+    let stored = planner.outcome(&claimed, recorded(script, metadata.clone()));
+    assert_eq!(stored.state, "ready");
+    complete(&app, claimed, stored).await.unwrap();
+    let replay_path = format!("/api/characters/1/routes/calculations/{recorded_id}");
+    let result = request(&api, Some(&viewer), &replay_path, None, false).await.1;
+    assert_eq!(result["script"], script);
+    let preview = &result["preview"];
+    assert!(preview.get("preview_only").is_none());
+    assert_eq!(preview["legs"].as_array().unwrap().len(), 3);
+    assert_eq!(preview["legs"][0][2]["x"], -24380.);
+    assert_eq!(preview["legs"][1][0]["x"], -24350.);
+    let trigger_x = preview["teleport_steps"][0]["walk_on_trigger"]["x"].as_f64().unwrap();
+    assert!((trigger_x + 24379.9).abs() < 0.001);
+    assert_eq!(preview["wait_ms"], 17500);
+    assert_eq!(preview["estimated_gold"], 400);
+
+    let library = "/api/characters/1/routes";
+    let (_, pasted) = request(&api, Some(&viewer), library,
+        Some(json!({"name":"Mixed route","script":script})), true).await;
+    let fare_source = json!({"calculation":recorded_id});
+    let (_, saved) = request(&api, Some(&viewer), library,
+        Some(json!({"name":"Mixed route","script":script,"fare_source":fare_source})), true).await;
+    assert_eq!(saved["id"], pasted["id"]);
+    let saved_id = saved["id"].as_i64().unwrap();
+    let loaded = request(&api, Some(&viewer), &format!("{library}/{saved_id}"), None, false).await.1;
+    assert_eq!(loaded["script"], script);
+    assert_eq!(loaded["preview"]["legs"], preview["legs"]);
+    assert_eq!(loaded["preview"]["estimated_gold"], 400);
+    assert_eq!(loaded["preview"]["fare_estimate"]["source"], json!({"library":saved_id}));
+    assert_eq!(loaded["training_compatible"], true);
+    for source in [fare_source, json!({"library":saved_id})] {
+        assert_eq!(request(&api, Some(&viewer), &format!("{library}/reverse"),
+            Some(json!({"script":script,"fare_source":source})), true).await.0, 409);
+    }
+
+    app.db(|db| {
+        db.execute("UPDATE native_route_requests SET dispatched=unixepoch()-6", [])?;
         db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.level',70) WHERE id=1", [])?;
         Ok(())
     }).await.unwrap();
@@ -547,6 +617,7 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     assert_eq!(request(&api, Some(&viewer), calculate, Some(retry), true).await.0, 202);
     let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
     assert_eq!(planner.outcome(&claimed, reply(inspection)).state, "unavailable");
+    assert_eq!(planner.outcome(&claimed, recorded(script, metadata)).state, "unavailable");
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant", [])?;
         Ok(())

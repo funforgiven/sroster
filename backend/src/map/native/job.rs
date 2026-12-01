@@ -17,6 +17,7 @@ use super::{Destination, Itinerary, Outcome, Scope, outdoor_region, routes, scop
 use crate::{db::{App, Result}, roster::ONLINE_SECONDS, telemetry::label};
 
 mod inspection;
+mod replay;
 
 #[cfg(test)]
 mod tests;
@@ -119,6 +120,7 @@ struct Station {
 struct PortalCrossing {
     approach: Destination,
     trigger: Destination,
+    rim: Option<[Destination; 2]>,
 }
 
 impl PortalCrossing {
@@ -132,11 +134,7 @@ impl PortalCrossing {
     }
 
     fn same_points(&self, other: &Self) -> bool {
-        fn same(a: &Destination, b: &Destination) -> bool {
-            a.region == b.region && (a.x - b.x).abs() <= 0.001 && (a.y - b.y).abs() <= 0.001
-                && a.z.zip(b.z).is_some_and(|(a, b)| (a - b).abs() <= 0.001)
-        }
-        same(&self.approach, &other.approach) && same(&self.trigger, &other.trigger)
+        replay::same_point(&self.approach, &other.approach) && replay::same_point(&self.trigger, &other.trigger)
     }
 }
 
@@ -147,6 +145,8 @@ struct Link {
     gold: u32,
     level: Option<LevelRange>,
     without_job_transport: Option<bool>,
+    #[serde(default)]
+    replays: Vec<replay::Replay>,
 }
 
 #[derive(Deserialize)]
@@ -364,6 +364,10 @@ impl TeleportCatalog {
                     || source.crossings.iter().any(|event| event.approach.cave_region().is_some()),
                     "Cave teleport has no cave endpoint");
             }
+            ensure!(link.replays.len() <= 256 && link.replays.iter().all(|clip| {
+                kind == CatalogKind::Regional && target.arrival.as_ref()
+                    .is_some_and(|arrival| clip.verified_entry(&source.crossings, arrival).is_some())
+            }), "Invalid recorded cave teleport");
             quotes.entry(source.code.clone()).or_insert_with(BTreeMap::new).insert(
                 target.code.clone(), TeleportQuote {
                     fare: routes::TeleportFare::catalog(link.gold, &source.name, &target.name, None),
@@ -467,7 +471,22 @@ impl Planner {
             && points.all(|point| outdoor_region(point.x, point.y) == Some(point.region) && dataset.has_section(point.region))
     }
 
-    async fn solve(&self, job: &Pending) -> Option<WorkerReply> {
+    async fn solve(&self, job: &Pending) -> Stored {
+        let has_replays = job.regional && self.datasets.get(&job.server)
+            .and_then(Dataset::regional_catalog).is_some_and(|catalog| {
+                catalog.quotes.values().flat_map(BTreeMap::values)
+                    .any(|gate| !gate.restriction.replays.is_empty() && gate.restriction.allowed(&job.travel))
+            });
+        if has_replays {
+            let recorded = self.outcome(job, self.solve_with(job, "--replay-walk-on").await);
+            if recorded.state == "ready" {
+                return recorded;
+            }
+        }
+        self.outcome(job, self.solve_with(job, "--preview-walk-on").await)
+    }
+
+    async fn solve_with(&self, job: &Pending, walk_on_mode: &str) -> Option<WorkerReply> {
         let dataset = self.datasets.get(&job.server)?;
         let mut command = Command::new(&self.python);
         command.env_clear().stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped())
@@ -479,7 +498,7 @@ impl Planner {
             MODE => { command.arg("--ferries").arg(&dataset.ferries.as_ref()?.path); }
             ANY => {
                 if job.regional {
-                    command.arg("--regional").arg(&dataset.regional_catalog()?.path).arg("--preview-walk-on");
+                    command.arg("--regional").arg(&dataset.regional_catalog()?.path).arg(walk_on_mode);
                     if let Some(outdoor) = &dataset.teleports {
                         command.arg("--outdoor-network").arg(&outdoor.path);
                     }
@@ -522,19 +541,19 @@ impl Planner {
     fn outcome(&self, job: &Pending, reply: Option<WorkerReply>) -> Stored {
         let unavailable = Stored::with_status("unavailable");
         let Some(reply) = reply else { return unavailable };
-        match (reply.status, reply.script, reply.inspection) {
-            (Outcome::Ready, Some(script), None) => {
+        match (reply.status, reply.script, reply.inspection, reply.walk_on_steps) {
+            (Outcome::Ready, Some(script), None, steps) => {
                 let Some(dataset) = self.datasets.get(&job.server) else { return unavailable };
-                let Some(fares) = checked_fares(dataset, job, &script) else { return unavailable };
-                Stored { state: "ready", script: Some(script), fares, preview: None }
+                let Some((fares, walk_on)) = checked_fares(dataset, job, &script, steps) else { return unavailable };
+                Stored { state: "ready", script: Some(script), fares, preview: None, walk_on }
             }
-            (Outcome::Ready, None, Some(route)) if job.regional && job.mode == ANY => {
+            (Outcome::Ready, None, Some(route), steps) if job.regional && job.mode == ANY && steps.is_empty() => {
                 let Some(preview) = self.datasets.get(&job.server)
                     .and_then(|dataset| route.checked_preview(dataset, job))
                     .and_then(|preview| serde_json::to_string(&preview).ok()) else { return unavailable };
                 Stored { preview: Some(preview), ..Stored::with_status("ready") }
             }
-            (Outcome::NoPath, None, None) => Stored::with_status("no_path"),
+            (Outcome::NoPath, None, None, steps) if steps.is_empty() => Stored::with_status("no_path"),
             _ => unavailable,
         }
     }
@@ -551,8 +570,10 @@ fn route_point(command: &mut Command, flag: &str, point: &Destination, regional:
     }
 }
 
-fn checked_fares(dataset: &Dataset, job: &Pending, script: &str) -> Option<Option<String>> {
-    let mut preview = routes::parse(script).ok()?;
+fn checked_fares(dataset: &Dataset, job: &Pending, script: &str, lines: Vec<routes::WalkOnLines>)
+    -> Option<(Option<String>, Option<String>)> {
+    let (steps, replay_fares): (Vec<_>, Vec<_>) = replay::verified_steps(dataset, job, script, lines)?.into_iter().unzip();
+    let mut preview = routes::parse_with_walk_on(script, &steps).ok()?;
     if !preview.is_native_route(matches!(job.mode.as_str(), MODE | ANY)) {
         return None;
     }
@@ -561,7 +582,13 @@ fn checked_fares(dataset: &Dataset, job: &Pending, script: &str) -> Option<Optio
             job.destination.regional_position(), |region| dataset.supports_region(region)) {
             return None;
         }
-        preview.regional_fares(|source, target, before, after| dataset.regional_fare(source, target, before, after, &job.travel))?
+        preview.regional_fares(|source, target, line, before, after| {
+            if let Some(index) = steps.iter().position(|step| step.lines.entry_line == line) {
+                Some(replay_fares[index].clone())
+            } else {
+                dataset.regional_fare(source, target, before, after, &job.travel)
+            }
+        })?
     } else {
         if !preview.matches_itinerary(job.start.cave_region(), job.start.position(), job.stops.iter().map(Destination::position),
             job.destination.position()) {
@@ -570,7 +597,7 @@ fn checked_fares(dataset: &Dataset, job: &Pending, script: &str) -> Option<Optio
         let catalog = match job.mode.as_str() {
             ANY => dataset.teleports.as_ref(),
             MODE => dataset.ferries.as_ref(),
-            _ => return Some(None),
+            _ => return Some((None, None)),
         }?;
         preview.teleport_pairs().map(|(source, target)| {
             catalog.fare(source, target, &job.travel).map(Some)
@@ -579,7 +606,9 @@ fn checked_fares(dataset: &Dataset, job: &Pending, script: &str) -> Option<Optio
     if !preview.apply_teleport_fares(&fares) {
         return None;
     }
-    Some((!fares.is_empty()).then(|| serde_json::to_string(&fares).expect("serialize fare quotes")))
+    let fares = (!fares.is_empty()).then(|| serde_json::to_string(&fares).expect("serialize fare quotes"));
+    let walk_on = (!steps.is_empty()).then(|| serde_json::to_string(&steps).expect("serialize recorded crossings"));
+    Some((fares, walk_on))
 }
 
 fn travel_state(db: &Connection, actor: &Scope, character: i64) -> Result<TravelState> {
@@ -625,6 +654,8 @@ struct WorkerReply {
     status: Outcome,
     script: Option<String>,
     inspection: Option<inspection::Route>,
+    #[serde(default)]
+    walk_on_steps: Vec<routes::WalkOnLines>,
 }
 
 struct Stored {
@@ -632,11 +663,12 @@ struct Stored {
     script: Option<String>,
     fares: Option<String>,
     preview: Option<String>,
+    walk_on: Option<String>,
 }
 
 impl Stored {
     fn with_status(state: &'static str) -> Self {
-        Self { state, script: None, fares: None, preview: None }
+        Self { state, script: None, fares: None, preview: None, walk_on: None }
     }
 }
 
@@ -696,10 +728,10 @@ async fn complete(app: &App, job: Pending, output: Stored) -> Result<()> {
                 && (job.mode != ANY || travel_state(&tx, &current, job.character)? == job.travel)
         } else { false };
         let output = if valid { output } else { Stored::with_status("cancelled") };
-        tx.execute("UPDATE native_route_requests SET status=?3,script=?4,teleport_fares=?5,walk_on_preview=?6
+        tx.execute("UPDATE native_route_requests SET status=?3,script=?4,teleport_fares=?5,walk_on_preview=?6,walk_on_steps=?7
             WHERE id=?1 AND (mode='job_ferries' OR itinerary IS NOT NULL) AND status='running'
                 AND dispatched=?2 AND expires>unixepoch()",
-            params![job.id, job.dispatched, output.state, output.script, output.fares, output.preview])?;
+            params![job.id, job.dispatched, output.state, output.script, output.fares, output.preview, output.walk_on])?;
         tx.commit()?;
         Ok(())
     }).await
@@ -716,7 +748,7 @@ pub(crate) async fn run(app: App) {
         let (app, planner) = (app.clone(), planner.clone());
         tokio::spawn(async move {
             let _permit = permit;
-            let output = planner.outcome(&job, planner.solve(&job).await);
+            let output = planner.solve(&job).await;
             let _ = complete(&app, job, output).await;
         });
     }

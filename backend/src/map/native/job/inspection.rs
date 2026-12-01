@@ -63,7 +63,7 @@ impl Route {
                 Step::Teleport { source, destination, arrival } =>
                     (source, destination, arrival, None),
                 Step::WalkOn { source, destination, approach, trigger, arrival } =>
-                    (source, destination, arrival, Some(PortalCrossing { approach, trigger })),
+                    (source, destination, arrival, Some(PortalCrossing { approach, trigger, rim: None })),
             };
             let before = leg.last()?;
             let after = observed_point(dataset, &arrival, line)?;
@@ -79,7 +79,7 @@ impl Route {
             area = arrival.cave_region();
         }
         legs.push(leg);
-        let quote = routes::FareQuote { at: job.dispatched, fares };
+        let quote = routes::FareQuote { at: job.dispatched, fares, walk_on_steps: Vec::new() };
         let source = routes::FareSource::Calculation(job.id.parse().ok()?);
         let result = routes::Preview::inspected(legs, teleports, &quote, source)?;
         result.matches_regional_itinerary(job.start.regional_position(),

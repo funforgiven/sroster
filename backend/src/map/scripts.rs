@@ -1,4 +1,4 @@
-use super::{native, routes::{FareQuote, FareSource, parse, reverse_script, training_script, visible_server}};
+use super::{native, routes::{FareQuote, FareSource, parse, parse_with_walk_on, reverse_script, training_script, visible_server}};
 use crate::{
     auth,
     db::{ApiError, App, Result},
@@ -64,8 +64,9 @@ pub async fn load(
             params![player.id, server, id],
             |row| Ok((summary(row)?, row.get(3)?, row.get(4)?)),
         )?;
-        let mut preview = parse(&script)?;
-        if let Some(quote) = quote.and_then(|raw| serde_json::from_str(&raw).ok()) {
+        let quote: Option<FareQuote> = quote.and_then(|raw| serde_json::from_str(&raw).ok());
+        let mut preview = parse_with_walk_on(&script, quote.as_ref().map_or(&[], |q| q.walk_on_steps.as_slice()))?;
+        if let Some(quote) = quote {
             preview.apply_quote(&quote, FareSource::Library(id));
         }
         let training_compatible = training_script(&script).is_ok();
@@ -113,13 +114,18 @@ pub async fn reverse(
     app.db(move |db| {
         let tx = db.transaction()?;
         let server = visible_server(&tx, player.id, character)?;
+        let unverified = || ApiError(StatusCode::CONFLICT, "Every teleport needs a verified return link to reverse this route.");
+        let quote = input.fare_source.map(|source| {
+            route_quote(&tx, player.id, character, &server, source, &input.script)?.ok_or_else(unverified)
+        }).transpose()?;
+        if quote.as_ref().is_some_and(|quote| !quote.walk_on_steps.is_empty()) {
+            return Err(ApiError(StatusCode::CONFLICT, "Recalculate the route in reverse to use recorded portal crossings."));
+        }
         let script = reverse_script(&input.script)?;
         let mut preview = parse(&script)?;
         if preview.teleports > 0 {
-            let unverified = || ApiError(StatusCode::CONFLICT, "Every teleport needs a verified return link to reverse this route.");
             let source = input.fare_source.ok_or_else(unverified)?;
-            let quote = route_quote(&tx, player.id, character, &server, source, &input.script)?
-                .and_then(FareQuote::reversed).ok_or_else(unverified)?;
+            let quote = quote.and_then(FareQuote::reversed).ok_or_else(unverified)?;
             if !preview.apply_quote(&quote, source) {
                 return Err(unverified());
             }
@@ -145,7 +151,12 @@ pub async fn save(
                 "Enter a script name of 1 to 80 characters.",
             ));
         }
-        let mut preview = parse(&draft.script)?;
+        let quote = match draft.fare_source {
+            Some(source) => route_quote(&tx, player.id, character, &server, source, &draft.script)?,
+            None => None,
+        };
+        let mut preview = parse_with_walk_on(&draft.script, quote.as_ref().map_or(&[], |q| q.walk_on_steps.as_slice()))?;
+        let quote = draft.fare_source.zip(quote).filter(|(source, quote)| preview.apply_quote(quote, *source));
         let existing = tx
             .query_row(
                 "SELECT id,name,created_at,script=?4 FROM saved_route_scripts
@@ -156,6 +167,11 @@ pub async fn save(
             .optional()?;
         if let Some((entry, same)) = existing {
             if same {
+                if let Some((_, quote)) = quote.filter(|(_, quote)| !quote.walk_on_steps.is_empty()) {
+                    tx.execute("UPDATE saved_route_scripts SET fare_quote=?2 WHERE id=?1
+                        AND json_type(fare_quote,'$.walk_on_steps') IS NULL", params![entry.id, json!(quote).to_string()])?;
+                }
+                tx.commit()?;
                 return Ok(Json(json!(entry)));
             }
             return Err(ApiError(
@@ -174,13 +190,7 @@ pub async fn save(
                 "This server library already contains 100 scripts.",
             ));
         }
-        let quote = match draft.fare_source {
-            Some(source) => route_quote(&tx, player.id, character, &server, source, &draft.script)?,
-            None => None,
-        };
-        let quote = draft.fare_source.zip(quote)
-            .filter(|(source, quote)| preview.apply_quote(quote, *source))
-            .map(|(_, quote)| json!(quote).to_string());
+        let quote = quote.map(|(_, quote)| json!(quote).to_string());
         let entry = tx.query_row(
             "INSERT INTO saved_route_scripts(player,server,name,script,created_at,fare_quote)
              VALUES(?1,?2,?3,?4,unixepoch(),?5) RETURNING id,name,created_at",

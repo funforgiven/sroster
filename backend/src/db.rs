@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 107;
+const SCHEMA_VERSION: i64 = 108;
 
 #[derive(Clone)]
 pub struct App {
@@ -89,6 +89,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if !tx.prepare("SELECT 1 FROM pragma_table_info('native_route_requests') WHERE name='walk_on_preview'")?.exists([])? {
         tx.execute_batch("ALTER TABLE native_route_requests ADD COLUMN walk_on_preview TEXT
             CHECK(walk_on_preview IS NULL OR (script IS NULL AND json_type(walk_on_preview)='object'));")?;
+    }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('native_route_requests') WHERE name='walk_on_steps'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE native_route_requests ADD COLUMN walk_on_steps TEXT
+            CHECK(walk_on_steps IS NULL OR (script IS NOT NULL AND json_type(walk_on_steps)='array'));")?;
     }
     if legacy_stall_prices {
         tx.execute_batch("INSERT INTO stall_items(character,slot,name,search_name,category,quantity,unit_gold)
@@ -353,6 +357,31 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_107_preserves_ready_route_variants_with_optional_recording_metadata() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE native_route_requests DROP COLUMN walk_on_steps;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Owner','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO native_route_requests(id,actor,character,installation,destination,mode,status,created,expires,
+                script,walk_on_preview,teleport_fares)
+                VALUES('named',1,1,1,'{}','allow_teleports','ready',10,55,'walk,1,2,3',NULL,'[]'),
+                      ('inspection',1,1,1,'{}','allow_teleports','ready',10,55,NULL,'{}',NULL);
+            PRAGMA user_version=107;").unwrap();
+        initialize(&mut db).unwrap();
+        assert!(db.prepare("SELECT 1 FROM native_route_requests
+            WHERE id='named' AND teleport_fares='[]' AND script='walk,1,2,3' AND walk_on_steps IS NULL")
+            .unwrap().exists([]).unwrap());
+        assert!(db.prepare("SELECT 1 FROM native_route_requests
+            WHERE id='inspection' AND walk_on_preview='{}' AND walk_on_steps IS NULL")
+            .unwrap().exists([]).unwrap());
+        assert!(db.execute("UPDATE native_route_requests SET walk_on_steps='[]' WHERE id='inspection'", []).is_err());
+        assert_eq!(db.execute("UPDATE native_route_requests SET walk_on_steps='[]' WHERE id='named'", []).unwrap(), 1);
+    }
 
     #[test]
     fn version_106_preserves_script_results_and_adds_walk_on_previews() {

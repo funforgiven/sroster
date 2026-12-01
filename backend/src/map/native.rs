@@ -208,6 +208,7 @@ struct Calculation {
     quoted_at: i64,
     itinerary: Option<String>,
     inspection: Option<String>,
+    walk_on: Option<String>,
     expires: i64,
 }
 
@@ -216,19 +217,24 @@ impl Calculation {
         let now = Utc::now().timestamp();
         Ok(db.query_row(
             "SELECT CASE WHEN expires<=?6 AND status IN ('running','queued') THEN 'expired' ELSE status END,
-                script,teleport_fares,coalesce(dispatched,created),itinerary,walk_on_preview,expires
+                script,teleport_fares,coalesce(dispatched,created),itinerary,walk_on_preview,walk_on_steps,expires
              FROM native_route_requests WHERE id=?1 AND actor=?2 AND character=?3 AND installation=?4 AND account IS ?5 AND expires>?6-?7",
              params![request.to_string(),actor,character,scope.installation,scope.account,now,RESULT_LIFETIME],
             |r| Ok(Self { state: r.get(0)?, script: r.get(1)?, fares: r.get(2)?, quoted_at: r.get(3)?,
-                itinerary: r.get(4)?, inspection: r.get(5)?, expires: r.get(6)? }),
+                itinerary: r.get(4)?, inspection: r.get(5)?, walk_on: r.get(6)?, expires: r.get(7)? }),
         ).optional()?.ok_or_else(unavailable)?)
+    }
+
+    fn walk_on_steps(&self) -> Result<Vec<routes::WalkOnStep>> {
+        self.walk_on.as_deref().map(serde_json::from_str).transpose().map(Option::unwrap_or_default)
+            .map_err(|_| unavailable())
     }
 
     fn preview(&self) -> Result<Option<routes::Preview>> {
         if let Some(raw) = &self.inspection {
             serde_json::from_str::<routes::Preview>(raw).map(Some).map_err(|_| unavailable())
         } else {
-            self.script.as_deref().map(routes::parse).transpose()
+            self.script.as_deref().map(|script| routes::parse_with_walk_on(script, &self.walk_on_steps()?)).transpose()
         }
     }
 }
@@ -256,7 +262,7 @@ pub async fn status(
         let mut preview = calculation.preview()?;
         if let (Some(preview), Some(raw)) = (&mut preview, &calculation.fares) {
             let fares = serde_json::from_str(raw).map_err(|_| unavailable())?;
-            let quote = routes::FareQuote { at: calculation.quoted_at, fares };
+            let quote = routes::FareQuote { at: calculation.quoted_at, fares, walk_on_steps: calculation.walk_on_steps()? };
             if !preview.apply_quote(&quote, routes::FareSource::Calculation(request)) {
                 return Err(unavailable());
             }
@@ -280,16 +286,17 @@ pub(super) fn quote_for_script(
     let Some(scope) = scope(db, actor, character)? else {
         return Ok(None);
     };
-    let native: Option<(i64, String, String)> = db.query_row(
-        "SELECT coalesce(dispatched,created),teleport_fares,script FROM native_route_requests
+    let native: Option<(i64, String, String, Option<String>)> = db.query_row(
+        "SELECT coalesce(dispatched,created),teleport_fares,script,walk_on_steps FROM native_route_requests
          WHERE id=?1 AND actor=?2 AND character=?3 AND installation=?4 AND account IS ?5
            AND status='ready' AND teleport_fares IS NOT NULL AND expires>unixepoch()-?6",
         params![request.to_string(), actor, character, scope.installation, scope.account, RESULT_LIFETIME],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     ).optional()?;
-    Ok(native.and_then(|(at, raw, original)| {
+    Ok(native.and_then(|(at, raw, original, walk_on)| {
         let fares = serde_json::from_str(&raw).ok()?;
-        routes::FareQuote { at, fares }.for_script(&original, script)
+        let walk_on_steps = walk_on.as_deref().map(serde_json::from_str).transpose().ok()?.unwrap_or_default();
+        routes::FareQuote { at, fares, walk_on_steps }.for_script(&original, script)
     }))
 }
 

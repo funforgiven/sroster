@@ -237,7 +237,8 @@ export function RouteScript({
             <Button variant="outline" onClick={onFit}>
               {t("fit")}
             </Button>
-            {exportable && !fromWaypoints && route.skipped_lines.length === 0 && route.legs.flat().length >= 2 && (
+            {exportable && !fromWaypoints && !route.teleport_steps?.some((step) => step.walk_on_trigger)
+              && route.skipped_lines.length === 0 && route.legs.flat().length >= 2 && (
               <Button variant="outline" onClick={reverseRoute} disabled={busy || !session.data?.csrf_token}>
                 {t("reverse")}
               </Button>

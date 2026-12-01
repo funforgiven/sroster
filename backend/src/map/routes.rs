@@ -19,7 +19,7 @@ pub struct Script {
     script: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Point {
     line: usize,
     x: f64,
@@ -51,6 +51,34 @@ impl Point {
     pub(super) fn matches_region(&self, region: u16, position: ([f64; 2], Option<f64>)) -> bool {
         self.native_region() == Some(region) && self.matches_position(position)
     }
+
+    pub(super) fn matches_recorded(&self, region: u16, [x, y]: [f64; 2], z: f64) -> bool {
+        self.native_region() == Some(region) && (self.x - x).abs() <= 0.001
+            && (self.y - y).abs() <= 0.001 && (self.z - z).abs() <= 0.001
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WalkOnLines {
+    pub approach_line: usize,
+    pub entry_line: usize,
+    pub arrival_line: usize,
+    pub source: String,
+    pub destination: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct WalkOnStep {
+    pub lines: WalkOnLines,
+    pub trigger: Point,
+}
+
+pub(super) struct WalkOnClip {
+    pub approach: Point,
+    pub entry: Point,
+    pub waits: Vec<u32>,
+    pub arrival: Point,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -93,10 +121,15 @@ pub(super) enum FareSource {
 pub(super) struct FareQuote {
     pub at: i64,
     pub fares: Vec<Option<TeleportFare>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub walk_on_steps: Vec<WalkOnStep>,
 }
 
 impl FareQuote {
     pub(super) fn reversed(self) -> Option<Self> {
+        if !self.walk_on_steps.is_empty() {
+            return None;
+        }
         let fares = self.fares.into_iter().rev().map(|fare| {
             let fare = fare?;
             Some(Some(TeleportFare {
@@ -106,7 +139,7 @@ impl FareQuote {
                 reverse_gold: Some(fare.gold),
             }))
         }).collect::<Option<Vec<_>>>()?;
-        Some(Self { at: self.at, fares })
+        Some(Self { at: self.at, fares, walk_on_steps: Vec::new() })
     }
 
     pub(super) fn for_script(self, original: &str, script: &str) -> Option<Self> {
@@ -257,7 +290,7 @@ impl Preview {
 
     pub(super) fn regional_fares(
         &self,
-        mut quote: impl FnMut(&str, &str, &Point, &Point) -> Option<TeleportFare>,
+        mut quote: impl FnMut(&str, &str, usize, &Point, &Point) -> Option<TeleportFare>,
     ) -> Option<Vec<Option<TeleportFare>>> {
         if self.legs.len() != self.teleport_steps.len() + 1 {
             return None;
@@ -268,7 +301,7 @@ impl Preview {
             if !(before.line < step.line && step.line < after.line) {
                 return None;
             }
-            quote(&step.source, &step.destination, before, after).map(Some)
+            quote(&step.source, &step.destination, step.line, before, after).map(Some)
         }).collect()
     }
 
@@ -314,6 +347,30 @@ fn waypoint(args: &[&str], line: usize) -> Option<Point> {
 }
 
 pub(super) fn parse(script: &str) -> Result<Preview> {
+    parse_with_walk_on(script, &[])
+}
+
+impl WalkOnLines {
+    pub(super) fn clip(&self, lines: &[&str]) -> Option<WalkOnClip> {
+        if self.entry_line != self.approach_line.checked_add(1)?
+            || self.arrival_line <= self.entry_line.checked_add(1)? {
+            return None;
+        }
+        let read_walk = |line: usize| recorded_walk(lines.get(line.checked_sub(1)?)?, line);
+        let waits = lines.get(self.entry_line..self.arrival_line - 1)?.iter()
+            .map(|line| line.strip_prefix("wait,")?.parse::<u32>().ok()).collect::<Option<Vec<_>>>()?;
+        Some(WalkOnClip { approach: read_walk(self.approach_line)?, entry: read_walk(self.entry_line)?,
+            waits, arrival: read_walk(self.arrival_line)? })
+    }
+}
+
+pub(super) fn recorded_walk(text: &str, line: usize) -> Option<Point> {
+    let (verb, args) = text.split_once(',')?;
+    (verb == "walk").then_some(())?;
+    waypoint(&args.split(',').map(str::trim).collect::<Vec<_>>(), line)
+}
+
+pub(super) fn parse_with_walk_on(script: &str, walk_on: &[WalkOnStep]) -> Result<Preview> {
     if script.len() > 64 * 1024 || script.lines().count() > 1024 {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -322,8 +379,27 @@ pub(super) fn parse(script: &str) -> Result<Preview> {
     }
     let mut result = Preview::default();
     let mut leg: Vec<Point> = Vec::new();
+    let mut crossings = walk_on.iter().peekable();
+    let invalid_crossing = || ApiError(StatusCode::BAD_REQUEST, "Invalid recorded portal in route.");
+    if !walk_on.is_empty() {
+        let lines: Vec<_> = script.lines().collect();
+        if walk_on.iter().any(|step| step.lines.clip(&lines).is_none())
+            || walk_on.windows(2).any(|pair| pair[0].lines.arrival_line > pair[1].lines.approach_line) {
+            return Err(invalid_crossing());
+        }
+    }
     for (index, raw) in script.lines().enumerate() {
         let line = index + 1;
+        if let Some(step) = crossings.next_if(|step| step.lines.entry_line == line) {
+            let before = leg.last().filter(|point| point.line == step.lines.approach_line)
+                .ok_or_else(invalid_crossing)?;
+            result.distance += (before.x - step.trigger.x).hypot(before.y - step.trigger.y);
+            result.legs.push(std::mem::take(&mut leg));
+            result.teleports += 1;
+            result.teleport_steps.push(TeleportStep::new(line, step.lines.source.clone(),
+                step.lines.destination.clone(), Some(step.trigger.clone())));
+            continue;
+        }
         let raw = raw.trim().trim_start_matches('\u{feff}');
         if raw.is_empty() || raw.starts_with("//") || raw.starts_with('#') {
             continue;
