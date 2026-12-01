@@ -6,13 +6,14 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::{Query, State},
-    http::{HeaderMap, StatusCode},
+    extract::{Query, State, WebSocketUpgrade, ws::{CloseFrame, Message, WebSocket, close_code}},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 pub(crate) mod native_log;
 
@@ -95,23 +96,45 @@ pub async fn list(
     Query(filter): Query<Filter>,
 ) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
-    let source = filter.source.as_deref().unwrap_or("all");
-    if !matches!(source, "all" | "events" | "commands" | "log") {
-        return Err(invalid());
-    }
-    let events = matches!(source, "all" | "events");
-    let commands = matches!(source, "all" | "commands");
-    let log_categories = native_log::category_filter(filter.log_categories.as_deref(), source == "log")?;
-    let (at, sequence) = match filter.after {
-        Some(cursor) => {
-            let (at, sequence) = cursor.split_once('.').ok_or_else(invalid)?;
-            (
-                at.parse::<i64>().map_err(|_| invalid())?,
-                sequence.parse::<i64>().map_err(|_| invalid())?,
-            )
+    Ok(Json(entries(&app, viewer, FilterQuery::try_from(filter)?).await?))
+}
+
+#[derive(Clone)]
+struct FilterQuery {
+    character: Option<i64>,
+    events: bool,
+    commands: bool,
+    log_categories: String,
+    cursor: (i64, i64),
+}
+
+impl TryFrom<Filter> for FilterQuery {
+    type Error = ApiError;
+
+    fn try_from(filter: Filter) -> Result<Self> {
+        let source = filter.source.as_deref().unwrap_or("all");
+        if !matches!(source, "all" | "events" | "commands" | "log") {
+            return Err(invalid());
         }
-        None => (0, 0),
-    };
+        let cursor = match filter.after {
+            Some(cursor) => {
+                let (at, sequence) = cursor.split_once('.').ok_or_else(invalid)?;
+                (at.parse().map_err(|_| invalid())?, sequence.parse().map_err(|_| invalid())?)
+            }
+            None => (0, 0),
+        };
+        Ok(Self {
+            character: filter.character,
+            events: matches!(source, "all" | "events"),
+            commands: matches!(source, "all" | "commands"),
+            log_categories: native_log::category_filter(filter.log_categories.as_deref(), source == "log")?,
+            cursor,
+        })
+    }
+}
+
+async fn entries(app: &App, viewer: i64, filter: FilterQuery) -> Result<Value> {
+    let FilterQuery { character, events, commands, log_categories, cursor: (at, sequence) } = filter;
     // Keep existing event and command cursor IDs. Native log IDs occupy the negative range.
     let sql=format!("WITH visible AS (
         SELECT c.id,c.name,c.server,c.account_id,c.installation_id,c.owner_id,c.owner_id=?1 AS owned FROM sroster_character c
@@ -141,7 +164,7 @@ pub async fn list(
     SELECT * FROM activity WHERE (at,sequence)>(?5,?6) ORDER BY at DESC,sequence DESC LIMIT 50");
     let rows=app.db(move|db|{
         let mut statement=db.prepare(&sql)?;
-        let rows=statement.query_map(params![viewer,filter.character,events,commands,at,sequence,log_categories], |r| {
+        let rows=statement.query_map(params![viewer,character,events,commands,at,sequence,log_categories], |r| {
             let mut row = json!({
                 "id":r.get::<_,i64>(0)?,"at":r.get::<_,i64>(1)?,"character_id":r.get::<_,i64>(2)?,
                 "character":r.get::<_,String>(3)?,"server":r.get::<_,String>(4)?,"source":r.get::<_,String>(5)?,
@@ -161,7 +184,50 @@ pub async fn list(
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }).await?;
-    Ok(Json(json!({"events":rows})))
+    Ok(json!({"events":rows}))
+}
+
+pub async fn upgrade(
+    State(app): State<App>, headers: HeaderMap, Query(filter): Query<Filter>, ws: WebSocketUpgrade,
+) -> Result<Response> {
+    if headers.get(header::ORIGIN).map(|value| value.as_bytes()) != Some(app.origin.as_bytes()) {
+        return Err(ApiError(StatusCode::FORBIDDEN, "WebSocket origin rejected."));
+    }
+    auth::user(&app, &headers).await?;
+    let filter = FilterQuery::try_from(filter)?;
+    Ok(ws.max_message_size(1024).max_frame_size(1024)
+        .on_upgrade(move |socket| stream(socket, app, headers, filter)).into_response())
+}
+
+async fn stream(mut socket: WebSocket, app: App, headers: HeaderMap, filter: FilterQuery) {
+    let mut reports = app.changes.subscribe();
+    let mut native = app.console_changes.subscribe();
+    let mut recheck = tokio::time::interval(Duration::from_secs(5));
+    recheck.tick().await;
+    let mut previous = None;
+    let shows_native = filter.log_categories != "[]";
+    loop {
+        let Ok(viewer) = auth::user(&app, &headers).await else {
+            let _ = socket.send(Message::Close(Some(CloseFrame {
+                code: close_code::POLICY, reason: "Session ended".into(),
+            }))).await;
+            return;
+        };
+        let Ok(next) = entries(&app, viewer.id, filter.clone()).await else { return; };
+        if previous.as_ref() != Some(&next) {
+            if socket.send(Message::Text(next.to_string().into())).await.is_err() { return; }
+            previous = Some(next);
+        }
+        tokio::select! {
+            _ = recheck.tick() => {},
+            result = reports.changed() => if result.is_err() { return; },
+            result = native.changed(), if shows_native => if result.is_err() { return; },
+            message = socket.recv() => match message {
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                _ => return,
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -172,6 +238,8 @@ mod tests {
         body::{Body, to_bytes},
         http::Request,
     };
+    use futures_util::StreamExt;
+    use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
     use tower::ServiceExt;
 
     #[tokio::test]
@@ -208,6 +276,22 @@ mod tests {
         assert_eq!(now.headers().get(native_log::CAPABILITY_HEADER).unwrap(), "1");
         let activity = read("source=all").await;
 
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(axum::serve(listener, router(app.clone())).into_future());
+        let mut request = format!("ws://127.0.0.1:{port}/api/console/live?source=log&character=1&log_categories=walking")
+            .into_client_request().unwrap();
+        request.headers_mut().insert("origin", app.origin.parse().unwrap());
+        request.headers_mut().insert("cookie", format!("sroster_session={reader}").parse().unwrap());
+        let (mut stream, _) = connect_async(request).await.unwrap();
+        async fn snapshot<S>(stream: &mut S) -> Value
+        where S: futures_util::Stream<Item = std::result::Result<tokio_tungstenite::tungstenite::Message,
+            tokio_tungstenite::tungstenite::Error>> + Unpin {
+            let message = tokio::time::timeout(Duration::from_secs(1), stream.next()).await.unwrap().unwrap().unwrap();
+            serde_json::from_str(message.to_text().unwrap()).unwrap()
+        }
+        assert_eq!(snapshot(&mut stream).await, json!({"events":[]}));
+
         let mut batch = json!({"server":"Legion","name":"Blade","at":at,"game_session":session,
             "batch_id":"b".repeat(32),"entries":[{"kind":"walk","x":9,"y":-2},{"kind":"gold_pickup","amount":21}]});
         let path = "/v1/telemetry/console";
@@ -224,6 +308,7 @@ mod tests {
         assert_eq!(rows[0]["kind"], "gold_pickup");
         assert_eq!(rows[1]["x"], 9);
         assert!(rows[0]["at"].as_i64().unwrap() > at);
+        assert_eq!(snapshot(&mut stream).await, json!({"events":[rows[1].clone()]}));
         let mut with_walking = vec![rows[1].clone()];
         with_walking.extend_from_slice(&activity);
         assert_eq!(read("source=all&log_categories=walking").await, with_walking);
@@ -248,12 +333,15 @@ mod tests {
             db.execute("DELETE FROM sroster_friendgrant WHERE grantee_id=2", [])?;
             Ok(())
         }).await.unwrap();
+        app.notify();
+        assert_eq!(snapshot(&mut stream).await, json!({"events":[]}));
         assert!(read("source=log").await.is_empty());
         app.db(|db| {
             db.execute("UPDATE sroster_installation SET revoked_at=CURRENT_TIMESTAMP WHERE id=1", [])?;
             Ok(())
         }).await.unwrap();
         assert_eq!(post(path, batch).await.status(), StatusCode::UNAUTHORIZED);
+        server.abort();
     }
 
     #[tokio::test]

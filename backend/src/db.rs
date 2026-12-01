@@ -21,6 +21,7 @@ pub struct App {
     pub path: Arc<PathBuf>,
     pub origin: Arc<str>,
     pub changes: watch::Sender<u64>,
+    pub(crate) console_changes: watch::Sender<u64>,
     pub(crate) discord: Option<Arc<crate::alerts::discord::Discord>>,
     pub(crate) push: Option<Arc<crate::alerts::push::Push>>,
     pub(crate) feedback: crate::feedback::Config,
@@ -369,10 +370,12 @@ fn initialize(db: &mut Connection) -> Result<()> {
 impl App {
     pub async fn new(path: PathBuf, origin: String) -> Result<Self> {
         let (changes, _) = watch::channel(0);
+        let (console_changes, _) = watch::channel(0);
         let app = Self {
             path: Arc::new(path),
             origin: origin.into(),
             changes,
+            console_changes,
             discord: None,
             push: None,
             feedback: Default::default(),

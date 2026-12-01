@@ -1538,6 +1538,8 @@ Log and Chat have independent reporter selections. The All tab omits `character`
 
 The `log_categories` query parameter is a comma-separated list of `experience`, `gold`, `walking`, `skills`, `town`, `notifications`, `plugins`, and `other`. Pass it alongside `source=all`, `events`, or `commands` to combine the chosen native categories with those sources. Without `log_categories`, the original three source choices omit native log entries. `source=log` selects native entries only and defaults to all native categories. An explicit empty `log_categories` yields zero native entries with any source. Duplicate or unknown IDs return 400. Log rows carry `source: "log"`, `category`, `kind`, and kind-specific data. Their signed cursor IDs and report times have the same sort and clear rules as the rest of the Console.
 
+The authenticated same-origin WebSocket `/api/console/live` accepts the same filters and clear cursor as `GET /api/console`. It sends the current `{"events":[…]}` after connection and sends a new snapshot when the authorized result changes. A committed native log batch wakes the stream immediately. Duplicate batches and excluded lines do not produce a second snapshot. The open Console prefers this stream and uses the HTTP read as a reconnect fallback. The stream rechecks the session and character grants and removes rows when access ends.
+
 | Category | Kind | Data and native evidence |
 | --- | --- | --- |
 | `gold` | `gold_pickup`, `gold_deposit` | `amount` is the positive gold value on the native pickup or personal storage line. |

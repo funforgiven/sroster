@@ -176,7 +176,7 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(upload): Js
         return Err(invalid());
     }
     let lines = upload.entries.into_iter().map(Line::fields).collect::<Option<Vec<_>>>().ok_or_else(invalid)?;
-    app.db(move |db| {
+    let accepted = app.db(move |db| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = upload.target.resolve(&tx, &hash)?;
         if !tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2
@@ -193,8 +193,11 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(upload): Js
             store(&tx, character, owner, installation, account, observed, lines)?;
         }
         tx.commit()?;
-        Ok(())
+        Ok(accepted != 0)
     }).await?;
+    if accepted {
+        app.console_changes.send_modify(|version| *version = version.wrapping_add(1));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
