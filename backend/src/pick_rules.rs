@@ -17,6 +17,7 @@ const LEGACY_EDIT_ITEMS: usize = 100;
 const MAX_QUANTITY: u32 = 100_000;
 pub(crate) const EDIT_ACTION: &str = "edit_pick_rules";
 pub(crate) mod ez;
+mod facets;
 mod sounds;
 
 #[derive(Deserialize, Serialize)]
@@ -106,10 +107,6 @@ pub async fn ingest(State(app): State<App>, headers: HeaderMap, Json(frame): Jso
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Clone, Copy, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum Category { Weapons, Shields, Armor, Accessories, Other }
-
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 enum RuleKey { Configured, Pick, PetPick, Sell, Store, StoreGuild, Drop, TakeStorage, TakeGuild, TakeQuantity, PickQuantity }
@@ -196,7 +193,10 @@ impl Sort {
 #[derive(Deserialize)]
 pub struct Filter {
     q: Option<String>,
-    category: Option<Category>,
+    category: Option<facets::Category>,
+    subcategory: Option<facets::Subcategory>,
+    degree: Option<u8>,
+    gender: Option<facets::Gender>,
     flag: Option<RuleKey>,
     ez_group: Option<ez::Group>,
     sort: Option<Sort>,
@@ -209,16 +209,6 @@ pub struct Filter {
 }
 
 impl Rule {
-    fn category(&self) -> Category {
-        match (self.tid1, self.tid2) {
-            (Some(1), Some(6)) => Category::Weapons,
-            (Some(1), Some(4)) => Category::Shields,
-            (Some(1), Some(1..=3 | 9..=11)) => Category::Armor,
-            (Some(1), Some(5 | 12)) => Category::Accessories,
-            _ => Category::Other,
-        }
-    }
-
     fn flag(&self, flag: RuleKey) -> Option<bool> {
         match flag {
             RuleKey::Configured => Some([self.pick, self.pet_pick, self.sell, self.store, self.store_guild,
@@ -350,6 +340,10 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         || !(1..=100).contains(&limit) || offset > MAX_ROWS
         || filter.flag.is_some_and(RuleKey::is_quantity)
         || (filter.range_start.is_some() || filter.range_end.is_some()) && (!selection || range.is_none())
+        || filter.subcategory.is_some() && filter.category.is_none()
+        || (filter.degree.is_some() || filter.gender.is_some()) && filter.category != Some(facets::Category::Wearable)
+        || filter.degree.is_some_and(|degree| !(1..=30).contains(&degree))
+        || filter.category.is_some_and(|category| !facets::supported(category, filter.subcategory, true))
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid pick filter search."));
     }
@@ -378,14 +372,18 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         let Some(raw) = raw else {
             let status = if expected.is_some() { "waiting" } else { "unavailable" };
             return Ok(Json(json!({"status":status,"at":null,"fresh":false,"revision":expected,
-                "edit_profile":null,"selection_limit":null,"sound_choices":null,"total":0,"rows":[],"next_offset":null})));
+                "edit_profile":null,"selection_limit":null,"sound_choices":null,"facets":null,"total":0,"rows":[],"next_offset":null})));
         };
         if filter.ez_group.is_some() && !grouped {
             return Err(ApiError(StatusCode::CONFLICT, "EZ item groups are unavailable."));
         }
+        if filter.category.is_some_and(|category| !facets::supported(category, filter.subcategory, grouped)) {
+            return Err(ApiError(StatusCode::CONFLICT, "Native item categories are unavailable from the current publisher."));
+        }
         let mut rows = decode_rows(&raw)?;
+        let options = (!selection).then(|| facets::options(&rows, grouped));
         rows.retain(|row| {
-            filter.category.is_none_or(|category| row.category() == category)
+            filter.category.is_none_or(|category| facets::matches(row, category, filter.subcategory, filter.degree, filter.gender, grouped))
                 && filter.flag.is_none_or(|flag| row.flag(flag) == Some(true))
                 && filter.ez_group.is_none_or(|group| row.ez_group == Some(group))
                 && if numeric {
@@ -421,7 +419,8 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
             None => None,
         };
         Ok(Json(json!({"status":"ready","at":at,"fresh":fresh,"revision":expected,"total":total,
-            "edit_profile":edit_profile,"selection_limit":selection_limit,"sound_choices":sound_choices,"rows":page,"next_offset":next_offset})))
+            "edit_profile":edit_profile,"selection_limit":selection_limit,"sound_choices":sound_choices,"facets":options,
+            "rows":page,"next_offset":next_offset})))
     }).await
 }
 

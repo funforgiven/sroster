@@ -473,3 +473,81 @@ async fn bulk_selection_resolves_current_filtered_ranges_and_checks_publisher_su
     }).await.unwrap();
     assert_eq!(read("?selection=true&category=shields").await.0, 409);
 }
+
+#[tokio::test]
+async fn item_facets_use_current_native_types_and_codes_for_pages_and_selections() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 2;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1", [at - 1])?;
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app);
+    let revision = "a".repeat(64);
+    let row = |id, code, [tid1, tid2, tid3]: [u8; 3]| json!({"id":id,"name":"Native translated label","code":code,
+        "tid1":tid1,"tid2":tid2,"tid3":tid3,"level":111,"pick":true});
+    let rows = [
+        row(1, "ITEM_ETC_GOLD_01", [3, 5, 0]),
+        row(4, "ITEM_ETC_HP_POTION_01", [3, 1, 1]),
+        row(9, "ITEM_ETC_HP_SPOTION_01", [3, 1, 1]),
+        row(11, "ITEM_ETC_DIFFERENT_GLOW", [3, 3, 1]),
+        row(50, "ITEM_CH_BLADE_01_A", [1, 6, 3]),
+        row(70, "ITEM_CH_M_HEAVY_01_HA_A", [1, 3, 1]),
+        row(71, "ITEM_CH_W_HEAVY_01_HA_A", [1, 3, 1]),
+        row(72, "ITEM_EU_W_HEAVY_01_HA_A", [1, 3, 1]),
+        row(73, "ITEM_CH_W_HEAVY_10_HA_A", [1, 3, 1]),
+        row(74, "ITEM_FORT_FORTRESS_AXE_06", [1, 6, 16]),
+        row(76, "ITEM_CH_F_FRPVP_VOUCHER_A", [1, 7, 5]),
+        row(77, "ITEM_CH_F_TRADE_TRADER_01", [1, 7, 1]),
+        row(82, "ITEM_ETC_TRADE_CA_01", [3, 8, 1]),
+        row(83, "ITEM_ETC_TRADE_CA_05", [3, 8, 2]),
+        row(90, "ITEM_ETC_TELEPORT_HOLE_FLAME_71_80_LEVEL_1", [3, 12, 7]),
+        row(91, "ITEM_TALISMAN_WRECK_B_SERENITY_TEARS", [3, 12, 5]),
+        row(105, "ITEM_ETC_COS_HP_POTION_01", [3, 1, 4]),
+        row(123900, "ITEM_ETC_GOLDENGLOW", [3, 3, 1]),
+    ];
+    let publish = async |path: &str, value: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(value.to_string())).unwrap()).await.unwrap().status();
+    let report = |at, grouped| json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":"Hunt","bot_controls":true,"pick_rules_revision":revision,"pick_rules_edit":true,"pick_rules_ez":grouped});
+    let read = async |query: &str| {
+        let response = api.clone().oneshot(Request::get(format!("/api/characters/1/pick-rules{query}"))
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 48_000).await.unwrap()).unwrap();
+        (status, body)
+    };
+    assert_eq!(publish("/v1/report", report(at, false)).await, 204);
+    assert_eq!(publish("/v1/pick-rules", json!({"server":"Legion","name":"Blade","at":at,"revision":revision,"rows":rows})).await, 204);
+    assert_eq!(read("?category=weapons").await.1["total"], 2);
+    assert_eq!(read("?category=wearable").await.0, 409);
+    assert_eq!(read("").await.1["facets"]["degrees"], json!([]));
+    assert_eq!(publish("/v1/report", report(at + 1, true)).await, 204);
+    let (status, armor) = read("?category=wearable&subcategory=ch_heavy&degree=1&gender=female&flag=pick").await;
+    assert_eq!(status, 200);
+    assert_eq!(armor["total"], 1);
+    assert_eq!(armor["rows"][0]["id"], 71);
+    assert_eq!(armor["facets"]["degrees"], json!([1, 10]));
+    assert_eq!(armor["facets"]["genders"], json!(["male", "female"]));
+    assert_eq!(read("?category=wearable&subcategory=blade&degree=1").await.1["rows"][0]["id"], 50);
+    assert_eq!(read("?category=wearable&subcategory=blade&gender=male").await.1["total"], 0);
+    let gold = read("?category=gold&selection=true&sort=id&descending=true&range_start=1&range_end=123900").await.1;
+    assert_eq!(gold["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(gold["rows"][0]["id"], 123900);
+    assert_eq!(gold["rows"][1]["id"], 1);
+    assert_eq!(read("?category=potion&subcategory=hp").await.1["total"], 2);
+    assert_eq!(read("?category=potion&subcategory=grains").await.1["rows"][0]["id"], 9);
+    assert_eq!(read("?category=pet&subcategory=pet_potion").await.1["rows"][0]["id"], 105);
+    assert_eq!(read("?category=trade").await.1["total"], 2);
+    assert_eq!(read("?category=trade&subcategory=suit").await.1["rows"][0]["id"], 77);
+    assert_eq!(read("?category=forgotten_world").await.1["rows"][0]["id"], 90);
+    assert_eq!(read("?category=forgotten_world&subcategory=talisman").await.1["rows"][0]["id"], 91);
+    for query in ["?subcategory=hp", "?category=gold&degree=1", "?category=wearable&degree=31", "?category=pet&subcategory=blade"] {
+        assert_eq!(read(query).await.0, 400);
+    }
+}
