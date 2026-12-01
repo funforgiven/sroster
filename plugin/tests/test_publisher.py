@@ -3156,7 +3156,7 @@ class PublisherTests(unittest.TestCase):
         area["path"] = ""
         scope = self.plugin.event_scope(config, "Legion", "Blade", 17)
         self.plugin.active_game_frame = (scope, int(time.time()))
-        script = "walk,15,-8,0\nwait,300\nteleport,GATE_CH,GATE_WC\nwalk,-1,20,40,0\n"
+        script = "walk,15,-8,0\nwait,300\nteleport,GATE_JINSI_06x01-bldg2,GATE_CH\nwalk,-1,20,40,0\n"
 
         def assignment():
             return {"parameters": {"profile": "Default", "camp": "Field", "script_id": 1,

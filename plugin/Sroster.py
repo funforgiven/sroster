@@ -8989,7 +8989,7 @@ def training_script_bytes(script, quest=False):
         if operation == "wait" and len(args) == 1 and native_route_integer(args[0], 0, 2**32 - 1):
             continue
         if operation == "teleport" and len(args) == 2 and all(
-                valid_label(gate, 120) if quest else re.fullmatch(r"[A-Za-z0-9_]{1,80}", gate) for gate in args):
+                valid_label(gate, 120) if quest else re.fullmatch(r"[A-Za-z0-9_-]{1,120}", gate) for gate in args):
             continue
         if quest and valid_quest_script_step(operation, args):
             continue

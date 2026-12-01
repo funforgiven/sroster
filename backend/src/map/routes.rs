@@ -517,7 +517,7 @@ pub(crate) fn training_script(script: &str) -> Result<String> {
         let command = fields.next().expect("split yields a command").to_ascii_lowercase();
         let args: Vec<_> = fields.collect();
         if command == "teleport" && args.iter().any(|gate| {
-            gate.len() > 80 || !gate.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            gate.len() > 120 || !gate.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
         }) {
             return Err(unsupported());
         }

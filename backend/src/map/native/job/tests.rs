@@ -470,7 +470,7 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
         "version":1,"server":"Legion","locale":"vSRO","kind":"cave_teleports",
         "stations":[
             {"id":1,"code":"GATE_EVENT","name":"Cell entrance","crossings":[crossing]},
-            {"id":2,"code":"GATE_INNER","name":"Inner room","arrival":arrival,"boarding":boarding},
+            {"id":2,"code":"GATE_JINSI_06x01-bldg2","name":"Inner room","arrival":arrival,"boarding":boarding},
             {"id":3,"code":"GATE_OUT","name":"Outdoor gate","arrival":outdoor(6470.)}
         ],
         "links":[
@@ -503,9 +503,9 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
         {"kind":"walk","point":indoor(-24385.)},
         {"kind":"walk","point":approach},
         {"kind":"walk_on","source":{"code":"GATE_EVENT","name":"Ignored worker name"},
-         "destination":{"code":"GATE_INNER"},"approach":approach,"trigger":trigger,"arrival":arrival,"gold":999},
+         "destination":{"code":"GATE_JINSI_06x01-bldg2"},"approach":approach,"trigger":trigger,"arrival":arrival,"gold":999},
         {"kind":"walk","point":boarding},
-        {"kind":"teleport","source":{"code":"GATE_INNER"},"destination":{"code":"GATE_OUT"},"arrival":outdoor(6470.)},
+        {"kind":"teleport","source":{"code":"GATE_JINSI_06x01-bldg2"},"destination":{"code":"GATE_OUT"},"arrival":outdoor(6470.)},
         {"kind":"walk","point":outdoor(6475.)}
     ]});
     let reply = |body: Value| serde_json::from_value(json!({"status":"ready","inspection":body})).ok();
@@ -552,10 +552,10 @@ async fn walk_on_preview_checks_mixed_crossings_and_separates_legs_inside_one_ca
     let claimed = claim(&app, planner.clone()).await.unwrap().unwrap();
     let script = concat!("walk,32769,-24390,2,0\nwalk,32769,-24385,2,0\nwalk,32769,-24380,2,0\n",
         "walk,32769,-24379.5,2,0\nwait,3200\nwait,4300\nwalk,32769,-24350,2,0\n",
-        "walk,32769,-24348,2,0\nwait,5000\nteleport,GATE_INNER,GATE_OUT\nwait,5000\n",
+        "walk,32769,-24348,2,0\nwait,5000\nteleport,GATE_JINSI_06x01-bldg2,GATE_OUT\nwait,5000\n",
         "walk,6470,1095,0\nwalk,6475,1095,0");
     let metadata = json!({"approach_line":3,"entry_line":4,"arrival_line":7,
-        "source":"GATE_EVENT","destination":"GATE_INNER"});
+        "source":"GATE_EVENT","destination":"GATE_JINSI_06x01-bldg2"});
     let recorded = |script: &str, step: Value| serde_json::from_value(json!({
         "status":"ready","script":script,"walk_on_steps":[step]
     })).ok();
