@@ -1,0 +1,71 @@
+from pathlib import Path, PurePosixPath
+from struct import pack
+from tempfile import TemporaryDirectory
+import unittest
+
+from route_dungeon import decode_dungeon, read_dungeon
+from route_objects import ObjectCatalog
+
+
+def text(value):
+    raw = value.encode("cp949")
+    return pack("<I", len(raw)) + raw
+
+
+def block(name, floor, neighbor, *, collidable=False):
+    room = text(f"RES\\DUNGEON\\{name}.bsr") + text("방")
+    placement = pack("<I4fI6f", 0, floor * 20, floor * 300, 15, 0.5, 0, *([0.] * 6))
+    fog = bytes(20) + b"\x01" + bytes(16) + b"\x02" + bytes(28)
+    labels = text("") + pack("<II", 3, floor)
+    connectivity = pack("<4I", 1, neighbor, 1, neighbor)
+    objects = pack("<II", 1, int(collidable))
+    objects += text("Door") + text("RES\\DUNGEON\\door.bsr")
+    objects += pack("<9fI", 10, 20, 30, 0, 1, 0, 1, 2, 3, 2 if collidable else 4)
+    objects += bytes(8 if collidable else 12)
+    points = pack("<I", 1) + text("Light") + bytes(60)
+    return room + placement + fog + labels + connectivity + objects + points
+
+
+def definition(region):
+    info = pack("<I", 0) + text("Noname") + bytes(8) + pack("<H", region)
+    bounds_offset = 44 + len(info)
+    bounds = pack("<6f", 0, 0, -10, 100, 600, 200) + bytes(24)
+    block_offset = bounds_offset + len(bounds)
+    offsets = pack("<8I", block_offset, 0, 0, 0, 0, 0, 0, bounds_offset)
+    return b"JMXVDOF 0101" + offsets + info + bounds + pack("<I", 2) + (
+        block("Hall", 1, 1, collidable=True) + block("Stairs", 2, 0)
+    )
+
+
+class DungeonTests(unittest.TestCase):
+    def test_uses_enabled_client_paths_and_keeps_native_floors_and_collision(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            dungeon_dir = root / "Dungeon"
+            dungeon_dir.mkdir()
+            (dungeon_dir / "DungeonInfo.txt").write_bytes(
+                '//리젼ID\n0\t2\t"Dungeon\\Unused.dof"\n1\t1\t"Dungeon\\Main.dof"\n'.encode("cp949")
+            )
+            (dungeon_dir / "Main.dof").write_bytes(definition(32769))
+            (dungeon_dir / "Unused.dof").write_bytes(definition(32770))
+            catalog = ObjectCatalog(root)
+            dungeon = read_dungeon(catalog, -32767)
+            self.assertEqual(dungeon.region, 32769)
+            self.assertEqual(dungeon.bounds, ((0, -10, 0), (100, 200, 600)))
+            hall, stairs = dungeon.blocks
+            self.assertEqual(hall.asset, PurePosixPath("res/dungeon/hall.bsr"))
+            self.assertEqual(hall.position, (20, 15, 300))
+            self.assertEqual((hall.yaw, hall.room, hall.floor, hall.connected), (0.5, 3, 1, (1,)))
+            self.assertEqual(stairs.connected, (0,))
+            self.assertEqual(stairs.objects, ())
+            door, = hall.objects
+            self.assertEqual((door.position, door.rotation, door.scale), ((10, 30, 20), (0, 1, 0), (1, 3, 2)))
+            with self.assertRaisesRegex(ValueError, "no enabled native dungeon"):
+                read_dungeon(catalog, 32770)
+
+    def test_rejects_mismatched_native_region_and_a_truncated_block(self):
+        raw = definition(32769)
+        with self.assertRaisesRegex(ValueError, "header and enabled region disagree"):
+            decode_dungeon(raw, 32772)
+        with self.assertRaisesRegex(ValueError, "truncated native navigation data"):
+            decode_dungeon(raw[:-1], 32769)

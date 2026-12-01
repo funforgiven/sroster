@@ -528,6 +528,12 @@ The directed `teleportlink.txt` row must agree with phBot on the source, destina
 
 The worker and the API apply each direction’s eligibility to the current report. A transport pet or positive native transport cargo confirms presence. An explicit current pet list with no transport and every pet type known confirms absence. An absent or unclassified observation leaves the transport restriction unresolved. Unknown level also excludes level-gated links. Axum verifies script pairs and fares against the catalog, includes a reverse fare only for an eligible return edge, and cancels the result if the character’s level or observed transport state changes during calculation. [phBot Pets API](https://plugins.phbot.org/phbot-api/pets)
 
+### Native cave definition source
+
+For a private `Data.pk2` export, the cave inspector selects the asset named by the enabled `dungeon/dungeoninfo.txt` row. The native region is the table’s slot plus the cave bit `0x8000`. The `JMXVDOF 0101` file’s authored region must match. Unlisted, disabled and mismatched regions stay unavailable. The reader accepts signed and unsigned forms of the same region. It uses the same bounded, case-insensitive asset resolver as the outdoor collision reader.
+
+The reader preserves native dungeon bounds, each room block’s BSR reference, native position and yaw, the room and floor indices, and its explicit walking connections. It converts the file’s X/height/Y order to X/Y/height in native tenths. It keeps the roll, yaw, pitch and scale of props with collision bit `0x02`. Visual-only props, water, visibility lists and light or point data supply no walking connections. The separate AI lookup tables can use simplified meshes whose cell IDs differ from the original BMS. Building player routes still requires the collision geometry and supported transitions. [DOF layout](https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVDOF) · [vSRO point widths](https://www.elitepvpers.com/forum/sro-coding-corner/3854560-release-filestructure-jmxvdof-0101-a.html) · [AI navigation format](https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/AINavData)
+
 ## Recurring gameplay schedules
 
 Each occurrence checks current gameplay access, report freshness and the capability for its exact action. An all-owned schedule skips individually ineligible reporters. The schedule’s last count records how many commands it queued.

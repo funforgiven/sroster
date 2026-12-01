@@ -97,6 +97,14 @@ python backend/tools/import_outdoor_teleports.py --server Legion --catalog /path
 
 The API applies the character’s latest level and transport observations to link eligibility. For offline CLI previews, use `--teleports` with the generated file, supply `--level` if known, and pass `--without-job-transport` only when absence is confirmed. [Outdoor teleport catalog](docs/api.md#native-outdoor-teleport-catalog)
 
+To inspect the cave source, keep `dungeon/dungeoninfo.txt` and the referenced dungeon files in the same private Data export. The inspector resolves an enabled region and summarizes its rooms, directed connections and collision objects.
+
+```sh
+python backend/tools/route_dungeon.py /path/to/exported-Data 0x8001
+```
+
+Preserve the native paths and use the export for the exact server. The inspector requires the selected file’s authored region to agree with the enabled table entry. [Cave definition source](docs/api.md#native-cave-definition-source)
+
 ## Configure native item art
 
 With Pillow installed, import locally exported client textures using the matching phBot `Data` catalog and exact roster server name. Point `--source` to the texture directory relative to the catalog’s `items.icon` paths.

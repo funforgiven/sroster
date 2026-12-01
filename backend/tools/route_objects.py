@@ -193,11 +193,11 @@ def decode_mesh(raw):
 
 
 class ObjectCatalog:
-    def __init__(self, root, index):
+    def __init__(self, root, index=None):
         self.root = root.resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError("native client asset root must be a directory")
-        self.assets = read_index(index)
+        self.assets = read_index(index) if index is not None else {}
 
     @lru_cache(maxsize=256)
     def directory(self, path):
@@ -221,11 +221,14 @@ class ObjectCatalog:
                 raise ValueError("native asset reference leaves the configured root")
         return path
 
-    @lru_cache(maxsize=512)
     def mesh(self, asset):
         path = self.assets.get(asset)
         if path is None:
             raise FileNotFoundError(f"unknown native asset ID {asset}")
+        return self.mesh_reference(path)
+
+    @lru_cache(maxsize=512)
+    def mesh_reference(self, path):
         # An index entry names a resource or compound. A compound can name a
         # collision BSR, and a resource can name a collision BMS.
         if path.suffix == ".cpd":
