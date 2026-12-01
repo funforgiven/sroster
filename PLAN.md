@@ -405,6 +405,12 @@ The scoped telemetry stream now carries the focused reporter’s observed party 
 
 Adapter and API regressions cover spawned and unspawned members, an outdoor section boundary, absent sources, invalid and replayed observations, a party-only WebSocket update, clearing the last marker, and grant loss. In the final pass, watch a party member without a Sroster publisher move and leave range between full reports, measure the visible interval in both dashboards, and verify the Party toggle, roster duplicate suppression, cave transitions, group radar and grant revocation while the map remains open.
 
+#### Live Party member vitals — 2026-12-02
+
+The Party panel and compact Overview now use the scoped `party_members` list from the live telemetry stream. The publisher reuses the same roughly one-second `get_party()` sample used for party size and map markers. Members outside spawn range retain their available HP and MP without a position. The full panel uses the shared HP and MP bars. A confirmed empty list clears the rows. A missing or incomplete native read falls back to the regular social snapshot. [Native read and API](docs/api.md#live-measurements)
+
+Written checks cover HP-only updates with unchanged positions and report time, observed zero, an unspawned member, empty and unavailable lists, invalid and replayed uploads, and an open stream after friend revocation. In the final pass, compare the six live bars and one unspawned party member with phBot, time a natural HP or MP change against SROverseer’s observed interval, and exercise a departure, a new report anchor, session and grant changes, and a member’s saved-list menu remaining open while the roster changes. Verify the Party table at desktop and phone widths.
+
 #### Live phBot Console lines — 2026-12-02
 
 The publisher tails qualified, complete phBot lines about once a second after the server advertises the dedicated upload. A separate cursor starts at the last full report’s file checkpoint, and Gold History retains its full-report cursor. Schema 114 records each accepted batch ID so a lost acknowledgement or a newer report anchor cannot duplicate the rows. The open Console reads the same filtered, access-checked API every 1.5 seconds when native categories are enabled. [Console contract and native source](docs/api.md#phbot-console-log)

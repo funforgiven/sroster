@@ -101,7 +101,7 @@ class PublisherTests(unittest.TestCase):
             thread.return_value.is_alive.return_value = False
             publisher.tick(self.config, 1)
             upload = thread.call_args.kwargs["args"][1]
-            self.assertEqual({key: value for key, value in upload.items() if key not in ("values", "observed_at")}, {
+            self.assertEqual({key: value for key, value in upload.items() if key not in ("values", "observed_at", "party_members")}, {
                 "server": "Legion", "name": "Blade", "at": 50,
                 "game_session": plugin.game_session_id(plugin.game_epoch),
                 "sequence": 1, "teleport": 0, "position": native, "party": [],
@@ -158,11 +158,11 @@ class PublisherTests(unittest.TestCase):
         plugin.last_confirmed_game_frame = plugin.active_game_frame = (scope, 50)
         publisher = plugin.LiveMeasurementPublisher()
         observer = {"region": 25000, "x": 6527.9, "y": 1095, "z": 10}
-        scout = {"name": "Scout", "player_id": 22, "x": 6528, "y": 1095}
+        scout = {"name": "Scout", "player_id": 22, "x": 6528, "y": 1095, "hp_percent": 10, "mp_percent": 8}
         members = {
             1: {"name": "Blade", "player_id": 11, "x": 6527.9, "y": 1095},
             2: scout,
-            3: {"name": "Unspawned", "player_id": 0, "x": 6529, "y": 1095},
+            3: {"name": "Unspawned", "player_id": 0, "x": 6529, "y": 1095, "hp_percent": 0, "mp_percent": 9},
             4: {"name": "Unplaced", "player_id": 44, "region": 0, "x": 6530, "y": 1095},
         }
         plugin.get_party.return_value = members
@@ -174,17 +174,38 @@ class PublisherTests(unittest.TestCase):
             body = thread.call_args.kwargs["args"][1]
             self.assertEqual(body["party"], [{"name": "Scout", "region": 25001, "x": 6528, "y": 1095}])
             self.assertEqual(body["values"]["party_size"], 4)
+            roster = {row["name"]: row for row in body["party_members"]}
+            self.assertEqual(roster["Scout"]["hp"], 10)
+            self.assertEqual(roster["Scout"]["mp"], 8)
+            self.assertEqual(roster["Scout"]["position"]["region"], 25001)
+            self.assertEqual(roster["Unspawned"]["hp"], 0)
+            self.assertEqual(roster["Unspawned"]["mp"], 9)
+            self.assertIsNone(roster["Unspawned"]["position"])
+            self.assertNotIn("player_id", roster["Scout"])
             scout["x"] += 2
             publisher.tick(self.config, 1.5)
             thread.assert_called_once()
             publisher.tick(self.config, 2)
             self.assertEqual(thread.call_args.kwargs["args"][1]["party"][0]["x"], 6530)
-            scout["player_id"] = 0
+            scout["hp_percent"] = 4
             publisher.tick(self.config, 3)
-            self.assertEqual(thread.call_args.kwargs["args"][1]["party"], [])
-            plugin.get_party.return_value = None
+            self.assertEqual(thread.call_count, 3)
+            updated = thread.call_args.kwargs["args"][1]
+            self.assertEqual(updated["party_members"][1]["hp"], 4)
+            self.assertEqual(updated["at"], 50)
+            scout["player_id"] = 0
             publisher.tick(self.config, 4)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["party"], [])
+            plugin.get_party.return_value = {}
+            publisher.tick(self.config, 5)
+            self.assertEqual(thread.call_args.kwargs["args"][1]["party_members"], [])
+            plugin.get_party.return_value = None
+            publisher.tick(self.config, 6)
             self.assertNotIn("party", thread.call_args.kwargs["args"][1])
+            self.assertNotIn("party_members", thread.call_args.kwargs["args"][1])
+            plugin.get_party.return_value = {**members, 5: {"hp_percent": 3}}
+            publisher.tick(self.config, 7)
+            self.assertNotIn("party_members", thread.call_args.kwargs["args"][1])
 
     def test_live_inventory_sends_complete_native_changes_while_vitals_retries(self):
         plugin = self.plugin

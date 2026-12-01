@@ -1,27 +1,18 @@
-import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { ChevronRight } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { api } from "./lib/api";
+import { api, ApiError } from "./lib/api";
+import { LiveMeasurementsContext, type PartyMember } from "./lib/live-measurements";
 import { useLocale } from "./lib/locale";
 import { taxiObservationAge, taxiTimeLabel } from "./lib/taxi-time";
 import { display } from "./measurements";
 
 type Member = { name: string; level: number | null };
 type Position = { region: number | null; x: number; y: number; estimated?: boolean };
-type PartyMember = Member & {
-  guild: string | null;
-  hp: number | null;
-  mp: number | null;
-  leader: boolean | null;
-  nearby: boolean | null;
-  position: Position | null;
-  zone?: string;
-  distance?: number;
-};
 type GuildRole = "master" | "staff" | "member";
 const guildRoles: Record<GuildRole, string> = { master: "Master", staff: "Staff", member: "Member" };
 type GuildMember = Member & {
@@ -196,6 +187,15 @@ function percent(value: number | null) {
   return value == null ? "—" : `${value * 10}%`;
 }
 
+function PartyVital({ kind, decile }: { kind: "hp" | "mp"; decile: number | null }) {
+  if (decile == null) return "—";
+  const value = percent(decile);
+  return <div className="min-w-16 tabular-nums">
+    {value}
+    <div className="vital-bar" data-vital={kind} aria-hidden="true"><span style={{ width: value }} /></div>
+  </div>;
+}
+
 function partyLocation(row: PartyMember, locale: string) {
   const position = row.position;
   if (position == null) return row.nearby === false ? "No nearby spawn reported" : "—";
@@ -214,12 +214,16 @@ export function PartyRoster({ id, compact = false, reportedCount, memberActions 
   const result = useSocial(id);
   const locale = useLocale();
   const frame = result.data;
-  const rows = frame?.observations?.party;
+  const liveFrame = useContext(LiveMeasurementsContext).get(Number(id));
+  const denied = result.error instanceof ApiError && [401, 403, 404].includes(result.error.status);
+  const liveRows = denied ? undefined : liveFrame?.party_members;
+  const rows = liveRows ?? frame?.observations?.party;
+  const showingLive = liveRows !== undefined;
   return <section className="panel">
     <h2>Party</h2>
-    <SocialStatus result={result} />
+    {showingLive ? <p className="muted">Observed live</p> : <SocialStatus result={result} />}
     {!result.error && rows == null && reportedCount != null && <p>Reported party size · {reportedCount}</p>}
-    {!result.error && frame?.at != null && (
+    {(showingLive || (!result.error && frame?.at != null)) && (
       rows == null ? <p>Party information unavailable for this observation.</p>
       : rows.length === 0 ? <p>No party members reported.</p>
       : compact ? <ul>{rows.map((row) => <li key={row.name}>
@@ -229,11 +233,11 @@ export function PartyRoster({ id, compact = false, reportedCount, memberActions 
       : <RosterTable rows={rows} columns={[
         { label: "Level", value: (row) => display(row.level) },
         { label: "Guild", value: (row) => display(row.guild) },
-        { label: "HP", value: (row) => percent(row.hp) },
-        { label: "MP", value: (row) => percent(row.mp) },
+        { label: "HP", value: (row) => <PartyVital kind="hp" decile={row.hp} /> },
+        { label: "MP", value: (row) => <PartyVital kind="mp" decile={row.mp} /> },
         { label: "Party role", value: (row) => row.leader ? "Leader" : row.leader === false ? "Member" : "—" },
         { label: "Location", value: (row) => partyLocation(row, locale) },
-        ...(frame.fresh && memberActions ? [{
+        ...((showingLive || frame?.fresh) && memberActions ? [{
           label: "Actions", value: (row: PartyMember) => memberActions(row.name),
         }] : []),
       ]} />

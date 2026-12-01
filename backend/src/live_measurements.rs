@@ -3,7 +3,7 @@ use crate::{
     db::{ApiError, App, Result},
     map::Marker,
     roster::{ONLINE_SECONDS, VISIBLE},
-    social::valid_session,
+    social::{PartyMember, valid_party_members, valid_session},
     telemetry::{REPORT_CLOCK_SKEW, ReportTarget, installation_hash, label},
 };
 use axum::{
@@ -46,6 +46,7 @@ pub struct Upload {
     observed_at: Option<i64>,
     position: Option<Point>,
     party: Option<Vec<Marker>>,
+    party_members: Option<Vec<PartyMember>>,
     #[serde(default)]
     values: Map<String, Value>,
 }
@@ -75,6 +76,7 @@ struct Sample {
     received: Instant,
     point: Option<Point>,
     party: Option<Vec<Marker>>,
+    party_members: Option<Vec<PartyMember>>,
     values: Map<String, Value>,
 }
 
@@ -89,6 +91,7 @@ impl Sample {
             self.observed_at = None;
             self.point = None;
             self.party = None;
+            self.party_members = None;
             self.values.clear();
         }
         age < SEQUENCE_AGE
@@ -108,6 +111,8 @@ struct Frame {
     position: Option<Position>,
     #[serde(skip_serializing_if = "Option::is_none")]
     party: Option<Vec<Marker>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    party_members: Option<Vec<PartyMember>>,
     values: Map<String, Value>,
 }
 
@@ -155,6 +160,7 @@ impl Measurements {
                 || previous.teleport != sample.teleport
                 || previous.point != sample.point
                 || previous.party != sample.party
+                || previous.party_members != sample.party_members
                 || previous.values != sample.values
         });
         latest.insert(id, sample);
@@ -189,7 +195,7 @@ impl Measurements {
 
     fn snapshot(&self, db: &Connection, viewer: i64, server: Option<&str>) -> Result<Vec<Frame>> {
         self.scoped(db, viewer, server, |id, sample| Some(Frame {
-            id, values: sample.values.clone(), party: sample.party.clone(),
+            id, values: sample.values.clone(), party: sample.party.clone(), party_members: sample.party_members.clone(),
             position: sample.point.map(|point| Position {
                 point, motion: format!("{}:{}", sample.reporter.session, sample.teleport),
             }),
@@ -244,9 +250,11 @@ pub async fn ingest(
     let hash = installation_hash(&headers)?;
     let point = upload.position;
     let values = values(upload.values);
-    if !valid_session(&upload.game_session) || (point.is_none() && values.is_empty() && upload.party.is_none())
+    if !valid_session(&upload.game_session)
+        || (point.is_none() && values.is_empty() && upload.party.is_none() && upload.party_members.is_none())
         || point.is_some_and(|p| p.region == 0 || [p.x, p.y, p.z].into_iter().any(|n| n.abs() > 1_000_000.0))
         || upload.party.as_deref().is_some_and(|party| !valid_party(party, &upload.target.name))
+        || !valid_party_members(&upload.party_members)
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid live measurements."));
     }
@@ -265,7 +273,7 @@ pub async fn ingest(
                 (1..=ONLINE_SECONDS).contains(&at.saturating_sub(upload.target.at))
                     && at.abs_diff(chrono::Utc::now().timestamp()) <= REPORT_CLOCK_SKEW as u64
             }), sequence: upload.sequence, teleport: upload.teleport,
-            received: Instant::now(), point, party: upload.party, values,
+            received: Instant::now(), point, party: upload.party, party_members: upload.party_members, values,
         });
         Ok(())
     }).await?;

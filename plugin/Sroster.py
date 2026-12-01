@@ -1774,6 +1774,11 @@ def party_member(native, me, zones):
     return result
 
 
+def party_roster(native, observer):
+    zones = {}
+    return social_rows(native, 32, lambda row: party_member(row, observer, zones))
+
+
 def guild_member(native, zones):
     online = social_flag(native.get("online"))
     raw_region = native.get("region")
@@ -1893,7 +1898,7 @@ def social_snapshot(me, party, native_players=UNREAD_PLAYERS, *, player_source="
     academy = optional_read("get_academy")
     zones = {}
     observations = {
-        "party": social_rows(party, 32, lambda row: party_member(row, me, zones)),
+        "party": party_roster(party, me),
         "guild": social_rows(guild, 256, lambda row: guild_member(row, zones)),
         "guild_union": social_rows(union, 64, lambda row: {
             "level": social_int(row.get("level"), 1, 255), "count": social_int(row.get("count"), 0, 65535),
@@ -8925,6 +8930,7 @@ class LiveMeasurementPublisher:
         self.next_detail = 0
         self.details = {}
         self.party = None
+        self.party_members = None
         self.inventory = None
         self.inventory_worker = None
         self.last_inventory = None
@@ -8968,6 +8974,9 @@ class LiveMeasurementPublisher:
             party = optional_read("get_party")
             self.details = self.read_details(me["name"], bag, party)
             observer = me if position is None else dict(me, region=region, x=position[1], y=position[2])
+            rows = party_roster(party, observer)
+            # An incomplete list cannot confirm that a previously shown member left.
+            self.party_members = rows if rows is not None and len(rows) == len(party) else None
             markers = map_actor_layers(observer, party, None)["party"] if region else None
             self.party = None if markers is None else sorted(
                 (marker for marker in markers if marker["region"]), key=lambda marker: marker["name"].casefold(),
@@ -8998,9 +9007,9 @@ class LiveMeasurementPublisher:
         values.update(self.details)
         if session_event_scope == scope and "started_at" in session_events:
             values["session_events"] = session_events.copy()
-        if position is None and not values and self.party is None:
+        if position is None and not values and self.party is None and self.party_members is None:
             return
-        identity = confirmed, session, gold_location_epoch, position, values, self.party
+        identity = confirmed, session, gold_location_epoch, position, values, self.party, self.party_members
         if identity == self.last and now < self.next_refresh:
             return
         self.last = identity
@@ -9012,6 +9021,8 @@ class LiveMeasurementPublisher:
             body["position"] = dict(zip(("region", "x", "y", "z"), position))
         if self.party is not None:
             body["party"] = self.party
+        if self.party_members is not None:
+            body["party_members"] = self.party_members
         self.worker = threading.Thread(target=self.send, args=(config, body, scope[-1]), daemon=True)
         self.worker.start()
 

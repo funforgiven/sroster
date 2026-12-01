@@ -9,7 +9,7 @@ use crate::{auth, db::{ApiError, App, Result}, roster::VISIBLE, telemetry::{Repo
 
 const VSRO_LOCALE: u8 = 22;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Position {
     region: Option<u16>,
@@ -19,9 +19,9 @@ struct Position {
     estimated: Option<bool>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct PartyMember {
+pub(crate) struct PartyMember {
     name: String,
     guild: Option<String>,
     level: Option<u8>,
@@ -231,18 +231,11 @@ impl Observations {
                     && rows.iter().any(|member| member.name == reporter)
                     && rows.iter().filter(|member| member.member_class == Some(0)).count() == 1
             });
-        self.game_locale != Some(0) && valid_roster(&self.party, 32, |m| m.name.as_str(), |m| {
-            let has_region = m.position.as_ref().and_then(|p| p.region).is_some_and(|region| region > 0);
-            m.guild.as_deref().is_none_or(|guild| label(guild,120))
-                && m.hp.is_none_or(|hp| hp <= 10) && m.mp.is_none_or(|mp| mp <= 10)
-                && m.position.as_ref().is_none_or(|p| m.nearby == Some(true)
-                    && p.estimated.is_none() && p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0)
-                && m.zone.as_deref().is_none_or(|zone| has_region && label(zone, 120))
-                && m.distance.is_none_or(|distance| has_region && (0.0..=3_000_000.0).contains(&distance))
-        }) && valid_roster(&self.guild, 256, |m| m.name.as_str(), |m| {
-            m.role.is_none() && m.authorities.is_none() && (m.region.is_none() || m.online == Some(true))
-                && m.zone.as_deref().is_none_or(|zone| m.region.is_some_and(|region| region > 0) && label(zone, 120))
-        })
+        self.game_locale != Some(0) && valid_party_members(&self.party)
+            && valid_roster(&self.guild, 256, |m| m.name.as_str(), |m| {
+                m.role.is_none() && m.authorities.is_none() && (m.region.is_none() || m.online == Some(true))
+                    && m.zone.as_deref().is_none_or(|zone| m.region.is_some_and(|region| region > 0) && label(zone, 120))
+            })
             && valid_guild_ranks
             && valid_roster(&self.guild_union, 64, |g| g.name.as_str(), |g| g.master.as_deref().is_none_or(|name| label(name,120)))
             && valid_roster(&self.academy, 64, |m| m.name.as_str(), |m| m.role.is_none())
@@ -293,6 +286,18 @@ fn valid_roster<T>(
     rows.as_ref().is_none_or(|rows| rows.len() <= limit && rows.iter().all(|row| {
         label(name(row),120) && names.insert(name(row).to_lowercase()) && fields(row)
     }))
+}
+
+pub(crate) fn valid_party_members(rows: &Option<Vec<PartyMember>>) -> bool {
+    valid_roster(rows, 32, |m| m.name.as_str(), |m| {
+        let has_region = m.position.as_ref().and_then(|p| p.region).is_some_and(|region| region > 0);
+        m.guild.as_deref().is_none_or(|guild| label(guild,120))
+            && m.hp.is_none_or(|hp| hp <= 10) && m.mp.is_none_or(|mp| mp <= 10)
+            && m.position.as_ref().is_none_or(|p| m.nearby == Some(true)
+                && p.estimated.is_none() && p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0)
+            && m.zone.as_deref().is_none_or(|zone| has_region && label(zone, 120))
+            && m.distance.is_none_or(|distance| has_region && (0.0..=3_000_000.0).contains(&distance))
+    })
 }
 
 pub(crate) fn valid_session(value: &str) -> bool {

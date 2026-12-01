@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { inMapArea, itineraryArea, itineraryRegion, outdoorRegion, panOffset, routePointArea, routeTerrainAnchor, terrainMatches,
   walkingDestinationRegion, wheelDeltaY, wheelZoom } from "../src/lib/map-coordinates.ts";
 import { interpolatePosition, type LivePosition } from "../src/lib/map-positions.ts";
-import { shareLiveFrames, withLiveMeasurements } from "../src/lib/live-measurements.ts";
+import { shareLiveFrames, withLiveMeasurements, type LiveFrame } from "../src/lib/live-measurements.ts";
 
 test("equal WebSocket frames keep stable references while a missing character is removed", () => {
   const frame = { id: 1, position: { region: 25000, x: 15, y: 4, z: 0, motion: "current:0" }, values: { hp: 62 } };
@@ -13,6 +13,23 @@ test("equal WebSocket frames keep stable references while a missing character is
   assert.notEqual(next, previous);
   assert.equal(next.get(1)?.position, frame.position);
   assert.equal(shareLiveFrames(next, new Map()).size, 0);
+});
+
+test("party member telemetry updates independently of map position and preserves an observed empty list", () => {
+  const scout = { name: "Scout", level: 80, guild: null, hp: 7, mp: 4, leader: null, nearby: true, position: null };
+  const frame: LiveFrame = {
+    id: 1, position: null, values: {}, party: [{ name: "Scout", region: 25000, x: 15, y: 4 }],
+    party_members: [scout],
+  };
+  const initial = new Map([[1, frame]]);
+  const update: LiveFrame = { ...structuredClone(frame), party_members: [{ ...scout, hp: 0 }] };
+  const next = shareLiveFrames(initial, new Map([[1, update]]));
+  assert.equal(next.get(1)?.party_members?.[0].hp, 0);
+  assert.equal(next.get(1)?.party, frame.party);
+  const cleared = shareLiveFrames(next, new Map([[1, { ...update, party_members: [] }]]));
+  assert.deepEqual(cleared.get(1)?.party_members, []);
+  delete update.party_members;
+  assert.equal(shareLiveFrames(cleared, new Map([[1, update]])).get(1)?.party_members, undefined);
 });
 
 test("terrain stays visible for the same qualified floor and changes on a different floor or server", () => {

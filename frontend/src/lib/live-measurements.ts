@@ -9,10 +9,23 @@ export type LivePosition = {
   z: number;
   motion: string;
 };
+export type PartyMember = {
+  name: string;
+  level: number | null;
+  guild: string | null;
+  hp: number | null;
+  mp: number | null;
+  leader: boolean | null;
+  nearby: boolean | null;
+  position: { region: number | null; x: number; y: number } | null;
+  zone?: string;
+  distance?: number;
+};
 export type LiveFrame = {
   id: number;
   position: LivePosition | null;
   party?: { name: string; region: number; x: number; y: number }[];
+  party_members?: PartyMember[];
   values: Partial<Pick<Character, "level" | "hp" | "hp_max" | "native_sp" | "session_events">>
     & Record<string, Measurement | undefined>;
 };
