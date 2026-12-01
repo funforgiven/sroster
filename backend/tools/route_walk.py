@@ -235,16 +235,33 @@ class WalkingSection:
             objects.update(self.section.cells[tile[0]].objects)
         if self.unavailable.intersection(objects):
             return "unavailable"
+        height_at = lambda at: self.height_on(face, interpolate(start, end, at))
+        return self.edge_clearance(objects, face.placement, start, end, height_at)
+
+    def handoff_leg(self, placement, start, end):
+        """Check blocking edges over a short native seam between two surfaces."""
+        objects = {placement} if placement is not None else set()
+        for lo, hi in grid_intervals(start[:2], end[:2]):
+            tile = self.section.tile(*interpolate(start[:2], end[:2], (lo + hi) / 2))
+            if tile is not None:
+                objects.update(self.section.cells[tile[0]].objects)
+        if self.unavailable.intersection(objects):
+            return "unavailable"
+        height_at = lambda at: start[2] + (end[2] - start[2]) * at
+        return self.edge_clearance(objects, placement, start[:2], end[:2], height_at)
+
+    def edge_clearance(self, objects, placement, start, end, height_at):
         for index in objects:
-            if (obj := self.objects.get(index)) is not None and self.wall_crossed(obj, index, face, start, end):
+            if (obj := self.objects.get(index)) is not None and self.wall_crossed(
+                    obj, index == placement, start, end, height_at):
                 return "blocked"
         return "walkable"
 
-    def wall_crossed(self, obj, index, face, start, end):
+    def wall_crossed(self, obj, standing_on, start, end, height_at):
         for edges, outline in ((obj.mesh.outline, True), (obj.mesh.inline, False)):
             for edge in edges:
                 flags = edge.flags
-                if outline and face.placement != index:
+                if outline and not standing_on:
                     flags &= ~UNDERPASS
                 if not flags & (BLOCK_SOURCE_TO_TARGET | BLOCK_TARGET_TO_SOURCE | UNDERPASS | UNRESOLVED_EDGE_FLAGS):
                     continue
@@ -253,7 +270,7 @@ class WalkingSection:
                 if crossing is None:
                     continue
                 at, edge_at, side = crossing
-                foot = self.height_on(face, interpolate(start, end, at))
+                foot = height_at(at)
                 if foot is None or abs(interpolate(a, b, edge_at)[2] - foot) > WALL_HEIGHT_BAND:
                     continue
                 leaving = edge_leaves_triangle((a, b), obj.triangle(edge.cells[0]), side)
