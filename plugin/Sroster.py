@@ -735,6 +735,8 @@ PARTY_MODES = {
                          ("LeaveIfLeaderIsInTrainingArea", "training_area")),
 }
 PARTY_MATCHING_LEVELS = ("party.matchingStartLvl", "party.matchingEndLvl")
+# Legion's native profiles use 3 for sharing both experience and items.
+PARTY_VSRO_DISTRIBUTIONS = {3: "exp_share_items_share"}
 # The matching vSRO profile and reference panel identify this value. Other ordinals need native fixtures.
 UNION_PARTY_VSRO_DISTRIBUTIONS = {0: "exp_free_items_random"}
 
@@ -879,6 +881,10 @@ def party_fields(profile):
     native = profile_section(profile, PARTY_SECTIONS["party"])
     if isinstance(native, dict):
         values.update(native_option_modes(native, PARTY_MODES))
+        distribution = native.get("PartyInviteType")
+        if type(distribution) is int:
+            label = PARTY_VSRO_DISTRIBUTIONS.get(distribution) if optional_read("get_locale") == VSRO else None
+            values["party.distribution"] = label or "unrecognized"
         password = native.get("Password")
         if "party.Require Password" in values and isinstance(password, str):
             values["party.password_status"] = "configured" if password else "missing"
@@ -1135,7 +1141,7 @@ def edit_academy(saved, current, changes):
 
 def edit_party(saved, current, changes):
     if (not isinstance(changes, dict) or not changes or not changes.keys() <= current.keys()
-            or {"union.distribution", "party.password_status"}.intersection(changes)):
+            or {"party.distribution", "union.distribution", "party.password_status"}.intersection(changes)):
         return None
     if changes.get("party.Require Password") is True and current.get("party.password_status") != "configured":
         return None

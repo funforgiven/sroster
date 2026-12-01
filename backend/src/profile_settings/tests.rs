@@ -863,7 +863,7 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
                 "profile":"Hunt","expected_revision":revision,"changes":changes,
             }}).to_string())).unwrap()).await.unwrap().status()
     };
-    let keys = ["party.accept_mode","party.leave_mode","party.Accept Delay","party.AutoAcceptParty",
+    let keys = ["party.accept_mode","party.leave_mode","party.Accept Delay","party.AutoAcceptParty","party.distribution",
         "party.InviteList","party.Party Leader Names","party.Matching Player Name","party.MatchingTitle",
         "party.Matching Join Title","party.matchingStartLvl","party.matchingEndLvl","party.DoNotRemoveMatching",
         "party.PartySelectOnSpawn","party.Block Players","party.Accept FGW","party.Require Password","party.password_status",
@@ -881,7 +881,7 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
     let newer = "b".repeat(64);
     let mut values = json!({
         "party.accept_mode":"conflict","party.leave_mode":"unlisted_leader","party.Accept Delay":0,
-        "party.AutoAcceptParty":false,
+        "party.AutoAcceptParty":false,"party.distribution":"exp_share_items_share",
         "party.InviteList":["^(Cleric|Bard)$","^Leader$"],"party.Party Leader Names":["Leader"],
         "party.Matching Player Name":"","party.MatchingTitle":"Listing","party.Matching Join Title":"Other group",
         "party.matchingStartLvl":1,"party.matchingEndLvl":140,"party.DoNotRemoveMatching":false,
@@ -903,11 +903,13 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         .header("cookie", format!("sroster_session={friend}"))
         .body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(reply.status(), 200);
-    let read: Value = serde_json::from_slice(&to_bytes(reply.into_body(), 8192).await.unwrap()).unwrap();
+    let read: Value = serde_json::from_slice(&to_bytes(reply.into_body(), 16384).await.unwrap()).unwrap();
     assert_eq!(read["values"], values);
-    let distribution = read["fields"].as_array().unwrap().iter()
-        .find(|field| field["key"] == "union.distribution").unwrap();
-    assert!(distribution["choices"].as_array().unwrap().iter().all(|choice| choice["read_only"] == true));
+    for key in ["party.distribution", "union.distribution"] {
+        let distribution = read["fields"].as_array().unwrap().iter()
+            .find(|field| field["key"] == key).unwrap();
+        assert!(distribution["choices"].as_array().unwrap().iter().all(|choice| choice["read_only"] == true));
+    }
     let exchange = read["fields"].as_array().unwrap().iter()
         .find(|field| field["key"] == "party.Taxi Exchange Message").unwrap();
     assert_eq!(exchange["section"], "Taxi Options");
@@ -930,6 +932,7 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
         Ok(())
     }).await.unwrap();
     for change in [json!({"party.accept_mode":"unset"}), json!({"party.Matching Player Name":"Bard | Cleric"}),
+        json!({"party.distribution":"exp_share_items_share"}), json!({"party.distribution":"unrecognized"}),
         json!({"union.distribution":"unrecognized"}), json!({"union.distribution":1}),
         json!({"party.Accept Delay":3601}), json!({"party.matchingEndLvl":0}),
         json!({"party.MatchingTitle":"A\nB"}), json!({"party.Matching Join Title":"🚀".repeat(33)}),
@@ -962,6 +965,7 @@ async fn party_settings_require_current_grant_and_frame_and_protect_native_rules
     let receipt: Value = serde_json::from_slice(&to_bytes(claim.into_body(), 4096).await.unwrap()).unwrap();
     assert!(receipt["command"].is_null());
     values["party.password_status"] = json!("configured");
+    values["party.distribution"] = json!("unrecognized");
     changes["party.Require Password"] = json!(true);
     assert_eq!(send("/v1/party", frame(at + 1, &newer, values)).await.status(), 204);
     assert_eq!(queue(&newer, changes.clone()).await, 202);

@@ -2600,6 +2600,25 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(self.plugin.edit_party(incomplete, incomplete_fields, {"party.matchingStartLvl": 5}))
         self.assertIsNotNone(self.plugin.edit_party(incomplete, incomplete_fields, {"party.MatchingTitle": "Updated"}))
 
+    def test_party_type_reads_only_the_verified_locale_and_preserves_the_native_value(self):
+        native = {"Party": {"PartyInviteType": 3, "PartyAllowInvite": False}}
+        with patch.object(self.plugin.phBot, "get_locale", create=True, return_value=self.plugin.VSRO):
+            current = self.plugin.party_fields(native)
+            self.assertEqual(current, {"party.distribution": "exp_share_items_share", "party.PartyAllowInvite": False})
+            for code in (0, 1, 2, 4, 7):
+                unknown = {"Party": {**native["Party"], "PartyInviteType": code}}
+                fields = self.plugin.party_fields(unknown)
+                self.assertEqual(fields["party.distribution"], "unrecognized")
+                self.assertIsNone(self.plugin.edit_party(unknown, fields, {"party.distribution": "exp_share_items_share"}))
+                desired, updated = self.plugin.edit_party(unknown, fields, {"party.PartyAllowInvite": True})
+                self.assertEqual(desired, {**fields, "party.PartyAllowInvite": True})
+                self.assertEqual(updated["Party"], {"PartyInviteType": code, "PartyAllowInvite": True})
+            for value in (None, False, "3"):
+                self.assertIsNone(self.plugin.party_fields({"Party": {"PartyInviteType": value}}))
+            self.assertIsNone(self.plugin.party_fields({"Party": {}}))
+        with patch.object(self.plugin.phBot, "get_locale", create=True, return_value=0):
+            self.assertEqual(self.plugin.party_fields(native)["party.distribution"], "unrecognized")
+
     def test_union_party_settings_publish_and_keep_lists_independent(self):
         native = {"Party": {"InviteList": ["^Leader$"]}, "Union Party": {
             "AcceptUnionPartyInvites": False, "AutoUnionPartyInvite": True, "UnionPartyType": 7,
