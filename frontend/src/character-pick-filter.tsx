@@ -40,12 +40,12 @@ export default function CharacterPickFilter({ canEditRules, canEditGold, ...sett
         </Button>
       ))}
     </div>}
-    {showsItems && <PickRuleTable key={`${settings.id}:${canEditRules}`} {...settings} canWrite={canEditRules} />}
-    {showsEz && <EzPickFilter key={`${settings.id}:${canEditRules}`} {...settings} canWrite={canEditRules} />}
-    <SavedProfileSettings key={`${settings.id}:${settings.canWrite}`} {...settings}
+    {showsItems && <PickRuleTable key={`items:${settings.id}:${canEditRules}`} {...settings} canWrite={canEditRules} />}
+    {showsEz && <EzPickFilter key={`ez:${settings.id}:${canEditRules}`} {...settings} canWrite={canEditRules} />}
+    <SavedProfileSettings key={`settings:${settings.id}:${settings.canWrite}`} {...settings}
       panel="pick_filter" section={storesGold || showsItems || showsEz ? "Options" : active.section}
       visible={!storesGold && !showsItems && !showsEz} />
-    <SavedProfileSettings key={`${settings.id}:${canEditGold}`} {...settings} canWrite={canEditGold}
+    <SavedProfileSettings key={`gold:${settings.id}:${canEditGold}`} {...settings} canWrite={canEditGold}
       panel="town" section="Gold storage" visible={storesGold} />
   </div>;
 }
