@@ -4,14 +4,13 @@ import io
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from PIL import Image
-
-
 DDJ_HEADER = b"JMXVDDJ 1000"
 MAX_DDJ_BYTES = 2 * 1024 * 1024
 
 
 def png_from_ddj(source, *, max_edge, max_bytes, square=False):
+    from PIL import Image
+
     with source.open("rb") as stream:
         raw = stream.read(MAX_DDJ_BYTES + 1)
     if len(raw) > MAX_DDJ_BYTES or not raw.startswith(DDJ_HEADER) or raw[20:24] != b"DDS ":

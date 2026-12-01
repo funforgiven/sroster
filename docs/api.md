@@ -476,6 +476,13 @@ For vSRO fare lookup, map the exact server to its filename in phBot’s local `D
 
 When `get_teleport_data(destination,source)` resolves exactly the swapped IDs and the catalog has a unique fare for that direction, the publisher includes the return price. The optional `reverse_teleport_gold` array has one number or null per outbound `teleport_fares` entry. A return price requires a valid outbound entry at the same index. The receiver stores it as `reverse_gold` on that leg’s fare and includes it in calculation and library previews. An absent field leaves the return direction unverified. The matched Legion catalog contains no field for cargo eligibility, so these quotes establish link direction and fare. [phBot Teleport API](https://plugins.phbot.org/phbot-api/teleport)
 
+### Job route ferry source
+
+The local vSRO importer writes a version 1 manifest with the exact `server`, `locale: "vSRO"`, `stations` and directed `links`. A station has a native `id`, `model`, case-sensitive script `code`, phBot display `name`, and distinct `boarding` and `arrival` points in the existing `{region,x,y,z}` world-coordinate format. Each link has `source`, `destination` (station IDs) and unsigned `gold`. No HTTP endpoint serves this manifest. Keep it local.
+
+Use UTF-16 tab-separated client `server_dep/silkroad/textdata/teleportdata.txt` and `teleportlink.txt`. The observed vSRO mapping recognizes enabled `GATE_NPC_<segments>_FERRY[digits]` codes in world 1. It selects enabled links joining those stations with zero bind, runtime, check result, and all five restriction and operand triples. This explicitly scoped code convention distinguishes ferries even when the native display names refer to boats or harbors. Disabled and conditional links and other gate families are omitted. This classifies catalog candidates. Cargo traversal on the live server remains a verification item.
+
+The importer compares station ID, model, code, region, arrival XY and NPC position with the matching phBot `teleport` and `npcpos` tables. It converts the section-local X, height and Y fields to world coordinates and compares independently recorded XY within 0.01 world units. Arrival height comes from the client table and boarding height from `npcpos.z`. Each directed fare must match `teleport.gold` with `teleport.level=0`. A conflicting record, unsupported layout or no qualified links fails the import before replacing the previous file. Unsupported locales still need independent evidence. The route API will need a walking solver that accepts arbitrary starts before it can search these edges. [phBot Paths API](https://plugins.phbot.org/phbot-api/paths) · [phBot script command format](https://guide.phbot.org/phbot/script-commands)
 
 ## Recurring gameplay schedules
 

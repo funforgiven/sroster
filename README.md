@@ -39,6 +39,16 @@ SROSTER_MAP_ASSETS="$PWD/.local/terrain" cargo run --manifest-path backend/Cargo
 
 Keep the tiles in the private backend directory. The World, character and dashboard Live maps show available tiles behind their existing markers. To add indoor tiles, calibrate their bounds and any floor height ranges against phBot and add them to the manifest. The import command refreshes outdoor entries for the chosen server and preserves existing indoor entries and other servers. Restart the API after changing the manifest. [Terrain API and manifest](docs/api.md#private-2d-terrain) · [Pillow DDS support](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html#dds)
 
+## Prepare the Job route ferry catalog
+
+Use the exact roster server name, a read-only copy of its phBot `Data` catalog, and the authorized client export that contains `teleportdata.txt` and `teleportlink.txt`.
+
+```sh
+python backend/tools/import_job_ferries.py --server Legion --catalog /path/to/Legion.db3 --source /path/to/exported-textdata --destination .local/routes/Legion-ferries.json
+```
+
+Keep the generated manifest in local storage and regenerate it from matching inputs after a native catalog change. The manifest supplies the ferry edges for the Job planner. Walking between their endpoints still needs a routing source before the Job option can be enabled. [Ferry catalog schema](docs/api.md#job-route-ferry-source)
+
 ## Configure native item art
 
 With Pillow installed, import locally exported client textures using the matching phBot `Data` catalog and exact roster server name. Point `--source` to the texture directory relative to the catalog’s `items.icon` paths.
