@@ -5,6 +5,7 @@
 .dashboard-shell {
   --rail-width: 15rem;
   --dashboard-gutter: clamp(1rem, 2vw, 1.75rem);
+  --dashboard-max: 105rem;
   --bottom-nav-height: 4.5rem;
   min-height: 100dvh;
 }
@@ -19,7 +20,7 @@
 }
 .dashboard-shell main {
   width: 100%;
-  max-width: none;
+  max-width: var(--dashboard-max);
   min-width: 0;
   container-type: inline-size;
   padding: clamp(1.1rem, 2vw, 1.65rem) var(--dashboard-gutter) 3rem;
@@ -173,7 +174,7 @@
   gap: clamp(.3rem, 1vw, .75rem);
   padding: .4rem var(--dashboard-gutter);
   width: 100%;
-  max-width: none;
+  max-width: var(--dashboard-max);
   min-height: 3.6rem;
   margin-inline: auto;
 }

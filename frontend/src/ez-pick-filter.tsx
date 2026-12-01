@@ -83,8 +83,8 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
         {scope && <p>Shared locale filter. Saves affect every bot on this installation using this shared locale filter.</p>}
         {source === "unconfirmed" && <p>Personal item rules. phBot’s active filter source is unconfirmed.</p>}
         <p>For each group you select, the checked rules turn on and its other applicable rules turn off.</p>
-        <div className="table-scroll">
-          <table>
+        <div className="table-scroll ez-filter-scroll">
+          <table className="ez-filter-table">
             <thead><tr><th scope="col">Item group</th><th scope="col">Items</th>
               {Object.values(columns).map((label) => <th key={label} scope="col">{label}</th>)}
             </tr></thead>

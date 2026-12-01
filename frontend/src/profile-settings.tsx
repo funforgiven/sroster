@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
@@ -169,7 +169,21 @@ function sameSetting(first: Setting | undefined, second: Setting) {
   return first.length === second.length && first.every((name, i) => name === second[i]);
 }
 
-function ProfileFieldList({ fields, renderValue }: { fields: Field[]; renderValue: (field: Field) => ReactNode }) {
+function isStackedField(field: Field) {
+  return field.unit === "ordered_names" || field.unit === "invite_rules"
+    || field.unit === "player_names" || field.unit === "party_buffs";
+}
+
+function ProfileFieldList({
+  fields,
+  interactive = false,
+  renderValue,
+}: {
+  fields: Field[];
+  interactive?: boolean;
+  renderValue: (field: Field, controlId: string) => ReactNode;
+}) {
+  const uid = useId();
   const groups = new Map<string, Field[]>();
   for (const field of fields) {
     const group = field.group ?? "";
@@ -177,32 +191,74 @@ function ProfileFieldList({ fields, renderValue }: { fields: Field[]; renderValu
     if (entries) entries.push(field);
     else groups.set(group, [field]);
   }
-  return <div className="stack">
-    {[...groups].map(([group, entries]) => {
-      const skillFields = entries.filter((field) => field.unit === "skill_names");
-      const regularFields = entries.filter((field) => field.unit !== "skill_names");
-      return <Fragment key={group}>
+  const groupList = [...groups].map(([group, entries]) => ({
+    group,
+    skillFields: entries.filter((field) => field.unit === "skill_names"),
+    regularFields: entries.filter((field) => field.unit !== "skill_names"),
+  }));
+  const cardGroups = groupList.filter((entry) => entry.regularFields.length > 0);
+  const multiGroup = cardGroups.length >= 2;
+
+  function renderCard(group: string, regularFields: Field[]) {
+    const hasStacked = regularFields.some(isStackedField);
+    const compactCount = regularFields.filter((field) => !isStackedField(field)).length;
+    const twoColRows = !multiGroup && compactCount >= 6;
+    const compactCard = !multiGroup && !hasStacked && compactCount < 6;
+    return (
+      <div className="settings-group" key={`card:${group}`}>
         {group && <h3 className="card-label settings-group-label">{group}</h3>}
-        {skillFields.map((field) => <div key={field.key}>{renderValue(field)}</div>)}
-        {regularFields.length > 0 && (
-          <section className="panel settings-card">
-            <div className="divided-list">
-              {regularFields.map((field) => {
-                const stacked = field.unit === "ordered_names" || field.unit === "invite_rules"
-                  || field.unit === "player_names" || field.unit === "party_buffs";
-                return (
-                  <div key={field.key} className={stacked ? "settings-row settings-row-stacked" : "settings-row"}>
+        <section className={compactCard ? "panel settings-card settings-card-compact" : "panel settings-card"}>
+          <div className={twoColRows ? "settings-rows-grid" : "divided-list"}>
+            {regularFields.map((field) => {
+              const stacked = isStackedField(field);
+              const controlId = `${uid}-${field.key}`;
+              const rowClass = stacked
+                ? "settings-row settings-row-stacked"
+                : interactive && field.unit === "toggle"
+                  ? "settings-row settings-row-toggle"
+                  : "settings-row";
+              return (
+                <div key={field.key} className={rowClass}>
+                  {interactive && !stacked ? (
+                    <label className="settings-row-label" htmlFor={controlId}>{field.label}</label>
+                  ) : (
                     <span className="settings-row-label">{field.label}</span>
-                    <div className="settings-row-control">{renderValue(field)}</div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
-      </Fragment>;
-    })}
-  </div>;
+                  )}
+                  <div className="settings-row-control">{renderValue(field, controlId)}</div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="stack">
+      {groupList.map(({ group, skillFields }) =>
+        skillFields.length > 0 ? (
+          <Fragment key={`skills:${group}`}>
+            {group && !cardGroups.some((entry) => entry.group === group) && (
+              <h3 className="card-label settings-group-label">{group}</h3>
+            )}
+            {skillFields.map((field) => (
+              <div key={field.key}>{renderValue(field, `${uid}-${field.key}`)}</div>
+            ))}
+          </Fragment>
+        ) : null,
+      )}
+      {cardGroups.length > 0 && (
+        multiGroup ? (
+          <div className="settings-groups-grid">
+            {cardGroups.map(({ group, regularFields }) => renderCard(group, regularFields))}
+          </div>
+        ) : (
+          renderCard(cardGroups[0].group, cardGroups[0].regularFields)
+        )
+      )}
+    </div>
+  );
 }
 
 function OrderedSettings({ field, names, pending, skillOptions, playerSuggestions, groupSwitcher, onChange }: {
@@ -478,7 +534,7 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
         disabled={pending || bulkFields.every((field) => (draft[field.key] ?? data.values?.[field.key]) === enabled)}
         onClick={() => toggleBulk(enabled)}>{enabled ? "Enable all" : "Disable all"}</Button>)}
     </div>}
-    <ProfileFieldList fields={sectionFields} renderValue={(field) => {
+    <ProfileFieldList fields={sectionFields} interactive renderValue={(field, controlId) => {
       const previous = data.values?.[field.key];
       const raw = draft[field.key];
       const unit = unitLabel[field.unit];
@@ -497,13 +553,11 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
           groupSwitcher={field.unit === "skill_names" ? skillGroupSwitcher : undefined}
           onChange={(names) => change(field.key, names)} />
       ) : typeof previous === "boolean" ? (
-        <label className="protection-value">
-          <input type="checkbox" aria-label={field.label} checked={(raw ?? previous) === true}
-            disabled={pending || needsPassword} onChange={(event) => change(field.key, event.target.checked)} />
-        </label>
+        <input id={controlId} type="checkbox" aria-label={field.label} checked={(raw ?? previous) === true}
+          disabled={pending || needsPassword} onChange={(event) => change(field.key, event.target.checked)} />
       ) : usesChoices(field) ? (
         <div className="stack">
-          <select aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
+          <select id={controlId} aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
             aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
             disabled={pending} onChange={(event) => change(field.key, event.target.value)}>
             {field.choices?.map((choice) => (
@@ -515,23 +569,23 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
             && <small className="muted">No matching learned skills</small>}
         </div>
       ) : field.unit === "player_name" || field.unit === "text" ? (
-        <input type="text" aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
+        <input id={controlId} type="text" aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
           maxLength={field.unit === "player_name" ? 64 : maximum(field)} disabled={pending}
           aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
           onChange={(event) => change(field.key, event.target.value)} />
       ) : field.unit === "clock" ? (
-        <input type="time" aria-label={field.label} step={60} value={typeof raw === "string" ? raw : String(previous)}
+        <input id={controlId} type="time" aria-label={field.label} step={60} value={typeof raw === "string" ? raw : String(previous)}
           disabled={pending} aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
           onChange={(event) => change(field.key, event.target.value)} />
       ) : (
-        <label className="protection-value">
-          <input type="number" aria-label={unit ? `${field.label} (${unit})` : field.label}
+        <span className="protection-value">
+          <input id={controlId} type="number" aria-label={unit ? `${field.label} (${unit})` : field.label}
             min={minimum(field)} max={maximum(field)} step={fractional(field) ? "any" : "1"}
             aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
             value={typeof raw === "string" ? raw : previous} disabled={pending || inactiveMinimum}
             onChange={(event) => change(field.key, event.target.value)} />
           {unit && <span className="muted">{unit}</span>}
-        </label>
+        </span>
       );
     }} />
     {invalid && <p role="alert">Check the highlighted settings before saving.</p>}
