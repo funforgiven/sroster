@@ -186,6 +186,8 @@ class PublisherTests(unittest.TestCase):
         publisher.retry_after = 30
         bag = plugin.get_inventory.return_value
         slots = bag["items"]
+        slots[8] = {}
+        slots[15] = {}
         session = plugin.game_session_id(plugin.game_epoch)
         with patch.object(plugin.threading, "Thread") as thread:
             thread.return_value.is_alive.return_value = False
@@ -199,6 +201,8 @@ class PublisherTests(unittest.TestCase):
             ]})
             self.assertEqual(body["equipment"]["items"][0]["slot"], 6)
             self.assertEqual(body["equipment"]["items"][0]["durability"], 98)
+            with patch.object(plugin.phBot, "get_locale", create=True, return_value=plugin.VSRO):
+                self.assertTrue(plugin.live_inventory_snapshot(self.config, "Legion", bag)["equipment"]["job_slot_observed"])
             publisher.tick(self.config, 1.5)
             thread.assert_called_once()
             plugin.get_inventory.assert_called_once()
@@ -221,11 +225,13 @@ class PublisherTests(unittest.TestCase):
             publisher.tick(self.config, 5.5)
             self.assertEqual(thread.call_count, 3)
             plugin.last_confirmed_game_frame = (scope, 51)
-            slots[14] = None
+            slots[14] = {}
             publisher.tick(self.config, 5.5)
             body = thread.call_args.kwargs["args"][1]
             self.assertEqual((body["at"], body["sequence"]), (51, 4))
             self.assertEqual(body["carried"], {"size": 16, "items": []})
+            slots[14] = {"model": 123}
+            self.assertIsNone(plugin.live_inventory_snapshot(self.config, "Legion", bag))
 
     def test_enrollment_defaults_publish_native_data_and_allow_supported_settings(self):
         blade = self.plugin.get_character_data()

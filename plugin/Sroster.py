@@ -1983,13 +1983,18 @@ def transport_goods_units(pets):
     return total
 
 
+def empty_inventory_slot(item):
+    # phBot Testing 35.1.3 can return an empty mapping for an empty slot.
+    return item is None or isinstance(item, dict) and not item
+
+
 def equipment_snapshot(slots, catalog=None):
     equipment = container(slots[:BAG_START], min(len(slots), BAG_START), catalog=catalog)
     if equipment is None or len(slots) < BAG_START or optional_read("get_locale") != VSRO:
         return equipment
     worn = slots[JOB_SLOT]
-    if worn is None or (job_suit_item(worn) is not None
-                        and any(row["slot"] == JOB_SLOT for row in equipment["items"])):
+    if empty_inventory_slot(worn) or (job_suit_item(worn) is not None
+                                     and any(row["slot"] == JOB_SLOT for row in equipment["items"])):
         equipment["job_slot_observed"] = True
     return equipment
 
@@ -2017,7 +2022,7 @@ def live_inventory_snapshot(config, server, bag):
     carried = carried_items(slots, capacity, catalog)
     equipment = equipment_snapshot(slots, catalog)
     if (equipment is None or len(carried) + len(equipment["items"])
-            != sum(item is not None for item in slots[:capacity])):
+            != sum(not empty_inventory_slot(item) for item in slots[:capacity])):
         return None
     return {"carried": {"size": capacity, "items": carried}, "equipment": equipment}
 
