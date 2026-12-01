@@ -47,7 +47,9 @@ import { rosterCopy } from "../src/lib/roster-copy.ts";
 import { rosterColumnCopy, rosterTableCopy, travelCopy } from "../src/lib/roster-table-copy.ts";
 import { scheduleClock, scheduleCopy, schedulePreset, scheduleRecurrence, weekdayName } from "../src/lib/schedule-copy.ts";
 import { durationCopy, grantDurations, presetHelp, sharingCopy } from "../src/lib/sharing-copy.ts";
+import { academyRoleCopy, guildAuthorityCopy, partyVitalPercent, socialCopy, socialNumber } from "../src/lib/social-copy.ts";
 import { statisticsCopy } from "../src/lib/statistics-copy.ts";
+import { taxiTimeLabel } from "../src/lib/taxi-time.ts";
 import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-format.ts";
 import { hudCopy, monsterRankCopy } from "../src/world3d/hud-copy.ts";
 import { viewerSettingsCopy } from "../src/world3d/settings-copy.ts";
@@ -56,6 +58,35 @@ import { viewerCopy, viewerInventoryCopy } from "../src/world3d/viewer-copy.ts";
 function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
+
+test("Social roster copy covers every locale and retains native identity and measurement units", () => {
+  const locales = Object.keys(localeNames) as Locale[];
+  for (const dictionary of [socialCopy, guildAuthorityCopy, academyRoleCopy]) {
+    for (const [key, entries] of Object.entries(dictionary)) {
+      assert.equal(entries.length, locales.length, key);
+      for (const text of entries) {
+        assert.ok(text.trim(), key);
+        assert.deepEqual(placeholders(text), placeholders(entries[0]), key);
+      }
+    }
+  }
+  for (const locale of locales) {
+    const text = copyFor(socialCopy, locale);
+    assert.ok(text("observedPlayer", { name: "GökKılıcı {role}" }).includes("GökKılıcı {role}"));
+    assert.ok(text("region", { id: "32769" }).includes("32769"));
+    assert.notEqual(text("nearbyUnavailable"), text("noNearbyPlayers"));
+    assert.equal(partyVitalPercent(7, locale), new Intl.NumberFormat(locale, { style: "percent" }).format(0.7));
+    assert.equal(taxiTimeLabel(null, 8, locale), "—");
+    assert.equal(taxiTimeLabel(0, null, locale), text("taxiTimeExpired"));
+    assert.equal(taxiTimeLabel(8, 8, locale), text("taxiTimeEstimatedExpired"));
+    assert.equal(taxiTimeLabel(62, 2, locale), [
+      new Intl.NumberFormat(locale, { style: "unit", unit: "minute", unitDisplay: "narrow" }).format(1),
+      new Intl.NumberFormat(locale, { style: "unit", unit: "second", unitDisplay: "narrow" }).format(0),
+    ].join(" "));
+  }
+  assert.equal(socialNumber(1264.5, "de"), "1.264,5");
+  assert.equal(socialNumber(null, "de"), "—");
+});
 
 test("roster columns, selection and command confirmations cover every language", () => {
   const columns = readFileSync(new URL("../../backend/src/organization/columns.rs", import.meta.url), "utf8")

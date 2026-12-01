@@ -8,15 +8,17 @@ import { Button } from "./components/ui/button";
 import { api, ApiError } from "./lib/api";
 import { LiveMeasurementsContext, type PartyMember } from "./lib/live-measurements";
 import { useLiveView } from "./lib/live-views";
-import { useLocale } from "./lib/locale";
+import { useCopy, useLocale, type Locale } from "./lib/locale";
+import { academyRoleCopy, guildAuthorityCopy, partyVitalPercent, socialCopy, socialNumber } from "./lib/social-copy";
 import { taxiObservationAge, taxiTimeLabel } from "./lib/taxi-time";
-import { display } from "./measurements";
 import { RequestErrorText } from "./request-error-text";
 
 type Member = { name: string; level: number | null };
 type Position = { region: number | null; x: number; y: number; estimated?: boolean };
+type SocialLabel = keyof typeof socialCopy;
+type SocialText = ReturnType<typeof useCopy<SocialLabel>>;
 type GuildRole = "master" | "staff" | "member";
-const guildRoles: Record<GuildRole, string> = { master: "Master", staff: "Staff", member: "Member" };
+const guildRoles = { master: "guildMaster", staff: "guildStaff", member: "member" } as const satisfies Record<GuildRole, SocialLabel>;
 type GuildMember = Member & {
   role?: GuildRole;
   online: boolean | null;
@@ -24,21 +26,13 @@ type GuildMember = Member & {
   zone?: string;
   donated_gp: number | null;
   authority: number | null;
-  authorities?: Record<(typeof guildAuthorityLabels)[number][0], boolean>;
+  authorities?: Record<(typeof guildAuthorities)[number], boolean>;
 };
-const guildAuthorityLabels = [
-  ["join", "Join"], ["withdraw", "Withdraw"], ["union", "Union"],
-  ["storage", "Storage"], ["notice", "Notice"],
-] as const;
+const guildAuthorities = ["join", "withdraw", "union", "storage", "notice"] as const;
 type UnionGuild = Member & { count: number | null; master: string | null };
 type AcademyRole = "guardian" | "assistant" | "apprentice";
 type AcademyMember = Member & { online: boolean | null; member_type: number | null; role?: AcademyRole };
 type AcademyNotice = { title: string; body: string };
-const academyRoles: Record<AcademyRole, string> = {
-  guardian: "Guardian",
-  assistant: "Assistant guardian",
-  apprentice: "Apprentice",
-};
 type PlayerGear = Member & { model: number | null; degree: number | null; plus: number | null };
 type NearbyPlayer = Member & { guild: string | null; position: Position | null; gear: PlayerGear[] | null };
 type TaxiPassenger = Member & { remaining: number | null; party: boolean | null; exchanging: boolean | null; dead: boolean | null };
@@ -72,25 +66,29 @@ export function useSocial(id: string, enabled = true) {
 }
 
 function SocialStatus({ result }: { result: ReturnType<typeof useSocial> }) {
+  const t = useCopy(socialCopy);
+  const locale = useLocale();
   if (result.error) return <p role="alert"><RequestErrorText error={result.error} /></p>;
-  if (result.isPending) return <p role="status">Loading social observations…</p>;
+  if (result.isPending) return <p role="status">{t("loading")}</p>;
   const frame = result.data;
-  if (frame?.at == null) return <p role="status">Waiting for a social observation from this character.</p>;
-  return <p className="muted">{frame.fresh ? "Observed" : "Last observed · stale"}{" "}
-    <time dateTime={new Date(frame.at * 1000).toISOString()}>{new Date(frame.at * 1000).toLocaleString()}</time>
-  </p>;
+  if (frame?.at == null) return <p role="status">{t("waiting")}</p>;
+  const time = new Date(frame.at * 1000);
+  const [before, after] = t(frame.fresh ? "observed" : "stale").split("{time}");
+  return <p className="muted">{before}<time dateTime={time.toISOString()}>{time.toLocaleString(locale)}</time>{after}</p>;
 }
 
-function RosterTable<Row extends Member>({ rows, columns, nameLabel = "Name", nameCell, onRowContextMenu }: {
+function RosterTable<Row extends Member>({ rows, columns, nameLabel = "name", nameCell, onRowContextMenu }: {
   rows: Row[];
-  columns: { label: string; value: (row: Row) => ReactNode }[];
-  nameLabel?: string;
+  columns: { label: SocialLabel | "HP" | "MP"; value: (row: Row) => ReactNode }[];
+  nameLabel?: SocialLabel;
   nameCell?: (row: Row) => ReactNode;
   onRowContextMenu?: (event: MouseEvent<HTMLTableRowElement>, row: Row) => void;
 }) {
+  const t = useCopy(socialCopy);
   return <div className="table-scroll">
     <table>
-      <thead><tr><th scope="col">{nameLabel}</th>{columns.map((col) => <th key={col.label} scope="col">{col.label}</th>)}</tr></thead>
+      <thead><tr><th scope="col">{t(nameLabel)}</th>{columns.map(({ label }) =>
+        <th key={label} scope="col">{label === "HP" || label === "MP" ? label : t(label)}</th>)}</tr></thead>
       <tbody>{rows.map((row) => <tr key={row.name}
         onContextMenu={onRowContextMenu ? (event) => onRowContextMenu(event, row) : undefined}>
         <th scope="row">{nameCell ? nameCell(row) : row.name}</th>
@@ -100,10 +98,21 @@ function RosterTable<Row extends Member>({ rows, columns, nameLabel = "Name", na
   </div>;
 }
 
+function socialPosition(position: Position, t: SocialText, locale: Locale) {
+  const precision = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
+  const coordinates = t("coordinates", { x: socialNumber(position.x, locale, precision), y: socialNumber(position.y, locale, precision) });
+  return position.region == null ? coordinates : t("regionPosition", {
+    region: t("region", { id: String(position.region) }), position: coordinates,
+  });
+}
+
 function NearbyPlayerRow({ player }: { player: NearbyPlayer }) {
+  const t = useCopy(socialCopy);
+  const locale = useLocale();
   const detailId = useId();
   const [expanded, setExpanded] = useState(false);
   const { gear, position } = player;
+  const location = position ? socialPosition(position, t, locale) : null;
 
   return <>
     <tr>
@@ -113,25 +122,23 @@ function NearbyPlayerRow({ player }: { player: NearbyPlayer }) {
           <ChevronRight size={14} aria-hidden="true" />{player.name}
         </button>
       </th>
-      <td>{display(player.level)}</td>
-      <td>{display(player.guild)}</td>
-      <td>{gear === null ? "Unavailable" : gear.length}</td>
+      <td>{socialNumber(player.level, locale)}</td>
+      <td>{player.guild ?? "—"}</td>
+      <td>{gear === null ? t("unavailable") : socialNumber(gear.length, locale)}</td>
     </tr>
     {expanded && <tr className="nearby-player-details">
       <td colSpan={4}>
-        <section id={detailId} aria-label={`Observed player ${player.name}`}>
-          {position && <p>{position.region == null ? "" : `Region ${position.region} · `}
-            X {display(position.x)} · Y {display(position.y)}
-            {position.estimated && " · Estimated position"}</p>}
-          {gear === null ? <p>Gear observation unavailable.</p>
-            : gear.length === 0 ? <p>Nothing worn.</p>
-            : <ul className="divided-list nearby-player-gear" aria-label="Observed gear">
+        <section id={detailId} aria-label={t("observedPlayer", { name: player.name })}>
+          {location && <p>{position?.estimated ? t("estimatedPosition", { position: location }) : location}</p>}
+          {gear === null ? <p>{t("gearUnavailable")}</p>
+            : gear.length === 0 ? <p>{t("noGear")}</p>
+            : <ul className="divided-list nearby-player-gear" aria-label={t("observedGear")}>
               {gear.map((item, index) => {
-                const facts = [item.model == null ? null : `Model ${item.model}`,
-                  item.level == null ? null : `Item level ${item.level}`,
-                  item.degree == null ? null : `Degree ${item.degree}`].filter(Boolean).join(" · ");
+                const facts = [item.model == null ? null : t("model", { id: String(item.model) }),
+                  item.level == null ? null : t("itemLevel", { number: socialNumber(item.level, locale) }),
+                  item.degree == null ? null : t("degree", { number: socialNumber(item.degree, locale) })].filter(Boolean).join(" · ");
                 return <li key={`${item.name}:${index}`} className="row">
-                  <span>{item.name}{item.plus != null && <strong> +{item.plus}</strong>}</span>
+                  <span>{item.name}{item.plus != null && <strong> +{socialNumber(item.plus, locale)}</strong>}</span>
                   {facts && <span className="muted">{facts}</span>}
                 </li>;
               })}
@@ -143,6 +150,8 @@ function NearbyPlayerRow({ player }: { player: NearbyPlayer }) {
 }
 
 export function PlayersRoster({ id }: { id: string }) {
+  const t = useCopy(socialCopy);
+  const locale = useLocale();
   const result = useSocial(id);
   const frame = result.data;
   const players = frame?.observations?.players;
@@ -152,29 +161,29 @@ export function PlayersRoster({ id }: { id: string }) {
 
   return <section className="panel">
     <div className="row">
-      <h2>{players?.source === "party" ? "Nearby party members" : "Players nearby"}</h2>
+      <h2>{t(players?.source === "party" ? "nearbyParty" : "nearbyPlayers")}</h2>
       <div className="actions">
         <Button variant="outline" disabled={result.isFetching} onClick={() => {
           setClearedAt(null);
           void result.refetch();
-        }}>Refresh</Button>
+        }}>{t("refresh")}</Button>
         <Button variant="outline" disabled={!rows?.length} onClick={() => {
           setClearedAt(frame?.at ?? null);
-        }}>Clear</Button>
+        }}>{t("clear")}</Button>
       </div>
     </div>
     <SocialStatus result={result} />
-    {players?.source === "spawns" && <p className="muted">Partial coverage from native player spawns.</p>}
+    {players?.source === "spawns" && <p className="muted">{t("spawnCoverage")}</p>}
     {!result.error && frame?.at != null && (
-      !players ? <p>Nearby player observations are unavailable.</p>
-      : cleared ? <p>Cleared from this view. Refresh to show the latest observation.</p>
-      : !rows?.length ? <p>{players.source === "spawns" ? "No observed player spawns remain in view."
-        : players.source === "party" ? "No nearby party members reported." : "No nearby players reported."}</p>
+      !players ? <p>{t("nearbyUnavailable")}</p>
+      : cleared ? <p>{t("nearbyCleared")}</p>
+      : !rows?.length ? <p>{t(players.source === "spawns" ? "noSpawnPlayers"
+        : players.source === "party" ? "noNearbyParty" : "noNearbyPlayers")}</p>
       : <>
-        <p className="muted">{rows.length} {rows.length === 1 ? "player" : "players"}</p>
+        <p className="muted">{t(rows.length === 1 ? "onePlayer" : "players", { count: socialNumber(rows.length, locale) })}</p>
         <div className="table-scroll">
           <table>
-            <thead><tr><th scope="col">Player</th><th scope="col">Level</th><th scope="col">Guild</th><th scope="col">Gear</th></tr></thead>
+            <thead><tr><th scope="col">{t("player")}</th><th scope="col">{t("level")}</th><th scope="col">{t("guild")}</th><th scope="col">{t("gear")}</th></tr></thead>
             <tbody>{rows.map((player) => <NearbyPlayerRow key={player.name} player={player} />)}</tbody>
           </table>
         </div>
@@ -183,31 +192,28 @@ export function PlayersRoster({ id }: { id: string }) {
   </section>;
 }
 
-function online(value: boolean | null) {
+function MemberOnline({ value }: { value: boolean | null }) {
+  const t = useCopy(socialCopy);
   if (value == null) return "—";
-  return <span className="badge" data-tone={value ? "ok" : undefined} data-dot>{value ? "Online" : "Offline"}</span>;
-}
-
-function percent(value: number | null) {
-  return value == null ? "—" : `${value * 10}%`;
+  return <span className="badge" data-tone={value ? "ok" : undefined} data-dot>{t(value ? "online" : "offline")}</span>;
 }
 
 function PartyVital({ kind, decile }: { kind: "hp" | "mp"; decile: number | null }) {
+  const locale = useLocale();
   if (decile == null) return "—";
-  const value = percent(decile);
   return <div className="min-w-16 tabular-nums">
-    {value}
-    <div className="vital-bar" data-vital={kind} aria-hidden="true"><span style={{ width: value }} /></div>
+    {partyVitalPercent(decile, locale)}
+    <div className="vital-bar" data-vital={kind} aria-hidden="true"><span style={{ width: `${decile * 10}%` }} /></div>
   </div>;
 }
 
-function partyLocation(row: PartyMember, locale: string) {
+function partyLocation(row: PartyMember, t: SocialText, locale: Locale) {
   const position = row.position;
-  if (position == null) return row.nearby === false ? "No nearby spawn reported" : "—";
-  const coordinates = `${position.x.toFixed(1)}, ${position.y.toFixed(1)}`;
-  const location = row.zone ?? (position.region == null ? coordinates : `Region ${position.region} · ${coordinates}`);
-  const distance = row.distance?.toLocaleString(locale, { maximumFractionDigits: 1 });
-  return distance === undefined ? location : `${location} · ${distance} units away`;
+  if (position == null) return row.nearby === false ? t("noNearbySpawn") : "—";
+  const location = row.zone ?? socialPosition(position, t, locale);
+  return row.distance == null ? location : t("distance", {
+    location, number: socialNumber(row.distance, locale, { maximumFractionDigits: 1 }),
+  });
 }
 
 export function PartyRoster({ id, compact = false, reportedCount, memberActions }: {
@@ -217,6 +223,7 @@ export function PartyRoster({ id, compact = false, reportedCount, memberActions 
   memberActions?: (name: string) => ReactNode;
 }) {
   const result = useSocial(id);
+  const t = useCopy(socialCopy);
   const locale = useLocale();
   const frame = result.data;
   const liveFrame = useContext(LiveMeasurementsContext).get(Number(id));
@@ -225,29 +232,29 @@ export function PartyRoster({ id, compact = false, reportedCount, memberActions 
   const rows = liveRows ?? frame?.observations?.party;
   const showingLive = liveRows !== undefined;
   return <section className="panel">
-    <h2>Party</h2>
-    {showingLive ? <p className="muted">Observed live</p> : <SocialStatus result={result} />}
-    {!result.error && rows == null && reportedCount != null && <p>Reported party size · {reportedCount}</p>}
+    <h2>{t("party")}</h2>
+    {showingLive ? <p className="muted">{t("live")}</p> : <SocialStatus result={result} />}
+    {!result.error && rows == null && reportedCount != null && <p>{t("partySize", { count: socialNumber(reportedCount, locale) })}</p>}
     {(showingLive || (!result.error && frame?.at != null)) && (
-      rows == null ? <p>Party information unavailable for this observation.</p>
-      : rows.length === 0 ? <p>No party members reported.</p>
+      rows == null ? <p>{t("partyUnavailable")}</p>
+      : rows.length === 0 ? <p>{t("noParty")}</p>
       : compact ? <ul>{rows.map((row) => <li key={row.name}>
-        {row.name}{row.leader && " · Leader"}{row.hp != null && ` · HP ${percent(row.hp)}`}
-        {(row.zone || row.distance != null) && ` · ${partyLocation(row, locale)}`}
+        {row.name}{row.leader && ` · ${t("leader")}`}{row.hp != null && ` · HP ${partyVitalPercent(row.hp, locale)}`}
+        {(row.zone || row.distance != null) && ` · ${partyLocation(row, t, locale)}`}
       </li>)}</ul>
       : <RosterTable rows={rows} columns={[
-        { label: "Level", value: (row) => display(row.level) },
-        { label: "Guild", value: (row) => display(row.guild) },
+        { label: "level", value: (row) => socialNumber(row.level, locale) },
+        { label: "guild", value: (row) => row.guild ?? "—" },
         { label: "HP", value: (row) => <PartyVital kind="hp" decile={row.hp} /> },
         { label: "MP", value: (row) => <PartyVital kind="mp" decile={row.mp} /> },
-        { label: "Party role", value: (row) => row.leader ? "Leader" : row.leader === false ? "Member" : "—" },
-        { label: "Location", value: (row) => partyLocation(row, locale) },
+        { label: "partyRole", value: (row) => row.leader == null ? "—" : t(row.leader ? "leader" : "member") },
+        { label: "location", value: (row) => partyLocation(row, t, locale) },
         ...((showingLive || frame?.fresh) && memberActions ? [{
-          label: "Actions", value: (row: PartyMember) => memberActions(row.name),
+          label: "actions" as const, value: (row: PartyMember) => memberActions(row.name),
         }] : []),
       ]} />
     )}
-    {compact && <Link to="/characters/$id" params={{ id }} search={{ panel: "party" }}>Open party roster</Link>}
+    {compact && <Link to="/characters/$id" params={{ id }} search={{ panel: "party" }}>{t("openParty")}</Link>}
   </section>;
 }
 
@@ -257,14 +264,15 @@ function GuildMemberMenu({ player, open, onOpenChange, onView }: {
   onOpenChange: (open: boolean) => void;
   onView: (source: HTMLButtonElement | null) => void;
 }) {
+  const t = useCopy(socialCopy);
   const id = useId();
   const source = useRef<HTMLButtonElement>(null);
   return <Menu.Root open={open} triggerId={id} onOpenChange={onOpenChange} modal={false}>
-    <Menu.Trigger id={id} ref={source} className="item-name" aria-label={`Actions for ${player}`}>{player}</Menu.Trigger>
+    <Menu.Trigger id={id} ref={source} className="item-name" aria-label={t("playerActions", { name: player })}>{player}</Menu.Trigger>
     <Menu.Portal>
       <Menu.Positioner className="theme-positioner" sideOffset={5}>
-        <Menu.Popup className="theme-menu" aria-label={`Guild member actions for ${player}`}>
-          <Menu.Item className="theme-menu-item" onClick={() => onView(source.current)}>View authority</Menu.Item>
+        <Menu.Popup className="theme-menu" aria-label={t("guildMemberActions", { name: player })}>
+          <Menu.Item className="theme-menu-item" onClick={() => onView(source.current)}>{t("viewAuthority")}</Menu.Item>
         </Menu.Popup>
       </Menu.Positioner>
     </Menu.Portal>
@@ -272,6 +280,9 @@ function GuildMemberMenu({ player, open, onOpenChange, onView }: {
 }
 
 export function GuildRoster({ id, name, canInvite }: { id: string; name?: string; canInvite?: boolean }) {
+  const t = useCopy(socialCopy);
+  const authority = useCopy(guildAuthorityCopy);
+  const locale = useLocale();
   const [tab, setTab] = useState<"guild" | "guild_union">("guild");
   const [menu, setMenu] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -284,23 +295,23 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
   return <section className="panel">
     <div className="row">
       <div className="actions">
-        <h2>Guild{name && ` · ${name}`}</h2>
+        <h2>{name ? t("guildNamed", { name }) : t("guild")}</h2>
         {name && <span className="badge" data-tone={canInvite === true ? "ok" : undefined}>
-          Invite: {canInvite === true ? "Allowed" : canInvite === false ? "Restricted" : "Unavailable"}
+          {t(canInvite == null ? "inviteUnavailable" : canInvite ? "inviteAllowed" : "inviteRestricted")}
         </span>}
       </div>
       <div className="actions">
-        <div className="segmented" role="group" aria-label="Guild sections">
-          <Button type="button" size="sm" variant={tab === "guild" ? "default" : "outline"} aria-pressed={tab === "guild"} onClick={() => setTab("guild")}>Members</Button>
-          <Button type="button" size="sm" variant={tab === "guild_union" ? "default" : "outline"} aria-pressed={tab === "guild_union"} onClick={() => setTab("guild_union")}>Guild union</Button>
+        <div className="segmented" role="group" aria-label={t("guildSections")}>
+          <Button type="button" size="sm" variant={tab === "guild" ? "default" : "outline"} aria-pressed={tab === "guild"} onClick={() => setTab("guild")}>{t("members")}</Button>
+          <Button type="button" size="sm" variant={tab === "guild_union" ? "default" : "outline"} aria-pressed={tab === "guild_union"} onClick={() => setTab("guild_union")}>{t("guildUnion")}</Button>
         </div>
-        <Link to="/characters/$id" params={{ id }} search={{ panel: "guild-storage" }}>Guild storage</Link>
+        <Link to="/characters/$id" params={{ id }} search={{ panel: "guild-storage" }}>{t("guildStorage")}</Link>
       </div>
     </div>
     <SocialStatus result={result} />
     {!result.error && frame?.at != null && (tab === "guild" ? (
-      guild == null ? <p>Guild information unavailable for this observation.</p>
-      : guild.length === 0 ? <p>No guild members reported.</p>
+      guild == null ? <p>{t("guildUnavailable")}</p>
+      : guild.length === 0 ? <p>{t("noGuildMembers")}</p>
       : <RosterTable rows={guild} onRowContextMenu={(event, row) => {
         event.preventDefault();
         setMenu(row.name);
@@ -311,22 +322,23 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
           setMenu(null);
           setSelected(row.name);
         }} />} columns={[
-        { label: "Level", value: (row) => display(row.level) },
-        { label: "Type", value: (row) => row.role ? guildRoles[row.role] : "—" },
-        { label: "Online", value: (row) => online(row.online) },
-        { label: "Location", value: (row) => row.zone
-          ? <span title={`Region ${row.region}`}>{row.zone}</span>
-          : row.region == null ? "—" : `Region ${row.region}` },
-        { label: "Donated GP", value: (row) => display(row.donated_gp) },
-        { label: "Authority flags", value: (row) => row.authority == null ? "—" : `0x${row.authority.toString(16)}` },
+        { label: "level", value: (row) => socialNumber(row.level, locale) },
+        { label: "type", value: (row) => row.role ? t(guildRoles[row.role]) : "—" },
+        { label: "online", value: (row) => <MemberOnline value={row.online} /> },
+        { label: "location", value: (row) => {
+          const region = row.region == null ? undefined : t("region", { id: String(row.region) });
+          return row.zone ? <span title={region}>{row.zone}</span> : region ?? "—";
+        } },
+        { label: "donatedGp", value: (row) => socialNumber(row.donated_gp, locale) },
+        { label: "authorityFlags", value: (row) => row.authority == null ? "—" : `0x${row.authority.toString(16)}` },
       ]} />
     ) : (
-      union == null ? <p>Guild union information unavailable for this observation.</p>
-      : union.length === 0 ? <p>No union guilds reported.</p>
+      union == null ? <p>{t("unionUnavailable")}</p>
+      : union.length === 0 ? <p>{t("noUnionGuilds")}</p>
       : <RosterTable rows={union} columns={[
-        { label: "Guild level", value: (row) => display(row.level) },
-        { label: "Master", value: (row) => display(row.master) },
-        { label: "Members", value: (row) => display(row.count) },
+        { label: "guildLevel", value: (row) => socialNumber(row.level, locale) },
+        { label: "guildMaster", value: (row) => row.master ?? "—" },
+        { label: "members", value: (row) => socialNumber(row.count, locale) },
       ]} />
     ))}
     <Dialog.Root open={member !== undefined} onOpenChange={(open) => { if (!open) setSelected(null); }}>
@@ -334,16 +346,16 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
         <Dialog.Backdrop className="pin-backdrop" />
         <Dialog.Popup className="panel pin-dialog stack" finalFocus={authorityTrigger}>
           {member && <>
-            <Dialog.Title>Guild authority · {member.name}</Dialog.Title>
-            <Dialog.Description>{member.authorities
-              ? frame?.fresh ? "Permissions reported by phBot." : "Permissions from the last observation."
-              : "Named permissions are unavailable for this observation."}</Dialog.Description>
+            <Dialog.Title>{t("guildAuthority", { name: member.name })}</Dialog.Title>
+            <Dialog.Description>{t(member.authorities
+              ? frame?.fresh ? "authorityFresh" : "authorityStale"
+              : "authorityUnavailable")}</Dialog.Description>
             {member.authorities && <dl className="guild-authority-facts">
-              {guildAuthorityLabels.map(([key, label]) => <div key={key} className="contents">
-                <dt>{label}</dt><dd>{member.authorities?.[key] ? "Allowed" : "Restricted"}</dd>
+              {guildAuthorities.map((key) => <div key={key} className="contents">
+                <dt>{authority(key)}</dt><dd>{t(member.authorities?.[key] ? "allowed" : "restricted")}</dd>
               </div>)}
             </dl>}
-            <Dialog.Close render={<Button variant="outline" />}>Close</Dialog.Close>
+            <Dialog.Close render={<Button variant="outline" />}>{t("close")}</Dialog.Close>
           </>}
         </Dialog.Popup>
       </Dialog.Portal>
@@ -352,6 +364,8 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
 }
 
 export function TaxiRoster({ id }: { id: string }) {
+  const t = useCopy(socialCopy);
+  const locale = useLocale();
   const result = useSocial(id);
   const frame = result.data;
   const rows = frame?.observations?.taxi;
@@ -369,63 +383,65 @@ export function TaxiRoster({ id }: { id: string }) {
   }, [counting]);
 
   return <section className="panel">
-    <h2>Taxi passengers</h2>
+    <h2>{t("taxiPassengers")}</h2>
     <SocialStatus result={result} />
     {!result.error && frame?.at != null && (
-      rows == null ? <p>Taxi observations are unavailable from this publisher.</p>
-      : rows.length === 0 ? <p>No taxi passengers reported.</p>
-      : <RosterTable rows={rows} nameLabel="Passenger" columns={[
-        { label: "Level", value: (row) => display(row.level) },
-        { label: "Remaining", value: (row) => {
+      rows == null ? <p>{t("taxiUnavailable")}</p>
+      : rows.length === 0 ? <p>{t("noTaxiPassengers")}</p>
+      : <RosterTable rows={rows} nameLabel="passenger" columns={[
+        { label: "level", value: (row) => socialNumber(row.level, locale) },
+        { label: "remaining", value: (row) => {
           const elapsed = live && row.party === true && row.exchanging === false
             && row.remaining !== null && row.remaining > 0 ? age : null;
-          return <span title={elapsed === null ? "Last reported time remaining" : "Estimated from the last observation"}>
-            {taxiTimeLabel(row.remaining, elapsed)}{elapsed !== null && (row.remaining ?? 0) > elapsed && " · est."}
+          const time = taxiTimeLabel(row.remaining, elapsed, locale);
+          return <span title={t(elapsed === null ? "taxiTimeObserved" : "taxiTimeEstimated")}>
+            {elapsed !== null && (row.remaining ?? 0) > elapsed ? t("taxiTimeEstimate", { time }) : time}
           </span>;
         } },
-        { label: "Party", value: (row) => row.party == null ? "—" : row.party ? "In party" : "Outside party" },
-        { label: "Exchange", value: (row) => row.exchanging == null ? "—" : row.exchanging ? "Exchanging" : "Idle" },
-        { label: "Status", value: (row) => row.dead == null ? "—" : row.dead ? "Dead" : "Alive" },
+        { label: "party", value: (row) => row.party == null ? "—" : t(row.party ? "inParty" : "outsideParty") },
+        { label: "exchange", value: (row) => row.exchanging == null ? "—" : t(row.exchanging ? "exchanging" : "idle") },
+        { label: "status", value: (row) => row.dead == null ? "—" : t(row.dead ? "dead" : "alive") },
       ]} />
     )}
   </section>;
 }
 
 export function AcademyRoster({ id }: { id: string }) {
+  const t = useCopy(socialCopy);
+  const role = useCopy(academyRoleCopy);
+  const locale = useLocale();
   const result = useSocial(id);
   const frame = result.data;
   const rows = frame?.observations?.academy;
   const notice = frame?.observations?.academy_notice;
   return <section className="panel">
     <div className="row">
-      <h2>Academy</h2>
+      <h2>{t("academy")}</h2>
       {!result.error && !!rows?.length && <Dialog.Root>
-        <Dialog.Trigger render={<Button variant="outline" />}>View notice</Dialog.Trigger>
+        <Dialog.Trigger render={<Button variant="outline" />}>{t("viewNotice")}</Dialog.Trigger>
         <Dialog.Portal>
           <Dialog.Backdrop className="pin-backdrop" />
           <Dialog.Popup className="panel pin-dialog stack">
-            <Dialog.Title>Academy notice</Dialog.Title>
-            <Dialog.Description>{notice
-              ? frame?.fresh ? "Observed in phBot." : "Last observed in phBot."
-              : "No notice has been observed for this login."}</Dialog.Description>
+            <Dialog.Title>{t("academyNotice")}</Dialog.Title>
+            <Dialog.Description>{t(notice ? frame?.fresh ? "noticeFresh" : "noticeStale" : "noticeUnknown")}</Dialog.Description>
             {notice && (notice.title || notice.body ? <>
               {notice.title && <h3>{notice.title}</h3>}
               {notice.body && <p className="academy-notice">{notice.body}</p>}
-            </> : <p>No notice is posted.</p>)}
-            <Dialog.Close render={<Button variant="outline" />}>Close</Dialog.Close>
+            </> : <p>{t("noNotice")}</p>)}
+            <Dialog.Close render={<Button variant="outline" />}>{t("close")}</Dialog.Close>
           </Dialog.Popup>
         </Dialog.Portal>
       </Dialog.Root>}
     </div>
     <SocialStatus result={result} />
     {!result.error && frame?.at != null && (
-      rows == null ? <p>Academy information unavailable for this observation.</p>
-      : rows.length === 0 ? <p>No academy members reported.</p>
+      rows == null ? <p>{t("academyUnavailable")}</p>
+      : rows.length === 0 ? <p>{t("noAcademyMembers")}</p>
       : <RosterTable rows={rows} columns={[
-        { label: "Level", value: (row) => display(row.level) },
-        { label: "Status", value: (row) => online(row.online) },
-        { label: "Role", value: (row) => row.role ? academyRoles[row.role]
-          : row.member_type == null ? "—" : `Native type ${row.member_type}` },
+        { label: "level", value: (row) => socialNumber(row.level, locale) },
+        { label: "status", value: (row) => <MemberOnline value={row.online} /> },
+        { label: "role", value: (row) => row.role ? role(row.role)
+          : row.member_type == null ? "—" : t("nativeType", { id: String(row.member_type) }) },
       ]} />
     )}
   </section>;
