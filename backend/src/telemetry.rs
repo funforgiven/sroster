@@ -689,7 +689,11 @@ pub fn save(db: &mut Connection, token_hash: String, report: Report, now: i64) -
     } else {
         false
     };
-    crate::gold::town::record(&tx, target, report.at, native_prior, &measurements, &report.measurements, storage_confirmed)?;
+    let stall_sales = crate::gold::stall::record(&tx, target, account, &report, &measurements, same_run)?;
+    crate::gold::town::record(
+        &tx, target, report.at, native_prior, &measurements, &report.measurements,
+        crate::gold::town::Evidence { storage_confirmed, stall_sales },
+    )?;
     crate::progress::record(
         &tx,
         target,

@@ -906,8 +906,17 @@ class PublisherTests(unittest.TestCase):
             target, event, _ = plugin.event_buffer[0]
             self.assertEqual(target, scope)
             self.assertEqual(event["sale_session"], plugin.game_session_id(plugin.game_epoch))
+            self.assertEqual(event["balance_from_at"], plugin.active_game_frame[1])
             self.assertEqual(event["stall_sale"], {"slot": 2, "buyer": "Alıcı", "listing": {
                 "model": 731, "name": "Native item", "quantity": 3, "total_gold": 101}})
+            prior_report = {"at": event["at"] - 1, "game_session": event["sale_session"]}
+            self.assertEqual(plugin.sample_stall_sales(scope, prior_report), [])
+            closing = dict(prior_report, at=event["at"])
+            self.assertEqual(plugin.sample_stall_sales(scope, closing),
+                             [{key: value for key, value in event.items() if key != "kind"}])
+            self.assertEqual(plugin.sample_stall_sales(scope, dict(closing, game_session="old")), [])
+            other_scope = plugin.event_scope(self.config, "Legion", "Bard", 17)
+            self.assertEqual(plugin.sample_stall_sales(other_scope, closing), [])
             plugin.handle_joymax(0xB0BA, add)  # The server confirmed a refill of the sold slot.
             plugin.handle_joymax(0xB0BA, add[:-1])  # A truncated list invalidates the remembered price.
             plugin.handle_joymax(0x30B7, sold)

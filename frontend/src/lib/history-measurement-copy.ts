@@ -64,6 +64,7 @@ export const goldHistoryCopy = {
   missingBaseline: ["A dash means there were too few observations to measure a change.", "Çizgi, değişimi ölçmek için yeterli gözlem olmadığını gösterir.", "Ein Strich bedeutet, dass für eine Messung zu wenige Beobachtungen vorliegen.", "Un guion indica que faltan observaciones para medir la variación.", "Um traço indica que faltam observações para medir a variação."],
   observedComponents: ["Today’s observed components", "Bugün gözlenen bileşenler", "Heute beobachtete Komponenten", "Componentes observados hoy", "Componentes observados hoje"],
   picked_up: ["Picked up", "Toplanan", "Aufgesammelt", "Recogido", "Coletado"],
+  stall_sales: ["Stall sales", "Tezgâh satışları", "Standverkäufe", "Ventas del puesto", "Vendas da banca"],
   town_sales: ["Sales in town (estimate)", "Şehirdeki satışlar (tahmini)", "Verkäufe in der Stadt (geschätzt)", "Ventas en la ciudad (estimación)", "Vendas na cidade (estimativa)"],
   town_spend: ["Spent in town (estimate)", "Şehirde harcanan (tahmini)", "Ausgaben in der Stadt (geschätzt)", "Gastos en la ciudad (estimación)", "Gastos na cidade (estimativa)"],
   other: ["Other", "Diğer", "Sonstiges", "Otros", "Outros"],

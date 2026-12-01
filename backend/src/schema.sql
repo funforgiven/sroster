@@ -1082,6 +1082,18 @@ CREATE TABLE IF NOT EXISTS gold_pickups (
 );
 CREATE INDEX IF NOT EXISTS gold_pickups_by_time ON gold_pickups(at);
 
+CREATE TABLE IF NOT EXISTS gold_stall_credits (
+    character INTEGER NOT NULL REFERENCES sroster_character(id) ON DELETE CASCADE,
+    account INTEGER NOT NULL REFERENCES sroster_gameaccount(id) ON DELETE CASCADE,
+    from_at INTEGER NOT NULL,
+    opening INTEGER NOT NULL CHECK(opening >= 0),
+    at INTEGER NOT NULL CHECK(at-from_at BETWEEN 1 AND 90),
+    balance INTEGER NOT NULL CHECK(balance >= 0),
+    amount TEXT NOT NULL CHECK(length(amount) BETWEEN 1 AND 22 AND amount NOT GLOB '*[^0-9]*'),
+    PRIMARY KEY(character,at)
+);
+CREATE INDEX IF NOT EXISTS gold_stall_credits_by_time ON gold_stall_credits(at);
+
 CREATE TABLE IF NOT EXISTS gold_merchant_frames (
     character INTEGER PRIMARY KEY REFERENCES sroster_character(id) ON DELETE CASCADE,
     at INTEGER NOT NULL,

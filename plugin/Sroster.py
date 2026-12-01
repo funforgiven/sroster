@@ -4196,7 +4196,7 @@ def handle_joymax(opcode, data):
             receipt = stall_sales.capture(session, opcode, data)
             if receipt is not None:
                 buffer_event(frame[0], {**connection_event("stall_sale"), "stall_sale": receipt,
-                                       "sale_session": game_session_id(session[1])})
+                                       "sale_session": game_session_id(session[1]), "balance_from_at": frame[1]})
     return True
 
 
@@ -4411,6 +4411,15 @@ def deliver_events(config, target, report_at, batch):
         event_buffer.extend(kept)
 
 
+def sample_stall_sales(scope, report):
+    at = report["at"]
+    with event_lock:
+        return [{key: value for key, value in event.items() if key != "kind"}
+                for target, event, _ in event_buffer
+                if target == scope and event.get("sale_session") == report["game_session"]
+                and at - 86400 <= event["at"] <= at][:128]
+
+
 def publish_events(config, report=None, target=None):
     now = int(time.time())
     with event_lock:
@@ -4425,8 +4434,11 @@ def publish_events(config, report=None, target=None):
             target = event_scope(config, report["server"], report["name"], report.get("game_account_id"))
         except (OSError, ValueError, KeyError):
             return
+    stall_ids = {event["id"] for event in (report or {}).get("stall_sale_events", ())}
     batches = {}
     for scope, event, anchor in entries:
+        if event["kind"] == "stall_sale" and event["id"] not in stall_ids:
+            continue
         if scope == target:
             at = report["at"]
         elif anchor is not None and scope[3] == config["endpoint"] and selected(config, {"server":scope[0], "name":scope[1]}):
@@ -6836,6 +6848,10 @@ def event_loop():
                     if type(locale) is not int:
                         locale = optional_read("get_locale")
                     payload["stall_sale_observation"] = stall_sales.sample(session, active_config, me, locale)
+                    if payload["stall_sale_observation"]:
+                        sales = sample_stall_sales(session[0], payload)
+                        if sales:
+                            payload["stall_sale_events"] = sales
                     storage_movement = gold_storage_moves.sample(session, payload, locale, containers.get("guild"))
                     if storage_movement is not None:
                         payload["storage_movement"] = storage_movement

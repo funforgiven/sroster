@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type { Locale } from "./locale";
 
-export const goldComponents = ["picked_up", "town_sales", "town_spend", "other"] as const;
+export const goldComponents = ["picked_up", "stall_sales", "town_sales", "town_spend", "other"] as const;
 
 export type GoldComponent = (typeof goldComponents)[number];
 export type GoldComponents = Record<GoldComponent, number | null>;

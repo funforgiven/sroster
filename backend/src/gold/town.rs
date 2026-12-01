@@ -3,6 +3,11 @@ use serde_json::{Map, Value};
 
 use crate::{db::Result, gold::STORAGE_ADJUSTMENT, telemetry::Previous};
 
+pub(crate) struct Evidence {
+    pub storage_confirmed: bool,
+    pub stall_sales: Option<i128>,
+}
+
 pub(crate) fn record(
     db: &Connection,
     character: i64,
@@ -10,7 +15,7 @@ pub(crate) fn record(
     previous: Option<&Previous>,
     values: &Value,
     report: &Map<String, Value>,
-    storage_confirmed: bool,
+    evidence: Evidence,
 ) -> Result<()> {
     let Some(tag) = report.get("gold_merchant").and_then(Value::as_str).filter(|tag| {
         tag.len() == 32 && tag.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
@@ -25,10 +30,11 @@ pub(crate) fn record(
         let mut frame = db.prepare(
             "SELECT 1 FROM gold_merchant_frames WHERE character=?1 AND at=?2 AND tag=?3",
         )?;
-        if frame.exists(params![character, prior.at, tag])?
-            && (!report.contains_key("storage_movement") || storage_confirmed)
+        if let Some(stall_sales) = evidence.stall_sales
+            && frame.exists(params![character, prior.at, tag])?
+            && (!report.contains_key("storage_movement") || evidence.storage_confirmed)
         {
-            estimate(db, character, at, prior, values, report)?;
+            estimate(db, character, at, prior, values, report, stall_sales)?;
         }
     }
     db.execute(
@@ -46,6 +52,7 @@ fn estimate(
     prior: &Previous,
     values: &Value,
     report: &Map<String, Value>,
+    stall_sales: i128,
 ) -> Result<()> {
     let Some((before, balance)) = prior.gold.filter(|n| *n >= 0)
         .zip(values["gold"].as_i64().filter(|n| *n >= 0)) else {
@@ -69,7 +76,7 @@ fn estimate(
         return Ok(());
     }
     let unexplained = i128::from(balance) - i128::from(before)
-        + i128::from(storage) - i128::from(pickup.unwrap_or(0));
+        + i128::from(storage) - i128::from(pickup.unwrap_or(0)) - stall_sales;
     if let Some(change) = i64::try_from(unexplained).ok().filter(|delta| *delta != 0) {
         db.execute(
             "INSERT INTO gold_town_estimates(character,account,at,change,balance) VALUES(?1,?2,?3,?4,?5)

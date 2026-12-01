@@ -182,21 +182,31 @@ impl StallSale {
         json!({"slot":self.slot,"buyer":self.buyer,"listing":listing})
     }
 
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         self.slot < 10 && label(&self.buyer, 120) && self.listing.as_ref().is_none_or(|listing| {
             listing.model != 0 && listing.quantity != 0 && listing.total_gold >= 0
                 && listing.name.as_deref().is_none_or(|name| label(name, 120))
         })
     }
 
-    fn save(self, db: &Connection, event: i64) -> Result<()> {
+    pub(crate) fn record(self, db: &Connection, character: i64, account: i64, id: Uuid, at: i64) -> Result<bool> {
+        let inserted = db.execute(
+            "INSERT INTO character_events(character,account,event_key,at,kind)
+             VALUES(?1,?2,?3,?4,'stall_sale') ON CONFLICT(character,event_key) DO NOTHING",
+            params![character, account, id.to_string(), at],
+        )?;
+        if inserted == 0 {
+            return Ok(false);
+        }
+        let event = db.last_insert_rowid();
         let listing = self.listing.as_ref();
         db.execute(
             "INSERT INTO stall_sales(event,slot,buyer,model,name,quantity,total_gold) VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![event, self.slot, self.buyer, listing.map(|i| i.model),
                 listing.and_then(|i| i.name.as_deref()), listing.map(|i| i.quantity), listing.map(|i| i.total_gold)],
         )?;
-        Ok(())
+        crate::alerts::event(db, event, "stall_sale")?;
+        Ok(true)
     }
 }
 
@@ -271,6 +281,15 @@ const SERVER_EVENTS: &[&str] = &[
     "bot_stop",
 ];
 
+pub(crate) fn admitted_at(db: &Connection, target: i64) -> Result<Option<i64>> {
+    Ok(db.query_row(
+        "SELECT a.admitted_at FROM sroster_character c LEFT JOIN character_admissions a
+         ON a.owner=c.owner_id AND a.server=c.server AND a.name=c.name WHERE c.id=?1",
+        [target],
+        |r| r.get(0),
+    )?)
+}
+
 pub async fn ingest(
     State(app): State<App>,
     headers: HeaderMap,
@@ -331,23 +350,19 @@ pub async fn ingest(
             batch.target.resolve(&tx, &hash)?
         };
         // A phBot may retry events buffered while its character was awaiting review.
-        let admitted_at: Option<i64> = tx.query_row(
-            "SELECT a.admitted_at FROM sroster_character c LEFT JOIN character_admissions a
-             ON a.owner=c.owner_id AND a.server=c.server AND a.name=c.name WHERE c.id=?1",
-            [target],
-            |r| r.get(0),
-        )?;
+        let admitted_at = admitted_at(&tx, target)?;
         for e in batch.events {
             if admitted_at.is_some_and(|start| e.at < start) {
                 continue;
             }
-            if let Some(session) = e.sale_session.as_deref()
-                && (account.is_none() || !tx.prepare(
+            if let (Some(sale), Some(session)) = (e.stall_sale, e.sale_session.as_deref()) {
+                if let Some(account) = account && tx.prepare(
                     "SELECT 1 FROM sroster_character c JOIN social_frames f ON f.character=c.id
                      WHERE c.id=?1 AND f.installation=?2 AND f.account IS ?3 AND f.session=?4
                        AND json_extract(c.latest,'$.stall_sale_observation')=1"
-                )?.exists(params![target, installation, account, session])?)
-            {
+                )?.exists(params![target, installation, account, session])? {
+                    sale.record(&tx, target, account, e.id, e.at)?;
+                }
                 continue;
             }
             let private_owner: Option<i64> = if let Some(session) = e.message_session.as_deref() {
@@ -393,9 +408,6 @@ pub async fn ingest(
                 if let Some(attempt) = e.alchemy_attempt {
                     tx.execute("INSERT INTO alchemy_attempts(event,slot,success,model) VALUES(?1,?2,?3,?4)",
                         params![id, attempt.slot, attempt.success, attempt.model])?;
-                }
-                if let Some(sale) = e.stall_sale {
-                    sale.save(&tx, id)?;
                 }
                 crate::alerts::event(&tx, id, &e.kind)?;
                 if e.kind == "game_disconnect" {

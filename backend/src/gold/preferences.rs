@@ -28,6 +28,7 @@ pub(super) enum Aggregation {
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Components {
     pub picked_up: bool,
+    pub stall_sales: bool,
     pub town_sales: bool,
     pub town_spend: bool,
     pub other: bool,
@@ -35,7 +36,7 @@ pub(super) struct Components {
 
 impl Default for Components {
     fn default() -> Self {
-        Self { picked_up: true, town_sales: true, town_spend: true, other: true }
+        Self { picked_up: true, stall_sales: true, town_sales: true, town_spend: true, other: true }
     }
 }
 
@@ -43,6 +44,7 @@ impl Default for Components {
 #[serde(deny_unknown_fields)]
 struct ComponentUpdate {
     picked_up: Option<bool>,
+    stall_sales: Option<bool>,
     town_sales: Option<bool>,
     town_spend: Option<bool>,
     other: Option<bool>,
@@ -52,6 +54,7 @@ impl ComponentUpdate {
     fn apply(self, saved: Components) -> Components {
         Components {
             picked_up: self.picked_up.unwrap_or(saved.picked_up),
+            stall_sales: self.stall_sales.unwrap_or(saved.stall_sales),
             town_sales: self.town_sales.unwrap_or(saved.town_sales),
             town_spend: self.town_spend.unwrap_or(saved.town_spend),
             other: self.other.unwrap_or(saved.other),
