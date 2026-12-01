@@ -6,10 +6,6 @@ import { api, type Character } from "./lib/api";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { profileLabel } from "./native-selection";
 
-const categories = {
-  "": "All items", weapons: "Weapons", shields: "Shields", armor: "Armor",
-  accessories: "Accessories", other: "Other items",
-};
 const flags = {
   "": "All rules", configured: "Any enabled rule", pick: "Pick", pet_pick: "Pet pick",
   sell: "Sell", store: "Store", drop: "Drop", store_guild: "Store guild",
@@ -32,6 +28,12 @@ type RuleValue = boolean | number;
 type RuleChanges = Partial<Record<Column, RuleValue>>;
 type SoundEdit = { kind: "assign"; id: string } | { kind: "clear" };
 type SoundChoice = { id: string; label: string };
+type FacetChoice = { key: string; label: string };
+type Facets = {
+  categories: (FacetChoice & { subcategories: FacetChoice[]; requires_subcategory: boolean })[];
+  degrees: number[];
+  genders: ("male" | "female")[];
+};
 
 type PickRule = {
   id: number;
@@ -48,6 +50,7 @@ type Page = {
   revision: string | null;
   edit_profile: string | null;
   selection_limit: number | null;
+  facets: Facets | null;
   sound_choices?: SoundChoice[] | null;
   total: number;
   rows: PickRule[];
@@ -98,7 +101,10 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
 }) {
   const [draft, setDraft] = useState("");
   const [term, setTerm] = useState("");
-  const [category, setCategory] = useState("");
+  const [category, setCategory] = useState<string | null>(null);
+  const [subcategory, setSubcategory] = useState("");
+  const [degree, setDegree] = useState("");
+  const [gender, setGender] = useState("");
   const [flag, setFlag] = useState("");
   const [sort, setSort] = useState<Sort>("id");
   const [descending, setDescending] = useState(false);
@@ -114,16 +120,23 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
   const filter = new URLSearchParams({ sort, descending: String(descending) });
   if (term) filter.set("q", term);
   if (category) filter.set("category", category);
+  if (subcategory) filter.set("subcategory", subcategory);
+  if (degree) filter.set("degree", degree);
+  if (gender) filter.set("gender", gender);
   if (flag) filter.set("flag", flag);
   const path = `/api/characters/${encodeURIComponent(id)}/pick-rules?${filter}`;
   const request = useQuery({
-    queryKey: ["pick-rules", id, character.pick_rules_revision, character.pick_rules_edit, character.profile, path, offset],
+    queryKey: ["pick-rules", id, character.pick_rules_revision, character.pick_rules_ez, character.pick_rules_edit,
+      character.profile, path, offset, category === null],
     meta: { characterAccess: true },
-    queryFn: ({ signal }) => api<Page>(`${path}&offset=${offset}&limit=${pageSize}`, { signal }),
+    queryFn: ({ signal }) => api<Page>(`${path}&offset=${offset}&limit=${category === null ? 1 : pageSize}`, { signal }),
+    placeholderData: (previous, query) => query?.queryKey[1] === id ? previous : undefined,
     refetchInterval: 30000,
   });
-  const page = request.data;
-  const editProfile = page?.status === "ready" && page.fresh && !request.error && character.online && canWrite && csrf
+  const page = request.isPlaceholderData ? undefined : request.data;
+  const facets = request.data?.facets;
+  const categoryChoice = facets?.categories.find((choice) => choice.key === category);
+  const editProfile = category !== null && page?.status === "ready" && page.fresh && !request.error && character.online && canWrite && csrf
     && typeof page.edit_profile === "string" && page.edit_profile === character.profile
     && page.revision === character.pick_rules_revision
     ? page.edit_profile : null;
@@ -186,6 +199,15 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
     resetView();
     setDescending(column === sort && !descending);
     setSort(column);
+  }
+
+  function changeCategory(value: string | null) {
+    resetView();
+    setCategory(value);
+    const choice = facets?.categories.find((option) => option.key === value);
+    setSubcategory(choice?.requires_subcategory ? choice.subcategories[0]?.key ?? "" : "");
+    setDegree("");
+    setGender("");
   }
 
   function setSelected(rows: Map<number, PickRule>, anchor?: number) {
@@ -276,8 +298,10 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
   return <section className="panel stack" aria-label="Saved item rules">
     <form className="actions" onSubmit={(event) => {
       event.preventDefault();
-      resetView();
-      setTerm(draft.trim());
+      const value = draft.trim();
+      if (category === null && value) changeCategory("");
+      else resetView();
+      setTerm(value);
     }}>
       <label>Item name, code or ID{" "}<input type="search" maxLength={120} value={draft}
         onChange={(event) => setDraft(event.target.value)} /></label>
@@ -287,13 +311,36 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
       }}>Clear search</Button>}
     </form>
     <div className="actions">
-      <label>Category{" "}<select value={category} onChange={(event) => { resetView(); setCategory(event.target.value); }}>
-        {Object.entries(categories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      <label>Category{" "}<select value={category ?? "choose"} onChange={(event) => {
+        changeCategory(event.target.value === "choose" ? null : event.target.value);
+      }}>
+        <option value="choose">Choose a category</option>
+        <option value="">All items</option>
+        {category && !categoryChoice && <option value={category} disabled>Category unavailable</option>}
+        {facets?.categories.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
       </select></label>
+      {!!categoryChoice?.subcategories.length && <label>Subcategory{" "}<select value={subcategory} onChange={(event) => {
+        resetView(); setSubcategory(event.target.value);
+      }}>
+        {!categoryChoice.requires_subcategory && <option value="">All</option>}
+        {categoryChoice.subcategories.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+      </select></label>}
+      {category === "wearable" && categoryChoice && <>
+        <label>Degree{" "}<select value={degree} onChange={(event) => { resetView(); setDegree(event.target.value); }}>
+          <option value="">Any degree</option>
+          {degree && !facets?.degrees.includes(Number(degree)) && <option value={degree} disabled>Degree {degree} unavailable</option>}
+          {facets?.degrees.map((value) => <option key={value} value={value}>Degree {String(value).padStart(2, "0")}</option>)}
+        </select></label>
+        <label>Gender{" "}<select value={gender} onChange={(event) => { resetView(); setGender(event.target.value); }}>
+          <option value="">Any</option>
+          {gender && !facets?.genders.some((value) => value === gender) && <option value={gender} disabled>Gender unavailable</option>}
+          {facets?.genders.map((value) => <option key={value} value={value}>{value === "male" ? "Men" : "Women"}</option>)}
+        </select></label>
+      </>}
       <label>Rule{" "}<select value={flag} onChange={(event) => { resetView(); setFlag(event.target.value); }}>
         {Object.entries(flags).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
-      <Button type="button" variant="outline" disabled={request.isFetching} onClick={() => void request.refetch()}>
+      <Button type="button" variant="outline" disabled={category === null || request.isFetching} onClick={() => void request.refetch()}>
         Refresh view
       </Button>
     </div>
@@ -301,6 +348,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
       <p role="status">Loading saved item rules…</p>
     ) : page.status === "waiting" ? <p role="status">Waiting for the latest item rules from phBot.</p>
       : page.status === "unavailable" ? <p>Saved item rules are unavailable from this reporter.</p>
+      : category === null ? <p>Choose a category or search for an item.</p>
       : <>
         {page.at !== null && <p className="muted">{page.fresh ? "Observed" : "Last observed · reporter stale"}{" "}
           <time dateTime={new Date(page.at * 1000).toISOString()}>{new Date(page.at * 1000).toLocaleString()}</time>
