@@ -134,9 +134,9 @@ function RefreshContainer({ id, kind }: { id: string; kind: Kind }) {
 }
 
 export function CharacterInventory({
-  id, character, csrf, canWrite,
+  id, character, csrf, canWrite, canEditExchange,
 }: {
-  id: string; character: Character; csrf: string; canWrite: boolean;
+  id: string; character: Character; csrf: string; canWrite: boolean; canEditExchange: boolean;
 }) {
   const [kind, setKind] = useState<Kind | "exchange">("carried");
   const query = useCharacterContainers(id, kind !== "carried" && kind !== "exchange");
@@ -221,7 +221,7 @@ export function CharacterInventory({
         ))}
         <Tabs.Panel value="exchange" keepMounted>
           {kind === "exchange" && <p>Use phBot to send, confirm, or approve exchanges.</p>}
-          <SavedProfileSettings key={`${id}:${canWrite}`} id={id} character={character} csrf={csrf} canWrite={canWrite}
+          <SavedProfileSettings key={`${id}:${canEditExchange}`} id={id} character={character} csrf={csrf} canWrite={canEditExchange}
             panel="exchange" section="Exchange" visible={kind === "exchange"} />
         </Tabs.Panel>
       </Tabs.Root>

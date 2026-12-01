@@ -7,11 +7,10 @@ use serde_json::{Value, json};
 
 use crate::{
     auth,
-    commands::PLAY,
-    sharing::TRAINING_GRANT,
     db::{ApiError, App, Result},
     map::coordinates::{coordinate, native_region, outdoor_region},
     roster::ONLINE_SECONDS,
+    sharing::permissions,
     telemetry::{hex_revision, label, profile_name},
 };
 
@@ -51,9 +50,10 @@ pub(super) fn script_choices(db: &Connection, viewer: i64, character: i64) -> Re
          JOIN training_frames f ON f.character=s.character
          JOIN sroster_character c ON c.id=f.character AND c.installation_id=f.installation AND c.account_id IS f.account
          JOIN sroster_installation i ON i.id=f.installation AND i.revoked_at IS NULL
-         WHERE c.id=?2 AND ({PLAY} OR {TRAINING_GRANT}) AND f.profile=json_extract(c.latest,'$.profile')
+         WHERE c.id=?2 AND {edit_scope} AND f.profile=json_extract(c.latest,'$.profile')
            AND f.area_revision=json_extract(c.latest,'$.saved_training_script_revision')
-           AND unixepoch(c.received_at)>=unixepoch()-90"),
+           AND unixepoch(c.received_at)>=unixepoch()-90",
+        edit_scope=permissions::write_scope(&[permissions::TRAINING])),
         params![viewer, character], |row| Ok((row.get(0)?, row.get(1)?)),
     ).optional()?.unwrap_or_default();
     let decode = |raw: Option<String>| raw.map(|raw| serde_json::from_str(&raw)).transpose().map_err(|_| {
@@ -166,7 +166,7 @@ pub(crate) async fn coordinate_preview(
              i.revoked_at IS NULL AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS}
                 AND json_extract(c.latest,'$.profile')=?3 AND json_extract(c.latest,'$.training_area_edit_revision')=?4,0)
              FROM sroster_character c JOIN sroster_installation i ON i.id=c.installation_id
-             WHERE c.id=?2 AND ({PLAY} OR {TRAINING_GRANT})"),
+             WHERE c.id=?2 AND {edit_scope}", edit_scope=permissions::write_scope(&[permissions::TRAINING])),
              params![player.id, id, input.profile, input.expected_revision], |row| row.get(0))?;
         let area = if available {
             saved_areas(db, id, &input.profile, &input.expected_revision)?.and_then(|areas| areas.into_iter()

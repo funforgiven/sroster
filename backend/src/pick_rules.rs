@@ -9,6 +9,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     roster::VISIBLE,
+    sharing::permissions,
     telemetry::{ReportTarget, hex_revision, installation_hash, label, profile_name},
 };
 
@@ -394,7 +395,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
                  AND (coalesce(json_extract(c.latest,'$.pick_rules_source'),'personal')<>'locale_shared' OR {SHARED_OWNER})
                  THEN json_extract(c.latest,'$.pick_rules_revision') END,
                  f.at,f.rules,unixepoch(c.received_at)>=unixepoch()-90,
-                 CASE WHEN {play} AND json_extract(c.latest,'$.pick_rules_edit')=1
+                 CASE WHEN {edit_scope} AND json_extract(c.latest,'$.pick_rules_edit')=1
                  THEN json_extract(c.latest,'$.profile') END,coalesce(json_extract(c.latest,'$.pick_rules_ez')=1,0),
                  coalesce(json_extract(c.latest,'$.pick_rules_bulk_edit')=1,0),
                  CASE WHEN i.revoked_at IS NULL AND i.id IS NOT NULL THEN json_extract(c.latest,'$.pick_rules_source') END
@@ -402,7 +403,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
              LEFT JOIN pick_rule_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
                  AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.pick_rules_revision')
                  AND {SAME_SOURCE} AND (f.source='personal' OR {SHARED_OWNER})
-             WHERE c.id=?2 AND {VISIBLE}", play=crate::commands::PLAY),
+             WHERE c.id=?2 AND {VISIBLE}", edit_scope=permissions::write_scope(&[permissions::PICK_FILTER])),
             params![viewer,id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
         )?;
         let edit_profile = edit_profile.filter(|_| fresh && raw.is_some());

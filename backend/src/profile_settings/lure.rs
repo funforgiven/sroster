@@ -3,7 +3,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{commands::PLAY, db::{ApiError, Result}, telemetry::hex_revision};
+use crate::{db::{ApiError, Result}, sharing::permissions, telemetry::hex_revision};
 
 use super::training::{LocalScript, valid_local_scripts};
 
@@ -44,12 +44,13 @@ pub(super) fn write(db: &Connection, character: i64, script: Option<ScriptFrame>
 
 pub(super) fn read(db: &Connection, viewer: i64, character: i64) -> Result<Option<Value>> {
     let row = db.query_row(&format!(
-        "SELECT s.assigned,s.revision,s.choices,COALESCE(({PLAY}) AND
+        "SELECT s.assigned,s.revision,s.choices,COALESCE({edit_scope} AND
              s.revision=json_extract(c.latest,'$.lure_script_revision') AND unixepoch(c.received_at)>=unixepoch()-90
              AND EXISTS(SELECT 1 FROM sroster_installation i WHERE i.id=f.installation AND i.revoked_at IS NULL),0)
          FROM lure_script_frames s JOIN attack_frames f ON f.character=s.character
          JOIN sroster_character c ON c.id=f.character AND c.installation_id=f.installation AND c.account_id IS f.account
-         WHERE c.id=?2 AND f.profile=json_extract(c.latest,'$.profile')"),
+         WHERE c.id=?2 AND f.profile=json_extract(c.latest,'$.profile')",
+        edit_scope=permissions::write_scope(&[permissions::ATTACK])),
         params![viewer, character],
         |r| Ok((r.get::<_, bool>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, bool>(3)?)),
     ).optional()?;

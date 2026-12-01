@@ -1,7 +1,8 @@
 use crate::{
     auth,
-    commands::{PLAY, RECEIPT_STATUS},
+    commands::RECEIPT_STATUS,
     db::{ApiError, App, Result},
+    sharing::permissions::PLAY,
 };
 use axum::{
     Json,

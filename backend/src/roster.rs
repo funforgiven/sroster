@@ -1,7 +1,7 @@
 use crate::{
     auth,
     db::{App, Result},
-    sharing::{TRAINING_AREA, TRAINING_GRANT},
+    sharing::permissions::EFFECTIVE,
 };
 use axum::{
     Json,
@@ -9,7 +9,7 @@ use axum::{
     http::HeaderMap,
 };
 use chrono::Utc;
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, Row, params, types::Type};
 use serde_json::{Value, json};
 
 pub(crate) const ONLINE_SECONDS: i64 = 90;
@@ -35,7 +35,8 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
     record["server"] = json!(row.get::<_, String>(2)?);
     record["received_at"] = json!(seen);
     record["online"] = json!(now - seen <= ONLINE_SECONDS);
-    record["permissions"] = if row.get::<_, bool>(6)? { json!([TRAINING_AREA]) } else { json!([]) };
+    record["permissions"] = serde_json::from_str(&row.get::<_, String>(6)?)
+        .map_err(|error| rusqlite::Error::FromSqlConversionFailure(6, Type::Text, Box::new(error)))?;
     let xp = record["xp"].as_f64();
     let max_xp = record["max_xp"].as_f64().filter(|n| *n > 0.0);
     if let Some((xp, max)) = xp.zip(max_xp).filter(|(xp, max)| *xp >= 0.0 && xp <= max) {
@@ -54,9 +55,9 @@ fn member(row: &Row<'_>, now: i64) -> rusqlite::Result<Value> {
 
 // Kept on the server. Include older characters because their notes, inventory
 // and history remain accessible after they leave the 24-hour roster.
-pub fn access_scope(db: &Connection, viewer: i64) -> Result<Vec<(i64, Option<i64>, String, bool)>> {
+pub fn access_scope(db: &Connection, viewer: i64) -> Result<Vec<(i64, Option<i64>, String, String)>> {
     let mut query = db.prepare(&format!(
-        "SELECT c.id,c.account_id,{ACCESS},{TRAINING_GRANT} FROM sroster_character c WHERE {VISIBLE} ORDER BY c.id"
+        "SELECT c.id,c.account_id,{ACCESS},{EFFECTIVE} FROM sroster_character c WHERE {VISIBLE} ORDER BY c.id"
     ))?;
     let rows = query.query_map([viewer], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -64,7 +65,7 @@ pub fn access_scope(db: &Connection, viewer: i64) -> Result<Vec<(i64, Option<i64
 
 pub fn snapshot(db: &Connection, owner: i64, now: i64) -> Result<Value> {
     let sql = format!(
-        "SELECT {COLUMNS},{ACCESS},{TRAINING_GRANT} FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
+        "SELECT {COLUMNS},{ACCESS},{EFFECTIVE} FROM sroster_character c WHERE {VISIBLE} AND unixepoch(c.received_at)>=?2 ORDER BY c.server,c.name,c.id"
     );
     let mut statement = db.prepare(&sql)?;
     let members = statement
@@ -97,7 +98,7 @@ pub async fn detail(
 ) -> Result<Json<Value>> {
     let player = auth::user(&app, &headers).await?;
     let sql =
-        format!("SELECT {COLUMNS},{ACCESS},{TRAINING_GRANT} FROM sroster_character c WHERE {VISIBLE} AND c.id=?2");
+        format!("SELECT {COLUMNS},{ACCESS},{EFFECTIVE} FROM sroster_character c WHERE {VISIBLE} AND c.id=?2");
     Ok(Json(
         app.db(move |db| {
             Ok(db.query_row(&sql, params![player.id, id], |r| {

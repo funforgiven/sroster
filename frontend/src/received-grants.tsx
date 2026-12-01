@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { api, grantAccessLabel, type GrantPermission } from "./lib/api";
+import { api } from "./lib/api";
+import { grantAccessLabel, grantPermissionSummary, type GrantPermission } from "./lib/grant-permissions";
 
 type Grant = {
   id: number;
@@ -42,6 +43,7 @@ export default function ReceivedGrants() {
             <li key={grant.id}>
               <strong>{grant.owner}</strong> ·{" "}
               {grantAccessLabel(grant.access, grant.permissions)}
+              {!!grant.permissions?.length && <><br /><small>{grantPermissionSummary(grant.permissions)}</small></>}
               {grant.server && <> · {grant.server}</>}
               <p>
                 {grant.scope === "all_accounts"

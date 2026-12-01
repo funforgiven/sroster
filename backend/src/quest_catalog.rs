@@ -9,6 +9,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     roster::VISIBLE,
+    sharing::permissions,
     telemetry::{ReportTarget, hex_revision, installation_hash, label},
 };
 
@@ -156,7 +157,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
             &format!("SELECT CASE WHEN i.revoked_at IS NULL AND i.id IS NOT NULL
                  THEN json_extract(c.latest,'$.quest_catalog_revision') END,
                  f.at,f.quests,json_extract(a.observations,'$.quests'),unixepoch(c.received_at)>=unixepoch()-90,
-                 r.revision,r.rules, CASE WHEN {play} AND json_extract(c.latest,'$.quest_rules_edit')=1
+                 r.revision,r.rules, CASE WHEN {edit_scope} AND json_extract(c.latest,'$.quest_rules_edit')=1
                      THEN json_extract(c.latest,'$.profile') END,r.script_catalog,
                  coalesce(json_extract(c.latest,'$.quest_rules_bulk'),0)
              FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
@@ -165,7 +166,7 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
              LEFT JOIN activity_frames a ON a.character=c.id AND a.at=c.reported_at AND ?3
              LEFT JOIN quest_rule_frames r ON r.character=c.id AND r.installation=i.id AND i.revoked_at IS NULL
                  AND r.account IS c.account_id AND r.revision=json_extract(c.latest,'$.quest_rules_revision')
-             WHERE c.id=?2 AND {VISIBLE}", play=crate::commands::PLAY),
+             WHERE c.id=?2 AND {VISIBLE}", edit_scope=permissions::write_scope(&[permissions::ECONOMY])),
             params![viewer, id, filter.active.unwrap_or(false)], |row| {
                 Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,
                     row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?))

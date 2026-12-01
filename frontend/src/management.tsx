@@ -11,7 +11,11 @@ const PictureLinks = lazy(() =>
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog } from "@base-ui/react/dialog";
 import { Button } from "./components/ui/button";
-import { api, grantAccessLabel, post, type GrantPermission, type Item } from "./lib/api";
+import { api, post, type Item } from "./lib/api";
+import {
+  grantAccessLabel, grantPermissionSummary, grantPresets, permissionChoices, permissionLabels,
+  type GrantPermission, type GrantPreset,
+} from "./lib/grant-permissions";
 import { useParty } from "./lib/party";
 import { Link } from "@tanstack/react-router";
 import { display, Inventory } from "./measurements";
@@ -434,6 +438,9 @@ export function GrantForm({
 }) {
   const save = useWrite<void>("/api/grants", csrf, ["grants"]);
   const [message, setMessage] = useState("");
+  const [preset, setPreset] = useState<GrantPreset>("read");
+  const [custom, setCustom] = useState<GrantPermission[]>([]);
+  const permissions = preset === "custom" ? custom : grantPresets[preset].permissions;
   const allAccounts = scope === "all_accounts";
   const [review, setReview] = useState<{
     recipient: string;
@@ -452,6 +459,8 @@ export function GrantForm({
     save.mutate(payload, {
       onSuccess: () => {
         form.reset();
+        setPreset("read");
+        setCustom([]);
         setReview(null);
         setMessage("Access saved.");
       },
@@ -463,13 +472,12 @@ export function GrantForm({
     const form = e.currentTarget;
     const fields = new FormData(form);
     const duration = String(fields.get("duration"));
-    const access = fields.get("access");
     setMessage("");
     save.reset();
     const payload: GrantPayload = {
       scope,
-      access: access === "play" ? "play" : "read",
-      ...(access === "training" ? { permissions: ["training_area"] } : {}),
+      access: preset === "play" ? "play" : "read",
+      permissions,
       targets: fromRoster
         ? targets.map((t) => t.id)
         : fields.getAll("targets").map(Number),
@@ -539,12 +547,20 @@ export function GrantForm({
         </label>
         <label>
           Access{" "}
-          <select name="access">
-            <option value="read">Read only</option>
-            <option value="training">Training area only</option>
-            <option value="play">Full gameplay</option>
+          <select name="access" value={preset} onChange={(event) => setPreset(event.target.value as GrantPreset)}>
+            {Object.entries(grantPresets).map(([key, choice]) => <option key={key} value={key}>{choice.label}</option>)}
           </select>
         </label>
+        {preset === "custom" ? <fieldset>
+          <legend>Gameplay permissions</legend>
+          {permissionChoices.map((key) => <label key={key} className="row">
+            <input type="checkbox" checked={custom.includes(key)} onChange={(event) => {
+              const checked = event.target.checked;
+              setCustom((previous) => checked ? [...previous, key] : previous.filter((permission) => permission !== key));
+            }} />
+            {permissionLabels[key]}
+          </label>)}
+        </fieldset> : permissions.length > 0 && <p className="muted">{grantPermissionSummary(permissions)}</p>}
         <label>
           Duration
           <select name="duration" defaultValue="keep">
@@ -560,7 +576,7 @@ export function GrantForm({
         </label>
         <Button
           type="submit"
-          disabled={!csrf || save.isPending || lookup.isPending}
+          disabled={!csrf || save.isPending || lookup.isPending || (preset === "custom" && permissions.length === 0)}
         >
           {allAccounts ? "Review all-accounts access" : "Save access"}
         </Button>
@@ -586,6 +602,7 @@ export function GrantForm({
                     your current and future Silkroad accounts.
                   </Dialog.Description>
                   <p>{grantAccessLabel(review.payload.access, review.payload.permissions)} · {review.duration}</p>
+                  {!!review.payload.permissions?.length && <p>{grantPermissionSummary(review.payload.permissions)}</p>}
                   {save.error && <p role="alert">{save.error.message}</p>}
                   <div className="actions">
                     <Dialog.Close
@@ -707,6 +724,7 @@ export function Friends({
                 <p>
                   <strong>{g.recipient}</strong> ·{" "}
                   {grantAccessLabel(g.access, g.permissions)}
+                  {!!g.permissions?.length && <><br /><small>{grantPermissionSummary(g.permissions)}</small></>}
                   <br />
                   {g.scope === "all_accounts"
                     ? allAccountsLabel

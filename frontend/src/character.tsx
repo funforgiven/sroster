@@ -9,6 +9,7 @@ import {
 import { NavigationIcon } from "./components/navigation-icon";
 import { PageTour } from "./guided-tours";
 import { api, type Character, type CharacterDetails } from "./lib/api";
+import { canPerform, grantAccessLabel, grantPermissionSummary, type GrantPermission } from "./lib/grant-permissions";
 import { useAppearance, type CharacterPageStyle, type NavigationIconStyle } from "./lib/appearance";
 import {
   canOpenPanel, characterGroups, characterPanels, selectedCharacterPanel, simpleCharacterPanels,
@@ -216,18 +217,19 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   const owner = access === "owner";
   const csrf = session.data?.csrf_token ?? "";
   const unlocked = !!csrf && !session.data?.user?.locked;
-  const canWrite = unlocked && (owner || access === "play") && character.bot_controls === true;
-  const trainingAccess = character.permissions?.includes("training_area") === true;
-  const canEditTraining = canWrite || (unlocked && trainingAccess && character.bot_controls === true);
+  const member = { ...character, access };
+  const canWrite = (permission: GrantPermission) => unlocked && character.bot_controls === true && canPerform(member, permission);
+  const canOperate = canWrite("run_bot");
+  const canUseItems = canWrite("use_items");
   const active = selectedCharacterPanel(panel, owner);
-  const gameplay = { id, csrf, canWrite, character };
+  const gameplay = (permission: GrantPermission) => ({ id, csrf, character, canWrite: canWrite(permission) });
   const partyCount = typeof character.party_size === "number" ? character.party_size : undefined;
 
   function renderPanel() {
     switch (active) {
       case "overview": return <OverviewLayout character={character} cards={{
         map: <Suspense fallback={<p role="status">Opening live map…</p>}>
-          <CharacterMap member={{ ...character, access }} draft={mapDraft} onDraft={setMapDraft} />
+          <CharacterMap member={member} draft={mapDraft} onDraft={setMapDraft} />
         </Suspense>,
         drops: <RecentCharacterEvents id={character.id} kind="drops" />,
         deaths: <RecentCharacterEvents id={character.id} kind="death" />,
@@ -237,7 +239,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
             {character.job_suit_worn ? "Job suit equipped" : "Job suit not equipped"}
             {typeof character.job_suit_name === "string" && ` · ${character.job_suit_name}`}
           </p>}
-          {canWrite && <Gameplay key={id} {...gameplay} variant="overview" />}
+          {(canOperate || canUseItems) && <Gameplay key={id} {...gameplay("run_bot")} canUseItems={canUseItems} variant="overview" />}
           <div className="actions">
             <Link to="/characters/$id" params={{ id }} search={{ panel: "training" }}>Open bot controls</Link>
             <Link to="/characters/$id" params={{ id }} search={{ panel: "players" }}>Nearby players</Link>
@@ -249,7 +251,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           <PartyRoster id={id} reportedCount={partyCount} compact />
         </Suspense>,
         stall: <Suspense fallback={<p role="status">Opening stall…</p>}>
-          <CharacterStall {...gameplay} canPublish={owner && unlocked} compact />
+          <CharacterStall {...gameplay("economy_settings")} canPublish={owner && unlocked} compact />
         </Suspense>,
         pets: <Suspense fallback={<p role="status">Opening pets…</p>}>
           <CharacterPets key={id} id={id} compact />
@@ -259,49 +261,49 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           <Fields title="Equipment and skills" character={character} fields={equipment} />
         </div>,
         console: <Suspense fallback={<p role="status">Opening console…</p>}>
-          <DashboardConsole character={character.id} members={[{ ...character, access }]} />
+          <DashboardConsole character={character.id} members={[member]} />
         </Suspense>,
       }} />;
       case "statistics": return <CharacterStatistics key={character.id} character={character} access={access} csrf={csrf} unlocked={unlocked} />;
-      case "map": return <CharacterMap member={{ ...character, access }} draft={mapDraft} onDraft={setMapDraft} />;
-      case "inventory": return <CharacterInventory {...gameplay} />;
+      case "map": return <CharacterMap member={member} draft={mapDraft} onDraft={setMapDraft} />;
+      case "inventory": return <CharacterInventory {...gameplay("use_items")} canEditExchange={canWrite("other_settings")} />;
       case "chat": return <GameChat character={id} />;
-      case "training": return <CharacterTraining key={`${id}:${canEditTraining}`} {...gameplay} canWrite={canEditTraining}>
+      case "training": return <CharacterTraining key={`${id}:${canWrite("training_area")}`} {...gameplay("training_area")}>
         <Fields title="Active training area" character={character} fields={training} />
-        <Gameplay {...gameplay} canWrite={canEditTraining} canOperate={canWrite} variant="training" />
+        <Gameplay {...gameplay("training_area")} canOperate={canOperate} variant="training" />
       </CharacterTraining>;
-      case "attack": case "protection": return <SavedProfileSettings key={`${active}:${id}:${canWrite}`}
-        {...gameplay} panel={active} expanded />;
-      case "town": return <CharacterTown key={`${id}:${canWrite}`} {...gameplay} />;
-      case "pick-filter": return <CharacterPickFilter key={`${id}:${canWrite}`} {...gameplay} />;
+      case "attack": case "protection": return <SavedProfileSettings key={`${active}:${id}:${canWrite(active)}`}
+        {...gameplay(active)} panel={active} expanded />;
+      case "town": return <CharacterTown key={`${id}:${canWrite("town")}`} {...gameplay("town")} />;
+      case "pick-filter": return <CharacterPickFilter key={`${id}:${canWrite("pick_filter")}`} {...gameplay("pick_filter")} canEditGold={canWrite("town")} />;
       case "conditions": return <div className="stack">
         <h2>Conditions options</h2>
-        <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay} panel="training" section="Conditions" />
+        <SavedProfileSettings key={`${id}:${canWrite("conditions")}`} {...gameplay("conditions")} panel="training" section="Conditions" />
       </div>;
       case "auto-configure": return <div className="stack">
-        <Gameplay key={`profile:${id}:${canWrite}`} {...gameplay} variant="profile" />
-        <ProfileBackups key={`backups:${id}:${canWrite}`} {...gameplay} />
-        <SavedProfileSettings key={`options:${id}:${canWrite}`} {...gameplay} panel="auto_configure" section="Options" />
+        <Gameplay key={`profile:${id}:${canOperate}`} {...gameplay("run_bot")} variant="profile" />
+        <ProfileBackups key={`backups:${id}:${canWrite("other_settings")}`} {...gameplay("other_settings")} />
+        <SavedProfileSettings key={`options:${id}:${canWrite("other_settings")}`} {...gameplay("other_settings")} panel="auto_configure" section="Options" />
       </div>;
       case "notifications": return <div className="stack">
         <p>Manage phBot notifications and local logs for this profile. For Sroster delivery, open <Link to="/alerts">Alerts</Link>.</p>
-        <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay} panel="bot_notifications" expanded />
+        <SavedProfileSettings key={`${id}:${canWrite("notifications")}`} {...gameplay("notifications")} panel="bot_notifications" expanded />
       </div>;
-      case "party": return <CharacterParty key={`${id}:${canWrite}`} {...gameplay} reportedCount={partyCount} />;
-      case "union-party": return <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay}
+      case "party": return <CharacterParty key={`${id}:${canWrite("social")}`} {...gameplay("social")} reportedCount={partyCount} />;
+      case "union-party": return <SavedProfileSettings key={`${id}:${canWrite("social")}`} {...gameplay("social")}
         panel="party" section="Union party" />;
       case "players": return <div className="stack">
         <PlayersRoster key={id} id={id} />
-        <Gameplay {...gameplay} variant="players" />
+        <Gameplay {...gameplay("run_bot")} variant="players" />
         <h2>Trace options</h2>
-        <SavedProfileSettings key={id + ":" + canWrite} {...gameplay} panel="trace" section="Options" />
+        <SavedProfileSettings key={`${id}:${canWrite("attack")}`} {...gameplay("attack")} panel="trace" section="Options" />
       </div>;
       case "guild": return <div className="stack">
         <GuildRoster key={id} id={id} name={typeof character.guild === "string" ? character.guild : undefined} />
         <h2>Guild invitations</h2>
-        <SavedProfileSettings key={`${id}:${canWrite}`} {...gameplay} panel="guild" section="Invitations" />
+        <SavedProfileSettings key={`${id}:${canWrite("social")}`} {...gameplay("social")} panel="guild" section="Invitations" />
       </div>;
-      case "academy": return <CharacterAcademy key={`${id}:${canWrite}`} {...gameplay} />;
+      case "academy": return <CharacterAcademy key={`${id}:${canWrite("social")}`} {...gameplay("social")} />;
       case "guild-storage": return <GuildStorage character={id} />;
       case "sharing": return <>
         {unlocked && <section className="panel">
@@ -312,12 +314,12 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           <CharacterLinks id={id} csrf={csrf} />
         </fieldset>
       </>;
-      case "stall": return <CharacterStall key={`${id}:${canWrite}`} {...gameplay} canPublish={owner && unlocked} />;
-      case "trade": return <CharacterTrade {...gameplay} />;
-      case "alchemy": return <CharacterAlchemy key={`${id}:${canWrite}`} {...gameplay} />;
-      case "quest": return <CharacterQuests key={`${id}:${canWrite}`} {...gameplay} />;
-      case "pet": return <CharacterPets key={`${id}:${canWrite}`} {...gameplay} />;
-      case "masteries": return <CharacterMasteries key={`${id}:${canWrite}`} {...gameplay} />;
+      case "stall": return <CharacterStall key={`${id}:${canWrite("economy_settings")}`} {...gameplay("economy_settings")} canPublish={owner && unlocked} />;
+      case "trade": return <CharacterTrade {...gameplay("economy_settings")} canOperateTrade={canUseItems} />;
+      case "alchemy": return <CharacterAlchemy key={`${id}:${canUseItems}`} {...gameplay("use_items")} />;
+      case "quest": return <CharacterQuests key={`${id}:${canWrite("economy_settings")}`} {...gameplay("economy_settings")} />;
+      case "pet": return <CharacterPets key={`${id}:${canWrite("other_settings")}`} {...gameplay("other_settings")} />;
+      case "masteries": return <CharacterMasteries key={`${id}:${canWrite("economy_settings")}`} {...gameplay("economy_settings")} />;
     }
   }
 
@@ -335,9 +337,9 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
           </p>
         </div>
         <div className="character-actions">
-          {canWrite && <Gameplay {...gameplay} variant="compact" />}
+          {canOperate && <Gameplay {...gameplay("run_bot")} variant="compact" />}
           {owner && <Link to="/characters/$id" params={{ id }} search={{ panel: "sharing" }}>Share</Link>}
-          {access === "read" && <span>{trainingAccess ? "Training area access" : "Read-only access"}</span>}
+          {access === "read" && <span title={grantPermissionSummary(character.permissions)}>{grantAccessLabel(access, character.permissions)}</span>}
         </div>
       </div>
       <PageTour tour="character" />

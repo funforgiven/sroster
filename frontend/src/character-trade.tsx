@@ -13,10 +13,11 @@ const cargoSections = [
   ["job_pouch", "Job pouch"],
 ] as const;
 
-export default function CharacterTrade({ id, character, canWrite, csrf }: {
+export default function CharacterTrade({ id, character, canWrite, canOperateTrade, csrf }: {
   id: string;
   character: Character;
   canWrite: boolean;
+  canOperateTrade: boolean;
   csrf: string;
 }) {
   const [tab, setTab] = useState<"loop" | "items" | "options">("loop");
@@ -42,7 +43,7 @@ export default function CharacterTrade({ id, character, canWrite, csrf }: {
           : character.trading === false ? "Stopped" : "Awaiting native state"}</dd></div>
         <div><dt>Active phBot profile</dt><dd>{typeof character.profile === "string" ? profileLabel(character.profile) : "Unavailable"}</dd></div>
       </dl>
-      {canWrite && <Gameplay key={id} id={id} character={character} canWrite={canWrite} csrf={csrf} variant="trade" />}
+      {canOperateTrade && <Gameplay key={id} id={id} character={character} canWrite={canOperateTrade} csrf={csrf} variant="trade" />}
     </section>
     {(jobType || nickname || level !== null || progress) ? <section className="panel">
       <h2>Job progress</h2>

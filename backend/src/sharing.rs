@@ -15,13 +15,9 @@ use std::collections::BTreeSet;
 #[cfg(test)]
 mod all_accounts_tests;
 pub mod received;
+pub(crate) mod permissions;
 
 const SECTIONS: [&str; 4] = ["equipment", "location", "inventory", "activity"];
-pub(crate) const TRAINING_AREA: &str = "training_area";
-pub(crate) const TRAINING_GRANT: &str = "EXISTS(SELECT 1 FROM active_character_grants t
-    JOIN sroster_friendgrant d ON d.id=t.grant_id
-    WHERE t.grantee_id=?1 AND t.character_id=c.id AND EXISTS(
-        SELECT 1 FROM json_each(d.permissions) WHERE value='training_area'))";
 fn missing() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Resource unavailable.")
 }
@@ -278,7 +274,7 @@ pub async fn grant(
     let all_accounts = matches!(req.scope, Scope::AllAccounts);
     if !["read", "play"].contains(&req.access.as_str())
         || (!req.permissions.is_empty() && req.access != "read")
-        || req.permissions.iter().any(|permission| permission != TRAINING_AREA)
+        || req.permissions.iter().any(|permission| !permissions::ALL.contains(&permission.as_str()))
         || req.targets.is_empty() != all_accounts
         || req.confirm_all_accounts != all_accounts
         || req.targets.len() > 100

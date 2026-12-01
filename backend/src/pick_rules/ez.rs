@@ -65,7 +65,7 @@ fn snapshot(db: &Connection, viewer: i64, character: i64) -> Result<Snapshot> {
             AND (coalesce(json_extract(c.latest,'$.pick_rules_source'),'personal')<>'locale_shared' OR {SHARED_OWNER}),0),
             unixepoch(c.received_at)>=unixepoch()-90,
             json_extract(c.latest,'$.pick_rules_revision'),f.rules,
-            CASE WHEN {play} AND json_extract(c.latest,'$.pick_rules_edit')=1
+            CASE WHEN {edit_scope} AND json_extract(c.latest,'$.pick_rules_edit')=1
                 AND json_extract(c.latest,'$.bot_controls')=1 THEN json_extract(c.latest,'$.profile') END,
             CASE WHEN i.id IS NOT NULL THEN json_extract(c.latest,'$.pick_rules_source') END
          FROM sroster_character c
@@ -73,7 +73,7 @@ fn snapshot(db: &Connection, viewer: i64, character: i64) -> Result<Snapshot> {
          LEFT JOIN pick_rule_frames f ON f.character=c.id AND f.installation=i.id AND f.account IS c.account_id
              AND f.revision=json_extract(c.latest,'$.pick_rules_revision')
              AND {SAME_SOURCE} AND (f.source='personal' OR {SHARED_OWNER})
-         WHERE c.id=?2 AND {VISIBLE}", play=crate::commands::PLAY),
+         WHERE c.id=?2 AND {VISIBLE}", edit_scope=permissions::write_scope(&[permissions::PICK_FILTER])),
         params![viewer, character],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
     )?)

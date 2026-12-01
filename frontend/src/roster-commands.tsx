@@ -8,6 +8,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, post, type Character } from "./lib/api";
+import { canPerform, type GrantPermission } from "./lib/grant-permissions";
 import {
   NativeSelectionCommand,
   nativeSelectionLabels,
@@ -77,7 +78,12 @@ export function RosterCommands({
         : false,
   });
   const withinLimit = members.length <= 100;
-  const fullGameplay = members.every((member) => member.access === "owner" || member.access === "play");
+  const can = (permission: GrantPermission) => members.every((member) => canPerform(member, permission));
+  const operate = can("run_bot");
+  const training = can("training_area");
+  const transitions: NativeTransitionAction[] = [];
+  if (can("use_items")) transitions.push("job_suit_on", "job_suit_off");
+  if (can("social")) transitions.push("leave_party");
   const enabled =
     withinLimit && members.every((m) => m.online && m.bot_controls === true);
   function queue(action: BotAction | "stop_trace") {
@@ -112,7 +118,7 @@ export function RosterCommands({
   }
   return (
     <div className="roster-batch">
-      {fullGameplay && <div className="actions">
+      {operate && <div className="actions">
         <Button
           variant="outline"
           disabled={send.isPending || !enabled}
@@ -170,7 +176,7 @@ export function RosterCommands({
       </div>}
       {!enabled && <p>Each selected character needs to be online with bot controls enabled.</p>}
       {(Object.keys(nativeSelectionLabels) as NativeSelection[])
-        .filter((action) => fullGameplay || action === "set_training_area").map((action) => (
+        .filter((action) => action === "set_training_area" ? training : operate).map((action) => (
         <NativeSelectionCommand
           key={action}
           action={action}
@@ -179,12 +185,10 @@ export function RosterCommands({
           send={(changes) => queueSelection(action, changes)}
         />
       ))}
-      {fullGameplay && <>
-        <ReverseCommand members={members} disabled={!csrf || !enabled || send.isPending}
-          send={(changes) => queueSelection("reverse_return", changes)} />
-        <NativeTransitionControls members={members} actions={["job_suit_on", "job_suit_off", "leave_party"]}
-          disabled={!csrf || !enabled || send.isPending} send={queueSelection} />
-      </>}
+      {operate && <ReverseCommand members={members} disabled={!csrf || !enabled || send.isPending}
+        send={(changes) => queueSelection("reverse_return", changes)} />}
+      {transitions.length > 0 && <NativeTransitionControls members={members} actions={transitions}
+        disabled={!csrf || !enabled || send.isPending} send={queueSelection} />}
       {send.error && <p role="alert">{send.error.message}</p>}
       {receipts.error && <p role="alert">{receipts.error.message}</p>}
       {accepted.length > 0 && !receipts.data && !receipts.error && (

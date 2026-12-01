@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    auth, commands::PLAY, db::{ApiError, App, Result}, roster::VISIBLE,
+    auth, db::{ApiError, App, Result}, roster::VISIBLE, sharing::permissions,
     telemetry::{ReportTarget, hex_revision, installation_hash, label},
 };
 
@@ -99,11 +99,11 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         let (revision, at, raw, fresh, edit): (Option<String>, Option<i64>, Option<String>, bool, bool) = db.query_row(
             &format!("SELECT CASE WHEN i.id IS NOT NULL AND i.revoked_at IS NULL THEN json_extract(c.latest,'$.trade_items_revision') END,
                 f.at,f.items,unixepoch(c.received_at)>=unixepoch()-90,
-                {PLAY} AND coalesce(json_extract(c.latest,'$.trade_items_edit'),0)
+                {edit_scope} AND coalesce(json_extract(c.latest,'$.trade_items_edit'),0)
               FROM sroster_character c LEFT JOIN sroster_installation i ON i.id=c.installation_id
               LEFT JOIN trade_item_frames f ON f.character=c.id AND f.installation=i.id AND i.revoked_at IS NULL
                 AND f.account IS c.account_id AND f.revision=json_extract(c.latest,'$.trade_items_revision')
-              WHERE c.id=?2 AND {VISIBLE}"), params![viewer, id],
+              WHERE c.id=?2 AND {VISIBLE}", edit_scope=permissions::write_scope(&[permissions::ECONOMY])), params![viewer, id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )?;
         let Some(raw) = raw else {

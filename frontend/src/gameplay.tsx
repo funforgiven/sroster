@@ -180,6 +180,7 @@ export function Gameplay({
   csrf,
   canWrite,
   canOperate = canWrite,
+  canUseItems = canWrite,
   character,
   variant,
 }: {
@@ -187,6 +188,7 @@ export function Gameplay({
   csrf: string;
   canWrite: boolean;
   canOperate?: boolean;
+  canUseItems?: boolean;
   character: Character;
   variant: "compact" | "overview" | "training" | "players" | "party" | "trade" | "profile";
 }) {
@@ -319,8 +321,8 @@ export function Gameplay({
           }
         />
       )}
-      {training && canWrite &&
-        (["set_profile", "set_training_area"] as const).filter((action) => canOperate || action === "set_training_area").map((action) => (
+      {training &&
+        (["set_profile", "set_training_area"] as const).filter((action) => action === "set_profile" ? canOperate : canWrite).map((action) => (
           <NativeSelectionCommand
             key={action}
             action={action}
@@ -340,11 +342,11 @@ export function Gameplay({
             send={([change]) => { if (change) select("set_profile", change.parameters); }} />
         ) : <p>No other selectable profiles were reported.</p>)}
       </>}
-      {overview && canWrite && (
+      {overview && canUseItems && <NativeTransitionControls members={[character]} actions={["job_suit_on", "job_suit_off"]}
+        disabled={!csrf || submit.isPending}
+        send={(action, [change]) => { if (change) queueNative(action, change.parameters); }} />}
+      {overview && canOperate && (
         <>
-          <NativeTransitionControls members={[character]} actions={["job_suit_on", "job_suit_off"]}
-            disabled={!csrf || submit.isPending}
-            send={(action, [change]) => { if (change) queueNative(action, change.parameters); }} />
           <NativeSelectionCommand action="set_profile" members={[character]}
             disabled={!csrf || submit.isPending}
             send={([change]) => { if (change) select("set_profile", change.parameters); }} />

@@ -88,6 +88,74 @@ async fn training_only_grant_limits_writes_and_is_rechecked_at_claim() {
 }
 
 #[tokio::test]
+async fn independent_grants_combine_capabilities_and_recheck_every_field_at_claim() {
+    use rusqlite::params;
+
+    let (_tmp, app, friend) = fixture().await;
+    let publisher = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&publisher);
+    let revision = "a".repeat(64);
+    let observed_revision = revision.clone();
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1 WHERE id=1", [digest])?;
+        db.execute_batch("INSERT INTO sroster_gameaccount VALUES(7,'Legion',10,1);
+            UPDATE sroster_friendgrant SET permissions='[\"training_area\"]' WHERE character_id=1;
+            INSERT INTO sroster_friendgrant(grantee_id,account_id,access,permissions)
+                VALUES(2,7,'read','[\"training_area\",\"run_bot\"]');")?;
+        let report = json!({"level":114,"profile":"Hunt","bot_controls":true,"sort_controls":true,
+            "training_edit_revision":observed_revision,"training_edit_keys":["loop.Navigate Obstacles","loop.ConditionExecuteDuringScript"]});
+        db.execute("UPDATE sroster_character SET account_id=7,latest=?1 WHERE id=1", [report.to_string()])?;
+        db.execute("INSERT INTO training_frames(character,installation,account,profile,at,settings,revision)
+            VALUES(1,1,7,'Hunt',unixepoch(),?1,?2)",
+            params![json!({"loop.Navigate Obstacles":false,"loop.ConditionExecuteDuringScript":false}).to_string(), observed_revision])?;
+        Ok(())
+    }).await.unwrap();
+    let service = router(app.clone());
+    let queue = async |action: &str, parameters: Value| {
+        let body = json!({"action":action,"request_id":uuid::Uuid::new_v4(),"parameters":parameters});
+        service.clone().oneshot(Request::post("/api/characters/1/commands")
+            .header("cookie", format!("sroster_session={friend}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+    };
+    let claim = async || {
+        let reply = service.clone().oneshot(Request::post("/v1/commands/next")
+            .header("authorization", format!("Bearer {publisher}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"server":"Legion","name":"Blade"}"#)).unwrap()).await.unwrap();
+        assert_eq!(reply.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap()
+    };
+    let patch = json!({"profile":"Hunt","expected_revision":revision,
+        "changes":{"loop.Navigate Obstacles":true,"loop.ConditionExecuteDuringScript":true}});
+    assert_eq!(queue("set_training", patch.clone()).await, 404);
+    assert_eq!(queue("sort_inventory", json!({})).await, 404);
+    assert_eq!(queue("start_bot", json!({})).await, 202);
+    assert_eq!(claim().await["command"]["action"], "start_bot");
+
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET permissions='[\"conditions\"]' WHERE character_id=1", [])?;
+        let scope = crate::roster::access_scope(db, 2)?;
+        assert_eq!(scope[0].3, r#"["conditions","run_bot","training_area"]"#);
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue("set_training", patch.clone()).await, 202);
+    assert_eq!(claim().await["command"]["action"], "set_training");
+
+    assert_eq!(queue("set_training", patch).await, 202);
+    app.db(|db| {
+        db.execute("INSERT INTO friend_grant_expirations(grant_id,expires_at)
+            SELECT id,unixepoch() FROM sroster_friendgrant WHERE character_id=1", [])?;
+        let scope = crate::roster::access_scope(db, 2)?;
+        assert_eq!(scope[0].2, "read");
+        assert_eq!(scope[0].3, r#"["run_bot","training_area"]"#);
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(claim().await, json!({"command":null}));
+}
+
+#[tokio::test]
 async fn active_public_link_sections_change_independently_without_reissuing_the_link() {
     let (_tmp, app, friend) = fixture().await;
     let owner = auth::random();

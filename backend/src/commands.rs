@@ -7,7 +7,7 @@ use crate::{
     auth,
     db::{ApiError, App, Result},
     roster::VISIBLE,
-    sharing::TRAINING_GRANT,
+    sharing::permissions,
 };
 use axum::{
     Json,
@@ -18,8 +18,6 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-pub(crate) const PLAY: &str = "(c.owner_id=?1 OR EXISTS(SELECT 1 FROM active_character_grants g
-    WHERE g.grantee_id=?1 AND g.access='play' AND g.character_id=c.id))";
 pub(crate) const RECEIPT_STATUS: &str =
     "CASE WHEN g.expires<=unixepoch() AND g.status='queued' THEN 'expired'
           WHEN g.expires<=unixepoch() AND g.status='dispatched' THEN 'unconfirmed' ELSE g.status END";
@@ -55,15 +53,37 @@ fn hidden() -> ApiError {
 }
 
 fn command_access(action: &str, parameters: &Value) -> String {
-    // Lure assignment and the standalone Conditions switch use shared command handlers.
-    let training = match action {
+    permissions::write_scope(required_permissions(action, parameters))
+}
+
+fn required_permissions(action: &str, parameters: &Value) -> &'static [&'static str] {
+    use permissions::*;
+    match action {
+        "start_bot" | "stop_bot" | "return_to_town" | "disconnect" | "set_profile"
+        | "start_trace" | "stop_trace" | "reverse_return" => &[RUN_BOT],
         "set_training_radius" | "set_training_area" | crate::profile_settings::training::EDIT_ACTION
-        | crate::profile_settings::conditions::EDIT_ACTION | crate::profile_settings::flowers::EDIT_ACTION => true,
-        training_script::ACTION => parameters["scope"] != "lure",
-        "set_training" => parameters["changes"].get("loop.ConditionExecuteDuringScript").is_none(),
-        _ => false,
-    };
-    if training { format!("({PLAY} OR {TRAINING_GRANT})") } else { PLAY.to_owned() }
+        | crate::profile_settings::conditions::EDIT_ACTION | crate::profile_settings::flowers::EDIT_ACTION => &[TRAINING],
+        training_script::ACTION if parameters["scope"] == "lure" => &[ATTACK],
+        training_script::ACTION => &[TRAINING],
+        "set_training" => match parameters["changes"].as_object() {
+            Some(changes) if changes.contains_key("loop.ConditionExecuteDuringScript") => {
+                if changes.len() == 1 { &[CONDITIONS] } else { &[CONDITIONS, TRAINING] }
+            }
+            _ => &[TRAINING],
+        },
+        "set_attack" | "set_trace" => &[ATTACK],
+        "set_protection" => &[PROTECTION],
+        "set_town" | crate::town_buy::EDIT_ACTION => &[TOWN],
+        "set_pick_filter" | crate::pick_rules::EDIT_ACTION => &[PICK_FILTER],
+        "set_bot_notifications" => &[NOTIFICATIONS],
+        "leave_party" | "set_party" | "set_guild" | "set_academy" => &[SOCIAL],
+        "set_quest_options" | "set_trade_options" | "set_stall_options" | "set_auto_mastery"
+        | crate::quest_catalog::rules::EDIT_ACTION | crate::trade_items::EDIT_ACTION | crate::stall_rules::EDIT_ACTION => &[ECONOMY],
+        "set_auto_configure" | "set_pet" | "set_exchange" | crate::profile_settings::restore::ACTION => &[OTHER],
+        "sort_inventory" | "start_trade" | "stop_trade" | "job_suit_on" | "job_suit_off" => &[USE_ITEMS],
+        action if alchemy::ACTIONS.contains(&action) => &[USE_ITEMS],
+        _ => &[],
+    }
 }
 
 pub async fn list(

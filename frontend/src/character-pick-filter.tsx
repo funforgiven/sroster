@@ -15,7 +15,7 @@ type View = keyof typeof sections;
 type Section = (typeof sections)[View][number];
 type Settings = Pick<ComponentProps<typeof SavedProfileSettings>, "id" | "character" | "csrf" | "canWrite">;
 
-export default function CharacterPickFilter(settings: Settings) {
+export default function CharacterPickFilter({ canEditGold, ...settings }: Settings & { canEditGold: boolean }) {
   const [active, setActive] = useState<{ view: View; section: Section }>({ view: "Pick Filter", section: "Items" });
   const showsItems = active.view === "Pick Filter";
   const showsEz = active.view === "EZ Filter";
@@ -41,6 +41,7 @@ export default function CharacterPickFilter(settings: Settings) {
     {showsEz && <EzPickFilter key={`${settings.id}:${settings.canWrite}`} {...settings} />}
     <SavedProfileSettings {...settings} panel="pick_filter" section={storesGold || showsItems || showsEz ? "Options" : active.section}
       visible={!storesGold && !showsItems && !showsEz} />
-    <SavedProfileSettings {...settings} panel="town" section="Gold storage" visible={storesGold} />
+    <SavedProfileSettings key={`${settings.id}:${canEditGold}`} {...settings} canWrite={canEditGold}
+      panel="town" section="Gold storage" visible={storesGold} />
   </div>;
 }

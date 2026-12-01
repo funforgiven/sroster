@@ -11,6 +11,7 @@ import { Gameplay } from "./gameplay";
 import type { DestinationDraft } from "./native-route";
 import { coordinates, maxStops, orderedPoints, useWaypointPlan, type Coordinates, type Placement, type WaypointDraft, type WaypointPlan } from "./lib/route-draft";
 import { EventFilters, MapEventList, MapEventPins, useMapEvents, type EventMarker, type MapEventSettings } from "./map-events";
+import { canPerform } from "./lib/grant-permissions";
 import { inMapArea, outdoorRegion, screenToSvg } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
 import { useCopy } from "./lib/locale";
@@ -939,7 +940,7 @@ function FleetMap({
               <Link to="/characters/$id" params={{ id: String(focus.id) }}>
                 Open {focus.name}
               </Link>
-              {(focus.access === "owner" || focus.access === "play") &&
+              {canPerform(focus, "run_bot") &&
                 focus.bot_controls === true &&
                 session.data?.csrf_token &&
                 !session.data.user?.locked && (

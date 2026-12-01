@@ -13,6 +13,7 @@ import { ColumnResize } from "./roster-column-resize";
 import { defaultColumnWidth } from "./lib/roster-column-widths";
 import { Button, buttonVariants } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
+import { canPerform } from "./lib/grant-permissions";
 
 const RosterCommands = lazy(() =>
   import("./roster-commands").then((m) => ({ default: m.RosterCommands })),
@@ -383,12 +384,12 @@ export function OrganizedRoster({
         )}
       </div>
       {selected.length > 0 &&
-        selected.every((m) => m.access === "owner" || m.access === "play" || m.permissions?.includes("training_area")) && (
+        (["run_bot", "training_area", "social", "use_items"] as const).some((permission) => selected.every((m) => canPerform(m, permission))) && (
           <Suspense fallback={null}>
             {" "}
             <RosterCommands
               key={selected
-                .map((m) => `${m.id}:${m.access}`)
+                .map((m) => `${m.id}:${m.access}:${m.permissions?.join("+") ?? ""}`)
                 .sort()
                 .join(",")}
               members={selected}
