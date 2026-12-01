@@ -8,6 +8,7 @@ import { goldAmount as amount, goldComponents, type GoldComponents } from "./lib
 import { formatHistoryDay } from "./lib/history-day";
 import { goldHistoryCopy } from "./lib/history-measurement-copy";
 import { useCopy, useLocale } from "./lib/locale";
+import { RequestErrorText } from "./request-error-text";
 
 type Summary = {
   today: number | null;
@@ -209,9 +210,9 @@ export default function GoldHistoryView({ character }: { character?: number }) {
           {start} · {timezone}
         </small>
       </div>
-      {org.error && <p role="alert" lang="en">{org.error.message}</p>}
+      {org.error && <p role="alert"><RequestErrorText error={org.error} /></p>}
       {result.error ? (
-        <p role="alert" lang="en">{result.error.message}</p>
+        <p role="alert"><RequestErrorText error={result.error} /></p>
       ) : !data ? (
         <p role="status">{t("loadingGold")}</p>
       ) : (

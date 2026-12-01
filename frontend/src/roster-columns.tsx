@@ -10,6 +10,7 @@ import { useSession } from "./lib/session";
 import { display } from "./measurements";
 import { PremiumTimer, VipTimer } from "./premium-timer";
 import { formatPing } from "./lib/statistics-format";
+import { RequestErrorText } from "./request-error-text";
 
 const path = "/api/roster/columns";
 const key = ["roster-columns"];
@@ -118,7 +119,7 @@ export function ColumnPicker({
   const { query, save } = controls;
   const settings = query.data;
   if (!settings)
-    return query.error ? <p role="alert">{query.error.message}</p> : null;
+    return query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : null;
   const disabled = !controls.editable || save.isPending || controls.previewing;
   return (
     <>
@@ -172,7 +173,7 @@ export function ColumnPicker({
       </Popover.Root>
       {save.error && (
         <p role="alert">
-          {save.error.message}{" "}
+          <RequestErrorText error={save.error} />{" "}
           <Button
             variant="outline"
             size="sm"

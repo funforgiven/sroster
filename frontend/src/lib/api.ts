@@ -121,19 +121,31 @@ export async function api<T>(
   url: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const response = await fetch(url, {
-    credentials: "same-origin",
-    cache: "no-store",
-    ...options,
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      credentials: "same-origin",
+      cache: "no-store",
+      ...options,
+    });
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    throw new Error("Could not connect to Sroster.", { cause: error });
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new ApiError(
       response.status,
-      body?.error ?? `Request failed (${response.status}).`,
+      typeof body?.error === "string" ? body.error : `Request failed (${response.status}).`,
     );
   }
-  return response.status === 204 ? (undefined as T) : response.json();
+  if (response.status === 204) return undefined as T;
+  try {
+    return await response.json();
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    throw new Error("The server response could not be read.", { cause: error });
+  }
 }
 export function post<T>(url: string, csrf: string, data: unknown = {}) {
   return api<T>(url, {

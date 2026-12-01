@@ -15,6 +15,7 @@ import {
   itemCategories as groups,
   type ItemCategory as Category,
 } from "./lib/item-categories";
+import { RequestErrorText } from "./request-error-text";
 
 const sorts = ["cheapest", "dearest", "name"] as const;
 type Sort = (typeof sorts)[number];
@@ -128,7 +129,7 @@ export default function Market() {
         </label>
       </form>
       {query.error ? (
-        <p role="alert" lang="en">{query.error.message}</p>
+        <p role="alert"><RequestErrorText error={query.error} /></p>
       ) : !query.data ? (
         <p role="status">{t("loading")}</p>
       ) : query.data.listings.length ? (

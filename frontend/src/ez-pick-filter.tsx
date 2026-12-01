@@ -4,6 +4,7 @@ import { Button } from "./components/ui/button";
 import { api, post, type Character, type PickRuleSource } from "./lib/api";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { profileLabel } from "./native-selection";
+import { RequestErrorText } from "./request-error-text";
 
 const columns = {
   pick: "Pick", pet_pick: "Pet pick", sell: "Sell", store: "Store", store_guild: "Store guild",
@@ -76,7 +77,7 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
 
   return <section className="panel stack" aria-label="EZ Pick Filter">
     <h2>EZ Filter</h2>
-    {query.error ? <p role="alert">{query.error.message}</p> : !data ? <p role="status">Loading item groups…</p>
+    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !data ? <p role="status">Loading item groups…</p>
       : data.status === "unavailable" ? <p>{source === "locale_shared" ? "The shared locale EZ Filter is unavailable."
         : "This publisher has no qualified EZ Filter catalog."}</p>
       : data.status === "waiting" ? <p role="status">Waiting for the current item catalog from phBot.</p> : <>
@@ -113,7 +114,7 @@ export function EzPickFilter({ id, character, csrf, canWrite }: {
           </table>
         </div>
         {stale && <p role="status">The saved item rules changed. Clear this draft and review the current catalog.</p>}
-        {preview.error && <p role="alert">{preview.error.message}</p>}
+        {preview.error && <p role="alert"><RequestErrorText error={preview.error} /></p>}
         {review && !stale && draft && <section className="stack" aria-label="Review EZ Filter changes">
           <h3>Review {review.changed.toLocaleString()} changed item rules</h3>
           <p>{character.name} · {profileLabel(draft.profile)}</p>

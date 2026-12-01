@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { post, type Character, type GuildInviteChoice } from "./lib/api";
 import { useCommandReceipt } from "./lib/command-receipt";
+import { RequestErrorText } from "./request-error-text";
 
 const statuses: Record<string, string> = {
   queued: "Waiting for phBot.",
@@ -67,8 +68,8 @@ export function GuildInvite({ id, csrf, character }: { id: string; csrf: string;
         submit.reset();
       }}>Cancel</Button>
     </div>}
-    {submit.error && <p role="alert">{submit.error.message}</p>}
-    {receiptError && <p role="alert">{receiptError.message}</p>}
+    {submit.error && <p role="alert"><RequestErrorText error={submit.error} /></p>}
+    {receiptError && <p role="alert"><RequestErrorText error={receiptError} /></p>}
     {receipt && <p role="status">{status ? statuses[status] : "Waiting for the invitation receipt."}</p>}
   </section>;
 }

@@ -8,6 +8,7 @@ import { goldComponentHelp, goldPreferencesCopy } from "./lib/gold-preferences-c
 import { goldHistoryCopy } from "./lib/history-measurement-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 type Selection = {
   revision: number;
@@ -66,7 +67,7 @@ export function GoldSettings() {
   return <section className="panel" aria-labelledby="gold-preferences-title" lang={locale}>
     <h2 id="gold-preferences-title">{t("title")}</h2>
     <p>{t("help")}</p>
-    {query.error && <p role="alert" lang="en">{query.error.message}</p>}
+    {query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
     {query.isPending && <p role="status">{t("loading")}</p>}
     <form className="stack" onSubmit={(event) => {
       event.preventDefault();
@@ -99,7 +100,7 @@ export function GoldSettings() {
           </tfoot>
         </table>
       </fieldset>
-      {today.error && <p role="alert" lang="en">{today.error.message}</p>}
+      {today.error && <p role="alert"><RequestErrorText error={today.error} /></p>}
       <fieldset disabled={readOnly}>
         <legend>{t("roster")}</legend>
         <div className="actions">
@@ -119,7 +120,7 @@ export function GoldSettings() {
           void query.refetch();
         }}>{t("discard")}</Button>}
       </div>
-      {save.error && <p role="alert" lang="en">{save.error.message}</p>}
+      {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
       {save.isSuccess && !draft && <p role="status">{t("saved")}</p>}
     </form>
   </section>;

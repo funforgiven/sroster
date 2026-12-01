@@ -7,6 +7,7 @@ import { Button } from "./components/ui/button";
 import { useCopy, useLocale } from "./lib/locale";
 import { routeCopy } from "./lib/route-copy";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 type Entry = { id: number; name: string; created_at: number };
 type Library = { server: string; scripts: Entry[] };
@@ -94,7 +95,7 @@ export function SaveRouteDialog({
               />
             </label>
             {save.isSuccess && <p role="status">{t("scriptSaved")}</p>}
-            {save.error && <p role="alert" lang="en">{save.error.message}</p>}
+            {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
             <div className="actions">
               <Button type="submit" disabled={!editable || pending || !canSave || !name.trim()}>
                 {t("saveScript")}
@@ -240,7 +241,7 @@ export function LoadRouteDialog({
             </ul>
           )}
           {remove.isSuccess && <p role="status">{t("scriptDeleted")}</p>}
-          {error && <p role="alert" lang="en">{error.message}</p>}
+          {error && <p role="alert"><RequestErrorText error={error} /></p>}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
@@ -301,7 +302,7 @@ export function PasteRouteDialog({
                 placeholder={"walk,6434,1096,-32\nwait,1000\nwalk,168,97,988,1195,-32"}
               />
             </label>
-            {error && <p role="alert" lang="en">{error.message}</p>}
+            {error && <p role="alert"><RequestErrorText error={error} /></p>}
             <div className="actions">
               <Button type="submit" disabled={!script.trim() || busy || !session.data?.csrf_token}>
                 {t("showOnMap")}

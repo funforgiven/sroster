@@ -5,6 +5,7 @@ import { deliveryCopy, deliveryStateLabel, pushCopy } from "./lib/alert-delivery
 import { ApiError, api, post } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 type Device = {
   id: string;
@@ -142,11 +143,11 @@ export function PushAlerts() {
     <section className="panel alert-settings">
       <h3>{t("title")}</h3>
       {query.isPending && <p role="status">{t("loading")}</p>}
-      {query.error && (query.error instanceof ApiError ? <p role="alert" lang="en">{query.error.message}</p>
+      {query.error && (query.error instanceof ApiError ? <p role="alert"><RequestErrorText error={query.error} /></p>
         : <p role="alert">{t("requestFailed")}</p>)}
       {typeof issue === "string" ? <p role="alert">{t(issue)}</p>
-        : issue && <p role="alert" lang="en">{issue.message}</p>}
-      {send.error && (send.error instanceof ApiError ? <p role="alert" lang="en">{send.error.message}</p>
+        : issue && <p role="alert"><RequestErrorText error={issue} /></p>}
+      {send.error && (send.error instanceof ApiError ? <p role="alert"><RequestErrorText error={send.error} /></p>
         : <p role="alert">{t("requestFailed")}</p>)}
       {query.data && !publicKey && <p>{t("unavailable")}</p>}
       {publicKey && !ready && <p>{t("unsupported")}</p>}

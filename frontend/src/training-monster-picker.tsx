@@ -5,6 +5,7 @@ import { api, type Character } from "./lib/api";
 import { profileLabel } from "./native-selection";
 import type { TrainingAreaTarget } from "./training-area-edit";
 import { TrainingMonsterMap } from "./training-area-map";
+import { RequestErrorText } from "./request-error-text";
 
 type Location = {
   region: number; x: number; y: number; z: number | null; zone: string | null; seen_at: number | null;
@@ -119,7 +120,7 @@ export function TrainingMonsterPicker({ id, character, target, current, onPick, 
     </nav>}
     {!current ? <p role="status">The active profile or area changed. Choose the saved area again.</p>
       : !validLevel ? <p>Enter a whole level from 1 to 255.</p>
-      : query.error ? <p role="alert">{query.error.message}</p>
+      : query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : query.isPending || query.isPlaceholderData ? <p role="status">Loading monster locations…</p>
       : data?.status === "unavailable" ? <p>{activeSource === "spawns" ? "The server spawn catalog is unavailable."
         : "Monster locations are unavailable from the scoped phBot reporters."}</p>

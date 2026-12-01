@@ -4,6 +4,7 @@ import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
 import { profileLabel } from "./native-selection";
 import type { SavedTrainingArea } from "./profile-settings";
+import { RequestErrorText } from "./request-error-text";
 
 type Position = { region: number; x: number; y: number; z: number };
 export type TrainingAreaTarget = { area: SavedTrainingArea | null; profile: string; revision: string;
@@ -176,7 +177,7 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
             onClick={() => preview.mutate(coordinateText)}>Preview coordinates</Button>
         </div>
         <p id="training-coordinate-formats">Use X,Y outdoors. Enter region,X,Y or region,X,Y,Z for an explicit region.</p>
-        {preview.error && <p role="alert">{preview.error.message}</p>}
+        {preview.error && <p role="alert"><RequestErrorText error={preview.error} /></p>}
         {preview.isSuccess && <p role="status">Coordinates added to the draft.</p>}
       </div>}
       <div className="actions">
@@ -206,7 +207,7 @@ export function TrainingAreaEditor({ id, character, csrf, target, current, onClo
         </ul>
         {!area && <p>The new area is saved disabled. Select it separately to make it active.</p>}
       </div>}
-      {save.error && <p role="alert">{save.error.message}</p>}
+      {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
       <div className="actions">
         <Button type="submit" disabled={!current || !changes || fieldsLocked || needsPreview}>
           {review ? "Confirm area save" : "Review area change"}

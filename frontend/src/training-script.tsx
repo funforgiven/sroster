@@ -6,6 +6,7 @@ import { api, type Character } from "./lib/api";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, useProfileSave, useSavedProfileSettings } from "./profile-settings";
 import { useRouteLibrary } from "./route-library";
+import { RequestErrorText } from "./request-error-text";
 
 export type TrainingScriptTarget = { profile: string; camp: string };
 type Assignment = TrainingScriptTarget & {
@@ -77,7 +78,7 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
   return <section className="panel stack" aria-labelledby="training-script-heading">
     <h2 id="training-script-heading">Training walk script</h2>
     {eligible ? <p>{character.server} · {profileLabel(profile)} · {camp}</p>
-      : saved && query.error ? <p role="alert">{query.error.message}</p>
+      : saved && query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : <p>{saved && canWrite && query.isFetching ? "Loading saved areas…" : "Script changes are unavailable for this area."}</p>}
     {canWrite && saved && !target && revision !== null && areas.length > 0 && <label>Saved area{" "}
       <select value={area?.name ?? ""} disabled={save.blocked} onChange={(event) => {
@@ -110,12 +111,12 @@ export function TrainingScript({ id, character, csrf, canWrite, target, onClose 
           </optgroup>}
         </select>
       </label>}
-      {library.error ? <p role="alert">{library.error.message}</p>
+      {library.error ? <p role="alert"><RequestErrorText error={library.error} /></p>
         : !library.data ? <p role="status">Loading saved scripts…</p>
           : library.data.scripts.length === 0 && localChoices.length === 0 && savedAreaChoices.length === 0 && <p>
             Save a walk script from the <Link to="/characters/$id" params={{ id }} search={{ panel: "map" }}>character map</Link>.
           </p>}
-      {route.error && <p role="alert">{route.error.message}</p>}
+      {route.error && <p role="alert"><RequestErrorText error={route.error} /></p>}
       {entry && route.data?.training_compatible === false &&
         <p role="status">This script contains commands outside the supported walk, wait and teleport format.</p>}
       {review && <p>

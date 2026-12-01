@@ -6,6 +6,7 @@ import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
+import { RequestErrorText } from "./request-error-text";
 
 type QuestTarget = { code: string; name: string | null };
 type QuestAutomation = { enabled: boolean | null; return_scroll: boolean | null; has_script: boolean | null };
@@ -267,7 +268,7 @@ export function AllQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
       <Button type="button" variant="outline" disabled={catalog.isFetching}
         onClick={() => void catalog.refetch()}>Update</Button>
     </form>
-    {catalog.error ? <p role="alert">{catalog.error.message}</p>
+    {catalog.error ? <p role="alert"><RequestErrorText error={catalog.error} /></p>
       : !page ? <p role="status">Loading quest catalog…</p>
       : page.status === "waiting" ? <p role="status">Waiting for the catalog from this publisher.</p>
       : page.status === "unavailable" ? <p>Quest catalog unavailable for this character.</p>
@@ -504,7 +505,7 @@ export function QuestDetails({ id, character, quest, active, close }: {
           <Dialog.Title>{quest.name}</Dialog.Title>
           {details?.notice ? <p className="quest-notice">{details.notice}</p>
             : canRead && result.isPending ? <p role="status">Loading game description…</p>
-            : canRead && result.error ? <p role="alert">{result.error.message}</p>
+            : canRead && result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
             : <p className="muted">Game description unavailable.</p>}
           <dl className="quest-details-facts">
             <dt>ID</dt><dd>{quest.id}</dd>

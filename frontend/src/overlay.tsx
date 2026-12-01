@@ -8,6 +8,7 @@ import { LocaleContext, useBrowserLocale, useCopy, useLocale } from "./lib/local
 import { overlayCopy } from "./lib/overlay-copy";
 import { publicOptions, publicRead, usePublicToken } from "./lib/public";
 import { shellCopy } from "./lib/shell-copy";
+import { RequestErrorText } from "./request-error-text";
 
 interface Settings {
   characters: number[];
@@ -509,7 +510,7 @@ export function Overlay({ csrf }: { csrf: string }) {
     },
     onError: () => client.invalidateQueries({ queryKey: ["overlay"] }),
   });
-  if (state.isError) return <p role="alert">{state.error.message}</p>;
+  if (state.isError) return <p role="alert"><RequestErrorText error={state.error} /></p>;
   if (!state.data) return <p role="status">{t("loadingSettings")}</p>;
   const s = state.data;
   return (
@@ -556,9 +557,9 @@ export function Overlay({ csrf }: { csrf: string }) {
                 {t("testBlue")}
               </Button>
             </div>
-            {sample.error && <p role="alert">{sample.error.message}</p>}
+            {sample.error && <p role="alert"><RequestErrorText error={sample.error} /></p>}
             {preview.isError ? (
-              <p role="alert">{preview.error.message}</p>
+              <p role="alert"><RequestErrorText error={preview.error} /></p>
             ) : preview.data ? (
               <div className="preview-surface">
                 {!preview.data.panels.length && !preview.data.drops.length && (
@@ -606,7 +607,7 @@ export function Overlay({ csrf }: { csrf: string }) {
               </div>
             )}
             {notice && <p role="status">{t(notice)}</p>}
-            {change.error && <p role="alert">{change.error.message}</p>}
+            {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
           </section>
         </div>
       </div>

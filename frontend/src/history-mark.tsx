@@ -5,6 +5,7 @@ import { post } from "./lib/api";
 import { historyCopy } from "./lib/history-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { Button } from "./components/ui/button";
+import { RequestErrorText } from "./request-error-text";
 
 export type Mark = {
   id: string;
@@ -66,7 +67,7 @@ export default function MarkButton({
         >
           {t("cancel")}
         </Button>
-        {create.error && <span role="alert" lang="en">{create.error.message}</span>}
+        {create.error && <span role="alert"><RequestErrorText error={create.error} /></span>}
       </form>
     );
   const saved = create.data;

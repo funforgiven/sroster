@@ -7,6 +7,7 @@ import { accountCopy, deletionWord } from "./lib/account-copy";
 import { api, post } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 type OwnedCharacter = { id: number; name: string; server: string; received_at: number };
 type DeleteMode = "delete" | "delete_and_ignore";
@@ -76,7 +77,7 @@ export function OwnedCharacters() {
           {t(deleted.mode === "delete_and_ignore" ? "ignoredCount" : "deletedCount", { count: deleted.count.toLocaleString(locale) })}
         </p>}
         {list.isPending && <p role="status">{t("ownedLoading")}</p>}
-        {list.error && <p role="alert" lang="en">{list.error.message}</p>}
+        {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
         {list.data && rows.length === 0 && <p>{t("ownedEmpty")}</p>}
         {rows.length > 0 && (
           <fieldset disabled={disabled} className="stack">
@@ -152,7 +153,7 @@ export function OwnedCharacters() {
                   autoComplete="off" spellCheck={false}
                   onChange={(event) => setConfirmation(event.currentTarget.value)} />
               </label>
-              {remove.error && <p role="alert" lang="en">{remove.error.message}</p>}
+              {remove.error && <p role="alert"><RequestErrorText error={remove.error} /></p>}
               <div className="actions">
                 <Dialog.Close render={<Button type="button" variant="outline" disabled={remove.isPending} />}>
                   {t("cancel")}

@@ -4,6 +4,7 @@ import { Button } from "./components/ui/button";
 import { ItemCard } from "./item-card";
 import { api, type Character, type Item } from "./lib/api";
 import { profileLabel } from "./native-selection";
+import { RequestErrorText } from "./request-error-text";
 
 type FilterRule = {
   id: number; stall: boolean | null; consignment: boolean | null;
@@ -50,7 +51,7 @@ export function StallInventory({ id, character, onRule }: {
         onChange={(event) => setQuery(event.target.value)} /></label>
       <Button variant="outline" disabled={request.isFetching} onClick={() => void request.refetch()}>Refresh view</Button>
     </div>
-    {request.error ? <p role="alert">{request.error.message}</p> : !page ? <p role="status">Loading stall inventory…</p> : <>
+    {request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page ? <p role="status">Loading stall inventory…</p> : <>
       {page.status === "unavailable" ? <p>The current publisher has no bag observation.</p> : <>
         <p role="status">{page.at !== null && <>Sampled {new Date(page.at * 1000).toLocaleString()} · </>}
           {rows.length.toLocaleString()} {rows.length === 1 ? "item" : "items"}{page.fresh ? "" : " · stale"}</p>

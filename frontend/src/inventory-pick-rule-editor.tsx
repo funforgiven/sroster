@@ -11,6 +11,7 @@ import {
 import { useCopy } from "./lib/locale";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
+import { RequestErrorText } from "./request-error-text";
 
 type SaveRequest = {
   action: "edit_pick_rules";
@@ -94,7 +95,7 @@ export function InventoryPickRuleEditor({ id, character, csrf, canWrite, item, i
           <Dialog.Title>{t("pickRules")}</Dialog.Title>
           {item && <Dialog.Description>{item.name} · {item.model}</Dialog.Description>}
           {!itemPresent ? <p role="status">{t("moved")}</p>
-            : request.error ? <p role="alert">{request.error.message}</p>
+            : request.error ? <p role="alert"><RequestErrorText error={request.error} /></p>
             : request.isPending || frame?.status === "waiting" ? <p role="status">{t("waiting")}</p>
             : !row ? <p>{t("missing")}</p>
             : reviewing ? <>

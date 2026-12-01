@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 interface Target {
   id: number;
@@ -122,7 +123,7 @@ function ScheduleReceipts({ id, at }: { id: string; at: number }) {
       ),
     refetchInterval: 5000,
   });
-  if (result.isError) return <p role="alert">{result.error.message}</p>;
+  if (result.isError) return <p role="alert"><RequestErrorText error={result.error} /></p>;
   if (!result.data || result.data.at !== at)
     return <p role="status">Loading results…</p>;
   if (result.data.commands.length === 0)
@@ -341,7 +342,7 @@ export function Schedules({ csrf }: { csrf: string }) {
             )}
           </div>
           {notice && <p role="status">{notice}</p>}
-          {change.error && <p role="alert">{change.error.message}</p>}
+          {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
         </form>
         <section className="panel" aria-labelledby="schedules-list-heading">
           <div className="row">
@@ -353,7 +354,7 @@ export function Schedules({ csrf }: { csrf: string }) {
             </h2>
           </div>
           {result.isError ? (
-            <p role="alert">{result.error.message}</p>
+            <p role="alert"><RequestErrorText error={result.error} /></p>
           ) : result.isPending ? (
             <p role="status">Loading schedules…</p>
           ) : !result.data.schedules.length ? (

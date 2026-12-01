@@ -7,6 +7,7 @@ import { accountCopy } from "./lib/account-copy";
 import { post, type Session } from "./lib/api";
 import { useCopy } from "./lib/locale";
 import { shellCopy } from "./lib/shell-copy";
+import { RequestErrorText } from "./request-error-text";
 
 export function DashboardLock({
   user,
@@ -129,7 +130,7 @@ export function DashboardLock({
               </label>
             )}
             {error && <p role="alert" lang={error === "pin_mismatch" ? undefined : "en"}>
-              {error === "pin_mismatch" ? t("pinMismatch") : error.message}
+              {error === "pin_mismatch" ? t("pinMismatch") : <RequestErrorText error={error} />}
             </p>}
             <div className="actions">
               <Button type="submit" disabled={busy}>

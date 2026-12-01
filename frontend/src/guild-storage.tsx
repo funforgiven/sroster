@@ -5,6 +5,7 @@ import { api, type Item } from "./lib/api";
 import { guildStorageCopy } from "./lib/history-measurement-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { ItemTable } from "./measurements";
+import { RequestErrorText } from "./request-error-text";
 
 type Observer = {
   character_id: number;
@@ -108,7 +109,7 @@ export default function GuildStorage({
     <>
       <h2 lang={locale}>{t("observations")}</h2>
       {query.isError ? (
-        <p role="alert" lang="en">{query.error.message}</p>
+        <p role="alert"><RequestErrorText error={query.error} /></p>
       ) : !query.data ? (
         <p role="status" lang={locale}>{t("loadingGuild")}</p>
       ) : query.data.guilds.length ? (

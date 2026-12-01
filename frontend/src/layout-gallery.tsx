@@ -10,6 +10,7 @@ import {
 } from "./lib/layout-gallery";
 import { deviceNames } from "./lib/overview-layouts";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 function GalleryCard({ layout, detail, search }: { layout: Publication; detail?: boolean; search: GallerySearch }) {
   const session = useSession();
@@ -51,7 +52,7 @@ function GalleryCard({ layout, detail, search }: { layout: Publication; detail?:
       <Button variant="outline" onClick={() => void copy()}>Copy link</Button>
     </div>
     {layout.in_use && <p role="status">In use on your {deviceNames[layout.device].toLowerCase()} · {surfaceNames[layout.surface]}</p>}
-    {change.error && <p role="alert">{change.error.message}</p>}
+    {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
     {clipboard && <p role={clipboard.copied ? "status" : "alert"}>{clipboard.message}</p>}
   </article>;
 }
@@ -106,7 +107,7 @@ export function LayoutGallery({ search, select }: { search: GallerySearch; selec
         ))}
       </div>
     </div>
-    {query.error ? <p role="alert">{query.error.message}</p> : !query.data ? <p role="status">Loading layouts…</p>
+    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !query.data ? <p role="status">Loading layouts…</p>
       : query.data.entries.length ? <div className="layout-gallery-cards">
         {query.data.entries.map((layout) => <GalleryCard key={layout.id} layout={layout} search={search} />)}
       </div> : <p>{offset ? "No more layouts match these filters." : "No published layouts match these filters."}</p>}
@@ -127,7 +128,7 @@ export function PublishedLayout({ id, search }: { id: string; search: GallerySea
   });
   return <div className="stack gallery-detail">
     <Link to="/layouts" search={{ ...search, surface: search.surface ?? query.data?.surface }}>All layouts</Link>
-    {query.error ? <p role="alert">{query.error.message}</p> : !query.data ? <p role="status">Loading layout…</p>
+    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !query.data ? <p role="status">Loading layout…</p>
       : <GalleryCard key={id} layout={query.data} detail search={search} />}
     {!session.data?.user && query.data && <p><a href="/auth/login">Sign in</a> to use or like this layout.</p>}
   </div>;

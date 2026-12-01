@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
+import { RequestErrorText } from "./request-error-text";
 
 type Item = { id: number; name: string | null; code: string | null; enabled: boolean | null; quantity: number | null };
 type Snapshot = { status: "unavailable" | "waiting" | "ready"; revision: string | null; at: number | null;
@@ -99,7 +100,7 @@ export function TradeItems({ id, character, canWrite, csrf }: {
       }}>Clear search</Button>
       <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>Refresh</Button>
     </form>
-    {result.error ? <p role="alert">{result.error.message}</p>
+    {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
       : !page ? <p role="status">Loading trade items…</p>
       : page.status === "waiting" ? <p>Waiting for the reported trade item table.</p>
       : page.status === "unavailable" ? <p>Trade item observations are unavailable for this character.</p>

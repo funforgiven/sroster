@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { api, type CharacterDetails, type Item } from "../lib/api";
+import { RequestErrorText } from "../request-error-text";
 
 interface ContainerContents {
   size?: number | null;
@@ -90,7 +91,7 @@ export function CharacterInventoryOverlay({
         {isPending ? (
           <p role="status">Loading inventory…</p>
         ) : error ? (
-          <p role="alert">{error.message}</p>
+          <p role="alert"><RequestErrorText error={error} /></p>
         ) : (
           <>
             <div className="world3d-overlay-section">
@@ -207,7 +208,7 @@ export function PetInventoryOverlay({
         {query.isPending ? (
           <p role="status">Loading pet inventory…</p>
         ) : query.isError ? (
-          <p role="alert">{query.error.message}</p>
+          <p role="alert"><RequestErrorText error={query.error} /></p>
         ) : !activeBag ? (
           <p className="muted">No summoned pickup pet or transport inventory reported.</p>
         ) : (

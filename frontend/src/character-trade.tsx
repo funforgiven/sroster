@@ -7,6 +7,7 @@ import { display, ItemTable, useCharacterContainers } from "./measurements";
 import { profileLabel } from "./native-selection";
 import { SavedProfileSettings } from "./profile-settings";
 import { TradeItems } from "./trade-items";
+import { RequestErrorText } from "./request-error-text";
 
 const cargoSections = [
   ["transport", "Transport cargo"],
@@ -65,7 +66,7 @@ export default function CharacterTrade({ id, character, canWrite, canOperateTrad
           {cargo.isFetching ? "Loading cargo…" : "Refresh cargo"}
         </Button>
       </div>
-      {cargo.error ? <p role="alert">{cargo.error.message}</p> : cargo.isPending ? <p role="status">Loading cargo…</p>
+      {cargo.error ? <p role="alert"><RequestErrorText error={cargo.error} /></p> : cargo.isPending ? <p role="status">Loading cargo…</p>
         : cargoSections.map(([kind, title]) => {
           const sample = cargo.data?.containers[kind];
           const contents = sample?.contents;

@@ -25,6 +25,7 @@ import {
   NativeTransitionControls, nativeTransitionLabels,
   type NativeTransitionAction, type TransitionParameters,
 } from "./native-transition";
+import { RequestErrorText } from "./request-error-text";
 
 interface Command {
   id: string;
@@ -422,8 +423,8 @@ export function Gameplay({
       {players && !Array.isArray(character.trace_targets) && (
         <p>Nearby player observations are unavailable for this report.</p>
       )}
-      {submit.error && <p role="alert">{submit.error.message}</p>}
-      {history.error && <p role="alert">{history.error.message}</p>}
+      {submit.error && <p role="alert"><RequestErrorText error={submit.error} /></p>}
+      {history.error && <p role="alert"><RequestErrorText error={history.error} /></p>}
       {receipts?.length ? (
         <ul aria-label="Recent commands">
           {receipts.map((cmd) => (

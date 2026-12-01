@@ -4,6 +4,7 @@ import { api } from "./lib/api";
 import { grantAccessLabel, grantPermissionSummary, type GrantPermission } from "./lib/grant-permissions";
 import { useCopy, useLocale } from "./lib/locale";
 import { sharingCopy } from "./lib/sharing-copy";
+import { RequestErrorText } from "./request-error-text";
 
 type Grant = {
   id: number;
@@ -38,7 +39,7 @@ export default function ReceivedGrants() {
       {query.isPending ? (
         <p role="status">{t("loadingReceived")}</p>
       ) : query.error ? (
-        <p role="alert">{query.error.message}</p>
+        <p role="alert"><RequestErrorText error={query.error} /></p>
       ) : query.data.grants.length === 0 ? (
         <p>{t("noReceived")}</p>
       ) : (

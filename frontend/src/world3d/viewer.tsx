@@ -9,6 +9,7 @@ import { useLiveRoster } from "../lib/live";
 import { useCopy, useLocale } from "../lib/locale";
 import { useSession } from "../lib/session";
 import { mapPreferencesKey, MapViewerSettings, useMapViewer } from "../map-viewer-settings";
+import { RequestErrorText } from "../request-error-text";
 import { useDashboardTheme } from "../theme";
 import { assetCategory, assetCopy } from "./asset-copy";
 import { regionAssetRequest, type AssetRequestResponse } from "./asset-request";
@@ -606,7 +607,7 @@ export function World3dViewer({
         <ShieldAlert size={20} aria-hidden="true" />
         <div>
           <h3>{isGone ? "3D view unavailable" : "Could not load 3D scene"}</h3>
-          <p>{sceneQuery.error.message}</p>
+          <p><RequestErrorText error={sceneQuery.error} /></p>
           {detached && (
             <div className="actions">
               <Link to="/" className="world3d-back-link">
@@ -660,7 +661,7 @@ export function World3dViewer({
             />
             <span>Don&apos;t show this again{locked ? " (unlock PIN to remember across regions)" : ""}</span>
           </label>
-          {grantConsent.isError && <p role="alert">{grantConsent.error.message}</p>}
+          {grantConsent.isError && <p role="alert"><RequestErrorText error={grantConsent.error} /></p>}
           <div className="actions">
             <Button
               type="button"

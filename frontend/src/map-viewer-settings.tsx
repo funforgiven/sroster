@@ -6,6 +6,7 @@ import { useCopy, useLocale } from "./lib/locale";
 import { defaultMapIdleMinutes, remainingMapActivity } from "./lib/map-idle";
 import { useSession } from "./lib/session";
 import type { MapEventSettings } from "./map-events";
+import { RequestErrorText } from "./request-error-text";
 
 export type LocalMapLayer = "party" | "players" | "monsters" | "npcs" | "drops";
 export type MapLayer = LocalMapLayer | "characters" | "names" | "training_radius";
@@ -107,7 +108,7 @@ export function MapViewerSettings({ viewer }: { viewer: ReturnType<typeof useMap
         </option>)}
       </select>
     </label>}
-    {save.error && <p role="alert">{save.error.message}</p>}
+    {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
     {viewer.paused && <div className="actions">
       <p role="status">{t("paused")}</p>
       <Button onClick={() => { viewer.resume(); input.current?.focus(); }}>{t("resume")}</Button>

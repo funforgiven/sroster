@@ -11,6 +11,7 @@ import { useCopy } from "./lib/locale";
 import { preferenceCopy } from "./lib/preference-copy";
 import { shellCopy } from "./lib/shell-copy";
 import { OverviewLayoutPreferences } from "./overview-layouts";
+import { RequestErrorText } from "./request-error-text";
 
 const DashboardLayoutPreferences = lazy(() => import("./dashboard-layout").then((mod) => ({
   default: mod.DashboardLayoutPreferences,
@@ -73,7 +74,7 @@ function AppearanceSettings() {
     <section className="panel" aria-labelledby="character-page-preference">
       <h2 id="character-page-preference">{t("navigationAppearance")}</h2>
       <p>{t("accountScope")}</p>
-      {query.error && <p role="alert">{query.error.message}</p>}
+      {query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
       {query.isPending && <p role="status">{t("loadingAppearance")}</p>}
       {value && (
         <form className="stack" onSubmit={(event) => {
@@ -130,7 +131,7 @@ function AppearanceSettings() {
               </Button>
             )}
           </div>
-          {save.error && <p role="alert">{save.error.message}</p>}
+          {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
           {save.isSuccess && !draft && <p role="status">{t("saved")}</p>}
         </form>
       )}

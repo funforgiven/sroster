@@ -8,6 +8,7 @@ import { itemSearchCopy } from "./lib/item-search-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { display } from "./measurements";
 import { ItemCard } from "./item-card";
+import { RequestErrorText } from "./request-error-text";
 
 const sourceCopy = { ...containerCopy, stall: itemSearchCopy.stall };
 const sourceIds = Object.keys(sourceCopy) as (keyof typeof sourceCopy)[];
@@ -130,7 +131,7 @@ export function ItemSearch() {
       ) : term !== text.trim() ? (
         <p role="status">{t("searching")}</p>
       ) : query.isError ? (
-        <p role="alert">{query.error.message}</p>
+        <p role="alert"><RequestErrorText error={query.error} /></p>
       ) : query.isPending ? (
         <p role="status">{t("searching")}</p>
       ) : results && results.items.length > 0 ? (

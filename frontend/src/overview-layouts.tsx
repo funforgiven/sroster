@@ -21,6 +21,7 @@ import {
   type Card, type Device, type Devices, type FixedCard, type Layout, type Metric, type OverviewBlock,
   type Settings, type Tile, type TileGroup, type TileKind,
 } from "./lib/overview-layouts";
+import { RequestErrorText } from "./request-error-text";
 
 type Response = {
   settings: Settings;
@@ -83,13 +84,13 @@ function OverviewDefaultPicker({ data, device, label, disabled, commit }: {
         <Choices data={data} />
       </select>
     </label>
-    {change.error && <p role="alert">{change.error.message}</p>}
+    {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
   </>;
 }
 
 function ReloadLayouts({ message, reload }: { message: string; reload: () => void }) {
   return <div className="actions">
-    <p role="alert">{message}</p>
+    <p role="alert"><RequestErrorText error={message} /></p>
     <Button variant="outline" onClick={reload}>Reload latest layouts</Button>
   </div>;
 }
@@ -518,7 +519,7 @@ export function OverviewLayout({ character, cards }: { character: Character; car
       onSelect={(layout) => { if (layout) setEditor({ ...editor, layout }); else closeEditor(); }} />}
     {failure && <ReloadLayouts message={failure.message}
       reload={() => { save.reset(); void query.refetch(); }} />}
-    {measure && measurements.error && <p role="alert">{measurements.error.message}</p>}
+    {measure && measurements.error && <p role="alert"><RequestErrorText error={measurements.error} /></p>}
     {visible.length === 0 ? <p>This Overview layout has every card hidden.</p> : grid?.mode === "advanced" ? <DashboardGrid
       board={grid} labels={titles} regionLabel="Character Overview" edit={false} saving={disabled} phone={false}
       panels={Object.fromEntries(visible.map((block) => [block.kind, content(block)]))} /> : useAsymmetricDefault ? (

@@ -5,6 +5,7 @@ import { Button } from "./components/ui/button";
 import { api, type Character, type PickRuleSource } from "./lib/api";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
 import { profileLabel } from "./native-selection";
+import { RequestErrorText } from "./request-error-text";
 
 const flags = {
   "": "All rules", configured: "Any enabled rule", pick: "Pick", pet_pick: "Pet pick",
@@ -354,7 +355,7 @@ export function PickRuleTable({ id, character, csrf, canWrite }: {
       Shared locale filter. Saves affect every bot on this installation using this shared locale filter.
     </p>}
     {page?.status === "ready" && source === "unconfirmed" && <p>Personal item rules. phBot’s active source is unconfirmed.</p>}
-    {request.error ? <p role="alert">{request.error.message}</p> : !page ? (
+    {request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page ? (
       <p role="status">Loading saved item rules…</p>
     ) : page.status === "waiting" ? <p role="status">Waiting for the latest item rules from phBot.</p>
       : page.status === "unavailable" ? <p>{source === "locale_shared"

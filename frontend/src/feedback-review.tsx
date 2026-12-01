@@ -6,6 +6,7 @@ import { api } from "./lib/api";
 import { feedbackCategories, feedbackCopy, feedbackNoticeCopy, type FeedbackCategory, type FeedbackNotice } from "./lib/feedback";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 type Entry = {
   id: string; created: number; category: FeedbackCategory; page: string | null;
@@ -36,7 +37,7 @@ export function FeedbackReview({ id }: { id?: string }) {
     return <><h1>{t("feedback")}</h1><p role="alert">{t("unavailable")}</p></>;
   }
   if (session.isPending) return <p role="status">{t("opening")}</p>;
-  if (session.isError && !session.data) return <p role="alert" lang="en">{session.error.message}</p>;
+  if (session.isError && !session.data) return <p role="alert"><RequestErrorText error={session.error} /></p>;
   if (!session.data?.user) return <>
     <h1>{t("inbox")}</h1>
     <a className={buttonVariants()} href={id ? "/auth/login?feedback_entry=" + encodeURIComponent(id) : "/auth/login"}>
@@ -58,7 +59,7 @@ function EntryView({ id, scope }: { id: string; scope: string | null }) {
   return <>
     <h1>{t("entry")}</h1>
     <Link to="/feedback/review">{t("inbox")}</Link>
-    {result.error ? <p role="alert" lang="en">{result.error.message}</p> : !result.data ? <p role="status">{t("loading")}</p>
+    {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p> : !result.data ? <p role="status">{t("loading")}</p>
       : <FeedbackEntry entry={result.data} detail />}
   </>;
 }
@@ -74,7 +75,7 @@ function Inbox({ scope }: { scope: string | null }) {
   const page = result.data;
   return <>
     <h1>{t("inbox")}</h1>
-    {result.error ? <p role="alert" lang="en">{result.error.message}</p> : !page ? <p role="status">{t("loading")}</p>
+    {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p> : !page ? <p role="status">{t("loading")}</p>
       : page.entries.length ? page.entries.map((entry) => <FeedbackEntry key={entry.id} entry={entry} />)
       : <p>{t("empty")}</p>}
     {(offset > 0 || page?.next_offset != null) && <nav className="actions" aria-label={t("pages")}>

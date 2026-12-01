@@ -11,6 +11,7 @@ import { TrainingConditions } from "./training-conditions";
 import { TrainingFlowers } from "./training-flowers";
 import { TrainingMonsterPicker, type MonsterAreaTarget } from "./training-monster-picker";
 import { TrainingScript, type TrainingScriptTarget } from "./training-script";
+import { RequestErrorText } from "./request-error-text";
 
 const views = ["Training", "Conditions", "Collision", "Options", "Script", "Flowers"] as const;
 type EnableAreaRequest = { action: "set_training_area"; request_id: string; parameters: TrainingAreaSelection };
@@ -64,7 +65,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
 
   return <div className="stack" aria-labelledby="saved-training-heading">
     <h2 id="saved-training-heading" className="sr-only">Saved training areas</h2>
-    {query.error ? <p role="alert">{query.error.message}</p> : !sample ? (
+    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !sample ? (
       <p role="status">Loading saved training areas…</p>
     ) : <div className="workspace-main-side">
       <div className="stack">

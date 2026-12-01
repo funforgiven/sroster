@@ -4,6 +4,7 @@ import { expiryWarningCopy } from "./lib/expiry-warning-copy";
 import { expiryWarningsPath, useExpiryWarnings, type ExpiryOptions, type ExpirySettings, type ExpiryStyle } from "./lib/expiry-warnings";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 export function ExpiryWarningSettings() {
   const t = useCopy(expiryWarningCopy);
@@ -38,7 +39,7 @@ export function ExpiryWarningSettings() {
     <h2 id="expiry-warning-title">{t("title")}</h2>
     <p>{t("help")}</p>
     {query.isPending && <p role="status">{t("loading")}</p>}
-    {query.error && <p role="alert" lang="en">{query.error.message}</p>}
+    {query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
     {options && values && <div className="actions">
       <label>{t("warn")}{" "}
         <select value={values.days} disabled={disabled} onChange={(event) => change({ days: Number(event.target.value) })}>
@@ -53,7 +54,7 @@ export function ExpiryWarningSettings() {
         </select>
       </label>
     </div>}
-    {save.error && <p role="alert" lang="en">{save.error.message}</p>}
+    {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
     {save.isSuccess && <p role="status">{t("saved")}</p>}
   </section>;
 }

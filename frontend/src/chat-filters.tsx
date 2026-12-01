@@ -6,6 +6,7 @@ import { chatCategoryCopy, chatCopy } from "./lib/chat-copy";
 import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
+import { RequestErrorText } from "./request-error-text";
 
 type Settings = { revision: number; categories: ChatCategory[] };
 type Options = { settings: Settings; available: ChatCategory[] };
@@ -70,7 +71,7 @@ export function ChatFilterControls({ display }: { display: ReturnType<typeof use
           value={display.filter.search} onChange={(event) => display.setSearch(event.target.value)} />
       </div>
     </div>
-    {display.error && <p role="alert"><span lang="en">{display.error.message}</span>{" "}
+    {display.error && <p role="alert"><span><RequestErrorText error={display.error} /></span>{" "}
       <Button variant="outline" size="sm" onClick={display.reload}>{t("reloadFilters")}</Button>
     </p>}
   </div>;

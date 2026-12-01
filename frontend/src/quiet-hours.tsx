@@ -5,6 +5,7 @@ import { quietHoursCopy } from "./lib/alert-copy";
 import { api } from "./lib/api";
 import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 const key = ["quiet-hours"];
 const path = "/api/alerts/quiet-hours";
@@ -85,7 +86,7 @@ export function QuietHours({ label }: { label: (kind: string) => string }) {
       <p>{t("help")}</p>
       {query.data?.quiet_now && <p role="status">{t("active")}</p>}
       {query.isPending && <p role="status">{t("loading")}</p>}
-      {query.error && <p role="alert" lang="en">{query.error.message}</p>}
+      {query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
       {current && (
         <form
           className="stack"
@@ -150,7 +151,7 @@ export function QuietHours({ label }: { label: (kind: string) => string }) {
           </div>
         </form>
       )}
-      {save.error && <p role="alert" lang="en">{save.error.message}</p>}
+      {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
       {save.isSuccess && <p role="status">{t("saved")}</p>}
     </section>
   );

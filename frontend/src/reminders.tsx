@@ -6,6 +6,7 @@ import { type Locale, useCopy, useLocale } from "./lib/locale";
 import { notesCopy } from "./lib/notes-copy";
 import { shellCopy } from "./lib/shell-copy";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 const kinds = ["time", "level", "gold", "death", "offline", "bot_stop"] as const;
 type Kind = typeof kinds[number];
@@ -216,9 +217,9 @@ export function Notifications({ csrf }: { csrf: string }) {
           </span>
         )}
       </div>
-      {read.error && <p role="alert" lang="en">{read.error.message}</p>}
+      {read.error && <p role="alert"><RequestErrorText error={read.error} /></p>}
       {query.isError ? (
-        <p role="alert" lang="en">{query.error.message}</p>
+        <p role="alert"><RequestErrorText error={query.error} /></p>
       ) : query.isPending ? (
         <p role="status">{t("loadingNotifications")}</p>
       ) : query.data.notifications.length ? (

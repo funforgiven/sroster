@@ -14,6 +14,7 @@ import { SavedProfileSettings } from "./profile-settings";
 import { StallFilter } from "./stall-filter";
 import { StallInventory } from "./stall-inventory";
 import { StallConsignment } from "./stall-consignment";
+import { RequestErrorText } from "./request-error-text";
 
 type Stall = {
   latest: { at: number; open: boolean; fresh: boolean } | null;
@@ -66,12 +67,12 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
         </Button>
       )}
     </div>
-    {query.error ? <p role="alert">{query.error.message}</p> : !stall ? <p role="status">Loading stall…</p> : <>
+    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !stall ? <p role="status">Loading stall…</p> : <>
       {!stall.latest ? <p>Current stall stock is unavailable.</p> : (
         <small className="muted">Last reported {new Date(stall.latest.at * 1000).toLocaleString(locale)}</small>
       )}
       {publication && <p className="muted">Publishing makes this character’s name, server, sale items, quantities and prices visible to anyone while the stall is open and reporting.</p>}
-      {consent.error && <p role="alert">{consent.error.message}</p>}
+      {consent.error && <p role="alert"><RequestErrorText error={consent.error} /></p>}
       {stall.items.length > 0 ? <div className="table-scroll"><table>
         <thead><tr><th scope="col">Slot</th><th scope="col">Item</th><th scope="col">Quantity</th>
           <th scope="col">{t("goldPerItem")}</th><th scope="col">{t("totalGold")}</th></tr></thead>
@@ -111,7 +112,7 @@ function StallSales({ character }: { character: Character }) {
       <option value="30d">{t("days30")}</option>
     </select></label>
     {character.stall_sale_observation !== true && <p>Stall sale reporting is unavailable for the latest report.</p>}
-    {history.error ? <p role="alert">{history.error.message}</p>
+    {history.error ? <p role="alert"><RequestErrorText error={history.error} /></p>
       : history.isPending ? <p role="status">{t("loadingHistory")}</p>
       : receipts.length === 0 ? <p>No sale receipts recorded in this period.</p>
       : <div className="table-scroll"><table>

@@ -11,6 +11,7 @@ import { useLiveView } from "./lib/live-views";
 import { useLocale } from "./lib/locale";
 import { taxiObservationAge, taxiTimeLabel } from "./lib/taxi-time";
 import { display } from "./measurements";
+import { RequestErrorText } from "./request-error-text";
 
 type Member = { name: string; level: number | null };
 type Position = { region: number | null; x: number; y: number; estimated?: boolean };
@@ -71,7 +72,7 @@ export function useSocial(id: string, enabled = true) {
 }
 
 function SocialStatus({ result }: { result: ReturnType<typeof useSocial> }) {
-  if (result.error) return <p role="alert">{result.error.message}</p>;
+  if (result.error) return <p role="alert"><RequestErrorText error={result.error} /></p>;
   if (result.isPending) return <p role="status">Loading social observations…</p>;
   const frame = result.data;
   if (frame?.at == null) return <p role="status">Waiting for a social observation from this character.</p>;

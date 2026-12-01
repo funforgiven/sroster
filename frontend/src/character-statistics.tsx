@@ -15,6 +15,7 @@ import { statisticsCopy } from "./lib/statistics-copy";
 import { formatPing, formatStatistics } from "./lib/statistics-format";
 import { HistoryCharts, LiveExperienceChart } from "./statistics";
 import { PremiumTimer, VipTimer } from "./premium-timer";
+import { RequestErrorText } from "./request-error-text";
 
 const tabs = { Live: "live", History: "history", Events: "events", Drops: "drops" } as const;
 const tabIcons = { Live: Activity, History: ChartNoAxesCombined, Events: History, Drops: Package } as const;
@@ -134,7 +135,7 @@ function Live({ character }: { character: Character }) {
           <small className="muted">{t("gainsSince", { time: new Date(run.data.start * 1000).toLocaleString(locale) })}</small>
         )}
       </div>
-      {run.error && <p role="alert" lang="en">{run.error.message}</p>}
+      {run.error && <p role="alert"><RequestErrorText error={run.error} /></p>}
       <div className="stats-details-grid">
         <dl>
           {leftDetails.map(([label, value]) => (

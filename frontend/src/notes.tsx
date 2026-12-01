@@ -9,6 +9,7 @@ import { notesCopy } from "./lib/notes-copy";
 import { shellCopy } from "./lib/shell-copy";
 
 import { ReminderFields, type Reminder } from "./reminders";
+import { RequestErrorText } from "./request-error-text";
 
 type Todo = { id: string; text: string; done: boolean };
 type CharacterLink = { id: number; name: string; server: string };
@@ -181,7 +182,7 @@ export function Notes({ csrf }: { csrf: string }) {
             {t(create.isPending ? "adding" : "add")}
           </Button>
         </form>
-        {create.error && <p role="alert" lang="en">{create.error.message}</p>}
+        {create.error && <p role="alert"><RequestErrorText error={create.error} /></p>}
         <form className="filter-bar notes-filters" onSubmit={find}>
           <div className="filter-search">
             <input type="search" aria-label={t("searchNotes")} placeholder={t("searchNotes")}
@@ -213,11 +214,11 @@ export function Notes({ csrf }: { csrf: string }) {
             ))}
           </div>
         </form>
-        {targets.error && <p role="alert" lang="en">{targets.error.message}</p>}
+        {targets.error && <p role="alert"><RequestErrorText error={targets.error} /></p>}
       </div>
-      {complete.error && <p role="alert" lang="en">{complete.error.message}</p>}
+      {complete.error && <p role="alert"><RequestErrorText error={complete.error} /></p>}
       {list.isError ? (
-        <p role="alert" lang="en">{list.error.message}</p>
+        <p role="alert"><RequestErrorText error={list.error} /></p>
       ) : list.isPending ? (
         <p role="status">{t("loading")}</p>
       ) : list.data.notes.length ? (
@@ -520,8 +521,8 @@ function Editor({
               />{" "}
               {t("doneStatus")}
             </label>
-            {accessError && <p role="alert" lang="en">{accessError}</p>}
-            {mutate.error && !confirmDelete && <p role="alert" lang="en">{mutate.error.message}</p>}
+            {accessError && <p role="alert"><RequestErrorText error={accessError} /></p>}
+            {mutate.error && !confirmDelete && <p role="alert"><RequestErrorText error={mutate.error} /></p>}
             <div className="actions">
               <AlertDialog.Root
                 open={confirmDelete}
@@ -539,7 +540,7 @@ function Editor({
                   <AlertDialog.Popup className="panel pin-dialog note-delete-dialog" initialFocus={keepNote}>
                     <AlertDialog.Title>{t("deleteNamed").replace("{name}", () => initial.title)}</AlertDialog.Title>
                     <AlertDialog.Description>{t("deleteHelp")}</AlertDialog.Description>
-                    {mutate.error && <p role="alert" lang="en">{mutate.error.message}</p>}
+                    {mutate.error && <p role="alert"><RequestErrorText error={mutate.error} /></p>}
                     <div className="actions">
                       <AlertDialog.Close render={<Button ref={keepNote} type="button" variant="outline" disabled={mutate.isPending} />}>
                         {t("cancel")}

@@ -3,6 +3,7 @@ import { Button } from "./components/ui/button";
 import type { Character } from "./lib/api";
 import { profileLabel } from "./native-selection";
 import { ProfileSaveFeedback, useProfileSave, useSavedProfileSettings, type SavedTrainingCondition } from "./profile-settings";
+import { RequestErrorText } from "./request-error-text";
 
 type LevelRule = Extract<SavedTrainingCondition, { kind: "level" }>;
 type Intent =
@@ -71,7 +72,7 @@ export function TrainingConditions({ id, character, csrf, canWrite }: {
 
   return <section className="panel stack" aria-labelledby="saved-training-conditions-heading">
     <h2 id="saved-training-conditions-heading">Training conditions</h2>
-    {query.error ? <p role="alert">{query.error.message}</p> : !sample ? <p role="status">Loading training conditions…</p>
+    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !sample ? <p role="status">Loading training conditions…</p>
       : rules == null ? <p>Saved training conditions are unavailable for this profile.</p> : <>
         {profile != null && <p>{profileLabel(profile)}</p>}
         {editable && <div className="actions">

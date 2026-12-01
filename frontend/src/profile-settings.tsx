@@ -11,6 +11,7 @@ import { profileFieldLabel } from "./lib/profile-field-copy";
 import { MatchingPasswordEditor } from "./matching-password";
 import { profileLabel } from "./native-selection";
 import { useSocial } from "./social";
+import { RequestErrorText } from "./request-error-text";
 
 type PartyBuffAssignments = Record<string, string[]>;
 type PartyBuffRank = { id: number; name: string; level: number | null };
@@ -721,7 +722,7 @@ export function ProfileSaveFeedback({ save, label }: { save: SaveFeedback; label
       ? status(save.status as keyof typeof commandStatusCopy) : t("unknownStatus")}</p>}
     {save.receiptError && <p role="alert">{t("receiptUnavailable")}</p>}
     {save.error && <div className="actions">
-      <p role="alert" lang="en">{save.error.message}</p>
+      <p role="alert"><RequestErrorText error={save.error} /></p>
       {save.retry && <Button variant="outline" disabled={save.pending} onClick={save.retry}>{t("retry")}</Button>}
     </div>}
   </>;
@@ -838,7 +839,7 @@ export function SavedProfileSettings({
     configured={data?.values?.[`${passwordPanel}.password_status`] === "configured"}
     required={data?.values?.[passwordPanel === "party" ? "party.Require Password" : "academy.Matching Require Password"] === true}
     busy={save.blocked || !editable} />;
-  const content = query.error ? <p role="alert" lang="en">{query.error.message}</p> : !data ? (
+  const content = query.error ? <p role="alert"><RequestErrorText error={query.error} /></p> : !data ? (
     <p role="status">{t("loading")}</p>
   ) : <div className="stack">
     {externalSection === undefined && (data.values !== null || data.lure_script != null)

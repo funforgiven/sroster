@@ -11,6 +11,7 @@ import { copyFor, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { Button, buttonVariants } from "./components/ui/button";
 import { ConsoleReporters } from "./console-reporters";
+import { RequestErrorText } from "./request-error-text";
 
 const ConsoleChat = lazy(() => import("./console-chat"));
 
@@ -190,7 +191,7 @@ export default function DashboardConsole({
   const log = (
     <>
       {events.error ? (
-        <p role="alert" lang="en">{events.error.message}</p>
+        <p role="alert"><RequestErrorText error={events.error} /></p>
       ) : events.isPending ? (
         <p role="status">{t("loading")}</p>
       ) : rows.length ? (

@@ -14,6 +14,7 @@ import { PushAlerts } from "./push-alerts";
 import { useSession } from "./lib/session";
 import { useCopy, useLocale } from "./lib/locale";
 import { shellCopy } from "./lib/shell-copy";
+import { RequestErrorText } from "./request-error-text";
 
 type Settings = {
   revision: number;
@@ -90,8 +91,8 @@ export function AlertBell({ csrf, locked }: { csrf: string; locked: boolean }) {
           <Button variant="outline" disabled={disabled || !unread} onClick={() => read.mutate("all")}>
             {t("markAll")}
           </Button>
-          {read.error && <p role="alert" lang="en">{read.error.message}</p>}
-          {query.error ? <p role="alert" lang="en">{query.error.message}</p>
+          {read.error && <p role="alert"><RequestErrorText error={read.error} /></p>}
+          {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
             : query.isPending ? <p role="status">{t("loading")}</p>
             : recent.length ? <ul className="alert-bell-rows">
               {recent.map((alert) => <li key={alert.id}>
@@ -159,10 +160,10 @@ export function Alerts({ csrf }: { csrf: string }) {
           <p>{t("delivery")}</p>
         </div>
       </div>
-      {settings.error && <p role="alert" lang="en">{settings.error.message}</p>}
+      {settings.error && <p role="alert"><RequestErrorText error={settings.error} /></p>}
       {save.error && (
         <p role="alert">
-          <span lang="en">{save.error.message}</span>{" "}
+          <span><RequestErrorText error={save.error} /></span>{" "}
           <Button
             variant="outline"
             onClick={() => {
@@ -203,7 +204,7 @@ export function Alerts({ csrf }: { csrf: string }) {
                   {t("sendTest")}
                 </Button>
               </div>
-              {test.error && <p role="alert" lang="en">{test.error.message}</p>}
+              {test.error && <p role="alert"><RequestErrorText error={test.error} /></p>}
             </section>
           )}
           <PushAlerts />
@@ -307,9 +308,9 @@ export function Alerts({ csrf }: { csrf: string }) {
               <Button size="sm" variant="outline" disabled={disabled || read.isPending || !inbox.data?.unread}
                 onClick={() => read.mutate("all")}>{t("markAll")}</Button>
             </div>
-            {read.error && <p role="alert" lang="en">{read.error.message}</p>}
+            {read.error && <p role="alert"><RequestErrorText error={read.error} /></p>}
             {inbox.error ? (
-              <p role="alert" lang="en">{inbox.error.message}</p>
+              <p role="alert"><RequestErrorText error={inbox.error} /></p>
             ) : !inbox.data ? (
               <p role="status">{t("loading")}</p>
             ) : !inbox.data.alerts.length ? (

@@ -7,6 +7,7 @@ import { copyFor, useLocale } from "./lib/locale";
 import type { CardItem, CardTarget } from "./item-card";
 import { Button } from "./components/ui/button";
 import { SharePicture } from "./picture-links";
+import { RequestErrorText } from "./request-error-text";
 
 type Details = {
   item: CardItem;
@@ -127,7 +128,7 @@ export default function ItemPicture({
         <p role="alert">{t("changed")}</p>
       ) : error ? (
         <p role="alert" lang={error instanceof ApiError ? "en" : undefined}>
-          {error instanceof ApiError ? error.message : t("unavailable")}
+          {error instanceof ApiError ? <RequestErrorText error={error} /> : t("unavailable")}
         </p>
       ) : available ? (
         <>

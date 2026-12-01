@@ -9,6 +9,7 @@ import { galleryPath, surfaceNames, useGalleryChange, type OwnPublication, type 
   type Surface, type Visibility } from "./lib/layout-gallery";
 import { deviceNames, type Device } from "./lib/overview-layouts";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 export function StopUsingLayout({ id, disabled = false, onStop }: {
   id: string; disabled?: boolean; onStop?: () => void;
@@ -20,7 +21,7 @@ export function StopUsingLayout({ id, disabled = false, onStop }: {
       Stop using
     </Button>
     <Link to="/layouts/$id" params={{ id }}>View shared layout</Link>
-    {change.error && <span role="alert">{change.error.message}</span>}
+    {change.error && <span role="alert"><RequestErrorText error={change.error} /></span>}
   </>;
 }
 
@@ -144,10 +145,10 @@ export function ShareLayout({
         }}>
           <option value="computer">{deviceNames.computer}</option><option value="phone">{deviceNames.phone}</option>
         </select></label>
-        {preview.error ? <p role="alert">{preview.error.message}</p> : preview.data
+        {preview.error ? <p role="alert"><RequestErrorText error={preview.error} /></p> : preview.data
           ? <LayoutPreview layout={preview.data} label={`${deviceNames[screen]} layout preview`} />
           : <p role="status">Loading layout preview…</p>}
-        {mine.error ? <p role="alert">{mine.error.message}</p> : !mine.data ? <p role="status">Loading sharing settings…</p> : (
+        {mine.error ? <p role="alert"><RequestErrorText error={mine.error} /></p> : !mine.data ? <p role="status">Loading sharing settings…</p> : (
           <form className="stack" onSubmit={(event) => {
             event.preventDefault();
             if (saving || confirm || (!publication && !previewReady)) return;
@@ -183,7 +184,7 @@ export function ShareLayout({
             {confirm && <p>The shared link will close and viewers using this layout will return to the preset.</p>}
           </form>
         )}
-        {change.error && <p role="alert">{change.error.message}</p>}
+        {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
         {status && <p role="status">{status}</p>}
         <div className="actions">
           {(change.error || preview.error || mine.error) && <Button variant="outline" onClick={reload}>Reload sharing settings</Button>}

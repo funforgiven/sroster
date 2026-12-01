@@ -36,6 +36,7 @@ import { ThemeMenu, ThemeToggle, useDashboardTheme } from "./theme";
 import { LanguageMenu, useDashboardLanguage } from "./language";
 import { FeedbackControls } from "./feedback";
 import "./app.css";
+import { RequestErrorText } from "./request-error-text";
 
 const queries = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 3000 } },
@@ -75,9 +76,9 @@ function DashboardLayout() {
     }
   }
   const content = <>
-    {failure && <p role="alert" lang="en">{failure}</p>}
-    {theme.error && <p role="alert" lang="en">{theme.error.message}</p>}
-    {language.error && <p role="alert" lang="en">{language.error.message}</p>}
+    {failure && <p role="alert"><RequestErrorText error={failure} /></p>}
+    {theme.error && <p role="alert"><RequestErrorText error={theme.error} /></p>}
+    {language.error && <p role="alert"><RequestErrorText error={language.error} /></p>}
     {!publicPage && user?.locked && (
       <p role="status" lang={language.locale}>{copy("locked")}</p>
     )}
@@ -86,7 +87,7 @@ function DashboardLayout() {
     ) : session.isPending ? (
       <p role="status" lang={language.locale}>{copy("opening")}</p>
     ) : session.isError && !session.data ? (
-      <p role="alert" lang="en">{session.error.message}</p>
+      <p role="alert"><RequestErrorText error={session.error} /></p>
     ) : user ? (
       <Outlet key={user.locked ? "locked" : "unlocked"} />
     ) : (

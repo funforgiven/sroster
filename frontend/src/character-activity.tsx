@@ -10,6 +10,7 @@ import {
   AllQuests, QuestChangeReview, QuestDetails, QuestRowMenu, QuestScriptPicker, targetLabel, useQuestCatalog, useQuestRuleSave,
   type Changes, type QuestEditorProps, type QuestSelection, type ScriptEdit,
 } from "./quest-catalog";
+import { RequestErrorText } from "./request-error-text";
 
 type Quest = {
   id: number;
@@ -57,7 +58,7 @@ export function useActivity(id: string) {
 }
 
 export function ActivityStatus({ result }: { result: ReturnType<typeof useActivity> }) {
-  if (result.error) return <p role="alert">{result.error.message}</p>;
+  if (result.error) return <p role="alert"><RequestErrorText error={result.error} /></p>;
   if (result.isPending) return <p role="status">Loading character activity…</p>;
   const frame = result.data;
   if (frame?.at == null) return <p>Waiting for a report from this character.</p>;
@@ -286,7 +287,7 @@ export function CharacterPets(props: CharacterPetsProps) {
       <div className="stack">
         {statusCard}
         {group.inventory && (
-          inventory.error ? <p role="alert">{inventory.error.message}</p>
+          inventory.error ? <p role="alert"><RequestErrorText error={inventory.error} /></p>
             : !sample ? <section className="panel empty"><p>Waiting for an inventory report.</p></section>
             : sample.contents == null ? <section className="panel empty"><p>Inventory is unavailable in phBot.</p></section>
             : <div className="sro-inventory-workspace">

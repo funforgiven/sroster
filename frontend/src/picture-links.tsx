@@ -5,6 +5,7 @@ import { Button } from "./components/ui/button";
 import { itemPictureCopy, pictureItemName } from "./lib/item-picture-copy";
 import { copyFor, localeNames, useLocale, type Locale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 type Appearance = { theme: string; show_name: boolean; locale: Locale };
 type Entry = Appearance & {
@@ -105,7 +106,7 @@ export function SharePicture({
         </>
       )}
       {message && <p role="status">{t(message)}</p>}
-      {mutation.error && <p role="alert" lang="en">{mutation.error.message}</p>}
+      {mutation.error && <p role="alert"><RequestErrorText error={mutation.error} /></p>}
     </div>
   );
 }
@@ -181,7 +182,7 @@ function ManagedPicture({ entry, csrf }: { entry: Entry; csrf: string }) {
           {t("revoke")}
         </Button>
       </div>
-      {mutation.error && <p role="alert" lang="en">{mutation.error.message}</p>}
+      {mutation.error && <p role="alert"><RequestErrorText error={mutation.error} /></p>}
     </fieldset>
   );
 }
@@ -213,7 +214,7 @@ export function PictureLinks({
       <summary>{t("sharedPictures")}</summary>
       {open &&
         (list.error ? (
-          <p role="alert" lang="en">{list.error.message}</p>
+          <p role="alert"><RequestErrorText error={list.error} /></p>
         ) : list.data?.links.length ? (
           list.data.links.map((l) => (
             <ManagedPicture

@@ -4,6 +4,7 @@ import { accountCopy } from "./lib/account-copy";
 import { api } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 interface BrowserSession {
   id: string;
@@ -41,7 +42,7 @@ export function BrowserSessions() {
     <section className="panel" aria-label={t("sessions")}>
       <h2>{t("sessions")}</h2>
       {list.isPending && <p role="status">{t("loadingSessions")}</p>}
-      {list.error && <p role="alert" lang="en">{list.error.message}</p>}
+      {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
       <ul aria-label={t("signedInBrowsers")}>
         {sessions.map((s) => (
           <li className="row" key={s.id}>
@@ -83,7 +84,7 @@ export function BrowserSessions() {
             : t("signedOutMany", { count: end.data.signed_out.toLocaleString(locale) })}
         </p>
       )}
-      {end.error && <p role="alert" lang="en">{end.error.message}</p>}
+      {end.error && <p role="alert"><RequestErrorText error={end.error} /></p>}
     </section>
   );
 }

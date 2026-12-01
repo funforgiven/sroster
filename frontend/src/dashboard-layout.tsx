@@ -22,6 +22,7 @@ import {
   type Board,
   type Mode,
 } from "./dashboard-grid";
+import { RequestErrorText } from "./request-error-text";
 
 type Block = FlowBlock<Kind>;
 type Devices = Record<Device, Block[]>;
@@ -83,7 +84,7 @@ export default function DashboardLayout({
       }),
     onSuccess: (data) => queries.setQueryData(key, data),
   });
-  if (!query.data) return query.error ? <p role="alert">{query.error.message}</p>
+  if (!query.data) return query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
     : <p role="status">Loading dashboard layout…</p>;
   const { settings, preset } = query.data;
   const defaults = settings.defaults ?? { computer: settings.selected, phone: settings.selected };
@@ -312,7 +313,7 @@ export default function DashboardLayout({
       )}
       {(change.error || query.error || adoptedChoice.change.error) && (
         <p role="alert">
-          {(change.error ?? query.error ?? adoptedChoice.change.error)?.message}{" "}
+          <RequestErrorText error={change.error ?? query.error ?? adoptedChoice.change.error} />{" "}
           <Button
             variant="outline"
             onClick={() => {

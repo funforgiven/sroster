@@ -32,6 +32,8 @@ import { overlayCopy } from "../src/lib/overlay-copy.ts";
 import { preferenceCopy } from "../src/lib/preference-copy.ts";
 import { profileEditorCopy } from "../src/lib/profile-editor-copy.ts";
 import { profileFieldCopy, profileFieldLabel } from "../src/lib/profile-field-copy.ts";
+import { requestErrorCopy } from "../src/lib/request-error-copy.ts";
+import { requestErrorText } from "../src/lib/request-errors.ts";
 import { isPublicSection, publicFactCopy, publicFacts, publicFactValue, publicLinkCopy, publicSectionCopy, publicSectionHelp } from "../src/lib/public-character-copy.ts";
 import { routeCopy, routeStatusCopy } from "../src/lib/route-copy.ts";
 import { rosterCopy } from "../src/lib/roster-copy.ts";
@@ -42,6 +44,24 @@ import { formatStatistics, formatStatisticsHour } from "../src/lib/statistics-fo
 function placeholders(message: string) {
   return [...message.matchAll(/\{[a-zA-Z]+\}/g)].map(([token]) => token).sort();
 }
+
+test("request error text resolves against the current language and preserves diagnostics", () => {
+  for (const [source, entries] of Object.entries(requestErrorCopy)) {
+    assert.equal(entries[0], source);
+    assert.equal(entries.length, Object.keys(localeNames).length, source);
+    assert.ok(entries.every((entry) => entry.trim()), source);
+  }
+  const error = new Error("Sign in to continue.");
+  assert.deepEqual(requestErrorText(error, "tr"), { text: "Devam etmek için oturum aç.", locale: "tr" });
+  assert.deepEqual(requestErrorText(error, "de"), { text: "Melde dich an, um fortzufahren.", locale: "de" });
+  assert.equal(error.message, "Sign in to continue.");
+  assert.deepEqual(requestErrorText(new Error("Request failed (503)."), "es"),
+    { text: "La solicitud falló (503).", locale: "es" });
+  assert.deepEqual(requestErrorText("Could not connect to Sroster.", "pt-BR"),
+    { text: "Não foi possível conectar ao Sroster.", locale: "pt-BR" });
+  assert.deepEqual(requestErrorText("Unknown server diagnostic.", "tr"),
+    { text: "Unknown server diagnostic.", locale: "en" });
+});
 
 test("every checked-in phBot profile field, section, group, and fixed choice has five captions", () => {
   const catalog = new URL("../../backend/src/", import.meta.url);

@@ -8,6 +8,7 @@ import {
   ProfileSaveFeedback, useProfileSave, useSavedProfileSettings,
   type FlowerPosition, type FlowerSlot, type SavedTrainingFlowers,
 } from "./profile-settings";
+import { RequestErrorText } from "./request-error-text";
 
 type Choice = { value: string; label: string };
 type Spot = ({ kind: "set" } & FlowerPosition) | { kind: "clear" };
@@ -180,7 +181,7 @@ export function TrainingFlowers({ id, character, csrf, canWrite }: {
   return <section className="panel stack" aria-label="Training flowers">
     <h2>Training flowers</h2>
     {profile != null && <p>{profileLabel(profile)}</p>}
-    {query.error ? <p role="alert">{query.error.message}</p>
+    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : !query.data ? <p role="status">Loading saved flower settings…</p>
       : !sample ? <p>Saved flower settings are unavailable from this profile.</p>
       : active && editing ? <FlowerEditor key={editing.revision} sample={sample} choices={choices} character={character}

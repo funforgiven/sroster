@@ -5,6 +5,7 @@ import { alertGroupCopy } from "./lib/alert-copy";
 import { api } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 type Group = { id: string; name: string; muted: string[] };
 type Edit = { group: string; kind: string; muted: boolean };
@@ -44,8 +45,8 @@ export function GroupAlertSettings({ csrf, disabled, label, kinds, enabled }: {
     <p>{t("help")}</p>
     {groups.isPending && <p role="status">{t("loading")}</p>}
     {missing && <p role="status">{t("unavailable")}</p>}
-    {groups.error && <p role="alert" lang="en">{groups.error.message}</p>}
-    {save.error && <p role="alert" lang="en">{save.error.message}</p>}
+    {groups.error && <p role="alert"><RequestErrorText error={groups.error} /></p>}
+    {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
     {groups.isSuccess && !rows.length && !missing && <p>{t("empty")}</p>}
     {rows.map((group) => <GroupRules group={group} key={group.id} focused={`group-${group.id}` === id}
       disabled={disabled || save.isPending} label={label} kinds={kinds} enabled={enabled} save={save.mutate} />)}

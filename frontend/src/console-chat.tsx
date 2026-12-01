@@ -6,6 +6,7 @@ import { chatCopy } from "./lib/chat-copy";
 import { copyFor, useLocale } from "./lib/locale";
 import { ChatFilterControls, useChatDisplay } from "./chat-filters";
 import { ConsoleReporters } from "./console-reporters";
+import { RequestErrorText } from "./request-error-text";
 
 const GameChat = lazy(() => import("./chat"));
 const ConsoleInbox = lazy(() => import("./console-inbox"));
@@ -33,7 +34,7 @@ function UniqueAnnouncements({ character, search }: { character?: number; search
   )) ?? [];
   return <section aria-label={t("uniques")}>
     <h3>{t("uniques")}</h3>
-    {query.error ? <p role="alert" lang="en">{query.error.message}</p>
+    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : query.isPending ? <p role="status">{t("loadingUniques")}</p>
       : shown.length ? <ol className="console-entries">
         {shown.map(({ id, at, server, name, reporters }) => <li key={id}>

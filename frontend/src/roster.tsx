@@ -6,6 +6,7 @@ import { rosterCopy } from "./lib/roster-copy";
 import { shellCopy } from "./lib/shell-copy";
 import { OrganizedRoster } from "./roster-organization";
 import type { MapWorkspace } from "./map";
+import { RequestErrorText } from "./request-error-text";
 
 const RosterLiveMap = lazy(() =>
   import("./map").then(({ RosterLiveMap }) => ({ default: RosterLiveMap })),
@@ -23,7 +24,7 @@ export function PartyView({ csrf }: { csrf: string }) {
   const [workspace, setWorkspace] = useState<MapWorkspace>({ drafts: {} });
   const roster = useParty({ refetchInterval: 15000 });
   if (roster.isPending) return <p role="status">{t("loadingReports")}</p>;
-  if (roster.error) return <p role="alert">{roster.error.message}</p>;
+  if (roster.error) return <p role="alert"><RequestErrorText error={roster.error} /></p>;
   const { online, members, mean_rate, now } = roster.data;
   return (
     <>

@@ -6,6 +6,7 @@ import { commandReceiptStatus } from "./lib/console-events";
 import { useCopy, useLocale } from "./lib/locale";
 import { profileEditorCopy } from "./lib/profile-editor-copy";
 import { profileLabel } from "./native-selection";
+import { RequestErrorText } from "./request-error-text";
 
 export type MatchingPanel = "party" | "academy";
 type Operation = "replace" | "clear";
@@ -99,6 +100,6 @@ export function MatchingPasswordEditor({ id, name, panel, profile, revision, con
     {sending && <p role="status">{t("sendingPassword")}</p>}
     {status && <p role="status">{t("passwordChange")} · {commandReceiptStatus("set_matching_password", status, locale)}</p>}
     {receipt.error && <p role="alert">{t("passwordReceiptUnavailable")}</p>}
-    {failure && <p role="alert" lang={failure.error ? "en" : undefined}>{failure.error?.message ?? t("passwordSubmitError")}</p>}
+    {failure && <p role="alert">{failure.error ? <RequestErrorText error={failure.error} /> : t("passwordSubmitError")}</p>}
   </section>;
 }

@@ -29,6 +29,7 @@ import { GuildInvite } from "./guild-invite";
 import { useCopy, useLocale } from "./lib/locale";
 import { characterCopy } from "./lib/character-copy";
 import { shellCopy } from "./lib/shell-copy";
+import { RequestErrorText } from "./request-error-text";
 
 const CharacterMap = lazy(() => import("./map").then((m) => ({ default: m.CharacterMap })));
 const CharacterStall = lazy(() => import("./character-stall"));
@@ -110,7 +111,7 @@ function RecentCharacterEvents({ id, kind }: { id: number; kind: "drops" | "deat
   const events = result.data?.events;
   return <section className="panel">
     <h2 className="card-label">{t(drops ? "recentDrops" : "recentDeaths")}</h2>
-    {result.error ? <p role="alert">{result.error.message}</p>
+    {result.error ? <p role="alert"><RequestErrorText error={result.error} /></p>
       : !events ? <p role="status">{t("recentLoading")}</p>
       : events.length ? <ul className="divided-list">{events.slice(0, 5).map((event) => {
         const at = new Date(event.at * 1000);
@@ -223,7 +224,7 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
   });
   if (result.isError) return (
     <>
-      <p role="alert">{result.error.message}</p>
+      <p role="alert"><RequestErrorText error={result.error} /></p>
       {mapDraft && <label>{t("draft")}<textarea readOnly value={mapDraft} rows={5} /></label>}
       <Link to="/">{shell("backToRoster")}</Link>
     </>

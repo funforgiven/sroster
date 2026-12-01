@@ -4,6 +4,7 @@ import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { panOffset, screenToSvg, wheelDeltaY, wheelZoom } from "./lib/map-coordinates";
 import { MapTerrain } from "./map-terrain";
+import { RequestErrorText } from "./request-error-text";
 
 type Position = { region: number; x: number; y: number; z?: number | null };
 type Monster = { name: string; model?: number | null; level?: number | null };
@@ -271,7 +272,7 @@ export function TrainingAreaMap({ id, character, profile, area, sampledAt }: {
         <option value="spawns">Server spawn locations</option>
       </select></label>
     )}
-    {query.error ? <p role="alert">{query.error.message}</p>
+    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : display ? <PreviewMap key={JSON.stringify([profile, area])} preview={display}
         source={showSpawns ? "spawns" : undefined}
         terrain={{ id: character.id, server: character.server, profile }} />

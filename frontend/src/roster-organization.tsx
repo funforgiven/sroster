@@ -14,6 +14,7 @@ import { defaultColumnWidth } from "./lib/roster-column-widths";
 import { Button, buttonVariants } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { canPerform } from "./lib/grant-permissions";
+import { RequestErrorText } from "./request-error-text";
 
 const RosterCommands = lazy(() =>
   import("./roster-commands").then((m) => ({ default: m.RosterCommands })),
@@ -278,7 +279,7 @@ export function OrganizedRoster({
   if (!org)
     return (
       <>
-        {current.error && <p role="alert">{current.error.message}</p>}
+        {current.error && <p role="alert"><RequestErrorText error={current.error} /></p>}
         <RosterTable controls={controls} members={members} now={now} />
       </>
     );
@@ -426,7 +427,7 @@ export function OrganizedRoster({
       )}
       {store.error && (
         <p role="alert">
-          {store.error.message}{" "}
+          <RequestErrorText error={store.error} />{" "}
           <Button
             variant="outline"
             onClick={() => {

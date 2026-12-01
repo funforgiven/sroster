@@ -26,6 +26,7 @@ import {
   levelDuration,
   type HistoryEvent,
 } from "./lib/history-events";
+import { RequestErrorText } from "./request-error-text";
 
 const journals = {
   Events: {
@@ -301,7 +302,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
   }
   return (
     <>
-      {marks.error && <p role="alert" lang="en">{marks.error.message}</p>}
+      {marks.error && <p role="alert"><RequestErrorText error={marks.error} /></p>}
       {selectedMark && (
         <div className="actions" lang={locale}>
           <p>
@@ -322,7 +323,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
               {t("cancel")}
             </Button>
           )}
-          {remove.error && <span role="alert" lang="en">{remove.error.message}</span>}
+          {remove.error && <span role="alert"><RequestErrorText error={remove.error} /></span>}
         </div>
       )}
       {selectedMark && characterId === undefined && (
@@ -422,7 +423,7 @@ export function EventHistory({ view, characterId, mark, onMarkChange, active = t
           <Button type="submit" variant="outline">{t("search")}</Button>
         </form>
         {history.isError ? (
-          <p className="data-card-empty" role="alert" lang="en">{history.error.message}</p>
+          <p className="data-card-empty" role="alert"><RequestErrorText error={history.error} /></p>
         ) : history.isPending ? (
           <p className="data-card-empty" role="status" lang={locale}>{t("loadingHistory")}</p>
         ) : history.data.events.length ? (

@@ -3,6 +3,7 @@ import { ItemCard } from "./item-card";
 import { api } from "./lib/api";
 import { historyCopy } from "./lib/history-copy";
 import { useCopy, useLocale, type Translation } from "./lib/locale";
+import { RequestErrorText } from "./request-error-text";
 
 type Listing = {
   id: number;
@@ -56,7 +57,7 @@ export function StallConsignment({ id }: { id: number }) {
   const at = (time: number) => new Date(time * 1000).toLocaleString(locale);
   return <section className="panel stack">
     <h2>{t("title")}</h2>
-    {query.error ? <p role="alert">{query.error.message}</p>
+    {query.error ? <p role="alert"><RequestErrorText error={query.error} /></p>
       : !frame ? <p role="status">{t("loading")}</p>
       : frame.status !== "ready" ? <p role="status">{t(frame.status)}</p>
       : <>

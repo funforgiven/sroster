@@ -21,6 +21,7 @@ import { durationCopy, grantDurations, presetHelp, sharingCopy } from "./lib/sha
 import { useParty } from "./lib/party";
 import { Link } from "@tanstack/react-router";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 export { SharedCharacter } from "./shared-character";
 
 type Installation = {
@@ -92,7 +93,7 @@ function Revoke({
       >
         {label}
       </Button>
-      {mutation.error && <p role="alert">{mutation.error.message}</p>}
+      {mutation.error && <p role="alert"><RequestErrorText error={mutation.error} /></p>}
     </div>
   );
 }
@@ -180,7 +181,7 @@ function Rotation({
         </>
       )}
       {(issue.error || cancel.error) && (
-        <p role="alert" lang="en">{(issue.error || cancel.error)?.message}</p>
+        <p role="alert"><RequestErrorText error={(issue.error || cancel.error)} /></p>
       )}
     </div>
   );
@@ -245,7 +246,7 @@ export function Installations({ csrf }: { csrf: string }) {
               <span className="badge">{installations.length.toLocaleString(locale)}</span>
             </div>
             {list.isError ? (
-              <p role="alert" lang="en">{list.error.message}</p>
+              <p role="alert"><RequestErrorText error={list.error} /></p>
             ) : list.isPending ? (
               <p role="status">{t("loading")}</p>
             ) : installations.length === 0 ? (
@@ -302,7 +303,7 @@ export function Installations({ csrf }: { csrf: string }) {
                 {t("create")}
               </Button>
             </form>
-            {issue.error && <p role="alert" lang="en">{issue.error.message}</p>}
+            {issue.error && <p role="alert"><RequestErrorText error={issue.error} /></p>}
             {showCredential && issue.data && (
               <div className="stack">
                 <p>{t("saveCredential")}</p>
@@ -399,7 +400,7 @@ function LinkSections({
           />
         ))}
       </fieldset>
-      {update.error && <p role="alert" lang="en">{update.error.message}</p>}
+      {update.error && <p role="alert"><RequestErrorText error={update.error} /></p>}
     </details>
   );
 }
@@ -485,7 +486,7 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
       <Suspense fallback={null}>
         <PictureLinks character={id} csrf={csrf} />
       </Suspense>
-      {list.error && <p role="alert" lang="en">{list.error.message}</p>}
+      {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
       {list.data?.links.map((l) => (
         <div key={l.id} className="row">
           <p>
@@ -527,7 +528,7 @@ export function CharacterLinks({ id, csrf }: { id: string; csrf: string }) {
           {t("create")}
         </Button>
       </form>
-      {issue.error && <p role="alert" lang="en">{issue.error.message}</p>}
+      {issue.error && <p role="alert"><RequestErrorText error={issue.error} /></p>}
       {issued && <IssuedCharacterLink key={issued.id} url={issued.url} hide={issue.reset} />}
     </section>
   );
@@ -719,7 +720,7 @@ export function GrantForm({
         </Button>
       </form>
       {lookup.error && <p role="alert">{lookup.error instanceof ApiError && lookup.error.status === 404
-        ? t("recipientUnavailable") : lookup.error.message}</p>}
+        ? t("recipientUnavailable") : <RequestErrorText error={lookup.error} />}</p>}
       {message && <p role={message === "saved" ? "status" : "alert"}>{t(message)}</p>}
       <Dialog.Root
         open={!!review}
@@ -746,7 +747,7 @@ export function GrantForm({
                   ? grantPermissionSummary(locale, review.payload.permissions)
                   : presetDescription(review.preset)}</p>
                 {fixedSelectionChanged && <p role="alert">{t("selectionChanged")}</p>}
-                {save.error && <p role="alert">{reviewOutdated ? t("reviewAgain") : save.error.message}</p>}
+                {save.error && <p role="alert">{reviewOutdated ? t("reviewAgain") : <RequestErrorText error={save.error} />}</p>}
                 <div className="actions">
                   <Dialog.Close render={<Button variant="outline" disabled={save.isPending} />}>
                     {t("cancel")}
@@ -844,13 +845,13 @@ export function Friends({
           <p>{t("rotateHelp")}</p>
           {copyStatus && <p role="status">{t(copyStatus)}</p>}
           {replaceCode.isSuccess && <p role="status">{t("newCodeReady")}</p>}
-          {replaceCode.error && <p role="alert">{replaceCode.error.message}</p>}
+          {replaceCode.error && <p role="alert"><RequestErrorText error={replaceCode.error} /></p>}
         </section>
         <Suspense fallback={<p role="status">{t("loadingReceived")}</p>}>
           <ReceivedGrants />
         </Suspense>
       </div>
-      {query.error && <p role="alert">{query.error.message}</p>}
+      {query.error && <p role="alert"><RequestErrorText error={query.error} /></p>}
       {!!settings?.grants.length && (
         <section className="panel">
           <h2>{t("granted")}</h2>

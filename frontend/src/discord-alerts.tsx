@@ -5,6 +5,7 @@ import { deliveryCopy, deliveryStateLabel, discordCopy } from "./lib/alert-deliv
 import { ApiError, api, post } from "./lib/api";
 import { useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 type Receipt = { id: number; kind: string; state: string; created: number };
 type Settings = {
@@ -96,11 +97,11 @@ export function DiscordAlerts() {
     <section className="panel alert-settings">
       <h3>Discord</h3>
       {query.isPending && <p role="status">{t("loading")}</p>}
-      {query.error && (query.error instanceof ApiError ? <p role="alert" lang="en">{query.error.message}</p>
+      {query.error && (query.error instanceof ApiError ? <p role="alert"><RequestErrorText error={query.error} /></p>
         : <p role="alert">{t("requestFailed")}</p>)}
       {problem && (
         <p role="alert">
-          {problem instanceof ApiError ? <span lang="en">{problem.message}</span> : t("requestFailed")}{" "}
+          {problem instanceof ApiError ? <span><RequestErrorText error={problem} /></span> : t("requestFailed")}{" "}
           <Button variant="outline" size="sm" onClick={() => {
             setWebhookError(null);
             save.reset();

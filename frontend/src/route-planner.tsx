@@ -19,6 +19,7 @@ import { useSession } from "./lib/session";
 import { calculationStatus, useRouteCalculation, useRouteResult } from "./native-route";
 import { LoadRouteDialog, PasteRouteDialog, SaveRouteDialog, type FareSource } from "./route-library";
 import type { RoutePreview } from "./route-preview";
+import { RequestErrorText } from "./request-error-text";
 
 type ScriptPreview = { script: string; preview: RoutePreview };
 
@@ -515,11 +516,11 @@ export function RoutePlanner({
       )}
       {(compile.error || (sameAttempt && (calculation.create.error || calculation.result.error)) || reverse.error || previewScript.error) && (
         <p className="planner-error" role="alert" lang="en">
-          {(compile.error || calculation.create.error || calculation.result.error || reverse.error || previewScript.error)?.message}
+          <RequestErrorText error={compile.error || calculation.create.error || calculation.result.error || reverse.error || previewScript.error} />
         </p>
       )}
       {queuedReverse && (returnRoute.error
-        ? <p className="planner-error" role="alert" lang="en">{returnRoute.error.message}</p>
+        ? <p className="planner-error" role="alert"><RequestErrorText error={returnRoute.error} /></p>
         : returnStatus && <p className="planner-status" role="status">{statusText(calculationStatus(returnStatus, "outdoor"))}</p>)}
       {route?.preview_only && <p className="planner-status" role="status">{t("walkOnPreview")}</p>}
       {route && route.skipped_lines.length > 0 && (

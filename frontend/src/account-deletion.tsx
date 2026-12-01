@@ -6,6 +6,7 @@ import { accountCopy, deletionWord } from "./lib/account-copy";
 import { api, post } from "./lib/api";
 import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 const path = "/api/account/delete";
 const verificationPath = `${path}/verify`;
@@ -52,8 +53,8 @@ export function AccountDeletion() {
       {returnedUnverified && !verified && (
         <p role="alert">{t("verificationFailed")}</p>
       )}
-      {verification.error && <p role="alert" lang="en">{verification.error.message}</p>}
-      {verify.error && <p role="alert" lang="en">{verify.error.message}</p>}
+      {verification.error && <p role="alert"><RequestErrorText error={verification.error} /></p>}
+      {verify.error && <p role="alert"><RequestErrorText error={verify.error} /></p>}
       {verified ? (
         <Dialog.Root
           open={open}
@@ -91,7 +92,7 @@ export function AccountDeletion() {
                     required
                   />
                 </label>
-                {remove.error && <p role="alert" lang="en">{remove.error.message}</p>}
+                {remove.error && <p role="alert"><RequestErrorText error={remove.error} /></p>}
                 <div className="actions">
                   <Dialog.Close render={<Button type="button" variant="outline" disabled={remove.isPending} />}>
                     {t("cancel")}

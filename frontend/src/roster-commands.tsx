@@ -23,6 +23,7 @@ import {
   NativeTransitionControls, nativeTransitionLabels,
   type NativeTransitionAction, type TransitionParameters, type TransitionTarget,
 } from "./native-transition";
+import { RequestErrorText } from "./request-error-text";
 
 type Action = BotAction | NativeSelection | NativeTransitionAction | "stop_trace" | "reverse_return";
 type Request = {
@@ -192,8 +193,8 @@ export function RosterCommands({
         send={(changes) => queueSelection("reverse_return", changes)} />}
       {transitions.length > 0 && <NativeTransitionControls members={members} actions={transitions}
         disabled={!csrf || !enabled || send.isPending} send={queueSelection} />}
-      {send.error && <p role="alert">{send.error.message}</p>}
-      {receipts.error && <p role="alert">{receipts.error.message}</p>}
+      {send.error && <p role="alert"><RequestErrorText error={send.error} /></p>}
+      {receipts.error && <p role="alert"><RequestErrorText error={receipts.error} /></p>}
       {accepted.length > 0 && !receipts.data && !receipts.error && (
         <p role="status">Loading command receipts…</p>
       )}

@@ -5,6 +5,7 @@ import { api, post } from "./lib/api";
 import { inventorySortCopy } from "./lib/inventory-sort-copy";
 import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 export function InventorySort({ character }: { character: string }) {
   const t = useCopy(inventorySortCopy);
@@ -64,10 +65,10 @@ export function InventorySort({ character }: { character: string }) {
       >
         {t("sort")}
       </Button>
-      {send.error && <p role="alert">{send.error.message}</p>}
+      {send.error && <p role="alert"><RequestErrorText error={send.error} /></p>}
       {receipt.isError && (
         <p role="alert">
-          {receipt.error.message}{" "}
+          <RequestErrorText error={receipt.error} />{" "}
           <button type="button" onClick={() => void receipt.refetch()}>
             {t("retry")}
           </button>

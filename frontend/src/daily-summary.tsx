@@ -8,6 +8,7 @@ import { eventDetailCopy } from "./lib/history-copy";
 import { levelDuration } from "./lib/history-events";
 import { dailyCopy } from "./lib/history-measurement-copy";
 import { useCopy, useLocale, type Locale } from "./lib/locale";
+import { RequestErrorText } from "./request-error-text";
 
 type Metrics = Record<
   | "xp_change"
@@ -92,7 +93,7 @@ export function TodayPanel() {
         </div>
       </div>
       {result.error ? (
-        <p role="alert" lang="en">{result.error.message}</p>
+        <p role="alert"><RequestErrorText error={result.error} /></p>
       ) : !data ? (
         <p role="status">{t("loadingToday")}</p>
       ) : (
@@ -167,7 +168,7 @@ export function DailySummary({ date, onDateChange }: { date?: string; onDateChan
         <span className="badge">{timezone}</span>
       </div>
       {result.isError ? (
-        <p role="alert" lang="en">{result.error.message}</p>
+        <p role="alert"><RequestErrorText error={result.error} /></p>
       ) : result.isPending ? (
         <p role="status">{t("loadingSummary")}</p>
       ) : result.data.characters.length === 0 && result.data.gold.change == null ? (

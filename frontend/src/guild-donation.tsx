@@ -4,6 +4,7 @@ import { Button } from "./components/ui/button";
 import { post, type Character } from "./lib/api";
 import { useCommandReceipt } from "./lib/command-receipt";
 import { useLocale } from "./lib/locale";
+import { RequestErrorText } from "./request-error-text";
 
 const statuses: Record<string, string> = {
   queued: "Waiting for phBot.",
@@ -70,8 +71,8 @@ export function GuildDonation({ id, csrf, character }: { id: string; csrf: strin
         setReview(null);
       }}>Cancel</Button>
     </div>}
-    {submit.error && <p role="alert">{submit.error.message}</p>}
-    {receiptError && <p role="alert">{receiptError.message}</p>}
+    {submit.error && <p role="alert"><RequestErrorText error={submit.error} /></p>}
+    {receiptError && <p role="alert"><RequestErrorText error={receiptError} /></p>}
     {receipt && <p role="status">{status ? statuses[status] : "Waiting for the donation receipt."}</p>}
   </section>;
 }

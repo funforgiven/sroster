@@ -14,6 +14,7 @@ import { InventorySort } from "./inventory-sort";
 import { InventoryPickRuleEditor } from "./inventory-pick-rule-editor";
 import { EquipmentPaperdoll, FIRST_CARRIED_SLOT, ItemCountSummary, SlotGrid } from "./inventory-grid";
 import { SavedProfileSettings } from "./profile-settings";
+import { RequestErrorText } from "./request-error-text";
 const InventoryTable = lazy(() => import("./item-table"));
 
 const GuildStorage = lazy(() => import("./guild-storage"));
@@ -125,7 +126,7 @@ function RefreshContainer({ id, kind }: { id: string; kind: Kind }) {
           {t("refreshed", { container: container(kind) })}
         </span>
       )}
-      {refresh.isError && <span role="alert">{refresh.error.message}</span>}
+      {refresh.isError && <span role="alert"><RequestErrorText error={refresh.error} /></span>}
     </>
   );
 }
@@ -175,7 +176,7 @@ export function CharacterInventory({
 
   let content;
   if (query.isError && (!carried || accessLost)) {
-    content = <p role="alert">{query.error.message}</p>;
+    content = <p role="alert"><RequestErrorText error={query.error} /></p>;
   } else if (kind === "equipment" && viewMode === "grid") {
     content = items == null && query.isPending ? (
       <p role="status">{t("loadingInventory")}</p>

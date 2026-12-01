@@ -9,6 +9,7 @@ import { shellCopy } from "./lib/shell-copy";
 import { BrowserSessions } from "./browser-sessions";
 import { AccountDeletion } from "./account-deletion";
 import { OwnedCharacters } from "./owned-characters";
+import { RequestErrorText } from "./request-error-text";
 
 type Profile = { nickname: string; display_name: string };
 type Edit = { expected: string; nickname: string };
@@ -104,8 +105,8 @@ export function Account() {
         )}
         {save.isSuccess && <p role="status">{t("profileSaved")}</p>}
         {profile.isPending && <p role="status">{t("loadingProfile")}</p>}
-        {profile.error && <p role="alert" lang="en">{profile.error.message}</p>}
-        {save.error && <p role="alert" lang="en">{save.error.message}</p>}
+        {profile.error && <p role="alert"><RequestErrorText error={profile.error} /></p>}
+        {save.error && <p role="alert"><RequestErrorText error={save.error} /></p>}
       </section>
       <BrowserSessions />
       <div className="columns">

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
+import { RequestErrorText } from "./request-error-text";
 
 type Candidate = {
   id: string;
@@ -125,8 +126,8 @@ export default function Admissions({ csrf }: { csrf: string }) {
         </>
       )}
       {list.isPending && <p role="status">Loading admission policy…</p>}
-      {list.error && <p role="alert">{list.error.message}</p>}
-      {change.error && <p role="alert">{change.error.message}</p>}
+      {list.error && <p role="alert"><RequestErrorText error={list.error} /></p>}
+      {change.error && <p role="alert"><RequestErrorText error={change.error} /></p>}
     </section>
   );
 }

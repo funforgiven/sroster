@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
+import { RequestErrorText } from "./request-error-text";
 
 const labels = { quantity: "Quantity", from_level: "From level", buy_once: "Buy once", enabled: "Buy" };
 const fields = ["quantity", "from_level", "buy_once", "enabled"] as const;
@@ -151,7 +152,7 @@ export function TownBuy({ id, character, csrf, canWrite }: {
         setEnabled(event.target.value); setOffset(0); setDraft(null);
       }}><option value="">All items</option><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
     </form>
-    {request.error ? <p role="alert">{request.error.message}</p>
+    {request.error ? <p role="alert"><RequestErrorText error={request.error} /></p>
       : !page ? <p role="status">Loading Town Buy rules…</p>
       : page.status === "waiting" ? <p role="status">Waiting for the latest Town Buy catalog.</p>
       : page.status === "unavailable" ? <section className="panel empty"><p>Town Buy rules are unavailable from this reporter.</p></section>

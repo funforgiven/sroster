@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
 import { ProfileSaveFeedback, useProfileSave } from "./profile-settings";
+import { RequestErrorText } from "./request-error-text";
 
 const categoryLabels = {
   gold: "Gold", wearable: "Wearable", potion: "Potion", alchemy: "Alchemy",
@@ -163,7 +164,7 @@ export function StallFilter({ id, character, csrf, canWrite, initialSearch = "" 
       </Button>
       <Button variant="outline" disabled={request.isFetching} onClick={() => void request.refetch()}>Refresh view</Button>
     </div>
-    {request.error ? <p role="alert">{request.error.message}</p> : !page || page.status === "waiting" ? (
+    {request.error ? <p role="alert"><RequestErrorText error={request.error} /></p> : !page || page.status === "waiting" ? (
       <p role="status">Waiting for the saved stall filter…</p>
     ) : page.status === "unavailable" ? <p>Saved stall rules are unavailable from the current publisher.</p> : <>
       <p role="status">{page.total.toLocaleString()} items{page.fresh ? "" : " · stale"}

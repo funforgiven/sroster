@@ -7,6 +7,7 @@ import type { Mark } from "./history-mark";
 import { copyFor, useLocale } from "./lib/locale";
 import { statisticsCopy } from "./lib/statistics-copy";
 import { formatPing, formatStatistics, formatStatisticsHour } from "./lib/statistics-format";
+import { RequestErrorText } from "./request-error-text";
 
 const metrics = {
   xp_percent_per_hour: "xpPercentHour",
@@ -61,7 +62,7 @@ export function LiveExperienceChart({ id }: { id: number }) {
     refetchInterval: 20000,
     queryFn: () => api<Result>(`/api/characters/${id}/statistics?${params}`),
   });
-  if (query.error) return <p role="alert" lang="en">{query.error.message}</p>;
+  if (query.error) return <p role="alert"><RequestErrorText error={query.error} /></p>;
   if (!query.data) return <p role="status" lang={locale}>{t("loadingToday")}</p>;
   const buckets = query.data.buckets;
   const numeric = buckets.flatMap((b) =>
@@ -236,9 +237,9 @@ export function HistoryCharts({ id, initialMark, markSelection, active = true }:
           </small>
         )}
       </div>
-      {marks.error && <p role="alert" lang="en">{marks.error.message}</p>}
+      {marks.error && <p role="alert"><RequestErrorText error={marks.error} /></p>}
       {query.error ? (
-        <p role="alert" lang="en">{query.error.message}</p>
+        <p role="alert"><RequestErrorText error={query.error} /></p>
       ) : !query.data ? (
         <p role="status">{t("loadingStatistics")}</p>
       ) : (

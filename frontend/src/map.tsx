@@ -26,6 +26,7 @@ import { routeCopy } from "./lib/route-copy";
 import { useMapPositions } from "./lib/map-positions";
 import type { Organization } from "./roster-organization";
 import { MapViewerSettings, mapPreferencesKey, useMapViewer, type LocalMapLayer as Layer, type MapLayer, type MapPreferences } from "./map-viewer-settings";
+import { RequestErrorText } from "./request-error-text";
 
 type Point = { x: number; y: number };
 type Marker = Point & { name: string; region: number; plus?: number; blue?: boolean; can_pick?: boolean; estimated?: boolean; reporter?: string };
@@ -641,8 +642,8 @@ function Scene({
           {radarText("sample")}
         </label>
         {radar.sampling && !canSample && <p>{radarText("unavailable")}</p>}
-        {sampling && radarRequestError && <p role="alert">{radarRequestError}</p>}
-        {group && (groupRadar.isError ? <p role="alert">{groupRadar.error.message}</p>
+        {sampling && radarRequestError && <p role="alert"><RequestErrorText error={radarRequestError} /></p>}
+        {group && (groupRadar.isError ? <p role="alert"><RequestErrorText error={groupRadar.error} /></p>
           : groupRadar.isPending ? <p role="status">{radarText("loading")}</p>
           : radarReporters.length ? <details>
             <summary>{radarText("recent")} ({radarReporters.length.toLocaleString(locale)})</summary>
@@ -951,10 +952,10 @@ function Scene({
             </svg>
           </div>
           {(preferences.error || updateLayer.error) && (
-            <p role="alert">{(preferences.error || updateLayer.error)?.message}</p>
+            <p role="alert"><RequestErrorText error={preferences.error || updateLayer.error} /></p>
           )}
-          {showLive && !group && frame.isError && <p role="alert">{frame.error.message}</p>}
-          {updateEvents.error && <p role="alert">{updateEvents.error.message}</p>}
+          {showLive && !group && frame.isError && <p role="alert"><RequestErrorText error={frame.error} /></p>}
+          {updateEvents.error && <p role="alert"><RequestErrorText error={updateEvents.error} /></p>}
           <div className="actions map-pan">
             {(
               [
@@ -978,7 +979,7 @@ function Scene({
               {t("centerGrid", { point: coordinatesLabel({ x: cx, y: cy }), step: tick.toLocaleString(locale) })}
             </span>
           </div>
-          {showLive && eventSettings?.visible && (eventFeed.error ? <p role="alert">{eventFeed.error.message}</p>
+          {showLive && eventSettings?.visible && (eventFeed.error ? <p role="alert"><RequestErrorText error={eventFeed.error} /></p>
             : <MapEventList markers={eventMarkers} selected={activeEvent} focus={centerEvent}
               loading={eventFeed.isLoading} truncated={!!eventFrame?.truncated} />)}
         </div>
@@ -1240,7 +1241,7 @@ function FleetMap({
     enabled: !embedded && !viewer.paused,
     refetchInterval: embedded ? false : 10000,
   });
-  if (roster.isError && !viewer.paused) return <p role="alert">{roster.error.message}</p>;
+  if (roster.isError && !viewer.paused) return <p role="alert"><RequestErrorText error={roster.error} /></p>;
   if (!roster.data) return viewer.paused
     ? <div className="panel"><MapViewerSettings viewer={viewer} /></div>
     : <p role="status">{t("loading")}</p>;

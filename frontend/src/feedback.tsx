@@ -6,6 +6,7 @@ import { Button } from "./components/ui/button";
 import { api, post } from "./lib/api";
 import { feedbackCategories, feedbackCopy, type FeedbackCategory } from "./lib/feedback";
 import { useCopy, useLocale } from "./lib/locale";
+import { RequestErrorText } from "./request-error-text";
 
 type Info = { can_review: boolean; discord_notices: boolean };
 type Submission = { category: FeedbackCategory; page: string; message: string; contact: string };
@@ -102,7 +103,7 @@ export function FeedbackControls({ page, csrf, scope, locked }: {
                     onChange={(event) => setContact(event.target.value)} />
                 </label>
               </fieldset>
-              {send.error && <p role="alert" lang="en">{send.error.message}</p>}
+              {send.error && <p role="alert"><RequestErrorText error={send.error} /></p>}
               <div className="actions">
                 <Dialog.Close render={<Button type="button" variant="outline" disabled={send.isPending} />}>{t("cancel")}</Dialog.Close>
                 <Button type="submit" disabled={!ready}>{t(send.isPending ? "sending" : "send")}</Button>
