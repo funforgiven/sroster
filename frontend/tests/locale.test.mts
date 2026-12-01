@@ -80,6 +80,28 @@ test("request error text resolves against the current language and preserves dia
     { text: "Unknown server diagnostic.", locale: "en" });
 });
 
+test("every literal API error and publisher admission reason has dashboard translations", () => {
+  function checkSources(directory: URL) {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        checkSources(new URL(entry.name + "/", directory));
+      } else if (entry.name.endsWith(".rs") && !/(^|_)tests\.rs$/.test(entry.name)) {
+        const source = readFileSync(new URL(entry.name, directory), "utf8");
+        const errors = source.matchAll(/\bApiError\(\s*(?:\w+::)*StatusCode::\w+\s*,\s*("(?:[^"\\]|\\.)*")/g);
+        for (const [, literal] of errors) {
+          assert.ok(Object.hasOwn(requestErrorCopy, JSON.parse(literal)), `${entry.name}: ${literal}`);
+        }
+      }
+    }
+  }
+  const backend = new URL("../../backend/src/", import.meta.url);
+  checkSources(backend);
+  const admissions = readFileSync(new URL("admissions.rs", backend), "utf8");
+  for (const [, literal] of admissions.matchAll(/Ok\(Some\(("(?:[^"\\]|\\.)*")\)\)/g)) {
+    assert.ok(Object.hasOwn(requestErrorCopy, JSON.parse(literal)), literal);
+  }
+});
+
 test("every checked-in phBot profile field, section, group, and fixed choice has five captions", () => {
   const catalog = new URL("../../backend/src/", import.meta.url);
   const filenames = readdirSync(catalog).filter((file) => file.endsWith("-fields.json"));
