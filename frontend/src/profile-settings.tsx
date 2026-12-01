@@ -60,7 +60,6 @@ export type SavedTrainingFlowers = { enabled: boolean | null; slots: (FlowerSlot
 type LureScript = {
   assigned: boolean;
   revision: string | null;
-  matching_password_revision?: string;
   local_scripts: { id: string; label: string }[] | null;
 };
 type Profile = {
@@ -68,6 +67,7 @@ type Profile = {
   at: number | null;
   values: Record<string, Setting> | null;
   revision: string | null;
+  matching_password_revision?: string | null;
   fields: Field[];
   skill_options?: SkillOption[];
   party_buff_ranks?: Record<string, PartyBuffRank[]> | null;
