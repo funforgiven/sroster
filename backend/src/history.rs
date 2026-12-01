@@ -138,6 +138,7 @@ struct Event {
 struct AlchemyAttempt {
     slot: u8,
     success: bool,
+    model: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -225,7 +226,8 @@ pub async fn ingest(
                 || (e.kind == "alchemy_attempt") != e.alchemy_attempt.is_some()
                 || e.position.as_ref().is_some_and(|position| !position.valid(&e.kind))
                 || e.alchemy_attempt.as_ref().is_some_and(|attempt| {
-                    attempt.slot < 13 || e.amount.is_some_and(|plus| !(0..=255).contains(&plus))
+                    attempt.slot < 13 || attempt.model == Some(0)
+                        || e.amount.is_some_and(|plus| !(0..=255).contains(&plus))
                 })
                 || e.at < now - 86400
                 || e.at > now + 75
@@ -299,8 +301,8 @@ pub async fn ingest(
                     )?;
                 }
                 if let Some(attempt) = e.alchemy_attempt {
-                    tx.execute("INSERT INTO alchemy_attempts(event,slot,success) VALUES(?1,?2,?3)",
-                        params![id, attempt.slot, attempt.success])?;
+                    tx.execute("INSERT INTO alchemy_attempts(event,slot,success,model) VALUES(?1,?2,?3,?4)",
+                        params![id, attempt.slot, attempt.success, attempt.model])?;
                 }
                 crate::alerts::event(&tx, id, &e.kind)?;
             }
@@ -391,7 +393,7 @@ pub async fn list(
         }
     };
     let kind = kind.to_string();
-    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts
+    let sql=format!("SELECT e.id,e.at,e.kind,e.label,e.amount,e.previous,c.id,c.name,c.server,t.elapsed,d.source,d.category,a.slot,a.success,d.facts,a.model
         FROM character_events e JOIN sroster_character c ON c.id=e.character LEFT JOIN character_level_times t ON t.event=e.id LEFT JOIN drop_items d ON d.event=e.id
         LEFT JOIN alchemy_attempts a ON a.event=e.id
         WHERE {VISIBLE} AND {EVENT_PRIVACY} AND (c.owner_id=?1 OR e.account IS c.account_id) AND e.kind!='no_progress'
@@ -431,13 +433,19 @@ pub async fn list(
             last=Some(format!("{at}.{id}"));
             let facts = row.get::<_, Option<String>>(14)?.map(|raw| serde_json::from_str::<Value>(&raw))
                 .transpose().map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Item details unavailable."))?;
+            let model:Option<u32>=row.get(15)?;
+            let alchemy_attempt = attempt.zip(success).map(|(slot, success)| {
+                let mut attempt = json!({"slot":slot,"success":success});
+                if let Some(model) = model { attempt["model"] = json!(model); }
+                attempt
+            });
             let drop_item = source.map(|source| {
                 let mut item = json!({"source":source,"category":item_type});
                 if let Some(facts) = facts { item["facts"] = facts; }
                 item
             });
             events.push(json!({"id":id,"at":at,"kind":category,"label":description,"amount":amount,"drop_item":drop_item,
-                "alchemy_attempt":attempt.zip(success).map(|(slot,success)|json!({"slot":slot,"success":success})),
+                "alchemy_attempt":alchemy_attempt,
                 "previous":row.get::<_,Option<i64>>(5)?,"elapsed_seconds":row.get::<_,Option<i64>>(9)?,"character_id":row.get::<_,i64>(6)?,"character":name,"server":row.get::<_,String>(8)?}));
         }
         Ok(json!({"events":events,"next":next}))

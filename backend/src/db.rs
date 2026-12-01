@@ -12,7 +12,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::json;
 use tokio::sync::watch;
 
-const SCHEMA_VERSION: i64 = 77;
+const SCHEMA_VERSION: i64 = 78;
 
 #[derive(Clone)]
 pub struct App {
@@ -182,6 +182,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if !tx.prepare("SELECT 1 FROM pragma_table_info('alert_preferences') WHERE name='watch_terms'")?.exists([])? {
         tx.execute_batch("ALTER TABLE alert_preferences ADD COLUMN watch_terms TEXT NOT NULL DEFAULT '[]' CHECK(json_type(watch_terms)='array')")?;
     }
+    if !tx.prepare("SELECT 1 FROM pragma_table_info('alchemy_attempts') WHERE name='model'")?.exists([])? {
+        tx.execute_batch("ALTER TABLE alchemy_attempts ADD COLUMN model INTEGER CHECK(model BETWEEN 1 AND 4294967295)")?;
+    }
     if new_gold_samples {
         crate::gold::backfill(&tx, chrono::Utc::now().timestamp())?;
     }
@@ -247,6 +250,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_77_preserves_alchemy_attempts_without_an_observed_model() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema.sql")).unwrap();
+        db.execute_batch("ALTER TABLE alchemy_attempts DROP COLUMN model;
+            INSERT INTO sroster_player VALUES(1,'issuer','player','Name','code');
+            INSERT INTO sroster_installation VALUES(1,'PC','digest',CURRENT_TIMESTAMP,NULL,1);
+            INSERT INTO sroster_character(id,name,server,owner_id,installation_id,received_at,reported_at,latest,xp_samples)
+                VALUES(1,'Blade','Legion',1,1,CURRENT_TIMESTAMP,12,'{}','[]');
+            INSERT INTO character_events(id,character,event_key,at,kind,label,amount)
+                VALUES(1,1,'attempt',12,'alchemy_attempt','Sword',4);
+            INSERT INTO alchemy_attempts(event,slot,success) VALUES(1,13,1);
+            PRAGMA user_version=77;").unwrap();
+        initialize(&mut db).unwrap();
+        let attempt = db.query_row("SELECT a.slot,a.success,a.model,e.amount FROM alchemy_attempts a
+            JOIN character_events e ON e.id=a.event WHERE a.event=1", [], |r|
+            Ok((r.get::<_, u8>(0)?, r.get::<_, bool>(1)?, r.get::<_, Option<u32>>(2)?, r.get::<_, u8>(3)?))).unwrap();
+        assert_eq!(attempt, (13, true, None, 4));
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    }
 
     #[test]
     fn version_76_keeps_configured_training_script_choices_when_adding_native_ones() {

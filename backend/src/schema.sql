@@ -572,7 +572,8 @@ CREATE TABLE IF NOT EXISTS town_buy_frames (
 CREATE TABLE IF NOT EXISTS alchemy_attempts (
     event INTEGER PRIMARY KEY REFERENCES character_events(id) ON DELETE CASCADE,
     slot INTEGER NOT NULL CHECK(slot BETWEEN 13 AND 255),
-    success INTEGER NOT NULL CHECK(success IN (0,1))
+    success INTEGER NOT NULL CHECK(success IN (0,1)),
+    model INTEGER CHECK(model BETWEEN 1 AND 4294967295)
 );
 
 CREATE TABLE IF NOT EXISTS alert_preferences (

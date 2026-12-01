@@ -3948,10 +3948,14 @@ def alchemy_update(slot, success, plus):
         slots = inventory_slots()
         item = slots[slot] if slot < len(slots) and isinstance(slots[slot], dict) else {}
         result = social_int(plus, 0, 255)
-        tracked_name = remote_alchemy.attempt(scope, slot, slots, item, result)
+        tracked = remote_alchemy.attempt(scope, slot, slots, item, result)
+        attempt = {"slot": slot, "success": bool(success)}
+        model = tracked.identity[0] if tracked else social_int(item.get("model"), 1, 2**32 - 1)
+        if model is not None:
+            attempt["model"] = model
         event = {"id": str(uuid.uuid4()), "at": int(time.time()), "kind": "alchemy_attempt",
-                 "label": tracked_name or social_label(item.get("name")), "amount": result,
-                 "alchemy_attempt": {"slot": slot, "success": bool(success)}}
+                 "label": tracked.name if tracked else social_label(item.get("name")), "amount": result,
+                 "alchemy_attempt": attempt}
         buffer_event(scope, event)
     except (OSError, ValueError, TypeError, KeyError):
         return
@@ -4860,13 +4864,13 @@ class RemoteAlchemy:
             return None
         pending = self.queue[slot]
         if not item:
-            return pending.name
+            return pending if self.running is True else None
         if item_identity(item) != pending.identity:
             return None
         revision = alchemy_item(slots, slot, game_epoch)
         if revision is not None and result is not None and item.get("plus") == result:
             self.queue[slot] = pending._replace(revision=revision)
-        return pending.name
+        return pending
 
 
 remote_alchemy = RemoteAlchemy()

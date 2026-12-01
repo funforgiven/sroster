@@ -28,11 +28,24 @@ const thresholds = {
   lucky_from: "Lucky stone",
 };
 type Threshold = keyof typeof thresholds;
-type Summary = { name: string | null; slot: number; attempts: number; best: number | null; latest_plus: number | null };
+type Summary = {
+  name: string | null;
+  slot: number;
+  model: number | null;
+  attempts: number;
+  best: number | null;
+  current_plus: number | null;
+  latest_event_id: number;
+};
 type Request = { action: AlchemyAction; parameters: Record<string, number | boolean | string | null>; request_id: string };
 type Receipt = { id: string; action: AlchemyAction; status: string };
 
 function grade(plus: number | null) { return plus == null ? "—" : `+${plus}`; }
+
+function gearName(name: string | null, model: number | null | undefined) {
+  if (model == null) return name ?? "Unknown item";
+  return name ? `${name} · model ${model}` : `Model ${model}`;
+}
 
 function PlusForm({ choice, disabled, send }: {
   choice?: AlchemyChoice;
@@ -109,7 +122,8 @@ function AttemptHistory({ id }: { id: string }) {
       : <div className="table-scroll"><table>
         <thead><tr><th scope="col">When</th><th scope="col">Gear</th><th scope="col">Slot</th><th scope="col">Result</th><th scope="col">Plus</th></tr></thead>
         <tbody>{attempts.map((event) => <tr key={event.id}>
-          <td>{new Date(event.at * 1000).toLocaleString()}</td><th scope="row">{event.label ?? "Unknown item"}</th>
+          <td>{new Date(event.at * 1000).toLocaleString()}</td>
+          <th scope="row">{gearName(event.label, event.alchemy_attempt?.model)}</th>
           <td>{event.alchemy_attempt?.slot ?? "—"}</td>
           <td>{event.alchemy_attempt ? event.alchemy_attempt.success ? "Succeeded" : "Failed" : "—"}</td><td>{grade(event.amount)}</td>
         </tr>)}</tbody>
@@ -131,10 +145,10 @@ function GearSummary({ id }: { id: string }) {
       : summary.isPending ? <p role="status">Loading alchemy summary…</p>
       : !summary.data?.items.length ? <p>No elixir attempts reported.</p>
       : <div className="table-scroll"><table>
-        <thead><tr><th scope="col">Gear</th><th scope="col">Elixirs</th><th scope="col">Best</th><th scope="col">Last result</th></tr></thead>
-        <tbody>{summary.data.items.map((row) => <tr key={`${row.slot}:${row.name ?? ""}`}>
-          <th scope="row">{row.name ?? "Unknown item"} · slot {row.slot}</th>
-          <td>{row.attempts}</td><td>{grade(row.best)}</td><td>{grade(row.latest_plus)}</td>
+        <thead><tr><th scope="col">Gear</th><th scope="col">Elixirs</th><th scope="col">Best</th><th scope="col">Now</th></tr></thead>
+        <tbody>{summary.data.items.map((row) => <tr key={row.latest_event_id ?? `${row.slot}:${row.name ?? ""}`}>
+          <th scope="row">{gearName(row.name, row.model)} · slot {row.slot}</th>
+          <td>{row.attempts}</td><td>{grade(row.best)}</td><td>{grade(row.current_plus)}</td>
         </tr>)}</tbody>
       </table></div>}
   </section>;

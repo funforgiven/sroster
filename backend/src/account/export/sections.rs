@@ -99,7 +99,7 @@ pub(super) const SECTIONS: &[(&str, &str, &[&str])] = &[
         WHERE n.owner=?1 AND n.at>=unixepoch()-86400 ORDER BY n.id", &[]),
     ("map_event_positions", "SELECT event,installation,region,x,y FROM map_event_positions
         WHERE event IN events ORDER BY event", &[]),
-    ("alchemy_attempts", "SELECT event,slot,success FROM alchemy_attempts WHERE event IN events ORDER BY event", &[]),
+    ("alchemy_attempts", "SELECT event,slot,success,model FROM alchemy_attempts WHERE event IN events ORDER BY event", &[]),
     ("gold", "SELECT character,account,at,balance FROM gold_samples WHERE character IN (SELECT id FROM owned)
         AND (account IS NULL OR account IN accounts) ORDER BY character,at", &[]),
     ("gold_pickups", "SELECT character,account,at,amount,balance FROM gold_pickups WHERE character IN (SELECT id FROM owned)

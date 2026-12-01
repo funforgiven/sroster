@@ -3,7 +3,7 @@ use axum::{Json, extract::{Path, State}, http::{HeaderMap, StatusCode}};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use crate::{auth, db::App, roster::VISIBLE};
+use crate::{auth, db::App, roster::{ONLINE_SECONDS, VISIBLE}};
 
 pub(super) const ACTIONS: &[&str] = &[
     "add_alchemy_plus", "start_alchemy", "stop_alchemy", "clear_alchemy_queue",
@@ -93,17 +93,26 @@ pub(crate) async fn summary(State(app): State<App>, Path(id): Path<i64>, headers
             &format!("SELECT c.owner_id,c.account_id FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
             params![viewer, id], |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let mut query = tx.prepare("WITH attempts AS (
-            SELECT e.label,a.slot,e.amount,e.at,e.id,
+        let mut query = tx.prepare(&format!("WITH attempts AS (
+            SELECT e.label,a.slot,a.model,e.amount,e.at,e.id,e.account,
                 count(*) OVER item AS attempts,max(e.amount) OVER item AS best,
-                row_number() OVER (PARTITION BY e.label,a.slot ORDER BY e.at DESC,e.id DESC) AS latest
+                row_number() OVER (item ORDER BY e.at DESC,e.id DESC) AS latest
             FROM character_events e JOIN alchemy_attempts a ON a.event=e.id
             WHERE e.character=?1 AND e.at>=unixepoch()-86400 AND (?2 OR e.account IS ?3)
-            WINDOW item AS (PARTITION BY e.label,a.slot)
-        ) SELECT label,slot,attempts,best,amount FROM attempts WHERE latest=1 ORDER BY at DESC,id DESC")?;
+            WINDOW item AS (PARTITION BY e.account,a.slot,a.model,CASE WHEN a.model IS NULL THEN e.label END)
+        ) SELECT a.label,a.slot,a.attempts,a.best,a.amount,a.model,a.id,
+            CASE WHEN a.model IS NOT NULL AND a.account IS c.account_id AND c.reported_at>a.at
+                    AND unixepoch(c.received_at)>=unixepoch()-{ONLINE_SECONDS} AND i.revoked_at IS NULL
+                THEN (SELECT json_extract(item.value,'$.plus') FROM json_each(c.latest,'$.inventory') item
+                    WHERE item.type='object' AND json_extract(item.value,'$.slot')=a.slot AND json_extract(item.value,'$.model')=a.model
+                      AND json_type(item.value,'$.plus')='integer' AND json_extract(item.value,'$.plus') BETWEEN 0 AND 255)
+            END AS current_plus
+        FROM attempts a JOIN sroster_character c ON c.id=?1 JOIN sroster_installation i ON i.id=c.installation_id
+        WHERE a.latest=1 ORDER BY a.at DESC,a.id DESC"))?;
         let rows = query.query_map(params![id, owner == viewer, account], |r| Ok(json!({
             "name":r.get::<_,Option<String>>(0)?,"slot":r.get::<_,u8>(1)?,"attempts":r.get::<_,i64>(2)?,
-            "best":r.get::<_,Option<u8>>(3)?,"latest_plus":r.get::<_,Option<u8>>(4)?
+            "best":r.get::<_,Option<u8>>(3)?,"latest_plus":r.get::<_,Option<u8>>(4)?,
+            "model":r.get::<_,Option<u32>>(5)?,"latest_event_id":r.get::<_,i64>(6)?,"current_plus":r.get::<_,Option<u8>>(7)?
         })))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }).await?;

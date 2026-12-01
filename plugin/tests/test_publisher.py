@@ -3824,9 +3824,17 @@ class PublisherTests(unittest.TestCase):
             event = self.plugin.event_buffer[-1][1]
             self.assertEqual(event["label"], "Sword")
             self.assertEqual(event["kind"], "alchemy_attempt")
-            self.assertEqual(event["alchemy_attempt"], {"slot": 14, "success": True})
+            self.assertEqual(event["alchemy_attempt"], {"slot": 14, "success": True, "model": 100})
             self.assertTrue(report()["alchemy_queue"][0]["ready"])
+            slots[14] = None
+            self.plugin.alchemy_update(14, False, 0)
+            event = self.plugin.event_buffer[-1][1]
+            self.assertEqual(event["alchemy_attempt"], {"slot": 14, "success": False, "model": 100})
             self.assertTrue(run("stop_alchemy", {}))
+            self.plugin.alchemy_update(14, False, 0)
+            event = self.plugin.event_buffer[-1][1]
+            self.assertIsNone(event["label"])
+            self.assertEqual(event["alchemy_attempt"], {"slot": 14, "success": False})
             self.assertTrue(run("clear_alchemy_queue", {"expected_revision": report()["alchemy_clear_revision"]}))
             self.assertEqual(report()["alchemy_queue"], [])
             self.plugin.phBot.reset_alchemy.assert_called_once_with()

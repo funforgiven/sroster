@@ -69,19 +69,62 @@ async fn plus_jobs_follow_current_gear_and_attempts_are_scoped_and_deduplicated(
 
     let attempt = |plus, success| json!({"id":Uuid::new_v4(),"at":at,"kind":"alchemy_attempt",
         "label":"Blade","amount":plus,"alchemy_attempt":{"slot":13,"success":success}});
-    let events = json!({"server":"Legion","name":"Blade","at":at,"events":[attempt(5,true),attempt(0,false)]});
+    let named_model = |name: &str, model, plus: Value| {
+        let mut event = attempt(0, true);
+        event["label"] = json!(name);
+        event["amount"] = plus;
+        event["alchemy_attempt"]["model"] = json!(model);
+        event
+    };
+    let invalid = json!({"server":"Legion","name":"Blade","at":at,"events":[named_model("Blade",0,json!(3))]});
+    assert_eq!(publisher("/v1/events", invalid).await.status(), 400);
+    let events = json!({"server":"Legion","name":"Blade","at":at,"events":[
+        attempt(5,true),attempt(0,false),named_model("Old label",14,json!(6)),named_model("Blade",14,Value::Null),
+        named_model("Blade",15,json!(3))
+    ]});
     for _ in 0..2 {
         assert_eq!(publisher("/v1/events", events.clone()).await.status(), 204);
     }
     let history = read("/api/history?kind=alchemy&character=1").await;
     assert_eq!(history.status(), 200);
     let history: Value = serde_json::from_slice(&to_bytes(history.into_body(), 8192).await.unwrap()).unwrap();
-    assert_eq!(history["events"].as_array().unwrap().len(), 2);
-    assert_eq!(history["events"][0]["alchemy_attempt"], json!({"slot":13,"success":false}));
-    let summary = read("/api/characters/1/alchemy").await;
-    assert_eq!(summary.status(), 200);
-    let summary: Value = serde_json::from_slice(&to_bytes(summary.into_body(), 8192).await.unwrap()).unwrap();
-    assert_eq!(summary["items"], json!([{"name":"Blade","slot":13,"attempts":2,"best":5,"latest_plus":0}]));
+    let history = history["events"].as_array().unwrap();
+    assert_eq!(history.len(), 5);
+    assert_eq!(history[0]["alchemy_attempt"], json!({"slot":13,"success":true,"model":15}));
+    assert_eq!(history[3]["alchemy_attempt"], json!({"slot":13,"success":false}));
+    let summary = async || {
+        let response = read("/api/characters/1/alchemy").await;
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap()
+    };
+    let result = summary().await;
+    assert_eq!(result["items"], json!([
+        {"name":"Blade","slot":13,"attempts":1,"best":3,"latest_plus":3,"model":15,
+            "latest_event_id":history[0]["id"],"current_plus":null},
+        {"name":"Blade","slot":13,"attempts":2,"best":6,"latest_plus":null,"model":14,
+            "latest_event_id":history[1]["id"],"current_plus":null},
+        {"name":"Blade","slot":13,"attempts":2,"best":5,"latest_plus":0,"model":null,
+            "latest_event_id":history[3]["id"],"current_plus":null}
+    ]));
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET reported_at=reported_at+1 WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    let current = summary().await;
+    assert_eq!(current["items"][1]["current_plus"], 3);
+    assert!(current["items"][0]["current_plus"].is_null());
+    assert!(current["items"][2]["current_plus"].is_null());
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET received_at=datetime('now','-91 seconds') WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert!(summary().await["items"][1]["current_plus"].is_null());
+    app.db(|db| {
+        db.execute_batch("INSERT INTO sroster_gameaccount(id,server,number,owner_id) VALUES (1,'Legion',99,1);
+            UPDATE sroster_character SET account_id=1,received_at=CURRENT_TIMESTAMP WHERE id=1;")?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(summary().await["items"], json!([]));
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant WHERE character_id=1", [])?;
         Ok(())
