@@ -1271,13 +1271,15 @@ body:has(.stream-page) {
 .grid-position label { display: grid; gap: .25rem; font-size: .85rem; color: var(--soft); }
 .grid-position input { width: 5.25rem; }
 .advanced-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 24px; gap: 16px; align-items: stretch; }
-.advanced-grid.editing { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--soft) 8%, transparent) 0 calc(100% / 12 - 12px), transparent calc(100% / 12 - 12px) calc(100% / 12)); }
+.advanced-grid.editing { overflow-anchor: none; background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--soft) 8%, transparent) 0 calc(100% / 12 - 12px), transparent calc(100% / 12 - 12px) calc(100% / 12)); }
 .grid-panel { position: relative; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.grid-panel[data-placing] { outline: 2px solid var(--mint); outline-offset: -2px; }
 .grid-handle { display: flex; justify-content: space-between; align-items: center; padding: .4rem .65rem; background: var(--surface); border: 1px solid var(--line); border-radius: .5rem .5rem 0 0; cursor: grab; }
 .grid-handle, .grid-resize { touch-action: none; user-select: none; }
 .grid-content { overflow: auto; flex: 1; min-height: 0; }
 .grid-resize { position: absolute; bottom: 0; right: 0; padding: 0 .25rem; background: var(--panel); border-top-left-radius: .25rem; cursor: nwse-resize; }
 .grid-ghost { z-index: 1; border: 2px dashed currentColor; background: color-mix(in srgb, var(--soft) 16%, transparent); pointer-events: none; }
+.grid-ghost[data-error], .grid-preview-error { color: var(--danger); }
 
 .statistics-charts {
   display: grid;

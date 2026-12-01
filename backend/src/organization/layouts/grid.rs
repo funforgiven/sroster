@@ -1,4 +1,4 @@
-use super::{Kind, invalid, repeated};
+use super::{Device, Kind, invalid, repeated};
 use crate::db::Result;
 use serde::{Deserialize, Serialize};
 use std::hash::Hash;
@@ -6,13 +6,6 @@ use uuid::Uuid;
 
 pub(in crate::organization) const COLUMNS: u16 = 12;
 const MAX_ROWS: u16 = 512;
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum Device {
-    Computer,
-    Phone,
-}
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -98,6 +91,19 @@ impl Board<Kind> {
 }
 
 impl<K: Copy + Ord + Hash> Board<K> {
+    pub(in crate::organization) fn preview(&mut self, placement: &PlacementPreview<K>, count: usize) -> Result<()> {
+        if self.mode != Mode::Advanced {
+            return Err(invalid());
+        }
+        let cell = self.blocks.iter_mut().find(|cell| cell.kind == placement.kind && cell.visible)
+            .ok_or_else(invalid)?;
+        cell.x = placement.x;
+        cell.y = placement.y;
+        cell.width = placement.width;
+        cell.height = placement.height;
+        self.settle(count, Some(placement.kind))
+    }
+
     pub(in crate::organization) fn settle(&mut self, count: usize, anchor: Option<K>) -> Result<()> {
         if self.blocks.len() != count
             || repeated(self.blocks.iter().map(|b| b.kind))
@@ -149,6 +155,13 @@ impl Default for Grids {
 }
 
 impl Grids {
+    pub(super) fn get_mut(&mut self, device: Device) -> &mut Board<Kind> {
+        match device {
+            Device::Computer => &mut self.computer,
+            Device::Phone => &mut self.phone,
+        }
+    }
+
     pub(super) fn publication_board(&self, phone: bool) -> serde_json::Value {
         serde_json::json!(if phone { &self.phone } else { &self.computer })
     }
@@ -171,4 +184,17 @@ pub(super) struct Placement {
     pub(super) layout: Uuid,
     device: Device,
     kind: Kind,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlacementPreview<K> {
+    pub(in crate::organization) layout: Uuid,
+    pub(in crate::organization) device: Device,
+    pub(in crate::organization) revision: u32,
+    kind: K,
+    x: u16,
+    y: u16,
+    width: u16,
+    height: u16,
 }

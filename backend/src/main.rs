@@ -335,9 +335,11 @@ fn router(state: db::App) -> Router {
             "/api/roster/layouts",
             get(organization::layouts::get).put(organization::layouts::save),
         )
+        .route("/api/roster/layouts/placement-preview", post(organization::layouts::preview))
         .route("/api/history/gold", get(gold::history))
         .route("/api/history/gold/today", get(gold::today))
         .route("/api/preferences/overview-layouts", get(organization::overviews::get).put(organization::overviews::save))
+        .route("/api/preferences/overview-layouts/placement-preview", post(organization::overviews::preview))
         .route("/api/preferences/chat", get(chat::preferences::get).put(chat::preferences::save))
         .route("/api/layout-gallery", get(organization::gallery::browse).post(organization::gallery::publish))
         .route("/api/layout-gallery/mine", get(organization::gallery::mine))

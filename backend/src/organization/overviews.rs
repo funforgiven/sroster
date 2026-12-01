@@ -5,12 +5,12 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{accessible, gallery::{self, Device, Surface}, repeated};
-use super::layouts::grid::{Board, COLUMNS, Cell, Mode};
+use super::layouts::grid::{Board, COLUMNS, Cell, Mode, PlacementPreview};
 use crate::{auth, db::{ApiError, App, Result}, telemetry::label};
 
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Card {
+pub(crate) enum Card {
     Now, Map, Pace, Drops, Deaths, Controls, Supplies, Training, Party, Stall, Pets, Details, Console,
     SpPerHour, JobXpPerHour, XpGained, SpGained, JobXpGained, KillCount, LootCount, InGameTime,
 }
@@ -335,6 +335,24 @@ pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Valu
             settings.overrides.retain(|pick| visible.contains(&pick.character_id));
         }
         response(&tx, viewer, &settings)
+    }).await
+}
+
+pub(crate) async fn preview(
+    State(app): State<App>, headers: HeaderMap, Json(placement): Json<PlacementPreview<Card>>,
+) -> Result<Json<Value>> {
+    let viewer = auth::writer(&app, &headers).await?.id;
+    app.db(move |db| {
+        let mut settings = load(db, viewer)?;
+        if settings.revision != placement.revision {
+            return Err(ApiError(StatusCode::CONFLICT, "Overview layouts changed in another session. Reload the latest layouts."));
+        }
+        let layout = settings.layouts.iter_mut().find(|layout| layout.id == placement.layout)
+            .ok_or(ApiError(StatusCode::NOT_FOUND, "Layout unavailable."))?;
+        let devices = &layout.devices;
+        let board = layout.grid.get_or_insert_with(|| seed_grids(devices)).get_mut(placement.device);
+        board.preview(&placement, devices.get(placement.device).len()).map_err(|_| invalid())?;
+        Ok(Json(json!(board)))
     }).await
 }
 

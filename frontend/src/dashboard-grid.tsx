@@ -1,4 +1,6 @@
 import {
+  useCallback,
+  useEffect,
   useRef,
   useState,
   type FormEvent,
@@ -6,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "./components/ui/button";
+import { api } from "./lib/api";
 
 export const titles = {
   today: "Today",
@@ -159,8 +162,10 @@ export function GridControls<K extends string>({
 
 type Gesture<K extends string> = {
   pointer: number;
+  handle: HTMLElement;
   kind: K;
   board: Board<K>;
+  revision: number | undefined;
   resize: boolean;
   startX: number;
   startY: number;
@@ -168,6 +173,14 @@ type Gesture<K extends string> = {
   rowStep: number;
   initial: Geometry;
 };
+type PlacementContext = { path: string; layout: string; device: Device; revision: number; csrf: string };
+type Candidate<K extends string> = { gesture: Gesture<K>; geometry: Geometry };
+type Preview<K extends string> = { candidate: Candidate<K> } & ({ board: Board<K> } | { error: string });
+
+function sameCell(a: Geometry, b: Geometry) {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
 function targetCell(gesture: Gesture<string>, event: PointerEvent): Geometry {
   const dx = Math.round((event.clientX - gesture.startX) / gesture.colStep);
   const dy = Math.round((event.clientY - gesture.startY) / gesture.rowStep);
@@ -199,6 +212,7 @@ export function DashboardGrid<K extends string>({
   saving,
   phone,
   update,
+  placement,
 }: {
   board: Board<K>;
   labels: Record<K, string>;
@@ -208,53 +222,113 @@ export function DashboardGrid<K extends string>({
   saving: boolean;
   phone: boolean;
   update?: UpdateBoard<K>;
+  placement?: PlacementContext;
 }) {
   const grid = useRef<HTMLDivElement>(null);
   const drag = useRef<Gesture<K> | null>(null);
-  const [preview, setPreview] = useState<Geometry | null>(null);
+  const [candidate, setCandidate] = useState<Candidate<K> | null>(null);
+  const [preview, setPreview] = useState<Preview<K> | null>(null);
+  const { path, layout, device, revision, csrf } = placement ?? {};
+  const target = edit && !saving && candidate && candidate.gesture.board === board && candidate.gesture.revision === revision
+    ? candidate : null;
+  const response = target && preview?.candidate === target ? preview : null;
+  const settled = response && "board" in response ? response.board : null;
+  const error = response && "error" in response ? response.error : null;
+  const previous = target && preview && preview.candidate.gesture === target.gesture && "board" in preview
+    ? preview.board : null;
+
+  const cancel = useCallback(() => {
+    const gesture = drag.current;
+    if (!gesture) return;
+    drag.current = null;
+    if (gesture.handle.hasPointerCapture(gesture.pointer)) gesture.handle.releasePointerCapture(gesture.pointer);
+    setCandidate(null);
+    setPreview(null);
+  }, []);
+
+  useEffect(() => {
+    const gesture = drag.current;
+    if (gesture && (saving || !edit || gesture.board !== board || gesture.revision !== revision)) cancel();
+  }, [board, saving, edit, revision, cancel]);
+
+  useEffect(() => {
+    if (!edit) return;
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") cancel(); };
+    window.addEventListener("keydown", escape);
+    window.addEventListener("blur", cancel);
+    return () => {
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("blur", cancel);
+    };
+  }, [edit, cancel]);
+
+  useEffect(() => {
+    if (!target || !path || !layout || !device || revision === undefined || !csrf) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void api<Board<K>>(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        signal: controller.signal,
+        body: JSON.stringify({ layout, device, revision, kind: target.gesture.kind, ...target.geometry }),
+      }).then((placed) => {
+        if (!controller.signal.aborted) setPreview({ candidate: target, board: placed });
+      }).catch((failure: unknown) => {
+        if (!controller.signal.aborted) setPreview({ candidate: target,
+          error: failure instanceof Error ? failure.message : "Layout preview unavailable." });
+      });
+    }, 45);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [target, path, layout, device, revision, csrf]);
+
   function begin(
     event: PointerEvent<HTMLElement>,
     cell: Cell<K>,
     resize: boolean,
   ) {
-    if (!update || saving || !grid.current || !event.isPrimary || event.button !== 0)
+    if (!update || saving || drag.current || !grid.current || !event.isPrimary || event.button !== 0)
       return;
     const style = getComputedStyle(grid.current);
+    const colStep = (grid.current.clientWidth + parseFloat(style.columnGap)) / 12;
+    const rowStep = parseFloat(style.gridAutoRows) + parseFloat(style.rowGap);
+    if (![colStep, rowStep].every((step) => Number.isFinite(step) && step > 0)) return;
     drag.current = {
       pointer: event.pointerId,
+      handle: event.currentTarget,
       kind: cell.kind,
       board,
+      revision,
       resize,
       startX: event.clientX,
       startY: event.clientY,
-      colStep: (grid.current.clientWidth + parseFloat(style.columnGap)) / 12,
-      rowStep: parseFloat(style.gridAutoRows) + parseFloat(style.rowGap),
+      colStep,
+      rowStep,
       initial: cell,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
   function move(event: PointerEvent) {
-    if (drag.current?.pointer === event.pointerId)
-      setPreview(targetCell(drag.current, event));
+    const gesture = drag.current;
+    if (!gesture || gesture.pointer !== event.pointerId) return;
+    const geometry = targetCell(gesture, event);
+    setCandidate((before) => {
+      if (sameCell(gesture.initial, geometry)) return null;
+      if (before?.gesture === gesture && sameCell(before.geometry, geometry)) return before;
+      return { gesture, geometry };
+    });
   }
-  function cancel() {
-    drag.current = null;
-    setPreview(null);
+  function cancelPointer(event: PointerEvent) {
+    if (drag.current?.pointer === event.pointerId) cancel();
   }
   function finish(event: PointerEvent) {
     const gesture = drag.current;
     if (!gesture || gesture.pointer !== event.pointerId) return;
     const geometry = targetCell(gesture, event);
     cancel();
-    if (saving || gesture.board !== board) return;
-    const { x, y, width, height } = gesture.initial;
-    if (
-      x === geometry.x &&
-      y === geometry.y &&
-      width === geometry.width &&
-      height === geometry.height
-    )
-      return;
+    if (saving || gesture.board !== board || gesture.revision !== revision || sameCell(gesture.initial, geometry)) return;
     update?.(
       {
         ...board,
@@ -266,7 +340,7 @@ export function DashboardGrid<K extends string>({
     );
   }
   return (
-    <div
+    <><div
       ref={grid}
       className={
         "dashboard-grid advanced-grid" +
@@ -277,15 +351,16 @@ export function DashboardGrid<K extends string>({
       aria-label={regionLabel ?? (edit ? "Dashboard preview" : "Dashboard")}
       onPointerMove={move}
       onPointerUp={finish}
-      onPointerCancel={cancel}
-      onLostPointerCapture={cancel}
+      onPointerCancel={cancelPointer}
+      onLostPointerCapture={cancelPointer}
     >
-      {board.blocks
+      {(settled ?? previous ?? board).blocks
         .filter((cell) => cell.visible)
         .map((cell) => (
           <section
             key={cell.kind}
             data-block={cell.kind}
+            data-placing={settled && cell.kind === target?.gesture.kind ? "true" : undefined}
             className="dashboard-block grid-panel"
             style={position(cell)}
             aria-label={labels[cell.kind] + " block"}
@@ -314,13 +389,14 @@ export function DashboardGrid<K extends string>({
             )}
           </section>
         ))}
-      {edit && preview && (
+      {target && !settled && (
         <div
           aria-hidden="true"
           className="grid-ghost"
-          style={position(preview)}
+          data-error={error ? "true" : undefined}
+          style={position(target.geometry)}
         />
       )}
-    </div>
+    </div>{error && <p className="grid-preview-error" role="status">{error}</p>}</>
   );
 }

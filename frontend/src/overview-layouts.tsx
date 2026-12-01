@@ -169,6 +169,7 @@ function OverviewLayoutEditor({ data, editing, device, disabled, commit, onDevic
   onDeviceChange: (device: Device) => void; onSelect: (layout: string) => void; onDone?: () => void;
 }) {
   const { settings, preset } = data;
+  const { data: session } = useSession();
   const [confirm, setConfirm] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusOnOpen = !!onDone;
@@ -234,7 +235,9 @@ function OverviewLayoutEditor({ data, editing, device, disabled, commit, onDevic
       {grid.mode === "advanced" ? <>
         <GridControls key={`${editing.id}:${device}`} board={grid} labels={titles} saving={disabled} update={updateGrid} />
         <DashboardGrid key={`${editing.id}:${device}`} board={grid} labels={titles} panels={previewPanels}
-          regionLabel="Overview grid preview" edit saving={disabled} phone={device === "phone"} update={updateGrid} />
+          regionLabel="Overview grid preview" edit saving={disabled} phone={device === "phone"} update={updateGrid}
+          placement={{ path: `${path}/placement-preview`, layout: editing.id, device, revision: settings.revision,
+            csrf: session?.csrf_token ?? "" }} />
       </> : <FlowCardsEditor key={`${editing.id}:${device}`} blocks={board} titles={titles} label={`${deviceNames[device]} Overview cards`}
         saving={disabled} update={updateBoard} visibilityControl={({ kind }) => {
           if (!isMetric(kind)) return null;

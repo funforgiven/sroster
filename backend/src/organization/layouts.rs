@@ -11,7 +11,7 @@ use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
 };
-use grid::{Grids, Placement};
+use grid::{Grids, Placement, PlacementPreview};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub(crate) enum Kind {
     Today,
     Characters,
     Live,
@@ -245,6 +245,25 @@ pub async fn get(State(app): State<App>, headers: HeaderMap) -> Result<Json<Valu
     app.db(move |db| {
         let tx = db.transaction()?;
         read(&tx, player)?.response(&tx, player)
+    }).await
+}
+
+pub(crate) async fn preview(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(placement): Json<PlacementPreview<Kind>>,
+) -> Result<Json<Value>> {
+    let player = auth::writer(&app, &headers).await?.id;
+    app.db(move |db| {
+        let mut settings = read(db, player)?;
+        if settings.revision != placement.revision {
+            return Err(ApiError(StatusCode::CONFLICT, "Layouts changed in another session. Reload the latest layouts."));
+        }
+        let layout = settings.layouts.iter_mut().find(|layout| layout.id == placement.layout)
+            .ok_or(ApiError(StatusCode::NOT_FOUND, "Layout unavailable."))?;
+        let board = layout.grid.get_or_insert_with(Grids::default).get_mut(placement.device);
+        board.preview(&placement, 4)?;
+        Ok(Json(json!(board)))
     }).await
 }
 

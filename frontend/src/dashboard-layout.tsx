@@ -472,6 +472,8 @@ export default function DashboardLayout({
           saving={saving}
           phone={edit && device === "phone"}
           update={updateBoard}
+          placement={current ? { path: `${path}/placement-preview`, layout: current.id, device: screen,
+            revision: settings.revision, csrf } : undefined}
         />
       ) : (
         <div

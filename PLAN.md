@@ -2427,6 +2427,12 @@ The Characters and Overview Simple editors share one card list. Each row now has
 
 In final browser verification, reorder in both directions on Characters and Overview with a mouse and a touch device, including moving an Overview card across the viewport edge. Verify the insertion cue, normal page scrolling from outside the handle, cancelling with Escape and lost pointer capture, and releasing over the source or outside the list. Switch devices and edit in another session during a drag. Compare the saved order after reload, keyboard arrow controls, widths and tile choices, and the independent Advanced geometry. Use an unlocked personal layout and verify that a locked session and an adopted layout cannot save a reorder.
 
+#### Advanced layout collision previews — 2026-12-02
+
+Advanced mode on Characters and Overview now previews neighboring cards moving aside while a card is dragged or resized. Both editors send the proposed rectangle and current revision to a read-only placement endpoint. Axum uses the same collision resolver as the final save. The editor displays the server’s board, discards cancelled or outdated requests, and saves once on release through the existing layout write. The keyboard placement controls keep their existing write path. [Placement preview API](docs/api.md#advanced-placement-preview)
+
+In the final pass, compare a chained collision on both editors, then resize into an occupied row and beyond the last row with a mouse and a touch device. Verify that crossing a cell updates the preview, that crossing back restores the original arrangement and that releasing saves the same rectangles shown by the preview. Verify Escape, lost capture, a device switch, delayed and out-of-order results, a second session’s edited revision, PIN lock, gallery adoption and keyboard placement. Compare the phone board, hidden cards and publication before and after a cancelled gesture. The direct API case covers both surfaces, authorization, invalid and stale requests, unchanged saved state after preview and the matching final write.
+
 ## Implementation milestones and dependencies
 
 The operator requested a code-first implementation pass on 2026-11-30. Continue writing features and regression tests. The final verification pass will run the suites, exercise browser and native flows, and fix failures before parity and deployment are assessed. Earlier dated test results remain evidence for the revisions they covered.
