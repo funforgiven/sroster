@@ -36,6 +36,10 @@ function nativeMessage(entry: NativeLog, locale: Locale): string {
     case "skill_level_up": return t("skillUp", { name: entry.label ?? t("skill") });
     case "return_to_town_plugin": return t("townReturn");
     case "town_loaded": return t("townLoaded");
+    case "blacksmith_enter": return t("blacksmithEnter");
+    case "repair_item": return entry.label ? t("repairItem", { name: entry.label }) : t("repairEquipment");
+    case "storage_enter": return t("storageEnter");
+    case "store_item": return entry.label ? t("storeItem", { name: entry.label }) : t("storeUnknownItem");
     case "plugin_loaded": return t("pluginLoaded", {
       name: entry.label ?? t("plugin"), version: entry.version ?? "—", python: entry.python_version ?? "—",
     });

@@ -4082,18 +4082,22 @@ def publish_events(config, report=None, target=None):
         deliver_events(config, scope, at, batch)
 
 
-def console_skill_name(report, raw, mastery=False):
+def console_observed_name(raw, names):
     try:
         name = social_label(raw.decode("utf-8"))
     except UnicodeDecodeError:
         return None
+    return name if name and name in names else None
+
+
+def console_skill_name(report, raw, mastery=False):
     if mastery:
         names = report.get("masteries", {})
     else:
         activity = report.get("activity") or {}
         learned = (activity.get("mastery") or {}).get("skills") or []
         names = (row.get("name") for row in learned)
-    return name if name and name in names else None
+    return console_observed_name(raw, names)
 
 
 def console_plugin_name(raw, configured):
@@ -4126,6 +4130,10 @@ class GoldLog:
     skill = re.compile(timestamp + bracketed_name + rb" has been leveled up")
     return_plugin = re.compile(timestamp + rb"Returning to town due to plugin")
     town_loaded = re.compile(timestamp + rb"Town: Loaded")
+    blacksmith_enter = re.compile(timestamp + rb"Blacksmith: Entering NPC")
+    repair_item = re.compile(timestamp + rb"Blacksmith: Repairing " + bracketed_name)
+    storage_enter = re.compile(timestamp + rb"Storage: Entering NPC")
+    store_item = re.compile(timestamp + rb"Storage: Storing item " + bracketed_name)
     plugin_prefix = timestamp + rb"Plugin: \[([A-Za-z][A-Za-z0-9 ._-]{0,62}[A-Za-z0-9]|[A-Za-z])\] "
     plugin_version = rb"(\d{1,5}(?:\.\d{1,5}){1,3})"
     plugin_loaded = re.compile(plugin_prefix + rb"v" + plugin_version + rb" loaded \(Python v?" + plugin_version + rb"\)")
@@ -4146,7 +4154,7 @@ class GoldLog:
         stream.seek(max(0, offset - 64))
         return hashlib.sha256(stream.read(min(64, offset))).digest()
 
-    def gameplay_line(self, line, report, plugin_names):
+    def gameplay_line(self, line, report, plugin_names, containers):
         match = self.walk.fullmatch(line)
         if match:
             x, y = map(int, match.groups())
@@ -4172,6 +4180,18 @@ class GoldLog:
             return {"kind": "return_to_town_plugin"}
         if self.town_loaded.fullmatch(line):
             return {"kind": "town_loaded"}
+        if self.blacksmith_enter.fullmatch(line):
+            return {"kind": "blacksmith_enter"}
+        if match := self.repair_item.fullmatch(line):
+            worn = (containers.get("equipment") or {}).get("items", ())
+            return {"kind": "repair_item",
+                    "label": console_observed_name(match[1], (item["name"] for item in worn))}
+        if self.storage_enter.fullmatch(line):
+            return {"kind": "storage_enter"}
+        if match := self.store_item.fullmatch(line):
+            stored = (containers.get("storage") or {}).get("items", ())
+            names = (item["name"] for items in (report.get("inventory", ()), stored) for item in items)
+            return {"kind": "store_item", "label": console_observed_name(match[1], names)}
         match = self.plugin_loaded.fullmatch(line)
         if match:
             name, version, python = match.groups()
@@ -4188,7 +4208,7 @@ class GoldLog:
                 return {"kind": "plugin_connected", "label": console_plugin_name(name, plugin_names)}
         return None
 
-    def read(self, directory, scope, epoch, report, console=False, plugin_names=None):
+    def read(self, directory, scope, epoch, report, console=False, plugin_names=None, containers=None):
         server, name = report["server"], report["name"]
         at = report["at"]
         capture = console and self.console
@@ -4251,7 +4271,7 @@ class GoldLog:
                         if entries is not None and amount <= self.max_console_amount:
                             entries.append({"kind": "gold_pickup", "amount": amount})
                     elif entries is not None:
-                        entry = self.gameplay_line(line, report, plugin_names)
+                        entry = self.gameplay_line(line, report, plugin_names, containers or {})
                         if entry is not None:
                             entries.append(entry)
                 result = {}
@@ -4281,7 +4301,7 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
     if log_source is not None:
         console_log = matches(config.get("native_log_characters"), data)
         evidence = gold_log.read(log_source[0], scope, log_source[1], data, console=console_log,
-                                 plugin_names=config.get("native_log_plugin_names"))
+                                 plugin_names=config.get("native_log_plugin_names"), containers=containers)
         if evidence is not None:
             data.update(evidence)
     catalog = read_quest_catalog(config, data["server"], data.get("activity", {}).get("quests"))

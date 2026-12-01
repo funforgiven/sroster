@@ -38,6 +38,10 @@ enum Line {
     SkillLevelUp { label: Option<String> },
     ReturnToTownPlugin {},
     TownLoaded {},
+    BlacksmithEnter {},
+    RepairItem { label: Option<String> },
+    StorageEnter {},
+    StoreItem { label: Option<String> },
     PluginLoaded { label: Option<String>, version: String, python_version: String },
     PluginConnected { label: Option<String> },
 }
@@ -99,6 +103,12 @@ impl Line {
                 Fields { label, ..Fields::new("skills", "skill_level_up") },
             Self::ReturnToTownPlugin {} => Fields::new("town", "return_to_town_plugin"),
             Self::TownLoaded {} => Fields::new("other", "town_loaded"),
+            Self::BlacksmithEnter {} => Fields::new("other", "blacksmith_enter"),
+            Self::RepairItem { label } if native_name(label.as_deref()) =>
+                Fields { label, ..Fields::new("other", "repair_item") },
+            Self::StorageEnter {} => Fields::new("other", "storage_enter"),
+            Self::StoreItem { label } if native_name(label.as_deref()) =>
+                Fields { label, ..Fields::new("other", "store_item") },
             Self::PluginLoaded { label, version, python_version }
                 if plugin_name(label.as_deref()) && dotted_version(&version) && dotted_version(&python_version) =>
                 Fields { label, version: Some(version), python_version: Some(python_version), ..Fields::new("plugins", "plugin_loaded") },

@@ -870,6 +870,49 @@ class PublisherTests(unittest.TestCase):
             append(b"[09:25:18] Script: Walking to 11, 12\n")
             self.assertIsNone(read(200, False))
 
+    def test_console_storage_and_repairs_only_resolve_names_from_current_item_observations(self):
+        logs = self.root / "Log"
+        logs.mkdir()
+        path = logs / "Legion_Blade_Log.txt"
+        path.write_bytes(b"[09:00:00] Blacksmith: Repairing [Outdated]\n")
+        reader = self.plugin.GoldLog()
+        report = {"at": 100, "server": "Legion", "name": "Blade", "inventory": [{"name": "Bag elixir"}]}
+        containers = {
+            "equipment": {"size": 13, "items": [{"name": "Jade bow"}]},
+            "storage": {"size": 6, "items": [{"name": "Stored shield"}]},
+            "guild": {"size": 6, "items": [{"name": "Guild-only item"}]},
+        }
+        with patch.object(self.plugin, "CONFIG", self.root / "Config" / "Sroster.json"):
+            self.assertIsNone(reader.read(str(logs), "fixture", 1, report, console=True, containers=containers))
+            with path.open("ab") as stream:
+                stream.write(
+                    b"[09:00:01] Blacksmith: Entering NPC\n"
+                    b"[09:00:02] Blacksmith: Repairing [Jade bow]\r\n"
+                    b"[09:00:03] Blacksmith: Repairing [Bag elixir]\n"
+                    b"[09:00:04] Blacksmith: Repairing [Jade bow] extra\n"
+                    b"[09:00:05] Storage: Entering NPC\n"
+                    b"[09:00:06] Storage: Storing item [Bag elixir]\n"
+                    b"[09:00:07] Storage: Storing item [Stored shield]\n"
+                    b"[09:00:08] Storage: Storing item [Guild-only item]\n"
+                    b"[09:00:09] Guild Storage: Storing item [Bag elixir]\n"
+                    b"[09:00:10] Storage: Storing [700] gold\n"
+                )
+            result = reader.read(str(logs), "fixture", 1, {**report, "at": 120},
+                                 console=True, containers=containers)
+            self.assertEqual(result, {
+                "native_log": [
+                    {"kind": "blacksmith_enter"},
+                    {"kind": "repair_item", "label": "Jade bow"},
+                    {"kind": "repair_item", "label": None},
+                    {"kind": "storage_enter"},
+                    {"kind": "store_item", "label": "Bag elixir"},
+                    {"kind": "store_item", "label": "Stored shield"},
+                    {"kind": "store_item", "label": None},
+                    {"kind": "gold_deposit", "amount": 700},
+                ],
+                "storage_deposit": {"from_at": 100, "amount": 700},
+            })
+
     def test_console_plugin_lifecycle_checks_the_reporter_and_resolves_known_names(self):
         logs = self.root / "Log"
         logs.mkdir()

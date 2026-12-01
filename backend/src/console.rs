@@ -247,6 +247,17 @@ mod tests {
         assert_eq!(publish(at + 6, json!([{"kind":"plugin_connected","label":"relative/path"}])).await, 204);
         assert_eq!(publish(at + 7, json!([{"kind":"plugin_loaded","version":"1.2-preview","python_version":"3.8.10"}])).await, 204);
         assert_eq!(publish(at + 8, json!([{"kind":"plugin_connected","server":"Legion","name":"Another"}])).await, 204);
+        let maintenance = json!([
+            {"kind":"blacksmith_enter"},
+            {"kind":"repair_item","label":"Jade bow"},
+            {"kind":"storage_enter"},
+            {"kind":"store_item"}
+        ]);
+        assert_eq!(publish(at + 9, maintenance.clone()).await, 204);
+        assert_eq!(publish(at + 9, maintenance).await, 204);
+        assert_eq!(publish(at + 10, json!([
+            {"kind":"store_item","label":"Invalid\ntext"}
+        ])).await, 204);
         let activity = read(&friend, "/api/console?source=log&log_categories=experience,skills").await.1;
         let activity = activity["events"].as_array().unwrap();
         assert_eq!(activity.len(), 4);
@@ -257,11 +268,16 @@ mod tests {
         assert_eq!(activity[2]["kind"], "character_level_up");
         assert_eq!(activity[3]["amount"], 12345678);
         assert_eq!(activity[3]["sp"], 0);
-        let town = read(&friend, "/api/console?source=log&log_categories=town,other").await.1;
+        let town = read(&friend, "/api/console?source=log&log_categories=town").await.1;
         let town = town["events"].as_array().unwrap();
-        assert_eq!(town.len(), 2);
-        assert_eq!(town[0]["kind"], "town_loaded");
-        assert_eq!(town[1]["kind"], "return_to_town_plugin");
+        assert_eq!(town.len(), 1);
+        assert_eq!(town[0]["kind"], "return_to_town_plugin");
+        let other = read(&friend, "/api/console?source=log&log_categories=other").await.1;
+        let other = other["events"].as_array().unwrap();
+        let kinds = other.iter().map(|row| row["kind"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(kinds, ["store_item", "storage_enter", "repair_item", "blacksmith_enter", "town_loaded"]);
+        assert!(other[0]["label"].is_null());
+        assert_eq!(other[2]["label"], "Jade bow");
         let plugins = read(&friend, "/api/console?source=log&log_categories=plugins").await.1;
         let plugins = plugins["events"].as_array().unwrap();
         assert_eq!(plugins.len(), 2);

@@ -152,6 +152,10 @@ test("Console formatting preserves native names, numeric zero, and publisher rec
     "冷気 $& {level} hat Stufe 120 erreicht");
   assert.equal(consoleMessage({ ...log, category: "plugins", kind: "plugin_loaded", label: "Embedded Agent",
     version: "1.2.003", python_version: "3.8.10" }, "pt-BR"), "Embedded Agent v1.2.003 carregado (Python 3.8.10)");
+  assert.equal(consoleMessage({ ...log, category: "other", kind: "repair_item", label: "龍の弓" }, "en"),
+    "Repairing 龍の弓");
+  assert.equal(consoleMessage({ ...log, category: "other", kind: "store_item" }, "de"),
+    "Ein Gegenstand wird eingelagert");
   assert.equal(consoleMessage({ ...log, kind: "unknown_type", category: "plugins" }, "tr"), "Eklentiler");
   const command: Extract<ConsoleEntry, { source: "command" }> = {
     id: 5, at: 123, character: "Scout", source: "command", kind: "reverse_return", status: "done",

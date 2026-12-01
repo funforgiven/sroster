@@ -1036,6 +1036,12 @@ The `log_categories` query parameter is a comma-separated list of `experience`, 
 | `plugins` | `plugin_loaded` | `version` and `python_version` are the numeric dotted versions on `Plugin: [<name>] v<version> loaded (Python <version>)`. `label` is the verified optional plugin name. |
 | `plugins` | `plugin_connected` | `Connected for <server>/<character>` is accepted only when the named target matches the current reporter, ignoring case. The event carries only the optional verified `label`. |
 | `other` | `town_loaded` | `Town: Loaded` is a town automation lifecycle entry. |
+| `other` | `blacksmith_enter` | `Blacksmith: Entering NPC` reports the start of a blacksmith interaction. |
+| `other` | `repair_item` | `Blacksmith: Repairing [<item>]` reports a repair attempt. `label` is supplied when the name matches the current worn equipment. |
+| `other` | `storage_enter` | `Storage: Entering NPC` reports the start of a personal storage interaction. |
+| `other` | `store_item` | `Storage: Storing item [<item>]` reports an item deposit attempt. `label` is supplied when the name matches the current bag or personal storage. |
+
+The maintenance lines use exact English formats observed in Legion's phBot Testing logs. The adapter sends a typed entry with a null label when the current native inventory cannot confirm the name. These lines identify actions in progress. The item-storage line carries no quantity or gold amount, and the existing numeric gold-deposit format remains a separate source.
 
 Skill and mastery records keep a null `label` when the bracketed text cannot be matched to the current phBot API response. Plugin records show a bracketed name when it matches a local file in `Plugins/<name>.py` or a display name the operator listed in `native_log_plugin_names`. Other plugin records of a supported kind carry `label: null`. Names start with an ASCII letter, end with a letter or digit, and contain at most 64 letters, digits, spaces, periods, underscores and hyphens. Versions preserve each numeric segment and its leading zeroes. Notifications, free-form plugin output and additional return reasons still need their own qualified sources. [Dated native evidence](../PLAN.md#native-console-plugin-lifecycle--2026-12-01) · [phBot skill and mastery readers](https://plugins.phbot.org/phbot-api/character)
 
