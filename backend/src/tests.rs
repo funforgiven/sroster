@@ -3,11 +3,14 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use rusqlite::params;
 use serde_json::Value;
 use std::time::Duration;
-use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
+use tokio_tungstenite::{
+    connect_async,
+    tungstenite::{Message, client::IntoClientRequest},
+};
 use tower::ServiceExt;
 
 pub(crate) async fn fixture() -> (tempfile::TempDir, App, String) {
@@ -184,6 +187,26 @@ async fn open_socket_rechecks_grants_and_sessions() {
     let first: Value = serde_json::from_str(first.to_text().unwrap()).unwrap();
     assert_eq!(first["data"]["members"][0]["name"], "Blade");
     assert_eq!(first["access_changed"], true);
+    assert_eq!(first["visibility_updates"], true);
+    let visibility = |visible: bool| {
+        Message::Text(serde_json::json!({"type":"visibility","visible":visible}).to_string().into())
+    };
+    socket.send(visibility(false)).await.unwrap();
+    socket.send(Message::Ping(vec![1].into())).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_secs(2), socket.next())
+        .await.unwrap().unwrap().unwrap().is_pong());
+    app.db(|db| {
+        db.execute("UPDATE sroster_character SET latest=json_set(latest,'$.level',115) WHERE id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    app.notify();
+    assert!(tokio::time::timeout(Duration::from_millis(200), socket.next()).await.is_err());
+    socket.send(visibility(true)).await.unwrap();
+    let latest = tokio::time::timeout(Duration::from_secs(2), socket.next())
+        .await.unwrap().unwrap().unwrap();
+    let latest: Value = serde_json::from_str(latest.to_text().unwrap()).unwrap();
+    assert_eq!(latest["data"]["members"][0]["level"], 115);
+    assert_eq!(latest["access_changed"], false);
     app.db(|db| {
         db.execute(
             "UPDATE sroster_character SET received_at=datetime('now','-2 days') WHERE id=1",
@@ -202,6 +225,10 @@ async fn open_socket_rechecks_grants_and_sessions() {
     let old: Value = serde_json::from_str(old.to_text().unwrap()).unwrap();
     assert!(old["data"]["members"].as_array().unwrap().is_empty());
     assert_eq!(old["access_changed"], false);
+    socket.send(visibility(false)).await.unwrap();
+    socket.send(Message::Ping(vec![2].into())).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_secs(2), socket.next())
+        .await.unwrap().unwrap().unwrap().is_pong());
     app.db(|db| {
         db.execute("DELETE FROM sroster_friendgrant", [])?;
         Ok(())
@@ -217,6 +244,13 @@ async fn open_socket_rechecks_grants_and_sessions() {
     let revoked: Value = serde_json::from_str(revoked.to_text().unwrap()).unwrap();
     assert_eq!(revoked["data"]["members"].as_array().unwrap().len(), 0);
     assert_eq!(revoked["access_changed"], true);
+    let (mut reconnect, _) = connect_async(request("http://localhost:8000")).await.unwrap();
+    let fresh = tokio::time::timeout(Duration::from_secs(2), reconnect.next())
+        .await.unwrap().unwrap().unwrap();
+    let fresh: Value = serde_json::from_str(fresh.to_text().unwrap()).unwrap();
+    assert!(fresh["data"]["members"].as_array().unwrap().is_empty());
+    assert_eq!(fresh["access_changed"], true);
+    drop(reconnect);
     app.db(|db| {
         db.execute("DELETE FROM web_sessions", params![])?;
         Ok(())

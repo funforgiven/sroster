@@ -15,6 +15,8 @@ The Axum backend and Vite frontend run separately. Browser sessions use a server
 
 Direct integration tests open an HTTP listener and WebSocket connection, then revoke a grant and invalidate the session while that socket remains open. The browser uses the same contract. The phBot protocol is authenticated separately with a per-installation bearer credential.
 
+A roster frame with `visibility_updates: true` advertises that the server accepts `{"type":"visibility","visible":false}` and `{"type":"visibility","visible":true}`. A new connection starts in visible mode and receives its initial roster. While hidden, the server checks the same session, access scope and chat versions, and skips telemetry-only roster updates. Access changes still send the current scoped roster immediately. Switching back to visible sends a fresh snapshot even when the members are unchanged. Clients without this exchange receive the regular live stream. Signed-in dashboard tabs use document visibility. Publisher reporting and stand-alone stream overlays keep their own refresh cadence.
+
 ## Public news
 
 The News routes serve the same app-authored content to anonymous and signed-in visitors. The signed-out homepage takes its recent announcements from the same archive. Articles and pictures ship with the API release. [Article source and artwork](../backend/assets/news/README.md)
