@@ -550,6 +550,14 @@ Cave props flagged for collision are placed relative to the dungeon’s origin. 
 
 The private worker’s `--cave` mode searches a single enabled dungeon through ordered stops. It converts each phBot XY to native tenths using the region’s 128/128 origin convention, keeps the actual connected surface at automatic-height stops, and checks obstacle bounds along walk legs and doorways. The preview writes an explicit unsigned region on every phBot walk line. It returns no path when the known graph is exhausted, or unavailable when unresolved geometry could affect the result. [phBot cave coordinate convention](https://github.com/JellyBitz/phBot-xPlugins/blob/master/xAvatarTester.py#L61-L74) · [phBot regional walk syntax](https://guide.phbot.org/phbot/script-commands#walk)
 
+### Native walk-on teleport events
+
+`backend/tools/import_teleport_events.py` reads enabled `TELEPORT` rows from the matching Media export’s `eventzonedata.txt`. It matches the native event identifier to the collision mesh event name without regard to case and preserves the station code exactly. The current vSRO mapping uses rows with five zero fields before the station code and tagged inline edges whose event byte has `0x40` in the two high bits and a name index in the six low bits. Exit-only and unqualified event forms stay unavailable. [BMS event layout](https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVBMS#navmeshobj)
+
+An event rim must form a closed loop with usable native triangles on opposite sides. The importer keeps only directions that enter the loop and that the native edge flags permit. It projects an approach and trigger point using the owning outdoor object or registered cave room. The output uses exact phBot region and height. An outdoor occurrence uses its owner section’s placement when available, or consistent observations from its neighboring copies. Independent qualifying placements for the same event stay available. Undefined geometry, ambiguous neighboring copies, and the absence of a known entry direction leave an occurrence unavailable.
+
+The private v1 catalog supplies event crossing geometry. A complete route edge still needs the matching directed teleport record, fare, restrictions, arrival and confirmed phBot traversal behavior. Ordinary teleporter boarding and walk-on events have distinct native sources. [phBot script commands](https://guide.phbot.org/phbot/script-commands) · [phBot route generation](https://plugins.phbot.org/phbot-api/paths)
+
 ## Recurring gameplay schedules
 
 Each occurrence checks current gameplay access, report freshness and the capability for its exact action. An all-owned schedule skips individually ineligible reporters. The schedule’s last count records how many commands it queued.

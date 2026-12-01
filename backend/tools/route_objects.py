@@ -66,6 +66,13 @@ class ObjectMesh:
     flags: int
 
 
+def project_vertices(vertices, position, yaw):
+    x, y, z = position
+    cosine, sine = math.cos(yaw), math.sin(yaw)
+    return tuple((x + ox * cosine - oy * sine, y + ox * sine + oy * cosine, z + oz)
+                 for ox, oy, oz in vertices)
+
+
 def bounded_read(path, limit):
     with path.open("rb") as stream:
         data = stream.read(limit + 1)

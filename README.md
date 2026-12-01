@@ -123,6 +123,12 @@ For a one-cave itinerary preview, pass `--cave` to the route worker with the mat
 python backend/tools/plan_job_route.py --client-assets /path/to/exported-Data --server Legion --cave 0x8001 --start -24294 -34 0 --stop -24289 -34 --end -24284 -34 0
 ```
 
+To prepare the native geometry evidence for walk-on cave portals, use the matching Data and Media exports. Keep the resulting catalog private. The importer records an approach point and a point across the event rim for each qualified trigger. [Walk-on event source](docs/api.md#native-walk-on-teleport-events)
+
+```sh
+python backend/tools/import_teleport_events.py --server Legion --client-assets /path/to/exported-Data --source /path/to/exported-textdata --destination .local/routes/Legion-teleport-events.json
+```
+
 ## Configure native item art
 
 With Pillow installed, import locally exported client textures using the matching phBot `Data` catalog and exact roster server name. Point `--source` to the texture directory relative to the catalog’s `items.icon` paths.

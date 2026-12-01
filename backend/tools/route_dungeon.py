@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from struct import Struct
 
 from nav_binary import Cursor
-from route_objects import ObjectCatalog, U8, U16, U32, bounded_read, client_path, read_text
+from route_objects import ObjectCatalog, U8, U16, U32, bounded_read, client_path, project_vertices, read_text
 
 
 SIGNATURE = b"JMXVDOF 0101"
@@ -42,6 +42,9 @@ class Block:
     floor: int
     connected: tuple[int, ...]
     objects: tuple[CollisionObject, ...]
+
+    def project(self, vertices):
+        return project_vertices(vertices, self.position, self.yaw)
 
 
 @dataclass(frozen=True, slots=True)

@@ -9,7 +9,7 @@ from pathlib import Path
 from struct import Struct
 
 from nav_binary import Cursor
-from route_objects import ObjectCatalog
+from route_objects import ObjectCatalog, project_vertices
 
 
 SIGNATURE = b"JMXVNVM 1000"
@@ -53,10 +53,7 @@ class Placement:
         """Project object-local XYZ into the containing mesh section."""
         # The NVM stores the pose relative to the file's section. The object
         # owner region is part of its identity even when another file lists it.
-        x, y, z = self.position
-        cosine, sine = math.cos(self.yaw), math.sin(self.yaw)
-        return tuple((x + ox * cosine - oy * sine, y + ox * sine + oy * cosine, z + oz)
-                     for ox, oy, oz in vertices)
+        return project_vertices(vertices, self.position, self.yaw)
 
 
 @dataclass(frozen=True, slots=True)

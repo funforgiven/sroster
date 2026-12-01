@@ -76,11 +76,7 @@ class Obstacle:
 
 
 def place_room(block, mesh):
-    left, north, height = block.position
-    cosine, sine = math.cos(block.yaw), math.sin(block.yaw)
-    vertices = tuple((left + x * cosine - y * sine, north + x * sine + y * cosine, height + z)
-                     for x, y, z in mesh.vertices)
-    return ProjectedObject(vertices, mesh)
+    return ProjectedObject(block.project(mesh.vertices), mesh)
 
 
 def obstacle_boxes(block, catalog):
