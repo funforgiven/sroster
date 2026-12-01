@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "./components/ui/button";
 import { api, type Character } from "./lib/api";
-import { display, ItemTable, useCharacterContainers } from "./measurements";
+import { display, useCharacterContainers } from "./measurements";
+import { ItemCountSummary, SlotGrid } from "./inventory-grid";
 import { ProfileSaveFeedback, SavedProfileSettings } from "./profile-settings";
 import {
   AllQuests, QuestChangeReview, QuestDetails, QuestRowMenu, QuestScriptPicker, targetLabel, useQuestCatalog, useQuestRuleSave,
@@ -78,7 +79,7 @@ const questViews = ["Active", "All", "Options"] as const;
 export function CharacterQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
   const [view, setView] = useState<(typeof questViews)[number]>("Active");
   return <div className="stack">
-    <div className="actions" role="group" aria-label="Quest views">
+    <div className="segmented" role="group" aria-label="Quest views">
       {questViews.map((name) => <Button key={name} type="button"
         variant={view === name ? "default" : "outline"} aria-pressed={view === name}
         onClick={() => setView(name)}>{name}</Button>)}
@@ -149,19 +150,20 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
       .some((value) => value?.toLocaleLowerCase().includes(term))))
     .sort((a, b) => (order === "name" ? a.name.localeCompare(b.name) : 0) || a.id - b.id);
 
-  return <section className="panel">
-    <h2>Active quests</h2>
+  return <div className="stack">
     <ActivityStatus result={result} />
-    {!result.error && result.data?.at != null && (quests == null ? <p>Quest data is unavailable for this report.</p>
-      : quests.length === 0 ? <p>No active quests reported.</p>
-      : <>
-        <div className="actions">
-          <label>Search quests <input value={search} placeholder="Name, NPC, monster or ID" onChange={(e) => setSearch(e.target.value)} /></label>
+    {!result.error && result.data?.at != null && (quests == null ? <section className="panel empty"><p>Quest data is unavailable for this report.</p></section>
+      : quests.length === 0 ? <section className="panel empty"><p>No active quests reported.</p></section>
+      : <div className="data-card">
+        <div className="data-card-toolbar">
+          <div className="filter-search">
+            <input type="search" aria-label="Search quests" value={search} placeholder="Search name, NPC, monster or ID…" onChange={(e) => setSearch(e.target.value)} />
+          </div>
           <label>State <select value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">All states</option>
             {questStates.map((state) => <option key={state}>{state}</option>)}
           </select></label>
-          <label>Sort by <select value={order} onChange={(e) => setOrder(e.target.value)}>
+          <label>Sort <select value={order} onChange={(e) => setOrder(e.target.value)}>
             <option value="name">Name</option><option value="id">Quest ID</option>
           </select></label>
         </div>
@@ -173,11 +175,13 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
             const rowMenu = menu?.id === quest.id ? menu : null;
             const eligible = scope !== null && activityFresh && current?.automation != null ? current : undefined;
             const acceptsScript = scriptChoices != null && eligible?.automation?.has_script != null;
+            const state = questState(quest);
             return <tr key={quest.id} onContextMenu={(event) => {
               event.preventDefault();
               setMenu({ id: quest.id, anchor: event.target instanceof Element ? event.target : event.currentTarget });
             }}>
-              <td>{questState(quest)}</td><th scope="row">{quest.name}</th>
+              <td><span className="badge" data-tone={state === "Complete" ? "ok" : state === "Objectives complete" ? "primary" : undefined}>{state}</span></td>
+              <th scope="row">{quest.name}</th>
               <td>{npcLabel(quest) || "—"}</td><td>{monsterLabel(quest) || "—"}</td><td>{quest.id}</td>
               <td><QuestRowMenu active quest={quest} open={rowMenu !== null} anchor={rowMenu?.anchor} onOpenChange={(open) => {
                 if (open) setMenu({ id: quest.id });
@@ -193,8 +197,8 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
                 onFlag={(flag, value) => reviewQuest(eligible, { [flag]: value })} /></td>
             </tr>;
           })}</tbody>
-        </table></div> : <p>No matching active quests.</p>}
-      </>)}
+        </table></div> : <p className="data-card-empty">No matching active quests.</p>}
+      </div>)}
     {review && target && editProfile !== null && <QuestChangeReview character={character} profile={editProfile}
       rows={[target]} changes={review.changes}
       scriptLabel={review.script?.kind === "clear" ? "None" : scriptChoice?.label ?? (scriptSelection ? "Unavailable" : undefined)}
@@ -205,7 +209,7 @@ function ActiveQuests({ id, character, csrf, canWrite }: QuestEditorProps) {
       choose={(chosen) => { if (editing?.kind === "script") setEditing({ ...editing, chosen }); }}
       review={() => { if (picker) reviewQuest(target, {}, { kind: "local", id: picker.chosen }); }}
       close={() => setEditing((previous) => previous?.kind === "script" ? null : previous)} />
-  </section>;
+  </div>;
 }
 
 const petGroups = [
@@ -236,52 +240,68 @@ export function CharacterPets(props: CharacterPetsProps) {
   const sample = group.inventory && !inventory.error ? inventory.data?.containers[group.inventory] : undefined;
 
   if (props.compact) return <section className="panel">
-    <h2>Pet and transport</h2>
+    <h2 className="card-label">Pet and transport</h2>
     <ActivityStatus result={result} />
     <dl>{petGroups.slice(0, 4).map((category) => {
       const summons = matchingPets(pets, category.kinds);
       const stock = category.inventory && !inventory.error ? inventory.data?.containers[category.inventory]?.contents : null;
       const state = summons ? (summons.map(petName).join(", ") || "Not summoned") : "Unavailable";
       return <div key={category.label}><dt>{category.label}</dt>
-        <dd>{state}{stock && ` · ${stock.items.length} occupied slots`}</dd></div>;
+        <dd>{state}{stock && ` · ${stock.items.length} / ${stock.size} slots`}</dd></div>;
     })}</dl>
     <Link to="/characters/$id" params={{ id }} search={{ panel: "pet" }}>Open pets</Link>
   </section>;
 
   const settingsSection = group.label === "Attack pet" || group.label === "Fellow" ? group.label : undefined;
-  return <div className="stack">
+  const statusCard = (
     <section className="panel">
-      <h2>Summoned pets</h2>
+      <h2 className="card-label">{group.label}</h2>
       <ActivityStatus result={result} />
-      <div className="actions" aria-label="Pet type">
-        {petGroups.map((category, index) => (index < 4 || selected === index || matchingPets(pets, category.kinds)?.length)
-          ? <Button key={category.label} type="button" variant={selected === index ? "default" : "outline"}
-            aria-pressed={selected === index} onClick={() => setSelected(index)}>{category.label}</Button> : null)}
-      </div>
-      <h3>{group.label}</h3>
-      {group.label === "Fellow" && <p>Fellow skills cast only in clientless mode.</p>}
+      {group.label === "Fellow" && <p className="muted">Fellow skills cast only in clientless mode.</p>}
       {!result.error && result.data?.at != null && (visible == null ? <p>Pet data is unavailable for this report.</p>
-        : visible.length === 0 ? <p>No pet of this type summoned.</p>
-        : <ul>{visible.map((pet, index) => <li key={`${pet.kind}:${pet.model ?? ""}:${petName(pet)}:${index}`}>
-          {petName(pet)}{pet.level != null && ` · Level ${pet.level}`}
+        : visible.length === 0 ? <p>No {group.label.toLowerCase()} summoned.</p>
+        : <ul className="divided-list">{visible.map((pet, index) => <li key={`${pet.kind}:${pet.model ?? ""}:${petName(pet)}:${index}`}>
+          <strong>{petName(pet)}</strong>
+          {pet.level != null && ` · Lv ${pet.level}`}
           {pet.hp != null && ` · HP ${display(pet.hp)}${pet.hp_max != null ? ` / ${display(pet.hp_max)}` : ""}`}
           {(pet.kind === "horse" || pet.kind === "transport" || pet.kind === "fellow") && pet.mounted != null
-            && (pet.mounted ? " · Mounted" : " · Dismounted")}
+            && ` · ${pet.mounted ? "Mounted" : "Dismounted"}`}
         </li>)}</ul>)}
-      {group.inventory && <>
-        <h3>Inventory</h3>
-        {inventory.error ? <p role="alert">{inventory.error.message}</p>
-          : !sample ? <p>Waiting for an inventory report.</p>
-          : <>
-            <p>Last reported {new Date(sample.at * 1000).toLocaleString()}{sample.contents
-              && ` · ${sample.contents.items.length} of ${sample.contents.size} slots occupied`}</p>
-            {sample.contents == null ? <p>Inventory is unavailable in phBot.</p>
-              : sample.contents.items.length ? <ItemTable items={sample.contents.items}
-                target={{ character: Number(id), source: group.inventory }} /> : <p>Inventory is empty.</p>}
-          </>}
-      </>}
     </section>
-    <SavedProfileSettings id={id} character={props.character} csrf={props.csrf} canWrite={props.canWrite} panel="pet"
-      section={settingsSection ?? "Attack pet"} visible={settingsSection !== undefined} />
+  );
+
+  return <div className="stack">
+    <div className="segmented" role="group" aria-label="Pet type">
+      {petGroups.map((category, index) => (index < 4 || selected === index || matchingPets(pets, category.kinds)?.length)
+        ? <Button key={category.label} type="button" variant={selected === index ? "default" : "outline"}
+          aria-pressed={selected === index} onClick={() => setSelected(index)}>{category.label}</Button> : null)}
+    </div>
+    {settingsSection ? (
+      <div className="workspace-main-side">
+        <SavedProfileSettings id={id} character={props.character} csrf={props.csrf} canWrite={props.canWrite} panel="pet"
+          section={settingsSection} visible />
+        {statusCard}
+      </div>
+    ) : (
+      <div className="stack">
+        {statusCard}
+        {group.inventory && (
+          inventory.error ? <p role="alert">{inventory.error.message}</p>
+            : !sample ? <section className="panel empty"><p>Waiting for an inventory report.</p></section>
+            : sample.contents == null ? <section className="panel empty"><p>Inventory is unavailable in phBot.</p></section>
+            : <div className="sro-inventory-workspace">
+              <div className="panel sro-inventory-stage">
+                <SlotGrid
+                  kind={group.inventory}
+                  items={sample.contents.items}
+                  size={sample.contents.size}
+                  characterId={Number(id)}
+                />
+              </div>
+              <ItemCountSummary items={sample.contents.items} characterId={Number(id)} source={group.inventory} />
+            </div>
+        )}
+      </div>
+    )}
   </div>;
 }

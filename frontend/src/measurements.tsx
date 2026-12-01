@@ -1,12 +1,17 @@
 import { lazy, Suspense, useRef, useState, type ComponentProps } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Archive, ArrowLeftRight, Backpack, Briefcase, Building2, Coins, LayoutGrid, List,
+  PawPrint, Shield, ShoppingBag, Sparkles, Truck, type LucideIcon,
+} from "lucide-react";
 import { Button, buttonVariants } from "./components/ui/button";
 import { api, type Character, type Item } from "./lib/api";
 import { inventoryCopy } from "./lib/inventory-copy";
 import { useCopy, useLocale } from "./lib/locale";
 import { InventorySort } from "./inventory-sort";
 import { InventoryPickRuleEditor } from "./inventory-pick-rule-editor";
+import { EquipmentPaperdoll, ItemCountSummary, SlotGrid } from "./inventory-grid";
 import { SavedProfileSettings } from "./profile-settings";
 const InventoryTable = lazy(() => import("./item-table"));
 
@@ -72,6 +77,17 @@ const inventoryTabs: Record<Kind, string> = {
   storage: "Storage",
   guild: "Guild",
 };
+const inventoryTabIcons: Record<Kind, LucideIcon> = {
+  carried: Backpack,
+  equipment: Shield,
+  avatar: Sparkles,
+  job_equipment: Briefcase,
+  job_pouch: ShoppingBag,
+  pickup_pet: PawPrint,
+  transport: Truck,
+  storage: Archive,
+  guild: Building2,
+};
 const inventoryKinds = Object.keys(inventoryTabs) as Kind[];
 interface Snapshot {
   at: number;
@@ -114,6 +130,7 @@ function RefreshContainer({ id, kind }: { id: string; kind: Kind }) {
     <>
       <Button
         variant="outline"
+        size="sm"
         onClick={() => refresh.mutate()}
         disabled={refresh.isPending}
       >
@@ -135,10 +152,12 @@ export function CharacterInventory({
   id: string; character: Character; csrf: string; canWrite: boolean; canEditExchange: boolean; canEditPickRules: boolean;
 }) {
   const t = useCopy(inventoryCopy);
+  const locale = useLocale();
   const [kind, setKind] = useState<Kind | "exchange">("carried");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [rule, setRule] = useState<{ kind: Kind; item: Item & { model: number } } | null>(null);
   const ruleTrigger = useRef<HTMLButtonElement>(null);
-  const query = useCharacterContainers(id, kind !== "carried" && kind !== "exchange");
+  const query = useCharacterContainers(id, kind !== "exchange");
   const sample = kind === "exchange" ? undefined : query.data?.containers[kind];
   const { inventory: bag, received_at: receivedAt } = character;
   const canSort = canWrite && character.online && character.sort_controls === true;
@@ -149,38 +168,115 @@ export function CharacterInventory({
   const ruleKind = kind === "carried" || kind === "pickup_pet" ? kind : null;
   const ruleItemPresent = rule !== null && rule.kind === kind && !(!carried && query.isError)
     && !!items?.some((item) => item.slot === rule.item.slot && item.model === rule.item.model && item.code === rule.item.code);
+  const pickRulesHandler = ruleKind !== null && typeof character.pick_rules_revision === "string"
+    ? (item: Item & { model: number }, origin: HTMLButtonElement) => {
+      ruleTrigger.current = origin;
+      setRule({ kind: ruleKind, item });
+    } : undefined;
+  const characterId = Number(id);
+  const equipmentItems = query.data?.containers.equipment?.contents?.items;
+  const jobItems = query.data?.containers.job_equipment?.contents?.items;
+  const avatarItems = query.data?.containers.avatar?.contents?.items;
+  const freeSlots = typeof character.free_slots === "number" ? character.free_slots : null;
+  const bagCapacity = carried && bag
+    ? Math.max(96, bag.reduce((max, item) => Math.max(max, item.slot - 12), 0), freeSlots != null ? bag.length + freeSlots : 96)
+    : sample?.contents?.size ?? 0;
+
   let content;
-  if (!carried && query.isError)
+  if (!carried && query.isError) {
     content = <p role="alert">{query.error.message}</p>;
-  else if (items?.length)
+  } else if (kind === "equipment" && viewMode === "grid") {
+    content = items == null && query.isPending ? (
+      <p role="status">Loading inventory…</p>
+    ) : items == null && sample ? (
+      <p>This container is unavailable in phBot.</p>
+    ) : items == null ? (
+      <p>Waiting for an inventory report.</p>
+    ) : (
+      <div className="sro-inventory-workspace">
+        <div className="panel sro-inventory-stage">
+          <EquipmentPaperdoll
+            characterId={characterId}
+            equipment={items}
+            jobEquipment={jobItems}
+            avatar={avatarItems}
+          />
+        </div>
+        <div className="stack">
+          {items.length ? (
+            <ItemTable items={items} target={{ character: characterId, source: "equipment" }} />
+          ) : (
+            <section className="panel empty"><p>No equipment reported.</p></section>
+          )}
+        </div>
+      </div>
+    );
+  } else if (carried && bag && viewMode === "grid") {
+    content = (
+      <div className="sro-inventory-workspace">
+        <div className="panel sro-inventory-stage">
+          <SlotGrid
+            kind="carried"
+            items={bag}
+            size={bagCapacity}
+            characterId={characterId}
+            onPickRules={pickRulesHandler}
+          />
+          <EquipmentPaperdoll
+            characterId={characterId}
+            equipment={equipmentItems}
+            jobEquipment={jobItems}
+            avatar={avatarItems}
+          />
+        </div>
+        <ItemCountSummary items={bag} characterId={characterId} source="carried" />
+      </div>
+    );
+  } else if (items && viewMode === "grid" && kind !== "exchange") {
+    content = items.length === 0 && job ? (
+      <section className="panel empty"><p>No job equipment is worn.</p></section>
+    ) : (
+      <div className="sro-inventory-workspace">
+        <div className="panel sro-inventory-stage">
+          <SlotGrid
+            kind={kind}
+            items={items}
+            size={sample?.contents?.size ?? Math.max(items.length, 1)}
+            characterId={characterId}
+            onPickRules={pickRulesHandler}
+          />
+        </div>
+        <ItemCountSummary items={items} characterId={characterId} source={kind} />
+      </div>
+    );
+  } else if (items?.length) {
     content = (
       <ItemTable
         items={items}
-        target={{ character: Number(id), source: kind }}
+        target={{ character: characterId, source: kind }}
         showEquipmentDetails={!avatar}
-        onPickRules={ruleKind !== null && typeof character.pick_rules_revision === "string" ? (item, origin) => {
-          ruleTrigger.current = origin;
-          setRule({ kind: ruleKind, item });
-        } : undefined}
+        onPickRules={pickRulesHandler}
       />
     );
-  else if (items)
+  } else if (items) {
     content = (
-      <p>
-        {job
-          ? "No job equipment is worn."
-          : avatar
-          ? t("avatarEmpty")
-          : kind === "guild"
-          ? "The latest publisher read contained no guild items."
-          : "This container is empty."}
-      </p>
+      <section className="panel empty">
+        <p>
+          {job
+            ? "No job equipment is worn."
+            : avatar
+            ? t("avatarEmpty")
+            : kind === "guild"
+            ? "The latest publisher read contained no guild items."
+            : "This container is empty."}
+        </p>
+      </section>
     );
-  else if (!carried && query.isPending)
+  } else if (!carried && query.isPending) {
     content = <p role="status">Loading inventory…</p>;
-  else if (avatar)
+  } else if (avatar) {
     content = <p>{t("avatarUnavailable")}</p>;
-  else if (sample)
+  } else if (sample) {
     content = (
       <p>
         {job
@@ -188,44 +284,89 @@ export function CharacterInventory({
           : "This container is unavailable in phBot."}
       </p>
     );
-  else
+  } else {
     content = <p>Waiting for an inventory report.</p>;
+  }
+
   return (
-    <section className="panel">
-      <h2>Inventory</h2>
+    <div className="stack">
       <InventoryPickRuleEditor id={id} character={character} csrf={csrf} canWrite={canEditPickRules}
         item={rule?.item ?? null} itemPresent={ruleItemPresent} onClose={() => setRule(null)}
         returnFocus={() => ruleTrigger.current?.isConnected ? ruleTrigger.current : null} />
-      <Tabs.Root value={kind} onValueChange={setKind}>
+      <Tabs.Root value={kind} onValueChange={setKind} className="stack">
         <Tabs.List className="segmented inventory-tabs" aria-label="Inventory containers">
-          {inventoryKinds.map((value) => (
-            <Tabs.Tab key={value} value={value} className={buttonVariants({ variant: "outline" })}>
-              {value === "avatar" ? t("avatar") : inventoryTabs[value]}
-            </Tabs.Tab>
-          ))}
-          <Tabs.Tab value="exchange" className={buttonVariants({ variant: "outline" })}>Exchange</Tabs.Tab>
+          {inventoryKinds.map((value) => {
+            const Icon = inventoryTabIcons[value];
+            return (
+              <Tabs.Tab key={value} value={value} className={buttonVariants({ variant: "outline" })}>
+                <Icon aria-hidden="true" />
+                {value === "avatar" ? t("avatar") : inventoryTabs[value]}
+              </Tabs.Tab>
+            );
+          })}
+          <Tabs.Tab value="exchange" className={buttonVariants({ variant: "outline" })}>
+            <ArrowLeftRight aria-hidden="true" />
+            Exchange
+          </Tabs.Tab>
         </Tabs.List>
         {inventoryKinds.map((value) => (
-          <Tabs.Panel key={value} value={value} keepMounted={value === "carried"}>
-            {value === "carried" && canSort && <InventorySort character={id} />}
+          <Tabs.Panel key={value} value={value} keepMounted={value === "carried"} className="stack">
             {value === kind && <>
-              <RefreshContainer key={value} id={id} kind={value} />
-              {carried && bag && (
-                <p>Last reported {new Date(receivedAt * 1000).toLocaleString()}</p>
-              )}
-              {!carried && sample && !query.isError && (
-                <p>
-                  {sample.changed_at !== undefined && (
-                    <>
-                      Current state first observed{" "}
-                      {new Date(sample.changed_at * 1000).toLocaleString()} ·{" "}
-                    </>
+              <div className="row sro-inventory-toolbar">
+                <div className="actions">
+                  {items && (
+                    <span className="summary">
+                      Item count: <strong>{items.length.toLocaleString(locale)}</strong>
+                      {!job && (carried ? bagCapacity : sample?.contents?.size) ? `/${(carried ? bagCapacity : sample?.contents?.size ?? 0).toLocaleString(locale)}` : ""}
+                    </span>
                   )}
-                  Last reported {new Date(sample.at * 1000).toLocaleString()}
-                  {sample.contents && !job &&
-                    ` · ${sample.contents.items.length} of ${sample.contents.size} slots occupied`}
-                </p>
-              )}
+                  {carried && typeof character.gold === "number" && (
+                    <span className="sro-gold-chip">
+                      <Coins aria-hidden="true" />
+                      {character.gold.toLocaleString(locale)}
+                    </span>
+                  )}
+                  {carried && bag && (
+                    <small className="muted">
+                      Last reported {new Date(receivedAt * 1000).toLocaleString(locale)}
+                    </small>
+                  )}
+                  {!carried && sample && !query.isError && (
+                    <small className="muted">
+                      {sample.changed_at !== undefined && (
+                        <>Changed {new Date(sample.changed_at * 1000).toLocaleString(locale)} · </>
+                      )}
+                      Last reported {new Date(sample.at * 1000).toLocaleString(locale)}
+                    </small>
+                  )}
+                </div>
+                <div className="actions">
+                  <div className="segmented" role="group" aria-label="Inventory layout">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={viewMode === "grid" ? "default" : "outline"}
+                      aria-pressed={viewMode === "grid"}
+                      onClick={() => setViewMode("grid")}
+                    >
+                      <LayoutGrid aria-hidden="true" />
+                      Grid
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={viewMode === "list" ? "default" : "outline"}
+                      aria-pressed={viewMode === "list"}
+                      onClick={() => setViewMode("list")}
+                    >
+                      <List aria-hidden="true" />
+                      List
+                    </Button>
+                  </div>
+                  {value === "carried" && canSort && <InventorySort character={id} />}
+                  <RefreshContainer key={value} id={id} kind={value} />
+                </div>
+              </div>
               {kind === "guild" ? (
                 <Suspense fallback={content}>
                   <GuildStorage character={id} fallback={content} />
@@ -234,12 +375,12 @@ export function CharacterInventory({
             </>}
           </Tabs.Panel>
         ))}
-        <Tabs.Panel value="exchange" keepMounted>
-          {kind === "exchange" && <p>Use phBot to send, confirm, or approve exchanges.</p>}
+        <Tabs.Panel value="exchange" keepMounted className="stack">
+          {kind === "exchange" && <p className="muted">Use phBot to send, confirm, or approve exchanges.</p>}
           <SavedProfileSettings key={`${id}:${canEditExchange}`} id={id} character={character} csrf={csrf} canWrite={canEditExchange}
             panel="exchange" section="Exchange" visible={kind === "exchange"} />
         </Tabs.Panel>
       </Tabs.Root>
-    </section>
+    </div>
   );
 }

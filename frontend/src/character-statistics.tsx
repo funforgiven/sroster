@@ -1,6 +1,7 @@
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { Link } from "@tanstack/react-router";
+import { Activity, ChartNoAxesCombined, History, Package } from "lucide-react";
 import { buttonVariants } from "./components/ui/button";
 import { EventHistory } from "./history";
 import MarkButton from "./history-mark";
@@ -14,10 +15,19 @@ import { formatPing, formatStatistics } from "./lib/statistics-format";
 import { HistoryCharts, LiveExperienceChart } from "./statistics";
 import { PremiumTimer, VipTimer } from "./premium-timer";
 
-const DashboardConsole = lazy(() => import("./dashboard-console"));
-
 const tabs = { Live: "live", History: "history", Events: "events", Drops: "drops" } as const;
+const tabIcons = { Live: Activity, History: ChartNoAxesCombined, Events: History, Drops: Package } as const;
 type View = keyof typeof tabs;
+
+function StatMeter({ kind, percent, label }: { kind: "hp" | "mp" | "xp" | "job"; percent?: number; label: string }) {
+  const clamped = typeof percent === "number" && Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0;
+  return (
+    <div className="stat-meter" data-kind={kind}>
+      <span className="stat-meter-fill" style={{ width: `${clamped}%` }} aria-hidden="true" />
+      <span className="stat-meter-text">{label}</span>
+    </div>
+  );
+}
 
 function activity(character: Character) {
   if (character.trading === true) return "trading";
@@ -36,19 +46,25 @@ function Live({ character }: { character: Character }) {
     ? `${t("connected")} · ${t(currentActivity)}` : t("connected");
   const { session_events: counts, received_at: received } = character;
   const stats = [
-    ["level", number(character.level)],
-    ["jobLevel", number(character.job_level)],
-    ["exp", percent(character.xp_percent)],
-    ["sp", number(character.sp)],
-    ["killCount", number(character.kill_count)],
-    ["drops", number(counts?.drops)],
-    ["rareDrops", number(counts?.rare_drops)],
-    ["botTime", duration(character.botting_seconds)],
-    ["xpHour", percent(character.xp_percent_per_hour)],
-    ["levelEta", duration(character.level_eta_seconds)],
-    ["deaths", number(counts?.deaths)],
+    ["level", number(character.level), undefined],
+    ["jobLevel", number(character.job_level), undefined],
+    ["exp", percent(character.xp_percent), "ok"],
+    ["sp", number(character.sp), undefined],
+    ["killCount", number(character.kill_count), undefined],
+    ["drops", number(counts?.drops), undefined],
+    ["rareDrops", number(counts?.rare_drops), counts?.rare_drops ? "warn" : undefined],
+    ["botTime", duration(character.botting_seconds), undefined],
+    ["xpHour", percent(character.xp_percent_per_hour), "ok"],
+    ["levelEta", duration(character.level_eta_seconds), undefined],
+    ["deaths", number(counts?.deaths), counts?.deaths ? "danger" : undefined],
+    ["ping", character.ping ? formatPing(character.ping.ms, locale) : "—", undefined],
   ] as const;
   const { job_xp: jobXp, job_max_xp: maxJobXp, sp_per_hour: spRate, xp_percent_per_hour: xpRate, native_sp: nativeSp } = character;
+  const hpPercent = typeof character.hp === "number" && typeof character.hp_max === "number" && character.hp_max > 0
+    ? (character.hp / character.hp_max) * 100 : undefined;
+  const mpPercent = typeof character.mp === "number" && typeof character.mp_max === "number" && character.mp_max > 0
+    ? (character.mp / character.mp_max) * 100 : undefined;
+  const xpPercentValue = typeof character.xp_percent === "number" ? character.xp_percent : undefined;
   const jobPercent = typeof jobXp === "number" && typeof maxJobXp === "number" && maxJobXp > 0 && jobXp <= maxJobXp
     ? 100 * jobXp / maxJobXp : undefined;
   const run = useOverviewMetrics(character.id);
@@ -59,12 +75,12 @@ function Live({ character }: { character: Character }) {
     if (typeof value !== "number" || !Number.isFinite(value)) return "—";
     return <>{number(value)} <small className="muted">{t(native === undefined ? "fromReports" : "fromPhBot")}</small></>;
   }
-  const details = [
-    ["hp", `${number(character.hp)} / ${number(character.hp_max)}`],
-    ["mp", `${number(character.mp)} / ${number(character.mp_max)}`],
-    ["exp", percent(character.xp_percent)],
+  const leftDetails = [
+    ["hp", <StatMeter kind="hp" percent={hpPercent} label={`${number(character.hp)} / ${number(character.hp_max)}`} />],
+    ["mp", <StatMeter kind="mp" percent={mpPercent} label={`${number(character.mp)} / ${number(character.mp_max)}`} />],
+    ["exp", <StatMeter kind="xp" percent={xpPercentValue} label={percent(character.xp_percent)} />],
     ["job", typeof character.job_type === "string" ? character.job_type : "—"],
-    ["jobXp", percent(jobPercent)],
+    ["jobXp", <StatMeter kind="job" percent={jobPercent} label={percent(jobPercent)} />],
     ["carriedGold", number(character.gold)],
     ["position", typeof character.x === "number" && typeof character.y === "number"
       ? `X ${number(character.x)} · Y ${number(character.y)}` : "—"],
@@ -72,8 +88,10 @@ function Live({ character }: { character: Character }) {
     ["gameTime", duration(gains?.in_game_time)],
     ["vip", character.vip ? <VipTimer vip={character.vip} now={now} /> : "—"],
     ["premium", character.premium ? <PremiumTimer premium={character.premium} now={now} /> : "—"],
-    ["status", status],
+  ] as const;
+  const rightDetails = [
     ["ping", character.ping ? <span title={t("gameHostRoundTrip")}>{formatPing(character.ping.ms, locale)}</span> : "—"],
+    ["status", status],
     ["xpMinute", percent(typeof xpRate === "number" ? xpRate / 60 : undefined)],
     ["spMinute", skillPointReading(nativeSp?.per_minute, typeof spRate === "number" ? spRate / 60 : undefined)],
     ["spHour", skillPointReading(nativeSp?.per_hour, spRate)],
@@ -85,29 +103,52 @@ function Live({ character }: { character: Character }) {
     ["goldGained", goldAmount(gains?.gold_gained, locale)],
   ] as const;
   const seen = new Date(received * 1000);
-  return <>
-    <section className="panel" lang={locale} aria-label={t("liveStatistics")}>
-      <p><span className={character.online ? "online" : "stale"}>{t(character.online ? "online" : "stale")}</span>
-        {" · "}{t("lastReport")} <time dateTime={seen.toISOString()}>{seen.toLocaleString(locale)}</time>
-      </p>
-      <dl className="statistics-metrics">{stats.map(([label, value]) => <div key={label}>
-        <dt>{t(label)}</dt><dd>{value}</dd>
-      </div>)}</dl>
-      {counts && <small>{t("eventsSince", { time: new Date(counts.started_at * 1000).toLocaleString(locale) })}</small>}
-    </section>
+  return <div className="stack" lang={locale}>
+    <div className="row">
+      <div className="actions">
+        <span className="badge" data-tone={character.online ? "ok" : "warn"} data-dot>
+          {t(character.online ? "online" : "stale")}
+        </span>
+        <small className="muted">
+          {t("lastReport")} <time dateTime={seen.toISOString()}>{seen.toLocaleString(locale)}</time>
+        </small>
+      </div>
+      {counts && <small className="muted">{t("eventsSince", { time: new Date(counts.started_at * 1000).toLocaleString(locale) })}</small>}
+    </div>
+    <dl className="kpi-grid" aria-label={t("liveStatistics")}>
+      {stats.map(([label, value, tone]) => (
+        <div className="kpi" key={label} data-tone={tone}>
+          <dt className="kpi-label">{t(label)}</dt>
+          <dd className="kpi-value">{value}</dd>
+        </div>
+      ))}
+    </dl>
     <LiveExperienceChart id={character.id} />
-    <section className="panel" lang={locale}>
-      <h2>{t("details")}</h2>
+    <section className="panel">
+      <div className="row">
+        <h2>{t("details")}</h2>
+        {gains && run.data?.start != null && (
+          <small className="muted">{t("gainsSince", { time: new Date(run.data.start * 1000).toLocaleString(locale) })}</small>
+        )}
+      </div>
       {run.error && <p role="alert" lang="en">{run.error.message}</p>}
-      <dl>{details.map(([label, value]) => <div key={label}>
-        <dt>{t(label)}</dt><dd>{value}</dd>
-      </div>)}</dl>
-      {gains && run.data?.start != null && <small>{t("gainsSince", { time: new Date(run.data.start * 1000).toLocaleString(locale) })}</small>}
+      <div className="stats-details-grid">
+        <dl>
+          {leftDetails.map(([label, value]) => (
+            <div key={label}><dt>{t(label)}</dt><dd>{value}</dd></div>
+          ))}
+        </dl>
+        <dl>
+          {rightDetails.map(([label, value]) => (
+            <div key={label}><dt>{t(label)}</dt><dd>{value}</dd></div>
+          ))}
+        </dl>
+      </div>
     </section>
-  </>;
+  </div>;
 }
 
-export default function CharacterStatistics({ character, access, csrf, unlocked }: {
+export default function CharacterStatistics({ character, csrf, unlocked }: {
   character: Character;
   access: CharacterDetails["access"];
   csrf: string;
@@ -118,13 +159,19 @@ export default function CharacterStatistics({ character, access, csrf, unlocked 
   const [view, setView] = useState<View>("Live");
   const [mark, setMark] = useState<string>();
   const id = character.id;
-  return <>
-    <Tabs.Root value={view} onValueChange={setView}>
+  return <div className="stack">
+    <Tabs.Root value={view} onValueChange={setView} className="stack">
       <Tabs.List className="segmented" lang={locale} aria-label={t("characterStatistics")}>
-        {(Object.keys(tabs) as View[]).map((tab) => <Tabs.Tab key={tab} value={tab}
-          className={buttonVariants({ variant: view === tab ? "default" : "outline", size: "lg" })}>
-          {t(tabs[tab])}
-        </Tabs.Tab>)}
+        {(Object.keys(tabs) as View[]).map((tab) => {
+          const Icon = tabIcons[tab];
+          return (
+            <Tabs.Tab key={tab} value={tab}
+              className={buttonVariants({ variant: view === tab ? "default" : "outline" })}>
+              <Icon aria-hidden="true" />
+              {t(tabs[tab])}
+            </Tabs.Tab>
+          );
+        })}
       </Tabs.List>
       <Tabs.Panel value="Live"><Live character={character} /></Tabs.Panel>
       <Tabs.Panel value="History" keepMounted>
@@ -136,15 +183,12 @@ export default function CharacterStatistics({ character, access, csrf, unlocked 
         <EventHistory view={journal} characterId={id} mark={mark} onMarkChange={setMark} active={view === journal} />
       </Tabs.Panel>)}
     </Tabs.Root>
-    <div className="actions" lang={locale}>
+    <div className="row" lang={locale}>
+      <Link to="/history" search={{ view: "gold", character: id }}>{t("goldHistory")}</Link>
       {unlocked && <MarkButton characters={[id]} csrf={csrf} onView={(next) => {
         setMark(next);
         setView("History");
       }} />}
-      <Link to="/history" search={{ view: "gold", character: id }}>{t("goldHistory")}</Link>
     </div>
-    <Suspense fallback={<p role="status" lang={locale}>{t("openingConsole")}</p>}>
-      <DashboardConsole character={id} members={[{ ...character, access }]} />
-    </Suspense>
-  </>;
+  </div>;
 }

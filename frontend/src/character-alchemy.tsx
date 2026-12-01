@@ -76,29 +76,33 @@ function PlusForm({ choice, disabled, send }: {
         enables[field as Threshold] ? Number(values.get(field)) : null])),
     });
   }}>
-    <fieldset className="actions" disabled={blocked}>
+    <fieldset className="alchemy-grid-3" disabled={blocked}>
       <legend>Plus settings</legend>
       <label key={choice?.key}>Stop at <input name="target" type="number" required min={nextPlus ?? 1} max={255}
         defaultValue={nextPlus ?? 0} /></label>
       <label>Success delay (ms) <input name="success_ms" type="number" required min={0} max={600000} defaultValue={2000} /></label>
       <label>Failure delay (ms) <input name="failure_ms" type="number" required min={0} max={600000} defaultValue={5000} /></label>
-      <label>Attempt limit <input name="attempts" type="number" required min={1} max={10000} defaultValue={100} /></label>
     </fieldset>
-    <fieldset disabled={blocked}>
+    <fieldset className="alchemy-grid-3" disabled={blocked}>
       <legend>Use from a plus level</legend>
-      <div className="actions">{Object.entries(thresholds).map(([name, label]) => {
+      {Object.entries(thresholds).map(([name, label]) => {
         const key = name as Threshold;
-        return <div key={key}>
-          <label><input type="checkbox" checked={enables[key] ?? false}
-            onChange={(event) => setEnables({ ...enables, [key]: event.target.checked })} /> {label}</label>{" "}
+        return <div className="alchemy-threshold" key={key}>
+          <label className="checkbox-option"><input type="checkbox" checked={enables[key] ?? false}
+            onChange={(event) => setEnables({ ...enables, [key]: event.target.checked })} /> {label}</label>
           <input aria-label={`${label} from plus`} type="number" name={key} required disabled={!enables[key]}
             min={0} max={255} defaultValue={0} />
         </div>;
-      })}</div>
+      })}
+      <div className="alchemy-threshold">
+        <label>Attempt limit <input name="attempts" type="number" required min={1} max={10000} defaultValue={100} /></label>
+      </div>
     </fieldset>
     <div className="actions">
-      <label><input type="checkbox" name="skip_failure" disabled={blocked} /> Move on after plus failure</label>
-      <label><input type="checkbox" name="stop_destroyed" disabled={blocked} defaultChecked /> Stop if an item is destroyed</label>
+      <label className="checkbox-option"><input type="checkbox" name="skip_failure" disabled={blocked} /> Move on after plus failure</label>
+      <label className="checkbox-option"><input type="checkbox" name="stop_destroyed" disabled={blocked} defaultChecked /> Stop if an item is destroyed</label>
+    </div>
+    <div className="actions">
       <Button type="submit" disabled={blocked}>Add to queue</Button>
     </div>
   </form>;

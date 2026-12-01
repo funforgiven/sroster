@@ -49,18 +49,28 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
   const stall = query.data;
   const publication = stall?.publication;
   return <div className="stack">
-    <h2>Current stall</h2>
-    {query.error ? <p role="alert">{query.error.message}</p> : !stall ? <p role="status">Loading stall…</p> : <>
-      <p>{!stall.latest ? "Current stall stock is unavailable." :
-        `${stall.latest.open ? "Open" : "Closed"}${stall.latest.fresh ? "" : " · stale"} · ${new Date(stall.latest.at * 1000).toLocaleString()}`}</p>
-      {publication && <div className="stack">
-        <p>Publishing makes this character’s name, server, sale items, quantities and prices visible to anyone while the stall is open and reporting.</p>
-        <div className="actions"><Button variant="outline" aria-pressed={publication.enabled}
+    <div className="row">
+      <div className="actions">
+        <h2 className="card-label">Current stall</h2>
+        {stall?.latest && (
+          <span className="badge" data-tone={stall.latest.open ? "ok" : undefined} data-dot>
+            {stall.latest.open ? "Open" : "Closed"}{stall.latest.fresh ? "" : " · stale"}
+          </span>
+        )}
+      </div>
+      {publication && (
+        <Button variant="outline" size="sm" aria-pressed={publication.enabled}
           disabled={!canPublish || consent.isPending}
           onClick={() => consent.mutate({ revision: publication.revision, enabled: !publication.enabled })}>
           {publication.enabled ? "Stop publishing stall" : "Publish stall to market"}
-        </Button></div>
-      </div>}
+        </Button>
+      )}
+    </div>
+    {query.error ? <p role="alert">{query.error.message}</p> : !stall ? <p role="status">Loading stall…</p> : <>
+      {!stall.latest ? <p>Current stall stock is unavailable.</p> : (
+        <small className="muted">Last reported {new Date(stall.latest.at * 1000).toLocaleString(locale)}</small>
+      )}
+      {publication && <p className="muted">Publishing makes this character’s name, server, sale items, quantities and prices visible to anyone while the stall is open and reporting.</p>}
       {consent.error && <p role="alert">{consent.error.message}</p>}
       {stall.items.length > 0 ? <div className="table-scroll"><table>
         <thead><tr><th scope="col">Slot</th><th scope="col">Item</th><th scope="col">Quantity</th>
@@ -68,8 +78,8 @@ function StallListing({ id, csrf, canPublish }: { id: number; csrf: string; canP
         <tbody>{stall.items.map((item) => <tr key={item.slot}>
           <td>{item.slot}</td>
           <th scope="row"><ItemCard item={item} target={{ character: id, source: "stall", index: item.slot }} /></th>
-          <td>{item.quantity.toLocaleString(locale)}</td><td>{unitPrice(item, locale) ?? "—"}</td>
-          <td>{stackPrice(item, locale) ?? "—"}</td>
+          <td>{item.quantity.toLocaleString(locale)}</td><td className="market-price">{unitPrice(item, locale) ?? "—"}</td>
+          <td className="market-price">{stackPrice(item, locale) ?? "—"}</td>
         </tr>)}</tbody>
       </table></div> : stall.latest?.open && <p>No items currently listed.</p>}
     </>}
@@ -131,7 +141,7 @@ export default function CharacterStall({ id, character, csrf, canWrite, canPubli
     {open && listing}
   </details>;
   return <Tabs.Root value={tab} onValueChange={(next) => { setFilterItem(undefined); setTab(next); }} className="stack">
-    <Tabs.List className="actions inventory-tabs" aria-label="Stall views">
+    <Tabs.List className="segmented inventory-tabs" aria-label="Stall views">
       <Tabs.Tab value="stall" className={buttonVariants({ variant: "outline" })}>Stall</Tabs.Tab>
       <Tabs.Tab value="inventory" className={buttonVariants({ variant: "outline" })}>Inventory</Tabs.Tab>
       <Tabs.Tab value="filter" className={buttonVariants({ variant: "outline" })}>Filter</Tabs.Tab>

@@ -45,24 +45,33 @@ export function useChatDisplay() {
 export function ChatFilterControls({ display }: { display: ReturnType<typeof useChatDisplay> }) {
   const t = useCopy(chatCopy);
   const categoryName = useCopy(chatCategoryCopy);
-  return <>
-    <div className="actions chat-filters">
-      <label>{t("search")} <input type="search" autoComplete="off" value={display.filter.search}
-        onChange={(event) => display.setSearch(event.target.value)} /></label>
-      <details>
-        <summary>{t("tabs")}</summary>
-        <fieldset disabled={display.disabled}>
-          <legend>{t("categories")}</legend>
-          {display.options.map((category) => <label key={category}>
-            <input type="checkbox" checked={display.filter.categories.includes(category)}
-              onChange={() => display.toggle(category)} />
-            {categoryName(category)}
-          </label>)}
-        </fieldset>
-      </details>
+  return <div className="stack">
+    <div className="filter-bar chat-filters">
+      <div className="chat-channel-pills" role="group" aria-label={t("categories")}>
+        {display.options.map((category) => {
+          const active = display.filter.categories.includes(category);
+          return (
+            <Button
+              key={category}
+              type="button"
+              size="xs"
+              variant={active ? "secondary" : "ghost"}
+              aria-pressed={active}
+              disabled={display.disabled}
+              onClick={() => display.toggle(category)}
+            >
+              {categoryName(category)}
+            </Button>
+          );
+        })}
+      </div>
+      <div className="filter-search">
+        <input type="search" aria-label={t("search")} placeholder={t("search")} autoComplete="off"
+          value={display.filter.search} onChange={(event) => display.setSearch(event.target.value)} />
+      </div>
     </div>
     {display.error && <p role="alert"><span lang="en">{display.error.message}</span>{" "}
-      <Button variant="outline" onClick={display.reload}>{t("reloadFilters")}</Button>
+      <Button variant="outline" size="sm" onClick={display.reload}>{t("reloadFilters")}</Button>
     </p>}
-  </>;
+  </div>;
 }

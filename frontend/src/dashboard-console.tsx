@@ -1,6 +1,8 @@
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Popover } from "@base-ui/react/popover";
 import { Tabs } from "@base-ui/react/tabs";
+import { ChevronDown, ChevronUp, SlidersHorizontal } from "lucide-react";
 import { api, type Character } from "./lib/api";
 import { consoleCopy, consoleLogCategories } from "./lib/console-copy";
 import { consoleMessage, type ConsoleEntry } from "./lib/console-events";
@@ -59,49 +61,62 @@ export default function DashboardConsole({
     });
   }
 
+  const logTools = (
+    <div className="actions">
+      <Popover.Root>
+        <Popover.Trigger className={buttonVariants({ variant: "outline", size: "sm" })}>
+          <SlidersHorizontal aria-hidden="true" />
+          {t("show")}
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Positioner className="layout-popover-position" side="bottom" align="end" sideOffset={6} collisionPadding={8}>
+            <Popover.Popup className="layout-popover-popup console-popover-popup" lang={locale}>
+              <fieldset>
+                <legend>{t("sources")}</legend>
+                {sources.map(([key, label]) => <label key={key} className="checkbox-option">
+                  <input type="checkbox" checked={shown[key]}
+                    onChange={(event) => { const checked = event.target.checked; setShown((state) => ({ ...state, [key]: checked })); }} />
+                  {t(label)}
+                </label>)}
+              </fieldset>
+              <fieldset disabled={!shown.log}>
+                <legend>{t("botLogLines")}</legend>
+                {logCategoryIds.map((key) => <label key={key} className="checkbox-option">
+                  <input type="checkbox" checked={categories.has(key)} onChange={(event) => {
+                    const checked = event.target.checked;
+                    setCategories((previous) => {
+                      const next = new Set(previous);
+                      if (checked) next.add(key);
+                      else next.delete(key);
+                      return next;
+                    });
+                  }} />
+                  {categoryName(key)}
+                </label>)}
+              </fieldset>
+              {shown.log && <p className="muted">{t("optIn")}</p>}
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={!rows.length || events.isError}
+        onClick={() => setClearCursor(rows[0].at + "." + rows[0].id)}
+      >
+        {t("clear")}
+      </Button>
+      {after && (
+        <Button variant="outline" size="sm" onClick={() => setClearCursor()}>
+          {t("earlier")}
+        </Button>
+      )}
+    </div>
+  );
+
   const log = (
     <>
-      <div className="actions">
-        <details className="console-filter">
-          <summary>{t("show")}</summary>
-          <fieldset>
-            <legend>{t("sources")}</legend>
-            {sources.map(([key, label]) => <label key={key}>
-              <input type="checkbox" checked={shown[key]}
-                onChange={(event) => { const checked = event.target.checked; setShown((state) => ({ ...state, [key]: checked })); }} />
-              {t(label)}
-            </label>)}
-          </fieldset>
-          <fieldset disabled={!shown.log}>
-            <legend>{t("botLogLines")}</legend>
-            {logCategoryIds.map((key) => <label key={key}>
-              <input type="checkbox" checked={categories.has(key)} onChange={(event) => {
-                const checked = event.target.checked;
-                setCategories((previous) => {
-                  const next = new Set(previous);
-                  if (checked) next.add(key);
-                  else next.delete(key);
-                  return next;
-                });
-              }} />
-              {categoryName(key)}
-            </label>)}
-          </fieldset>
-          {shown.log && <p className="muted">{t("optIn")}</p>}
-        </details>
-        <Button
-          variant="outline"
-          disabled={!rows.length || events.isError}
-          onClick={() => setClearCursor(rows[0].at + "." + rows[0].id)}
-        >
-          {t("clear")}
-        </Button>
-        {after && (
-          <Button variant="outline" onClick={() => setClearCursor()}>
-            {t("earlier")}
-          </Button>
-        )}
-      </div>
       {events.error ? (
         <p role="alert" lang="en">{events.error.message}</p>
       ) : events.isPending ? (
@@ -119,44 +134,54 @@ export default function DashboardConsole({
           ))}
         </ol>
       ) : (
-        <p>{t("empty")}</p>
+        <p className="muted">{t("empty")}</p>
       )}
     </>
   );
 
   return (
     <section className="panel" lang={locale} aria-label={t("console")}>
-      <div className="row">
-        <h2>{t("console")}</h2>
-        <Button variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {t(open ? "fold" : "expand")}
-        </Button>
-      </div>
-      {open && (
-        <Tabs.Root value={tab} onValueChange={setTab}>
-          <Tabs.List className="segmented" aria-label={t("view")}>
-            {(["log", "chat"] as const).map((view) => (
-              <Tabs.Tab key={view} value={view}
-                className={buttonVariants({ variant: tab === view ? "default" : "outline" })}>
-                {t(view)}
-              </Tabs.Tab>
-            ))}
-          </Tabs.List>
-          <Tabs.Panel value="log" keepMounted>
-            {tab === "log" && (character == null ? (
-              <ConsoleReporters members={members} reporter={logReporter} onReporter={setSelected}>{log}</ConsoleReporters>
-            ) : log)}
-          </Tabs.Panel>
-          <Tabs.Panel value="chat" keepMounted>
-            {tab === "chat" && (
-              <Suspense fallback={<p role="status">{t("openingChat")}</p>}>
-                <ConsoleChat key={character ?? "all"} members={members} character={character}
-                  reporter={activeChatReporter} onReporter={setChatReporter} />
-              </Suspense>
+      <Tabs.Root value={tab} onValueChange={setTab} className="stack">
+        <div className="row console-card-head">
+          <div className="actions">
+            <h2>{t("console")}</h2>
+            {open && (
+              <Tabs.List className="segmented" aria-label={t("view")}>
+                {(["log", "chat"] as const).map((view) => (
+                  <Tabs.Tab key={view} value={view}
+                    className={buttonVariants({ variant: tab === view ? "default" : "outline", size: "sm" })}>
+                    {t(view)}
+                  </Tabs.Tab>
+                ))}
+              </Tabs.List>
             )}
-          </Tabs.Panel>
-        </Tabs.Root>
-      )}
+          </div>
+          <div className="actions">
+            {open && tab === "log" && logTools}
+            <Button variant="outline" size="icon-sm" aria-expanded={open} aria-label={t(open ? "fold" : "expand")}
+              title={t(open ? "fold" : "expand")} onClick={() => setOpen(!open)}>
+              {open ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}
+            </Button>
+          </div>
+        </div>
+        {open && (
+          <>
+            <Tabs.Panel value="log" keepMounted>
+              {tab === "log" && (character == null ? (
+                <ConsoleReporters members={members} reporter={logReporter} onReporter={setSelected}>{log}</ConsoleReporters>
+              ) : log)}
+            </Tabs.Panel>
+            <Tabs.Panel value="chat" keepMounted>
+              {tab === "chat" && (
+                <Suspense fallback={<p role="status">{t("openingChat")}</p>}>
+                  <ConsoleChat key={character ?? "all"} members={members} character={character}
+                    reporter={activeChatReporter} onReporter={setChatReporter} />
+                </Suspense>
+              )}
+            </Tabs.Panel>
+          </>
+        )}
+      </Tabs.Root>
     </section>
   );
 }

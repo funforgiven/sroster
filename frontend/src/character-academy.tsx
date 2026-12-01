@@ -14,7 +14,7 @@ export default function CharacterAcademy(props: {
 }) {
   const [section, setSection] = useState<(typeof sections)[number]>("Academy");
   return <div className="stack">
-    <div className="actions" role="group" aria-label="Academy sections">
+    <div className="segmented" role="group" aria-label="Academy sections">
       {sections.map((label) => <Button key={label} variant={section === label ? "default" : "outline"}
         aria-pressed={section === label} onClick={() => setSection(label)}>{label}</Button>)}
     </div>

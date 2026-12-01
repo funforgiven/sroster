@@ -62,67 +62,85 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
     }
   }, [client, id, save.status]);
 
-  return <section className="panel" aria-labelledby="saved-training-heading">
-    <h2 id="saved-training-heading">Saved training areas</h2>
+  return <div className="stack" aria-labelledby="saved-training-heading">
+    <h2 id="saved-training-heading" className="sr-only">Saved training areas</h2>
     {query.error ? <p role="alert">{query.error.message}</p> : !sample ? (
       <p role="status">Loading saved training areas…</p>
-    ) : <>
-      {sample.profile !== null && <p>{profileLabel(sample.profile)}
-        {sample.at !== null && ` · Sampled ${new Date(sample.at * 1000).toLocaleString()}`}</p>}
-      {editable && areas && <div className="actions">
-        {areas.length < 128 && <Button type="button" disabled={busy}
-          onClick={() => setEdit({ area: null, profile, revision, position: livePosition })}>Add area</Button>}
-        <Button type="button" variant="outline" disabled={busy || !canUseCurrent} onClick={() => {
-          if (canUseCurrent) setEdit({ area: activeArea ?? null, profile, revision, position: livePosition });
-        }}>Get current</Button>
-      </div>}
-      {areas == null ? <p>Saved training areas are unavailable from this profile.</p> : !areas.length ? (
-        <p>This profile has no saved training areas.</p>
-      ) : <div className="table-scroll">
-        <table aria-label="Saved training areas">
-          <thead><tr>
-            <th>Area</th><th>Saved state</th><th>Region</th><th>X / Y / Z</th>
-            <th>Radius</th><th>Pickup radius</th><th>Script</th><th>Actions</th>
-          </tr></thead>
-          <tbody>{areas.map((area) => {
-            const choice = activation?.get(area.name);
-            return <tr key={area.name}>
-              <th scope="row"><Button type="button" size="sm" variant={area.name === selectedArea?.name ? "secondary" : "ghost"}
-                aria-label={`Show ${area.name} on the map`}
-                aria-pressed={area.name === selectedArea?.name}
-                onClick={() => { if (profile != null) setMapSelection({ profile, camp: area.name }); }}>
-                {area.name}{area.name === character.camp ? " · Active" : ""}</Button></th>
-              <td>{area.enabled ? "Enabled" : "Disabled"}</td>
-              <td>{area.region ?? "—"}</td>
-              <td>{[area.x, area.y, area.z].map(coordinate).join(" / ")}</td>
-              <td>{coordinate(area.radius)}</td>
-              <td>{coordinate(area.pick_radius)}</td>
-              <td>{area.has_script == null ? "—" : area.has_script ? "Assigned" : "None"}</td>
-              <td><TrainingAreaActions area={area} editable={editable} canDelete={canDelete(area)} busy={busy}
-                enable={choice ? () => setEnableArea(choice) : choice}
-                onEdit={() => { if (editable) setEdit({ area, profile, revision }); }}
-                onCurrent={editable && area.radius_based && livePosition
-                  ? () => setEdit({ area, profile, revision, position: livePosition }) : undefined}
-                onChooseMonster={editable && area.radius_based
-                  ? () => setMonsterTarget({ area, profile, revision }) : undefined}
-                onManage={(operation) => { if (editable) setManage({ area, profile, revision, operation }); }}
-                onScript={scriptWritable && area.has_script != null
-                  ? () => setScriptTarget({ profile, camp: area.name }) : undefined} />
-              </td>
-            </tr>;
-          })}</tbody>
-        </table>
-      </div>}
-      {profile != null && selectedArea && <TrainingAreaMap id={id} character={character} profile={profile}
-        area={selectedArea.name} sampledAt={sample.at} />}
-    </>}
+    ) : <div className="workspace-main-side">
+      <div className="stack">
+        <div className="row">
+          <div className="actions">
+            {editable && areas && <>
+              {areas.length < 128 && <Button type="button" size="sm" disabled={busy}
+                onClick={() => setEdit({ area: null, profile, revision, position: livePosition })}>Add area</Button>}
+              <Button type="button" size="sm" variant="outline" disabled={busy || !canUseCurrent} onClick={() => {
+                if (canUseCurrent) setEdit({ area: activeArea ?? null, profile, revision, position: livePosition });
+              }}>Get current</Button>
+            </>}
+          </div>
+          {sample.profile !== null && <small className="muted">{profileLabel(sample.profile)}
+            {sample.at !== null && ` · Sampled ${new Date(sample.at * 1000).toLocaleString()}`}</small>}
+        </div>
+        {areas == null ? <section className="panel empty"><p>Saved training areas are unavailable from this profile.</p></section>
+          : !areas.length ? <section className="panel empty"><p>This profile has no saved training areas.</p></section>
+          : <div className="stack" role="list" aria-label="Saved training areas">
+            {areas.map((area) => {
+              const choice = activation?.get(area.name);
+              const isSelected = area.name === selectedArea?.name;
+              const isActive = area.name === character.camp;
+              return (
+                <section className="panel training-area-card" data-selected={isSelected || undefined} key={area.name} role="listitem">
+                  <div className="row">
+                    <div className="actions">
+                      <Button type="button" size="sm" variant={isSelected ? "secondary" : "ghost"}
+                        aria-label={`Show ${area.name} on the map`}
+                        aria-pressed={isSelected}
+                        onClick={() => { if (profile != null) setMapSelection({ profile, camp: area.name }); }}>
+                        <strong>{area.name}</strong>
+                      </Button>
+                      {isActive && <span className="badge" data-tone="ok" data-dot>Active</span>}
+                      {!isActive && <span className="badge">{area.enabled ? "Enabled" : "Disabled"}</span>}
+                      {area.has_script === true && <span className="badge" data-tone="primary">Script</span>}
+                    </div>
+                    <TrainingAreaActions area={area} editable={editable} canDelete={canDelete(area)} busy={busy}
+                      enable={choice ? () => setEnableArea(choice) : choice}
+                      onEdit={() => { if (editable) setEdit({ area, profile, revision }); }}
+                      onCurrent={editable && area.radius_based && livePosition
+                        ? () => setEdit({ area, profile, revision, position: livePosition }) : undefined}
+                      onChooseMonster={editable && area.radius_based
+                        ? () => setMonsterTarget({ area, profile, revision }) : undefined}
+                      onManage={(operation) => { if (editable) setManage({ area, profile, revision, operation }); }}
+                      onScript={scriptWritable && area.has_script != null
+                        ? () => setScriptTarget({ profile, camp: area.name }) : undefined} />
+                  </div>
+                  <div className="training-area-meta">
+                    <span>Radius <strong>{coordinate(area.radius)}</strong></span>
+                    <span>Pick radius <strong>{coordinate(area.pick_radius)}</strong></span>
+                    <span>Region <strong>{area.region ?? "—"}</strong></span>
+                    <span>Pos <strong>{[area.x, area.y].map(coordinate).join(", ")}</strong></span>
+                  </div>
+                </section>
+              );
+            })}
+          </div>}
+        {livePosition && (
+          <small className="muted">
+            Character position: X {coordinate(livePosition.x)}, Y {coordinate(livePosition.y)}
+          </small>
+        )}
+      </div>
+      <div className="stack">
+        {profile != null && selectedArea && <TrainingAreaMap id={id} character={character} profile={profile}
+          area={selectedArea.name} sampledAt={sample.at} />}
+      </div>
+    </div>}
     {monsterTarget && canWrite && <TrainingMonsterPicker id={id} character={character} target={monsterTarget}
       current={editable && monsterTarget.profile === profile && monsterTarget.revision === revision && !save.blocked}
       onPick={(target) => { setEdit(target); setMonsterTarget(null); }} onClose={() => setMonsterTarget(null)} />}
     {edit && <TrainingAreaEditor id={id} character={character} csrf={csrf} target={edit}
       current={editable && edit.profile === profile && edit.revision === revision}
       onClose={() => setEdit(null)} />}
-    {enableArea && canWrite && <section className="stack" aria-label="Review training area activation">
+    {enableArea && canWrite && <section className="panel stack" aria-label="Review training area activation">
       <h3>Enable {enableArea.area}</h3>
       <p>{character.name} on {character.server} · {profileLabel(enableArea.expected_profile)}</p>
       {!enableReady && <p role="status">The saved profile or active area changed. Choose the area again.</p>}
@@ -148,7 +166,7 @@ function SavedTrainingAreas({ id, character, csrf, canWrite }: {
     {canWrite && <ProfileSaveFeedback save={save} label="Training area change" />}
     {canWrite && scriptTarget && <TrainingScript id={id} character={character} csrf={csrf} canWrite={canWrite}
       target={scriptTarget} onClose={() => setScriptTarget(null)} />}
-  </section>;
+  </div>;
 }
 
 export default function CharacterTraining({ children, ...settings }: {
@@ -156,18 +174,18 @@ export default function CharacterTraining({ children, ...settings }: {
 }) {
   const [view, setView] = useState<(typeof views)[number]>("Training");
   const showAreas = view === "Training";
-  return <>
+  return <div className="stack">
     <div className="segmented" role="group" aria-label="Training area views">
       {views.map((name) => (
         <Button key={name} type="button" variant={name === view ? "default" : "outline"}
           aria-pressed={name === view} onClick={() => setView(name)}>{name}</Button>
       ))}
     </div>
-    {showAreas && <><SavedTrainingAreas {...settings} />{children}</>}
+    {showAreas && <><SavedTrainingAreas {...settings} /><div className="columns">{children}</div></>}
     {view === "Conditions" && <TrainingConditions {...settings} />}
     {view === "Flowers" && <TrainingFlowers {...settings} />}
     <SavedProfileSettings {...settings} panel="training"
       section={view === "Training" ? "Collision" : view} visible={!showAreas && view !== "Conditions" && view !== "Flowers"} />
     {view === "Script" && <TrainingScript {...settings} />}
-  </>;
+  </div>;
 }

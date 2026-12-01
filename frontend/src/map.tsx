@@ -984,6 +984,62 @@ type MapWorkspaceProps = {
   setWorkspace: Dispatch<SetStateAction<MapWorkspace>>;
 };
 
+function RosterFocusVitals({ character }: { character: Character }) {
+  const locale = useLocale();
+  const num = (value: unknown) => typeof value === "number" ? value.toLocaleString(locale, { maximumFractionDigits: 1 }) : "—";
+  const pct = (value: unknown, max: unknown) =>
+    typeof value === "number" && typeof max === "number" && max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
+  const xpPct = typeof character.xp_percent === "number" ? Math.max(0, Math.min(100, character.xp_percent)) : 0;
+  return (
+    <section className="roster-focus-vitals" aria-label={`${character.name} live vitals`}>
+      <div className="card-label">{character.name} · Lv {character.level}</div>
+      <div className="roster-vital-bars">
+        <div className="roster-vital-row">
+          <span>HP</span>
+          <div className="stat-meter" data-kind="hp">
+            <span className="stat-meter-fill" style={{ width: `${pct(character.hp, character.hp_max)}%` }} aria-hidden="true" />
+            <span className="stat-meter-text">{num(character.hp)} / {num(character.hp_max)}</span>
+          </div>
+        </div>
+        <div className="roster-vital-row">
+          <span>MP</span>
+          <div className="stat-meter" data-kind="mp">
+            <span className="stat-meter-fill" style={{ width: `${pct(character.mp, character.mp_max)}%` }} aria-hidden="true" />
+            <span className="stat-meter-text">{num(character.mp)} / {num(character.mp_max)}</span>
+          </div>
+        </div>
+        <div className="roster-vital-row">
+          <span>EXP</span>
+          <div className="stat-meter" data-kind="xp">
+            <span className="stat-meter-fill" style={{ width: `${xpPct}%` }} aria-hidden="true" />
+            <span className="stat-meter-text">
+              {typeof character.xp_percent === "number" ? `${character.xp_percent.toLocaleString(locale, { maximumFractionDigits: 2 })}%` : "—"}
+            </span>
+          </div>
+        </div>
+      </div>
+      <dl className="kpi-grid">
+        <div className="kpi" data-tone="ok">
+          <dt className="kpi-label">EXP / h</dt>
+          <dd className="kpi-value">
+            {typeof character.xp_percent_per_hour === "number"
+              ? `${character.xp_percent_per_hour.toLocaleString(locale, { maximumFractionDigits: 2 })}%`
+              : "—"}
+          </dd>
+        </div>
+        <div className="kpi" data-tone="warn">
+          <dt className="kpi-label">Gold / h</dt>
+          <dd className="kpi-value">{num(character.gold_per_hour)}</dd>
+        </div>
+        <div className="kpi">
+          <dt className="kpi-label">Kills / h</dt>
+          <dd className="kpi-value">{num(character.kills_per_hour)}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
 export function WorldMap({ character }: { character?: number }) {
   const [workspace, setWorkspace] = useState<MapWorkspace>({ selected: character, drafts: {} });
   return <FleetMap workspace={workspace} setWorkspace={setWorkspace} />;
@@ -1091,27 +1147,30 @@ function FleetMap({
             )}
           </div>
           {focus ? (
-            <Scene
-              key={`${focus.id}/${focus.server}/${focus.region}`}
-              focus={focus}
-              draft={drafts[focus.id] ?? ""}
-              onDraft={(value) =>
-                setWorkspace((previous) => ({ ...previous, drafts: { ...previous.drafts, [focus.id]: value } }))
-              }
-              members={positions.filter(
-                (c) => c.server === focus.server && inMapArea(focus, c),
-              )}
-              at={roster.data.now}
-              worldEvents={!embedded}
-              viewer={viewer}
-              routePlanner={{ open: planningFor === focus.id, chooseReporter: routeReporters.length > 0,
-                setOpen: (open) => setPlanningFor(open ? focus.id : undefined) }}
-              radar={embedded ? undefined : {
-                groups, selected: radarGroup, sampling: workspace.radarSampling === true,
-                select: (group) => setWorkspace((previous) => ({ ...previous, radarGroup: group })),
-                setSampling: (enabled) => setWorkspace((previous) => ({ ...previous, radarSampling: enabled })),
-              }}
-            />
+            <>
+              <Scene
+                key={`${focus.id}/${focus.server}/${focus.region}`}
+                focus={focus}
+                draft={drafts[focus.id] ?? ""}
+                onDraft={(value) =>
+                  setWorkspace((previous) => ({ ...previous, drafts: { ...previous.drafts, [focus.id]: value } }))
+                }
+                members={positions.filter(
+                  (c) => c.server === focus.server && inMapArea(focus, c),
+                )}
+                at={roster.data.now}
+                worldEvents={!embedded}
+                viewer={viewer}
+                routePlanner={{ open: planningFor === focus.id, chooseReporter: routeReporters.length > 0,
+                  setOpen: (open) => setPlanningFor(open ? focus.id : undefined) }}
+                radar={embedded ? undefined : {
+                  groups, selected: radarGroup, sampling: workspace.radarSampling === true,
+                  select: (group) => setWorkspace((previous) => ({ ...previous, radarGroup: group })),
+                  setSampling: (enabled) => setWorkspace((previous) => ({ ...previous, radarSampling: enabled })),
+                }}
+              />
+              {embedded && <RosterFocusVitals character={focus} />}
+            </>
           ) : (
             <p>
               {t(selected ? "noPosition" : "waiting")}

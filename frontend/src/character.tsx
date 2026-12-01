@@ -283,34 +283,40 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
       case "town": return <CharacterTown key={`${id}:${canWrite("town")}`} {...gameplay("town")} />;
       case "pick-filter": return <CharacterPickFilter key={`${id}:${canWrite("pick_filter")}`} {...gameplay("pick_filter")} canEditGold={canWrite("town")} />;
       case "conditions": return <div className="stack">
-        <h2>Conditions options</h2>
         <SavedProfileSettings key={`${id}:${canWrite("conditions")}`} {...gameplay("conditions")} panel="training" section="Conditions" />
       </div>;
       case "auto-configure": return <div className="stack">
-        <Gameplay key={`profile:${id}:${canOperate}`} {...gameplay("run_bot")} variant="profile" />
-        <ProfileBackups key={`backups:${id}:${canWrite("other_settings")}`} {...gameplay("other_settings")} />
+        <div className="columns">
+          <Gameplay key={`profile:${id}:${canOperate}`} {...gameplay("run_bot")} variant="profile" />
+          <ProfileBackups key={`backups:${id}:${canWrite("other_settings")}`} {...gameplay("other_settings")} />
+        </div>
         <SavedProfileSettings key={`options:${id}:${canWrite("other_settings")}`} {...gameplay("other_settings")} panel="auto_configure" section="Options" />
       </div>;
       case "notifications": return <div className="stack">
-        <p>Manage phBot notifications and local logs for this profile. For Sroster delivery, open <Link to="/alerts">Alerts</Link>.</p>
+        <p className="muted">Manage phBot notifications and local logs for this profile. For Sroster delivery, open <Link to="/alerts">Alerts</Link>.</p>
         <SavedProfileSettings key={`${id}:${canWrite("notifications")}`} {...gameplay("notifications")} panel="bot_notifications" expanded />
       </div>;
       case "party": return <CharacterParty key={`${id}:${canWrite("social")}`} {...gameplay("social")} reportedCount={partyCount} />;
       case "union-party": return <SavedProfileSettings key={`${id}:${canWrite("social")}`} {...gameplay("social")}
         panel="party" section="Union party" />;
-      case "players": return <div className="stack">
+      case "players": return <div className="workspace-main-side">
         <PlayersRoster key={id} id={id} />
-        {canWrite("social") && <GuildInvite key={`invite:${id}`} id={id} csrf={csrf} character={character} />}
-        <Gameplay {...gameplay("run_bot")} variant="players" />
-        <h2>Trace options</h2>
-        <SavedProfileSettings key={`${id}:${canWrite("attack")}`} {...gameplay("attack")} panel="trace" section="Options" />
+        <div className="stack">
+          <Gameplay {...gameplay("run_bot")} variant="players" />
+          <SavedProfileSettings key={`${id}:${canWrite("attack")}`} {...gameplay("attack")} panel="trace" section="Options" />
+          {canWrite("social") && <GuildInvite key={`invite:${id}`} id={id} csrf={csrf} character={character} />}
+        </div>
       </div>;
       case "guild": return <div className="stack">
         <GuildRoster key={`${id}:${character.guild ?? ""}`} id={id} name={typeof character.guild === "string" ? character.guild : undefined}
           canInvite={character.online ? character.guild_can_invite : undefined} />
-        {canWrite("social") && <GuildInvite key={`invite:${id}`} id={id} csrf={csrf} character={character} />}
-        {canWrite("social") && canUseItems && <GuildDonation key={`donation:${id}`} id={id} csrf={csrf} character={character} />}
-        <h2>Guild invitations</h2>
+        {canWrite("social") && (
+          <div className={canUseItems ? "columns" : "stack"}>
+            <GuildInvite key={`invite:${id}`} id={id} csrf={csrf} character={character} />
+            {canUseItems && <GuildDonation key={`donation:${id}`} id={id} csrf={csrf} character={character} />}
+          </div>
+        )}
+        <h2 className="card-label">Guild invitations</h2>
         <SavedProfileSettings key={`${id}:${canWrite("social")}`} {...gameplay("social")} panel="guild" section="Invitations" />
       </div>;
       case "academy": return <CharacterAcademy key={`${id}:${canWrite("social")}`} {...gameplay("social")} />;
@@ -368,10 +374,15 @@ export function CharacterView({ id, panel }: { id: string; panel?: CharacterPane
         style={appearance.data?.character_page ?? "full"}
         iconStyle={appearance.data?.icon_style ?? "standard"} />
       {panel && panel !== active && <p role="status">That panel is unavailable for this character.</p>}
-      <section aria-label={characterPanels[active]}>
+      <section aria-label={characterPanels[active]} className="stack">
         <Suspense fallback={<p role="status">Opening {characterPanels[active].toLowerCase()}…</p>}>
           {renderPanel()}
         </Suspense>
+        {active !== "overview" && (
+          <Suspense fallback={null}>
+            <DashboardConsole character={character.id} members={[member]} />
+          </Suspense>
+        )}
       </section>
     </>
   );

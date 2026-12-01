@@ -57,6 +57,7 @@ export function InventorySort({ character }: { character: string }) {
     <div>
       <Button
         variant="outline"
+        size="sm"
         disabled={
           !session.data?.csrf_token ||
           session.data.user?.locked ||
@@ -69,7 +70,7 @@ export function InventorySort({ character }: { character: string }) {
           send.mutate(request);
         }}
       >
-        Sort carried inventory
+        Sort
       </Button>
       {send.error && <p role="alert">{send.error.message}</p>}
       {receipt.isError && (

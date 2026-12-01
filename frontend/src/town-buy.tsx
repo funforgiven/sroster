@@ -134,18 +134,19 @@ export function TownBuy({ id, character, csrf, canWrite }: {
     if (save.status === "done") void client.invalidateQueries({ queryKey: ["town-buy", id] });
   }, [client, id, save.status]);
 
-  return <section className="panel stack" aria-label="Saved Town Buy rules">
-    <h2>Town Buy rules</h2>
-    <form className="actions" onSubmit={(event) => {
+  return <div className="stack" aria-label="Saved Town Buy rules">
+    <form className="filter-bar" onSubmit={(event) => {
       event.preventDefault();
       setTerm(input.trim()); setOffset(0); setDraft(null);
     }}>
-      <label>Item name, code or ID{" "}<input type="search" maxLength={120} value={input}
-        onChange={(event) => setInput(event.target.value)} /></label>
+      <div className="filter-search">
+        <input type="search" aria-label="Item name, code or ID" placeholder="Search items to buy, e.g. HP Recovery Potion…"
+          maxLength={120} value={input} onChange={(event) => setInput(event.target.value)} />
+      </div>
       <Button type="submit">Search</Button>
       {term && <Button type="button" variant="outline" onClick={() => {
         setTerm(""); setInput(""); setOffset(0); setDraft(null);
-      }}>Clear search</Button>}
+      }}>Clear</Button>}
       <label>Buy rule{" "}<select value={enabled} onChange={(event) => {
         setEnabled(event.target.value); setOffset(0); setDraft(null);
       }}><option value="">All items</option><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
@@ -153,16 +154,18 @@ export function TownBuy({ id, character, csrf, canWrite }: {
     {request.error ? <p role="alert">{request.error.message}</p>
       : !page ? <p role="status">Loading Town Buy rules…</p>
       : page.status === "waiting" ? <p role="status">Waiting for the latest Town Buy catalog.</p>
-      : page.status === "unavailable" ? <p>Town Buy rules are unavailable from this reporter.</p>
+      : page.status === "unavailable" ? <section className="panel empty"><p>Town Buy rules are unavailable from this reporter.</p></section>
       : <>
-        {page.at !== null && <p className="muted">{page.fresh ? "Observed" : "Last observed · reporter stale"}{" "}
-          <time dateTime={new Date(page.at * 1000).toISOString()}>{new Date(page.at * 1000).toLocaleString()}</time></p>}
-        {selected && revision !== null && <ItemEditor key={`${revision}:${selected.id}`}
-          item={selected} blocked={save.blocked} close={() => setDraft(null)} save={(changes) => {
-            save.submit({ action: "edit_town_buy", request_id: crypto.randomUUID(),
-              parameters: { expected_revision: revision, item_id: selected.id, changes } });
-            setDraft(null);
-          }} />}
+        {page.at !== null && <small className="muted">{page.fresh ? "Observed" : "Last observed · reporter stale"}{" "}
+          <time dateTime={new Date(page.at * 1000).toISOString()}>{new Date(page.at * 1000).toLocaleString()}</time></small>}
+        {selected && revision !== null && <section className="panel">
+          <ItemEditor key={`${revision}:${selected.id}`}
+            item={selected} blocked={save.blocked} close={() => setDraft(null)} save={(changes) => {
+              save.submit({ action: "edit_town_buy", request_id: crypto.randomUUID(),
+                parameters: { expected_revision: revision, item_id: selected.id, changes } });
+              setDraft(null);
+            }} />
+        </section>}
         {page.items.length > 0 ? <div className="table-scroll">
           <table aria-label="Town Buy items">
             <thead><tr><th>Item</th><th>Level</th>
@@ -171,24 +174,33 @@ export function TownBuy({ id, character, csrf, canWrite }: {
             </tr></thead>
             <tbody>{page.items.map((item) => <tr key={item.id}>
               <th scope="row" title={item.code ?? undefined}>{itemLabel(item)}</th><td>{item.level ?? "—"}</td>
-              {fields.map((field) => <td key={field}>{display(item[field])}</td>)}
-              <td>{item.id}</td>{revision !== null && <td><Button type="button" variant="outline"
+              {fields.map((field) => {
+                const value = item[field];
+                return <td key={field}>
+                  {typeof value === "boolean"
+                    ? <span className="badge" data-tone={value ? "ok" : undefined}>{value ? "On" : "Off"}</span>
+                    : display(value)}
+                </td>;
+              })}
+              <td>{item.id}</td>{revision !== null && <td><Button type="button" size="sm" variant="outline"
                 disabled={save.blocked || fields.every((field) => item[field] === null)}
                 aria-label={`Edit ${itemLabel(item)} (${item.id})`}
                 onClick={() => setDraft({ itemId: item.id, revision })}>Edit</Button></td>}
             </tr>)}</tbody>
           </table>
-        </div> : <p>No items match this page.</p>}
-        {(offset > 0 || page.items.length > 0) && <div className="actions">
-          {page.items.length > 0 && <span>{offset + 1}–{offset + page.items.length} of {page.total}</span>}
-          <Button type="button" variant="outline" disabled={offset === 0} onClick={() => {
-            setOffset(Math.max(0, offset - pageSize)); setDraft(null);
-          }}>Previous</Button>
-          <Button type="button" variant="outline" disabled={page.next_offset === null} onClick={() => {
-            if (page.next_offset !== null) { setOffset(page.next_offset); setDraft(null); }
-          }}>Next</Button>
+        </div> : <section className="panel empty"><p>No items match this page.</p></section>}
+        {(offset > 0 || page.items.length > 0) && <div className="row">
+          {page.items.length > 0 && <small className="muted">{offset + 1}–{offset + page.items.length} of {page.total}</small>}
+          <div className="actions">
+            <Button type="button" size="sm" variant="outline" disabled={offset === 0} onClick={() => {
+              setOffset(Math.max(0, offset - pageSize)); setDraft(null);
+            }}>Previous</Button>
+            <Button type="button" size="sm" variant="outline" disabled={page.next_offset === null} onClick={() => {
+              if (page.next_offset !== null) { setOffset(page.next_offset); setDraft(null); }
+            }}>Next</Button>
+          </div>
         </div>}
       </>}
     {canWrite && <ProfileSaveFeedback save={save} label="Town Buy save" />}
-  </section>;
+  </div>;
 }

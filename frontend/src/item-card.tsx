@@ -1,6 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, type MouseEventHandler, type ReactNode } from "react";
 const ItemPicture = lazy(() => import("./item-picture"));
 import type { ItemCategory } from "./lib/item-categories";
 import type { BlueAttribute, ItemFacts } from "./lib/api";
@@ -44,7 +44,17 @@ function ItemDetails({ rows }: { rows: Detail[] }) {
   ))}</dl>;
 }
 
-function ItemIcon({ item, target }: { item: CardItem; target: CardTarget }) {
+export function ItemIcon({
+  item,
+  target,
+  size = 24,
+  fallback = false,
+}: {
+  item: CardItem;
+  target: CardTarget;
+  size?: number;
+  fallback?: boolean;
+}) {
   const session = useSession(false);
   const [failed, setFailed] = useState<string>();
   const canFetch = Boolean(session.data?.item_art && item.model && (item.code || item.name_known !== false));
@@ -62,9 +72,13 @@ function ItemIcon({ item, target }: { item: CardItem; target: CardTarget }) {
     meta: { characterAccess: true },
     retry: false,
   });
-  if (!canFetch || !url || failed === `${url}#retry` || (failed === url && readiness.data !== 200)) return null;
+  if (!canFetch || !url || failed === `${url}#retry` || (failed === url && readiness.data !== 200)) {
+    if (!fallback) return null;
+    const initials = item.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "?";
+    return <span className="sro-slot-glyph" aria-hidden="true">{initials}</span>;
+  }
   return <img className="item-icon" data-seal={item.facts?.rare || undefined}
-    src={url} alt="" width="24" height="24"
+    src={url} alt="" width={size} height={size}
     loading="lazy" decoding="async" onError={() => setFailed(readiness.data === 200 ? `${url}#retry` : url)} />;
 }
 
@@ -72,10 +86,20 @@ export function ItemCard({
   item,
   label,
   target,
+  children,
+  triggerClassName,
+  ariaLabel,
+  onContextMenu,
+  footer,
 }: {
   item: CardItem;
   label?: string;
   target?: CardTarget;
+  children?: ReactNode;
+  triggerClassName?: string;
+  ariaLabel?: string;
+  onContextMenu?: MouseEventHandler<HTMLButtonElement>;
+  footer?: ReactNode;
 }) {
   const [picture, setPicture] = useState(false);
   const t = useCopy(inventoryCopy);
@@ -106,14 +130,18 @@ export function ItemCard({
       }}
     >
       <Popover.Trigger
-        className="item-name"
+        className={triggerClassName ?? "item-name"}
         data-rare={rare || undefined}
+        aria-label={ariaLabel}
+        onContextMenu={onContextMenu}
         openOnHover
         delay={180}
         closeDelay={140}
       >
-        {target && item.model != null && <ItemIcon item={item} target={target} />}
-        {label ?? name}
+        {children ?? <>
+          {target && item.model != null && <ItemIcon item={item} target={target} />}
+          {label ?? name}
+        </>}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner
@@ -149,6 +177,7 @@ export function ItemCard({
               </section>
             )}
             <ItemDetails rows={details} />
+            {footer}
             {target && (
               <button
                 type="button"

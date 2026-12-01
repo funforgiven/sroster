@@ -168,7 +168,8 @@ export function PlayersRoster({ id }: { id: string }) {
 }
 
 function online(value: boolean | null) {
-  return value == null ? "—" : value ? "Online" : "Offline";
+  if (value == null) return "—";
+  return <span className="badge" data-tone={value ? "ok" : undefined} data-dot>{value ? "Online" : "Offline"}</span>;
 }
 
 function percent(value: number | null) {
@@ -252,11 +253,20 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
   const union = frame?.observations?.guild_union;
   const member = tab === "guild" && !result.error ? guild?.find((row) => row.name === selected) : undefined;
   return <section className="panel">
-    <h2>Guild{name && ` · ${name}`}</h2>
-    {name && <p>Invitation authority: {canInvite === true ? "Allowed" : canInvite === false ? "Restricted" : "Unavailable"}</p>}
-    <div className="actions" role="group" aria-label="Guild sections">
-      <Button variant="outline" aria-pressed={tab === "guild"} onClick={() => setTab("guild")}>Members</Button>
-      <Button variant="outline" aria-pressed={tab === "guild_union"} onClick={() => setTab("guild_union")}>Guild union</Button>
+    <div className="row">
+      <div className="actions">
+        <h2>Guild{name && ` · ${name}`}</h2>
+        {name && <span className="badge" data-tone={canInvite === true ? "ok" : undefined}>
+          Invite: {canInvite === true ? "Allowed" : canInvite === false ? "Restricted" : "Unavailable"}
+        </span>}
+      </div>
+      <div className="actions">
+        <div className="segmented" role="group" aria-label="Guild sections">
+          <Button type="button" size="sm" variant={tab === "guild" ? "default" : "outline"} aria-pressed={tab === "guild"} onClick={() => setTab("guild")}>Members</Button>
+          <Button type="button" size="sm" variant={tab === "guild_union" ? "default" : "outline"} aria-pressed={tab === "guild_union"} onClick={() => setTab("guild_union")}>Guild union</Button>
+        </div>
+        <Link to="/characters/$id" params={{ id }} search={{ panel: "guild-storage" }}>Guild storage</Link>
+      </div>
     </div>
     <SocialStatus result={result} />
     {!result.error && frame?.at != null && (tab === "guild" ? (
@@ -309,7 +319,6 @@ export function GuildRoster({ id, name, canInvite }: { id: string; name?: string
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
-    <Link to="/characters/$id" params={{ id }} search={{ panel: "guild-storage" }}>Open guild storage</Link>
   </section>;
 }
 

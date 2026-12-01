@@ -29,31 +29,35 @@ export default function CharacterTrade({ id, character, canWrite, canOperateTrad
     ? `${display(character.job_xp)} / ${display(character.job_max_xp)} EXP`
     : null;
   return <Tabs.Root value={tab} onValueChange={setTab} className="stack">
-    <Tabs.List className="actions inventory-tabs" aria-label="Trade views">
+    <Tabs.List className="segmented inventory-tabs" aria-label="Trade views">
       <Tabs.Tab value="loop" className={buttonVariants({ variant: "outline" })}>Loop</Tabs.Tab>
       <Tabs.Tab value="items" className={buttonVariants({ variant: "outline" })}>Items</Tabs.Tab>
       <Tabs.Tab value="options" className={buttonVariants({ variant: "outline" })}>Options</Tabs.Tab>
     </Tabs.List>
     <Tabs.Panel value="loop" keepMounted><div className="stack">
-    <section className="panel">
-      <h2>Trade loop</h2>
-      <dl>
-        <div><dt>Auto trade</dt><dd>{!character.online ? "Last report is stale"
-          : character.trading === true ? "Running"
-          : character.trading === false ? "Stopped" : "Awaiting native state"}</dd></div>
-        <div><dt>Active phBot profile</dt><dd>{typeof character.profile === "string" ? profileLabel(character.profile) : "Unavailable"}</dd></div>
-      </dl>
-      {canOperateTrade && <Gameplay key={id} id={id} character={character} canWrite={canOperateTrade} csrf={csrf} variant="trade" />}
-    </section>
-    {(jobType || nickname || level !== null || progress) ? <section className="panel">
-      <h2>Job progress</h2>
-      <dl>
-        {jobType && <div><dt>Job</dt><dd>{jobType}</dd></div>}
-        {nickname && <div><dt>Nickname</dt><dd>{nickname}</dd></div>}
-        {level !== null && <div><dt>Level</dt><dd>{display(level)}</dd></div>}
-        {progress && <div><dt>Progress</dt><dd>{progress}</dd></div>}
-      </dl>
-    </section> : null}
+    <div className={(jobType || nickname || level !== null || progress) ? "columns" : "stack"}>
+      <section className="panel">
+        <h2 className="card-label">Trade loop</h2>
+        <dl>
+          <div><dt>Auto trade</dt><dd><span className="badge" data-tone={character.trading === true ? "ok" : !character.online ? "warn" : undefined} data-dot>
+            {!character.online ? "Last report is stale"
+              : character.trading === true ? "Running"
+              : character.trading === false ? "Stopped" : "Awaiting native state"}
+          </span></dd></div>
+          <div><dt>Active phBot profile</dt><dd>{typeof character.profile === "string" ? profileLabel(character.profile) : "Unavailable"}</dd></div>
+        </dl>
+        {canOperateTrade && <Gameplay key={id} id={id} character={character} canWrite={canOperateTrade} csrf={csrf} variant="trade" />}
+      </section>
+      {(jobType || nickname || level !== null || progress) ? <section className="panel">
+        <h2 className="card-label">Job progress</h2>
+        <dl>
+          {jobType && <div><dt>Job</dt><dd>{jobType}</dd></div>}
+          {nickname && <div><dt>Nickname</dt><dd>{nickname}</dd></div>}
+          {level !== null && <div><dt>Level</dt><dd>{display(level)}</dd></div>}
+          {progress && <div><dt>Progress</dt><dd>{progress}</dd></div>}
+        </dl>
+      </section> : null}
+    </div>
     <section className="panel">
       <div className="actions">
         <h2>Cargo</h2>

@@ -175,18 +175,37 @@ function ProfileFieldList({ fields, renderValue }: { fields: Field[]; renderValu
     if (entries) entries.push(field);
     else groups.set(group, [field]);
   }
-  return [...groups].map(([group, entries]) => <Fragment key={group}>
-    {group && <h2>{group}</h2>}
-    <dl>{entries.map((field) => <div key={field.key}>
-      <dt>{field.label}</dt>
-      <dd>{renderValue(field)}</dd>
-    </div>)}</dl>
-  </Fragment>);
+  return <div className="stack">
+    {[...groups].map(([group, entries]) => {
+      const skillFields = entries.filter((field) => field.unit === "skill_names");
+      const regularFields = entries.filter((field) => field.unit !== "skill_names");
+      return <Fragment key={group}>
+        {group && <h3 className="card-label settings-group-label">{group}</h3>}
+        {skillFields.map((field) => <div key={field.key}>{renderValue(field)}</div>)}
+        {regularFields.length > 0 && (
+          <section className="panel settings-card">
+            <div className="divided-list">
+              {regularFields.map((field) => {
+                const stacked = field.unit === "ordered_names" || field.unit === "invite_rules"
+                  || field.unit === "player_names" || field.unit === "party_buffs";
+                return (
+                  <div key={field.key} className={stacked ? "settings-row settings-row-stacked" : "settings-row"}>
+                    <span className="settings-row-label">{field.label}</span>
+                    <div className="settings-row-control">{renderValue(field)}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+      </Fragment>;
+    })}
+  </div>;
 }
 
-function OrderedSettings({ field, names, pending, skillOptions, playerSuggestions, onChange }: {
+function OrderedSettings({ field, names, pending, skillOptions, playerSuggestions, groupSwitcher, onChange }: {
   field: Field; names: string[]; pending: boolean; skillOptions?: SkillOption[];
-  playerSuggestions?: Map<string, string>; onChange: (names: string[]) => void;
+  playerSuggestions?: Map<string, string>; groupSwitcher?: ReactNode; onChange: (names: string[]) => void;
 }) {
   const [name, setName] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -197,6 +216,7 @@ function OrderedSettings({ field, names, pending, skillOptions, playerSuggestion
   const available = skillNames && group ? (skillOptions ?? []).filter((skill) => !names.includes(skill.name)
     && (!skill.normal_only || group === "attack") && (skill.groups.includes(group) || showAll && group !== "resurrect")
     && skill.name.toLowerCase().includes(search.trim().toLowerCase())) : [];
+  const levelByName = skillNames ? new Map((skillOptions ?? []).map((skill) => [skill.name, skill.level])) : undefined;
   const newEntry = field.unit === "invite_rules" ? `^${name}$` : name;
   const canAdd = !pending && names.length < 48 && !names.includes(newEntry)
     && (skillNames ? available.some((skill) => skill.name === name) : exactPlayerName.test(name));
@@ -205,20 +225,107 @@ function OrderedSettings({ field, names, pending, skillOptions, playerSuggestion
     [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
     onChange(next);
   }
-  return <>
-    {names.length === 0 ? <span>Empty</span> : <ol className="settings-order" aria-label={field.label}>
-      {names.map((name, index) => <li key={index}>
-        <span>{name}</span>
+
+  if (skillNames) {
+    return (
+      <div className="skill-picker-split">
+        <section className="panel skill-picker-card">
+          <div className="row skill-picker-head">
+            <h3>Skills</h3>
+            <div className="actions">
+              {group !== "resurrect" && (
+                <Button type="button" size="xs" variant={showAll ? "secondary" : "ghost"} aria-pressed={showAll}
+                  onClick={() => setShowAll(!showAll)}>
+                  Show all skills
+                </Button>
+              )}
+              <input
+                type="search"
+                className="skill-picker-search"
+                aria-label={`Filter skills for ${field.label}`}
+                placeholder="Filter"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </div>
+          </div>
+          {available.length === 0 ? (
+            <p className="muted">No matching learned skills.</p>
+          ) : (
+            <ul className="divided-list skill-picker-list" aria-label={`Available skills for ${field.label}`}>
+              {available.map((skill) => (
+                <li key={skill.name} className="row skill-picker-row">
+                  <span className="skill-picker-name">{skill.name.trim()}</span>
+                  <div className="actions">
+                    {skill.level != null && <small className="muted">Lv {skill.level}</small>}
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={pending || names.length >= 48}
+                      onClick={() => onChange([...names, skill.name])}
+                    >
+                      Add
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <section className="panel skill-picker-card">
+          <div className="row skill-picker-head">
+            <h3>In order</h3>
+            {groupSwitcher ?? <span className="badge">{field.label} ({names.length})</span>}
+          </div>
+          {names.length === 0 ? (
+            <p className="muted">No skills in order yet.</p>
+          ) : (
+            <ol className="divided-list skill-picker-list" aria-label={field.label}>
+              {names.map((entry, index) => {
+                const level = levelByName?.get(entry);
+                return (
+                  <li key={`${entry}:${index}`} className="row skill-picker-row">
+                    <div className="actions">
+                      <span className="skill-order-index">{index + 1}</span>
+                      <span className="skill-picker-name">{entry.trim()}</span>
+                    </div>
+                    <div className="actions">
+                      {level != null && <small className="muted">Lv {level}</small>}
+                      <Button type="button" size="icon-xs" variant="ghost" disabled={pending || index === 0}
+                        aria-label={`Move ${entry} at position ${index + 1} up in ${field.label}`}
+                        onClick={() => move(index, index - 1)}>↑</Button>
+                      <Button type="button" size="icon-xs" variant="ghost" disabled={pending || index === names.length - 1}
+                        aria-label={`Move ${entry} at position ${index + 1} down in ${field.label}`}
+                        onClick={() => move(index, index + 1)}>↓</Button>
+                      <Button type="button" size="icon-xs" variant="ghost" disabled={pending}
+                        aria-label={`Remove ${entry} at position ${index + 1} from ${field.label}`}
+                        onClick={() => onChange(names.filter((_, position) => position !== index))}>×</Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  return <div className="stack">
+    {names.length === 0 ? <span className="muted">Empty</span> : <ol className="divided-list settings-order-list" aria-label={field.label}>
+      {names.map((entry, index) => <li key={index} className="row">
+        <span>{index + 1}. {entry}</span>
         <span className="actions">
-          <Button type="button" size="sm" variant="outline" disabled={pending || index === 0}
-            aria-label={`Move ${name} at position ${index + 1} up in ${field.label}`}
-            onClick={() => move(index, index - 1)}>Up</Button>
-          <Button type="button" size="sm" variant="outline" disabled={pending || index === names.length - 1}
-            aria-label={`Move ${name} at position ${index + 1} down in ${field.label}`}
-            onClick={() => move(index, index + 1)}>Down</Button>
-          {membership && <Button type="button" size="sm" variant="outline" disabled={pending}
-            aria-label={`Remove ${name} at position ${index + 1} from ${field.label}`}
-            onClick={() => onChange(names.filter((_, position) => position !== index))}>Remove</Button>}
+          <Button type="button" size="icon-xs" variant="outline" disabled={pending || index === 0}
+            aria-label={`Move ${entry} at position ${index + 1} up in ${field.label}`}
+            onClick={() => move(index, index - 1)}>↑</Button>
+          <Button type="button" size="icon-xs" variant="outline" disabled={pending || index === names.length - 1}
+            aria-label={`Move ${entry} at position ${index + 1} down in ${field.label}`}
+            onClick={() => move(index, index + 1)}>↓</Button>
+          {membership && <Button type="button" size="icon-xs" variant="outline" disabled={pending}
+            aria-label={`Remove ${entry} at position ${index + 1} from ${field.label}`}
+            onClick={() => onChange(names.filter((_, position) => position !== index))}>×</Button>}
         </span>
       </li>)}
     </ol>}
@@ -231,29 +338,17 @@ function OrderedSettings({ field, names, pending, skillOptions, playerSuggestion
           <option value={player} key={player} disabled={names.includes(player)}>{player} · {source}</option>
         ))}
       </select>}
-      {skillNames ? <>
-        {group !== "resurrect" && <Button type="button" size="sm" variant="outline" aria-pressed={showAll}
-          onClick={() => { setShowAll(!showAll); setName(""); }}>Show all skills</Button>}
-        <input type="search" aria-label={`Filter skills for ${field.label}`} placeholder="Filter skills"
-          value={search} onChange={(event) => { setSearch(event.target.value); setName(""); }} />
-        <select aria-label={`Learned skill for ${field.label}`} value={available.some((skill) => skill.name === name) ? name : ""}
-          disabled={pending || names.length >= 48 || available.length === 0} onChange={(event) => setName(event.target.value)}>
-          <option value="">{available.length ? "Choose a skill" : "No matching learned skills"}</option>
-          {available.map((skill) => <option key={skill.name} value={skill.name}>
-            {skill.name.trim()}{skill.level ? ` · Lv ${skill.level}` : ""}
-          </option>)}
-        </select>
-      </> : <input type="text" aria-label={`Player name for ${field.label}`} placeholder="Player name"
+      <input type="text" aria-label={`Player name for ${field.label}`} placeholder="Player name"
         maxLength={64} value={name} disabled={pending || names.length >= 48}
         aria-invalid={name !== "" && !exactPlayerName.test(name)}
-        onChange={(event) => setName(event.target.value)} />}
+        onChange={(event) => setName(event.target.value)} />
       <Button type="button" size="sm" variant="outline" disabled={!canAdd} onClick={() => {
         onChange([...names, newEntry]);
         setName("");
       }}>Add</Button>
-      {field.unit === "invite_rules" && <small>New entries match one exact player name.</small>}
+      {field.unit === "invite_rules" && <small className="muted">New entries match one exact player name.</small>}
     </div>}
-  </>;
+  </div>;
 }
 
 function PartyBuffSettings({ character, buffs, ranks, pending = false, onChange }: {
@@ -363,18 +458,24 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
     setReview(false);
     onSave(changes);
   }
-  return <>
-    {bulkFields.length > 0 && <div className="actions" role="group" aria-label={`${section} bulk choices`}>
-      {[true, false].map((enabled) => <Button key={String(enabled)} type="button" variant="outline"
-        disabled={pending || bulkFields.every((field) => (draft[field.key] ?? data.values?.[field.key]) === enabled)}
-        onClick={() => toggleBulk(enabled)}>{enabled ? "Enable all" : "Disable all"}</Button>)}
-    </div>}
-    {skillLists.length > 1 && <label>Skill group{" "}<select value={skillList} onChange={(event) => {
+  const skillGroupSwitcher = skillLists.length > 1 ? (
+    <select aria-label="Skill group" value={skillList} onChange={(event) => {
       setSelectedSkillList(event.target.value);
       setReview(false);
     }}>
-      {skillLists.map((field) => <option key={field.key} value={field.key}>{field.label}</option>)}
-    </select></label>}
+      {skillLists.map((field) => {
+        const listVal = draft[field.key] ?? data.values?.[field.key];
+        const count = Array.isArray(listVal) ? listVal.length : 0;
+        return <option key={field.key} value={field.key}>{field.label} ({count})</option>;
+      })}
+    </select>
+  ) : undefined;
+  return <div className="stack">
+    {bulkFields.length > 0 && <div className="actions" role="group" aria-label={`${section} bulk choices`}>
+      {[true, false].map((enabled) => <Button key={String(enabled)} type="button" size="sm" variant="outline"
+        disabled={pending || bulkFields.every((field) => (draft[field.key] ?? data.values?.[field.key]) === enabled)}
+        onClick={() => toggleBulk(enabled)}>{enabled ? "Enable all" : "Disable all"}</Button>)}
+    </div>}
     <ProfileFieldList fields={sectionFields} renderValue={(field) => {
       const previous = data.values?.[field.key];
       const raw = draft[field.key];
@@ -391,12 +492,12 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
       }
       return previous === undefined || readOnly ? displayValue(field, previous) : Array.isArray(previous) ? (
         <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending} skillOptions={data.skill_options}
+          groupSwitcher={field.unit === "skill_names" ? skillGroupSwitcher : undefined}
           onChange={(names) => change(field.key, names)} />
       ) : typeof previous === "boolean" ? (
         <label className="protection-value">
           <input type="checkbox" aria-label={field.label} checked={(raw ?? previous) === true}
             disabled={pending || needsPassword} onChange={(event) => change(field.key, event.target.checked)} />
-          {(raw ?? previous) === true ? "On" : "Off"}
         </label>
       ) : usesChoices(field) ? (
         <div className="stack">
@@ -407,9 +508,9 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
               <option key={choice.value} value={choice.value} disabled={choice.read_only}>{choice.label}</option>
             ))}
           </select>
-          {field.choices_available === false && <small>Learned choices unavailable</small>}
+          {field.choices_available === false && <small className="muted">Learned choices unavailable</small>}
           {field.choices_available === true && !field.choices?.some((choice) => choice.value && !choice.read_only)
-            && <small>No matching learned skills</small>}
+            && <small className="muted">No matching learned skills</small>}
         </div>
       ) : field.unit === "player_name" || field.unit === "text" ? (
         <input type="text" aria-label={field.label} value={typeof raw === "string" ? raw : String(previous)}
@@ -427,31 +528,31 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
             aria-invalid={raw !== undefined && parseValue(field, raw) === undefined}
             value={typeof raw === "string" ? raw : previous} disabled={pending || inactiveMinimum}
             onChange={(event) => change(field.key, event.target.value)} />
-          {unit}
+          {unit && <span className="muted">{unit}</span>}
         </label>
       );
     }} />
     {invalid && <p role="alert">Check the highlighted settings before saving.</p>}
     {invalidMatchingLevels && <p role="alert">Both matching levels must be available, and the minimum must be at most the maximum.</p>}
     {invalidAcademyTarget && <p role="alert">Enter the player name or title for each enabled academy join option.</p>}
-    {review && <section className="stack" aria-label={`Review ${panelTitles[panel].toLowerCase()} changes`}>
+    {review && <section className="panel stack" aria-label={`Review ${panelTitles[panel].toLowerCase()} changes`}>
       <h3>Review {panelTitles[panel].toLowerCase()} changes</h3>
       <p>Save to {character.name} on {character.server} and reload {profileLabel(profile)} in phBot.</p>
-      <ul>{edits.map(({ field, previous, next }) => <li key={field.key}>
-        {field.section} · {field.label}: {displayValue(field, previous)} → {displayValue(field, next)}
+      <ul className="divided-list">{edits.map(({ field, previous, next }) => <li key={field.key}>
+        <strong>{field.section} · {field.label}</strong>: {displayValue(field, previous)} → {displayValue(field, next)}
       </li>)}</ul>
     </section>}
-    <div className="actions">
+    {edits.length > 0 && <div className="actions">
       {review ? <>
         <Button disabled={!ready} onClick={save}>Confirm save</Button>
         <Button variant="outline" onClick={() => setReview(false)}>Cancel review</Button>
-      </> : <Button disabled={!ready} onClick={() => setReview(true)}>Review changes</Button>}
-      <Button variant="outline" disabled={pending || !Object.keys(draft).length} onClick={() => {
+      </> : <Button disabled={!ready} onClick={() => setReview(true)}>Review changes ({edits.length})</Button>}
+      <Button variant="outline" disabled={pending} onClick={() => {
         setDraft({});
         setReview(false);
       }}>Discard changes</Button>
-    </div>
-  </>;
+    </div>}
+  </div>;
 }
 
 export function reportedSettingsRevision(panel: Panel, character: Character) {
@@ -627,21 +728,23 @@ export function SavedProfileSettings({
     && revision != null && revision === reportedRevision;
   const content = query.error ? <p role="alert">{query.error.message}</p> : !data ? (
     <p role="status">Loading profile…</p>
-  ) : <>
-    <p>
-      {data.profile === null ? "Active profile unavailable" : profileLabel(data.profile)}
-      {data.at !== null && ` · Sampled ${new Date(data.at * 1000).toLocaleString()}`}
-    </p>
+  ) : <div className="stack">
     {externalSection === undefined && (data.values !== null || data.lure_script != null)
-      && <div className="actions" aria-label={`${title} sections`}>
+      && <div className="segmented" role="group" aria-label={`${title} sections`}>
         {[...new Set(data.fields.map((field) => field.section))].map((name) => (
-          <Button key={name} variant={section === name ? "default" : "outline"}
+          <Button key={name} type="button" variant={section === name ? "default" : "outline"}
             aria-pressed={section === name} onClick={() => setSection(name)}>{name}</Button>
         ))}
     </div>}
-    {panel === "attack" && section === "Lure" && <LureScriptAssignment id={id} character={character}
-      csrf={csrf} canWrite={canWrite} sample={data.lure_script} profile={data.profile} />}
-    {data.values === null ? <p>Saved settings unavailable for this profile.</p> : <>
+    <p className="profile-meta-bar">
+      {data.profile === null ? "Active profile unavailable" : `Profile: ${profileLabel(data.profile)}`}
+      {data.at !== null && ` · Sampled ${new Date(data.at * 1000).toLocaleString()}`}
+    </p>
+    {panel === "attack" && section === "Lure" && <section className="panel">
+      <LureScriptAssignment id={id} character={character}
+        csrf={csrf} canWrite={canWrite} sample={data.lure_script} profile={data.profile} />
+    </section>}
+    {data.values === null ? <section className="panel empty"><p>Saved settings unavailable for this profile.</p></section> : <>
       {editable ? <SettingsEditor key={revision} data={data} section={section} character={character} panel={panel}
         profile={profile} pending={save.blocked} onSave={(changes) => {
           save.submit({ action: `set_${panel}`, request_id: crypto.randomUUID(),
@@ -650,16 +753,23 @@ export function SavedProfileSettings({
           renderValue={(field) => {
             const value = data.values?.[field.key];
             return isPartyBuffs(value) ? <PartyBuffSettings character={character} buffs={value}
-              ranks={data.party_buff_ranks} /> : displayValue(field, value);
+              ranks={data.party_buff_ranks} /> : (
+              typeof value === "boolean"
+                ? <span className="badge" data-tone={value ? "ok" : undefined}>{value ? "On" : "Off"}</span>
+                : displayValue(field, value)
+            );
           }} />}
-      {canWrite && !editable && <p>Editing requires a fresh saved profile from a publisher with {title} editing enabled.</p>}
+      {canWrite && !editable && <p className="muted">Editing requires a fresh saved profile from a publisher with {title} editing enabled.</p>}
     </>}
     {canWrite && <ProfileSaveFeedback save={save} label={`${title} save`} />}
-  </>;
+  </div>;
   if (externalSection !== undefined) {
     return <div hidden={!visible}>
-      <section className="panel profile-settings" aria-label={`${title} ${section.toLowerCase()}`}>{content}</section>
+      <section className="profile-settings" aria-label={`${title} ${section.toLowerCase()}`}>{content}</section>
     </div>;
+  }
+  if (expanded) {
+    return <section className="profile-settings" aria-label={`Saved ${title.toLowerCase()} settings`}>{content}</section>;
   }
   return (
     <details className="panel profile-settings" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>

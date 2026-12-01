@@ -284,11 +284,11 @@ export function Gameplay({
     >
       {!recentOnly && <h2>{players ? "Nearby players" : "Bot controls"}</h2>}
       {!players && !party && !trade && !profile && canOperate && (
-        <div className="actions">
+        <div className={overview ? "overview-controls-grid" : "actions"}>
           {actions.map((action) => (
             <Button
               key={action}
-              variant={action === "start_bot" ? "default" : "outline"}
+              variant={action === "start_bot" ? "default" : action === "stop_bot" ? "destructive" : "outline"}
               disabled={!character.online || submit.isPending}
               onClick={() =>
                 travelDescription(action, 1)

@@ -127,70 +127,105 @@ export default function CharacterMasteries({ id, character, csrf, canWrite }: {
     if (scope !== null && !save.blocked) setEdit({ scope, settings, review });
   }
 
+  const maxMastery = Math.max(character.level || 1, ...disciplines.map((d) => d.level ?? 0));
   return <div className="stack">
-    <section className="panel">
-      <h2>Masteries</h2>
-      <ActivityStatus result={result} />
-      {disciplines.length > 0 && <dl>{disciplines.map((row) => <div key={row.id}>
-        <dt>{row.name}{row.category ? ` · ${row.category}` : ""}</dt>
-        <dd>{row.level == null ? "Level unavailable" : `Level ${row.level}`}{snapshot?.auto?.masteries.includes(row.name) && " · Auto"}</dd>
-      </div>)}</dl>}
-      {snapshot?.disciplines == null && character.masteries != null && <p>{display(character.masteries)}</p>}
-      <dl>
-        <div><dt>Weapon</dt><dd>{display(character.weapon)}</dd></div>
-        <div><dt>Shield</dt><dd>{display(character.shield)}</dd></div>
-        <div><dt>Lowest durability</dt><dd>{display(character.durability)}</dd></div>
-        <div><dt>Active buffs</dt><dd>{display(character.buffs)}</dd></div>
-      </dl>
-    </section>
-    <section className="panel">
-      <h2>Skills</h2>
-      <div className="actions">
-        <Button aria-pressed={tab === "tree"} variant={tab === "tree" ? "default" : "outline"} onClick={() => setTab("tree")}>Tree</Button>
-        <Button aria-pressed={tab === "learned"} variant={tab === "learned" ? "default" : "outline"} onClick={() => setTab("learned")}>Learned</Button>
-        <Button aria-pressed={tab === "catalog"} variant={tab === "catalog" ? "default" : "outline"} onClick={() => setTab("catalog")}>Catalog</Button>
-        <label>Mastery <select value={school} onChange={(e) => setSchool(e.target.value)}>
-          <option value="">All masteries</option>{disciplines.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
-        </select></label>
-        <label>Search skills <input value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+    <ActivityStatus result={result} />
+    {disciplines.length > 0 ? (
+      <div className="card-grid" aria-label="Masteries">
+        {disciplines.map((row) => {
+          const autoOn = snapshot?.auto?.masteries.includes(row.name);
+          const pct = row.level != null ? Math.max(0, Math.min(100, (row.level / maxMastery) * 100)) : 0;
+          return (
+            <section className="panel mastery-card" key={row.id}>
+              <div className="row">
+                <strong>{row.name}</strong>
+                <span className="badge" data-tone={row.level && row.level >= character.level ? "ok" : undefined}>
+                  {row.level == null ? "—" : `Lv ${row.level}`}
+                </span>
+              </div>
+              <div className="vital-bar" data-vital="xp" aria-hidden="true">
+                <span style={{ width: `${pct}%` }} />
+              </div>
+              <small className="muted">
+                {row.category ? `${row.category} · ` : ""}Auto level up: {autoOn ? "on" : "off"}
+              </small>
+            </section>
+          );
+        })}
       </div>
-      {tab === "tree" ? snapshot ? <MasteryTree snapshot={snapshot} listed={draft} blocked={save.blocked}
-        school={school} search={search} change={scope !== null ? (next) => update(next, true) : undefined} />
-        : <p>Mastery observations are unavailable.</p>
-        : tab === "learned" ? learned == null ? <p>Learned skills are unavailable for this report.</p>
-        : learned.length ? <div className="table-scroll"><table>
-          <thead><tr><th>Skill</th><th>Mastery</th><th>Level</th><th>State</th></tr></thead>
-          <tbody>{learned.map((row) => <tr key={row.id}>
-            <th scope="row">{row.name}{snapshot?.auto?.skills.includes(row.name) && " · Auto"}</th><td>{disciplineName(row.mastery)}</td>
-            <td>{row.level ?? "—"}</td><td>{row.active ? "Active" : row.can_cast === true ? "Can cast" : row.can_cast === false ? "Unavailable" : "—"}</td>
-          </tr>)}</tbody>
-        </table></div> : <p>No matching learned skills.</p>
-        : books == null ? <p>A matching phBot catalog is unavailable for this report.</p>
-        : books.length ? <div className="table-scroll"><table>
-          <thead><tr><th>Skill book</th><th>Mastery</th><th>Series</th><th>Required level</th></tr></thead>
-          <tbody>{books.map((row) => <tr key={`${row.mastery}:${row.id}`}>
-            <th scope="row">{row.name}{snapshot?.auto?.skills.includes(row.name) && " · Auto"}</th><td>{disciplineName(row.mastery)}</td>
-            <td>{row.series ?? "—"}</td><td>{row.required_level}</td>
-          </tr>)}</tbody>
-        </table></div> : <p>No matching skill books.</p>}
-    </section>
-    <section className="panel stack">
-      <h2>Auto leveling</h2>
-      {profile != null && <p>Active profile · {profileLabel(profile)}</p>}
-      {snapshot?.auto == null ? <p>Saved auto leveling settings are unavailable.</p>
-        : writable && profile != null && revision != null && draft ? <MasteryEditor key={revision}
-          settings={snapshot.auto} draft={draft} confirming={activeEdit?.review === true} profile={profile}
-          masteries={[...new Set(disciplines.map((row) => row.name))].sort()}
-          skills={[...new Set([...(snapshot.skills ?? []), ...(snapshot.catalog ?? [])].map((row) => row.name))].sort()}
-          disabled={save.blocked} update={update} save={(settings) => {
-            save.submit({ action: "set_auto_mastery", request_id: crypto.randomUUID(),
-              parameters: { profile, expected_revision: revision, settings } });
-            setEdit((current) => current && { ...current, review: false });
-          }} />
-        : <dl><div><dt>Gap</dt><dd>{snapshot.auto.gap}</dd></div>
-          <div><dt>Auto masteries</dt><dd>{snapshot.auto.masteries.join(", ") || "None configured"}</dd></div>
-          <div><dt>Auto skills</dt><dd>{snapshot.auto.skills.join(", ") || "None configured"}</dd></div></dl>}
-      {canWrite && <ProfileSaveFeedback save={save} label="Auto leveling save" />}
-    </section>
+    ) : snapshot?.disciplines == null && character.masteries != null && (
+      <section className="panel">
+        <h2 className="card-label">Masteries</h2>
+        <p>{display(character.masteries)}</p>
+      </section>
+    )}
+    <div className="workspace-main-side">
+      <section className="panel stack">
+        <div className="row">
+          <h2>Skills</h2>
+          <div className="segmented" role="group" aria-label="Skill views">
+            <Button type="button" size="sm" aria-pressed={tab === "tree"} variant={tab === "tree" ? "default" : "outline"} onClick={() => setTab("tree")}>Tree</Button>
+            <Button type="button" size="sm" aria-pressed={tab === "learned"} variant={tab === "learned" ? "default" : "outline"} onClick={() => setTab("learned")}>Learned</Button>
+            <Button type="button" size="sm" aria-pressed={tab === "catalog"} variant={tab === "catalog" ? "default" : "outline"} onClick={() => setTab("catalog")}>Catalog</Button>
+          </div>
+        </div>
+        <div className="filter-bar">
+          <div className="filter-search">
+            <input type="search" aria-label="Search skills" placeholder="Search skills…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </div>
+          <label>Mastery <select value={school} onChange={(e) => setSchool(e.target.value)}>
+            <option value="">All masteries</option>{disciplines.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
+          </select></label>
+        </div>
+        {tab === "tree" ? snapshot ? <MasteryTree snapshot={snapshot} listed={draft} blocked={save.blocked}
+          school={school} search={search} change={scope !== null ? (next) => update(next, true) : undefined} />
+          : <p>Mastery observations are unavailable.</p>
+          : tab === "learned" ? learned == null ? <p>Learned skills are unavailable for this report.</p>
+          : learned.length ? <div className="table-scroll"><table>
+            <thead><tr><th>Skill</th><th>Mastery</th><th>Level</th><th>State</th></tr></thead>
+            <tbody>{learned.map((row) => <tr key={row.id}>
+              <th scope="row">{row.name}{snapshot?.auto?.skills.includes(row.name) && " · Auto"}</th><td>{disciplineName(row.mastery)}</td>
+              <td>{row.level ?? "—"}</td><td>{row.active ? "Active" : row.can_cast === true ? "Can cast" : row.can_cast === false ? "Unavailable" : "—"}</td>
+            </tr>)}</tbody>
+          </table></div> : <p>No matching learned skills.</p>
+          : books == null ? <p>A matching phBot catalog is unavailable for this report.</p>
+          : books.length ? <div className="table-scroll"><table>
+            <thead><tr><th>Skill book</th><th>Mastery</th><th>Series</th><th>Required level</th></tr></thead>
+            <tbody>{books.map((row) => <tr key={`${row.mastery}:${row.id}`}>
+              <th scope="row">{row.name}{snapshot?.auto?.skills.includes(row.name) && " · Auto"}</th><td>{disciplineName(row.mastery)}</td>
+              <td>{row.series ?? "—"}</td><td>{row.required_level}</td>
+            </tr>)}</tbody>
+          </table></div> : <p>No matching skill books.</p>}
+      </section>
+      <div className="stack">
+        <section className="panel stack">
+          <h2 className="card-label">Auto leveling</h2>
+          {profile != null && <small className="muted">Active profile · {profileLabel(profile)}</small>}
+          {snapshot?.auto == null ? <p>Saved auto leveling settings are unavailable.</p>
+            : writable && profile != null && revision != null && draft ? <MasteryEditor key={revision}
+              settings={snapshot.auto} draft={draft} confirming={activeEdit?.review === true} profile={profile}
+              masteries={[...new Set(disciplines.map((row) => row.name))].sort()}
+              skills={[...new Set([...(snapshot.skills ?? []), ...(snapshot.catalog ?? [])].map((row) => row.name))].sort()}
+              disabled={save.blocked} update={update} save={(settings) => {
+                save.submit({ action: "set_auto_mastery", request_id: crypto.randomUUID(),
+                  parameters: { profile, expected_revision: revision, settings } });
+                setEdit((current) => current && { ...current, review: false });
+              }} />
+            : <dl><div><dt>Gap</dt><dd>{snapshot.auto.gap}</dd></div>
+              <div><dt>Auto masteries</dt><dd>{snapshot.auto.masteries.join(", ") || "None configured"}</dd></div>
+              <div><dt>Auto skills</dt><dd>{snapshot.auto.skills.join(", ") || "None configured"}</dd></div></dl>}
+          {canWrite && <ProfileSaveFeedback save={save} label="Auto leveling save" />}
+        </section>
+        <section className="panel">
+          <h2 className="card-label">Equipment and buffs</h2>
+          <dl>
+            <div><dt>Weapon</dt><dd>{display(character.weapon)}</dd></div>
+            <div><dt>Shield</dt><dd>{display(character.shield)}</dd></div>
+            <div><dt>Lowest durability</dt><dd>{display(character.durability)}</dd></div>
+            <div><dt>Active buffs</dt><dd>{display(character.buffs)}</dd></div>
+          </dl>
+        </section>
+      </div>
+    </div>
   </div>;
 }
