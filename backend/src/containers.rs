@@ -182,10 +182,13 @@ pub async fn ingest(
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (character, installation, account) = report.target.resolve(&tx, &hash)?;
         let mut containers = report.containers;
-        let roll_kind = |kind: &str| matches!(kind, "equipment" | "pickup_pet");
+        let roll_kind = |kind: &str| matches!(kind, "equipment" | "pickup_pet" | "storage" | "guild");
         let has_roll_scope = account.is_some() && containers.iter().any(|(kind, value)| roll_kind(kind) && value.is_some())
             && tx.prepare("SELECT 1 FROM social_frames WHERE character=?1 AND installation=?2 AND account=?3")?
                 .exists(params![character, installation, account])?;
+        let has_guild_scope = has_roll_scope && containers.get("guild").is_some_and(Option::is_some)
+            && tx.prepare("SELECT 1 FROM sroster_character WHERE id=?1 AND json_extract(latest,'$.guild') IS NOT NULL")?
+                .exists([character])?;
         if let Some(equipment) = containers.get_mut("equipment") {
             // Both views advance together, including when an older publisher
             // takes over and can only send the original equipment snapshot.
@@ -194,7 +197,8 @@ pub async fn ingest(
         }
         for (kind, container) in containers {
             let observed_guild = kind == "guild" && container.as_ref().is_some_and(|c| c.observed || !c.items.is_empty() || c.gold.is_some_and(|g| g>0));
-            let contents = container.map(|container| container.contents(roll_kind(&kind) && has_roll_scope));
+            let publish_rolls = has_roll_scope && roll_kind(&kind) && (kind != "guild" || has_guild_scope);
+            let contents = container.map(|container| container.contents(publish_rolls));
             let accepted = store(&tx, (character, installation, account), &kind, report.target.at, contents.as_deref())?;
             if accepted && observed_guild {
                 tx.execute(

@@ -4738,11 +4738,23 @@ AVATAR_SLOTS = 5
 AVATAR_ITEM_FAMILIES = (13, 14)
 ROLL_ITEM_FAMILIES = frozenset((1, 2, 3, 4, 5, 6, 9, 10, 11, 12))
 RolledItem = namedtuple("RolledItem", "model plus family variance")
-InventoryRolls = namedtuple("InventoryRolls", "player pet")
+InventoryRolls = namedtuple("InventoryRolls", "player pet chests")
 PetInventoryRolls = namedtuple("PetInventoryRolls", "uid model slots")
+ChestInventoryRolls = namedtuple("ChestInventoryRolls", "target capacity slots empty opened")
+ChestDataBlock = namedtuple("ChestDataBlock", "target data deadline")
 PET_DATA, PET_UPDATE = 0x30C8, 0x30C9
 PET_SLOT_MOVE, PET_DROP, PET_BUY, PET_SELL, PET_DELETE = 0x10, 0x12, 0x13, 0x14, 0x16
 PET_TO_PLAYER, PLAYER_TO_PET = 0x1A, 0x1B
+CHEST_DATA_OPCODES = {
+    0x3047: ("storage", "begin"), 0x3049: ("storage", "part"), 0x3048: ("storage", "end"),
+    0x3253: ("guild", "begin"), 0x3255: ("guild", "part"), 0x3254: ("guild", "end"),
+}
+CHEST_MOVES = {
+    0x01: ("storage", "within"), 0x02: ("storage", "deposit"), 0x03: ("storage", "withdraw"),
+    0x1D: ("guild", "within"), 0x1E: ("guild", "deposit"), 0x1F: ("guild", "withdraw"),
+}
+NPC_CLOSE_RESULT = 0xB04B
+CHEST_FRAME_SECONDS = 15
 
 
 def rolled_item(item):
@@ -4819,6 +4831,7 @@ class CharacterInventory:
         self.roll_state = None
         self.roll_publisher = None
         self.roll_scope = None
+        self.chest_blocks = {}
 
     def capture_login(self, opcode, data):
         if opcode == CHARACTER_DATA_BEGIN:
@@ -4842,7 +4855,7 @@ class CharacterInventory:
                 if decoded is not None:
                     self.model, self.slots, rolls = decoded
                     if self.roll_publisher is not None:
-                        self.roll_state = InventoryRolls(rolls, None)
+                        self.roll_state = InventoryRolls(rolls, None, {})
             self.login = None
 
     @staticmethod
@@ -4920,6 +4933,7 @@ class CharacterInventory:
                 or self.roll_publisher != scope[3:] or (self.roll_scope is not None and self.roll_scope != scope)
                 or not reports_character(config, me, "equipment_roll_characters")):
             self.roll_state = None
+            self.chest_blocks.clear()
             return
         self.roll_scope = scope
         state = self.roll_state
@@ -4973,6 +4987,137 @@ class CharacterInventory:
             if kept != observed.slots:
                 self.roll_state = state._replace(pet=observed._replace(slots=kept))
             self.add_roll_sources(updates)
+
+    def chest_target(self, me, kind):
+        account = social_int(me.get("account_id"), 1, 2**63 - 1)
+        reporter = (me.get("server"), me.get("name"), account)
+        if (me.get("model") != self.model or not all(reporter)
+                or (self.roll_scope is not None and reporter != self.roll_scope[:3])):
+            return None
+        guild = social_label(me.get("guild")) if kind == "guild" else None
+        if kind != "guild" or guild is not None:
+            return reporter, guild
+
+    @staticmethod
+    def read_native_chest(kind):
+        return optional_read("get_guild_storage" if kind == "guild" else "get_storage")
+
+    def project_chest_rolls(self, me, scope, observed, containers):
+        state = self.roll_state
+        if state is None or self.epoch != game_epoch or self.roll_scope != scope:
+            return
+        chests = state.chests.copy()
+        updates = []
+        for kind, chest in observed.items():
+            if state.chests.get(kind) is not chest:
+                continue
+            if chest.target != self.chest_target(me, kind):
+                chests.pop(kind, None)
+                continue
+            contents = containers.get(kind)
+            if contents is None and chest.empty:
+                # phBot can use an empty list for a visited, completely empty chest.
+                native = self.read_native_chest(kind)
+                if isinstance(native, dict) and native.get("size") == chest.capacity and native.get("items") == []:
+                    contents = {"size": chest.capacity, "items": []}
+                    if kind == "guild" and (gold := social_int(native.get("gold"), 0, 2**53 - 1)) is not None:
+                        contents["gold"] = gold
+                    containers[kind] = contents
+            if contents is None or contents["size"] != chest.capacity:
+                continue
+            if kind == "guild" and chest.empty and not contents["items"]:
+                contents["observed"] = True
+            matches, kept = self.match_rolls(chest.slots, (contents["items"],), True)
+            updates.extend(matches)
+            if kept != chest.slots:
+                chests[kind] = chest._replace(slots=kept)
+        if self.roll_state is state:
+            if chests != state.chests:
+                self.roll_state = state._replace(chests=chests)
+            self.add_roll_sources(updates)
+
+    def close_chests(self):
+        self.chest_blocks.clear()
+        state = self.roll_state
+        if state is not None and any(chest.opened for chest in state.chests.values()):
+            self.roll_state = state._replace(chests={
+                kind: chest._replace(opened=False) for kind, chest in state.chests.items()
+            })
+
+    def capture_chest_roll_frame(self, opcode, data):
+        state = self.roll_state
+        epoch = self.epoch
+        if state is None or epoch != game_epoch or not isinstance(data, (bytes, bytearray)):
+            return
+        kind, phase = CHEST_DATA_OPCODES[opcode]
+        now = time.monotonic()
+        if phase == "begin":
+            self.close_chests()
+            state = self.roll_state
+            if state is None:
+                return
+            if kind in state.chests:
+                self.roll_state = state._replace(chests={key: chest for key, chest in state.chests.items() if key != kind})
+            target = self.chest_target(optional_read("get_character_data") or {}, kind)
+            if target is not None and len(data) == 8 and epoch == game_epoch and self.roll_state is not None:
+                self.chest_blocks[kind] = ChestDataBlock(target, bytearray(), now + CHEST_FRAME_SECONDS)
+            return
+        block = self.chest_blocks.get(kind)
+        if block is None:
+            return
+        if phase == "part" and now <= block.deadline and len(block.data) + len(data) <= 65536:
+            block.data.extend(data)
+            return
+        self.chest_blocks.pop(kind, None)
+        if phase != "end" or data or now > block.deadline:
+            return
+        if self.chest_target(optional_read("get_character_data") or {}, kind) != block.target:
+            return
+        parsed = read_inventory_rolls(block.data, 0, 1)
+        if parsed is not None and parsed[0] == len(block.data) and self.roll_state is state:
+            chest = ChestInventoryRolls(block.target, block.data[0], parsed[1], block.data[1] == 0, True)
+            self.roll_state = state._replace(chests={**state.chests, kind: chest})
+
+    def chest_move(self, data, player, chests):
+        kind, direction = CHEST_MOVES[data[1]]
+        self.chest_blocks.pop(kind, None)
+        chest = chests.get(kind)
+        me = (optional_read("get_character_data") or {}) if chest is not None else {}
+        current = chest is not None and chest.opened and self.chest_target(me, kind) == chest.target
+        slots = chest.slots.copy() if current else {}
+        if direction == "within":
+            exact = len(data) == 6
+            if exact and current:
+                source, destination, amount = struct.unpack_from("<BBH", data, 2)
+                exact = max(source, destination) < chest.capacity
+                if exact:
+                    def native_slots():
+                        native = self.read_native_chest(kind)
+                        return native.get("items") if isinstance(native, dict) else None
+
+                    self.move_slot_rolls(slots, source, destination, amount, native_slots)
+        else:
+            withdraw = direction == "withdraw"
+            player_index, chest_index = (3, 2) if withdraw else (2, 3)
+            player_slot = data[player_index] if len(data) > player_index else None
+            player_roll = player.pop(player_slot, None)
+            if player_slot is None:
+                player.clear()
+            exact = len(data) == 4 and BAG_START <= player_slot < 0xFE
+            if exact and current:
+                chest_slot = data[chest_index]
+                exact = chest_slot < chest.capacity
+                if exact:
+                    chest_roll = slots.pop(chest_slot, None)
+                    if withdraw and chest_roll is not None:
+                        player[player_slot] = chest_roll
+                    elif not withdraw and player_roll is not None:
+                        slots[chest_slot] = player_roll
+        if chest is None:
+            return chests
+        if exact and current:
+            return {**chests, kind: chest._replace(slots=slots, empty=False)}
+        return {key: value for key, value in chests.items() if key != kind}
 
     def capture_pet_roll_frame(self, opcode, data):
         state = self.roll_state
@@ -5106,13 +5251,15 @@ class CharacterInventory:
         state = self.roll_state
         if state is None or self.epoch != game_epoch or not isinstance(data, (bytes, bytearray)):
             return
-        rolls, pet = state.player.copy(), state.pet
+        rolls, pet, chests = state.player.copy(), state.pet, state.chests
         if opcode == 0xB034:
             if len(data) < 2 or data[0] != 1:
                 return
             operation = data[1]
             if operation == 0:
                 self.move_rolls(rolls, data)
+            elif operation in CHEST_MOVES:
+                chests = self.chest_move(data, rolls, chests)
             elif operation in PET_INVENTORY_OPERATIONS:
                 pet = self.pet_inventory_move(data, rolls, pet, pickup, pick_pet)
             elif operation in (PICKUP_TO_BAG, PARTY_PICKUP_TO_BAG):
@@ -5154,6 +5301,8 @@ class CharacterInventory:
             elif operation not in NON_PLAYER_INVENTORY_MOVES:
                 rolls.clear()
                 pet = None
+                chests = {}
+                self.chest_blocks.clear()
         elif opcode == 0x3040 and len(data) == 3:
             rolls.pop(data[0], None)  # Slot and remaining quantity.
         elif opcode == 0xB04C and len(data) >= 2 and data[0] == 1:
@@ -5173,20 +5322,18 @@ class CharacterInventory:
                 rolls = state.player
             if pet == state.pet:
                 pet = state.pet
-            if rolls is not state.player or pet is not state.pet:
-                self.roll_state = InventoryRolls(rolls, pet)
+            if rolls is not state.player or pet is not state.pet or chests != state.chests:
+                self.roll_state = InventoryRolls(rolls, pet, chests)
 
 
 # Successful vSRO 0xB034 operations with exactly one affected player slot.
 INVENTORY_ROLL_MOVE_OFFSETS = {
-    0x02: 2, 0x03: 3,  # Personal chest deposit/withdraw.
     0x07: 2, 0x09: 2, 0x0E: 2, 0x0F: 2,  # Drop, NPC sale, server add/delete.
-    0x1E: 2, 0x1F: 3,  # Guild chest deposit/withdraw.
     0x2F: 2, 0x30: 3,  # Player to/from Job equipment.
 }
 # Own and other inventories can change independently. These operations affect
 # only gold or the chest, pet, specialty bag or Job transport.
-NON_PLAYER_INVENTORY_MOVES = frozenset((0x01, 0x0A, 0x0B, 0x0C, 0x0D, 0x1D, 0x20, 0x21, 0x2C, 0x2E, 0x33))
+NON_PLAYER_INVENTORY_MOVES = frozenset((0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x21, 0x2C, 0x2E, 0x33))
 # Exchange, stall purchase, consignment and alchemy can replace a carried
 # instance without changing the model or enhancement seen by get_inventory.
 INVENTORY_ROLL_BAG_CHANGES = frozenset((0x3087, 0xB0B4, 0xB150, 0xB151, 0xB152, 0xB508, 0xB509, 0xB50A))
@@ -7027,6 +7174,10 @@ def handle_joymax(opcode, data):
         character_inventory.capture_rolls(opcode, data)
     if opcode in (PET_DATA, PET_UPDATE, ENTITY_DESPAWN):
         character_inventory.capture_pet_roll_frame(opcode, data)
+    if opcode in CHEST_DATA_OPCODES:
+        character_inventory.capture_chest_roll_frame(opcode, data)
+    elif opcode == NPC_CLOSE_RESULT and isinstance(data, (bytes, bytearray)) and data[:1] == b"\x01":
+        character_inventory.close_chests()
     frame = active_game_frame
     if opcode in (ENTITY_SPAWN, ENTITY_DESPAWN, ENTITY_GROUP_BEGIN, ENTITY_GROUP_END, ENTITY_GROUP_DATA,
                   ENTITY_MOVE, ENTITY_STOP, ENTITY_STATE, ENTITY_SPEED, ENTITY_RIDE, ENTITY_EQUIP, ENTITY_UNEQUIP):
@@ -7308,6 +7459,7 @@ def teleported():
     shop_purchases.reset()
     exchange_acquisitions.reset()
     nearby_spawns.reset()
+    character_inventory.close_chests()
 
 
 def observed_session_events(scope, at):
@@ -8069,7 +8221,8 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         except (OSError, ValueError):
             # The next report replaces this frame. Inventory can still publish.
             pass
-    identity = (data["server"], data["name"], data.get("game_account_id"), data.get("guild"), config)
+    identity = (data["server"], data["name"], data.get("game_account_id"), data.get("guild"), config,
+                data.get("game_session"), scope[-1])
     now = time.monotonic()
     prior = {}
     if last_containers and last_containers[0] == identity and now < last_containers[1]:
@@ -8102,9 +8255,9 @@ def publish(config, data, containers, nearby=None, protection=None, log_source=N
         # Large storage snapshots travel separately from the time-sensitive roster.
         if len(json.dumps(changed, ensure_ascii=False).encode("utf-8")) > 900_000:
             for kind, value in changed.items():
-                post(config, dict(envelope, containers={kind:value}), "containers")
+                post(config, dict(envelope, containers={kind:value}), "containers", expected_credential=scope[-1])
         else:
-            post(config, dict(envelope, containers=changed), "containers")
+            post(config, dict(envelope, containers=changed), "containers", expected_credential=scope[-1])
     except (OSError, ValueError):
         last_containers = None
         return
@@ -10723,6 +10876,7 @@ def event_loop():
                     if roll_state is not None:
                         character_inventory.project_pickup_pet_rolls(session[0], roll_state.pet, pets,
                                                                     containers.get("pickup_pet"))
+                        character_inventory.project_chest_rolls(me, session[0], roll_state.chests, containers)
                     if party_loot_enabled(active_config, me, locale):
                         payload["party_loot_observation"] = True
                     if item_watch_enabled(active_config, me, locale):

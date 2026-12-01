@@ -2979,6 +2979,104 @@ class PublisherTests(unittest.TestCase):
             plugin.disconnected()
             self.assertEqual(roll_views(), ({}, {}))
 
+    def test_chest_rolls_require_complete_scoped_frames_and_current_open_chest_for_transfers(self):
+        plugin = self.plugin
+        me = {**plugin.get_character_data(), "model": 1907, "guild": "Native guild", "locale": plugin.VSRO}
+        plugin.get_character_data.return_value = me
+        scope = plugin.event_scope(self.config, "Legion", "Blade", 17)
+        gear = {"model": 731, "name": "Native weapon", "quantity": 1, "plus": 7}
+        bag = [None] * 16
+        bag[13] = gear
+        plugin.get_inventory.return_value = {"items": bag, "size": len(bag)}
+        plugin.get_storage.return_value = None
+        guild = {"size": 4, "items": [], "gold": 17}
+        native = plugin.character_inventory
+        catalog = {731: {**gear, "tid1": 1, "tid2": 6, "max_stack": 1}}
+
+        def item(variance):
+            return struct.pack("<IIBQI", 0, gear["model"], gear["plus"], variance, 92) + b"\0\x01\0\x02\0"
+
+        def inventory(size, *rows):
+            return bytes((size, len(rows))) + b"".join(bytes((slot,)) + item(value) for slot, value in rows)
+
+        def receive_chest(begin, part, end, body):
+            plugin.handle_joymax(begin, bytes(8))
+            plugin.handle_joymax(part, body[:7])
+            plugin.handle_joymax(part, body[7:])
+            plugin.handle_joymax(end, b"")
+
+        def views():
+            state = native.roll_state
+            rows = plugin.carried_items(bag, len(bag))
+            containers = plugin.collect_containers(me, bag, plugin.get_storage(), {}, None, None)
+            native.project_rolls(self.config, me, scope, plugin.VSRO, state.player, rows, complete=True)
+            native.project_chest_rolls(me, scope, state.chests, containers)
+            return rows, containers
+
+        def variances(rows):
+            return {row["slot"]: row["roll_source"]["variance"] for row in rows if "roll_source" in row}
+
+        with patch.object(plugin.phBot, "get_locale", return_value=plugin.VSRO, create=True), \
+             patch.object(plugin.phBot, "get_guild_storage", return_value=guild, create=True), \
+             patch.object(plugin.phBot, "get_item", side_effect=catalog.get, create=True):
+            plugin.joined_game()
+            login = bytes(4) + struct.pack("<I", me["model"]) + bytes(52) + inventory(16, (13, 11)) + b"\x05\0\0"
+            plugin.handle_joymax(plugin.CHARACTER_DATA_BEGIN, b"")
+            plugin.handle_joymax(plugin.CHARACTER_DATA_PART, login)
+            plugin.handle_joymax(plugin.CHARACTER_DATA_END, b"")
+            rows, frames = views()
+            self.assertEqual(variances(rows), {13: 11})
+            self.assertIsNone(frames["storage"])
+            self.assertIsNone(frames["guild"])
+
+            storage_slots = [{}, gear, gear, None]
+            plugin.get_storage.return_value = {"size": 4, "items": storage_slots}
+            receive_chest(0x3047, 0x3049, 0x3048, inventory(4, (1, 5), (2, 9)))
+            self.assertEqual(variances(views()[1]["storage"]["items"]), {1: 5, 2: 9})
+            plugin.handle_joymax(0xB034, struct.pack("<BBBBH", 1, 0x01, 1, 2, 1))
+            self.assertEqual(variances(views()[1]["storage"]["items"]), {1: 9, 2: 5})
+            plugin.handle_joymax(0xB034, bytes((1, 0x03, 1, 14)))
+            bag[14], storage_slots[1] = gear, None
+            plugin.handle_joymax(0xB034, bytes((1, 0x02, 13, 3)))
+            storage_slots[3], bag[13] = gear, None
+            rows, frames = views()
+            self.assertEqual(variances(rows), {14: 9})
+            self.assertEqual(variances(frames["storage"]["items"]), {2: 5, 3: 11})
+            plugin.handle_joymax(0xB034, bytes((1, 0x02, 14, 0, 255)))
+            rows, frames = views()
+            self.assertEqual(variances(rows), {})
+            self.assertEqual(variances(frames["storage"]["items"]), {})
+
+            plugin.handle_joymax(0x3047, bytes(8))
+            plugin.handle_joymax(0x3049, inventory(4, (2, 23)))
+            receive_chest(0x3253, 0x3255, 0x3254, inventory(4))
+            plugin.handle_joymax(0x3048, b"")
+            _, frames = views()
+            self.assertEqual(variances(frames["storage"]["items"]), {})
+            self.assertEqual(frames["guild"], {"size": 4, "items": [], "gold": 17, "observed": True})
+
+            plugin.handle_joymax(0xB034, b"\x01\x06\x0d" + item(19))
+            bag[13] = gear
+            plugin.handle_joymax(0xB034, bytes((1, 0x1E, 13, 2)))
+            bag[13], guild["items"] = None, [None, None, gear, None]
+            self.assertEqual(variances(views()[1]["guild"]["items"]), {2: 19})
+            plugin.handle_joymax(plugin.NPC_CLOSE_RESULT, b"\x01")
+            self.assertEqual(variances(views()[1]["guild"]["items"]), {2: 19})
+            plugin.handle_joymax(0xB034, bytes((1, 0x1F, 2, 13)))
+            bag[13], guild["items"][2] = gear, None
+            self.assertEqual(variances(views()[0]), {})
+
+            guild["items"][2] = gear
+            plugin.handle_joymax(0x3253, bytes(8))
+            plugin.handle_joymax(0x3255, inventory(4, (2, 27)))
+            me["guild"] = "New native guild"
+            plugin.handle_joymax(0x3254, b"")
+            self.assertEqual(variances(views()[1]["guild"]["items"]), {})
+            receive_chest(0x3253, 0x3255, 0x3254, inventory(4, (2, 31)))
+            plugin.handle_joymax(0xB034, bytes((1, 0x1F, 2, 13)))
+            guild["items"][2] = None
+            self.assertEqual(variances(views()[0]), {13: 31})
+
     def test_party_loot_selects_one_witness_and_resolves_native_recipient_and_item(self):
         plugin = self.plugin
         blade = {"server": "Legion", "name": "Blade"}
@@ -7117,8 +7215,11 @@ class PublisherTests(unittest.TestCase):
             self.plugin.publish(self.config, report, changed)
             clock.return_value = 401
             self.plugin.publish(self.config, report, changed)
-            uploads = [call.args[1]["containers"] for call in post.call_args_list if len(call.args)==3]
-            self.assertEqual(uploads, [captured, {"pickup_pet":None}, changed])
+            uploads = [call for call in post.call_args_list if call.args[2:3] == ("containers",)]
+            self.assertEqual([call.args[1]["containers"] for call in uploads],
+                             [captured, {"pickup_pet":None}, changed])
+            self.assertTrue(all(call.kwargs["expected_credential"] == hashlib.sha256(self.token.encode()).digest()
+                                for call in uploads))
 
     def test_job_equipment_marks_only_a_confirmed_vsro_slot(self):
         slots = self.plugin.get_inventory.return_value["items"]

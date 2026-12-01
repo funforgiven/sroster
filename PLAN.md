@@ -609,7 +609,13 @@ The written regressions cover the login stream, a same-model and same-plus swap,
 
 The publisher now reads the vSRO pickup pet's exact native inventory records on summon and on a qualified update. phBot's summoned-pet IDs, models and types bind those records to the current owner's pet. Native pickups and slot moves preserve the per-instance variance from the pet through both directions of player-bag transfer. The existing private Pet inventory, card and search projections expose the same decoded percentages as carried gear. [Pickup pet source and API](docs/api.md#pickup-pet-equipment-rolls)
 
-In the final pass, compare pre-existing items after summon, an automatic pickup and both transfer directions on the Blade. Exercise same-model items, empty-slot encodings, malformed suffixes, native resize, another summoned pet type, removal and a new summon using the same entity ID. Confirm the installed phBot callback timing, the regular Pet refresh, the fast carried refresh and friend grant revocation. Storage, transport and guild transfers still need their own native instance sources.
+In the final pass, compare pre-existing items after summon, an automatic pickup and both transfer directions on the Blade. Exercise same-model items, empty-slot encodings, malformed suffixes, native resize, another summoned pet type, removal and a new summon using the same entity ID. Confirm the installed phBot callback timing, the regular Pet refresh, the fast carried refresh and friend grant revocation.
+
+#### Rolled stat percentages in personal and guild storage — 2026-12-02
+
+The vSRO client supplies a balance header and a complete split inventory for each chest. Sroster qualifies those packets against the reporter, account and, for guild storage, current native guild name. Only matching phBot slot observations receive percentages. Native same-chest moves, deposits, and withdrawals can transfer that instance evidence while the chest is open. The current private projections, including guild history, use the same decoded percentages as the carried bag. [Storage source and API](docs/api.md#personal-and-guild-storage-equipment-rolls)
+
+In the final pass, compare first unopened, empty and populated chests; move two identical models with different rolls; deposit and withdraw through both chests; and check closing, teleporting, switching guilds and switching publishers. Verify the installed phBot client's begin and final packet widths and callback ordering. Exercise a cancelled or incomplete frame, permission revocation, empty guild history, old publisher behavior, and the carried card after withdrawal. Transport still needs native instance tracking.
 
 #### Responsive dashboard navigation — 2026-12-01
 

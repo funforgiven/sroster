@@ -22,6 +22,10 @@ async fn guild_evidence_tracks_stock_observers_and_current_character_grants() {
         db.execute("UPDATE sroster_character SET latest=?1,reported_at=?2 WHERE id=1",params![json!({"level":10,"guild":"Birch"}).to_string(),now])?;
         db.execute("INSERT INTO sroster_character(id,name,server,reported_at,received_at,latest,xp_samples,owner_id,installation_id)
                     SELECT 2,'Bard',server,reported_at,received_at,latest,xp_samples,owner_id,installation_id FROM sroster_character WHERE id=1",[])?;
+        db.execute("INSERT INTO sroster_gameaccount(owner_id,server,number) VALUES(1,'Legion',77)", [])?;
+        db.execute("UPDATE sroster_character SET account_id=last_insert_rowid() WHERE id=1", [])?;
+        db.execute("INSERT INTO social_frames(character,installation,account,session,guild)
+                    SELECT id,installation_id,account_id,?1,'Birch' FROM sroster_character WHERE id=1", ["a".repeat(32)])?;
         Ok(())
     }).await.unwrap();
     let send = async |id: i64, name: &str, delta: i64, store: Value| {
@@ -57,7 +61,10 @@ async fn guild_evidence_tracks_stock_observers_and_current_character_grants() {
     assert_eq!(send(1, "Blade", 0, unknown.clone()).await, 204);
     assert_eq!(read(&owner, "").await.1["guilds"], json!([]));
     assert_eq!(read("", "").await.0, 401);
-    let populated = json!({"size":4,"items":[{"slot":1,"name":"Willow","quantity":4}],"gold":42,"observed":true});
+    let populated = json!({"size":4,"items":[
+        {"slot":1,"name":"Willow","quantity":4},
+        {"slot":2,"name":"Shield","quantity":1,"model":41,"plus":7,"roll_source":{"family":4,"variance":31 << 15}}
+    ],"gold":42,"observed":true});
     assert_eq!(send(1, "Blade", 1, populated.clone()).await, 204);
     assert_eq!(
         send(
@@ -78,6 +85,9 @@ async fn guild_evidence_tracks_stock_observers_and_current_character_grants() {
     assert_eq!(group["observers"][1]["character"], "Blade");
     assert_eq!(group["observers"][1]["contents"]["gold"], 42);
     assert!(group["observers"][1]["contents"].get("observed").is_none());
+    let shield = &group["observers"][1]["contents"]["items"][1];
+    assert_eq!(shield["stat_rolls"]["block_rate"], 100);
+    assert!(shield.get("roll_source").is_none());
     let friend_view = read(&friend, "").await.1;
     assert_eq!(
         friend_view["guilds"][0]["observers"]
