@@ -115,7 +115,7 @@ session_event_scope = None
 session_events = {}
 item_models = {}
 item_rarity_cache = None
-spawn_buff_layout_cache = None
+spawn_layout_cache = None
 WEAPONS = {
     "EU_SWORD": "Warrior",
     "EU_TSWORD": "Warrior",
@@ -2131,51 +2131,87 @@ def read_skill_groups(db, learned):
     return kinds
 
 
-def read_spawn_buff_layouts(config, server):
-    global spawn_buff_layout_cache
-    if not config.get("mastery_catalogs"):
+def spawn_skill_layouts(db):
+    columns = list(db.execute("PRAGMA table_info(skills)"))
+    if ([column[1] for column in columns if column[5]] != ["id"]
+            or not {"servername", "attributes"} <= {column[1] for column in columns}):
         return {}
+    layouts = {}
+    for index, (skill_id, code, attributes) in enumerate(db.execute(
+        "SELECT id,servername,attributes FROM skills LIMIT 65537"
+    )):
+        if index == 65536:
+            return {}
+        if (social_int(skill_id, 1, 2**32 - 1) is None or not valid_label(code, 128)
+                or not isinstance(attributes, str) or len(attributes) > 4096
+                or not re.fullmatch(r"[0-9]+(?:,[0-9]+)*", attributes)):
+            continue
+        # Native atfe (auto transfer effect) adds the spawn's creator flag.
+        layouts[skill_id] = (code, "1701213281" in attributes.split(","))
+    return layouts if any(creator for _, creator in layouts.values()) else {}
+
+
+def spawn_npc_layouts(db):
+    columns = list(db.execute("PRAGMA table_info(monsters)"))
+    if ([column[1] for column in columns if column[5]] != ["id"]
+            or not {"servername", "tid1", "tid2", "tid3"} <= {column[1] for column in columns}):
+        return {}
+    layouts = {}
+    rows = db.execute(
+        "SELECT id,servername,tid2,tid3 FROM monsters WHERE tid1=2"
+        " AND ((tid2=1 AND tid3 IN (1,2,3,4,5)) OR (tid2=2 AND tid3 IN (0,1))) LIMIT 65537"
+    )
+    for index, (model, code, kind, subtype) in enumerate(rows):
+        if index == 65536:
+            return {}
+        if (social_int(model, 1, 2**32 - 1) is not None and valid_label(code, 128)
+                and type(kind) is int and type(subtype) is int):
+            layouts[model] = (code, (kind, subtype))
+    return layouts
+
+
+def spawn_portal_models(db):
+    if "model" not in {row[1] for row in db.execute("PRAGMA table_info(teleport)")}:
+        return set()
+    models = set()
+    for index, (model,) in enumerate(db.execute("SELECT DISTINCT model FROM teleport LIMIT 16385")):
+        if index == 16384:
+            return set()
+        if social_int(model, 1, 2**32 - 1) is not None:
+            models.add(model)
+    return models
+
+
+def read_spawn_layouts(config, server):
+    global spawn_layout_cache
+    unavailable = {}, {}, set()
+    if not config.get("mastery_catalogs"):
+        return unavailable
     try:
         import sqlite3
     except ImportError:
-        return {}
+        return unavailable
     try:
         path = native_catalog_path(config, "mastery_catalogs", server)
         if path is None:
-            return {}
+            return unavailable
         before = path.stat()
         signature = (server, path, before.st_ino, before.st_mtime_ns, before.st_size)
-        if spawn_buff_layout_cache is not None and spawn_buff_layout_cache[0] == signature:
-            return spawn_buff_layout_cache[1]
+        if spawn_layout_cache is not None and spawn_layout_cache[0] == signature:
+            return spawn_layout_cache[1]
         db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
-        layouts = {}
         try:
-            columns = list(db.execute("PRAGMA table_info(skills)"))
-            if ([column[1] for column in columns if column[5]] != ["id"]
-                    or not {"servername", "attributes"} <= {column[1] for column in columns}):
-                return {}
-            for index, (skill_id, code, attributes) in enumerate(db.execute(
-                "SELECT id,servername,attributes FROM skills LIMIT 65537"
-            )):
-                if index == 65536:
-                    return {}
-                if (social_int(skill_id, 1, 2**32 - 1) is None or not valid_label(code, 128)
-                        or not isinstance(attributes, str) or len(attributes) > 4096
-                        or not re.fullmatch(r"[0-9]+(?:,[0-9]+)*", attributes)):
-                    continue
-                # Native atfe (auto transfer effect) adds the spawn's creator flag.
-                layouts[skill_id] = (code, "1701213281" in attributes.split(","))
+            db.execute("BEGIN")
+            layouts = spawn_skill_layouts(db), spawn_npc_layouts(db), spawn_portal_models(db)
         finally:
             db.close()
         after = path.stat()
         if (after.st_ino, after.st_mtime_ns, after.st_size) != signature[2:]:
-            return {}
-        if not any(creator for _, creator in layouts.values()):
-            layouts.clear()  # Require evidence that this catalog includes the native atfe tag.
-        spawn_buff_layout_cache = signature, layouts
+            return unavailable
+        spawn_layout_cache = signature, layouts
         return layouts
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
-        return {}
+        return unavailable
 
 
 def read_mastery_catalog(config, server, ids, native_skills):
@@ -5162,16 +5198,67 @@ def read_spawn_move(data):
         return None
 
 
-def read_actor_spawn(data, offset, now, buff_uses_creator):
+def skip_npc_spawn(reader, now, buff_uses_creator, layout):
+    kind, subtype = layout
+    uid, _ = spawn_motion(reader, now, buff_uses_creator)
+    flags, = reader.unpack("B")
+    # Monsters use the qualified 0/2 interaction forms before their rarity byte.
+    if flags & ~(2 if kind == 1 else 7):
+        raise ValueError("Unsupported NPC spawn flags")
+    if flags & 1:
+        reader.text()
+    if flags & 2:
+        count, = reader.unpack("B")
+        reader.take(count)
+    if flags & 4:
+        reader.take(5)
+    if kind == 1:
+        reader.take(2 if subtype in (2, 3) else 1)  # Rarity and optional job appearance.
+    return uid
+
+
+def skip_drop_spawn(reader, model):
+    item = spawn_catalog(game_epoch, "get_item", model)
+    kind = social_int(item.get("tid1"), 1, 3) if isinstance(item, dict) else None
+    if kind is None or not valid_label(item.get("servername"), 128):
+        raise ValueError("Unknown drop model")
+    if kind == 1:
+        reader.take(1)  # Enhancement.
+    elif kind == 3:
+        family = social_int(item.get("tid2"), 0, 255)
+        subtype = social_int(item.get("tid3"), 0, 255)
+        if family is None or subtype is None:
+            raise ValueError("Unknown drop layout")
+        if (family, subtype) == (5, 0):
+            reader.take(4)  # Gold amount.
+        elif family in (8, 9):
+            reader.text()  # Trade or quest owner's name.
+    uid, region, x, height, y, _, has_owner = reader.unpack("IHfffHB")
+    if not uid or not region or has_owner not in (0, 1) or not all(map(math.isfinite, (x, height, y))):
+        raise ValueError("Invalid drop spawn header")
+    if has_owner:
+        reader.take(4)  # Owner's native join ID.
+    reader.take(1)  # Rarity.
+    return uid
+
+
+def read_spawn_record(data, offset, now, observer, *, group=False):
     reader = PlayerSpawnReader(data, offset)
     try:
         model, = reader.unpack("I")
-        native = spawn_catalog(game_epoch, "get_monster", model) if model else None
+        if not model:
+            return None
+        native = spawn_catalog(game_epoch, "get_monster", model)
+        if native is None and group:
+            if observer.is_portal_model(model):
+                return None  # A native portal model can also resolve as an item.
+            uid = skip_drop_spawn(reader, model)
+            return reader.offset, uid, None, None
         code = native.get("servername") if isinstance(native, dict) else None
         if not isinstance(code, str):
             return None
         if code.startswith(("COS_C_", "COS_T_")):
-            uid, motion = spawn_motion(reader, now, buff_uses_creator)
+            uid, motion = spawn_motion(reader, now, observer.buff_uses_creator)
             flags, = reader.unpack("B")
             if flags & ~3:
                 return None  # The qualified ride and transport forms use two tail flags.
@@ -5185,13 +5272,17 @@ def read_actor_spawn(data, offset, now, buff_uses_creator):
                 reader.take(6)  # Owner job and PvP state, then owner UID.
             return reader.offset, uid, None, motion
         if not code.startswith(PLAYER_MODELS):
-            return None
+            layout = observer.npc_layout(model, code) if group else None
+            if layout is None:
+                return None
+            uid = skip_npc_spawn(reader, now, observer.buff_uses_creator, layout)
+            return reader.offset, uid, None, None
         reader.take(4)  # Scale, title, cape and automatic EXP investment.
         gear, in_job = reader.gear()
         avatars, _ = reader.gear(avatars=True)
         if reader.unpack("B")[0]:
             return None  # Mask-dependent bodies have a different layout.
-        uid, motion = spawn_motion(reader, now, buff_uses_creator)
+        uid, motion = spawn_motion(reader, now, observer.buff_uses_creator)
         name = social_label(reader.text(decode=True))
         _, _, _, riding, _ = reader.unpack("BBBBB")
         mount = reader.unpack("I")[0] if riding == 1 else None
@@ -5225,7 +5316,7 @@ class NearbySpawns:
         self.clear_observations()
 
     def clear_observations(self):
-        self.buff_layouts = None
+        self.spawn_layouts = None
         self.players = {}
         self.player_motion = {}
         self.vehicle_motion = {}
@@ -5240,17 +5331,31 @@ class NearbySpawns:
         if not self.characters:
             self.reporter = None
             self.clear_observations()
-        elif self.reporter is not None and self.buff_layouts is not None:
-            self.buff_layouts = read_spawn_buff_layouts(self.config, self.reporter[0])
+        elif self.reporter is not None and self.spawn_layouts is not None:
+            self.spawn_layouts = read_spawn_layouts(self.config, self.reporter[0])
+
+    def native_layouts(self):
+        if self.spawn_layouts is None:
+            self.spawn_layouts = read_spawn_layouts(self.config, self.reporter[0])
+        return self.spawn_layouts
 
     def buff_uses_creator(self, skill):
-        if self.buff_layouts is None:
-            self.buff_layouts = read_spawn_buff_layouts(self.config, self.reporter[0])
-        layout = self.buff_layouts.get(skill)
+        skills, _, _ = self.native_layouts()
+        layout = skills.get(skill)
         if layout is not None:
             native = spawn_catalog(game_epoch, "get_skill", skill)
             if isinstance(native, dict) and native.get("servername") == layout[0]:
                 return layout[1]
+
+    def npc_layout(self, model, code):
+        _, npcs, _ = self.native_layouts()
+        layout = npcs.get(model)
+        if layout is not None and layout[0] == code:
+            return layout[1]
+
+    def is_portal_model(self, model):
+        _, _, portals = self.native_layouts()
+        return model in portals
 
     def target(self, me):
         if me.get("server") and me.get("name") and matches(self.characters, me) and native_pick_locale(me) == VSRO:
@@ -5427,7 +5532,7 @@ class NearbySpawns:
         if self.reporter is None:
             return
         if opcode == ENTITY_SPAWN:
-            result = read_actor_spawn(data, 0, time.monotonic(), self.buff_uses_creator)
+            result = read_spawn_record(data, 0, time.monotonic(), self)
             if result and result[0] + 1 == len(data) and data[-1] not in (5, 6):
                 self.remember(*result[1:])
         elif opcode == ENTITY_DESPAWN and len(data) == 4:
@@ -5466,7 +5571,7 @@ class NearbySpawns:
         for _ in range(count):
             if offset == len(data):
                 return
-            result = read_actor_spawn(data, offset, now, self.buff_uses_creator)
+            result = read_spawn_record(data, offset, now, self, group=True)
             if result is None:
                 # Keep supported leading records. An unknown actor's width
                 # cannot be used to find the next record.
@@ -5479,7 +5584,8 @@ class NearbySpawns:
             if offset != len(data):
                 return
         for uid, (player, motion) in actors.items():
-            self.remember(uid, player, motion)
+            if motion is not None:
+                self.remember(uid, player, motion)
 
 
 nearby_spawns = NearbySpawns()

@@ -539,6 +539,100 @@ class PublisherTests(unittest.TestCase):
             plugin.handle_joymax(0x3015, player(49, "Without buffs") + b"\x04")
             self.assertEqual(visible(), names | {"Known prefix", "Without buffs"})
 
+    def test_nearby_spawn_groups_continue_past_native_npcs_monsters_and_drops(self):
+        plugin = self.plugin
+        region = (93 << 8) | 135
+        me = dict(plugin.get_character_data(), locale=plugin.VSRO, region=region, x=0, y=192)
+        plugin.get_character_data.return_value = me
+        plugin.get_party.return_value = {}
+        config = {**self.config, "nearby_spawn_characters": [{"server": "Legion", "name": "Blade"}],
+                  "mastery_catalogs": {"Legion": "Legion.db3"}}
+        config_dir, data_dir = self.root / "Config", self.root / "Data"
+        config_dir.mkdir()
+        data_dir.mkdir()
+        with closing(sqlite3.connect(data_dir / "Legion.db3")) as db:
+            db.executescript("""
+                CREATE TABLE monsters(id INTEGER PRIMARY KEY, servername TEXT, tid1 INTEGER, tid2 INTEGER, tid3 INTEGER);
+                INSERT INTO monsters VALUES(9001, 'NPC_SKILLED_FIXTURE', 2, 2, 0),
+                    (9002, 'MOB_FIELD_FIXTURE', 2, 1, 1), (9003, 'MOB_JOB_FIXTURE', 2, 1, 3),
+                    (9004, 'STRUCTURE_GATE_PULLEY_FIXTURE', 2, 2, 1),
+                    (9005, 'NPC_UNSUPPORTED_FIXTURE', 2, 3, 7), (9006, 'NPC_WRONG_CODE', 2, 2, 0);
+                CREATE TABLE teleport(model INTEGER);
+                INSERT INTO teleport VALUES(1005);
+            """)
+
+        def text(value):
+            encoded = value.encode("ascii")
+            return struct.pack("<H", len(encoded)) + encoded
+
+        def position(uid):
+            return struct.pack("<IHfffH", uid, region, 100, 0, 180, 0)
+
+        def motion(uid):
+            return position(uid) + struct.pack("<BBBHIfffB", 0, 1, 0, 0, 1, 40, 60, 100, 0)
+
+        def npc(model, uid, tail):
+            return struct.pack("<I", model) + motion(uid) + tail
+
+        def player(uid, name):
+            return (struct.pack("<I", 960001) + bytes((0, 0, 0, 0, 90, 0, 5, 0, 0))
+                    + motion(uid) + text(name) + bytes(8 + 2 + 4 + 2 + 14 + 2))
+
+        def drop(model, uid, prefix, ownership):
+            return struct.pack("<I", model) + prefix + position(uid) + ownership + b"\x01"
+
+        def group(*records):
+            plugin.handle_joymax(0x3017, struct.pack("<BH", 1, len(records)))
+            data = b"".join(records)
+            for offset in range(0, len(data), 27):
+                plugin.handle_joymax(0x3019, data[offset:offset + 27])
+            plugin.handle_joymax(0x3018, b"")
+
+        def assert_visible(names):
+            social, layers = {}, {}
+            plugin.collect(me, nearby=layers, social=social, publisher_config=config)
+            self.assertEqual(social["players"]["source"], "spawns")
+            self.assertEqual({row["name"] for row in social["players"]["rows"]}, names)
+            self.assertEqual({pin["name"] for pin in layers["players"]}, names)
+            self.assertFalse(plugin.nearby_spawns.vehicle_motion)
+
+        codes = {9001: "NPC_SKILLED_FIXTURE", 9002: "MOB_FIELD_FIXTURE", 9003: "MOB_JOB_FIXTURE",
+                 9004: "STRUCTURE_GATE_PULLEY_FIXTURE", 9005: "NPC_UNSUPPORTED_FIXTURE",
+                 9006: "NPC_OTHER_CODE", 960001: "CHAR_CH_WOMAN_FIXTURE"}
+        bodies = {model: {"servername": code} for model, code in codes.items()}
+        items = {model: {"servername": f"ITEM_FIXTURE_{model}", "tid1": kind, "tid2": family, "tid3": subtype}
+                 for model, kind, family, subtype in ((1, 3, 5, 0), (1001, 1, 6, 1), (1002, 3, 8, 1),
+                                                      (1003, 3, 9, 0), (1004, 3, 1, 0), (1005, 3, 9, 0),
+                                                      (9005, 2, 5, 0))}
+        with patch.object(plugin, "CONFIG", config_dir / "Sroster.json"), \
+             patch.object(plugin.phBot, "get_monster", side_effect=bodies.get, create=True), \
+             patch.object(plugin.phBot, "get_item", side_effect=items.get, create=True):
+            plugin.CONFIG.write_text(json.dumps(config))
+            town = npc(9001, 201, b"\x07" + text("Local NPC") + b"\x02\x03\x11" + bytes(5))
+            guardian = npc(9004, 202, b"\x00")
+            wolf = npc(9002, 203, b"\x00\x08")
+            job = npc(9003, 204, b"\x02\x01\x11\x03\x12")
+            gold = drop(1, 301, struct.pack("<I", 1200), b"\x00")
+            gear = drop(1001, 302, b"\x04", b"\x01" + struct.pack("<I", 512))
+            trade = drop(1002, 303, text("Trade owner"), b"\x00")
+            quest = drop(1003, 304, text("Quest owner"), b"\x00")
+            potion = drop(1004, 305, b"", b"\x00")
+            group(town, guardian, player(41, "In town"), wolf, job, gold, gear, trade, quest, potion,
+                  player(42, "In field"))
+            names = {"In town", "In field"}
+            assert_visible(names)
+
+            for row in (drop(9005, 205, b"", b"\x00"), npc(9006, 206, b"\x00"), npc(9002, 207, b"\x08"),
+                        drop(1, 306, struct.pack("<I", 500), b"\x02"), drop(1005, 307, text("Owner"), b"\x00")):
+                group(player(43, "Known prefix"), row, player(44, "Past unsupported record"))
+            assert_visible(names | {"Known prefix"})
+
+            config["mastery_catalogs"] = {"Other server": "Legion.db3"}
+            assert_visible(names | {"Known prefix"})
+            group(town, player(45, "Unqualified NPC"))
+            group(potion, player(46, "Item classification only"))
+            assert_visible(names | {"Known prefix", "Item classification only"})
+
     def test_academy_notice_follows_the_current_camp_and_exact_native_text(self):
         plugin = self.plugin
         me = dict(plugin.get_character_data(), locale=plugin.VSRO, guild="")
