@@ -95,6 +95,7 @@ async fn main() -> anyhow::Result<()> {
     }
     state.feedback = feedback::Config::configured()?;
     state.terrain = map::terrain::Terrain::configured()?;
+    state.monster_spawns = map::spawn_catalog::Catalog::configured()?;
     state.job_routes = map::native::job::Planner::configured()?;
     state.item_art = item_cards::art::Art::configured()?;
     if state.feedback.notices_enabled() {

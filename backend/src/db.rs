@@ -23,6 +23,7 @@ pub struct App {
     pub(crate) push: Option<Arc<crate::alerts::push::Push>>,
     pub(crate) feedback: crate::feedback::Config,
     pub(crate) terrain: Option<Arc<crate::map::terrain::Terrain>>,
+    pub(crate) monster_spawns: Option<Arc<crate::map::spawn_catalog::Catalog>>,
     pub(crate) job_routes: Option<Arc<crate::map::native::job::Planner>>,
     pub(crate) item_art: Option<Arc<crate::item_cards::art::Art>>,
     pub(crate) recipient_email_key: Option<Arc<ring::hmac::Key>>,
@@ -338,6 +339,7 @@ impl App {
             push: None,
             feedback: Default::default(),
             terrain: None,
+            monster_spawns: None,
             job_routes: None,
             item_art: None,
             recipient_email_key: std::env::var("SROSTER_OIDC_CLIENT_SECRET").ok()

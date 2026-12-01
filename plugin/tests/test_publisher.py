@@ -248,6 +248,14 @@ class PublisherTests(unittest.TestCase):
         for ratio in (True, -1, 101, float("nan"), "0.5", None):
             self.assertNotIn("exp_ratio", self.plugin.collect(dict(me, exp_ratio=ratio)))
 
+    def test_game_locale_uses_a_native_byte_with_a_documented_fallback(self):
+        me = self.plugin.get_character_data.return_value
+        with patch.object(self.plugin.phBot, "get_locale", create=True, return_value=22) as get_locale:
+            self.assertEqual(self.plugin.collect(dict(me, locale=18))["game_locale"], 18)
+            self.assertEqual(self.plugin.collect(dict(me, locale=True))["game_locale"], 22)
+            get_locale.return_value = 256
+            self.assertNotIn("game_locale", self.plugin.collect(dict(me, locale=None)))
+
     def test_gold_per_loop_uses_only_an_exact_native_integer(self):
         me = {**self.plugin.get_character_data.return_value, "gold": 8950}
         self.assertNotIn("gold_per_loop", self.plugin.collect(me))

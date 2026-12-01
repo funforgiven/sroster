@@ -50,8 +50,23 @@ pub(crate) fn prune(db: &Connection, now: i64) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Source {
+    #[default]
+    Sightings,
+    Spawns,
+    Preferred,
+}
+
 #[derive(Deserialize)]
-pub struct Filter { level: u8, model: Option<u32>, offset: Option<u32> }
+pub struct Filter {
+    level: u8,
+    model: Option<u32>,
+    offset: Option<u32>,
+    #[serde(default)]
+    source: Source,
+}
 
 #[derive(Serialize)]
 struct Species {
@@ -81,6 +96,18 @@ impl HeightKey {
     }
 }
 
+fn response(filter: Filter, source: Source, spawn_catalog: bool, available: bool,
+    monsters: impl Serialize, mut areas: Vec<Value>,
+) -> Json<Value> {
+    let offset = filter.offset.unwrap_or_default();
+    let previous_offset = (offset > 0).then_some(offset.saturating_sub(PAGE_SIZE));
+    let next_offset = (areas.len() > PAGE_SIZE as usize).then_some(offset + PAGE_SIZE);
+    areas.truncate(PAGE_SIZE as usize);
+    Json(json!({"status":if available { "ready" } else { "unavailable" },
+        "level":filter.level,"model":filter.model,"source":source,"spawn_catalog":spawn_catalog,
+        "monsters":monsters,"areas":areas,"previous_offset":previous_offset,"next_offset":next_offset}))
+}
+
 pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap, Query(filter): Query<Filter>) -> Result<Json<Value>> {
     let viewer = auth::user(&app, &headers).await?.id;
     let offset = filter.offset.unwrap_or_default();
@@ -90,12 +117,21 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid monster level or model."));
     }
     let terrain = app.terrain.clone();
+    let spawn_data = app.monster_spawns.clone();
     app.db(move |db| {
         let tx = db.transaction()?;
-        let (owner, server): (i64, String) = tx.query_row(
-            &format!("SELECT c.owner_id,c.server FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
-            params![viewer,id], |r| Ok((r.get(0)?, r.get(1)?)),
+        let (owner, server, locale): (i64, String, Option<u8>) = tx.query_row(
+            &format!("SELECT c.owner_id,c.server,json_extract(c.latest,'$.game_locale')
+                FROM sroster_character c WHERE c.id=?2 AND {VISIBLE}"),
+            params![viewer,id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
+        let catalog = spawn_data.as_deref().filter(|catalog| catalog.matches(&server, locale));
+        if filter.source == Source::Spawns || filter.source == Source::Preferred && catalog.is_some() {
+            let (monsters, areas) = catalog.map(|catalog| catalog.browse(
+                &server, filter.level, filter.model, offset, PAGE_SIZE, terrain.as_deref(),
+            )).unwrap_or_default();
+            return Ok(response(filter, Source::Spawns, catalog.is_some(), catalog.is_some(), monsters, areas));
+        }
         let scoped = format!("WITH scoped AS (
             SELECT c.id,c.installation_id,c.account_id,c.reported_at FROM sroster_character c
             JOIN sroster_installation i ON i.id=c.installation_id AND i.revoked_at IS NULL
@@ -140,11 +176,6 @@ pub async fn get(State(app): State<App>, Path(id): Path<i64>, headers: HeaderMap
         let mut monsters: Vec<_> = species.into_values().collect();
         monsters.sort_by_cached_key(|row| (row.name.to_ascii_lowercase(), row.model));
         monsters.truncate(256);
-        let previous_offset = (offset > 0).then_some(offset.saturating_sub(PAGE_SIZE));
-        let next_offset = (areas.len() > PAGE_SIZE as usize).then_some(offset + PAGE_SIZE);
-        areas.truncate(PAGE_SIZE as usize);
-        Ok(Json(json!({"status":if available { "ready" } else { "unavailable" },
-            "level":filter.level,"model":filter.model,"monsters":monsters,"areas":areas,
-            "previous_offset":previous_offset,"next_offset":next_offset})))
+        Ok(response(filter, Source::Sightings, catalog.is_some(), available, monsters, areas))
     }).await
 }

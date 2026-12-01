@@ -1,6 +1,7 @@
 pub(crate) mod coordinates;
 pub mod events;
 pub mod monsters;
+pub(crate) mod spawn_catalog;
 pub mod native;
 pub mod preferences;
 pub mod radar;

@@ -26,9 +26,9 @@ function monsterLabel(monster: Monster) {
   return monster.level == null ? monster.name : `${monster.name} · Level ${monster.level}`;
 }
 
-function PreviewMap({ preview, observed = false, terrain }: {
+function PreviewMap({ preview, source, terrain }: {
   preview: Preview;
-  observed?: boolean;
+  source?: "sightings" | "spawns";
   terrain?: { id: number; server: string; profile: string };
 }) {
   const [scale, setScale] = useState(1);
@@ -72,7 +72,8 @@ function PreviewMap({ preview, observed = false, terrain }: {
           onClick={() => setScale(1)}>Fit area</Button>
       </div>
       <div className="map-canvas">
-        <svg viewBox="0 0 600 340" role="img" aria-label={observed ? `Observed positions near ${area}` : `Saved geometry and live sightings around ${area}`}>
+        <svg viewBox="0 0 600 340" role="img" aria-label={source === "spawns" ? `Server spawn locations for ${area}`
+          : source === "sightings" ? `Observed positions near ${area}` : `Saved geometry and live sightings around ${area}`}>
           {terrain && <MapTerrain focus={{ id: terrain.id, server: terrain.server, ...center }}
             source={{ kind: "training", profile: terrain.profile, area }} size={[600, 340]}
             centerX={center.x} centerY={center.y} factor={factor} projectX={projectX} projectY={projectY} />}
@@ -84,7 +85,7 @@ function PreviewMap({ preview, observed = false, terrain }: {
             <title>Pickup radius {pickup}</title>
           </circle>}
           <path className="training-map-center" d="M 296 170 H 304 M 300 166 V 174">
-            <title>{observed ? "Selected location" : "Saved area center"}</title>
+            <title>{source ? "Selected location" : "Saved area center"}</title>
           </path>
           {sightings.map((marker, index) => {
             const active = !highlight || identity(marker, hasModelGroups) === highlight;
@@ -102,11 +103,11 @@ function PreviewMap({ preview, observed = false, terrain }: {
       <p>Solid ring is the attack radius. Dashed ring is the pickup radius.
         {reported && ` Character position ${reported.x.toFixed(1)}, ${reported.y.toFixed(1)}.`}</p>
     </div>
-    <aside className="stack" aria-label="Monster sightings">
-      <h4>{observed ? "Recent sightings" : "Monsters here"}</h4>
+    <aside className="stack" aria-label={source === "spawns" ? "Spawn locations" : "Monster sightings"}>
+      <h4>{source === "spawns" ? "Server spawn locations" : source === "sightings" ? "Recent sightings" : "Monsters here"}</h4>
       {monsters === null ? <p>Fresh sightings are unavailable for this area.</p> : <>
         <p>{monsters.in_radius !== null && `${monsters.in_radius} in attack radius · `}
-          {monsters.nearby} {observed ? "observed locations shown on this map" : "reported nearby"}</p>
+          {monsters.nearby} {source ? "locations shown on this map" : "reported nearby"}</p>
         {unknownFloor > 0 && <p>{unknownFloor} {unknownFloor === 1 ? "sighting has" : "sightings have"} an unknown floor.</p>}
         {species.length > 0 && <ul className="training-map-species">
           {species.map((row) => {
@@ -124,14 +125,15 @@ function PreviewMap({ preview, observed = false, terrain }: {
   </div>;
 }
 
-export function TrainingMonsterMap({ center, name, level, locations, radius, pickup }: {
+export function TrainingMonsterMap({ center, name, level, locations, radius, pickup, source }: {
   center: Position; name: string; level: number; locations: Position[]; radius: number | null; pickup: number | null;
+  source: "sightings" | "spawns";
 }) {
   const sightings = locations.filter((point) => point.region === center.region).map((point) => ({ ...point, name, level,
     in_radius: radius === null ? null : Math.hypot(point.x - center.x, point.y - center.y) <= radius,
   }));
   const inside = radius === null ? null : sightings.filter((point) => point.in_radius).length;
-  return <PreviewMap observed preview={{ area: name, center, live: null, radius, pick_radius: pickup,
+  return <PreviewMap source={source} preview={{ area: name, center, live: null, radius, pick_radius: pickup,
     monsters: { nearby: sightings.length, in_radius: inside, species: [], sightings } }} />;
 }
 

@@ -3519,6 +3519,8 @@ def collect(me, containers=None, nearby=None, *, native_area=UNREAD_AREA, social
     for state in ("botting", "tracing", "trading"):
         if type(me.get(state)) is bool:
             data[state] = me[state]
+    if (locale := native_pick_locale(me)) is not None:
+        data["game_locale"] = locale
     exp_ratio = me.get("exp_ratio")
     if type(exp_ratio) in (int, float) and 0 <= exp_ratio <= 100:
         data["exp_ratio"] = exp_ratio

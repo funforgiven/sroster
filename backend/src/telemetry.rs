@@ -164,12 +164,10 @@ pub(crate) fn clean(level: i64, input: &Map<String, Value>) -> Map<String, Value
             out.insert("job_goods".into(), Value::Object(counts));
         }
     }
-    if let Some(level) = input
-        .get("job_level")
-        .and_then(Value::as_u64)
-        .filter(|v| (1..=255).contains(v))
-    {
-        out.insert("job_level".into(), json!(level));
+    for key in ["job_level", "game_locale"] {
+        if let Some(value) = input.get(key).and_then(Value::as_u64).filter(|v| (1..=255).contains(v)) {
+            out.insert(key.into(), json!(value));
+        }
     }
     for key in ["region", "camp_region"] {
         if let Some(region) = input
