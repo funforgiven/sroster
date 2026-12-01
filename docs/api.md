@@ -611,6 +611,8 @@ The All view decrypts each packet locally using the matching remembered key and 
 
 Chat search is applied in the browser to the currently loaded and decrypted messages. It combines terms across sender and text, then applies the saved categories. Console Chat also filters its scoped Unique announcements in the browser. Search text is never sent by either query and is not persisted. Supported native channel numbers have readable labels. Unqualified numbers appear under Other with their native number available in the row. Party Union and Note are separate settings with native mapping still to qualify. [xChat callback mapping](https://github.com/JellyBitz/phBot-xPlugins/blob/master/xChat.py) · [SROMC callback mapping](https://github.com/ilkerccom/sromc-plugin/blob/main/SROMCv0-9-5.py)
 
+The saved language controls chat labels, validation text, timestamps and receipt captions. Channel IDs, reporter names, decrypted messages, and the text used for local search stay in their original form. A language switch leaves the pairing, filters, loaded history and composer draft in place.
+
 ### Outgoing encrypted chat
 
 The browser requests the sender's current capability separately from the inbox. The publisher advertises `chat_send_channels` and its confirmed `chat_send_binding` in its accepted report, associated with the private `game_session`. Channel, target and message text are sealed together. Accepted channel names are `all`, `private`, `party`, `guild`, `union`, `stall`, `note` and `global`, where enabled by the publisher.

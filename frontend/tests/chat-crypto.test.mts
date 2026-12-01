@@ -69,8 +69,8 @@ test("imports the publisher format into a non-extractable key", async () => {
   await assert.rejects(crypto.subtle.exportKey("raw", imported.key));
   const generated = await generateChatKey();
   assert.equal((await importChatKey(generated.token)).keyId, generated.keyId);
-  await assert.rejects(importChatKey(token + "="));
-  await assert.rejects(importChatKey(token.slice(0, -1) + "B"));
+  await assert.rejects(importChatKey(token + "="), { code: "invalidKey" });
+  await assert.rejects(importChatKey(token.slice(0, -1) + "B"), { code: "invalidKey" });
 });
 
 test("authenticates the publisher's binding, packet ID, time and ciphertext", async () => {
@@ -103,8 +103,8 @@ test("seals outgoing content for one game login without exposing destination or 
   decipher.setAAD(Buffer.from(`sroster-chat-v1\nsend\n${binding}\n${packet.id}\n${session}`));
   decipher.setAuthTag(sealed.subarray(-16));
   assert.deepEqual(JSON.parse(Buffer.concat([decipher.update(sealed.subarray(0, -16)), decipher.final()]).toString("utf-8")), body);
-  await assert.rejects(sealChatSend(key, binding, session, "private", null, body.text));
-  await assert.rejects(sealChatSend(key, binding, session, "party", body.target, body.text));
-  await assert.rejects(sealChatSend(key, binding, session, "party", null, "a\nb"));
-  await assert.rejects(sealChatSend(key, binding, session, "party", null, "😀".repeat(129)));
+  await assert.rejects(sealChatSend(key, binding, session, "private", null, body.text), { code: "invalidRecipient" });
+  await assert.rejects(sealChatSend(key, binding, session, "party", body.target, body.text), { code: "unexpectedRecipient" });
+  await assert.rejects(sealChatSend(key, binding, session, "party", null, "a\nb"), { code: "invalidMessage" });
+  await assert.rejects(sealChatSend(key, binding, session, "party", null, "😀".repeat(129)), { code: "invalidMessage" });
 });

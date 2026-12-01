@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
+import { ChatError } from "./chat-error";
 import { ChatTimeline, type TimelineRow } from "./chat-timeline";
 import { api } from "./lib/api";
 import type { ChatFilter } from "./lib/chat-categories";
+import { chatCopy } from "./lib/chat-copy";
 import { openReceivedChat, type ChatKey, type ReceivedChat } from "./lib/chat-crypto";
 import { readChatKey, watchChatKeys } from "./lib/chat-keys";
 import { updateConsoleInbox, type ChatSource, type ConsoleInbox, type ConsolePacket, type LoadedChat } from "./lib/console-inbox";
+import { copyFor, useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 
 const path = "/api/console/chat";
@@ -14,17 +17,19 @@ const path = "/api/console/chat";
 type Props = { filter: ChatFilter; onReporter: (reporter: string) => void };
 
 export default function ConsoleInboxView(props: Props) {
+  const t = useCopy(chatCopy);
   const session = useSession();
   const scope = session.isSuccess ? session.data.cache_scope : null;
-  return <section aria-label="Encrypted chat across owned characters" className="game-chat">
-    <h3>Encrypted game chat</h3>
-    {session.data?.user?.locked ? <p>Unlock the dashboard to open chat.</p>
-      : !window.isSecureContext || !window.crypto?.subtle ? <p>Game chat needs a secure browser connection.</p>
+  return <section aria-label={t("encryptedAcrossOwned")} className="game-chat">
+    <h3>{t("encryptedChat")}</h3>
+    {session.data?.user?.locked ? <p>{t("unlock")}</p>
+      : !window.isSecureContext || !window.crypto?.subtle ? <p>{t("secureConnection")}</p>
       : scope && session.data?.user ? <OwnerInbox key={scope} scope={scope} {...props} /> : null}
   </section>;
 }
 
 function OwnerInbox({ scope, ...props }: Props & { scope: string }) {
+  const t = useCopy(chatCopy);
   const inbox = useQuery({
     queryKey: ["chat-inbox", scope, "all"],
     queryFn: ({ signal }) => api<ConsoleInbox>(path, { signal }),
@@ -33,9 +38,9 @@ function OwnerInbox({ scope, ...props }: Props & { scope: string }) {
     refetchOnMount: "always",
     refetchInterval: 10000,
   });
-  if (inbox.isError) return <p role="alert">{inbox.error.message}</p>;
-  if (!inbox.isSuccess || !inbox.isFetchedAfterMount) return <p role="status">Opening encrypted chat…</p>;
-  if (!inbox.data.sources.length) return <p>Select an owned character to pair its encrypted chat.</p>;
+  if (inbox.isError) return <ChatError error={inbox.error} fallback="operationUnavailable" />;
+  if (!inbox.isSuccess || !inbox.isFetchedAfterMount) return <p role="status">{t("openingEncrypted")}</p>;
+  if (!inbox.data.sources.length) return <p>{t("pickOwned")}</p>;
   return <InboxHistory latest={inbox.data} refresh={() => inbox.refetch()} {...props} />;
 }
 
@@ -135,9 +140,11 @@ function useDecodedChat(packets: ConsolePacket[], keys: ReturnType<typeof useRem
 function InboxHistory({ latest, refresh, filter, onReporter }: Props & {
   latest: ConsoleInbox; refresh: () => Promise<unknown>;
 }) {
+  const locale = useLocale();
+  const t = copyFor(chatCopy, locale);
   const [loaded, setLoaded] = useState<LoadedChat | null>(null);
   const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState("");
+  const [failure, setFailure] = useState<Error>();
   const request = useRef<AbortController | null>(null);
   const history = useMemo(() => updateConsoleInbox(latest, loaded), [latest, loaded]);
   const keys = useRememberedKeys(latest.sources);
@@ -153,7 +160,7 @@ function InboxHistory({ latest, refresh, filter, onReporter }: Props & {
     const controller = new AbortController();
     request.current = controller;
     setPending(true);
-    setFailure("");
+    setFailure(undefined);
     try {
       const page = await api<ConsoleInbox>(`${path}?before=${history.before}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
@@ -166,7 +173,7 @@ function InboxHistory({ latest, refresh, filter, onReporter }: Props & {
       setLoaded({ ...history, messages: [...history.messages, ...page.messages], before: page.next_before });
     } catch (error) {
       if (!controller.signal.aborted) {
-        setFailure(error instanceof Error ? error.message : "Earlier messages are unavailable.");
+        setFailure(error instanceof Error ? error : new Error());
         void refresh();
       }
     } finally {
@@ -179,19 +186,19 @@ function InboxHistory({ latest, refresh, filter, onReporter }: Props & {
   const checkingKeys = keys.some(({ checked }) => !checked);
   return <>
     {missing.length > 0 && <div className="stack">
-      <p>Remember a character’s key in this browser to include its messages here.</p>
+      <p>{t("rememberForInbox")}</p>
       <div className="actions">
         {missing.map(({ source }) => <Button key={source.binding} type="button" variant="outline"
           onClick={() => onReporter(String(source.character))}>{source.server} · {source.name}</Button>)}
       </div>
     </div>}
-    {checkingKeys && <p role="status">Opening browser chat keys…</p>}
-    {opening > 0 && <p role="status">Decrypting messages…</p>}
-    {invalid > 0 && <p role="status">{invalid} messages could not be authenticated.</p>}
+    {checkingKeys && <p role="status">{t("openingKeys")}</p>}
+    {opening > 0 && <p role="status">{t("decrypting")}</p>}
+    {invalid > 0 && <p role="status">{t(invalid === 1 ? "oneInvalid" : "manyInvalid", { count: invalid.toLocaleString(locale) })}</p>}
     {(rows.length > 0 || (!checkingKeys && opening === 0)) && <ChatTimeline rows={rows} filter={filter} />}
     {history.before !== null && <Button variant="outline" disabled={pending} onClick={() => void loadEarlier()}>
-      {pending ? "Loading…" : "Load earlier messages"}
+      {t(pending ? "loading" : "loadEarlier")}
     </Button>}
-    {failure && <p role="alert">{failure}</p>}
+    {failure && <ChatError error={failure} fallback="earlierUnavailable" />}
   </>;
 }

@@ -2,13 +2,16 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ChatComposer } from "./chat-compose";
+import { ChatError } from "./chat-error";
 import { ChatFilterControls, useChatDisplay } from "./chat-filters";
 import { ChatTimeline } from "./chat-timeline";
 import { api } from "./lib/api";
 import type { ChatFilter } from "./lib/chat-categories";
+import { chatCopy } from "./lib/chat-copy";
+import { copyFor, useCopy, useLocale } from "./lib/locale";
 import { useSession } from "./lib/session";
 import {
-  generateChatKey, importChatKey, openReceivedChat,
+  ChatInputError, generateChatKey, importChatKey, openReceivedChat,
   type ChatKey, type ChatPacket, type ReceivedChat,
 } from "./lib/chat-crypto";
 import { forgetChatKey, readChatKey, rememberChatKey, watchChatKey } from "./lib/chat-keys";
@@ -23,6 +26,7 @@ type Inbox = {
 };
 type LocalKey = { binding: string; key: CryptoKey };
 type Draft = Awaited<ReturnType<typeof generateChatKey>> & { revision: number };
+type KeyFeedback = "keySaved" | "keyStorageUnavailable" | "keyOpened" | "keyForgotten" | "keyCopied";
 
 function retained(oldest: number | null, ...pages: Envelope[][]) {
   if (oldest === null) return [];
@@ -38,6 +42,8 @@ function retained(oldest: number | null, ...pages: Envelope[][]) {
 export default function GameChat({ character, compact = false, filter }: {
   character: string; compact?: boolean; filter?: ChatFilter;
 }) {
+  const locale = useLocale();
+  const t = copyFor(chatCopy, locale);
   const session = useSession();
   const scope = session.isSuccess ? session.data.cache_scope : null;
   const unlocked = Boolean(scope && session.data?.user && !session.data.user.locked);
@@ -47,16 +53,16 @@ export default function GameChat({ character, compact = false, filter }: {
   }, [character, compact]);
   return (
     <section ref={section} className={compact ? "game-chat" : "panel game-chat"}
-      aria-label="Game chat" id={compact ? undefined : "game-chat"}>
-      {!compact && <h2>Game chat</h2>}
-      {session.data?.user?.locked ? <p>Unlock the dashboard to open chat.</p>
-        : !window.isSecureContext || !window.crypto?.subtle ? <p>Game chat needs a secure browser connection.</p>
+      lang={locale} aria-label={t("gameChat")} id={compact ? undefined : "game-chat"}>
+      {!compact && <h2>{t("gameChat")}</h2>}
+      {session.data?.user?.locked ? <p>{t("unlock")}</p>
+        : !window.isSecureContext || !window.crypto?.subtle ? <p>{t("secureConnection")}</p>
         : unlocked && scope ? (filter ? (
           <OwnerChat key={scope + ":" + character} scope={scope} character={character}
             csrf={session.data?.csrf_token ?? ""} filter={filter} />
         ) : <StandaloneOwnerChat key={scope + ":" + character} scope={scope} character={character}
           csrf={session.data?.csrf_token ?? ""} />)
-          : session.isSuccess && session.data.user ? <p>Chat requires an updated Sroster API.</p> : null}
+          : session.isSuccess && session.data.user ? <p>{t("updateApi")}</p> : null}
     </section>
   );
 }
@@ -72,6 +78,7 @@ function StandaloneOwnerChat(props: OwnerScope) {
 }
 
 function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: ChatFilter }) {
+  const t = useCopy(chatCopy);
   const client = useQueryClient();
   const path = `/api/characters/${encodeURIComponent(character)}/chat`;
   const cache = ["chat-inbox", scope, character];
@@ -95,8 +102,8 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
   const [draft, setDraft] = useState<Draft | null>(null);
   const [confirmRemoval, setConfirmRemoval] = useState<number | null>(null);
   const [pending, setPending] = useState(false);
-  const [feedback, setFeedback] = useState("");
-  const [failure, setFailure] = useState("");
+  const [feedback, setFeedback] = useState<KeyFeedback>();
+  const [failure, setFailure] = useState<Error>();
 
   useEffect(() => {
     if (!binding || !fingerprint) return;
@@ -130,12 +137,12 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
   async function work(operation: () => Promise<void>) {
     if (pending) return;
     setPending(true);
-    setFailure("");
-    setFeedback("");
+    setFailure(undefined);
+    setFeedback(undefined);
     try {
       await operation();
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : "Chat operation unavailable.");
+      setFailure(error instanceof Error ? error : new Error());
     } finally {
       setPending(false);
     }
@@ -146,14 +153,14 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
     if (remember) {
       try {
         await rememberChatKey(binding, { key: value.key, keyId: value.keyId });
-        setFeedback("Key saved in this browser.");
+        setFeedback("keySaved");
         return;
       } catch {
-        setFeedback("Browser storage is unavailable. The key stays available while this view is open.");
+        setFeedback("keyStorageUnavailable");
         return;
       }
     }
-    setFeedback("Key opened for this view.");
+    setFeedback("keyOpened");
   }
 
   async function change(revision: number, keyId: string | null) {
@@ -186,33 +193,33 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
     if (!binding || !fingerprint) return;
     void work(async () => {
       const value = await importChatKey(token);
-      if (value.keyId !== fingerprint) throw new Error("This key does not match the character’s current pairing.");
+      if (value.keyId !== fingerprint) throw new ChatInputError("keyMismatch");
       await install(binding, value);
     });
   }
 
-  if (inbox.isError) return <p role="alert">{inbox.error.message}</p>;
-  if (!ready || !pairing) return <p role="status">Opening encrypted chat…</p>;
+  if (inbox.isError) return <ChatError error={inbox.error} fallback="operationUnavailable" />;
+  if (!ready || !pairing) return <p role="status">{t("openingEncrypted")}</p>;
   const revision = pairing.revision;
   const currentDraft = draft?.revision === revision ? draft : null;
   const wantsRemoval = confirmRemoval === revision;
   const rememberControl = (
     <label className="inline">
       <input type="checkbox" checked={remember} disabled={pending} onChange={(event) => setRemember(event.target.checked)} />
-      Remember key in this browser
+      {t("remember")}
     </label>
   );
   return (
     <>
-      {!binding && <p>Pair this character to receive encrypted game chat.</p>}
+      {!binding && <p>{t("pairCharacter")}</p>}
       {binding && !key && !currentDraft && !wantsRemoval && (
         <form className="stack" onSubmit={importKey}>
           <label>
-            Chat key
+            {t("chatKey")}
             <input name="key" type="password" autoComplete="off" spellCheck={false} maxLength={80} required />
           </label>
           {rememberControl}
-          <Button type="submit" disabled={pending}>Open chat</Button>
+          <Button type="submit" disabled={pending}>{t("openChat")}</Button>
         </form>
       )}
       <div className="actions">
@@ -221,60 +228,60 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
             setLocal(null);
             setStored(null);
             await forgetChatKey(binding);
-            setFeedback("Key removed from this browser.");
-          })}>Forget browser key</Button>
+            setFeedback("keyForgotten");
+          })}>{t("forgetKey")}</Button>
         )}
         {csrf && !currentDraft && !wantsRemoval && (
           <Button variant="outline" disabled={pending} onClick={() => void work(async () => {
             setDraft({ ...(await generateChatKey()), revision });
-          })}>{binding ? "Replace chat key" : "Create chat key"}</Button>
+          })}>{t(binding ? "replaceKey" : "createKey")}</Button>
         )}
         {csrf && binding && !currentDraft && !wantsRemoval && (
           <Button variant="outline" disabled={pending} onClick={() => setConfirmRemoval(revision)}>
-            Remove pairing
+            {t("removePairing")}
           </Button>
         )}
       </div>
       {currentDraft && (
         <div className="stack chat-transfer">
-          <p>Save this key to the private chat key file for this character on the phBot PC, then activate it here.</p>
+          <p>{t("saveKeyFile")}</p>
           <label>
-            New chat key
+            {t("newKey")}
             <input value={currentDraft.token} readOnly autoComplete="off" spellCheck={false} />
           </label>
           {rememberControl}
-          {binding && <p>Activating a replacement clears this character’s retained chat.</p>}
+          {binding && <p>{t("replacementEffect")}</p>}
           <div className="actions">
             <Button variant="outline" disabled={pending} onClick={() => void work(async () => {
               await navigator.clipboard.writeText(currentDraft.token);
-              setFeedback("Chat key copied.");
-            })}>Copy key</Button>
+              setFeedback("keyCopied");
+            })}>{t("copyKey")}</Button>
             <Button disabled={pending || !csrf} onClick={() => void work(async () => {
               const saved = await change(currentDraft.revision, currentDraft.keyId);
-              if (!saved.binding) throw new Error("Chat pairing unavailable.");
+              if (!saved.binding) throw new ChatInputError("pairingUnavailable");
               await install(saved.binding, currentDraft);
               setDraft(null);
-            })}>{binding ? "Replace key and clear chat" : "Activate key"}</Button>
-            <Button variant="outline" disabled={pending} onClick={() => { setDraft(null); setFeedback(""); }}>
-              Cancel
+            })}>{t(binding ? "replaceAndClear" : "activateKey")}</Button>
+            <Button variant="outline" disabled={pending} onClick={() => { setDraft(null); setFeedback(undefined); }}>
+              {t("cancel")}
             </Button>
           </div>
         </div>
       )}
       {wantsRemoval && (
         <div className="stack chat-transfer">
-          <p>Removing the pairing clears this character’s retained chat and stops new messages.</p>
+          <p>{t("removalEffect")}</p>
           <div className="actions">
             <Button disabled={pending || !csrf} onClick={() => void work(async () => {
               await change(revision, null);
               setConfirmRemoval(null);
-            })}>Remove pairing and clear chat</Button>
-            <Button variant="outline" disabled={pending} onClick={() => setConfirmRemoval(null)}>Cancel</Button>
+            })}>{t("removeAndClear")}</Button>
+            <Button variant="outline" disabled={pending} onClick={() => setConfirmRemoval(null)}>{t("cancel")}</Button>
           </div>
         </div>
       )}
-      {feedback && <p role="status">{feedback}</p>}
-      {failure && <p role="alert">{failure}</p>}
+      {feedback && <p role="status">{t(feedback)}</p>}
+      {failure && <ChatError error={failure} fallback="operationUnavailable" />}
       {binding && key && (
         <div key={binding}>
           <ChatMessages binding={binding} secret={key} inbox={ready} path={path} filter={filter}
@@ -289,9 +296,11 @@ function OwnerChat({ scope, character, csrf, filter }: OwnerScope & { filter: Ch
 function ChatMessages({ binding, secret, inbox, path, refresh, filter }: {
   binding: string; secret: CryptoKey; inbox: Inbox; path: string; refresh: () => void; filter: ChatFilter;
 }) {
+  const locale = useLocale();
+  const t = copyFor(chatCopy, locale);
   const [earlier, setEarlier] = useState<{ messages: Envelope[]; cursor: number | null } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [failure, setFailure] = useState("");
+  const [failure, setFailure] = useState<Error>();
   const [view, setView] = useState<{
     packets: Envelope[]; secret: CryptoKey; rows: (ReceivedChat & { id: string; at: number })[]; invalid: number;
   } | null>(null);
@@ -325,7 +334,7 @@ function ChatMessages({ binding, secret, inbox, path, refresh, filter }: {
   const more = cursor !== null && inbox.oldest_sequence !== null && cursor > inbox.oldest_sequence;
   async function loadMore() {
     setLoading(true);
-    setFailure("");
+    setFailure(undefined);
     try {
       const page = await api<Inbox>(path + "?before=" + cursor);
       if (page.pairing.binding !== binding) {
@@ -337,7 +346,7 @@ function ChatMessages({ binding, secret, inbox, path, refresh, filter }: {
         cursor: page.next_before,
       }));
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : "Earlier messages are unavailable.");
+      setFailure(error instanceof Error ? error : new Error());
       refresh();
     } finally {
       setLoading(false);
@@ -345,13 +354,13 @@ function ChatMessages({ binding, secret, inbox, path, refresh, filter }: {
   }
   return (
     <div>
-      {visible && visible.invalid > 0 && <p role="status">{visible.invalid} messages could not be authenticated.</p>}
-      {!visible && packets.length > 0 ? <p role="status">Decrypting messages…</p>
+      {visible && visible.invalid > 0 && <p role="status">{t(visible.invalid === 1 ? "oneInvalid" : "manyInvalid", { count: visible.invalid.toLocaleString(locale) })}</p>}
+      {!visible && packets.length > 0 ? <p role="status">{t("decrypting")}</p>
         : <ChatTimeline rows={visible?.rows ?? []} filter={filter} />}
       {more && <Button variant="outline" disabled={loading} onClick={() => void loadMore()}>
-        {loading ? "Loading…" : "Load earlier messages"}
+        {t(loading ? "loading" : "loadEarlier")}
       </Button>}
-      {failure && <p role="alert">{failure}</p>}
+      {failure && <ChatError error={failure} fallback="earlierUnavailable" />}
     </div>
   );
 }

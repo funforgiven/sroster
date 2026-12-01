@@ -16,17 +16,35 @@ export type ReceivedChat = {
 };
 
 export type ChatKey = { key: CryptoKey; keyId: string };
-export const chatSendLabels = {
-  all: "General", private: "Private", party: "Party", guild: "Guild",
-  union: "Union", stall: "Stall", note: "Note", global: "Global",
+export const chatSendChannels = ["all", "private", "party", "guild", "union", "stall", "note", "global"] as const;
+export type ChatSendChannel = (typeof chatSendChannels)[number];
+
+const inputMessages = {
+  invalidChannel: "Choose an enabled chat channel.",
+  invalidRecipient: "Enter a recipient name of up to 64 characters.",
+  unexpectedRecipient: "This channel sends to its group without a recipient name.",
+  invalidMessage: "Enter one line of chat text, up to 512 UTF-8 bytes.",
+  messageTooLarge: "This message is too large to send.",
+  invalidKey: "Enter a valid Sroster chat key.",
+  keyMismatch: "This key does not match the character’s current pairing.",
+  pairingUnavailable: "Chat pairing unavailable.",
 } as const;
-export type ChatSendChannel = keyof typeof chatSendLabels;
+
+export class ChatInputError extends Error {
+  readonly code: keyof typeof inputMessages;
+
+  constructor(code: keyof typeof inputMessages) {
+    super(inputMessages[code]);
+    this.code = code;
+  }
+}
+
 export type SealedChatSend = {
   id: string; binding: string; session: string; nonce: string; ciphertext: string;
 };
 
 export function isChatSendChannel(value: string): value is ChatSendChannel {
-  return Object.hasOwn(chatSendLabels, value);
+  return chatSendChannels.some((channel) => channel === value);
 }
 
 export function needsChatTarget(channel: ChatSendChannel) {
@@ -49,19 +67,19 @@ export async function sealChatSend(
   target: string | null,
   text: string,
 ): Promise<SealedChatSend> {
-  if (!isChatSendChannel(channel)) throw new Error("Choose an enabled chat channel.");
+  if (!isChatSendChannel(channel)) throw new ChatInputError("invalidChannel");
   if (needsChatTarget(channel)) {
     if (!target || target.trim() !== target || Array.from(target).length > 64 || !safeChatText(target)) {
-      throw new Error("Enter a recipient name of up to 64 characters.");
+      throw new ChatInputError("invalidRecipient");
     }
   } else if (target !== null) {
-    throw new Error("This channel sends to its group without a recipient name.");
+    throw new ChatInputError("unexpectedRecipient");
   }
   if (!text.trim() || !safeChatText(text) || encoder.encode(text).length > 512) {
-    throw new Error("Enter one line of chat text, up to 512 UTF-8 bytes.");
+    throw new ChatInputError("invalidMessage");
   }
   const payload = encoder.encode(JSON.stringify({ channel, target, text }));
-  if (payload.length + 16 > 1024) throw new Error("This message is too large to send.");
+  if (payload.length + 16 > 1024) throw new ChatInputError("messageTooLarge");
   const id = crypto.randomUUID();
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const additionalData = encoder.encode(`sroster-chat-v1\nsend\n${binding}\n${id}\n${session}`);
@@ -104,15 +122,15 @@ async function importBytes(raw: Uint8Array<ArrayBuffer>): Promise<ChatKey> {
 export async function importChatKey(token: string) {
   const value = token.trim();
   if (!value.startsWith(keyPrefix) || value.length !== keyPrefix.length + 43) {
-    throw new Error("Enter a valid Sroster chat key.");
+    throw new ChatInputError("invalidKey");
   }
   let raw: Uint8Array<ArrayBuffer>;
   try {
     raw = decode(value.slice(keyPrefix.length));
   } catch {
-    throw new Error("Enter a valid Sroster chat key.");
+    throw new ChatInputError("invalidKey");
   }
-  if (raw.length !== 32) throw new Error("Enter a valid Sroster chat key.");
+  if (raw.length !== 32) throw new ChatInputError("invalidKey");
   return importBytes(raw);
 }
 

@@ -1,12 +1,10 @@
-export const chatCategories = {
-  general: "General", private: "Private", gm: "GM", party: "Party", party_union: "Party Union",
-  guild: "Guild", global: "Global", notice: "Notice", stall: "Stall", union: "Union",
-  academy: "Academy", note: "Note", unique: "Unique", other: "Other",
-} as const;
+export const allChatCategories = [
+  "general", "private", "gm", "party", "party_union", "guild", "global", "notice",
+  "stall", "union", "academy", "note", "unique", "other",
+] as const;
 
-export type ChatCategory = keyof typeof chatCategories;
+export type ChatCategory = (typeof allChatCategories)[number];
 export type ChatFilter = { categories: readonly ChatCategory[]; search: string };
-export const allChatCategories = Object.keys(chatCategories) as ChatCategory[];
 
 const nativeCategories: Partial<Record<number, ChatCategory>> = {
   1: "general", 2: "private", 3: "gm", 4: "party", 5: "guild", 6: "global",

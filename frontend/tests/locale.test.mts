@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountCopy, deletionWord } from "../src/lib/account-copy.ts";
+import { allChatCategories } from "../src/lib/chat-categories.ts";
+import { chatCategoryCopy, chatCopy, chatReceiptCopy } from "../src/lib/chat-copy.ts";
+import { chatSendChannels } from "../src/lib/chat-crypto.ts";
 import { commandActionCopy, commandStatusCopy, consoleCopy, consoleLogCategories, nativeLogCopy } from "../src/lib/console-copy.ts";
 import { consoleMessage, type ConsoleEntry } from "../src/lib/console-events.ts";
 import { eventDetailCopy, eventKindCopy, historyCopy, historyItemCopy } from "../src/lib/history-copy.ts";
@@ -39,10 +42,11 @@ test("interpolating a character label preserves native names and supports transl
   assert.equal(translate("guideStep", { total: "10", current: "3" }), "Adım 3/10");
 });
 
-test("History, Statistics, and Console copy keep the same placeholders in each supported language", () => {
+test("History, Statistics, and Console copy keep the same placeholders in every supported language", () => {
   for (const dictionary of [historyCopy, historyItemCopy, eventKindCopy, eventDetailCopy,
     dailyCopy, goldHistoryCopy, guildStorageCopy, inventoryCopy, statisticsCopy,
-    consoleCopy, consoleLogCategories, nativeLogCopy, commandActionCopy, commandStatusCopy]) {
+    consoleCopy, consoleLogCategories, nativeLogCopy, commandActionCopy, commandStatusCopy,
+    chatCopy, chatCategoryCopy, chatReceiptCopy]) {
     for (const [key, entries] of Object.entries(dictionary)) {
       assert.equal(entries.length, Object.keys(localeNames).length, key);
       for (const text of entries) {
@@ -156,4 +160,21 @@ test("Console formatting preserves native names, numeric zero, and publisher rec
   assert.equal(consoleMessage({ ...command, kind: "set_bot_notifications", status: "unconfirmed" }, "de"),
     "Bot-Benachrichtigungen speichern · Unbestätigt");
   assert.equal(consoleMessage({ ...command, kind: "future_action", status: "future_state" }, "pt-BR"), "future_action · future_state");
+});
+
+test("Chat translations preserve protocol choices and publisher acknowledgement meaning", () => {
+  assert.deepEqual(Object.keys(chatCategoryCopy), allChatCategories);
+  for (const channel of chatSendChannels) {
+    assert.ok(Object.hasOwn(chatCategoryCopy, channel === "all" ? "general" : channel));
+  }
+  for (const locale of Object.keys(localeNames) as Locale[]) {
+    const category = copyFor(chatCategoryCopy, locale);
+    assert.notEqual(category("party_union"), category("union"));
+  }
+  const de = copyFor(chatCopy, "de");
+  assert.equal(de("seenBy", { name: "송 $& {count}" }), "Von 송 $& {count} gesehen");
+  assert.equal(de("oneInvalid", { count: "1" }), "1 Nachricht konnte nicht authentifiziert werden.");
+  assert.equal(de("manyInvalid", { count: "3" }), "3 Nachrichten konnten nicht authentifiziert werden.");
+  assert.equal(copyFor(chatReceiptCopy, "pt-BR")("sent"), "Aceito pelo phBot");
+  assert.equal(copyFor(chatReceiptCopy, "en")("unconfirmed"), "Send unconfirmed");
 });

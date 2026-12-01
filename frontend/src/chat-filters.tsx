@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./lib/api";
-import { allChatCategories, chatCategories, type ChatCategory, type ChatFilter } from "./lib/chat-categories";
+import { allChatCategories, type ChatCategory, type ChatFilter } from "./lib/chat-categories";
+import { chatCategoryCopy, chatCopy } from "./lib/chat-copy";
+import { useCopy } from "./lib/locale";
 import { useSession } from "./lib/session";
 import { Button } from "./components/ui/button";
 
@@ -27,7 +29,7 @@ export function useChatDisplay() {
   const filter: ChatFilter = { categories: settings?.categories ?? allChatCategories, search };
   return {
     filter, setSearch,
-    options: (prefs.data?.available ?? allChatCategories).filter((category) => Object.hasOwn(chatCategories, category)),
+    options: (prefs.data?.available ?? allChatCategories).filter((category) => allChatCategories.includes(category)),
     disabled: !settings || !csrf || session.data?.user?.locked === true || write.isPending,
     error: write.error ?? prefs.error,
     toggle(category: ChatCategory) {
@@ -41,24 +43,26 @@ export function useChatDisplay() {
 }
 
 export function ChatFilterControls({ display }: { display: ReturnType<typeof useChatDisplay> }) {
+  const t = useCopy(chatCopy);
+  const categoryName = useCopy(chatCategoryCopy);
   return <>
     <div className="actions chat-filters">
-      <label>Search the chat <input type="search" autoComplete="off" value={display.filter.search}
+      <label>{t("search")} <input type="search" autoComplete="off" value={display.filter.search}
         onChange={(event) => display.setSearch(event.target.value)} /></label>
       <details>
-        <summary>Tabs</summary>
+        <summary>{t("tabs")}</summary>
         <fieldset disabled={display.disabled}>
-          <legend>Chat categories</legend>
+          <legend>{t("categories")}</legend>
           {display.options.map((category) => <label key={category}>
             <input type="checkbox" checked={display.filter.categories.includes(category)}
               onChange={() => display.toggle(category)} />
-            {chatCategories[category]}
+            {categoryName(category)}
           </label>)}
         </fieldset>
       </details>
     </div>
-    {display.error && <p role="alert">{display.error.message}{" "}
-      <Button variant="outline" onClick={display.reload}>Reload chat filters</Button>
+    {display.error && <p role="alert"><span lang="en">{display.error.message}</span>{" "}
+      <Button variant="outline" onClick={display.reload}>{t("reloadFilters")}</Button>
     </p>}
   </>;
 }

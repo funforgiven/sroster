@@ -2,6 +2,8 @@ import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Character } from "./lib/api";
 import { matchesChatSearch } from "./lib/chat-categories";
+import { chatCopy } from "./lib/chat-copy";
+import { copyFor, useLocale } from "./lib/locale";
 import { ChatFilterControls, useChatDisplay } from "./chat-filters";
 
 const GameChat = lazy(() => import("./chat"));
@@ -16,6 +18,8 @@ type Announcement = {
 };
 
 function UniqueAnnouncements({ character, search }: { character?: number; search: string }) {
+  const locale = useLocale();
+  const t = copyFor(chatCopy, locale);
   const path = character === undefined ? "/api/console/uniques" : `/api/console/uniques?character=${character}`;
   const query = useQuery({
     queryKey: ["console-uniques", character ?? "all"],
@@ -26,34 +30,37 @@ function UniqueAnnouncements({ character, search }: { character?: number; search
   const shown = query.data?.announcements.filter((row) => matchesChatSearch(
     search, row.name, row.server, ...row.reporters.map((reporter) => reporter.name),
   )) ?? [];
-  return <section aria-label="Unique announcements">
-    <h3>Unique announcements</h3>
-    {query.error ? <p role="alert">{query.error.message}</p>
-      : query.isPending ? <p role="status">Loading Unique announcements…</p>
+  return <section aria-label={t("uniques")}>
+    <h3>{t("uniques")}</h3>
+    {query.error ? <p role="alert" lang="en">{query.error.message}</p>
+      : query.isPending ? <p role="status">{t("loadingUniques")}</p>
       : shown.length ? <ol className="console-entries">
         {shown.map(({ id, at, server, name, reporters }) => <li key={id}>
-          <time dateTime={new Date(at * 1000).toISOString()}>{new Date(at * 1000).toLocaleTimeString()}</time>
+          <time dateTime={new Date(at * 1000).toISOString()}>{new Date(at * 1000).toLocaleTimeString(locale)}</time>
           <strong>{name}</strong>
           <span>{server}</span>
           <span title={reporters.map((reporter) => reporter.name).join(", ")}>
-            {reporters.length === 1 ? `Seen by ${reporters[0].name}` : `Seen by ${reporters.length} characters`}
+            {reporters.length === 1 ? t("seenBy", { name: reporters[0].name })
+              : t("seenByMany", { count: reporters.length.toLocaleString(locale) })}
           </span>
         </li>)}
-      </ol> : <p>{search.trim() ? "No Unique announcements match the current search." : "No recent Unique announcements."}</p>}
+      </ol> : <p>{t(search.trim() ? "noMatchingUniques" : "noUniques")}</p>}
   </section>;
 }
 
 export default function ConsoleChat({ members, character, reporter, onReporter }: {
   members: Character[]; character?: number; reporter: string; onReporter: (reporter: string) => void;
 }) {
+  const locale = useLocale();
+  const t = copyFor(chatCopy, locale);
   const display = useChatDisplay();
   const selected = members.find((member) => character === undefined
     ? String(member.id) === reporter : member.id === character);
-  return <div className="stack" lang="en">
+  return <div className="stack" lang={locale}>
     {character === undefined && <label className="actions">
-      Character
+      {t("character")}
       <select value={selected?.id ?? ""} onChange={(event) => onReporter(event.target.value)}>
-        <option value="">All characters</option>
+        <option value="">{t("allCharacters")}</option>
         {members.map((member) => <option key={member.id} value={member.id}>
           {member.server} · {member.name}
         </option>)}
@@ -63,13 +70,13 @@ export default function ConsoleChat({ members, character, reporter, onReporter }
     {display.filter.categories.includes("unique") &&
       <UniqueAnnouncements character={character ?? selected?.id} search={display.filter.search} />}
     {selected?.access === "owner" ? (
-      <Suspense fallback={<p role="status">Opening game chat…</p>}>
+      <Suspense fallback={<p role="status">{t("openingGameChat")}</p>}>
         <GameChat key={selected.id} character={String(selected.id)} compact filter={display.filter} />
       </Suspense>
     ) : character === undefined && !selected && members.some((member) => member.access === "owner") ? (
-      <Suspense fallback={<p role="status">Opening game chat…</p>}>
+      <Suspense fallback={<p role="status">{t("openingGameChat")}</p>}>
         <ConsoleInbox filter={display.filter} onReporter={onReporter} />
       </Suspense>
-    ) : <p>Encrypted chat is available to the character owner.</p>}
+    ) : <p>{t("ownerOnly")}</p>}
   </div>;
 }
