@@ -39,8 +39,9 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
             {"name":"Cleric","nearby":true,"position":{"region":32769,"x":14,"y":-52},"zone":"Donwhang Stone Cave","distance":0},
             {"name":"Mage","nearby":true,"position":{"region":25000,"x":14,"y":-52}}],
         "guild":[{"name":"Bard","level":51,"online":true,"region":32769,"zone":"Donwhang Stone Cave"},
-            {"name":"Cleric","level":53,"online":false},{"name":"Mage","online":true,"region":25000}],
-        "guild_union":[{"name":"Fixture guild","level":5,"count":23}],"academy":null,
+            {"name":"Cleric","level":53,"online":false},{"name":"Mage","online":true,"region":25000,"authority":u32::MAX}],
+        "guild_union":[{"name":"Guild A","level":5,"count":23,"master":"Bard"},
+            {"name":"Partner guild","master":"Mage"}],"academy":null,
         "players":{"source":"nearby","rows":[{"name":"Visitor","guild":"Fixture","level":66,
             "position":{"region":65519,"x":14,"y":-52},"gear":[{"name":"Test ring","model":1,"level":66,"degree":8,"plus":0}]}]},
         "taxi":[{"name":"Guest","level":30,"remaining":0,"party":true,"exchanging":false},
@@ -77,6 +78,9 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     invalid["guild"][0]["region"] = json!(0);
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
     let mut invalid = observations.clone();
+    invalid["guild"][2]["role"] = json!("master");
+    assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
+    let mut invalid = observations.clone();
     invalid["players"]["source"] = json!("party");
     assert_eq!(send(side(at,&session,invalid)).await.0,StatusCode::BAD_REQUEST);
     let mut invalid = observations.clone();
@@ -98,9 +102,13 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert!(accepted["observations"]["party"][2].get("distance").is_none());
     assert_eq!(accepted["observations"]["guild"][0]["region"],32769);
     assert_eq!(accepted["observations"]["guild"][0]["zone"],"Donwhang Stone Cave");
+    assert_eq!(accepted["observations"]["guild"][0]["role"],"master");
     assert!(accepted["observations"]["guild"][1].get("zone").is_none());
+    assert_eq!(accepted["observations"]["guild"][1]["role"],"member");
     assert_eq!(accepted["observations"]["guild"][2]["region"],25000);
     assert!(accepted["observations"]["guild"][2].get("zone").is_none());
+    assert_eq!(accepted["observations"]["guild"][2]["role"],"member");
+    assert_eq!(accepted["observations"]["guild"][2]["authority"],json!(u32::MAX));
     assert_eq!(accepted["observations"]["academy"],Value::Null);
     assert_eq!(accepted["observations"]["players"]["source"],"nearby");
     assert_eq!(accepted["observations"]["players"]["rows"][0]["gear"][0]["plus"],0);
@@ -118,9 +126,14 @@ async fn social_frames_require_a_matching_report_and_follow_current_grants() {
     assert_eq!(send(read(path)).await.1["fresh"],false);
     assert_eq!(send(base(at+2,&session,"Guild B")).await.0,StatusCode::NO_CONTENT);
     assert_eq!(send(read(path)).await.1["observations"],Value::Null);
-    assert_eq!(send(side(at+2,&session,json!({"party":[]}))).await.0,StatusCode::NO_CONTENT);
-    assert!(send(read(path)).await.1["observations"]["players"].is_null());
-    assert!(send(read(path)).await.1["observations"]["taxi"].is_null());
+    let other_guild = json!({"party":[],"guild":[{"name":"Bard"}],"guild_union":[
+        {"name":"Guild A","master":"Bard"},{"name":"Guild B","master":"Absent player"},
+    ]});
+    assert_eq!(send(side(at+2,&session,other_guild)).await.0,StatusCode::NO_CONTENT);
+    let changed_guild = send(read(path)).await.1;
+    assert!(changed_guild["observations"]["guild"][0].get("role").is_none());
+    assert!(changed_guild["observations"]["players"].is_null());
+    assert!(changed_guild["observations"]["taxi"].is_null());
     assert_eq!(send(base(at+3,&"c".repeat(32),"Guild B")).await.0,StatusCode::NO_CONTENT);
     assert_eq!(send(read(path)).await.1["observations"],Value::Null);
     assert_eq!(send(side(at+2,&session,json!({"party":[]}))).await.0,StatusCode::CONFLICT);

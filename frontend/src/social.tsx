@@ -20,6 +20,7 @@ type PartyMember = Member & {
   distance?: number;
 };
 type GuildMember = Member & {
+  role?: "master" | "member";
   online: boolean | null;
   region: number | null;
   zone?: string;
@@ -218,7 +219,8 @@ export function GuildRoster({ id, name }: { id: string; name?: string }) {
       : guild.length === 0 ? <p>No guild members reported.</p>
       : <RosterTable rows={guild} columns={[
         { label: "Level", value: (row) => display(row.level) },
-        { label: "Status", value: (row) => online(row.online) },
+        { label: "Type", value: (row) => row.role === "master" ? "Master" : row.role === "member" ? "Member" : "—" },
+        { label: "Online", value: (row) => online(row.online) },
         { label: "Location", value: (row) => row.zone
           ? <span title={`Region ${row.region}`}>{row.zone}</span>
           : row.region == null ? "—" : `Region ${row.region}` },
