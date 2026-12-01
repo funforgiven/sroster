@@ -18,6 +18,14 @@ The [website layout and settings walkthrough](FEATURES.md#website-layout-and-set
 
 Sources include the [install guide](https://sroverseer.com/install), [Connect phBot](https://sroverseer.com/connect), [PiKVM runbook](../infra/deployments/homelab/pikvm/README.md), [Legion notes](../lsro-legion/AGENTS.md), and [monitor contract](../infra/deployments/homelab/cluster/apps/legion-party/README.md).
 
+## Telegram self-service notifications — 2026-12-02
+
+Alerts offers a Telegram channel with a five-minute private-chat link tied to the initiating dashboard session. The panel shows connection and delivery state, independent notification choices, a test and disconnect. The API uses the current gameplay rules, access and quiet hours and stores only an encrypted chat identifier with a keyed uniqueness check. Snapshots clear the channel, and account exports omit the destination. [Setup](README.md#configure-telegram-alerts) · [API](docs/api.md#telegram-alerts) · [Catalog entry](FEATURES.md#alerts-and-chat)
+
+Direct API and worker checks passed for the link lifecycle, preference revisions, recipient isolation, export redaction, test throttling, quiet hours, grant revocation, queue cancellation and provider outcomes. The frontend build and snapshot check passed. In the local browser, Connect Telegram opened a simulated private chat. Start linked the account, a selected rule survived reload, Send test produced a receipt and Disconnect cleared the association. The webhook setup helper also passed against a simulated provider.
+
+Bot registration and live delivery are pending. With a dedicated bot and the secret-authenticated public HTTPS webhook, link from a provisioned account on desktop and phone. Confirm the test message and an allowed gameplay alert, mute it or revoke access to its source and verify the next alert is suppressed, then disconnect and confirm delivery stops.
+
 ## Reference audit
 
 Record the entry point, prerequisite, observed result, reproducible Sroster check, and evidence status for each behavior. **Exercised** means the result was observed after the relevant action. **Observed only** means the UI or documentation exposed the behavior. **Blocked** means the test still has a named prerequisite. A passing reference check establishes a requirement; Sroster needs its own passing result.

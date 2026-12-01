@@ -510,6 +510,14 @@ Set `SROSTER_PUSH_VAPID_KEY` to an unpadded base64url P-256 PKCS#8 signing key a
 
 Enable **Stuck: no progress** in Alerts and choose a wait of 10, 15, 20, 30 or 60 minutes. It uses continuous EXP, SP, carried gold and kill reports from a living, botting character with a known inactive trace state. Each selected delivery channel uses the same detection and your own threshold.
 
+## Configure Telegram alerts
+
+Register a dedicated bot for the deployment with [BotFather](https://core.telegram.org/bots/features#botfather). Give the API `SROSTER_TELEGRAM_BOT_USERNAME` (without `@`), `SROSTER_TELEGRAM_BOT_TOKEN` and `SROSTER_TELEGRAM_WEBHOOK_SECRET`. Use a random secret of 32–256 URL-safe characters and keep both secrets in the deployment secret store. The API also needs the existing `SROSTER_ALERT_KEY` to encrypt Telegram chat identifiers. Leaving the three Telegram variables unset disables the channel. Use separate bots for staging and production.
+
+After the API is up at its public HTTPS `SROSTER_ORIGIN`, run `python3 backend/tools/configure_telegram.py` with those environment variables. In the API container the script is at `/opt/sroster/tools/configure_telegram.py`. It checks the username against Telegram, registers the secret-authenticated `/api/alerts/telegram/webhook` for message updates and verifies its registration. The bot must be dedicated to this origin because Telegram delivers its updates to one webhook. [Telegram Bot API](https://core.telegram.org/bots/api#setwebhook)
+
+In **Alerts → Where to send alerts → Telegram**, choose **Connect Telegram**, then tap **Start** in the private bot chat within five minutes. Return to Alerts to choose which enabled rules to receive, **Send test**, or **Disconnect**. Players use their own Telegram account without supplying bot credentials or a chat ID. A database restore requires players to link again. [Telegram alerts API](docs/api.md#telegram-alerts)
+
 ## Review feedback
 
 Signed-in players can send feedback from the footer. Set `SROSTER_FEEDBACK_REVIEWERS` to the comma-separated ZITADEL subject IDs of the people who should see **Feedback inbox**. Set `SROSTER_FEEDBACK_WEBHOOK` to an operator-managed Discord webhook when the team wants notices linking to the private inbox. Keep the webhook in the deployment secret configuration. Set `SROSTER_FEEDBACK_LOCALE` to `en`, `tr`, `de`, `es`, or `pt-BR` to choose the notice language for the shared channel. The default is English. Each notice requires the usual reviewer sign-in to read the submission. With the webhook unset, submissions are saved to the inbox. [Feedback API](docs/api.md#feedback)
