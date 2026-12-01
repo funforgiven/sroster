@@ -53,7 +53,7 @@ export const routeCopy = {
   changedDestination: ["Destination changed. Calculate again to use the new position.", "Hedef değişti. Yeni konumu kullanmak için rotayı yeniden hesapla.", "Das Ziel wurde geändert. Berechne die Route erneut, um die neue Position zu verwenden.", "El destino cambió. Vuelve a calcular la ruta para usar la nueva posición.", "O destino mudou. Calcule a rota novamente para usar a nova posição."],
   useCalculation: ["Use calculated script", "Hesaplanan betiği kullan", "Berechnetes Skript verwenden", "Usar script calculado", "Usar script calculado"],
   editWaypoints: ["Edit route waypoints", "Rota noktalarını düzenle", "Wegpunkte der Route bearbeiten", "Editar puntos de ruta", "Editar pontos da rota"],
-  waypoints: ["Waypoints", "Rota noktaları", "Wegpunkte", "Puntos de ruta", "Pontos da rota"],
+  waypointsFor: ["Waypoints for {name}", "{name} için rota noktaları", "Wegpunkte für {name}", "Puntos de ruta de {name}", "Pontos da rota de {name}"],
   waypointHelp: ["Place points on the map or enter coordinates. The script follows the points in order.", "Noktaları haritaya yerleştir veya koordinatlarını gir. Betik noktaları sırayla izler.", "Setze Punkte auf der Karte oder gib Koordinaten ein. Das Skript folgt den Punkten der Reihe nach.", "Coloca puntos en el mapa o introduce sus coordenadas. El script recorre los puntos en orden.", "Posicione pontos no mapa ou insira coordenadas. O script segue os pontos em ordem."],
   enterDestination: ["Enter destination", "Hedef gir", "Ziel eingeben", "Introducir destino", "Inserir destino"],
   enterStop: ["Enter stop", "Ara durak gir", "Zwischenstopp eingeben", "Introducir parada", "Inserir parada"],

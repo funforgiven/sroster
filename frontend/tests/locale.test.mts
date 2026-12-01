@@ -80,6 +80,7 @@ test("route text localizes calculation and library feedback while preserving ser
     "Legion $& {server} sunucusundaki betiklerin");
   assert.equal(route("waiting", { number: "0" }), "0 sn. bekleme");
   assert.equal(route("waypointAxis", { point: mapWaypointLabel("stop-id", 1, "tr"), axis: "X" }), "Ara durak 1 · X");
+  assert.equal(route("waypointsFor", { name: "Scout $& {name}" }), "Scout $& {name} için rota noktaları");
   assert.equal(copyFor(routeCopy, "de")("gold", { amount: "0" }), "0 Gold");
   assert.notEqual(copyFor(routeCopy, "de")("unknown"), "0 Gold");
   assert.equal(route("portalArrival", { area: "Mağara 32769", point: "X 0 · Y 2 · Z 0" }),

@@ -12,9 +12,9 @@ import { calculationStatus, useRouteCalculation } from "./native-route";
 import type { RoutePreview } from "./route-preview";
 
 export function WaypointRoute({
-  character, region, origin, editor, onClear, onFit, busy, walking, allowTeleports, caveChoices, jobFerries, style, setStyle, onUse,
+  character, reporter, region, origin, editor, onClear, onFit, busy, walking, allowTeleports, caveChoices, jobFerries, style, setStyle, onUse,
 }: {
-  character: number; region: number; origin: Coordinates; editor: WaypointEditor;
+  character: number; reporter: string; region: number; origin: Coordinates; editor: WaypointEditor;
   onClear: () => void; onFit: () => void;
   busy: boolean; walking: boolean; allowTeleports: boolean; caveChoices: CaveChoice[] | null; jobFerries: boolean;
   style: WaypointStyle; setStyle: (style: WaypointStyle) => void;
@@ -44,7 +44,7 @@ export function WaypointRoute({
   const result = style === "manual" ? compile.data?.snapshot === current ? compile.data : null : solved;
   const adding = current.stops.length < maxStops;
   return <section className="stack" lang={locale} aria-label={t("editWaypoints")}>
-    <h3>{t("waypoints")}</h3>
+    <h3>{t("waypointsFor", { name: reporter })}</h3>
     <p>{t("waypointHelp")}</p>
     {(walking || allowTeleports || jobFerries) && <label>{t("mode")} <select value={style} onChange={(event) => setStyle(event.target.value as WaypointStyle)}>
       {allowTeleports && <option value="allow_teleports">{t("allowTeleports")}</option>}

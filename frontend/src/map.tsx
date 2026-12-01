@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type SetStateAction } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Menu } from "@base-ui/react/menu";
 import { useSession } from "./lib/session";
 import { Link } from "@tanstack/react-router";
 import { api, type Character } from "./lib/api";
@@ -49,6 +50,11 @@ type RadarSelection = {
   select: (id: string) => void;
   sampling: boolean;
   setSampling: (enabled: boolean) => void;
+};
+type RoutePlannerControl = {
+  open: boolean;
+  chooseReporter: boolean;
+  setOpen: (open: boolean) => void;
 };
 const layerKeys = ["party", "players", "monsters", "npcs", "drops"] as const satisfies readonly Layer[];
 const placementLabels = {
@@ -105,6 +111,7 @@ function Scene({
   worldEvents = false,
   radar,
   viewer,
+  routePlanner,
 }: {
   focus: Located;
   members: Located[];
@@ -114,6 +121,7 @@ function Scene({
   worldEvents?: boolean;
   radar?: RadarSelection;
   viewer: ReturnType<typeof useMapViewer>;
+  routePlanner?: RoutePlannerControl;
 }) {
   const locale = useLocale();
   const t = useCopy(mapCopy);
@@ -131,7 +139,8 @@ function Scene({
     y: "",
   });
   const [picking, setPicking] = useState<Placement | "native" | null>(null);
-  const [planning, setPlanning] = useState(false);
+  const [localPlanning, setLocalPlanning] = useState(false);
+  const planning = routePlanner?.open ?? localPlanning;
   const origin = { x: focus.x, y: focus.y, z: typeof focus.z === "number" ? focus.z : 0 };
   const editor = useWaypointPlan(origin);
   const route = preview && (!preview.source || preview.source === editor.current) ? preview.route : null;
@@ -161,7 +170,8 @@ function Scene({
   const waypointStyle = preferredWaypointStyle === "manual" || preferredWaypointStyle === "walking" && waypointWalking
     || preferredWaypointStyle === "job_ferries" && jobFerries
     || preferredWaypointStyle === "allow_teleports" && allowTeleports
-    ? preferredWaypointStyle : waypointWalking ? "walking" : allowTeleports ? "allow_teleports" : "manual";
+    ? preferredWaypointStyle : allowTeleports ? "allow_teleports" : waypointWalking ? "walking"
+      : jobFerries ? "job_ferries" : "manual";
   function placeWaypoint(target: Placement, point: Coordinates, before?: string) {
     editor.place(target, point, before, waypointStyle !== "manual");
   }
@@ -471,12 +481,12 @@ function Scene({
               {t("pickDestination")}
             </Button>
           )}
-          <Button variant="outline" aria-expanded={planning} onClick={() => {
-            setPlanning(!planning);
+          {(planning || !routePlanner?.chooseReporter) && <Button variant="outline" aria-expanded={planning} onClick={() => {
+            (routePlanner?.setOpen ?? setLocalPlanning)(!planning);
             setPicking(null);
             setContext(null);
             if (planning && fit === "waypoints") center(route ? "route" : "focus");
-          }}>{t(planning ? "closeWaypoints" : "planWaypoints")}</Button>
+          }}>{t(planning ? "closeWaypoints" : "planWaypoints")}</Button>}
           <Button
             variant="outline"
             onClick={() => {
@@ -837,7 +847,7 @@ function Scene({
       <RouteScript
         character={focus.id}
         fromWaypoints={preview?.source != null}
-        waypoints={planning ? { region: focus.region, origin, editor, style: waypointStyle, setStyle: setWaypointStyle,
+        waypoints={planning ? { reporter: focus.name, region: focus.region, origin, editor, style: waypointStyle, setStyle: setWaypointStyle,
           walking: waypointWalking, allowTeleports, caveChoices, jobFerries, onFit: () => center("waypoints"),
           onClear: () => { editor.clear(); setPicking(null); setContext(null); } } : undefined}
         native={
@@ -954,6 +964,7 @@ function FleetMap({
   const t = useCopy(mapCopy);
   const session = useSession();
   const { selected, drafts } = workspace;
+  const [planningFor, setPlanningFor] = useState<number>();
   const viewer = useMapViewer();
   const roster = useParty({ enabled: !viewer.paused, refetchInterval: 10000 });
   const organization = useQuery({
@@ -968,6 +979,7 @@ function FleetMap({
     ? <div className="panel"><MapViewerSettings viewer={viewer} /></div>
     : <p role="status">{t("loading")}</p>;
   const positions = roster.data.members.filter(located);
+  const routeReporters = positions.filter((member) => member.online);
   const focus =
     selected == null ? positions[0] : positions.find((c) => c.id === selected);
   const groups = organization.isError ? [] : organization.data?.groups ?? [];
@@ -987,6 +999,7 @@ function FleetMap({
               value={focus?.id ?? ""}
               onChange={(event) => {
                 const value = event.target.value;
+                setPlanningFor(undefined);
                 setWorkspace((previous) => ({ ...previous, selected: value ? Number(value) : undefined }));
               }}
             >
@@ -998,6 +1011,20 @@ function FleetMap({
               ))}
             </select>
           </label>
+          {routeReporters.length > 0 && <Menu.Root>
+            <Menu.Trigger render={<Button variant="outline" />}>{t("planRoute")}</Menu.Trigger>
+            <Menu.Portal>
+              <Menu.Positioner sideOffset={6} className="theme-positioner">
+                <Menu.Popup className="theme-menu" aria-label={t("planRoute")}>
+                  {routeReporters.map(({ id, name, server }) => <Menu.Item key={id} className="theme-menu-item"
+                    onClick={() => {
+                      setPlanningFor(id);
+                      setWorkspace((previous) => ({ ...previous, selected: id }));
+                    }}>{server} · {name}</Menu.Item>)}
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>}
           {embedded && focus && (
             <>
               <Link to="/characters/$id" params={{ id: String(focus.id) }}>
@@ -1032,6 +1059,8 @@ function FleetMap({
               at={roster.data.now}
               worldEvents={!embedded}
               viewer={viewer}
+              routePlanner={{ open: planningFor === focus.id, chooseReporter: routeReporters.length > 0,
+                setOpen: (open) => setPlanningFor(open ? focus.id : undefined) }}
               radar={embedded ? undefined : {
                 groups, selected: radarGroup, sampling: workspace.radarSampling === true,
                 select: (group) => setWorkspace((previous) => ({ ...previous, radarGroup: group })),
