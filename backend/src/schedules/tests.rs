@@ -2,7 +2,7 @@ use super::{next_time, tick};
 use crate::{auth, router, tests::fixture};
 use axum::{
     body::{Body, to_bytes},
-    http::Request,
+    http::{Request, StatusCode},
 };
 use chrono::DateTime;
 use rusqlite::params;
@@ -118,7 +118,7 @@ async fn selected_schedule_requires_run_bot_through_claim_and_receipt_reads() {
     }).await.unwrap();
     let pause = json!({"revision":1,"enabled":false});
     assert_eq!(request("PATCH", &path, &owner, pause.clone()).await.0, 404);
-    assert_eq!(request("PATCH", &path, &friend, pause.clone()).await, (200, json!({"revision":2})));
+    assert_eq!(request("PATCH", &path, &friend, pause.clone()).await, (StatusCode::OK, json!({"revision":2})));
     assert_eq!(request("PATCH", &path, &friend, pause).await.0, 409);
     let resume = json!({"revision":2,"enabled":true});
     assert_eq!(request("PATCH", &path, &friend, resume.clone()).await.0, 404);
@@ -130,7 +130,7 @@ async fn selected_schedule_requires_run_bot_through_claim_and_receipt_reads() {
         assert_eq!(db.query_row("SELECT count(*) FROM gameplay_commands", [], |r| r.get::<_, i64>(0))?, 2);
         Ok(())
     }).await.unwrap();
-    assert_eq!(request("PATCH", &path, &friend, resume).await, (200, json!({"revision":3})));
+    assert_eq!(request("PATCH", &path, &friend, resume).await, (StatusCode::OK, json!({"revision":3})));
 }
 
 #[tokio::test]
