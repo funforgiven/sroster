@@ -7,6 +7,85 @@ use axum::{
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn party_buff_recipients_are_private_and_edit_only_observed_skill_keys() {
+    let (_tmp, app, friend) = fixture().await;
+    let token = format!("sroster_{}", auth::random());
+    let digest = auth::digest(&token);
+    let at = chrono::Utc::now().timestamp() - 4;
+    app.db(move |db| {
+        db.execute("UPDATE sroster_installation SET credential_digest=?1", [digest])?;
+        db.execute("UPDATE sroster_character SET reported_at=?1 WHERE id=1", [at - 1])?;
+        Ok(())
+    }).await.unwrap();
+    let api = router(app.clone());
+    let send = async |path: &str, body: Value| api.clone().oneshot(Request::post(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let revision = "b".repeat(64);
+    let buffs = json!({"Str":["Legacy ","Legacy "],"Healing Cycle":["Tank"],"Future native skill":[]});
+    let mut report = json!({"version":1,"server":"Legion","name":"Blade","at":at,"level":114,
+        "profile":"Hunt","bot_controls":true,"attack_edit_revision":revision,"attack_edit_keys":[PARTY_BUFFS],
+        "activity":{"mastery":{"profile":"Hunt","skills":[
+            {"id":803,"name":"Force Blessing","mastery":518,"level":52,"party_buff_key":"Str"},
+            {"id":804,"name":"Force Deity ","mastery":518,"level":114,"party_buff_key":"Str"},
+            {"id":779,"name":"Healing Cycle ","mastery":518,"level":120},
+            {"id":780,"name":"Unrelated","mastery":518,"level":120}
+        ]}}});
+    assert_eq!(send("/v1/report", report.clone()).await.status(), 204);
+    assert_eq!(send("/v1/attack", json!({"server":"Legion","name":"Blade","at":at,"profile":"Hunt",
+        "revision":revision,"values":{(PARTY_BUFFS):buffs}})).await.status(), 204);
+    let read = async || {
+        let response = api.clone().oneshot(Request::get("/api/characters/1/attack")
+            .header("cookie", format!("sroster_session={friend}")).body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+        (status, body)
+    };
+    let (status, saved) = read().await;
+    assert_eq!(status, 200);
+    assert_eq!(saved["values"][PARTY_BUFFS], buffs);
+    assert_eq!(saved["party_buff_ranks"], json!({
+        "Str":[{"id":803,"name":"Force Blessing","level":52},{"id":804,"name":"Force Deity ","level":114}],
+        "Healing Cycle":[{"id":779,"name":"Healing Cycle ","level":120}]
+    }));
+    let queue = async |rows: Value| api.clone().oneshot(Request::post("/api/characters/1/commands")
+        .header("cookie", format!("sroster_session={friend}")).header("x-csrf-token", "fixture-csrf")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"action":"set_attack","request_id":uuid::Uuid::new_v4(),
+            "parameters":{"profile":"Hunt","expected_revision":revision,"changes":{(PARTY_BUFFS):rows}}}).to_string())).unwrap())
+        .await.unwrap().status();
+    let edits = json!({"Str":["Cleric","Legacy "],"Future native skill":["Cleric"]});
+    assert_eq!(queue(edits.clone()).await, 404);
+    app.db(|db| {
+        db.execute("UPDATE sroster_friendgrant SET access='play' WHERE character_id=1", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(queue(json!({})).await, 400);
+    assert_eq!(queue(json!({"Str":"Cleric"})).await, 400);
+    for rejected in [
+        json!({"Unknown":[]}), json!({"str":["Cleric"]}), json!({"Healing Cycle":["Tank"]}),
+        json!({"Str":["Legacy ","Legacy ","Legacy "]}), json!({"Str":["Cleric","Cleric"]}),
+        json!({"Str":["Cleric.*"]}),
+    ] {
+        assert_eq!(queue(rejected).await, 409);
+    }
+    let target = json!({"server":"Legion","name":"Blade"});
+    let claim = async || {
+        let response = send("/v1/commands/next", target.clone()).await;
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+    };
+    assert_eq!(queue(edits.clone()).await, 202);
+    assert_eq!(claim().await["command"]["parameters"]["changes"], json!({(PARTY_BUFFS):edits}));
+    assert_eq!(queue(json!({"Healing Cycle":[]})).await, 202);
+    report["at"] = json!(at + 1);
+    report["attack_edit_revision"] = json!("c".repeat(64));
+    report["activity"]["mastery"]["profile"] = json!("AnotherProfile");
+    assert_eq!(send("/v1/report", report).await.status(), 204);
+    assert!(read().await.1["party_buff_ranks"].is_null());
+    assert!(claim().await["command"].is_null());
+}
+
+#[tokio::test]
 async fn combat_skill_membership_uses_current_learned_choices_and_preserves_legacy_occurrences() {
     let (_tmp, app, friend) = fixture().await;
     let token = format!("sroster_{}", auth::random());

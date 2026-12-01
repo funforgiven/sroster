@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    activity::{SkillGroup, learned_cast_skills},
+    activity::{SkillGroup, learned_cast_skills, party_buff_ranks},
     auth,
     db::{ApiError, App, Result},
     roster::VISIBLE,
@@ -103,6 +103,7 @@ const IMBUE_SKILL: &str = "skills.Imbue";
 const BAD_STATUS_SKILL: &str = "skills.Bad Status";
 const LURE_MEMBERS: &str = "lure.StopLurePartyMembersNotNearList";
 const NEARBY_BUFF_MEMBERS: &str = "skills.StartStopPartyBuffList";
+const PARTY_BUFFS: &str = "skills.Party Buffs";
 const CAST_SKILL_FIELDS: [(&str, Option<SkillGroup>); 3] =
     [(LURE_SKILL, None), (IMBUE_SKILL, Some(SkillGroup::Imbue)), (BAD_STATUS_SKILL, None)];
 
@@ -262,6 +263,12 @@ pub(crate) fn valid(panel: Panel, key: &str, value: &Value) -> bool {
     panel.field(key).is_some_and(|field| valid_value(field, value))
 }
 
+fn valid_name_list(value: &Value) -> bool {
+    value.as_array().is_some_and(|names| names.len() <= 48 && names.iter().all(|name| {
+        name.as_str().is_some_and(|name| crate::telemetry::label(name, 120))
+    }))
+}
+
 fn valid_value(field: &Field, value: &Value) -> bool {
     match field.unit.as_str() {
         "toggle" => value.is_boolean(),
@@ -276,10 +283,9 @@ fn valid_value(field: &Field, value: &Value) -> bool {
         }),
         "percent" => value.as_f64().is_some_and(|p| (0.0..=100.0).contains(&p)),
         "distance" => value.as_f64().zip(field.max).is_some_and(|(n, max)| n >= 0.0 && n <= max as f64),
-        "ordered_names" | "invite_rules" | "player_names" => value.as_array().is_some_and(|names| {
-            names.len() <= 48 && names.iter().all(|name| {
-                name.as_str().is_some_and(|name| crate::telemetry::label(name, 120))
-            })
+        "ordered_names" | "invite_rules" | "player_names" => valid_name_list(value),
+        "party_buffs" => value.as_object().is_some_and(|rows| {
+            rows.len() <= 64 && rows.iter().all(|(key, names)| crate::telemetry::label(key, 120) && valid_name_list(names))
         }),
         "ms" => value
             .as_u64()
@@ -304,6 +310,7 @@ fn editable_value(field: &Field, value: &Value) -> bool {
             field.choices.iter().any(|choice| choice.value == value && !choice.read_only)
         }),
         "player_name" => value.as_str().is_some_and(|name| name.is_empty() || exact_party_name(name)),
+        "party_buffs" => value.as_object().is_some_and(|rows| !rows.is_empty()),
         _ => true,
     }
 }
@@ -382,6 +389,14 @@ fn member_list_edit(previous: &Value, value: &Value, unit: &str) -> bool {
     })
 }
 
+fn party_buff_edit(previous: &Value, value: &Value) -> bool {
+    previous.as_object().zip(value.as_object()).is_some_and(|(previous, changed)| {
+        changed.iter().all(|(skill, names)| {
+            previous.get(skill).is_some_and(|old| membership_edit(old, names, exact_party_name))
+        })
+    })
+}
+
 pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64, parameters: &Value) -> Result<bool> {
     if action == training::EDIT_ACTION {
         return training::matches_saved_edit(db, character, parameters);
@@ -443,12 +458,20 @@ pub(crate) fn matches_saved_frame(db: &Connection, action: &str, character: i64,
     {
         crate::activity::combat_skill_options(db, character, parameters["profile"].as_str().unwrap_or_default())?
     } else { Vec::new() };
-    Ok(changes.iter().any(|(key, value)| settings.get(key) != Some(value))
+    Ok(changes.iter().any(|(key, value)| {
+        if key == PARTY_BUFFS {
+            return value.as_object().is_some_and(|rows| rows.iter().any(|(skill, names)| {
+                settings.get(key).and_then(|previous| previous.get(skill)) != Some(names)
+            }));
+        }
+        settings.get(key) != Some(value)
+    })
         && changes.iter().all(|(key, value)| settings.get(key).zip(panel.field(key)).is_some_and(|(previous, field)| {
             match editing_unit(panel, field, &membership) {
                 "ordered_names" => sorted_names(previous).zip(sorted_names(value))
                     .is_some_and(|(previous, value)| previous == value),
                 "invite_rules" | "player_names" => member_list_edit(previous, value, &field.unit),
+                "party_buffs" => party_buff_edit(previous, value),
                 "skill_names" => field.skill_group.is_some_and(|group| membership_edit(previous, value, |name| {
                     skill_options.iter().any(|option| option.name == name && option.allows(group))
                 })),
@@ -631,6 +654,11 @@ async fn get(panel: Panel, app: App, id: i64, headers: HeaderMap) -> Result<Json
             value
         }).collect::<Vec<_>>();
         let mut result=json!({"profile":profile,"at":at,"values":values,"revision":revision,"fields":fields});
+        if matches!(panel, Panel::Attack)
+            && let Some((profile, saved)) = profile.as_deref().zip(values.as_ref().and_then(|values| values[PARTY_BUFFS].as_object()))
+        {
+            result["party_buff_ranks"] = json!(party_buff_ranks(db, id, profile, saved)?);
+        }
         if matches!(panel, Panel::Attack) && membership.skills && let Some(profile) = profile.as_deref() {
             result["skill_options"] = json!(crate::activity::combat_skill_options(db, id, profile)?);
         }

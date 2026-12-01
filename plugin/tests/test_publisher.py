@@ -3049,6 +3049,54 @@ class PublisherTests(unittest.TestCase):
             self.assertEqual(frames[0]["items"][0]["quantity"], 100000)
             self.assertFalse(dispatch({**params, "expected_revision": data["town_buy_revision"]}))
 
+    def test_party_buff_aliases_use_verified_native_rank_families_and_locale(self):
+        skills = {
+            1: {"name": "Force fixture", "mastery": 518, "level": 52, "servername": "SKILL_EU_CLERIC_BLESSA_STR_A_08"},
+            2: {"name": "Mind fixture", "mastery": 518, "level": 118, "servername": "SKILL_EU_CLERIC_BLESSA_INT_B_09"},
+            3: {"name": "Armor fixture", "mastery": 518, "level": 122, "servername": "SKILL_EU_CLERIC_BLESSA_PHYSICAL_C_01"},
+            4: {"name": "Ward fixture", "mastery": 518, "level": 120, "servername": "SKILL_EU_CLERIC_BLESSA_MAGICAL_B_06"},
+            5: {"name": "Wrong family", "mastery": 518, "level": 120, "servername": "SKILL_EU_CLERIC_BLESSA_STR_E_01"},
+            6: {"name": "Wrong mastery", "mastery": 517, "level": 120, "servername": "SKILL_EU_CLERIC_BLESSA_STR_B_01"},
+            7: {"name": "Nightmare fixture", "mastery": 516, "level": 120, "servername": "SKILL_EU_WARLOCK_SOULA_STUNLINK_B_01"},
+            8: {"name": "Scream Mask fixture", "mastery": 516, "level": 114, "servername": "SKILL_EU_WARLOCK_SOULA_STUNLINK_A_10"},
+        }
+        with patch.object(self.plugin.phBot, "get_locale", return_value=None, create=True):
+            frame = self.plugin.mastery_observation({}, {"server": "Legion", "locale": self.plugin.VSRO}, {}, skills)
+            outside = self.plugin.mastery_observation({}, {"server": "Other", "locale": 1}, {}, skills)
+        self.assertEqual({row["id"]: row["party_buff_key"] for row in frame["skills"] if "party_buff_key" in row},
+                         {1: "Str", 2: "Int", 3: "Physical Buff", 4: "Magical Buff", 7: "Mask of Nightmare"})
+        self.assertTrue(all("party_buff_key" not in row for row in outside["skills"]))
+
+    def test_party_buff_edits_preserve_other_native_recipients_and_require_the_current_map(self):
+        field = "skills.Party Buffs"
+        native = {"Str": ["Legacy ", "Legacy "], "Int": ["Cleric"], "Native future key": []}
+        saved = {"Skills": {"Party Buffs": native, "Protection": False}, "Lure": {"Local path": "fixture"}}
+        observed = self.plugin.attack_fields(saved)
+        self.assertEqual(observed, {field: native})
+        session = self.plugin.game_session_id(self.plugin.game_epoch)
+        revision = self.plugin.attack_revision(session, "Hunt", observed)
+        changes = {"Str": ["Cleric", "Legacy "], "Native future key": ["Bard"]}
+
+        def prepare(rows, profile=saved):
+            return self.plugin.prepare_profile_edit(self.config, {}, {
+                "action": "set_attack",
+                "parameters": {"profile": "Hunt", "expected_revision": revision, "changes": {field: rows}},
+            }, profile)
+
+        expected = {**native, **changes}
+        desired, updated = prepare(changes)
+        self.assertEqual(desired, {field: expected})
+        self.assertEqual(updated["Skills"], {"Party Buffs": expected, "Protection": False})
+        self.assertEqual(updated["Lure"], saved["Lure"])
+        self.assertEqual(saved["Skills"]["Party Buffs"]["Str"], ["Legacy ", "Legacy "])
+        self.assertEqual(prepare({"Int": []})[0][field]["Int"], [])
+        self.assertIsNone(prepare(changes, updated))
+        for invalid in ({}, {"str": []}, {"Int": ["Cleric"]}, {"Int": "Bard"},
+                        {"Str": ["Bard.*"]}, {"Str": ["Bard", "Bard"]}, {"Str": ["Legacy "] * 3}):
+            self.assertIsNone(prepare(invalid))
+        self.assertEqual(self.plugin.attack_fields({"Skills": {"Party Buffs": {}}}), {field: {}})
+        self.assertIsNone(self.plugin.attack_fields({"Skills": {"Party Buffs": {"Str": ["Bard", 42]}}}))
+
     def test_attack_skill_choices_join_exact_catalog_rows_and_validate_membership(self):
         config_dir = self.root / "Config"
         config_dir.mkdir()

@@ -132,6 +132,8 @@ On a character’s **Economy** tab, **Quest** shows the active quest flags and a
 
 **Bot → Attack** shows saved targeting, skill and buff order, party options, resurrection, healing and lure settings. Add `"attack"` to a character's `command_characters` entry under `settings` to enable reviewed changes. Attack, Buffs, Healing and Resurrect support adding learned skills, removing entries and changing their order. Configure the server’s native Data file under `mastery_catalogs` for vSRO suggestions and current learned Imbue and Resurrect choices. [Attack API](docs/api.md#saved-attack-settings)
 
+**Attack → Party** shows learned and assigned buff rows first and can show every row in the native profile. Select a buff to edit its recipients. Use the latest party or nearby suggestions, or enter a player name. [Party Buffs API](docs/api.md#party-buffs-assignments)
+
 **Attack → Lure** offers learned skills from the selected character, saved movement and buff settings, and editing for the list of party members to wait for. The wait condition has a separate switch. Assign the lure script in desktop phBot. [Lure settings API](docs/api.md#saved-attack-settings)
 
 **Bot → Town → Buy** shows saved buy rules by name, code and exact item ID, plus a separate view of nearby NPC goods. List server/name pairs in `town_buy_characters` to publish the saved catalog and add `"town_buy"` under that character’s `command_characters` settings to enable reviewed changes. **Options** covers saved town-loop, guild storage, inventory, repair and gold settings. Its profile editor uses the `"town"` opt-in. [Town API](docs/api.md#town-settings-and-nearby-goods)

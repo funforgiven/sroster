@@ -57,6 +57,7 @@
   {"section":"Buffs","key":"skills.bPlayerNotNearby","label":"Player not nearby buffs","unit":"ordered_names","skill_group":"buff"},
   {"section":"Buffs","key":"skills.bRecast","label":"Recast buffs","unit":"ordered_names","skill_group":"buff"},
   {"section":"Buffs","key":"skills.bScript","label":"Script buffs","unit":"ordered_names","skill_group":"buff"},
+  {"section":"Party","key":"skills.Party Buffs","label":"Buff assignments","unit":"party_buffs"},
   {"section":"Party options","key":"skills.PartyBuffingWalkBack","label":"Walk back to the center after buffing","unit":"toggle"},
   {"section":"Party options","key":"skills.PartyBuffingNearby","label":"Buff all nearby players","unit":"toggle"},
   {"section":"Party options","key":"skills.StartPartyBuffNearby","label":"Start party buffing if a player is nearby","unit":"toggle"},

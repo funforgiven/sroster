@@ -3,9 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { ApiError, api, post, type Character } from "./lib/api";
 import { profileLabel } from "./native-selection";
+import { useSocial } from "./social";
 
-type Setting = number | boolean | string | string[];
-type Draft = string | boolean | string[];
+type PartyBuffAssignments = Record<string, string[]>;
+type PartyBuffRank = { id: number; name: string; level: number | null };
+type Setting = number | boolean | string | string[] | PartyBuffAssignments;
+type Draft = Exclude<Setting, number>;
 type Panel = "protection" | "attack" | "town" | "pick_filter" | "party" | "training" | "trace"
   | "auto_configure" | "bot_notifications" | "pet" | "quest_options" | "trade_options" | "stall_options" | "exchange";
 type SkillGroup = "attack" | "buff" | "healing" | "resurrect" | "imbue";
@@ -25,7 +28,8 @@ type Field = {
   key: string;
   label: string;
   unit: "toggle" | "percent" | "ms" | "count" | "minutes" | "seconds" | "clock" | "integer_percent" | "distance"
-    | "ordered_names" | "invite_rules" | "player_names" | "skill_names" | "player_name" | "choice" | "skill_name" | "text" | "level";
+    | "ordered_names" | "invite_rules" | "player_names" | "skill_names" | "player_name" | "choice" | "skill_name" | "text" | "level"
+    | "party_buffs";
   skill_group?: SkillGroup;
   max?: number;
   whole_number?: boolean;
@@ -58,6 +62,7 @@ type Profile = {
   revision: string | null;
   fields: Field[];
   skill_options?: SkillOption[];
+  party_buff_ranks?: Record<string, PartyBuffRank[]> | null;
   areas?: SavedTrainingArea[] | null;
   area_revision?: string | null;
   local_scripts?: { id: string; label: string }[] | null;
@@ -76,6 +81,7 @@ export type ProfileUpdate = {
 const unitLabel: Record<Field["unit"], string> = {
   toggle: "", percent: "%", integer_percent: "%", count: "", minutes: "min", seconds: "s", clock: "", ms: "ms",
   distance: "units", ordered_names: "", invite_rules: "", player_names: "", skill_names: "", player_name: "", choice: "", skill_name: "", text: "", level: "",
+  party_buffs: "",
 };
 const exactPlayerName = /^[A-Za-z0-9_]{1,64}$/;
 const clockTime = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
@@ -87,6 +93,9 @@ function displayValue(field: Field, setting: Setting | undefined) {
   if (typeof setting === "boolean") return setting ? "On" : "Off";
   if (typeof setting === "string") {
     return (field.choices?.find((choice) => choice.value === setting)?.label ?? setting) || "Empty";
+  }
+  if (isPartyBuffs(setting)) {
+    return Object.entries(setting).map(([skill, names]) => `${skill}: ${names.join(", ") || "No recipients"}`).join(" · ");
   }
   return [setting.toLocaleString(), unitLabel[field.unit]].filter(Boolean).join(" ");
 }
@@ -104,6 +113,7 @@ function usesChoices(field: Field) {
 }
 
 function parseValue(field: Field, raw: Draft): Setting | undefined {
+  if (field.unit === "party_buffs") return isPartyBuffs(raw) ? raw : undefined;
   if (field.unit === "ordered_names" || field.unit === "invite_rules" || field.unit === "player_names" || field.unit === "skill_names") {
     return Array.isArray(raw) ? raw : undefined;
   }
@@ -132,6 +142,10 @@ function fractional(field: Field) {
   return !field.whole_number && (field.unit === "percent" || field.unit === "distance");
 }
 
+function isPartyBuffs(value: Setting | undefined): value is PartyBuffAssignments {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function sameSetting(first: Setting | undefined, second: Setting) {
   if (!Array.isArray(first) || !Array.isArray(second)) return first === second;
   return first.length === second.length && first.every((name, i) => name === second[i]);
@@ -154,8 +168,9 @@ function ProfileFieldList({ fields, renderValue }: { fields: Field[]; renderValu
   </Fragment>);
 }
 
-function OrderedSettings({ field, names, pending, skillOptions, onChange }: {
-  field: Field; names: string[]; pending: boolean; skillOptions?: SkillOption[]; onChange: (names: string[]) => void;
+function OrderedSettings({ field, names, pending, skillOptions, playerSuggestions, onChange }: {
+  field: Field; names: string[]; pending: boolean; skillOptions?: SkillOption[];
+  playerSuggestions?: Map<string, string>; onChange: (names: string[]) => void;
 }) {
   const [name, setName] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -192,6 +207,14 @@ function OrderedSettings({ field, names, pending, skillOptions, onChange }: {
       </li>)}
     </ol>}
     {membership && <div className="actions">
+      {playerSuggestions && playerSuggestions.size > 0 && <select aria-label="Observed player"
+        value={playerSuggestions.has(name) ? name : ""} disabled={pending || names.length >= 48}
+        onChange={(event) => setName(event.target.value)}>
+        <option value="">Pick an observed player</option>
+        {[...playerSuggestions].map(([player, source]) => (
+          <option value={player} key={player} disabled={names.includes(player)}>{player} · {source}</option>
+        ))}
+      </select>}
       {skillNames ? <>
         {group !== "resurrect" && <Button type="button" size="sm" variant="outline" aria-pressed={showAll}
           onClick={() => { setShowAll(!showAll); setName(""); }}>Show all skills</Button>}
@@ -217,6 +240,55 @@ function OrderedSettings({ field, names, pending, skillOptions, onChange }: {
   </>;
 }
 
+function PartyBuffSettings({ character, buffs, ranks, pending = false, onChange }: {
+  character: Character; buffs: PartyBuffAssignments; ranks?: Profile["party_buff_ranks"];
+  pending?: boolean; onChange?: (buffs: PartyBuffAssignments) => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const [selected, setSelected] = useState<string>();
+  const social = useSocial(String(character.id), onChange !== undefined);
+  const observations = social.data?.fresh ? social.data.observations : undefined;
+  const suggestions = new Map<string, string>();
+  for (const player of observations?.players?.rows ?? []) {
+    if (exactPlayerName.test(player.name)) {
+      suggestions.set(player.name, observations?.players?.source === "nearby" ? "Nearby" : "Party");
+    }
+  }
+  for (const player of observations?.party ?? []) {
+    if (exactPlayerName.test(player.name)) suggestions.set(player.name, "Party");
+  }
+  if (!suggestions.has(character.name) && exactPlayerName.test(character.name)) {
+    suggestions.set(character.name, "This character");
+  }
+  const all = Object.keys(buffs).sort((left, right) => left.localeCompare(right));
+  const learned = (key: string) => ranks && Object.hasOwn(ranks, key) ? ranks[key] : [];
+  const visible = showAll ? all : all.filter((key) => learned(key).length || buffs[key].length);
+  const skill = selected && visible.includes(selected) ? selected : visible[0];
+  if (all.length === 0) return <p>No saved party buff rows.</p>;
+  return <div className="stack">
+    <div className="actions">
+      <Button type="button" size="sm" variant="outline" aria-pressed={showAll} onClick={() => setShowAll(!showAll)}>
+        {showAll ? "Learned and assigned" : `Show all ${all.length}`}
+      </Button>
+      {skill && <select aria-label="Party buff skill" value={skill} onChange={(event) => setSelected(event.target.value)}>
+        {visible.map((key) => <option key={key} value={key}>{key} · {buffs[key].length} recipients</option>)}
+      </select>}
+    </div>
+    {!skill ? <p>{ranks == null ? "Learned party buffs unavailable." : "No learned or assigned party buffs."}</p> : <>
+      {learned(skill).length > 0 ? <p className="muted">
+        {learned(skill).map(({ name, level }) => `${name.trim()}${level == null ? "" : ` Lv ${level}`}`).join(" · ")}
+      </p> : <p className="muted">{ranks == null ? "Learned ranks unavailable." : "No learned rank for this buff."}</p>}
+      {onChange ? <>
+        <OrderedSettings key={skill} field={{ section: "Party", key: skill, label: `${skill} recipients`, unit: "player_names" }}
+          names={buffs[skill]} pending={pending} playerSuggestions={suggestions}
+          onChange={(names) => onChange({ ...buffs, [skill]: names })} />
+        {observations?.party == null && <small>Current party roster unavailable.</small>}
+        {observations?.players?.source !== "nearby" && <small>Nearby player suggestions unavailable.</small>}
+      </> : <p>{buffs[skill].join(", ") || "No recipients."}</p>}
+    </>}
+  </div>;
+}
+
 function SettingsEditor({ data, section, character, profile, pending, panel, onSave }: {
   data: Profile; section: string; character: Character; profile: string; pending: boolean;
   panel: Panel;
@@ -230,11 +302,20 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
   const skillList = skillLists.find((field) => field.key === selectedSkillList)?.key ?? skillLists[0]?.key;
   const sectionFields = fields.filter((field) => !skillLists.includes(field) || field.key === skillList);
   const bulkFields = sectionFields.filter((field) => field.bulk_toggle && typeof data.values?.[field.key] === "boolean");
-  const edits = data.fields.flatMap((field) => {
+  const edits = data.fields.flatMap<{ field: Field; previous: Setting; next: Setting | undefined }>((field) => {
     const raw = draft[field.key];
     const previous = data.values?.[field.key];
     if (raw === undefined || previous === undefined) return [];
     const next = parseValue(field, raw);
+    if (isPartyBuffs(previous) && isPartyBuffs(next)) {
+      const changed = Object.entries(next).filter(([key, names]) => !sameSetting(previous[key], names));
+      if (!changed.length) return [];
+      return [{
+        field,
+        previous: Object.fromEntries(changed.map(([key]) => [key, previous[key]])),
+        next: Object.fromEntries(changed),
+      }];
+    }
     return sameSetting(next, previous) ? [] : [{ field, previous, next }];
   });
   const invalid = edits.some(({ next }) => next === undefined);
@@ -284,6 +365,10 @@ function SettingsEditor({ data, section, character, profile, pending, panel, onS
         && data.values?.["party.password_status"] !== "configured";
       const inactiveMinimum = field.key === "stall.Count"
         && (draft["stall.Automatic Stall"] ?? data.values?.["stall.Automatic Stall"]) !== true;
+      if (isPartyBuffs(previous)) {
+        return <PartyBuffSettings character={character} buffs={isPartyBuffs(raw) ? raw : previous}
+          ranks={data.party_buff_ranks} pending={pending} onChange={(buffs) => change(field.key, buffs)} />;
+      }
       return previous === undefined || readOnly ? displayValue(field, previous) : Array.isArray(previous) ? (
         <OrderedSettings field={field} names={Array.isArray(raw) ? raw : previous} pending={pending} skillOptions={data.skill_options}
           onChange={(names) => change(field.key, names)} />
@@ -464,7 +549,11 @@ export function SavedProfileSettings({
           save.submit({ action: `set_${panel}`, request_id: crypto.randomUUID(),
             parameters: { profile, expected_revision: revision, changes } });
         }} /> : <ProfileFieldList fields={data.fields.filter((field) => field.section === section)}
-          renderValue={(field) => displayValue(field, data.values?.[field.key])} />}
+          renderValue={(field) => {
+            const value = data.values?.[field.key];
+            return isPartyBuffs(value) ? <PartyBuffSettings character={character} buffs={value}
+              ranks={data.party_buff_ranks} /> : displayValue(field, value);
+          }} />}
       {canWrite && !editable && <p>Editing requires a fresh saved profile from a publisher with {title} editing enabled.</p>}
     </>}
     {canWrite && <ProfileSaveFeedback save={save} label={`${title} save`} />}

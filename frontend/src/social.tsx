@@ -37,11 +37,12 @@ type SocialFrame = {
   } | null;
 };
 
-function useSocial(id: string) {
+export function useSocial(id: string, enabled = true) {
   return useQuery({
     queryKey: ["social", id],
     meta: { characterAccess: true },
     queryFn: () => api<SocialFrame>(`/api/characters/${encodeURIComponent(id)}/social`),
+    enabled,
     refetchInterval: 12000,
   });
 }

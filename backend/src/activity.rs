@@ -117,6 +117,8 @@ struct LearnedSkill {
     book: Option<NonZeroU32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skill_groups: Vec<SkillGroup>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    party_buff_key: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -180,6 +182,7 @@ impl Mastery {
                     && row.skill_groups.len() <= 5
                     && (row.skill_groups.is_empty() || row.mastery.is_some()
                         || row.id.get() == 1 && row.skill_groups == [SkillGroup::Attack])
+                    && row.party_buff_key.as_deref().is_none_or(|key| row.mastery.is_some() && label(key, 120))
             }))
             && (!self.skill_groups_available || self.skills.is_some())
             && self.catalog.as_ref().is_none_or(|rows| rows.len() <= 768 && rows.iter().all(|row| {
@@ -270,6 +273,32 @@ pub(crate) fn combat_skill_options(db: &Connection, character: i64, profile: &st
         option.normal_only &= row.mastery.is_none();
     }
     Ok(options.into_values().collect())
+}
+
+#[derive(Serialize)]
+pub(crate) struct PartyBuffRank {
+    id: NonZeroU32,
+    name: String,
+    level: Option<u8>,
+}
+
+pub(crate) fn party_buff_ranks(db: &Connection, character: i64, profile: &str, saved: &serde_json::Map<String, Value>)
+    -> Result<Option<BTreeMap<String, Vec<PartyBuffRank>>>>
+{
+    let Some(skills) = current_mastery(db, character)?.filter(|frame| frame.profile.as_deref() == Some(profile))
+        .and_then(|frame| frame.skills) else {
+        return Ok(None);
+    };
+    let mut ranks = BTreeMap::<String, Vec<PartyBuffRank>>::new();
+    for skill in skills.into_iter().filter(|skill| skill.mastery.is_some()) {
+        let key = skill.party_buff_key.as_deref().filter(|key| saved.contains_key(*key)).unwrap_or(skill.name.trim());
+        if saved.contains_key(key) {
+            ranks.entry(key.to_owned()).or_default().push(PartyBuffRank {
+                id: skill.id, name: skill.name, level: skill.level,
+            });
+        }
+    }
+    Ok(Some(ranks))
 }
 
 pub(crate) fn matches_mastery_edit(db: &Connection, character: i64, profile: &str, revision: &str,

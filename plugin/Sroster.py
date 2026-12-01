@@ -410,6 +410,7 @@ ATTACK_FIELDS = {
         "bPlayerNotNearby": ("ordered_names", None),
         "bRecast": ("ordered_names", None),
         "bScript": ("ordered_names", None),
+        "Party Buffs": ("party_buffs", None),
         "PartyBuffingWalkBack": ("toggle", None),
         "PartyBuffingNearby": ("toggle", None),
         "StartPartyBuffNearby": ("toggle", None),
@@ -716,6 +717,10 @@ def valid_profile_value(value, unit, maximum):
         return type(value) is bool
     if unit in ("ordered_names", "invite_rules", "player_names"):
         return isinstance(value, list) and len(value) <= 48 and all(valid_label(name) for name in value)
+    if unit == "party_buffs":
+        return (isinstance(value, dict) and len(value) <= 64
+                and all(valid_label(skill) and valid_profile_value(names, "player_names", None)
+                        for skill, names in value.items()))
     if unit in ("player_name", "skill_name"):
         return value == "" or valid_label(value)
     if unit == "text":
@@ -910,6 +915,13 @@ def patch_profile_fields(updated, current, changes, sections, catalog, skill_cho
             return False
         if unit == "player_name" and value and not re.fullmatch(r"[A-Za-z0-9_]{1,64}", value):
             return False
+        if unit == "party_buffs":
+            previous = current[key]
+            if (not value or not value.keys() <= previous.keys()
+                    or any(not valid_member_list_edit(previous[skill], names, "player_names")
+                           for skill, names in value.items())):
+                return False
+            value = {**previous, **value}
         section = profile_section(updated, sections[prefix])
         if not isinstance(section, dict):
             return False
@@ -2633,6 +2645,18 @@ stall_rules = CharacterRulePublisher("stall-rules", "stall_rule_characters", "ro
 quest_rules = CharacterRulePublisher("quest-rules", "quest_rule_characters", "rows", read_quest_rules, can_edit_quest_rules)
 
 
+# Legion vSRO names these learned families differently from their saved Party Buffs keys.
+PARTY_BUFF_ALIASES = {
+    516: ((re.compile(r"SKILL_EU_WARLOCK_SOULA_STUNLINK_B_[0-9]+"), "Mask of Nightmare"),),
+    518: (
+        (re.compile(r"SKILL_EU_CLERIC_BLESSA_STR_[AB]_[0-9]+"), "Str"),
+        (re.compile(r"SKILL_EU_CLERIC_BLESSA_INT_[AB]_[0-9]+"), "Int"),
+        (re.compile(r"SKILL_EU_CLERIC_BLESSA_PHYSICAL_[ABC]_[0-9]+"), "Physical Buff"),
+        (re.compile(r"SKILL_EU_CLERIC_BLESSA_MAGICAL_[AB]_[0-9]+"), "Magical Buff"),
+    ),
+}
+
+
 def mastery_observation(config, me, native_masteries, native_skills):
     disciplines = None
     if isinstance(native_masteries, dict) and len(native_masteries) <= 32:
@@ -2647,11 +2671,12 @@ def mastery_observation(config, me, native_masteries, native_skills):
                    for key, row in native_skills.items()
                    if social_int(key, 1, 2**32 - 1) is not None and isinstance(row, dict) and valid_label(row.get("name"))]
     catalog = read_mastery_catalog(config, me["server"], [row["id"] for row in disciplines or []], native_skills)
+    vsro = me.get("locale") == VSRO or optional_read("get_locale") == VSRO
     books = None
     kinds = None
     if catalog is not None:
         categories, books, linked, groups = catalog
-        if me.get("locale") == VSRO or optional_read("get_locale") == VSRO:
+        if vsro:
             kinds = groups
         for row in disciplines:
             row["category"] = social_label(categories.get(row["id"]))
@@ -2659,10 +2684,17 @@ def mastery_observation(config, me, native_masteries, native_skills):
             if row["id"] in linked:
                 row["book"] = linked[row["id"]]
     for row in learned or []:
-        if native_normal_attack(row["id"], native_skills[row["id"]]):
+        native = native_skills[row["id"]]
+        if native_normal_attack(row["id"], native):
             row["skill_groups"] = ["attack"]
         elif kinds is not None and row["id"] in kinds:
             row["skill_groups"] = kinds[row["id"]]
+        code = native.get("servername")
+        if vsro and isinstance(code, str):
+            for pattern, key in PARTY_BUFF_ALIASES.get(row["mastery"], ()):
+                if pattern.fullmatch(code):
+                    row["party_buff_key"] = key
+                    break
     result = {"disciplines": disciplines, "skills": learned, "catalog": books}
     if kinds is not None and learned is not None:
         result["skill_groups_available"] = True
